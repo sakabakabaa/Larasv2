@@ -35,8 +35,14 @@ import * as gradesRepo from './server/repositories/gradesRepo.ts';
 import * as filesRepo from './server/repositories/filesRepo.ts';
 import * as liveSessionsRepo from './server/repositories/liveSessionsRepo.ts';
 import * as supportRepo from './server/repositories/supportRepo.ts';
+import * as guestSupportRepo from './server/repositories/guestSupportRepo.ts';
 import * as auditRepo from './server/repositories/auditRepo.ts';
 import * as aiSettingsRepo from './server/repositories/aiSettingsRepo.ts';
+import { createGuestToken, createPhantomToken, hashGuestToken, hashNim, normalizeNim, verifyPhantomToken } from './server/support/crypto.ts';
+import { redactSecrets } from './server/support/redaction.ts';
+import { MemoryLimiter } from './server/support/limits.ts';
+import { padUnknownLatency, recordKnownLatency, type LatencyRoute } from './server/support/latency.ts';
+import { guestVisibleStatus, lecturerOwnsStudentThread, statusForNewThread } from './server/support/contracts.ts';
 import {
   DRAFT_ASSIGNMENT_SCHEMA,
   generateTextWithAI,
@@ -57,6 +63,10 @@ import type {
   LiveClassSession,
   StudentAILimits,
 } from './src/types/lms.ts';
+import { randomUUID } from 'node:crypto';
+
+const guestLimiter = new MemoryLimiter();
+const guestGlobalLimiter = new MemoryLimiter();
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -2500,7 +2510,6 @@ app.patch('/api/roster/student/:studentId/language', requireAuth, requireDosen, 
 interface ChatSocketClient {
   ws: WebSocket;
   user?: usersRepo.ServerUser;
-  guestNim?: string;
 }
 
 const chatClients = new Set<ChatSocketClient>();
@@ -2545,23 +2554,6 @@ async function broadcastChatMessage(thread: supportRepo.ChatThread, message: sup
         threadId: thread.id,
         message,
         thread: supportRepo.serializeThreadForUser(thread, c.user, usersById),
-      });
-    } else if (
-      thread.kind === 'guest' &&
-      c.guestNim &&
-      thread.studentNim &&
-      c.guestNim === thread.studentNim
-    ) {
-      safeSendWs(c.ws, {
-        type: 'guest:message',
-        message: {
-          id: message.id,
-          sender: message.senderRole === 'dosen' ? 'lecturer' : 'guest',
-          senderName: message.senderName,
-          body: message.body,
-          attachment: message.attachment,
-          createdAt: message.createdAt,
-        },
       });
     }
   }
@@ -2710,7 +2702,7 @@ app.post('/api/chat/threads/:id/reset-link', requireAuth, requireDosen, async (r
   try {
     const lecturer = req.authUser!;
     const thread = await supportRepo.findChatThreadById(String(req.params.id));
-    if (!thread || !thread.studentId) {
+    if (!thread || !thread.studentId || thread.kind === 'guest') {
       return res
         .status(400)
         .json({ error: 'Password reset links can only be issued inside a student or guest chat.' });
@@ -2777,99 +2769,161 @@ app.post('/api/chat/threads/:id/reset-link', requireAuth, requireDosen, async (r
   }
 });
 
-// Privacy-preserving Guest Support (routed live into lecturer floating chat drawer)
-app.get('/api/support/guest', async (req, res, next) => {
-  try {
-    const nim = String(req.query.nim ?? '').trim();
-    if (!nim) return res.json({ messages: [], unreadCount: 0 });
+// Guest support uses opaque references and tokens. NIM is accepted only at start.
+function guestIp(req: Request) { return getTrustedClientIp(req); }
+function guestResponse(res: Response) { res.setHeader('Cache-Control', 'no-store'); }
+async function padGuestUnknown(route: LatencyRoute, started: number) { await padUnknownLatency(route, started); }
 
+app.post('/api/support/guest/start', async (req, res, next) => {
+  const started = performance.now();
+  try {
+    if (!process.env.SUPPORT_HASH_KEY) return res.status(503).json({ error: 'Guest support is unavailable.' });
+    const nimInput = typeof req.body?.nim === 'string' ? req.body.nim : '';
+    const firstMessage = typeof req.body?.message === 'string' ? req.body.message.trim() : '';
+    const nim = normalizeNim(nimInput);
+    if (!nim || nim.length > 80 || !firstMessage) return res.status(400).json({ error: 'NIM and message are required.' });
+    const cleanBody = redactSecrets(firstMessage);
+    if (!cleanBody) return res.status(400).json({ error: 'Message is required.' });
+    const ip = guestIp(req);
+    if (!guestLimiter.consume(`start:${ip}`, 60, 60 * 60_000) || !guestGlobalLimiter.consume('start:global', 500, 60 * 60_000)) return res.status(429).json({ error: 'Too many requests. Please wait and try again.' });
+    const nimHash = hashNim(nim);
     const student = await usersRepo.findStudentByNim(nim);
-    if (!student) return res.json({ messages: [], unreadCount: 0 });
-
-    const thread = await supportRepo.findGuestThreadByStudentId(student.id);
-    if (!thread) return res.json({ messages: [], unreadCount: 0 });
-
-    return res.json({
-      conversationId: thread.id,
-      messages: thread.messages.map((m) => ({
-        id: m.id,
-        sender: m.senderRole === 'dosen' ? 'lecturer' : 'guest',
-        senderName: m.senderName,
-        body: m.body,
-        attachment: m.attachment,
-        createdAt: m.createdAt,
-      })),
-      unreadCount: thread.unreadByGuest,
-    });
-  } catch (err) {
-    next(err);
-  }
-});
-
-app.post('/api/support/guest/read', async (req, res, next) => {
-  try {
-    const nim = String(req.body?.nim ?? '').trim();
-    const student = await usersRepo.findStudentByNim(nim);
-    if (student) {
-      await supportRepo.markGuestThreadRead(student.id);
-    }
-    return res.json({ ok: true });
-  } catch (err) {
-    next(err);
-  }
-});
-
-app.post('/api/support/guest', async (req, res, next) => {
-  try {
-    const { nim, message } = req.body as { nim?: string; message?: string };
-    const cleanNim = (nim ?? '').trim();
-    const cleanMsg = (message ?? '').trim().slice(0, 2000);
-    if (!cleanNim || !cleanMsg) {
-      return res.status(400).json({ error: 'NIM and message are required.' });
-    }
-
-    const rl = checkRateLimit(`guest-support:${req.ip}`, 20, 15 * 60 * 1000);
-    if (!rl.allowed) {
-      return res.status(429).json({ error: 'Too many messages. Please wait a moment.' });
-    }
-
-    const student = await usersRepo.findStudentByNim(cleanNim);
     if (!student) {
-      return res.json({
-        message: {
-          id: `sm-ephemeral-${Date.now()}`,
-          sender: 'guest',
-          senderName: `NIM ${cleanNim}`,
-          body: cleanMsg,
-          createdAt: supportRepo.formatChatTimeNow(),
-        },
-        statusNotice: 'Message received. A lecturer will reply here shortly.',
-      });
+      await guestSupportRepo.logUnknown(nimHash);
+      const result = { ref: `gs-${randomUUID()}`, token: createPhantomToken() };
+      await padGuestUnknown('start', started);
+      guestResponse(res);
+      return res.json(result);
     }
-
-    const { thread, created } = await supportRepo.getOrCreateGuestThread(student);
-    const { message: msg, thread: updatedThread } = await supportRepo.appendChatMessage(thread, {
-      senderId: student.id,
-      senderName: `${student.name} (${student.nim})`,
-      senderRole: 'guest',
-      body: cleanMsg,
-    });
-    if (created) await broadcastThreadCreated(updatedThread);
-    await broadcastChatMessage(updatedThread, msg);
-
-    return res.json({
-      message: {
-        id: msg.id,
-        sender: 'guest',
-        senderName: msg.senderName,
-        body: msg.body,
-        createdAt: msg.createdAt,
-      },
-      statusNotice: 'Message received. A lecturer will reply here shortly.',
-    });
+    const token = createGuestToken();
+    const existing = await guestSupportRepo.findReusableOpenThread(nimHash);
+    const ref = existing?.ref ?? `gs-${randomUUID()}`;
+    let thread: Awaited<ReturnType<typeof guestSupportRepo.createThread>>;
+    if (existing) thread = await guestSupportRepo.rotateToken(existing.id, token);
+    else {
+      const live = await guestSupportRepo.countOpenThreads(nimHash);
+      const status = statusForNewThread(live.length);
+      thread = await guestSupportRepo.createThread({ ref, token, nimHash, studentId: student.id, status });
+    }
+    await guestSupportRepo.appendMessage(thread.id, { senderId: null, senderName: 'Guest', senderRole: 'guest', body: cleanBody });
+    recordKnownLatency('start', performance.now() - started);
+    guestResponse(res);
+    return res.json({ ref, token });
   } catch (err) {
+    if (err instanceof Error && err.message.includes('unavailable')) return res.status(503).json({ error: 'Guest support is unavailable.' });
     next(err);
   }
+});
+
+app.get('/api/support/guest/poll', async (req, res, next) => {
+  const started = performance.now();
+  try {
+    if (!process.env.SUPPORT_HASH_KEY) return res.status(503).json({ error: 'Guest support is unavailable.' });
+    const ref = typeof req.query.ref === 'string' ? req.query.ref : '';
+    const token = typeof req.headers['x-support-token'] === 'string' ? req.headers['x-support-token'] : '';
+    if (typeof ref !== 'string' || typeof token !== 'string') return res.status(400).json({ error: 'Invalid support session.' });
+    const ip = guestIp(req);
+    if (!guestLimiter.consume(`poll-ip:${ip}`, 60, 5 * 60_000) || !guestLimiter.consume(`poll-token:${hashGuestToken(token)}`, 60, 5 * 60_000)) return res.status(429).json({ error: 'Too many requests. Please wait and try again.' });
+    const thread = await guestSupportRepo.authenticateThread(ref, token);
+    if (!thread) {
+      const validPhantom = verifyPhantomToken(token);
+      await padGuestUnknown('poll', started);
+      guestResponse(res);
+      if (!validPhantom) return res.status(404).json({ error: 'Support session not found.' });
+      return res.json({ status: 'open', messages: [] });
+    }
+    const rows = await guestSupportRepo.listMessages(thread.id);
+    const messages = rows.filter((m) => m.senderRole === 'lecturer').map((m) => ({ id: m.id, sender: 'lecturer', senderName: m.senderName, body: m.body, createdAt: m.createdAtLabel }));
+    recordKnownLatency('poll', performance.now() - started);
+    guestResponse(res);
+    return res.json({ status: guestVisibleStatus(thread.status as 'open' | 'held' | 'resolved'), messages });
+  } catch (err) { next(err); }
+});
+
+app.post('/api/support/guest/message', async (req, res, next) => {
+  const started = performance.now();
+  try {
+    if (!process.env.SUPPORT_HASH_KEY) return res.status(503).json({ error: 'Guest support is unavailable.' });
+    const { ref, token, message } = req.body ?? {};
+    if (typeof ref !== 'string' || typeof token !== 'string' || typeof message !== 'string' || !message.trim()) return res.status(400).json({ error: 'Support session and message are required.' });
+    const ip = guestIp(req);
+    if (!guestLimiter.consume(`message-ip:${ip}`, 20, 60 * 60_000) || !guestLimiter.consume(`message-token:${hashGuestToken(token)}`, 20, 60 * 60_000)) return res.status(429).json({ error: 'Too many requests. Please wait and try again.' });
+    const body = redactSecrets(message.trim());
+    const thread = await guestSupportRepo.authenticateThread(ref, token);
+    if (!thread) {
+      const validPhantom = verifyPhantomToken(token);
+      await padGuestUnknown('message', started);
+      guestResponse(res);
+      if (!validPhantom) return res.status(404).json({ error: 'Support session not found.' });
+      return res.json({ message: { id: `gsm-${randomUUID()}`, sender: 'guest', senderName: 'Guest', body, createdAt: supportRepo.formatChatTimeNow() }, statusNotice: 'Message received. A lecturer will reply here if the account is registered.' });
+    }
+    if (thread.status === 'resolved') return res.status(409).json({ error: 'This conversation is resolved.' });
+    const messageRow = await guestSupportRepo.appendMessage(thread.id, { senderName: 'Guest', senderRole: 'guest', body });
+    recordKnownLatency('message', performance.now() - started);
+    guestResponse(res);
+    return res.json({ message: { id: messageRow.id, sender: 'guest', senderName: 'Guest', body: messageRow.body, createdAt: messageRow.createdAtLabel }, statusNotice: 'Message received. A lecturer will reply here if the account is registered.' });
+  } catch (err) { next(err); }
+});
+
+async function lecturerOwnsGuestThread(lecturerId: string, thread: Awaited<ReturnType<typeof guestSupportRepo.findThreadByRef>>) {
+  const courses = await coursesRepo.listCoursesForLecturer(lecturerId);
+  const students = await enrollmentsRepo.listStudentsForCourses(courses.map((course) => course.id));
+  return lecturerOwnsStudentThread(thread?.studentId ?? null, new Set(students.map((student) => student.id)));
+}
+app.get('/api/support/inbox', requireAuth, requireDosen, async (req: AuthedRequest, res, next) => {
+  try {
+    const lecturer = req.authUser!;
+    const courses = await coursesRepo.listCoursesForLecturer(lecturer.id);
+    const students = await enrollmentsRepo.listStudentsForCourses(courses.map((course) => course.id));
+    const studentById = new Map(students.map((student) => [student.id, student]));
+    const threads = await guestSupportRepo.listLecturerThreads([...studentById.keys()]);
+    const conversations = await Promise.all(threads.map(async (thread) => {
+      const readAt = await guestSupportRepo.getReadAt(thread.id, lecturer.id);
+      const messages = await guestSupportRepo.listMessages(thread.id);
+      const unread = messages.filter((message) => message.senderRole === 'guest' && message.createdAt > readAt).length;
+      return { id: thread.ref, nim: studentById.get(thread.studentId ?? '')?.nim ?? '', studentId: thread.studentId ?? '', studentName: studentById.get(thread.studentId ?? '')?.name ?? 'Student', status: thread.status === 'open' ? 'active' : thread.status, verifiedBy: thread.verifiedBy, assignedLecturerId: null, assignedLecturerName: null, unreadByLecturer: unread, unreadByGuest: 0, updatedAt: thread.updatedAt.toISOString(), messages: messages.map((m) => ({ id: m.id, sender: m.senderRole === 'lecturer' ? 'lecturer' : 'guest', senderName: m.senderName, body: m.body, createdAt: m.createdAtLabel })) };
+    }));
+    res.setHeader('Cache-Control', 'private, no-store');
+    return res.json({ conversations, maxActiveLimit: 3 });
+  } catch (err) { next(err); }
+});
+app.post('/api/support/inbox/:ref/action', requireAuth, requireDosen, async (req: AuthedRequest, res, next) => {
+  try {
+    const lecturer = req.authUser!;
+    const thread = await guestSupportRepo.findThreadByRef(String(req.params.ref));
+    if (!thread || !await lecturerOwnsGuestThread(lecturer.id, thread)) return res.status(404).json({ error: 'Conversation not found.' });
+    const action = req.body?.action;
+    if (action === 'mark_read') await guestSupportRepo.markRead(thread.id, lecturer.id);
+    else if (action === 'resolve') await guestSupportRepo.updateStatus(thread.id, 'resolved');
+    else if (action === 'release' || action === 'claim') await guestSupportRepo.updateStatus(thread.id, 'open');
+    else if (action === 'verify') await guestSupportRepo.updateStatus(thread.id, thread.status as 'open' | 'held' | 'resolved', lecturer.id);
+    else return res.status(400).json({ error: 'Invalid action.' });
+    return res.json({ ok: true });
+  } catch (err) { next(err); }
+});
+app.post('/api/support/inbox/:ref/reply', requireAuth, requireDosen, async (req: AuthedRequest, res, next) => {
+  try {
+    const lecturer = req.authUser!;
+    const thread = await guestSupportRepo.findThreadByRef(String(req.params.ref));
+    if (!thread || !await lecturerOwnsGuestThread(lecturer.id, thread)) return res.status(404).json({ error: 'Conversation not found.' });
+    const body = typeof req.body?.body === 'string' ? redactSecrets(req.body.body.trim()) : '';
+    if (!body) return res.status(400).json({ error: 'Reply text is required.' });
+    await guestSupportRepo.appendMessage(thread.id, { senderId: lecturer.id, senderName: lecturer.name, senderRole: 'lecturer', body });
+    return res.json({ ok: true });
+  } catch (err) { next(err); }
+});
+app.post('/api/support/inbox/:ref/reset-link', requireAuth, requireDosen, async (req: AuthedRequest, res, next) => {
+  try {
+    const lecturer = req.authUser!;
+    const thread = await guestSupportRepo.findThreadByRef(String(req.params.ref));
+    if (!thread || !thread.studentId || !await lecturerOwnsGuestThread(lecturer.id, thread) || thread.verifiedBy !== lecturer.id) return res.status(404).json({ error: 'Conversation not found.' });
+    const student = await usersRepo.findUserById(thread.studentId);
+    if (!student || student.role !== 'mahasiswa') return res.status(404).json({ error: 'Student not found.' });
+    const record = await sessionsRepo.createResetToken(student.id, { oneTimeByLecturer: true, issuedBy: lecturer.name });
+    await usersRepo.setMustChangePassword(student.id, true);
+    await auditRepo.appendAudit({ category: 'roster', actorId: lecturer.id, actorName: lecturer.name, actorRole: 'dosen', action: 'Issued Faculty Reset Link', target: student.id, targetId: student.id, details: 'Issued 30-minute single-use password reset link after guest verification.' });
+    return res.json({ token: record.token, expiresAt: record.expiresAt.toISOString(), studentName: student.name, nim: student.nim });
+  } catch (err) { next(err); }
 });
 
 // ==========================================
@@ -3258,7 +3312,6 @@ async function startServer() {
           const data = JSON.parse(String(raw)) as {
             type?: string;
             token?: string;
-            nim?: string;
           };
 
           if (data.type === 'auth' && data.token) {
@@ -3274,13 +3327,6 @@ async function startServer() {
             } else {
               safeSendWs(ws, { type: 'chat:auth_error' });
             }
-          } else if (data.type === 'guest_auth' && data.nim) {
-            const cleanNim = String(data.nim).trim();
-            const matched = await usersRepo.findStudentByNim(cleanNim);
-            if (matched && matched.nim) {
-              client.guestNim = matched.nim;
-            }
-            safeSendWs(ws, { type: 'guest:ready' });
           } else if (data.type === 'ping') {
             safeSendWs(ws, { type: 'pong' });
           }
