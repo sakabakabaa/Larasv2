@@ -51,13 +51,14 @@ export function isBlockedAddress(raw: string): boolean {
   const embedded = bytes.slice(12).join('.');
   const mapped = first80Zero && words[5] === 0xffff;
   const mappedCompat = first96Zero === false && words[0] === 0 && words[1] === 0 && words[2] === 0xffff && words[3] === 0 && words[4] === 0 && words[5] === 0;
+  const mappedReserved96 = words[0] === 0 && words[1] === 0 && words[2] === 0 && words[3] === 0 && words[4] === 0xffff && words[5] === 0;
   const compatible = first96Zero;
   const nat64 = words[0] === 0x64 && words[1] === 0xff9b && words.slice(2, 6).every((w) => w === 0);
   const nat64Local = words[0] === 0x64 && words[1] === 0xff9b && words[2] === 1;
   const sixToFour = words[0] === 0x2002;
   const sixToFourIpv4 = bytes.slice(2, 6).join('.');
   return bytes.every((b) => b === 0) || (first96Zero && words[7] === 1) || (mapped && ipv4Blocked(embedded))
-    || (compatible && (ipv4Blocked(embedded) || bytes.every((b) => b === 0))) || mappedCompat
+    || (compatible && (ipv4Blocked(embedded) || bytes.every((b) => b === 0))) || mappedCompat || mappedReserved96
     || (nat64 && ipv4Blocked(embedded)) || nat64Local || (sixToFour && ipv4Blocked(sixToFourIpv4)) || (words[0]! & 0xfe00) === 0xfc00
     || (words[0]! & 0xffc0) === 0xfe80 || (words[0]! & 0xff00) === 0xff00;
 }
