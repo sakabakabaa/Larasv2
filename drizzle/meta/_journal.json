@@ -15,6 +15,13 @@
       "when": 1795617406912,
       "tag": "0001_harden_accounts",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1795622872721,
+      "tag": "0002_productive_sugar_man",
+      "breakpoints": true
     }
   ]
 }
