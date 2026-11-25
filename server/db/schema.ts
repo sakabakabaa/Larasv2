@@ -723,6 +723,43 @@ export const chatThreadReads = pgTable(
   (table) => [uniqueIndex('chat_thread_reads_thread_user_uq').on(table.threadId, table.userId)]
 );
 
+export const guestSupportThreads = pgTable('guest_support_threads', {
+  id: text('id').primaryKey(),
+  ref: text('ref').notNull().unique(),
+  tokenHash: text('token_hash').notNull(),
+  nimHash: text('nim_hash').notNull(),
+  studentId: text('student_id').references(() => users.id, { onDelete: 'set null' }),
+  status: text('status').notNull().default('open'),
+  verifiedBy: text('verified_by'),
+  ...timestamps,
+}, (table) => [index('guest_support_threads_student_id_idx').on(table.studentId), index('guest_support_threads_nim_hash_idx').on(table.nimHash), check('guest_support_threads_status_check', sql`${table.status} IN ('open', 'held', 'resolved')`)]);
+
+export const guestSupportMessages = pgTable('guest_support_messages', {
+  id: text('id').primaryKey(),
+  threadId: text('thread_id').notNull().references(() => guestSupportThreads.id, { onDelete: 'cascade' }),
+  senderId: text('sender_id'),
+  senderName: text('sender_name').notNull(),
+  senderRole: text('sender_role').notNull(),
+  body: text('body').notNull(),
+  createdAtLabel: text('created_at_label').notNull(),
+  ...timestamps,
+}, (table) => [index('guest_support_messages_thread_id_idx').on(table.threadId), check('guest_support_messages_sender_role_check', sql`${table.senderRole} IN ('guest', 'lecturer')`)]);
+
+export const guestSupportReads = pgTable('guest_support_reads', {
+  id: text('id').primaryKey(),
+  threadId: text('thread_id').notNull().references(() => guestSupportThreads.id, { onDelete: 'cascade' }),
+  lecturerId: text('lecturer_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  lastReadAt: timestamp('last_read_at', { withTimezone: true }).notNull().defaultNow(),
+  ...timestamps,
+}, (table) => [uniqueIndex('guest_support_reads_thread_lecturer_uq').on(table.threadId, table.lecturerId)]);
+
+export const supportEvents = pgTable('support_events', {
+  id: text('id').primaryKey(),
+  kind: text('kind').notNull(),
+  nimHash: text('nim_hash'),
+  ...timestamps,
+}, (table) => [check('support_events_kind_check', sql`${table.kind} IN ('chat_unknown_nim')`)]);
+
 // ==========================================
 // 8. AUDIT LOGS & AI SETTINGS
 // ==========================================

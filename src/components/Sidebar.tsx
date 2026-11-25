@@ -9,6 +9,7 @@ import {
   FileText,
   FolderOpen,
   GraduationCap,
+  LifeBuoy,
   LayoutDashboard,
   LogOut,
   MessageCircle,
@@ -62,6 +63,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     logout,
     getNeedsGradingQueue,
     announcements,
+    supportUnreadCount,
   } = useLMS();
 
   const [avatarFailed, setAvatarFailed] = useState(false);
@@ -148,6 +150,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
     },
     ...(role === 'dosen'
       ? [
+          {
+            id: 'support',
+            label: 'Support Inbox',
+            icon: LifeBuoy,
+            badge: supportUnreadCount > 0 ? supportUnreadCount : undefined,
+            active: route.view === 'support',
+            onClick: () => navigate({ view: 'support' }),
+          },
           {
             id: 'analytics',
             label: 'Analytics',

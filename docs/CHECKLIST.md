@@ -27,15 +27,15 @@ Legend: `[x]` present, `[~]` partial, `[ ]` not done. Update this file in the sa
 - [x] `rosterLogic.ts`, batches of 200, retry subset, tests
 
 ### 4. Guest support chat
-- [ ] Token based start (`ref` + hashed `token`), NIM never accepted after start
-- [ ] `SUPPORT_HASH_KEY`, fail closed
-- [ ] Unknown NIM: phantom token, hashed counter event only
-- [ ] Guest poll returns staff replies only, held maps to open
-- [ ] Adaptive latency padding on start, poll, message
-- [ ] Limits (per IP, global, per NIM, per token) and held queue
-- [ ] Secret redaction
-- [ ] Lecturer inbox: unread badge, read on open, reply, resolve, release, reset link after verify
-- [ ] Guest popup: polling schedule, backoff, cross-tab lease
+- [x] Token based start (`ref` + hashed `token`), NIM never accepted after start
+- [x] `SUPPORT_HASH_KEY`, fail closed
+- [x] Unknown NIM: phantom token, hashed counter event only
+- [x] Guest poll returns staff replies only, held maps to open
+- [x] Adaptive latency padding on start, poll, message
+- [x] Limits (per IP, global, per NIM, per token) and held queue
+- [x] Secret redaction
+- [x] Lecturer inbox: unread badge, read on open, reply, resolve, release, reset link after verify
+- [x] Guest popup: polling schedule, backoff, cross-tab lease
 
 ### 5. Live class
 - [ ] `joinUntil` window and closed state

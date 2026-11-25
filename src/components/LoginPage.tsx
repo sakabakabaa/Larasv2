@@ -35,6 +35,8 @@ interface GuestMessage {
   createdAt: string;
 }
 
+interface GuestSession { ref: string; token: string }
+
 export const LoginPage: React.FC<LoginPageProps> = ({ initialResetToken }) => {
   const { workspaceClaimed, login, bootstrapWorkspace, pushToast } = useLMS();
 
@@ -57,25 +59,30 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialResetToken }) => {
   // Guest Support Chat Popup (Tamu)
   const [supportOpen, setSupportOpen] = useState(false);
   const [guestNim, setGuestNim] = useState('');
-  const [guestNimLocked, setGuestNimLocked] = useState(false);
+  const [guestSession, setGuestSession] = useState<GuestSession | null>(null);
   const [guestInput, setGuestInput] = useState('');
   const [guestMessages, setGuestMessages] = useState<GuestMessage[]>([]);
   const [guestUnread, setGuestUnread] = useState(0);
   const [guestNotice, setGuestNotice] = useState('');
-  const [guestWsLive, setGuestWsLive] = useState(false);
   const guestEndRef = useRef<HTMLDivElement | null>(null);
-  const supportOpenRef = useRef(supportOpen);
+  const guestMessagesRef = useRef(guestMessages);
+  const closedSince = useRef<number | null>(null);
+
+  useEffect(() => { guestMessagesRef.current = guestMessages; }, [guestMessages]);
 
   useEffect(() => {
-    supportOpenRef.current = supportOpen;
-    if (supportOpen && guestUnread > 0 && guestNim.trim()) {
-      setGuestUnread(0);
-      apiRequest('/api/support/guest/read', {
-        method: 'POST',
-        body: { nim: guestNim.trim() },
-      }).catch(() => {});
-    }
-  }, [supportOpen, guestUnread, guestNim]);
+    try {
+      const raw = sessionStorage.getItem('laras-guest-support');
+      if (!raw) return;
+      const session = JSON.parse(raw) as GuestSession;
+      if (!session.ref || !session.token) return;
+      setGuestSession(session);
+      const messages = JSON.parse(sessionStorage.getItem(`laras-guest-support-messages:${session.ref}`) || '[]') as GuestMessage[];
+      setGuestMessages(messages.filter((message) => message.sender === 'guest').slice(-100));
+    } catch { /* storage may be unavailable or malformed */ }
+  }, []);
+
+  useEffect(() => { closedSince.current = supportOpen ? null : (closedSince.current ?? Date.now()); }, [supportOpen]);
 
   useEffect(() => {
     if (supportOpen) {
@@ -83,86 +90,43 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialResetToken }) => {
     }
   }, [supportOpen, guestMessages.length]);
 
-  // Live WebSocket stream for Guest Support replies (privacy-preserving: unknown NIMs stay silent)
   useEffect(() => {
-    const cleanNim = guestNim.trim();
-    if (!guestNimLocked || !cleanNim) {
-      setGuestWsLive(false);
-      return;
-    }
-
-    let cancelled = false;
-    let ws: WebSocket | null = null;
-    let reconnectTimer: number | null = null;
-    let backoffMs = 1000;
-
-    const connect = () => {
-      if (cancelled) return;
-      const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      try {
-        ws = new WebSocket(`${protocol}//${window.location.host}/ws/chat`);
-      } catch {
-        return;
-      }
-
-      ws.onopen = () => {
-        if (cancelled || !ws) return;
-        backoffMs = 1000;
-        ws.send(JSON.stringify({ type: 'guest_auth', nim: cleanNim }));
-      };
-
-      ws.onmessage = (ev) => {
-        if (cancelled) return;
+    if (!guestSession) return;
+    let stopped = false;
+    let failures = 0;
+    let timer = 0;
+    const owner = `${Date.now()}-${Math.random()}`;
+    const run = async () => {
+      if (stopped) return;
+      const isOpen = supportOpen;
+      if (!isOpen && closedSince.current !== null && Date.now() - closedSince.current >= 30 * 60_000) return;
+      if (document.visibilityState !== 'visible') { timer = window.setTimeout(run, isOpen ? 10_000 : 60_000); return; }
+      {
         try {
-          const payload = JSON.parse(String(ev.data)) as {
-            type?: string;
-            message?: GuestMessage;
-          };
-          if (payload.type === 'guest:ready') {
-            setGuestWsLive(true);
-          } else if (payload.type === 'guest:message' && payload.message) {
-            const incoming = payload.message;
-            setGuestMessages((prev) =>
-              prev.some((m) => m.id === incoming.id) ? prev : [...prev, incoming]
-            );
-            if (incoming.sender === 'lecturer') {
-              if (supportOpenRef.current) {
-                apiRequest('/api/support/guest/read', {
-                  method: 'POST',
-                  body: { nim: cleanNim },
-                }).catch(() => {});
-              } else {
-                setGuestUnread((n) => n + 1);
-              }
-            }
-          }
-        } catch {
-          // ignore malformed frames
-        }
-      };
-
-      ws.onclose = () => {
-        setGuestWsLive(false);
-        if (!cancelled) {
-          reconnectTimer = window.setTimeout(() => {
-            backoffMs = Math.min(backoffMs * 2, 10000);
-            connect();
-          }, backoffMs);
-        }
-      };
-
-      ws.onerror = () => {
-        ws?.close();
-      };
+          const key = `laras-guest-support-lease:${guestSession.ref}`;
+          const lease = JSON.parse(localStorage.getItem(key) || 'null') as { owner?: string; expiresAt?: number } | null;
+          if (lease?.owner !== owner && (lease?.expiresAt ?? 0) > Date.now()) { timer = window.setTimeout(run, 60_000); return; }
+          localStorage.setItem(key, JSON.stringify({ owner, expiresAt: Date.now() + 90_000 }));
+        } catch { /* storage can be blocked */ }
+      }
+      try {
+        const data = await apiRequest<{ status: string; messages: GuestMessage[] }>(`/api/support/guest/poll?ref=${encodeURIComponent(guestSession.ref)}`, { headers: { 'X-Support-Token': guestSession.token } });
+        const known = new Set(guestMessagesRef.current.map((message) => message.id));
+        const incoming = data.messages.filter((message) => !known.has(message.id));
+        setGuestMessages((previous) => [...previous.filter((message) => message.sender === 'guest'), ...data.messages].slice(-100));
+        if (!isOpen && incoming.length) setGuestUnread((count) => count + incoming.length);
+        if (isOpen) setGuestUnread(0);
+        failures = 0;
+      } catch { failures += 1; }
+      const base = isOpen ? 10_000 : 60_000;
+      timer = window.setTimeout(run, Math.min(300_000, base * 2 ** Math.min(failures, 10)));
     };
-
-    connect();
+    timer = window.setTimeout(run, supportOpen ? 10_000 : 60_000);
     return () => {
-      cancelled = true;
-      if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
-      ws?.close();
+      stopped = true;
+      window.clearTimeout(timer);
     };
-  }, [guestNimLocked, guestNim]);
+  }, [guestSession, supportOpen]);
 
   useEffect(() => {
     if (initialResetToken) {
@@ -237,45 +201,31 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialResetToken }) => {
     }
   };
 
-  // Load guest support replies for entered NIM
-  const loadGuestSupport = async (nim: string) => {
-    if (!nim.trim()) return;
-    try {
-      const data = await apiRequest<{ messages: GuestMessage[]; unreadCount: number }>(
-        `/api/support/guest?nim=${encodeURIComponent(nim.trim())}`
-      );
-      setGuestMessages(data.messages);
-      setGuestUnread(data.unreadCount);
-      setGuestNimLocked(true);
-      if (data.unreadCount > 0) {
-        apiRequest('/api/support/guest/read', {
-          method: 'POST',
-          body: { nim: nim.trim() },
-        }).catch(() => {});
-      }
-    } catch {
-      setGuestNimLocked(true);
-    }
-  };
-
   const handleSendGuestMessage = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!guestNim.trim() || !guestInput.trim()) return;
+    if ((!guestSession && !guestNim.trim()) || !guestInput.trim()) return;
     const text = guestInput.trim();
     setGuestInput('');
     try {
-      const data = await apiRequest<{ message: GuestMessage; statusNotice: string }>(
-        '/api/support/guest',
-        {
-          method: 'POST',
-          body: { nim: guestNim.trim(), message: text },
-        }
-      );
-      setGuestMessages((prev) =>
-        prev.some((m) => m.id === data.message.id) ? prev : [...prev, data.message]
-      );
+      let session = guestSession;
+      if (!session) {
+        session = await apiRequest<GuestSession>('/api/support/guest/start', { method: 'POST', body: { nim: guestNim.trim(), message: text } });
+        setGuestSession(session);
+        try { sessionStorage.setItem('laras-guest-support', JSON.stringify(session)); } catch { /* storage may be unavailable */ }
+        const own = { id: `local-${Date.now()}`, sender: 'guest' as const, senderName: 'Guest', body: text, createdAt: new Date().toISOString() };
+        setGuestMessages([own]);
+        try { sessionStorage.setItem(`laras-guest-support-messages:${session.ref}`, JSON.stringify([own])); } catch { /* storage may be unavailable */ }
+        setGuestNotice('Message received. A lecturer will reply here if the account is registered.');
+        return;
+      }
+      const data = await apiRequest<{ message: GuestMessage; statusNotice: string }>('/api/support/guest/message', { method: 'POST', body: { ...session, message: text } });
+      const own = { ...data.message, sender: 'guest' as const };
+      setGuestMessages((prev) => {
+        const next = [...prev, own].slice(-100);
+        try { sessionStorage.setItem(`laras-guest-support-messages:${session!.ref}`, JSON.stringify(next.filter((message) => message.sender === 'guest'))); } catch { /* storage may be unavailable */ }
+        return next;
+      });
       setGuestNotice(data.statusNotice);
-      setGuestNimLocked(true);
     } catch (err) {
       setGuestNotice(err instanceof Error ? err.message : 'Could not send message.');
     }
@@ -297,9 +247,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialResetToken }) => {
             <MessageSquare className="w-3.5 h-3.5 text-[var(--brand-text)]" />
             <span>Contact Support (Tamu)</span>
             {guestUnread > 0 && (
-              <span className="px-1.5 py-0.5 rounded-full bg-[var(--brand-action)] text-white font-mono-tabular text-[10px]">
-                {guestUnread}
-              </span>
+              <span aria-label="Unread support reply" className="w-2 h-2 rounded-full bg-[var(--brand-action)]" />
             )}
           </button>
         </div>
@@ -603,16 +551,8 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialResetToken }) => {
             <div>
               <p className="text-sm font-semibold flex items-center gap-2">
                 <span>LARAS Live Support</span>
-                {guestWsLive && (
-                  <span className="inline-flex items-center gap-1 text-[10px] font-medium text-[#3dd68c]">
-                    <span className="w-1.5 h-1.5 rounded-full bg-[#3dd68c]" />
-                    Live
-                  </span>
-                )}
               </p>
-              <p className="text-[11px] text-[#c3ccd8]">
-                Enter your NIM to chat live with faculty support
-              </p>
+              <p className="text-[11px] text-[#c3ccd8]">Send a message to contact support</p>
             </div>
             <button
               onClick={() => setSupportOpen(false)}
@@ -628,20 +568,13 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialResetToken }) => {
               <input
                 type="text"
                 value={guestNim}
+                disabled={Boolean(guestSession)}
                 onChange={(e) => {
                   setGuestNim(e.target.value);
-                  setGuestNimLocked(false);
                 }}
                 placeholder="Enter your NIM (e.g. 230610042)"
                 className="flex-1 px-3 py-1.5 text-sm font-mono-tabular bg-[var(--bg-surface)] text-[var(--text-ink)] placeholder:text-[var(--text-ink-3)] border border-[var(--border-strong)] rounded-lg focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]"
               />
-              <button
-                type="button"
-                onClick={() => loadGuestSupport(guestNim)}
-                className="px-3 py-1.5 text-xs font-medium bg-[var(--bg-surface)] hover:bg-[var(--bg-surface-3)] text-[var(--text-ink)] border border-[var(--border-strong)] rounded-lg whitespace-nowrap"
-              >
-                Connect
-              </button>
             </div>
             {guestUnread > 0 && (
               <p className="text-xs font-medium text-[var(--brand-text)]">
@@ -653,9 +586,9 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialResetToken }) => {
           <div className="h-56 overflow-y-auto p-4 space-y-3 bg-[var(--bg-surface)]">
             {guestMessages.length === 0 ? (
               <p className="text-xs text-[var(--text-ink-3)] text-center py-8">
-                {guestNimLocked
-                  ? 'Connected live. Send a message below and a lecturer will reply here in real time.'
-                  : 'Enter your NIM and write your question below (for example: password reset or roster activation).'}
+                {guestSession
+                  ? 'Your support conversation is ready.'
+                  : 'Enter your NIM and message. If it is registered, a lecturer can reply here.'}
               </p>
             ) : (
               guestMessages.map((m) => {
@@ -729,7 +662,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialResetToken }) => {
             />
             <button
               type="submit"
-              disabled={!guestNim.trim() || !guestInput.trim()}
+              disabled={(!guestSession && !guestNim.trim()) || !guestInput.trim()}
               aria-label="Send support message"
               className="p-2 btn-brand disabled:opacity-40 rounded-lg"
             >

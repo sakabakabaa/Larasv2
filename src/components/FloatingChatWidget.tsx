@@ -150,6 +150,7 @@ export const FloatingChatWidget: React.FC = () => {
     setChatOpen,
     openChatThreadId,
     setOpenChatThreadId,
+    supportUnreadCount,
   } = useLMS();
 
   const [threads, setThreads] = useState<ChatThreadView[]>([]);
@@ -388,8 +389,8 @@ export const FloatingChatWidget: React.FC = () => {
   );
 
   const guestUnread = useMemo(
-    () => threads.filter((t) => t.kind === 'guest').reduce((sum, t) => sum + t.unreadCount, 0),
-    [threads]
+    () => supportUnreadCount,
+    [supportUnreadCount]
   );
 
   const filteredThreads = useMemo(() => {
@@ -546,7 +547,7 @@ export const FloatingChatWidget: React.FC = () => {
       setResetBanner((prev) => (prev ? { ...prev, copied: true } : prev));
       pushToast('Reset link copied to clipboard', 'success');
     } catch {
-      pushToast('Copy failed — select token manually', 'info');
+      pushToast('Copy failed. Select the token manually.', 'info');
     }
   };
 
@@ -703,7 +704,7 @@ export const FloatingChatWidget: React.FC = () => {
               { id: 'all', label: 'All' },
               { id: 'course', label: 'Courses' },
               { id: 'dm', label: 'Direct' },
-              ...(role === 'dosen' ? [{ id: 'guest' as const, label: 'Guest' }] : []),
+              ...(role === 'dosen' ? [{ id: 'guest' as const, label: 'Support' }] : []),
             ] as const
           ).map((tab) => {
             const active = filterTab === tab.id;
@@ -711,7 +712,7 @@ export const FloatingChatWidget: React.FC = () => {
               <button
                 key={tab.id}
                 type="button"
-                onClick={() => setFilterTab(tab.id)}
+                onClick={() => tab.id === 'guest' ? navigate({ view: 'support' }) : setFilterTab(tab.id)}
                 className={`flex-1 py-1 px-2 rounded-lg text-[11px] font-medium transition-colors flex items-center justify-center gap-1 whitespace-nowrap ${
                   active
                     ? 'bg-[#14181f] dark:bg-[#272e38] dark:border dark:border-[var(--border-strong)] text-white'
@@ -754,7 +755,7 @@ export const FloatingChatWidget: React.FC = () => {
             const previewText = lastMsg
               ? lastMsg.body ||
                 (lastMsg.attachment ? `Attachment: ${lastMsg.attachment.name}` : '')
-              : 'No messages yet — say hello';
+              : 'No messages yet. Say hello.';
             const online = isThreadCounterpartOnline(thread);
 
             return (
@@ -851,8 +852,7 @@ export const FloatingChatWidget: React.FC = () => {
     }
 
     const counterpartOnline = isThreadCounterpartOnline(activeThread);
-    const showLecturerActions =
-      role === 'dosen' && (activeThread.kind === 'dm' || activeThread.kind === 'guest');
+    const showLecturerActions = role === 'dosen' && activeThread.kind === 'dm';
 
     return (
       <div className="flex-1 min-w-0 flex flex-col h-full bg-[#F8FAFC]">
