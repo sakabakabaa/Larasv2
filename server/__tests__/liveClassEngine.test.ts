@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import type { ActivityElement } from '../../src/types/lms.ts';
 import { scoreLiveAnswers } from '../../src/shared/liveScoring.ts';
+import { INITIAL_LIVE_SESSIONS } from '../../src/data/seedData.ts';
 import { createAutosaver, type AutosaveOptions } from '../../src/utils/autosave.ts';
 import { liveAnswerIssue } from '../../src/utils/answerCompleteness.ts';
 import { classifySaveError } from '../../src/utils/saveError.ts';
