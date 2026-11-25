@@ -15,6 +15,27 @@
       "when": 1795617406912,
       "tag": "0001_harden_accounts",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1795623028214,
+      "tag": "0002_purple_revanche",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1795623059504,
+      "tag": "0003_ambiguous_shaman",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1795623856362,
+      "tag": "0004_bouncy_starfox",
+      "breakpoints": true
     }
   ]
 }

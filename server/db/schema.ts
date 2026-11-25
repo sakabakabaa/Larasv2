@@ -753,10 +753,13 @@ export const aiProviders = pgTable(
   'ai_providers',
   {
     id: text('id').primaryKey(),
+    ownerId: text('owner_id'),
     name: text('name').notNull(),
     kind: text('kind').notNull(),
     baseUrl: text('base_url'),
     model: text('model').notNull(),
+    encryptedApiKey: text('encrypted_api_key'),
+    apiKeyHint: text('api_key_hint'),
     ...timestamps,
   },
   (table) => [
@@ -769,7 +772,18 @@ export const aiProviders = pgTable(
 
 export const aiSettings = pgTable('ai_settings', {
   id: text('id').primaryKey(),
+  defaultProviderId: text('default_provider_id'),
   routing: jsonb('routing').notNull(),
   usage: jsonb('usage').notNull(),
   ...timestamps,
 });
+
+export const aiUsageDaily = pgTable('ai_usage_daily', {
+  id: text('id').primaryKey(),
+  lecturerId: text('lecturer_id').notNull(),
+  feature: text('feature').notNull(),
+  day: text('day').notNull(),
+  requests: integer('requests').notNull().default(0),
+  estimatedTokens: integer('estimated_tokens').notNull().default(0),
+  ...timestamps,
+}, (table) => [uniqueIndex('ai_usage_daily_lecturer_feature_day_uq').on(table.lecturerId, table.feature, table.day)]);

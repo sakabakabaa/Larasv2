@@ -1,0 +1,1 @@
+ALTER TABLE "ai_settings" ADD COLUMN "default_provider_id" text;
