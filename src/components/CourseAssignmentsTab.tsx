@@ -5,6 +5,7 @@ import {
   ClipboardCheck,
   Copy,
   FileScan,
+  LayoutGrid,
   Plus,
   Sparkles,
   Upload,
@@ -100,10 +101,10 @@ export const CourseAssignmentsTab: React.FC<{ course: Course }> = ({ course }) =
     }
   };
 
-  const handleCreate = (e: React.FormEvent) => {
+  const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!title.trim()) return;
-    addAssignment(course.id, {
+    const created = await addAssignment(course.id, {
       title,
       category,
       dueDate,
@@ -117,6 +118,7 @@ export const CourseAssignmentsTab: React.FC<{ course: Course }> = ({ course }) =
         .filter(Boolean),
       criteria,
     });
+    if (!created) return;
     setCreateOpen(false);
     setTitle('');
     setBrief('');
@@ -166,38 +168,70 @@ export const CourseAssignmentsTab: React.FC<{ course: Course }> = ({ course }) =
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="text-base font-semibold text-gray-900">Assignments (Tugas)</h2>
-          <p className="text-xs text-gray-500 mt-0.5 tabular-nums">
+          <h2 className="text-base font-semibold text-[var(--text-ink)]">Assignments (Tugas)</h2>
+          <p className="text-xs text-[var(--text-ink-3)] mt-0.5 tabular-nums">
             {courseAssignments.length} published in {course.code}
           </p>
         </div>
         {role === 'dosen' && (
-          <button
-            type="button"
-            onClick={() => setCreateOpen(true)}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-medium bg-indigo-700 text-white hover:bg-indigo-800 whitespace-nowrap"
-          >
-            <Plus className="w-4 h-4" />
-            New Assignment
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={async () => {
+                const created = await addAssignment(course.id, {
+                  title: `Interactive Assignment ${courseAssignments.length + 1}`,
+                  category: 'Assignments',
+                  dueDate: TODAY_ISO,
+                  dueTime: '11:59 PM',
+                  points: 40,
+                  allowedAttempts: 2,
+                  brief: 'Complete the interactive activity blocks below.',
+                  instructions: ['Complete every prompt and check your work before submitting.'],
+                  criteria: [
+                    { title: 'Conceptual Rigor', maxPoints: 20 },
+                    { title: 'Analysis & Clarity', maxPoints: 20 },
+                  ],
+                });
+                if (!created) return;
+                navigate({
+                  view: 'builder',
+                  courseId: course.id,
+                  targetType: 'assignment',
+                  targetId: created.id,
+                });
+              }}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold bg-[var(--bg-surface)] border border-[var(--border-subtle)] hover:border-[var(--brand-action)]/50 text-[var(--text-ink-2)] hover:text-[var(--brand-text)] transition-colors whitespace-nowrap"
+            >
+              <LayoutGrid className="w-3.5 h-3.5 text-[var(--brand-text)]" />
+              Visual Builder
+            </button>
+            <button
+              type="button"
+              onClick={() => setCreateOpen(true)}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-medium bg-[var(--brand-action)] text-white hover:bg-[var(--brand-action-hover)] whitespace-nowrap"
+            >
+              <Plus className="w-4 h-4" />
+              New Assignment
+            </button>
+          </div>
         )}
       </div>
 
       {courseAssignments.length === 0 ? (
-        <div className="bg-white border border-gray-200 rounded-xl p-10 text-center">
-          <p className="text-sm text-gray-600">No assignments yet.</p>
+        <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl p-10 text-center">
+          <p className="text-sm text-[var(--text-ink-2)]">No assignments yet.</p>
           {role === 'dosen' && (
             <button
               type="button"
               onClick={() => setCreateOpen(true)}
-              className="mt-3 px-4 py-2 rounded-lg text-xs font-medium bg-indigo-700 text-white"
+              className="mt-3 px-4 py-2 rounded-lg text-xs font-medium bg-[var(--brand-action)] text-white"
             >
               + New Assignment
             </button>
           )}
         </div>
       ) : (
-        <div className="bg-white border border-gray-200 rounded-xl divide-y divide-gray-100 overflow-hidden">
+        <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl divide-y divide-[var(--border-subtle)] overflow-hidden">
           {courseAssignments.map((asg) => {
             const sub = getStudentSubmission(asg.id);
             const status = getStudentAssignmentStatus(asg, sub);
@@ -213,16 +247,16 @@ export const CourseAssignmentsTab: React.FC<{ course: Course }> = ({ course }) =
                 onClick={() =>
                   navigate({ view: 'assignment', courseId: course.id, assignmentId: asg.id })
                 }
-                className="p-4 sm:px-5 hover:bg-gray-50/80 transition-colors cursor-pointer flex flex-col md:flex-row md:items-center justify-between gap-3"
+                className="p-4 sm:px-5 hover:bg-[var(--bg-surface-2)]/80 transition-colors cursor-pointer flex flex-col md:flex-row md:items-center justify-between gap-3"
               >
                 <div className="min-w-0 space-y-1">
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="px-2 py-0.5 rounded bg-gray-100 text-gray-700 text-[11px] font-medium">
+                    <span className="px-2 py-0.5 rounded bg-[var(--bg-surface-3)] text-[var(--text-ink-2)] text-[11px] font-medium">
                       {asg.category}
                     </span>
-                    <h3 className="text-sm font-semibold text-gray-900 truncate">{asg.title}</h3>
+                    <h3 className="text-sm font-semibold text-[var(--text-ink)] truncate">{asg.title}</h3>
                   </div>
-                  <p className="text-xs text-gray-500 tabular-nums">
+                  <p className="text-xs text-[var(--text-ink-3)] tabular-nums">
                     Due {formatDueLabel(asg.dueDate, asg.dueTime)} · {asg.points} pts ·{' '}
                     {asg.allowedAttempts} attempt{asg.allowedAttempts > 1 ? 's' : ''} allowed
                   </p>
@@ -237,7 +271,7 @@ export const CourseAssignmentsTab: React.FC<{ course: Course }> = ({ course }) =
                     >
                       {status.label}
                     </span>
-                    <span className="text-xs font-medium text-indigo-700 whitespace-nowrap">
+                    <span className="text-xs font-medium text-[var(--brand-text)] whitespace-nowrap">
                       {sub?.status === 'submitted' || sub?.status === 'graded' ? 'View →' : 'Hand In →'}
                     </span>
                   </div>
@@ -246,9 +280,25 @@ export const CourseAssignmentsTab: React.FC<{ course: Course }> = ({ course }) =
                     className="flex flex-wrap items-center gap-2 shrink-0"
                     onClick={(e) => e.stopPropagation()}
                   >
-                    <span className="text-xs font-mono text-gray-600 tabular-nums mr-1">
+                    <span className="text-xs font-mono text-[var(--text-ink-2)] tabular-nums mr-1">
                       {submittedCount}/{students.length} handed in
                     </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        navigate({
+                          view: 'builder',
+                          courseId: course.id,
+                          targetType: 'assignment',
+                          targetId: asg.id,
+                        })
+                      }
+                      title="Open in Visual Builder"
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md text-xs font-semibold bg-[var(--brand-tint)] text-[var(--brand-text)] hover:bg-[var(--brand-tint)] whitespace-nowrap transition-colors"
+                    >
+                      <LayoutGrid className="w-3.5 h-3.5" />
+                      Builder
+                    </button>
                     <button
                       type="button"
                       onClick={() => {
@@ -257,7 +307,7 @@ export const CourseAssignmentsTab: React.FC<{ course: Course }> = ({ course }) =
                         pushToast(`Copied public token link (?tugas=${asg.publicToken})`, 'success');
                       }}
                       title="Copy tokenized direct link"
-                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md text-xs font-medium border border-gray-200 text-gray-700 hover:bg-gray-50 whitespace-nowrap"
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md text-xs font-medium border border-[var(--border-subtle)] text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)] whitespace-nowrap"
                     >
                       <Copy className="w-3.5 h-3.5" />
                       Link
@@ -265,7 +315,7 @@ export const CourseAssignmentsTab: React.FC<{ course: Course }> = ({ course }) =
                     <button
                       type="button"
                       onClick={() => setPaperAsg(asg)}
-                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md text-xs font-medium border border-gray-200 text-gray-700 hover:bg-gray-50 whitespace-nowrap"
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md text-xs font-medium border border-[var(--border-subtle)] text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)] whitespace-nowrap"
                     >
                       <FileScan className="w-3.5 h-3.5" />
                       Paper Scan
@@ -273,7 +323,7 @@ export const CourseAssignmentsTab: React.FC<{ course: Course }> = ({ course }) =
                     <button
                       type="button"
                       onClick={() => setInsightsAsg(asg)}
-                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md text-xs font-medium border border-gray-200 text-gray-700 hover:bg-gray-50 whitespace-nowrap"
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md text-xs font-medium border border-[var(--border-subtle)] text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)] whitespace-nowrap"
                     >
                       <BarChart2 className="w-3.5 h-3.5" />
                       Insights
@@ -285,8 +335,8 @@ export const CourseAssignmentsTab: React.FC<{ course: Course }> = ({ course }) =
                       }
                       className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-md text-xs font-medium whitespace-nowrap ${
                         queueCount > 0
-                          ? 'bg-indigo-700 text-white hover:bg-indigo-800'
-                          : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
+                          ? 'bg-[var(--brand-action)] text-white hover:bg-[var(--brand-action-hover)]'
+                          : 'bg-[var(--bg-surface-3)] text-[var(--text-ink-2)] hover:bg-[var(--border-strong)]'
                       }`}
                     >
                       <ClipboardCheck className="w-3.5 h-3.5" />
@@ -303,13 +353,13 @@ export const CourseAssignmentsTab: React.FC<{ course: Course }> = ({ course }) =
       {/* Create Assignment + AI Draft Modal */}
       {createOpen && role === 'dosen' && (
         <div className="fixed inset-0 z-50 bg-gray-900/40 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white border border-gray-200 rounded-2xl shadow-xl max-w-2xl w-full max-h-[90vh] flex flex-col overflow-hidden">
-            <div className="px-6 py-4 border-b border-gray-100 flex items-center justify-between">
-              <h3 className="text-base font-semibold text-gray-900">New Assignment (Tugas)</h3>
+          <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl shadow-xl max-w-2xl w-full max-h-[90vh] flex flex-col overflow-hidden">
+            <div className="px-6 py-4 border-b border-[var(--border-subtle)] flex items-center justify-between">
+              <h3 className="text-base font-semibold text-[var(--text-ink)]">New Assignment (Tugas)</h3>
               <button
                 type="button"
                 onClick={() => setCreateOpen(false)}
-                className="p-1.5 rounded-lg text-gray-500 hover:bg-gray-100"
+                className="p-1.5 rounded-lg text-[var(--text-ink-3)] hover:bg-[var(--bg-surface-3)]"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -317,8 +367,8 @@ export const CourseAssignmentsTab: React.FC<{ course: Course }> = ({ course }) =
 
             <form onSubmit={handleCreate} className="p-6 overflow-y-auto space-y-4">
               {/* AI Draft Assistant Strip */}
-              <div className="p-3.5 rounded-xl bg-indigo-50/70 border border-indigo-200/80 space-y-2">
-                <div className="flex items-center gap-1.5 text-xs font-semibold text-indigo-900">
+              <div className="p-3.5 rounded-xl bg-[var(--brand-tint-soft)] border border-[var(--brand-action)]/25/80 space-y-2">
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--text-ink)]">
                   <Sparkles className="w-3.5 h-3.5" />
                   Draft with AI & Suggest Rubric (Editable before publishing)
                 </div>
@@ -327,13 +377,13 @@ export const CourseAssignmentsTab: React.FC<{ course: Course }> = ({ course }) =
                     value={aiTopicPrompt}
                     onChange={(e) => setAiTopicPrompt(e.target.value)}
                     placeholder="e.g., Regression residuals & diagnostic plots case study"
-                    className="flex-1 px-3 py-1.5 rounded-lg border border-indigo-200 bg-white text-xs"
+                    className="flex-1 px-3 py-1.5 rounded-lg border border-[var(--brand-action)]/25 bg-[var(--bg-surface)] text-xs"
                   />
                   <button
                     type="button"
                     disabled={aiDrafting}
                     onClick={handleAiDraftAssignment}
-                    className="px-3.5 py-1.5 rounded-lg text-xs font-medium bg-indigo-700 text-white hover:bg-indigo-800 disabled:opacity-50 whitespace-nowrap"
+                    className="px-3.5 py-1.5 rounded-lg text-xs font-medium bg-[var(--brand-action)] text-white hover:bg-[var(--brand-action-hover)] disabled:opacity-50 whitespace-nowrap"
                   >
                     {aiDrafting ? 'Drafting...' : 'AI Draft & Rubric'}
                   </button>
@@ -342,21 +392,21 @@ export const CourseAssignmentsTab: React.FC<{ course: Course }> = ({ course }) =
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div className="sm:col-span-2">
-                  <label className="block text-xs font-medium text-gray-700 mb-1">Title</label>
+                  <label className="block text-xs font-medium text-[var(--text-ink-2)] mb-1">Title</label>
                   <input
                     required
                     value={title}
                     onChange={(e) => setTitle(e.target.value)}
                     placeholder="Lab 3: Regression Residuals"
-                    className="w-full px-3 py-2 rounded-lg border border-gray-300 text-sm"
+                    className="w-full px-3 py-2 rounded-lg border border-[var(--border-strong)] text-sm"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-gray-700 mb-1">Category</label>
+                  <label className="block text-xs font-medium text-[var(--text-ink-2)] mb-1">Category</label>
                   <select
                     value={category}
                     onChange={(e) => setCategory(e.target.value as AssignmentCategory)}
-                    className="w-full px-3 py-2 rounded-lg border border-gray-300 text-sm"
+                    className="w-full px-3 py-2 rounded-lg border border-[var(--border-strong)] text-sm"
                   >
                     <option value="Assignments">Assignments</option>
                     <option value="Quizzes">Quizzes</option>
@@ -370,58 +420,58 @@ export const CourseAssignmentsTab: React.FC<{ course: Course }> = ({ course }) =
 
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                 <div>
-                  <label className="block text-xs font-medium text-gray-700 mb-1">Due date</label>
+                  <label className="block text-xs font-medium text-[var(--text-ink-2)] mb-1">Due date</label>
                   <input
                     type="date"
                     value={dueDate}
                     onChange={(e) => setDueDate(e.target.value)}
-                    className="w-full px-2.5 py-2 rounded-lg border border-gray-300 text-xs font-mono"
+                    className="w-full px-2.5 py-2 rounded-lg border border-[var(--border-strong)] text-xs font-mono"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-gray-700 mb-1">Due time</label>
+                  <label className="block text-xs font-medium text-[var(--text-ink-2)] mb-1">Due time</label>
                   <input
                     value={dueTime}
                     onChange={(e) => setDueTime(e.target.value)}
-                    className="w-full px-2.5 py-2 rounded-lg border border-gray-300 text-xs font-mono"
+                    className="w-full px-2.5 py-2 rounded-lg border border-[var(--border-strong)] text-xs font-mono"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-gray-700 mb-1">Points</label>
+                  <label className="block text-xs font-medium text-[var(--text-ink-2)] mb-1">Points</label>
                   <input
                     type="number"
                     min={1}
                     value={points}
                     onChange={(e) => setPoints(Number(e.target.value) || 100)}
-                    className="w-full px-2.5 py-2 rounded-lg border border-gray-300 text-xs font-mono"
+                    className="w-full px-2.5 py-2 rounded-lg border border-[var(--border-strong)] text-xs font-mono"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-gray-700 mb-1">Attempts</label>
+                  <label className="block text-xs font-medium text-[var(--text-ink-2)] mb-1">Attempts</label>
                   <input
                     type="number"
                     min={1}
                     max={10}
                     value={allowedAttempts}
                     onChange={(e) => setAllowedAttempts(Number(e.target.value) || 1)}
-                    className="w-full px-2.5 py-2 rounded-lg border border-gray-300 text-xs font-mono"
+                    className="w-full px-2.5 py-2 rounded-lg border border-[var(--border-strong)] text-xs font-mono"
                   />
                 </div>
               </div>
 
               <div>
-                <label className="block text-xs font-medium text-gray-700 mb-1">Brief</label>
+                <label className="block text-xs font-medium text-[var(--text-ink-2)] mb-1">Brief</label>
                 <textarea
                   rows={2}
                   value={brief}
                   onChange={(e) => setBrief(e.target.value)}
                   placeholder="Short overview of what students should submit..."
-                  className="w-full px-3 py-2 rounded-lg border border-gray-300 text-sm"
+                  className="w-full px-3 py-2 rounded-lg border border-[var(--border-strong)] text-sm"
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-medium text-gray-700 mb-1">
+                <label className="block text-xs font-medium text-[var(--text-ink-2)] mb-1">
                   Step-by-step instructions (one per line)
                 </label>
                 <textarea
@@ -429,17 +479,17 @@ export const CourseAssignmentsTab: React.FC<{ course: Course }> = ({ course }) =
                   value={instructionsText}
                   onChange={(e) => setInstructionsText(e.target.value)}
                   placeholder={'Explain your methodology.\nAttach supporting figures or code.'}
-                  className="w-full px-3 py-2 rounded-lg border border-gray-300 text-sm"
+                  className="w-full px-3 py-2 rounded-lg border border-[var(--border-strong)] text-sm"
                 />
               </div>
 
               <div className="space-y-2">
                 <div className="flex items-center justify-between">
-                  <label className="text-xs font-medium text-gray-700">Rubric criteria</label>
+                  <label className="text-xs font-medium text-[var(--text-ink-2)]">Rubric criteria</label>
                   <button
                     type="button"
                     onClick={() => setCriteria((prev) => [...prev, { title: 'New Criterion', maxPoints: 20 }])}
-                    className="text-xs font-medium text-indigo-700 hover:underline"
+                    className="text-xs font-medium text-[var(--brand-text)] hover:underline"
                   >
                     + Add Criterion
                   </button>
@@ -453,7 +503,7 @@ export const CourseAssignmentsTab: React.FC<{ course: Course }> = ({ course }) =
                           prev.map((item, i) => (i === idx ? { ...item, title: e.target.value } : item))
                         )
                       }
-                      className="flex-1 px-2.5 py-1.5 rounded-lg border border-gray-300 text-xs"
+                      className="flex-1 px-2.5 py-1.5 rounded-lg border border-[var(--border-strong)] text-xs"
                     />
                     <input
                       type="number"
@@ -466,12 +516,12 @@ export const CourseAssignmentsTab: React.FC<{ course: Course }> = ({ course }) =
                           )
                         )
                       }
-                      className="w-20 px-2.5 py-1.5 rounded-lg border border-gray-300 text-xs font-mono"
+                      className="w-20 px-2.5 py-1.5 rounded-lg border border-[var(--border-strong)] text-xs font-mono"
                     />
                     <button
                       type="button"
                       onClick={() => setCriteria((prev) => prev.filter((_, i) => i !== idx))}
-                      className="p-1 text-gray-400 hover:text-rose-600"
+                      className="p-1 text-[var(--text-ink-3)] hover:text-rose-600"
                     >
                       <X className="w-3.5 h-3.5" />
                     </button>
@@ -479,17 +529,17 @@ export const CourseAssignmentsTab: React.FC<{ course: Course }> = ({ course }) =
                 ))}
               </div>
 
-              <div className="flex justify-end gap-2 pt-2 border-t border-gray-100">
+              <div className="flex justify-end gap-2 pt-2 border-t border-[var(--border-subtle)]">
                 <button
                   type="button"
                   onClick={() => setCreateOpen(false)}
-                  className="px-4 py-2 rounded-lg text-xs text-gray-600 hover:bg-gray-100"
+                  className="px-4 py-2 rounded-lg text-xs text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-3)]"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  className="px-4 py-2 rounded-lg text-xs font-medium bg-indigo-700 text-white hover:bg-indigo-800"
+                  className="px-4 py-2 rounded-lg text-xs font-medium bg-[var(--brand-action)] text-white hover:bg-[var(--brand-action-hover)]"
                 >
                   Publish Assignment
                 </button>
@@ -502,27 +552,27 @@ export const CourseAssignmentsTab: React.FC<{ course: Course }> = ({ course }) =
       {/* Bulk Paper Submission Drawer */}
       {paperAsg && role === 'dosen' && (
         <div className="fixed inset-0 z-50 bg-gray-900/40 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white border border-gray-200 rounded-2xl shadow-xl max-w-lg w-full overflow-hidden">
-            <div className="px-5 py-4 border-b border-gray-100 flex items-center justify-between">
+          <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl shadow-xl max-w-lg w-full overflow-hidden">
+            <div className="px-5 py-4 border-b border-[var(--border-subtle)] flex items-center justify-between">
               <div>
-                <h3 className="text-base font-semibold text-gray-900">Bulk Paper Submission</h3>
-                <p className="text-xs text-gray-500 mt-0.5">{paperAsg.title}</p>
+                <h3 className="text-base font-semibold text-[var(--text-ink)]">Bulk Paper Submission</h3>
+                <p className="text-xs text-[var(--text-ink-3)] mt-0.5">{paperAsg.title}</p>
               </div>
               <button
                 type="button"
                 onClick={() => setPaperAsg(null)}
-                className="p-1.5 rounded-lg text-gray-500 hover:bg-gray-100"
+                className="p-1.5 rounded-lg text-[var(--text-ink-3)] hover:bg-[var(--bg-surface-3)]"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
             <form onSubmit={handleSubmitPaperOnBehalf} className="p-5 space-y-4">
               <div>
-                <label className="block text-xs font-medium text-gray-700 mb-1.5">
+                <label className="block text-xs font-medium text-[var(--text-ink-2)] mb-1.5">
                   Upload handwritten scan / PDF / text
                 </label>
-                <label className="flex items-center justify-center gap-2 px-4 py-4 rounded-xl border border-dashed border-gray-300 bg-gray-50 hover:bg-gray-100 cursor-pointer text-xs text-gray-700">
-                  <Upload className="w-4 h-4 text-indigo-700" />
+                <label className="flex items-center justify-center gap-2 px-4 py-4 rounded-xl border border-dashed border-[var(--border-strong)] bg-[var(--bg-surface-2)] hover:bg-[var(--bg-surface-3)] cursor-pointer text-xs text-[var(--text-ink-2)]">
+                  <Upload className="w-4 h-4 text-[var(--brand-text)]" />
                   <span>{paperFileName || 'Choose scan or PDF'}</span>
                   <input
                     type="file"
@@ -534,13 +584,13 @@ export const CourseAssignmentsTab: React.FC<{ course: Course }> = ({ course }) =
               </div>
 
               <div>
-                <label className="block text-xs font-medium text-gray-700 mb-1">
+                <label className="block text-xs font-medium text-[var(--text-ink-2)] mb-1">
                   Matched student (auto-detected by NIM — override if needed)
                 </label>
                 <select
                   value={matchedStudentId}
                   onChange={(e) => setMatchedStudentId(e.target.value)}
-                  className="w-full px-3 py-2 rounded-lg border border-gray-300 text-sm"
+                  className="w-full px-3 py-2 rounded-lg border border-[var(--border-strong)] text-sm"
                 >
                   {students.map((s) => (
                     <option key={s.id} value={s.id}>
@@ -551,14 +601,14 @@ export const CourseAssignmentsTab: React.FC<{ course: Course }> = ({ course }) =
               </div>
 
               <div>
-                <label className="block text-xs font-medium text-gray-700 mb-1">
+                <label className="block text-xs font-medium text-[var(--text-ink-2)] mb-1">
                   Extracted text (editable before submitting)
                 </label>
                 <textarea
                   rows={5}
                   value={extractedPaperText}
                   onChange={(e) => setExtractedPaperText(e.target.value)}
-                  className="w-full px-3 py-2 rounded-lg border border-gray-300 font-mono text-xs"
+                  className="w-full px-3 py-2 rounded-lg border border-[var(--border-strong)] font-mono text-xs"
                 />
               </div>
 
@@ -566,13 +616,13 @@ export const CourseAssignmentsTab: React.FC<{ course: Course }> = ({ course }) =
                 <button
                   type="button"
                   onClick={() => setPaperAsg(null)}
-                  className="px-4 py-2 rounded-lg text-xs text-gray-600 hover:bg-gray-100"
+                  className="px-4 py-2 rounded-lg text-xs text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-3)]"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  className="px-4 py-2 rounded-lg text-xs font-medium bg-indigo-700 text-white hover:bg-indigo-800"
+                  className="px-4 py-2 rounded-lg text-xs font-medium bg-[var(--brand-action)] text-white hover:bg-[var(--brand-action-hover)]"
                 >
                   Submit on Student&apos;s Behalf
                 </button>
@@ -592,47 +642,47 @@ export const CourseAssignmentsTab: React.FC<{ course: Course }> = ({ course }) =
 
         return (
           <div className="fixed inset-0 z-50 bg-gray-900/40 backdrop-blur-xs flex items-center justify-center p-4">
-            <div className="bg-white border border-gray-200 rounded-2xl shadow-xl max-w-md w-full p-6 space-y-4">
+            <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl shadow-xl max-w-md w-full p-6 space-y-4">
               <div className="flex items-start justify-between gap-2">
                 <div>
-                  <p className="text-xs font-mono text-indigo-700">Assignment Insights</p>
-                  <h3 className="text-base font-semibold text-gray-900 mt-0.5">{insightsAsg.title}</h3>
+                  <p className="text-xs font-mono text-[var(--brand-text)]">Assignment Insights</p>
+                  <h3 className="text-base font-semibold text-[var(--text-ink)] mt-0.5">{insightsAsg.title}</h3>
                 </div>
                 <button
                   type="button"
                   onClick={() => setInsightsAsg(null)}
-                  className="p-1.5 rounded-lg text-gray-500 hover:bg-gray-100"
+                  className="p-1.5 rounded-lg text-[var(--text-ink-3)] hover:bg-[var(--bg-surface-3)]"
                 >
                   <X className="w-4 h-4" />
                 </button>
               </div>
 
               <div className="grid grid-cols-3 gap-2.5 text-center">
-                <div className="p-3 rounded-lg bg-gray-50 border border-gray-200">
-                  <p className="text-lg font-mono font-semibold text-gray-900 tabular-nums">{rate}%</p>
-                  <p className="text-[11px] text-gray-500">Submitted</p>
+                <div className="p-3 rounded-lg bg-[var(--bg-surface-2)] border border-[var(--border-subtle)]">
+                  <p className="text-lg font-mono font-semibold text-[var(--text-ink)] tabular-nums">{rate}%</p>
+                  <p className="text-[11px] text-[var(--text-ink-3)]">Submitted</p>
                 </div>
-                <div className="p-3 rounded-lg bg-amber-50 border border-amber-200/80">
-                  <p className="text-lg font-mono font-semibold text-amber-800 tabular-nums">{late.length}</p>
-                  <p className="text-[11px] text-amber-700">Late</p>
+                <div className="p-3 rounded-lg bg-[var(--semantic-warning-tint)] border border-[var(--semantic-warning)]/30/80">
+                  <p className="text-lg font-mono font-semibold text-[var(--semantic-warning)] tabular-nums">{late.length}</p>
+                  <p className="text-[11px] text-[var(--semantic-warning)]">Late</p>
                 </div>
-                <div className="p-3 rounded-lg bg-rose-50 border border-rose-200/80">
-                  <p className="text-lg font-mono font-semibold text-rose-800 tabular-nums">{Math.max(0, missing)}</p>
-                  <p className="text-[11px] text-rose-700">Missing</p>
+                <div className="p-3 rounded-lg bg-[var(--semantic-danger-tint)] border border-[var(--semantic-danger)]/30/80">
+                  <p className="text-lg font-mono font-semibold text-[var(--semantic-danger)] tabular-nums">{Math.max(0, missing)}</p>
+                  <p className="text-[11px] text-[var(--semantic-danger)]">Missing</p>
                 </div>
               </div>
 
               <div className="space-y-2">
-                <p className="text-xs font-semibold text-gray-800 flex items-center gap-1.5">
-                  <AlertCircle className="w-3.5 h-3.5 text-amber-600" />
+                <p className="text-xs font-semibold text-[var(--text-ink-2)] flex items-center gap-1.5">
+                  <AlertCircle className="w-3.5 h-3.5 text-[var(--semantic-warning)]" />
                   Common errors observed
                 </p>
                 {insightsAsg.commonErrors.length === 0 ? (
-                  <p className="text-xs text-gray-500">No recurring errors flagged yet.</p>
+                  <p className="text-xs text-[var(--text-ink-3)]">No recurring errors flagged yet.</p>
                 ) : (
                   <ul className="space-y-1.5">
                     {insightsAsg.commonErrors.map((err, i) => (
-                      <li key={i} className="text-xs text-gray-700 p-2.5 rounded-lg bg-gray-50 border border-gray-200/80">
+                      <li key={i} className="text-xs text-[var(--text-ink-2)] p-2.5 rounded-lg bg-[var(--bg-surface-2)] border border-[var(--border-subtle)]">
                         {err}
                       </li>
                     ))}
@@ -644,7 +694,7 @@ export const CourseAssignmentsTab: React.FC<{ course: Course }> = ({ course }) =
                 <button
                   type="button"
                   onClick={() => setInsightsAsg(null)}
-                  className="px-4 py-2 rounded-lg text-xs font-medium bg-indigo-700 text-white"
+                  className="px-4 py-2 rounded-lg text-xs font-medium bg-[var(--brand-action)] text-white"
                 >
                   Close
                 </button>

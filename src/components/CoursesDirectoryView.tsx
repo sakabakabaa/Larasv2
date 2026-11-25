@@ -1,12 +1,28 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { BookOpen, Plus, Radio, Users, X } from 'lucide-react';
 import { useLMS } from '../context/LMSContext';
 
 const COVER_CHOICES = [
-  { label: 'Data & Analytics', src: '/src/assets/images/course_data_science_1795599364191.jpg', color: '#3730A3' },
-  { label: 'Humanities', src: '/src/assets/images/course_world_history_1795599367208.jpg', color: '#0F766E' },
-  { label: 'Cognitive Science', src: '/src/assets/images/course_cognitive_psych_1795599365887.jpg', color: '#7C3AED' },
-  { label: 'Economics', src: '/src/assets/images/course_microeconomics_1795599370256.jpg', color: '#B45309' },
+  {
+    label: 'Data & Analytics',
+    src: '/src/assets/images/course_data_science_1795599364191.jpg',
+    color: '#b3261e',
+  },
+  {
+    label: 'Humanities',
+    src: '/src/assets/images/course_world_history_1795599367208.jpg',
+    color: '#0F766E',
+  },
+  {
+    label: 'Cognitive Science',
+    src: '/src/assets/images/course_cognitive_psych_1795599365887.jpg',
+    color: '#8B5CF6',
+  },
+  {
+    label: 'Economics',
+    src: '/src/assets/images/course_microeconomics_1795599370256.jpg',
+    color: '#F59E0B',
+  },
 ];
 
 export const CoursesDirectoryView: React.FC = () => {
@@ -22,19 +38,25 @@ export const CoursesDirectoryView: React.FC = () => {
     createCourse,
   } = useLMS();
 
+  const [filterId, setFilterId] = useState<string>('all');
   const [createOpen, setCreateOpen] = useState(false);
   const [code, setCode] = useState('');
   const [title, setTitle] = useState('');
-  const [semester, setSemester] = useState('Ganjil 2026/2027');
+  const [semester, setSemester] = useState('Fall 2026');
   const [scheduleLabel, setScheduleLabel] = useState('Mon, Wed · 09:00 AM');
   const [room, setRoom] = useState('Hall 204');
   const [coverIdx, setCoverIdx] = useState(0);
 
-  const handleCreate = (e: React.FormEvent) => {
+  const visibleCourses = useMemo(
+    () => (filterId === 'all' ? courses : courses.filter((c) => c.id === filterId)),
+    [courses, filterId]
+  );
+
+  const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!code.trim() || !title.trim()) return;
     const picked = COVER_CHOICES[coverIdx];
-    const created = createCourse({
+    const created = await createCourse({
       code,
       title,
       semester,
@@ -43,6 +65,7 @@ export const CoursesDirectoryView: React.FC = () => {
       accentColor: picked.color,
       coverImage: picked.src,
     });
+    if (!created) return;
     setCreateOpen(false);
     setCode('');
     setTitle('');
@@ -50,102 +73,155 @@ export const CoursesDirectoryView: React.FC = () => {
   };
 
   return (
-    <div className="max-w-6xl mx-auto px-5 sm:px-8 py-8 space-y-6">
+    <div className="max-w-6xl mx-auto px-5 sm:px-8 pt-5 pb-12 space-y-6">
       <header className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
-          <p className="text-xs font-medium uppercase tracking-wider text-gray-500">
-            Ganjil 2026/2027
-          </p>
-          <h1 className="text-2xl font-semibold tracking-tight text-gray-900 mt-1">
-            {role === 'dosen' ? 'Courses you teach' : 'Your enrolled courses'}
+          <p className="text-xs font-semibold text-[var(--text-ink-3)]">Fall 2026 Term</p>
+          <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-[var(--text-ink)] mt-0.5">
+            {role === 'dosen' ? 'Courses You Teach' : 'Your Courses'}
           </h1>
         </div>
         {role === 'dosen' && (
           <button
             type="button"
             onClick={() => setCreateOpen(true)}
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-sm font-medium bg-indigo-700 text-white hover:bg-indigo-800 transition-colors whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full text-sm font-semibold bg-[var(--brand-action)] hover:bg-[var(--brand-action-hover)] text-white shadow-[0_10px_24px_rgba(37,99,235,0.28)] transition-all whitespace-nowrap shrink-0"
           >
             <Plus className="w-4 h-4 shrink-0" />
-            New Course
+            <span>New Course</span>
           </button>
         )}
       </header>
 
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+      {/* Horizontal Filter Pills */}
+      <div className="flex items-center gap-2.5 overflow-x-auto no-scrollbar pb-1">
+        <button
+          type="button"
+          onClick={() => setFilterId('all')}
+          className={`px-4 py-2 rounded-full text-xs font-semibold transition-all whitespace-nowrap shrink-0 ${
+            filterId === 'all'
+              ? 'bg-[var(--brand-action)] text-white shadow-[0_6px_16px_rgba(37,99,235,0.28)]'
+              : 'bg-[var(--bg-surface)] text-[var(--text-ink-2)] shadow-[0_6px_18px_rgba(15,23,42,0.05)] hover:text-[var(--text-ink)]'
+          }`}
+        >
+          All ({courses.length})
+        </button>
         {courses.map((course) => {
+          const active = filterId === course.id;
+          return (
+            <button
+              key={course.id}
+              type="button"
+              onClick={() => setFilterId(course.id)}
+              className={`inline-flex items-center gap-2 px-4 py-2 rounded-full text-xs font-semibold transition-all whitespace-nowrap shrink-0 ${
+                active
+                  ? 'bg-[#14181f] dark:bg-[#272e38] dark:border dark:border-[var(--border-strong)] text-white shadow-[0_6px_16px_rgba(15,23,42,0.2)]'
+                  : 'bg-[var(--bg-surface)] text-[var(--text-ink-2)] shadow-[0_6px_18px_rgba(15,23,42,0.05)] hover:text-[var(--text-ink)]'
+              }`}
+            >
+              <span
+                className="w-2 h-2 rounded-full shrink-0"
+                style={{ backgroundColor: course.accentColor }}
+              />
+              <span>{course.code}</span>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Photo-Forward Floating Bento Course Cards */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+        {visibleCourses.map((course) => {
           const prog = getCourseProgress(course.id);
           const avg = getCourseStudentAverage(course.id);
           const unread = getUnreadCountForCourse(course.id);
           const queueCount = getNeedsGradingQueue(course.id).length;
-          const liveNow = liveSessions.find((s) => s.courseId === course.id && s.status === 'live');
+          const liveNow = liveSessions.find(
+            (s) => s.courseId === course.id && s.status === 'live'
+          );
 
           return (
             <div
               key={course.id}
-              onClick={() => navigate({ view: 'course', courseId: course.id, tab: 'overview' })}
-              className="bg-white border border-gray-200 rounded-xl overflow-hidden hover:border-gray-300 transition-colors cursor-pointer flex flex-col"
+              onClick={() =>
+                navigate({ view: 'course', courseId: course.id, tab: 'overview' })
+              }
+              className="group bento-card p-4 hover:shadow-[0_18px_42px_rgba(15,23,42,0.1)] hover:-translate-y-0.5 transition-all cursor-pointer flex flex-col gap-4"
             >
-              <div className="h-32 relative overflow-hidden bg-gray-100">
-                <img src={course.coverImage} alt={course.title} className="w-full h-full object-cover" />
-                <div className="absolute inset-0 bg-gradient-to-t from-gray-950/75 via-gray-950/20 to-transparent" />
-                <div className="absolute top-3 right-3 flex items-center gap-1.5">
+              {/* Inset Rounded Photo */}
+              <div className="relative h-44 rounded-[18px] overflow-hidden bg-[var(--bg-surface-3)]">
+                <img
+                  src={course.coverImage}
+                  alt={course.title}
+                  referrerPolicy="no-referrer"
+                  className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
+                />
+                <div className="absolute inset-0 bg-gradient-to-t from-slate-950/75 via-slate-950/15 to-transparent" />
+
+                <div className="absolute top-3 right-3 flex items-center gap-2">
                   {liveNow && (
-                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-emerald-600 text-white">
+                    <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-semibold bg-[#22C55E] text-white shadow-sm">
                       <Radio className="w-3 h-3" />
                       Live Now
                     </span>
                   )}
                   {role === 'mahasiswa' && unread > 0 && (
-                    <span className="px-2 py-0.5 rounded-full text-[11px] font-medium bg-indigo-600 text-white">
+                    <span className="px-3 py-1 rounded-full text-[11px] font-semibold bg-[var(--bg-surface)]/95 text-[var(--brand-text)] shadow-sm">
                       {unread} new
                     </span>
                   )}
                 </div>
-                <div className="absolute bottom-3 left-4 right-4">
-                  <p className="text-[11px] font-mono text-white/85 uppercase tracking-wider">
-                    {course.code} · {course.semester}
-                  </p>
-                  <h2 className="text-lg font-semibold text-white truncate">{course.title}</h2>
+
+                <div className="absolute bottom-3.5 left-4 right-4 flex items-end justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="text-[11px] font-semibold text-white/80">
+                      {course.code} · {course.meeting.room}
+                    </p>
+                    <h2 className="text-lg font-bold text-white tracking-tight truncate mt-0.5">
+                      {course.title}
+                    </h2>
+                  </div>
+                  <span className="px-3 py-1 rounded-full bg-[var(--bg-surface)]/95 text-[var(--text-ink)] font-mono-tabular text-xs font-bold shrink-0">
+                    {prog.percent}%
+                  </span>
                 </div>
               </div>
 
-              <div className="p-4 flex-1 flex flex-col justify-between gap-4">
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between text-xs text-gray-600">
+              {/* Clean Meta & Quick Pill Links */}
+              <div className="px-1 flex-1 flex flex-col justify-between gap-3.5">
+                <div className="space-y-2.5">
+                  <div className="flex items-center justify-between text-xs text-[var(--text-ink-3)] font-medium">
                     <span>{course.scheduleLabel}</span>
-                    <span>{course.meeting.room}</span>
-                  </div>
-                  {role === 'mahasiswa' ? (
-                    <>
-                      <div className="h-1.5 rounded-full bg-gray-100 overflow-hidden">
-                        <div
-                          className="h-full rounded-full"
-                          style={{ width: `${prog.percent}%`, backgroundColor: course.accentColor }}
-                        />
-                      </div>
-                      <div className="flex items-center justify-between text-xs text-gray-500 tabular-nums">
-                        <span>{prog.percent}% complete</span>
-                        <span className="font-mono font-medium text-gray-900">
-                          {avg !== null ? `Grade: ${avg}%` : 'No grades released'}
+                    {role === 'mahasiswa' ? (
+                      <span className="font-mono-tabular font-semibold text-[var(--text-ink)]">
+                        {avg !== null ? `Grade: ${avg}%` : `${prog.percent}% done`}
+                      </span>
+                    ) : (
+                      <span className="inline-flex items-center gap-3 font-mono-tabular text-[var(--text-ink-3)]">
+                        <span className="inline-flex items-center gap-1">
+                          <Users className="w-3.5 h-3.5 text-[var(--text-ink-3)]" />
+                          {course.enrolledCount}
                         </span>
-                      </div>
-                    </>
-                  ) : (
-                    <div className="flex items-center gap-4 text-xs text-gray-600 tabular-nums pt-1">
-                      <span className="inline-flex items-center gap-1">
-                        <Users className="w-3.5 h-3.5 text-gray-400" />
-                        {course.enrolledCount} students
+                        <span className="inline-flex items-center gap-1">
+                          <BookOpen className="w-3.5 h-3.5 text-[var(--text-ink-3)]" />
+                          {course.sections.length} wks
+                        </span>
                       </span>
-                      <span className="inline-flex items-center gap-1">
-                        <BookOpen className="w-3.5 h-3.5 text-gray-400" />
-                        {course.sections.length} RPS weeks · {course.cpmkOutcomes.length} CPMK
-                      </span>
-                    </div>
-                  )}
+                    )}
+                  </div>
+
+                  <div className="h-2 rounded-full bg-[var(--bg-canvas)] overflow-hidden">
+                    <div
+                      className="h-full rounded-full transition-all"
+                      style={{
+                        width: `${prog.percent}%`,
+                        backgroundColor: course.accentColor,
+                      }}
+                    />
+                  </div>
                 </div>
 
-                <div className="pt-3 border-t border-gray-100 flex items-center justify-between gap-2">
+                <div className="pt-2 flex items-center justify-between gap-2 flex-wrap">
                   <div className="flex items-center gap-2">
                     <button
                       type="button"
@@ -153,7 +229,7 @@ export const CoursesDirectoryView: React.FC = () => {
                         e.stopPropagation();
                         navigate({ view: 'course', courseId: course.id, tab: 'live' });
                       }}
-                      className="px-2.5 py-1 rounded-md text-xs font-medium border border-gray-200 text-gray-700 hover:bg-gray-50 whitespace-nowrap"
+                      className="px-3 py-1.5 rounded-full text-xs font-semibold bg-[var(--bg-canvas)] text-[var(--text-ink-2)] hover:bg-[var(--brand-tint)] hover:text-[var(--brand-text)] transition-colors whitespace-nowrap"
                     >
                       Live Class
                     </button>
@@ -161,11 +237,15 @@ export const CoursesDirectoryView: React.FC = () => {
                       type="button"
                       onClick={(e) => {
                         e.stopPropagation();
-                        navigate({ view: 'course', courseId: course.id, tab: 'assignments' });
+                        navigate({
+                          view: 'course',
+                          courseId: course.id,
+                          tab: 'assignments',
+                        });
                       }}
-                      className="px-2.5 py-1 rounded-md text-xs font-medium border border-gray-200 text-gray-700 hover:bg-gray-50 whitespace-nowrap"
+                      className="px-3 py-1.5 rounded-full text-xs font-semibold bg-[var(--bg-canvas)] text-[var(--text-ink-2)] hover:bg-[var(--brand-tint)] hover:text-[var(--brand-text)] transition-colors whitespace-nowrap"
                     >
-                      Tugas
+                      Assignments
                     </button>
                     {role === 'dosen' && (
                       <button
@@ -174,9 +254,9 @@ export const CoursesDirectoryView: React.FC = () => {
                           e.stopPropagation();
                           navigate({ view: 'course', courseId: course.id, tab: 'roster' });
                         }}
-                        className="px-2.5 py-1 rounded-md text-xs font-medium border border-gray-200 text-gray-700 hover:bg-gray-50 whitespace-nowrap"
+                        className="px-3 py-1.5 rounded-full text-xs font-semibold bg-[var(--bg-canvas)] text-[var(--text-ink-2)] hover:bg-[var(--brand-tint)] hover:text-[var(--brand-text)] transition-colors whitespace-nowrap"
                       >
-                        Roster
+                        People
                       </button>
                     )}
                   </div>
@@ -188,7 +268,7 @@ export const CoursesDirectoryView: React.FC = () => {
                         e.stopPropagation();
                         navigate({ view: 'grading', courseId: course.id });
                       }}
-                      className="px-2.5 py-1 rounded-md text-xs font-medium bg-amber-50 text-amber-800 border border-amber-200/80 hover:bg-amber-100 whitespace-nowrap"
+                      className="px-3 py-1.5 rounded-full text-xs font-semibold bg-[var(--semantic-warning-tint)] text-[var(--semantic-warning)] hover:bg-[var(--semantic-warning-tint)] transition-colors whitespace-nowrap"
                     >
                       Grade ({queueCount})
                     </button>
@@ -202,82 +282,100 @@ export const CoursesDirectoryView: React.FC = () => {
 
       {/* Create Course Modal */}
       {createOpen && (
-        <div className="fixed inset-0 z-50 bg-gray-900/40 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white border border-gray-200 rounded-2xl shadow-xl max-w-lg w-full overflow-hidden">
-            <div className="px-5 py-4 border-b border-gray-100 flex items-center justify-between">
-              <h2 className="text-base font-semibold text-gray-900">Create new course</h2>
+        <div className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-[var(--bg-surface)] rounded-[28px] shadow-2xl max-w-lg w-full overflow-hidden">
+            <div className="px-6 py-5 border-b border-[var(--border-subtle)] flex items-center justify-between">
+              <h2 className="text-base font-bold text-[var(--text-ink)]">Create New Course</h2>
               <button
                 type="button"
                 onClick={() => setCreateOpen(false)}
-                className="p-1.5 rounded-lg text-gray-500 hover:bg-gray-100"
+                aria-label="Close"
+                className="w-8 h-8 rounded-full bg-[var(--bg-canvas)] flex items-center justify-center text-[var(--text-ink-3)]"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <form onSubmit={handleCreate} className="p-5 space-y-4">
+            <form onSubmit={handleCreate} className="p-6 space-y-4">
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
-                  <label className="block text-xs font-medium text-gray-700 mb-1">Course code</label>
+                  <label className="block text-xs font-semibold text-[var(--text-ink-2)] mb-1">
+                    Course code
+                  </label>
                   <input
                     required
                     value={code}
                     onChange={(e) => setCode(e.target.value)}
-                    placeholder="GERM 202"
-                    className="w-full px-3 py-2 rounded-lg border border-gray-300 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600"
+                    placeholder="CS 202"
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-[var(--bg-canvas)] text-sm focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]/40"
                   />
                 </div>
                 <div className="sm:col-span-2">
-                  <label className="block text-xs font-medium text-gray-700 mb-1">Course title</label>
+                  <label className="block text-xs font-semibold text-[var(--text-ink-2)] mb-1">
+                    Course title
+                  </label>
                   <input
                     required
                     value={title}
                     onChange={(e) => setTitle(e.target.value)}
-                    placeholder="Academic German & Scientific Reading"
-                    className="w-full px-3 py-2 rounded-lg border border-gray-300 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600"
+                    placeholder="Applied Machine Learning"
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-[var(--bg-canvas)] text-sm focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]/40"
                   />
                 </div>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
-                  <label className="block text-xs font-medium text-gray-700 mb-1">Semester</label>
+                  <label className="block text-xs font-semibold text-[var(--text-ink-2)] mb-1">
+                    Term
+                  </label>
                   <input
                     value={semester}
                     onChange={(e) => setSemester(e.target.value)}
-                    className="w-full px-3 py-2 rounded-lg border border-gray-300 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600"
+                    className="w-full px-3 py-2 rounded-xl bg-[var(--bg-canvas)] text-sm"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-gray-700 mb-1">Schedule</label>
+                  <label className="block text-xs font-semibold text-[var(--text-ink-2)] mb-1">
+                    Schedule
+                  </label>
                   <input
                     value={scheduleLabel}
                     onChange={(e) => setScheduleLabel(e.target.value)}
-                    className="w-full px-3 py-2 rounded-lg border border-gray-300 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600"
+                    className="w-full px-3 py-2 rounded-xl bg-[var(--bg-canvas)] text-sm"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-gray-700 mb-1">Room</label>
+                  <label className="block text-xs font-semibold text-[var(--text-ink-2)] mb-1">
+                    Room
+                  </label>
                   <input
                     value={room}
                     onChange={(e) => setRoom(e.target.value)}
-                    className="w-full px-3 py-2 rounded-lg border border-gray-300 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600"
+                    className="w-full px-3 py-2 rounded-xl bg-[var(--bg-canvas)] text-sm"
                   />
                 </div>
               </div>
 
               <div>
-                <label className="block text-xs font-medium text-gray-700 mb-1.5">Course thumbnail</label>
-                <div className="grid grid-cols-4 gap-2">
+                <label className="block text-xs font-semibold text-[var(--text-ink-2)] mb-2">
+                  Cover photo
+                </label>
+                <div className="grid grid-cols-4 gap-2.5">
                   {COVER_CHOICES.map((ch, idx) => (
                     <button
                       type="button"
                       key={ch.label}
                       onClick={() => setCoverIdx(idx)}
-                      className={`rounded-lg overflow-hidden border-2 transition-colors ${
-                        coverIdx === idx ? 'border-indigo-700' : 'border-transparent'
+                      className={`rounded-xl overflow-hidden ring-2 transition-all ${
+                        coverIdx === idx ? 'ring-[var(--brand-action)] scale-[1.02]' : 'ring-transparent'
                       }`}
                     >
-                      <img src={ch.src} alt={ch.label} className="w-full h-14 object-cover" />
+                      <img
+                        src={ch.src}
+                        alt={ch.label}
+                        referrerPolicy="no-referrer"
+                        className="w-full h-14 object-cover"
+                      />
                     </button>
                   ))}
                 </div>
@@ -287,13 +385,13 @@ export const CoursesDirectoryView: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setCreateOpen(false)}
-                  className="px-4 py-2 rounded-lg text-sm font-medium text-gray-600 hover:bg-gray-100"
+                  className="px-4 py-2 rounded-full text-xs font-semibold text-[var(--text-ink-3)] hover:bg-[var(--bg-surface-3)]"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  className="px-4 py-2 rounded-lg text-sm font-medium bg-indigo-700 text-white hover:bg-indigo-800"
+                  className="px-5 py-2 rounded-full text-xs font-semibold bg-[var(--brand-action)] text-white hover:bg-[var(--brand-action-hover)]"
                 >
                   Create Course
                 </button>

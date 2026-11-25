@@ -121,23 +121,23 @@ export const CommandPalette: React.FC = () => {
   if (!searchOpen) return null;
 
   const iconFor = (kind: SearchResult['kind']) => {
-    if (kind === 'Course') return <BookOpen className="w-4 h-4 text-indigo-700 shrink-0" />;
-    if (kind === 'Live Class') return <Radio className="w-4 h-4 text-emerald-700 shrink-0" />;
-    if (kind === 'Student') return <Users className="w-4 h-4 text-gray-500 shrink-0" />;
-    return <ClipboardList className="w-4 h-4 text-gray-500 shrink-0" />;
+    if (kind === 'Course') return <BookOpen className="w-4 h-4 text-[var(--brand-text)] shrink-0" />;
+    if (kind === 'Live Class') return <Radio className="w-4 h-4 text-[var(--semantic-success)] shrink-0" />;
+    if (kind === 'Student') return <Users className="w-4 h-4 text-[var(--text-ink-3)] shrink-0" />;
+    return <ClipboardList className="w-4 h-4 text-[var(--text-ink-3)] shrink-0" />;
   };
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-gray-900/40 backdrop-blur-xs flex items-start justify-center pt-[12vh] px-4"
+      className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-start justify-center pt-[12vh] px-4"
       onClick={() => setSearchOpen(false)}
     >
       <div
-        className="bg-white border border-gray-200 rounded-2xl shadow-2xl max-w-xl w-full overflow-hidden"
+        className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl shadow-2xl max-w-xl w-full overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="px-4 py-3 border-b border-gray-100 flex items-center gap-3">
-          <Search className="w-4 h-4 text-gray-400 shrink-0" />
+        <div className="px-4 py-3 border-b border-[var(--border-subtle)] flex items-center gap-3">
+          <Search className="w-4 h-4 text-[var(--brand-text)] shrink-0" />
           <input
             ref={inputRef}
             value={query}
@@ -159,20 +159,20 @@ export const CommandPalette: React.FC = () => {
               }
             }}
             placeholder="Jump to a course, live class, tugas, lesson, or NIM..."
-            className="flex-1 text-sm text-gray-900 focus:outline-none"
+            className="flex-1 text-sm bg-transparent text-[var(--text-ink)] placeholder:text-[var(--text-ink-3)] focus:outline-none"
           />
           <button
             type="button"
             onClick={() => setSearchOpen(false)}
-            className="p-1 rounded text-gray-400 hover:text-gray-700"
+            className="p-1 rounded text-[var(--text-ink-3)] hover:text-[var(--text-ink)]"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        <div className="max-h-80 overflow-y-auto divide-y divide-gray-100">
+        <div className="max-h-80 overflow-y-auto divide-y divide-[var(--border-subtle)]">
           {results.length === 0 ? (
-            <p className="p-6 text-center text-xs text-gray-500">No matching results.</p>
+            <p className="p-6 text-center text-xs text-[var(--text-ink-3)]">No matching results.</p>
           ) : (
             results.map((r, idx) => (
               <button
@@ -183,17 +183,17 @@ export const CommandPalette: React.FC = () => {
                   setSearchOpen(false);
                 }}
                 className={`w-full text-left px-4 py-2.5 flex items-center justify-between gap-3 transition-colors ${
-                  idx === selectedIdx ? 'bg-indigo-50/70' : 'hover:bg-gray-50'
+                  idx === selectedIdx ? 'bg-[var(--brand-tint-soft)]' : 'hover:bg-[var(--bg-surface-2)]'
                 }`}
               >
                 <div className="flex items-center gap-3 min-w-0">
                   {iconFor(r.kind)}
                   <div className="min-w-0">
-                    <p className="text-sm font-medium text-gray-900 truncate">{r.label}</p>
-                    <p className="text-xs text-gray-500 truncate">{r.meta}</p>
+                    <p className="text-sm font-medium text-[var(--text-ink)] truncate">{r.label}</p>
+                    <p className="text-xs text-[var(--text-ink-3)] truncate">{r.meta}</p>
                   </div>
                 </div>
-                <span className="text-[11px] font-medium text-gray-400 shrink-0">{r.kind}</span>
+                <span className="text-[11px] font-medium text-[var(--text-ink-3)] shrink-0">{r.kind}</span>
               </button>
             ))
           )}

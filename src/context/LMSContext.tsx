@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActiveRoute,
   ActivityElement,
@@ -14,44 +14,31 @@ import {
   Course,
   CourseExam,
   CourseFile,
+  CourseFileKind,
+  CourseFolder,
   CourseSection,
+  FileTagColor,
   GradeReleaseRecord,
   LanguageCode,
   Lesson,
   LessonType,
   LiveClassSession,
   QAPost,
-  RubricCriterion,
+  QAReply,
   StudentAILimits,
   StudentProfile,
   Submission,
-  TextAnnotation,
   ToastMessage,
   UserRole,
 } from '../types/lms';
 import {
-  CURRENT_STUDENT_ID,
-  INITIAL_AGENT_TASKS,
-  INITIAL_ANNOUNCEMENTS,
-  INITIAL_ASSIGNMENTS,
-  INITIAL_ATTENDANCE,
-  INITIAL_COURSES,
-  INITIAL_EXAMS,
-  INITIAL_FILES,
-  INITIAL_LESSONS,
-  INITIAL_LIVE_SESSIONS,
-  INITIAL_QA_POSTS,
-  INITIAL_RECOMMENDATIONS,
-  INITIAL_RELEASE_HISTORY,
-  INITIAL_SUBMISSIONS,
-  STUDENTS,
-} from '../data/seedData';
-import {
   apiRequest,
   broadcastAuthChange,
+  generateRequestId,
   setMemoryToken,
   subscribeAuthSync,
 } from '../utils/apiClient';
+import { clearRecoverySnooze } from '../utils/recoverySnooze';
 import { getEffectiveScore } from '../utils/formatters';
 
 interface NewLessonInput {
@@ -74,7 +61,13 @@ interface NewAssignmentInput {
   allowedAttempts?: number;
   brief: string;
   instructions: string[];
-  criteria: { title: string; maxPoints: number; exemplary?: string; proficient?: string; developing?: string }[];
+  criteria: {
+    title: string;
+    maxPoints: number;
+    exemplary?: string;
+    proficient?: string;
+    developing?: string;
+  }[];
 }
 
 interface NewCourseInput {
@@ -87,10 +80,30 @@ interface NewCourseInput {
   coverImage?: string;
 }
 
+interface WorkspacePayload {
+  courses: Course[];
+  lessons: Lesson[];
+  assignments: Assignment[];
+  submissions: Submission[];
+  releaseHistory: GradeReleaseRecord[];
+  liveSessions: LiveClassSession[];
+  attendance: AttendanceSession[];
+  files: CourseFile[];
+  folders: CourseFolder[];
+  recommendations: AIRecommendation[];
+  agentTasks: AgentTask[];
+  announcements: Announcement[];
+  qaPosts: QAPost[];
+  exams: CourseExam[];
+  students: StudentProfile[];
+  remindedKeys: Record<string, boolean>;
+}
+
 interface LMSContextValue {
   // Auth & Session
   authUser: AuthUser | null;
   authLoading: boolean;
+  workspaceLoading: boolean;
   workspaceClaimed: boolean;
   sessionExpiresAt: string | null;
   role: UserRole;
@@ -98,15 +111,17 @@ interface LMSContextValue {
   bootstrapWorkspace: (password: string, initialRole: UserRole) => Promise<void>;
   logout: () => Promise<void>;
   changePassword: (currentPassword: string, newPassword: string) => Promise<void>;
+  submitRecoveryEmail: (email: string) => Promise<void>;
+  resendEmailVerification: (purpose: 'recovery_email' | 'primary_email') => Promise<void>;
   updateUserSettings: (patch: {
     name?: string;
     language?: LanguageCode;
     recoveryEmail?: string;
     recoveryPromptDismissed?: boolean;
     welcomeTourSeen?: boolean;
-    verifyEmail?: boolean;
   }) => Promise<void>;
   refreshSession: () => Promise<void>;
+  refreshWorkspace: () => Promise<void>;
 
   // Navigation & Search
   route: ActiveRoute;
@@ -115,6 +130,11 @@ interface LMSContextValue {
   setSearchOpen: (open: boolean) => void;
   tourOpen: boolean;
   setTourOpen: (open: boolean) => void;
+  chatOpen: boolean;
+  setChatOpen: (open: boolean) => void;
+  openChatThreadId: string | null;
+  setOpenChatThreadId: (threadId: string | null) => void;
+  openChat: (threadId?: string) => void;
 
   // Domain State
   courses: Course[];
@@ -125,6 +145,7 @@ interface LMSContextValue {
   liveSessions: LiveClassSession[];
   attendance: AttendanceSession[];
   files: CourseFile[];
+  folders: CourseFolder[];
   recommendations: AIRecommendation[];
   agentTasks: AgentTask[];
   announcements: Announcement[];
@@ -144,35 +165,82 @@ interface LMSContextValue {
   getStudentById: (studentId: string) => StudentProfile | undefined;
   getStudentSubmission: (assignmentId: string, studentId?: string) => Submission | undefined;
   getCourseProgress: (courseId: string) => { completed: number; total: number; percent: number };
-  getCourseStudentAverage: (courseId: string, studentId?: string, includeUnreleased?: boolean) => number | null;
+  getCourseStudentAverage: (
+    courseId: string,
+    studentId?: string,
+    includeUnreleased?: boolean
+  ) => number | null;
   getUnreadCountForCourse: (courseId: string) => number;
   getNeedsGradingQueue: (courseId?: string, assignmentId?: string) => Submission[];
   getCourseAIContext: (courseId: string) => string;
 
-  // Course, RPS, Roster, Attendance actions
-  createCourse: (input: NewCourseInput) => Course;
-  updateCourseRPS: (courseId: string, sections: CourseSection[]) => void;
-  updateCourseAILimits: (courseId: string, limits: StudentAILimits) => void;
-  incrementStudentAIUsage: (courseId: string) => void;
+  // Course, RPS, Roster, Attendance actions (API-first with rollback)
+  createCourse: (input: NewCourseInput) => Promise<Course | null>;
+  updateCourseRPS: (courseId: string, sections: CourseSection[]) => Promise<void>;
+  updateCourseAILimits: (courseId: string, limits: StudentAILimits) => Promise<void>;
+  incrementStudentAIUsage: (courseId: string) => Promise<void>;
   syncStudentsFromRoster: (newStudents: Partial<StudentProfile>[]) => void;
   updateStudentLanguageLocal: (studentId: string, lang: LanguageCode) => void;
-  updateAttendanceStatus: (sessionId: string, studentId: string, status: AttendanceStatus) => void;
-  createAttendanceSession: (courseId: string, title: string, date: string) => void;
+  updateAttendanceStatus: (
+    sessionId: string,
+    studentId: string,
+    status: AttendanceStatus
+  ) => Promise<void>;
+  createAttendanceSession: (courseId: string, title: string, date: string) => Promise<void>;
 
   // Live Class & Activity Builder actions
-  createLiveSession: (courseId: string, title: string, scheduledDate: string, startTime: string) => LiveClassSession;
-  updateLiveSessionElements: (sessionId: string, elements: ActivityElement[], saveVersionLabel?: string) => void;
-  restoreLiveSessionVersion: (sessionId: string, versionId: string) => void;
-  publishLiveSession: (sessionId: string, status: LiveClassSession['status']) => void;
-  checkInLiveSession: (sessionId: string) => void;
-  saveLiveAnswer: (sessionId: string, elementId: string, value: unknown) => void;
-  submitLiveSession: (sessionId: string) => void;
-  gradeLiveAttempt: (sessionId: string, studentId: string, score: number, feedback: string) => void;
+  createLiveSession: (
+    courseId: string,
+    title: string,
+    scheduledDate: string,
+    startTime: string
+  ) => Promise<LiveClassSession | null>;
+  updateLiveSessionMeta: (sessionId: string, patch: { title?: string }) => Promise<void>;
+  updateLiveSessionElements: (
+    sessionId: string,
+    elements: ActivityElement[],
+    saveVersionLabel?: string
+  ) => Promise<void>;
+  restoreLiveSessionVersion: (sessionId: string, versionId: string) => Promise<void>;
+  publishLiveSession: (sessionId: string, status: LiveClassSession['status']) => Promise<void>;
+  checkInLiveSession: (sessionId: string) => Promise<void>;
+  saveLiveAnswer: (sessionId: string, elementId: string, value: unknown) => Promise<void>;
+  submitLiveSession: (sessionId: string) => Promise<void>;
+  gradeLiveAttempt: (
+    sessionId: string,
+    studentId: string,
+    score: number,
+    feedback: string
+  ) => Promise<void>;
 
   // Lessons, Assignments, Grading & Release actions
-  toggleLessonComplete: (lessonId: string) => void;
-  addLesson: (courseId: string, input: NewLessonInput) => void;
-  addAssignment: (courseId: string, input: NewAssignmentInput) => Assignment;
+  toggleLessonComplete: (lessonId: string) => Promise<void>;
+  addLesson: (courseId: string, input: NewLessonInput) => Promise<Lesson | null>;
+  updateLessonElements: (
+    lessonId: string,
+    elements: ActivityElement[],
+    meta?: {
+      title?: string;
+      topic?: string;
+      duration?: string;
+      week?: number;
+      saveVersionLabel?: string;
+    }
+  ) => Promise<void>;
+  restoreLessonVersion: (lessonId: string, versionId: string) => Promise<void>;
+  addAssignment: (courseId: string, input: NewAssignmentInput) => Promise<Assignment | null>;
+  updateAssignmentElements: (
+    assignmentId: string,
+    elements: ActivityElement[],
+    meta?: {
+      title?: string;
+      dueDate?: string;
+      dueTime?: string;
+      points?: number;
+      saveVersionLabel?: string;
+    }
+  ) => Promise<void>;
+  restoreAssignmentVersion: (assignmentId: string, versionId: string) => Promise<void>;
   submitAssignment: (
     assignmentId: string,
     payload: {
@@ -182,84 +250,163 @@ interface LMSContextValue {
       audioDurationSec?: number;
       onBehalfOfStudentId?: string;
     }
-  ) => void;
+  ) => Promise<void>;
   gradeSubmission: (
     submissionId: string,
     score: number,
     rubricScores: Record<string, number>,
     feedback: string,
     releaseNow: boolean
-  ) => void;
-  releaseSubmission: (submissionId: string) => void;
-  releaseBatchForCourseOrAssignment: (courseId?: string, assignmentId?: string) => number;
-  overrideSubmissionGrade: (submissionId: string, overrideScore: number, reason: string) => void;
-  addSubmissionAnnotation: (submissionId: string, quote: string, comment: string) => void;
-  setSubmissionAIDraft: (submissionId: string, draft: AIDraftEvaluation) => void;
-  flagAIMissedError: (submissionId: string, errorNote: string) => void;
-  markFeedbackRead: (submissionId: string, actedOn?: boolean) => void;
+  ) => Promise<void>;
+  releaseSubmission: (submissionId: string) => Promise<void>;
+  releaseBatchForCourseOrAssignment: (courseId?: string, assignmentId?: string) => Promise<number>;
+  overrideSubmissionGrade: (
+    submissionId: string,
+    overrideScore: number,
+    reason: string
+  ) => Promise<void>;
+  addSubmissionAnnotation: (submissionId: string, quote: string, comment: string) => Promise<void>;
+  setSubmissionAIDraft: (submissionId: string, draft: AIDraftEvaluation) => Promise<void>;
+  flagAIMissedError: (submissionId: string, errorNote: string) => Promise<void>;
+  markFeedbackRead: (submissionId: string, actedOn?: boolean) => Promise<void>;
 
-  // Files (Berkas)
-  uploadCourseFile: (courseId: string, name: string, kind: 'pdf' | 'doc' | 'slides', size: string, extractedText: string) => void;
-  snapshotFileVersion: (fileId: string, label: string, newText?: string) => void;
-  restoreFileVersion: (fileId: string, versionId: string) => void;
-  toggleFileAIContext: (fileId: string) => void;
-  setFileAISuggestions: (fileId: string, suggestions: string) => void;
+  // Files & Folders (Berkas — Finder)
+  uploadCourseFile: (
+    courseId: string,
+    name: string,
+    kind: CourseFileKind,
+    size: string,
+    extractedText: string,
+    folderId?: string | null,
+    fileOptions?: { mimeType?: string; contentBase64?: string }
+  ) => Promise<CourseFile | null>;
+  downloadCourseFile: (fileId: string) => Promise<void>;
+  createFolder: (
+    courseId: string,
+    parentId: string | null,
+    name: string
+  ) => Promise<CourseFolder | null>;
+  renameFolder: (folderId: string, newName: string) => Promise<void>;
+  deleteFolder: (folderId: string) => Promise<void>;
+  renameFile: (fileId: string, newName: string) => Promise<void>;
+  moveFileToFolder: (
+    fileId: string,
+    targetFolderId: string | null,
+    targetCourseId?: string
+  ) => Promise<void>;
+  toggleFileStar: (fileId: string) => Promise<void>;
+  toggleFileTag: (fileId: string, tag: FileTagColor) => Promise<void>;
+  trashFile: (fileId: string) => Promise<void>;
+  restoreTrashedFile: (fileId: string) => Promise<void>;
+  permanentlyDeleteFile: (fileId: string) => Promise<void>;
+  emptyTrash: (courseId?: string) => Promise<void>;
+  snapshotFileVersion: (fileId: string, label: string, newText?: string) => Promise<void>;
+  restoreFileVersion: (fileId: string, versionId: string) => Promise<void>;
+  toggleFileAIContext: (fileId: string) => Promise<void>;
+  setFileAISuggestions: (fileId: string, suggestions: string) => Promise<void>;
 
   // AI Recommendations & Agent Tasks
-  updateRecommendationStatus: (recId: string, status: AIRecommendation['status']) => void;
-  launchAgentTask: (courseId: string, title: string, summary: string) => void;
-  updateAgentTaskStatus: (taskId: string, status: AgentTask['status']) => void;
+  updateRecommendationStatus: (
+    recId: string,
+    status: AIRecommendation['status']
+  ) => Promise<void>;
+  launchAgentTask: (courseId: string, title: string, summary: string) => Promise<void>;
+  updateAgentTaskStatus: (taskId: string, status: AgentTask['status']) => Promise<void>;
 
   // Announcements, Q&A, Reminders
-  postAnnouncement: (courseId: string, title: string, body: string) => void;
-  markCourseAnnouncementsRead: (courseId: string) => void;
-  addQuestion: (courseId: string, title: string, body: string, lessonId?: string) => void;
-  addReply: (questionId: string, body: string) => void;
-  toggleVerifyReply: (questionId: string, replyId: string) => void;
-  sendReminder: (assignmentId: string, studentId: string) => void;
-  logServerAudit: (category: 'auth' | 'roster' | 'grades' | 'ai' | 'support', action: string, target: string, details: string) => void;
+  postAnnouncement: (courseId: string, title: string, body: string) => Promise<void>;
+  markCourseAnnouncementsRead: (courseId: string) => Promise<void>;
+  addQuestion: (
+    courseId: string,
+    title: string,
+    body: string,
+    lessonId?: string
+  ) => Promise<void>;
+  addReply: (questionId: string, body: string) => Promise<void>;
+  toggleVerifyReply: (questionId: string, replyId: string) => Promise<void>;
+  sendReminder: (assignmentId: string, studentId: string) => Promise<void>;
+  logServerAudit: (
+    category: 'auth' | 'roster' | 'grades' | 'ai' | 'support',
+    action: string,
+    target: string,
+    details: string
+  ) => void;
 }
+
+const FALLBACK_STUDENT: StudentProfile = {
+  id: '',
+  name: 'Student',
+  nim: '',
+  email: '',
+  major: 'General Studies',
+  year: 'Semester 1',
+  initials: 'ST',
+  language: 'id',
+  mustChangePassword: false,
+  practiceSessionsCount: 0,
+  feedbackUptakeRate: 100,
+};
 
 const LMSContext = createContext<LMSContextValue | null>(null);
 
 export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   // Auth state
   const [authUser, setAuthUser] = useState<AuthUser | null>(null);
+  const authUserIdRef = useRef<string | null>(null);
   const [authLoading, setAuthLoading] = useState(true);
+  const [workspaceLoading, setWorkspaceLoading] = useState(false);
   const [workspaceClaimed, setWorkspaceClaimed] = useState(false);
   const [sessionExpiresAt, setSessionExpiresAt] = useState<string | null>(null);
 
-  const [route, setRoute] = useState<ActiveRoute>({ view: 'landing' });
+  const [route, setRoute] = useState<ActiveRoute>({ view: 'login' });
   const [searchOpen, setSearchOpen] = useState(false);
   const [tourOpen, setTourOpen] = useState(false);
-  const [supportUnreadCount, setSupportUnreadCount] = useState(2);
+  const [chatOpen, setChatOpen] = useState(false);
+  const [openChatThreadId, setOpenChatThreadId] = useState<string | null>(null);
+  const [supportUnreadCount, setSupportUnreadCount] = useState(0);
 
-  // Domain state
-  const [courses, setCourses] = useState<Course[]>(INITIAL_COURSES);
-  const [lessons, setLessons] = useState<Lesson[]>(INITIAL_LESSONS);
-  const [assignments, setAssignments] = useState<Assignment[]>(INITIAL_ASSIGNMENTS);
-  const [submissions, setSubmissions] = useState<Submission[]>(INITIAL_SUBMISSIONS);
-  const [releaseHistory, setReleaseHistory] = useState<GradeReleaseRecord[]>(INITIAL_RELEASE_HISTORY);
-  const [liveSessions, setLiveSessions] = useState<LiveClassSession[]>(INITIAL_LIVE_SESSIONS);
-  const [attendance, setAttendance] = useState<AttendanceSession[]>(INITIAL_ATTENDANCE);
-  const [files, setFiles] = useState<CourseFile[]>(INITIAL_FILES);
-  const [recommendations, setRecommendations] = useState<AIRecommendation[]>(INITIAL_RECOMMENDATIONS);
-  const [agentTasks, setAgentTasks] = useState<AgentTask[]>(INITIAL_AGENT_TASKS);
-  const [announcements, setAnnouncements] = useState<Announcement[]>(INITIAL_ANNOUNCEMENTS);
-  const [qaPosts, setQaPosts] = useState<QAPost[]>(INITIAL_QA_POSTS);
-  const [exams] = useState<CourseExam[]>(INITIAL_EXAMS);
-  const [students, setStudents] = useState<StudentProfile[]>(STUDENTS);
+  // Domain state — always loaded from PostgreSQL via /api/workspace (never seeded client-side)
+  const [courses, setCourses] = useState<Course[]>([]);
+  const [lessons, setLessons] = useState<Lesson[]>([]);
+  const [assignments, setAssignments] = useState<Assignment[]>([]);
+  const [submissions, setSubmissions] = useState<Submission[]>([]);
+  const [releaseHistory, setReleaseHistory] = useState<GradeReleaseRecord[]>([]);
+  const [liveSessions, setLiveSessions] = useState<LiveClassSession[]>([]);
+  const [attendance, setAttendance] = useState<AttendanceSession[]>([]);
+  const [files, setFiles] = useState<CourseFile[]>([]);
+  const [folders, setFolders] = useState<CourseFolder[]>([]);
+  const [recommendations, setRecommendations] = useState<AIRecommendation[]>([]);
+  const [agentTasks, setAgentTasks] = useState<AgentTask[]>([]);
+  const [announcements, setAnnouncements] = useState<Announcement[]>([]);
+  const [qaPosts, setQaPosts] = useState<QAPost[]>([]);
+  const [exams, setExams] = useState<CourseExam[]>([]);
+  const [students, setStudents] = useState<StudentProfile[]>([]);
   const [remindedKeys, setRemindedKeys] = useState<Record<string, boolean>>({});
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
 
   const role: UserRole = authUser?.role ?? 'mahasiswa';
 
-  const currentStudent = useMemo(() => {
+  const currentStudent = useMemo<StudentProfile>(() => {
     if (authUser?.role === 'mahasiswa') {
-      const match = students.find((s) => s.id === authUser.id || (authUser.nim && s.nim === authUser.nim));
+      const match = students.find(
+        (s) => s.id === authUser.id || (authUser.nim && s.nim === authUser.nim)
+      );
       if (match) return match;
+      return {
+        id: authUser.id,
+        name: authUser.name,
+        nim: authUser.nim ?? '',
+        email: authUser.email,
+        major: authUser.major ?? 'General Studies',
+        year: authUser.year ?? 'Semester 1',
+        initials: authUser.initials,
+        language: authUser.language,
+        mustChangePassword: authUser.mustChangePassword,
+        practiceSessionsCount: 0,
+        feedbackUptakeRate: 100,
+      };
     }
-    return students.find((s) => s.id === CURRENT_STUDENT_ID) ?? students[0];
+    return students[0] ?? FALLBACK_STUDENT;
   }, [authUser, students]);
 
   const dismissToast = useCallback((id: string) => {
@@ -274,8 +421,60 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }, 3600);
   }, []);
 
+  const clearDomainState = useCallback(() => {
+    setCourses([]);
+    setLessons([]);
+    setAssignments([]);
+    setSubmissions([]);
+    setReleaseHistory([]);
+    setLiveSessions([]);
+    setAttendance([]);
+    setFiles([]);
+    setFolders([]);
+    setRecommendations([]);
+    setAgentTasks([]);
+    setAnnouncements([]);
+    setQaPosts([]);
+    setExams([]);
+    setStudents([]);
+    setRemindedKeys({});
+    setSupportUnreadCount(0);
+  }, []);
+
+  const refreshWorkspace = useCallback(async () => {
+    setWorkspaceLoading(true);
+    try {
+      const data = await apiRequest<WorkspacePayload>('/api/workspace');
+      setCourses(data.courses ?? []);
+      setLessons(data.lessons ?? []);
+      setAssignments(data.assignments ?? []);
+      setSubmissions(data.submissions ?? []);
+      setReleaseHistory(data.releaseHistory ?? []);
+      setLiveSessions(data.liveSessions ?? []);
+      setAttendance(data.attendance ?? []);
+      setFiles(data.files ?? []);
+      setFolders(data.folders ?? []);
+      setRecommendations(data.recommendations ?? []);
+      setAgentTasks(data.agentTasks ?? []);
+      setAnnouncements(data.announcements ?? []);
+      setQaPosts(data.qaPosts ?? []);
+      setExams(data.exams ?? []);
+      setStudents(data.students ?? []);
+      setRemindedKeys(data.remindedKeys ?? {});
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : 'Failed to load workspace data.', 'error');
+    } finally {
+      setWorkspaceLoading(false);
+    }
+  }, [pushToast]);
+
   const logServerAudit = useCallback(
-    (category: 'auth' | 'roster' | 'grades' | 'ai' | 'support', action: string, target: string, details: string) => {
+    (
+      category: 'auth' | 'roster' | 'grades' | 'ai' | 'support',
+      action: string,
+      target: string,
+      details: string
+    ) => {
       apiRequest('/api/audit', {
         method: 'POST',
         body: { category, action, target, details },
@@ -286,7 +485,9 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const refreshSupportUnread = useCallback(async () => {
     try {
-      const data = await apiRequest<{ conversations: { unreadByLecturer: number; status: string }[] }>('/api/support/inbox');
+      const data = await apiRequest<{
+        conversations: { unreadByLecturer: number; status: string }[];
+      }>('/api/support/inbox');
       const total = data.conversations
         .filter((c) => c.status !== 'resolved')
         .reduce((acc, c) => acc + c.unreadByLecturer, 0);
@@ -308,65 +509,142 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
       setWorkspaceClaimed(Boolean(data.workspaceClaimed));
       if (data.authenticated && data.user) {
+        if (authUserIdRef.current && authUserIdRef.current !== data.user.id) {
+          clearDomainState();
+        }
+        authUserIdRef.current = data.user.id;
         if (data.token) setMemoryToken(data.token);
         setAuthUser(data.user);
         setSessionExpiresAt(data.sessionExpiresAt ?? null);
         if (!data.user.welcomeTourSeen) {
           setTourOpen(true);
         }
-        setRoute((prev) => (prev.view === 'landing' || prev.view === 'login' ? { view: 'home' } : prev));
+        if (data.user.mustChangePassword) {
+          clearDomainState();
+        } else {
+          setRoute((prev) => (prev.view === 'login' ? { view: 'home' } : prev));
+          await refreshWorkspace();
+        }
       } else {
+        authUserIdRef.current = null;
         setAuthUser(null);
         setSessionExpiresAt(null);
         setMemoryToken(null);
+        clearDomainState();
       }
     } catch {
+      authUserIdRef.current = null;
       setAuthUser(null);
+      clearDomainState();
     } finally {
       setAuthLoading(false);
     }
-  }, []);
+  }, [clearDomainState, refreshWorkspace]);
 
-  // Initial session load + URL token handling (?tugas=<token>, ?reset=<token>, ?view=login)
+  // Initial session load + URL token handling (?tugas=<token>, ?reset=<token>, ?verifyEmail=<token>, ?view=login)
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const resetTok = params.get('reset');
+    const verifyEmailTok = params.get('verifyEmail');
     const tugasTok = params.get('tugas');
     const viewParam = params.get('view');
 
-    refreshSession().then(() => {
+    const init = async () => {
+      if (verifyEmailTok) {
+        try {
+          const res = await apiRequest<{ message: string; purpose: string; email: string }>(
+            '/api/auth/verify-email',
+            {
+              method: 'POST',
+              body: { token: verifyEmailTok },
+            }
+          );
+          pushToast(res.message || 'Email address verified.', 'success');
+        } catch (err) {
+          pushToast(
+            err instanceof Error ? err.message : 'Verification link is invalid or expired.',
+            'error'
+          );
+        } finally {
+          params.delete('verifyEmail');
+          const nextSearch = params.toString();
+          const cleanUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ''}${window.location.hash}`;
+          window.history.replaceState({}, '', cleanUrl);
+        }
+      }
+
+      await refreshSession();
+
       if (resetTok) {
         setRoute({ view: 'login', resetToken: resetTok });
       } else if (tugasTok) {
-        const match = INITIAL_ASSIGNMENTS.find((a) => a.publicToken === tugasTok);
-        if (match) {
-          setRoute({ view: 'assignment', courseId: match.courseId, assignmentId: match.id, viaToken: true });
+        try {
+          const pub = await apiRequest<{ assignment: Assignment; course: Course | null }>(
+            `/api/public/assignments/${encodeURIComponent(tugasTok)}`
+          );
+          if (pub.course) {
+            setCourses((prev) =>
+              prev.some((c) => c.id === pub.course!.id) ? prev : [...prev, pub.course!]
+            );
+          }
+          setAssignments((prev) =>
+            prev.some((a) => a.id === pub.assignment.id) ? prev : [...prev, pub.assignment]
+          );
+          setRoute({
+            view: 'assignment',
+            courseId: pub.assignment.courseId,
+            assignmentId: pub.assignment.id,
+            viaToken: true,
+          });
+        } catch {
+          pushToast('Assignment link not found or expired.', 'error');
         }
       } else if (viewParam === 'login') {
         setRoute({ view: 'login' });
       }
-    });
+    };
+
+    void init();
 
     const unsub = subscribeAuthSync((ev) => {
-      if (ev === 'logout') {
+      if (ev.type === 'logout') {
+        authUserIdRef.current = null;
         setAuthUser(null);
+        setSessionExpiresAt(null);
         setMemoryToken(null);
+        setTourOpen(false);
+        setChatOpen(false);
+        setOpenChatThreadId(null);
+        clearDomainState();
         setRoute({ view: 'login' });
-      } else {
-        refreshSession();
+        return;
       }
+
+      // On account switch or login of a different user, clear previous user's state immediately
+      // before fetching the new session so previous user's data is never shown.
+      if (ev.type === 'switch' || (ev.userId && ev.userId !== authUserIdRef.current)) {
+        authUserIdRef.current = null;
+        setAuthUser(null);
+        setSessionExpiresAt(null);
+        setMemoryToken(null);
+        setChatOpen(false);
+        setOpenChatThreadId(null);
+        clearDomainState();
+      }
+      void refreshSession();
     });
     return unsub;
-  }, [refreshSession]);
+  }, [clearDomainState, pushToast, refreshSession]);
 
   useEffect(() => {
-    if (authUser?.role === 'dosen') {
+    if (authUser?.role === 'dosen' && !authUser.mustChangePassword) {
       refreshSupportUnread();
     }
   }, [authUser, refreshSupportUnread]);
 
   const login = useCallback(
     async (identifier: string, password: string) => {
+      const prevUserId = authUserIdRef.current;
       const data = await apiRequest<{
         token: string;
         sessionExpiresAt: string;
@@ -375,16 +653,28 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         method: 'POST',
         body: { identifier, password },
       });
+      if (prevUserId && prevUserId !== data.user.id) {
+        clearDomainState();
+      }
+      authUserIdRef.current = data.user.id;
       setMemoryToken(data.token);
       setAuthUser(data.user);
       setSessionExpiresAt(data.sessionExpiresAt);
       setWorkspaceClaimed(true);
-      broadcastAuthChange('login');
-      if (!data.user.welcomeTourSeen) setTourOpen(true);
-      setRoute({ view: 'home' });
+      broadcastAuthChange(
+        prevUserId && prevUserId !== data.user.id ? 'switch' : 'login',
+        data.user.id
+      );
+      if (data.user.mustChangePassword) {
+        clearDomainState();
+      } else {
+        await refreshWorkspace();
+        if (!data.user.welcomeTourSeen) setTourOpen(true);
+        setRoute({ view: 'home' });
+      }
       pushToast(`Welcome back, ${data.user.name}`, 'success');
     },
-    [pushToast]
+    [clearDomainState, pushToast, refreshWorkspace]
   );
 
   const bootstrapWorkspace = useCallback(
@@ -397,37 +687,84 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         method: 'POST',
         body: { password, role: initialRole },
       });
+      authUserIdRef.current = data.user.id;
       setMemoryToken(data.token);
       setAuthUser(data.user);
       setSessionExpiresAt(data.sessionExpiresAt);
       setWorkspaceClaimed(true);
-      broadcastAuthChange('login');
-      if (!data.user.welcomeTourSeen) setTourOpen(true);
-      setRoute({ view: 'home' });
+      broadcastAuthChange('login', data.user.id);
+      if (data.user.mustChangePassword) {
+        clearDomainState();
+      } else {
+        await refreshWorkspace();
+        if (!data.user.welcomeTourSeen) setTourOpen(true);
+        setRoute({ view: 'home' });
+      }
       pushToast(`Workspace initialized · Signed in as ${data.user.name}`, 'success');
     },
-    [pushToast]
+    [clearDomainState, pushToast, refreshWorkspace]
   );
 
   const logout = useCallback(async () => {
     await apiRequest('/api/auth/logout', { method: 'POST' }).catch(() => {});
+    authUserIdRef.current = null;
     setMemoryToken(null);
     setAuthUser(null);
     setSessionExpiresAt(null);
     setTourOpen(false);
-    broadcastAuthChange('logout');
+    setChatOpen(false);
+    setOpenChatThreadId(null);
+    clearDomainState();
+    broadcastAuthChange('logout', null);
     setRoute({ view: 'login' });
     pushToast('Signed out', 'info');
-  }, [pushToast]);
+  }, [clearDomainState, pushToast]);
 
   const changePassword = useCallback(
     async (currentPassword: string, newPassword: string) => {
+      const wasForced = Boolean(authUser?.mustChangePassword);
       const data = await apiRequest<{ user: AuthUser }>('/api/auth/change-password', {
         method: 'POST',
         body: { currentPassword, newPassword },
       });
+      authUserIdRef.current = data.user.id;
       setAuthUser(data.user);
       pushToast('Password updated', 'success');
+      if (wasForced && !data.user.mustChangePassword) {
+        await refreshWorkspace();
+        setRoute({ view: 'home' });
+        broadcastAuthChange('refresh', data.user.id);
+      }
+    },
+    [authUser?.mustChangePassword, pushToast, refreshWorkspace]
+  );
+
+  const submitRecoveryEmail = useCallback(
+    async (email: string) => {
+      const data = await apiRequest<{ user: AuthUser; message: string }>(
+        '/api/auth/recovery-email',
+        {
+          method: 'POST',
+          body: { recoveryEmail: email },
+        }
+      );
+      setAuthUser(data.user);
+      clearRecoverySnooze(data.user.id);
+      pushToast(
+        data.message || 'Verification link sent. Verify your email before using it for resets.',
+        'success'
+      );
+    },
+    [pushToast]
+  );
+
+  const resendEmailVerification = useCallback(
+    async (purpose: 'recovery_email' | 'primary_email') => {
+      const data = await apiRequest<{ message: string }>('/api/auth/send-email-verification', {
+        method: 'POST',
+        body: { purpose },
+      });
+      pushToast(data.message || 'Verification link sent.', 'success');
     },
     [pushToast]
   );
@@ -439,44 +776,76 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       recoveryEmail?: string;
       recoveryPromptDismissed?: boolean;
       welcomeTourSeen?: boolean;
-      verifyEmail?: boolean;
     }) => {
-      const data = await apiRequest<{ user: AuthUser }>('/api/auth/settings', {
-        method: 'PATCH',
-        body: patch,
-      });
+      const data = await apiRequest<{ user: AuthUser; verificationSent?: boolean }>(
+        '/api/auth/settings',
+        {
+          method: 'PATCH',
+          body: patch,
+        }
+      );
       setAuthUser(data.user);
       if (patch.language && data.user.role === 'mahasiswa') {
         setStudents((prev) =>
           prev.map((s) => (s.id === data.user.id ? { ...s, language: patch.language! } : s))
         );
       }
-      if (patch.verifyEmail) pushToast('Email verified', 'success');
-      else if (patch.recoveryEmail) pushToast('Recovery email saved', 'success');
-      else if (!patch.welcomeTourSeen && !patch.recoveryPromptDismissed) pushToast('Settings saved', 'success');
+      if (data.verificationSent) {
+        clearRecoverySnooze(data.user.id);
+        pushToast('Recovery email saved. Check your inbox for the verification link.', 'success');
+      } else if (!patch.welcomeTourSeen && !patch.recoveryPromptDismissed) {
+        pushToast('Settings saved', 'success');
+      }
     },
     [pushToast]
   );
 
-  const markCourseAnnouncementsRead = useCallback((courseId: string) => {
-    setAnnouncements((prev) =>
-      prev.map((a) => (a.courseId === courseId && a.unread ? { ...a, unread: false } : a))
-    );
+  const markCourseAnnouncementsRead = useCallback(
+    async (courseId: string) => {
+      const prevSnapshot = announcements;
+      try {
+        await apiRequest(`/api/courses/${encodeURIComponent(courseId)}/announcements/read`, {
+          method: 'POST',
+        });
+        setAnnouncements((prev) =>
+          prev.map((a) => (a.courseId === courseId && a.unread ? { ...a, unread: false } : a))
+        );
+      } catch (err) {
+        setAnnouncements(prevSnapshot);
+        pushToast(err instanceof Error ? err.message : 'Could not update announcement status.', 'error');
+      }
+    },
+    [announcements, pushToast]
+  );
+
+  const openChat = useCallback((threadId?: string) => {
+    if (threadId) setOpenChatThreadId(threadId);
+    setChatOpen(true);
   }, []);
 
   const navigate = useCallback(
     (next: ActiveRoute) => {
+      if (next.view === 'support' || next.view === 'help') {
+        setChatOpen(true);
+        return;
+      }
       setRoute(next);
       if (next.view === 'course' && role === 'mahasiswa') {
-        markCourseAnnouncementsRead(next.courseId);
+        void markCourseAnnouncementsRead(next.courseId);
       }
       window.scrollTo({ top: 0, behavior: 'auto' });
     },
     [role, markCourseAnnouncementsRead]
   );
 
-  const getCourseById = useCallback((courseId: string) => courses.find((c) => c.id === courseId), [courses]);
-  const getStudentById = useCallback((studentId: string) => students.find((s) => s.id === studentId), [students]);
+  const getCourseById = useCallback(
+    (courseId: string) => courses.find((c) => c.id === courseId),
+    [courses]
+  );
+  const getStudentById = useCallback(
+    (studentId: string) => students.find((s) => s.id === studentId),
+    [students]
+  );
 
   const getStudentSubmission = useCallback(
     (assignmentId: string, studentId: string = currentStudent.id) =>
@@ -490,7 +859,9 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const courseAsgs = assignments.filter((a) => a.courseId === courseId);
       const doneLessons = courseLessons.filter((l) => l.completed).length;
       const doneAsgs = courseAsgs.filter((a) => {
-        const sub = submissions.find((s) => s.assignmentId === a.id && s.studentId === currentStudent.id);
+        const sub = submissions.find(
+          (s) => s.assignmentId === a.id && s.studentId === currentStudent.id
+        );
         return sub?.status === 'submitted' || sub?.status === 'graded';
       }).length;
       const total = courseLessons.length + courseAsgs.length;
@@ -502,7 +873,11 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   );
 
   const getCourseStudentAverage = useCallback(
-    (courseId: string, studentId: string = currentStudent.id, includeUnreleased = false): number | null => {
+    (
+      courseId: string,
+      studentId: string = currentStudent.id,
+      includeUnreleased = false
+    ): number | null => {
       const courseAsgs = assignments.filter((a) => a.courseId === courseId);
       let earned = 0;
       let possible = 0;
@@ -539,7 +914,9 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const getCourseAIContext = useCallback(
     (courseId: string) => {
       const c = courses.find((cr) => cr.id === courseId);
-      const attachedFiles = files.filter((f) => f.courseId === courseId && f.attachedToAI);
+      const attachedFiles = files.filter(
+        (f) => f.courseId === courseId && f.attachedToAI && !f.trashed
+      );
       const courseLessons = lessons.filter((l) => l.courseId === courseId);
       const parts = [
         c ? `Course: ${c.code} - ${c.title} (${c.semester})` : '',
@@ -555,81 +932,105 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [courses, files, lessons]
   );
 
-  // Course, RPS, Roster & Attendance actions
+  // ==========================================
+  // COURSE, RPS, ROSTER & ATTENDANCE MUTATIONS
+  // ==========================================
   const createCourse = useCallback(
-    (input: NewCourseInput): Course => {
-      const created: Course = {
-        id: `crs-${Date.now().toString(36)}`,
-        code: input.code.trim().toUpperCase(),
-        title: input.title.trim(),
-        instructor: authUser?.name ?? 'Dr. Elena Rostova',
-        semester: input.semester.trim() || 'Ganjil 2026/2027',
-        accentColor: input.accentColor || '#3730A3',
-        coverImage: input.coverImage || '/src/assets/images/course_data_science_1795599364191.jpg',
-        scheduleLabel: input.scheduleLabel || 'Mon, Wed · 09:00 AM',
-        nextClassLabel: `Next class · ${input.room || 'Hall 101'}`,
-        meeting: { daysOfWeek: [1, 3], startTime: '09:00 AM', endTime: '10:20 AM', room: input.room || 'Hall 101' },
-        enrolledCount: students.length,
-        weights: [
-          { category: 'Assignments', weight: 40, color: input.accentColor || '#3730A3' },
-          { category: 'Midterm', weight: 30, color: '#6366F1' },
-          { category: 'Final', weight: 30, color: '#C7D2FE' },
-        ],
-        cplOutcomes: [{ code: 'CPL-1', description: 'Master core foundations and apply them to authentic cases.' }],
-        cpmkOutcomes: [
-          {
-            code: 'CPMK-1',
-            cplCode: 'CPL-1',
-            description: 'Analyze weekly problems using structured academic methods.',
-            linkedSectionIds: ['sec-new-1'],
+    async (input: NewCourseInput): Promise<Course | null> => {
+      const prevSnapshot = courses;
+      const requestId = generateRequestId();
+      try {
+        const data = await apiRequest<{ course: Course }>('/api/courses', {
+          method: 'POST',
+          requestId,
+          body: {
+            code: input.code.trim().toUpperCase(),
+            title: input.title.trim(),
+            semester: input.semester.trim() || 'Ganjil 2026/2027',
+            scheduleLabel: input.scheduleLabel,
+            room: input.room,
+            accentColor: input.accentColor,
+            coverImage: input.coverImage,
           },
-        ],
-        sections: [
-          {
-            id: 'sec-new-1',
-            week: 1,
-            title: 'Course Kickoff & Core Concepts',
-            topic: 'Orientation & diagnostic baseline',
-            cpmkCodes: ['CPMK-1'],
-            learningActivity: 'Live class discussion',
-            assessmentNote: 'Formative check',
-          },
-        ],
-        studentAILimits: { enabled: true, dailyMessageLimit: 12, usedToday: 0, hintsOnly: true },
-      };
-      setCourses((prev) => [created, ...prev]);
-      logServerAudit('roster', 'Created Course', `${created.code} · ${created.title}`, `Semester: ${created.semester}`);
-      pushToast(`Created course ${created.code}`, 'success');
-      return created;
+        });
+        setCourses((prev) => [data.course, ...prev.filter((c) => c.id !== data.course.id)]);
+        pushToast(`Created course ${data.course.code}`, 'success');
+        return data.course;
+      } catch (err) {
+        setCourses(prevSnapshot);
+        pushToast(err instanceof Error ? err.message : 'Failed to create course.', 'error');
+        return null;
+      }
     },
-    [authUser?.name, logServerAudit, pushToast, students.length]
+    [courses, pushToast]
   );
 
   const updateCourseRPS = useCallback(
-    (courseId: string, sections: CourseSection[]) => {
-      setCourses((prev) => prev.map((c) => (c.id === courseId ? { ...c, sections } : c)));
-      pushToast('RPS lesson plan saved', 'success');
+    async (courseId: string, sections: CourseSection[]) => {
+      const prevSnapshot = courses;
+      try {
+        const data = await apiRequest<{ courseId: string; sections: CourseSection[] }>(
+          `/api/courses/${encodeURIComponent(courseId)}/rps`,
+          {
+            method: 'PATCH',
+            body: { sections },
+          }
+        );
+        setCourses((prev) =>
+          prev.map((c) => (c.id === courseId ? { ...c, sections: data.sections } : c))
+        );
+        pushToast('RPS lesson plan saved', 'success');
+      } catch (err) {
+        setCourses(prevSnapshot);
+        pushToast(err instanceof Error ? err.message : 'Failed to save RPS plan.', 'error');
+      }
     },
-    [pushToast]
+    [courses, pushToast]
   );
 
   const updateCourseAILimits = useCallback(
-    (courseId: string, limits: StudentAILimits) => {
-      setCourses((prev) => prev.map((c) => (c.id === courseId ? { ...c, studentAILimits: limits } : c)));
-      pushToast('Student AI assistant limits updated', 'success');
+    async (courseId: string, limits: StudentAILimits) => {
+      const prevSnapshot = courses;
+      try {
+        const data = await apiRequest<{ courseId: string; limits: StudentAILimits }>(
+          `/api/courses/${encodeURIComponent(courseId)}/ai-limits`,
+          {
+            method: 'PATCH',
+            body: { limits },
+          }
+        );
+        setCourses((prev) =>
+          prev.map((c) => (c.id === courseId ? { ...c, studentAILimits: data.limits } : c))
+        );
+        pushToast('Student AI assistant limits updated', 'success');
+      } catch (err) {
+        setCourses(prevSnapshot);
+        pushToast(err instanceof Error ? err.message : 'Failed to update AI limits.', 'error');
+      }
     },
-    [pushToast]
+    [courses, pushToast]
   );
 
-  const incrementStudentAIUsage = useCallback((courseId: string) => {
-    setCourses((prev) =>
-      prev.map((c) =>
-        c.id === courseId
-          ? { ...c, studentAILimits: { ...c.studentAILimits, usedToday: c.studentAILimits.usedToday + 1 } }
-          : c
-      )
-    );
-  }, []);
+  const incrementStudentAIUsage = useCallback(
+    async (courseId: string) => {
+      const prevSnapshot = courses;
+      try {
+        const data = await apiRequest<{ courseId: string; limits: StudentAILimits | null }>(
+          `/api/courses/${encodeURIComponent(courseId)}/ai-usage`,
+          { method: 'POST' }
+        );
+        if (data.limits) {
+          setCourses((prev) =>
+            prev.map((c) => (c.id === courseId ? { ...c, studentAILimits: data.limits! } : c))
+          );
+        }
+      } catch (err) {
+        setCourses(prevSnapshot);
+        pushToast(err instanceof Error ? err.message : 'Failed to record AI usage.', 'error');
+      }
+    },
+    [courses, pushToast]
+  );
 
   const syncStudentsFromRoster = useCallback((newRows: Partial<StudentProfile>[]) => {
     setStudents((prev) => {
@@ -644,16 +1045,16 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             id: r.id ?? `stu-${r.nim}`,
             nim: r.nim,
             name: r.name ?? 'Student',
-            email: r.email ?? `${r.nim}@alder.ac.id`,
+            email: r.email ?? `${r.nim}@laraslernen.com`,
             major: r.major ?? 'General Studies',
             year: r.year ?? 'Semester 1',
             initials: r.initials ?? 'ST',
             language: r.language ?? 'id',
             mustChangePassword: true,
-            activatedBy: r.activatedBy ?? 'Dr. Elena Rostova',
-            activatedAt: 'Today',
-            practiceSessionsCount: 0,
-            feedbackUptakeRate: 100,
+            activatedBy: r.activatedBy ?? 'Lecturer',
+            activatedAt: r.activatedAt ?? 'Today',
+            practiceSessionsCount: r.practiceSessionsCount ?? 0,
+            feedbackUptakeRate: r.feedbackUptakeRate ?? 100,
           });
         }
       }
@@ -666,351 +1067,561 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, []);
 
   const updateAttendanceStatus = useCallback(
-    (sessionId: string, studentId: string, status: AttendanceStatus) => {
-      setAttendance((prev) =>
-        prev.map((sess) =>
-          sess.id === sessionId ? { ...sess, records: { ...sess.records, [studentId]: status } } : sess
-        )
-      );
+    async (sessionId: string, studentId: string, status: AttendanceStatus) => {
+      const prevSnapshot = attendance;
+      try {
+        const data = await apiRequest<{
+          sessionId: string;
+          studentId: string;
+          status: AttendanceStatus;
+        }>(`/api/attendance/${encodeURIComponent(sessionId)}/status`, {
+          method: 'PATCH',
+          body: { studentId, status },
+        });
+        setAttendance((prev) =>
+          prev.map((sess) =>
+            sess.id === data.sessionId
+              ? { ...sess, records: { ...sess.records, [data.studentId]: data.status } }
+              : sess
+          )
+        );
+      } catch (err) {
+        setAttendance(prevSnapshot);
+        pushToast(err instanceof Error ? err.message : 'Failed to update attendance.', 'error');
+      }
     },
-    []
+    [attendance, pushToast]
   );
 
   const createAttendanceSession = useCallback(
-    (courseId: string, title: string, date: string) => {
-      const records: Record<string, AttendanceStatus> = {};
-      for (const s of students) records[s.id] = 'present';
-      setAttendance((prev) => [{ id: `att-${Date.now()}`, courseId, title, date, records }, ...prev]);
-      pushToast(`Attendance sheet created for "${title}"`, 'success');
+    async (courseId: string, title: string, date: string) => {
+      const prevSnapshot = attendance;
+      try {
+        const data = await apiRequest<{ session: AttendanceSession }>(
+          `/api/courses/${encodeURIComponent(courseId)}/attendance`,
+          {
+            method: 'POST',
+            body: { title, date },
+          }
+        );
+        setAttendance((prev) => [data.session, ...prev.filter((a) => a.id !== data.session.id)]);
+        pushToast(`Attendance sheet created for "${data.session.title}"`, 'success');
+      } catch (err) {
+        setAttendance(prevSnapshot);
+        pushToast(
+          err instanceof Error ? err.message : 'Failed to create attendance sheet.',
+          'error'
+        );
+      }
     },
-    [pushToast, students]
+    [attendance, pushToast]
   );
 
-  // Live Class & Activity Builder
+  // ==========================================
+  // LIVE CLASS & ACTIVITY BUILDER MUTATIONS
+  // ==========================================
   const createLiveSession = useCallback(
-    (courseId: string, title: string, scheduledDate: string, startTime: string): LiveClassSession => {
-      const created: LiveClassSession = {
-        id: `live-${Date.now().toString(36)}`,
-        courseId,
-        title: title.trim() || 'New Live Session',
-        scheduledDate,
-        startTime,
-        joinWindowLabel: `Window opens 15 min before ${startTime}`,
-        joinWindowOpen: true,
-        status: 'draft',
-        elements: [
+    async (
+      courseId: string,
+      title: string,
+      scheduledDate: string,
+      startTime: string
+    ): Promise<LiveClassSession | null> => {
+      const prevSnapshot = liveSessions;
+      try {
+        const data = await apiRequest<{ session: LiveClassSession }>(
+          `/api/courses/${encodeURIComponent(courseId)}/live-sessions`,
           {
-            id: `el-${Date.now()}-1`,
-            type: 'text',
-            title: 'Welcome & Objectives',
-            instruction: 'Review today’s learning targets before starting the activities.',
-            instructionDe: 'Lesen Sie die heutigen Lernziele vor Beginn der Aufgaben.',
-            showGerman: true,
-            plannedMinutes: 2,
-            points: 0,
-            bodyText: 'Edit this text element by clicking directly on the canvas.',
-          },
-        ],
-        versions: [],
-        attempts: {},
-      };
-      setLiveSessions((prev) => [created, ...prev]);
-      pushToast(`Created draft live class "${created.title}"`, 'success');
-      return created;
+            method: 'POST',
+            body: { title, scheduledDate, startTime },
+          }
+        );
+        setLiveSessions((prev) => [data.session, ...prev.filter((s) => s.id !== data.session.id)]);
+        pushToast(`Created draft live class "${data.session.title}"`, 'success');
+        return data.session;
+      } catch (err) {
+        setLiveSessions(prevSnapshot);
+        pushToast(err instanceof Error ? err.message : 'Failed to create live session.', 'error');
+        return null;
+      }
     },
-    [pushToast]
+    [liveSessions, pushToast]
+  );
+
+  const updateLiveSessionMeta = useCallback(
+    async (sessionId: string, patch: { title?: string }) => {
+      const prevSnapshot = liveSessions;
+      try {
+        const data = await apiRequest<{ sessionId: string; title?: string }>(
+          `/api/live-sessions/${encodeURIComponent(sessionId)}/meta`,
+          {
+            method: 'PATCH',
+            body: patch,
+          }
+        );
+        setLiveSessions((prev) =>
+          prev.map((sess) =>
+            sess.id === sessionId
+              ? { ...sess, title: data.title !== undefined ? data.title : sess.title }
+              : sess
+          )
+        );
+      } catch (err) {
+        setLiveSessions(prevSnapshot);
+        pushToast(err instanceof Error ? err.message : 'Failed to update session title.', 'error');
+      }
+    },
+    [liveSessions, pushToast]
   );
 
   const updateLiveSessionElements = useCallback(
-    (sessionId: string, elements: ActivityElement[], saveVersionLabel?: string) => {
-      const nowLabel = new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
-      setLiveSessions((prev) =>
-        prev.map((sess) => {
-          if (sess.id !== sessionId) return sess;
-          const nextVersions = saveVersionLabel
-            ? [
-                {
-                  id: `ver-${Date.now()}`,
-                  savedAt: `Today, ${nowLabel}`,
-                  label: saveVersionLabel,
-                  elements: JSON.parse(JSON.stringify(elements)),
-                },
-                ...sess.versions,
-              ]
-            : sess.versions;
-          return { ...sess, elements, versions: nextVersions };
-        })
-      );
+    async (sessionId: string, elements: ActivityElement[], saveVersionLabel?: string) => {
+      const prevSnapshot = liveSessions;
+      try {
+        const data = await apiRequest<{
+          sessionId: string;
+          elements?: ActivityElement[];
+          versions?: LiveClassSession['versions'];
+        }>(`/api/live-sessions/${encodeURIComponent(sessionId)}/elements`, {
+          method: 'PATCH',
+          body: { elements, saveVersionLabel },
+        });
+        setLiveSessions((prev) =>
+          prev.map((sess) =>
+            sess.id === sessionId
+              ? {
+                  ...sess,
+                  elements: data.elements ?? elements,
+                  versions: data.versions ?? sess.versions,
+                }
+              : sess
+          )
+        );
+      } catch (err) {
+        setLiveSessions(prevSnapshot);
+        pushToast(
+          err instanceof Error ? err.message : 'Failed to save live class blocks.',
+          'error'
+        );
+      }
     },
-    []
+    [liveSessions, pushToast]
   );
 
   const restoreLiveSessionVersion = useCallback(
-    (sessionId: string, versionId: string) => {
-      setLiveSessions((prev) =>
-        prev.map((sess) => {
-          if (sess.id !== sessionId) return sess;
-          const ver = sess.versions.find((v) => v.id === versionId);
-          if (!ver) return sess;
-          return { ...sess, elements: JSON.parse(JSON.stringify(ver.elements)) };
-        })
-      );
-      pushToast('Restored selected activity version', 'success');
+    async (sessionId: string, versionId: string) => {
+      const prevSnapshot = liveSessions;
+      try {
+        const data = await apiRequest<{ sessionId: string; elements: ActivityElement[] }>(
+          `/api/live-sessions/${encodeURIComponent(sessionId)}/restore-version`,
+          {
+            method: 'POST',
+            body: { versionId },
+          }
+        );
+        setLiveSessions((prev) =>
+          prev.map((sess) =>
+            sess.id === sessionId ? { ...sess, elements: data.elements } : sess
+          )
+        );
+        pushToast('Restored selected activity version', 'success');
+      } catch (err) {
+        setLiveSessions(prevSnapshot);
+        pushToast(err instanceof Error ? err.message : 'Failed to restore version.', 'error');
+      }
     },
-    [pushToast]
+    [liveSessions, pushToast]
   );
 
   const publishLiveSession = useCallback(
-    (sessionId: string, status: LiveClassSession['status']) => {
-      setLiveSessions((prev) =>
-        prev.map((s) => (s.id === sessionId ? { ...s, status, joinWindowOpen: status === 'live' } : s))
-      );
-      pushToast(status === 'live' ? 'Live class is now open for student check-in' : `Session saved as ${status}`, 'success');
+    async (sessionId: string, status: LiveClassSession['status']) => {
+      const prevSnapshot = liveSessions;
+      try {
+        const data = await apiRequest<{
+          sessionId: string;
+          status: LiveClassSession['status'];
+          joinWindowOpen: boolean;
+        }>(`/api/live-sessions/${encodeURIComponent(sessionId)}/publish`, {
+          method: 'POST',
+          body: { status },
+        });
+        setLiveSessions((prev) =>
+          prev.map((s) =>
+            s.id === sessionId
+              ? { ...s, status: data.status, joinWindowOpen: data.joinWindowOpen }
+              : s
+          )
+        );
+        pushToast(
+          data.status === 'live'
+            ? 'Live class is now open for student check-in'
+            : `Session saved as ${data.status}`,
+          'success'
+        );
+      } catch (err) {
+        setLiveSessions(prevSnapshot);
+        pushToast(
+          err instanceof Error ? err.message : 'Failed to update live session status.',
+          'error'
+        );
+      }
     },
-    [pushToast]
+    [liveSessions, pushToast]
   );
 
   const checkInLiveSession = useCallback(
-    (sessionId: string) => {
-      const nowLabel = new Date().toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
-      setLiveSessions((prev) =>
-        prev.map((sess) => {
-          if (sess.id !== sessionId) return sess;
-          if (sess.attempts[currentStudent.id]) return sess;
-          return {
-            ...sess,
-            attempts: {
-              ...sess.attempts,
-              [currentStudent.id]: {
-                studentId: currentStudent.id,
-                checkedInAt: nowLabel,
-                lastSavedAt: nowLabel,
-                answers: {},
-              },
-            },
-          };
-        })
-      );
-      pushToast('Checked in to live class', 'success');
+    async (sessionId: string) => {
+      const prevSnapshot = liveSessions;
+      try {
+        const data = await apiRequest<{
+          sessionId: string;
+          attempt: LiveClassSession['attempts'][string];
+        }>(
+          `/api/live-sessions/${encodeURIComponent(sessionId)}/check-in`,
+          { method: 'POST' }
+        );
+        setLiveSessions((prev) =>
+          prev.map((sess) =>
+            sess.id === sessionId
+              ? {
+                  ...sess,
+                  attempts: { ...sess.attempts, [data.attempt.studentId]: data.attempt },
+                }
+              : sess
+          )
+        );
+        pushToast('Checked in to live class', 'success');
+      } catch (err) {
+        setLiveSessions(prevSnapshot);
+        pushToast(err instanceof Error ? err.message : 'Failed to check in.', 'error');
+      }
     },
-    [currentStudent.id, pushToast]
+    [liveSessions, pushToast]
   );
 
   const saveLiveAnswer = useCallback(
-    (sessionId: string, elementId: string, value: unknown) => {
-      const nowLabel = new Date().toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', second: '2-digit' });
-      setLiveSessions((prev) =>
-        prev.map((sess) => {
-          if (sess.id !== sessionId) return sess;
-          const existing = sess.attempts[currentStudent.id] ?? {
-            studentId: currentStudent.id,
-            checkedInAt: nowLabel,
-            lastSavedAt: nowLabel,
-            answers: {},
-          };
-          const updated = {
-            ...existing,
-            lastSavedAt: nowLabel,
-            answers: { ...existing.answers, [elementId]: value },
-          };
-          // Autosave recovery snapshot in sessionStorage (only non-sensitive draft answers, never auth tokens!)
-          try {
-            window.localStorage.setItem(`alder-live-draft:${sessionId}:${currentStudent.id}`, JSON.stringify(updated.answers));
-          } catch {
-            // ignore
+    async (sessionId: string, elementId: string, value: unknown) => {
+      const prevSnapshot = liveSessions;
+      try {
+        const data = await apiRequest<{
+          sessionId: string;
+          attempt: LiveClassSession['attempts'][string];
+        }>(
+          `/api/live-sessions/${encodeURIComponent(sessionId)}/answer`,
+          {
+            method: 'POST',
+            body: { elementId, value },
           }
-          return {
-            ...sess,
-            attempts: { ...sess.attempts, [currentStudent.id]: updated },
-          };
-        })
-      );
+        );
+        setLiveSessions((prev) =>
+          prev.map((sess) =>
+            sess.id === sessionId
+              ? {
+                  ...sess,
+                  attempts: { ...sess.attempts, [data.attempt.studentId]: data.attempt },
+                }
+              : sess
+          )
+        );
+      } catch (err) {
+        setLiveSessions(prevSnapshot);
+        pushToast(err instanceof Error ? err.message : 'Failed to save live answer.', 'error');
+      }
     },
-    [currentStudent.id]
+    [liveSessions, pushToast]
   );
 
   const submitLiveSession = useCallback(
-    (sessionId: string) => {
-      const nowLabel = new Date().toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
-      setLiveSessions((prev) =>
-        prev.map((sess) => {
-          if (sess.id !== sessionId) return sess;
-          const att = sess.attempts[currentStudent.id];
-          if (!att) return sess;
-
-          // Auto-score objective elements (mcq, short_answer, gap_fill)
-          let autoScore = 0;
-          for (const el of sess.elements) {
-            const ans = att.answers[el.id];
-            if (el.type === 'mcq' && typeof ans === 'number' && ans === el.correctOptionIndex) {
-              autoScore += el.points;
-            } else if (
-              el.type === 'short_answer' &&
-              typeof ans === 'string' &&
-              el.answerKeyText &&
-              ans.trim().toLowerCase() === el.answerKeyText.trim().toLowerCase()
-            ) {
-              autoScore += el.points;
-            } else if (el.type === 'gap_fill' && Array.isArray(ans) && el.gapAnswers) {
-              const allRight = el.gapAnswers.every(
-                (expected, idx) => String(ans[idx] ?? '').trim().toLowerCase() === expected.trim().toLowerCase()
-              );
-              if (allRight) autoScore += el.points;
-            } else if (el.points > 0 && ans) {
-              autoScore += Math.round(el.points * 0.85);
-            }
-          }
-
-          return {
-            ...sess,
-            attempts: {
-              ...sess.attempts,
-              [currentStudent.id]: {
-                ...att,
-                submittedAt: nowLabel,
-                lastSavedAt: nowLabel,
-                score: autoScore,
-              },
-            },
-          };
-        })
-      );
-      pushToast('Live class answers submitted · Results unlocked', 'success');
+    async (sessionId: string) => {
+      const prevSnapshot = liveSessions;
+      try {
+        const data = await apiRequest<{
+          sessionId: string;
+          attempt: LiveClassSession['attempts'][string];
+        }>(
+          `/api/live-sessions/${encodeURIComponent(sessionId)}/submit`,
+          { method: 'POST' }
+        );
+        setLiveSessions((prev) =>
+          prev.map((sess) =>
+            sess.id === sessionId
+              ? {
+                  ...sess,
+                  attempts: { ...sess.attempts, [data.attempt.studentId]: data.attempt },
+                }
+              : sess
+          )
+        );
+        pushToast('Live class answers submitted · Results unlocked', 'success');
+      } catch (err) {
+        setLiveSessions(prevSnapshot);
+        pushToast(
+          err instanceof Error ? err.message : 'Failed to submit live class answers.',
+          'error'
+        );
+      }
     },
-    [currentStudent.id, pushToast]
+    [liveSessions, pushToast]
   );
 
   const gradeLiveAttempt = useCallback(
-    (sessionId: string, studentId: string, score: number, feedback: string) => {
-      setLiveSessions((prev) =>
-        prev.map((sess) => {
-          if (sess.id !== sessionId) return sess;
-          const att = sess.attempts[studentId];
-          if (!att) return sess;
-          return {
-            ...sess,
-            attempts: { ...sess.attempts, [studentId]: { ...att, score, feedback } },
-          };
-        })
-      );
-      pushToast('Live class feedback saved', 'success');
+    async (sessionId: string, studentId: string, score: number, feedback: string) => {
+      const prevSnapshot = liveSessions;
+      try {
+        const data = await apiRequest<{
+          sessionId: string;
+          attempt: LiveClassSession['attempts'][string];
+        }>(
+          `/api/live-sessions/${encodeURIComponent(sessionId)}/grade`,
+          {
+            method: 'POST',
+            body: { studentId, score, feedback },
+          }
+        );
+        setLiveSessions((prev) =>
+          prev.map((sess) =>
+            sess.id === sessionId
+              ? {
+                  ...sess,
+                  attempts: { ...sess.attempts, [data.attempt.studentId]: data.attempt },
+                }
+              : sess
+          )
+        );
+        pushToast('Live class feedback saved', 'success');
+      } catch (err) {
+        setLiveSessions(prevSnapshot);
+        pushToast(
+          err instanceof Error ? err.message : 'Failed to save live class grade.',
+          'error'
+        );
+      }
     },
-    [pushToast]
+    [liveSessions, pushToast]
   );
 
-  // Lessons & Assignments
+  // ==========================================
+  // LESSONS & ASSIGNMENTS MUTATIONS
+  // ==========================================
   const toggleLessonComplete = useCallback(
-    (lessonId: string) => {
-      let nowDone = false;
-      setLessons((prev) =>
-        prev.map((l) => {
-          if (l.id !== lessonId) return l;
-          nowDone = !l.completed;
-          return {
-            ...l,
-            completed: nowDone,
-            studentsCompletedCount: nowDone
-              ? Math.min(students.length, l.studentsCompletedCount + 1)
-              : Math.max(0, l.studentsCompletedCount - 1),
-          };
-        })
-      );
-      pushToast(nowDone ? 'Lesson marked done' : 'Lesson marked incomplete', 'info');
+    async (lessonId: string) => {
+      const prevSnapshot = lessons;
+      try {
+        const data = await apiRequest<{ lessonId: string; completed: boolean }>(
+          `/api/lessons/${encodeURIComponent(lessonId)}/toggle-complete`,
+          { method: 'POST' }
+        );
+        setLessons((prev) =>
+          prev.map((l) => {
+            if (l.id !== lessonId) return l;
+            return {
+              ...l,
+              completed: data.completed,
+              studentsCompletedCount: data.completed
+                ? l.studentsCompletedCount + (l.completed ? 0 : 1)
+                : Math.max(0, l.studentsCompletedCount - (l.completed ? 1 : 0)),
+            };
+          })
+        );
+        pushToast(data.completed ? 'Lesson marked done' : 'Lesson marked incomplete', 'info');
+      } catch (err) {
+        setLessons(prevSnapshot);
+        pushToast(err instanceof Error ? err.message : 'Failed to update lesson status.', 'error');
+      }
     },
-    [pushToast, students.length]
+    [lessons, pushToast]
   );
 
   const addLesson = useCallback(
-    (courseId: string, input: NewLessonInput) => {
-      const newLesson: Lesson = {
-        id: `les-${Date.now()}`,
-        courseId,
-        week: input.week,
-        topic: input.topic.trim() || 'New Topic',
-        title: input.title.trim(),
-        type: input.type,
-        duration: input.duration.trim() || '15 min read',
-        completed: false,
-        studentsCompletedCount: 0,
-        summary: input.summary.trim() || input.content.slice(0, 140),
-        contentBlocks: input.content.split('\n').map((p) => p.trim()).filter(Boolean),
-        attachments: input.attachmentName
-          ? [{ id: `att-${Date.now()}`, name: input.attachmentName, size: '24 KB', type: 'notes', content: `# ${input.title}\n\n${input.content}` }]
-          : [],
-      };
-      setLessons((prev) => [...prev, newLesson]);
-      pushToast(`Published lesson "${newLesson.title}"`, 'success');
+    async (courseId: string, input: NewLessonInput): Promise<Lesson | null> => {
+      const prevSnapshot = lessons;
+      try {
+        const data = await apiRequest<{ lesson: Lesson }>(
+          `/api/courses/${encodeURIComponent(courseId)}/lessons`,
+          {
+            method: 'POST',
+            body: input,
+          }
+        );
+        setLessons((prev) => [...prev.filter((l) => l.id !== data.lesson.id), data.lesson]);
+        pushToast(`Published lesson "${data.lesson.title}"`, 'success');
+        return data.lesson;
+      } catch (err) {
+        setLessons(prevSnapshot);
+        pushToast(err instanceof Error ? err.message : 'Failed to create lesson.', 'error');
+        return null;
+      }
     },
-    [pushToast]
+    [lessons, pushToast]
+  );
+
+  const updateLessonElements = useCallback(
+    async (
+      lessonId: string,
+      elements: ActivityElement[],
+      meta?: {
+        title?: string;
+        topic?: string;
+        duration?: string;
+        week?: number;
+        saveVersionLabel?: string;
+      }
+    ) => {
+      const prevSnapshot = lessons;
+      try {
+        const data = await apiRequest<{
+          lessonId: string;
+          title?: string;
+          topic?: string;
+          duration?: string;
+          week?: number;
+          summary?: string;
+          elements?: ActivityElement[];
+          versions?: Lesson['versions'];
+        }>(`/api/lessons/${encodeURIComponent(lessonId)}/elements`, {
+          method: 'PATCH',
+          body: { elements, meta },
+        });
+        setLessons((prev) =>
+          prev.map((les) =>
+            les.id === lessonId
+              ? {
+                  ...les,
+                  title: data.title ?? les.title,
+                  topic: data.topic ?? les.topic,
+                  duration: data.duration ?? les.duration,
+                  week: data.week ?? les.week,
+                  summary: data.summary ?? les.summary,
+                  elements: data.elements ?? elements,
+                  versions: data.versions ?? les.versions,
+                }
+              : les
+          )
+        );
+      } catch (err) {
+        setLessons(prevSnapshot);
+        pushToast(err instanceof Error ? err.message : 'Failed to save lesson blocks.', 'error');
+      }
+    },
+    [lessons, pushToast]
+  );
+
+  const restoreLessonVersion = useCallback(
+    async (lessonId: string, versionId: string) => {
+      const prevSnapshot = lessons;
+      try {
+        const data = await apiRequest<{ lessonId: string; elements: ActivityElement[] }>(
+          `/api/lessons/${encodeURIComponent(lessonId)}/restore-version`,
+          {
+            method: 'POST',
+            body: { versionId },
+          }
+        );
+        setLessons((prev) =>
+          prev.map((les) => (les.id === lessonId ? { ...les, elements: data.elements } : les))
+        );
+        pushToast('Restored selected lesson version', 'success');
+      } catch (err) {
+        setLessons(prevSnapshot);
+        pushToast(err instanceof Error ? err.message : 'Failed to restore lesson version.', 'error');
+      }
+    },
+    [lessons, pushToast]
   );
 
   const addAssignment = useCallback(
-    (courseId: string, input: NewAssignmentInput): Assignment => {
-      const rubric: RubricCriterion[] =
-        input.criteria.length > 0
-          ? input.criteria.map((c, idx) => ({
-              id: `rc-${Date.now()}-${idx}`,
-              title: c.title,
-              maxPoints: c.maxPoints,
-              levels: [
-                { label: 'Exemplary', points: c.maxPoints, description: c.exemplary || 'Exceeds expectations cleanly.' },
-                { label: 'Proficient', points: Math.round(c.maxPoints * 0.8), description: c.proficient || 'Meets core goals.' },
-                { label: 'Developing', points: Math.round(c.maxPoints * 0.55), description: c.developing || 'Needs further depth.' },
-              ],
-            }))
-          : [
-              {
-                id: `rc-${Date.now()}-0`,
-                title: 'Overall Quality & Accuracy',
-                maxPoints: input.points,
-                levels: [
-                  { label: 'Exemplary', points: input.points, description: 'Thorough and accurate.' },
-                  { label: 'Proficient', points: Math.round(input.points * 0.82), description: 'Solid work.' },
-                  { label: 'Developing', points: Math.round(input.points * 0.6), description: 'Needs revision.' },
-                ],
-              },
-            ];
-
-      const token = `tk-${courseId}-${Math.random().toString(36).slice(2, 8)}`;
-      const newAsg: Assignment = {
-        id: `asg-${Date.now()}`,
-        courseId,
-        title: input.title.trim(),
-        category: input.category,
-        dueDate: input.dueDate,
-        dueTime: input.dueTime || '11:59 PM',
-        points: input.points,
-        allowedAttempts: input.allowedAttempts ?? 2,
-        publicToken: token,
-        published: true,
-        brief: input.brief.trim(),
-        instructions: input.instructions.length > 0 ? input.instructions : ['Hand in your response before the deadline.'],
-        rubric,
-        attachments: [],
-        commonErrors: [],
-      };
-      setAssignments((prev) => [newAsg, ...prev]);
-      setSubmissions((prev) => [
-        ...students.map((stu) => ({
-          id: `sub-${stu.id}-${newAsg.id}`,
-          assignmentId: newAsg.id,
-          courseId,
-          studentId: stu.id,
-          status: 'not_started' as const,
-          revisions: [],
-          annotations: [],
-          released: false,
-        })),
-        ...prev,
-      ]);
-      pushToast(`Published "${newAsg.title}"`, 'success');
-      return newAsg;
+    async (courseId: string, input: NewAssignmentInput): Promise<Assignment | null> => {
+      const prevSnapshot = assignments;
+      try {
+        const data = await apiRequest<{ assignment: Assignment }>(
+          `/api/courses/${encodeURIComponent(courseId)}/assignments`,
+          {
+            method: 'POST',
+            body: input,
+          }
+        );
+        setAssignments((prev) => [
+          data.assignment,
+          ...prev.filter((a) => a.id !== data.assignment.id),
+        ]);
+        pushToast(`Published "${data.assignment.title}"`, 'success');
+        return data.assignment;
+      } catch (err) {
+        setAssignments(prevSnapshot);
+        pushToast(err instanceof Error ? err.message : 'Failed to create assignment.', 'error');
+        return null;
+      }
     },
-    [pushToast, students]
+    [assignments, pushToast]
+  );
+
+  const updateAssignmentElements = useCallback(
+    async (
+      assignmentId: string,
+      elements: ActivityElement[],
+      meta?: {
+        title?: string;
+        dueDate?: string;
+        dueTime?: string;
+        points?: number;
+        saveVersionLabel?: string;
+      }
+    ) => {
+      const prevSnapshot = assignments;
+      try {
+        const data = await apiRequest<{ assignment: Assignment }>(
+          `/api/assignments/${encodeURIComponent(assignmentId)}/elements`,
+          {
+            method: 'PATCH',
+            body: { elements, meta },
+          }
+        );
+        if (data.assignment) {
+          setAssignments((prev) =>
+            prev.map((asg) => (asg.id === assignmentId ? data.assignment : asg))
+          );
+        }
+      } catch (err) {
+        setAssignments(prevSnapshot);
+        pushToast(
+          err instanceof Error ? err.message : 'Failed to save assignment blocks.',
+          'error'
+        );
+      }
+    },
+    [assignments, pushToast]
+  );
+
+  const restoreAssignmentVersion = useCallback(
+    async (assignmentId: string, versionId: string) => {
+      const prevSnapshot = assignments;
+      try {
+        const data = await apiRequest<{ assignment: Assignment }>(
+          `/api/assignments/${encodeURIComponent(assignmentId)}/restore-version`,
+          {
+            method: 'POST',
+            body: { versionId },
+          }
+        );
+        if (data.assignment) {
+          setAssignments((prev) =>
+            prev.map((asg) => (asg.id === assignmentId ? data.assignment : asg))
+          );
+        }
+        pushToast('Restored selected assignment version', 'success');
+      } catch (err) {
+        setAssignments(prevSnapshot);
+        pushToast(
+          err instanceof Error ? err.message : 'Failed to restore assignment version.',
+          'error'
+        );
+      }
+    },
+    [assignments, pushToast]
   );
 
   const submitAssignment = useCallback(
-    (
+    async (
       assignmentId: string,
       payload: {
         mode: 'typed' | 'file' | 'audio' | 'paper_scan';
@@ -1020,426 +1631,767 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         onBehalfOfStudentId?: string;
       }
     ) => {
+      const prevSnapshot = submissions;
       const asg = assignments.find((a) => a.id === assignmentId);
-      if (!asg) return;
-      const targetStudentId = payload.onBehalfOfStudentId ?? currentStudent.id;
-      const nowLabel = new Date().toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
-      const timestamp = `Today, ${nowLabel}`;
-
-      setSubmissions((prev) => {
-        const idx = prev.findIndex((s) => s.assignmentId === assignmentId && s.studentId === targetStudentId);
-        const existing = idx >= 0 ? prev[idx] : undefined;
-        const nextRevNum = (existing?.revisions.length ?? 0) + 1;
-        const newRevision = {
-          version: nextRevNum,
-          submittedAt: timestamp,
-          mode: payload.mode,
-          textResponse: payload.textResponse,
-          attachmentName: payload.attachmentName,
-          audioDurationSec: payload.audioDurationSec,
-        };
-        const updated: Submission = {
-          id: existing?.id ?? `sub-${targetStudentId}-${Date.now()}`,
-          assignmentId,
-          courseId: asg.courseId,
-          studentId: targetStudentId,
-          status: 'submitted',
-          submittedAt: timestamp,
-          submissionMode: payload.mode,
-          textResponse: payload.textResponse,
-          attachmentName: payload.attachmentName,
-          audioDurationSec: payload.audioDurationSec,
-          revisions: [...(existing?.revisions ?? []), newRevision],
-          annotations: existing?.annotations ?? [],
-          released: false,
-          aiDraft: existing?.aiDraft, // Keeps old draft so stale-draft detector catches it!
-          isLate: existing?.status === 'missing',
-        };
-        if (idx >= 0) {
-          const copy = [...prev];
-          copy[idx] = updated;
-          return copy;
-        }
-        return [updated, ...prev];
-      });
-      pushToast(
-        payload.onBehalfOfStudentId
-          ? `Submitted scanned paper for ${students.find((s) => s.id === targetStudentId)?.name ?? 'student'}`
-          : `Handed in "${asg.title}"`,
-        'success'
-      );
+      try {
+        const data = await apiRequest<{ submission: Submission }>(
+          `/api/assignments/${encodeURIComponent(assignmentId)}/submit`,
+          {
+            method: 'POST',
+            body: payload,
+          }
+        );
+        setSubmissions((prev) => {
+          const idx = prev.findIndex((s) => s.id === data.submission.id);
+          if (idx >= 0) {
+            const copy = [...prev];
+            copy[idx] = data.submission;
+            return copy;
+          }
+          return [data.submission, ...prev];
+        });
+        pushToast(
+          payload.onBehalfOfStudentId
+            ? `Submitted scanned paper for ${students.find((s) => s.id === payload.onBehalfOfStudentId)?.name ?? 'student'}`
+            : `Handed in "${asg?.title ?? 'Assignment'}"`,
+          'success'
+        );
+      } catch (err) {
+        setSubmissions(prevSnapshot);
+        pushToast(err instanceof Error ? err.message : 'Failed to submit assignment.', 'error');
+      }
     },
-    [assignments, currentStudent.id, pushToast, students]
+    [assignments, pushToast, students, submissions]
   );
 
   const gradeSubmission = useCallback(
-    (
+    async (
       submissionId: string,
       score: number,
       rubricScores: Record<string, number>,
       feedback: string,
       releaseNow: boolean
     ) => {
-      const nowLabel = new Date().toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
-      let targetDesc = submissionId;
-      setSubmissions((prev) =>
-        prev.map((s) => {
-          if (s.id !== submissionId) return s;
-          const stu = students.find((st) => st.id === s.studentId);
-          targetDesc = `${stu?.name ?? s.studentId} (${score} pts)`;
-          return {
-            ...s,
-            status: 'graded',
-            score,
-            rubricScores,
-            feedback: feedback.trim() || undefined,
-            gradedAt: `Today, ${nowLabel}`,
-            released: releaseNow ? true : s.released,
-            releasedAt: releaseNow ? `Today, ${nowLabel}` : s.releasedAt,
-            aiDraft: s.aiDraft ? { ...s.aiDraft, approved: true } : undefined,
-          };
-        })
-      );
-      logServerAudit(
-        'grades',
-        releaseNow ? 'Graded & Published' : 'Saved Draft Grade',
-        targetDesc,
-        releaseNow ? 'Visible to student immediately.' : 'Saved as unreleased draft.'
-      );
-      pushToast(releaseNow ? 'Grade published to student' : 'Grade saved as draft (not yet released)', 'success');
+      const prevSubmissions = submissions;
+      const prevHistory = releaseHistory;
+      try {
+        const data = await apiRequest<{
+          submission: Submission;
+          releaseRecord?: GradeReleaseRecord;
+        }>(`/api/submissions/${encodeURIComponent(submissionId)}/grade`, {
+          method: 'POST',
+          body: { score, rubricScores, feedback, releaseNow },
+        });
+        setSubmissions((prev) =>
+          prev.map((s) => (s.id === submissionId ? data.submission : s))
+        );
+        if (data.releaseRecord) {
+          setReleaseHistory((prev) => [
+            data.releaseRecord!,
+            ...prev.filter((r) => r.id !== data.releaseRecord!.id),
+          ]);
+        }
+        pushToast(
+          releaseNow ? 'Grade published to student' : 'Grade saved as draft (not yet released)',
+          'success'
+        );
+      } catch (err) {
+        setSubmissions(prevSubmissions);
+        setReleaseHistory(prevHistory);
+        pushToast(err instanceof Error ? err.message : 'Failed to save grade.', 'error');
+      }
     },
-    [logServerAudit, pushToast, students]
+    [pushToast, releaseHistory, submissions]
   );
 
   const releaseSubmission = useCallback(
-    (submissionId: string) => {
-      const nowLabel = new Date().toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
-      const target = submissions.find((s) => s.id === submissionId);
-      if (!target) return;
-      const asg = assignments.find((a) => a.id === target.assignmentId);
-
-      setSubmissions((prev) =>
-        prev.map((s) => (s.id === submissionId ? { ...s, released: true, releasedAt: `Today, ${nowLabel}` } : s))
-      );
-      setReleaseHistory((prev) => [
-        {
-          id: `rel-${Date.now()}`,
-          courseId: target.courseId,
-          assignmentTitle: asg?.title ?? 'Assignment',
-          count: 1,
-          releasedBy: authUser?.name ?? 'Lecturer',
-          releasedAt: `Today, ${nowLabel}`,
-        },
-        ...prev,
-      ]);
-      logServerAudit('grades', 'Released Single Grade', asg?.title ?? submissionId, 'Student can now view score & feedback.');
-      pushToast('Grade released to student', 'success');
+    async (submissionId: string) => {
+      const prevSubmissions = submissions;
+      const prevHistory = releaseHistory;
+      try {
+        const data = await apiRequest<{
+          submission: Submission;
+          releaseRecord?: GradeReleaseRecord;
+          alreadyReleased: boolean;
+        }>(`/api/submissions/${encodeURIComponent(submissionId)}/release`, {
+          method: 'POST',
+        });
+        setSubmissions((prev) =>
+          prev.map((s) => (s.id === submissionId ? data.submission : s))
+        );
+        if (data.releaseRecord) {
+          setReleaseHistory((prev) => [
+            data.releaseRecord!,
+            ...prev.filter((r) => r.id !== data.releaseRecord!.id),
+          ]);
+        }
+        pushToast(
+          data.alreadyReleased ? 'Grade was already released' : 'Grade released to student',
+          'success'
+        );
+      } catch (err) {
+        setSubmissions(prevSubmissions);
+        setReleaseHistory(prevHistory);
+        pushToast(err instanceof Error ? err.message : 'Failed to release grade.', 'error');
+      }
     },
-    [assignments, authUser?.name, logServerAudit, pushToast, submissions]
+    [pushToast, releaseHistory, submissions]
   );
 
   const releaseBatchForCourseOrAssignment = useCallback(
-    (courseId?: string, assignmentId?: string): number => {
-      const nowLabel = new Date().toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
-      const eligible = submissions.filter(
-        (s) =>
-          s.status === 'graded' &&
-          !s.released &&
-          (!courseId || s.courseId === courseId) &&
-          (!assignmentId || s.assignmentId === assignmentId)
-      );
-      if (eligible.length === 0) return 0;
-
-      const ids = new Set(eligible.map((e) => e.id));
-      setSubmissions((prev) =>
-        prev.map((s) => (ids.has(s.id) ? { ...s, released: true, releasedAt: `Today, ${nowLabel}` } : s))
-      );
-      const firstAsg = assignments.find((a) => a.id === eligible[0].assignmentId);
-      setReleaseHistory((prev) => [
-        {
-          id: `rel-${Date.now()}`,
-          courseId: courseId ?? eligible[0].courseId,
-          assignmentTitle: assignmentId ? firstAsg?.title ?? 'Assignment' : 'Batch Release',
-          count: eligible.length,
-          releasedBy: authUser?.name ?? 'Lecturer',
-          releasedAt: `Today, ${nowLabel}`,
-        },
-        ...prev,
-      ]);
-      logServerAudit('grades', 'Released Grade Batch', `${eligible.length} submissions`, 'Published grades & feedback to students.');
-      pushToast(`Released ${eligible.length} grade(s) to students`, 'success');
-      return eligible.length;
+    async (courseId?: string, assignmentId?: string): Promise<number> => {
+      const prevSubmissions = submissions;
+      const prevHistory = releaseHistory;
+      try {
+        const data = await apiRequest<{
+          count: number;
+          releasedIds: string[];
+          releasedAt?: string;
+          releaseRecord?: GradeReleaseRecord;
+        }>('/api/grades/release-batch', {
+          method: 'POST',
+          body: { courseId, assignmentId },
+        });
+        if (data.count === 0) return 0;
+        const ids = new Set(data.releasedIds);
+        setSubmissions((prev) =>
+          prev.map((s) =>
+            ids.has(s.id) ? { ...s, released: true, releasedAt: data.releasedAt ?? 'Just now' } : s
+          )
+        );
+        if (data.releaseRecord) {
+          setReleaseHistory((prev) => [
+            data.releaseRecord!,
+            ...prev.filter((r) => r.id !== data.releaseRecord!.id),
+          ]);
+        }
+        pushToast(`Released ${data.count} grade(s) to students`, 'success');
+        return data.count;
+      } catch (err) {
+        setSubmissions(prevSubmissions);
+        setReleaseHistory(prevHistory);
+        pushToast(err instanceof Error ? err.message : 'Failed to release grades.', 'error');
+        return 0;
+      }
     },
-    [assignments, authUser?.name, logServerAudit, pushToast, submissions]
+    [pushToast, releaseHistory, submissions]
   );
 
   const overrideSubmissionGrade = useCallback(
-    (submissionId: string, overrideScore: number, reason: string) => {
-      setSubmissions((prev) =>
-        prev.map((s) => (s.id === submissionId ? { ...s, overrideScore, overrideReason: reason.trim() } : s))
-      );
-      logServerAudit('grades', 'Manual Grade Override', `Score -> ${overrideScore}`, `Reason: ${reason.trim()}`);
-      pushToast('Manual grade override recorded in audit log', 'success');
+    async (submissionId: string, overrideScore: number, reason: string) => {
+      const prevSnapshot = submissions;
+      try {
+        const data = await apiRequest<{ submission: Submission }>(
+          `/api/submissions/${encodeURIComponent(submissionId)}/override`,
+          {
+            method: 'POST',
+            body: { overrideScore, reason },
+          }
+        );
+        setSubmissions((prev) =>
+          prev.map((s) => (s.id === submissionId ? data.submission : s))
+        );
+        pushToast('Manual grade override recorded in audit log', 'success');
+      } catch (err) {
+        setSubmissions(prevSnapshot);
+        pushToast(err instanceof Error ? err.message : 'Failed to override grade.', 'error');
+      }
     },
-    [logServerAudit, pushToast]
+    [pushToast, submissions]
   );
 
   const addSubmissionAnnotation = useCallback(
-    (submissionId: string, quote: string, comment: string) => {
-      const nowLabel = new Date().toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
-      const ann: TextAnnotation = {
-        id: `tann-${Date.now()}`,
-        quote: quote.trim(),
-        comment: comment.trim(),
-        author: authUser?.name ?? 'Lecturer',
-        createdAt: `Today, ${nowLabel}`,
-      };
-      setSubmissions((prev) =>
-        prev.map((s) => (s.id === submissionId ? { ...s, annotations: [...s.annotations, ann] } : s))
-      );
-      pushToast('Inline annotation added', 'info');
+    async (submissionId: string, quote: string, comment: string) => {
+      const prevSnapshot = submissions;
+      try {
+        const data = await apiRequest<{ submission: Submission }>(
+          `/api/submissions/${encodeURIComponent(submissionId)}/annotations`,
+          {
+            method: 'POST',
+            body: { quote, comment },
+          }
+        );
+        setSubmissions((prev) =>
+          prev.map((s) => (s.id === submissionId ? data.submission : s))
+        );
+        pushToast('Inline annotation added', 'info');
+      } catch (err) {
+        setSubmissions(prevSnapshot);
+        pushToast(err instanceof Error ? err.message : 'Failed to add annotation.', 'error');
+      }
     },
-    [authUser?.name, pushToast]
+    [pushToast, submissions]
   );
 
-  const setSubmissionAIDraft = useCallback((submissionId: string, draft: AIDraftEvaluation) => {
-    setSubmissions((prev) => prev.map((s) => (s.id === submissionId ? { ...s, aiDraft: draft } : s)));
-  }, []);
+  const setSubmissionAIDraft = useCallback(
+    async (submissionId: string, draft: AIDraftEvaluation) => {
+      const prevSnapshot = submissions;
+      try {
+        const data = await apiRequest<{ submission: Submission }>(
+          `/api/submissions/${encodeURIComponent(submissionId)}/ai-draft`,
+          {
+            method: 'POST',
+            body: { draft },
+          }
+        );
+        setSubmissions((prev) =>
+          prev.map((s) => (s.id === submissionId ? data.submission : s))
+        );
+      } catch (err) {
+        setSubmissions(prevSnapshot);
+        pushToast(err instanceof Error ? err.message : 'Failed to save AI draft.', 'error');
+      }
+    },
+    [pushToast, submissions]
+  );
 
   const flagAIMissedError = useCallback(
-    (submissionId: string, errorNote: string) => {
-      setSubmissions((prev) =>
-        prev.map((s) =>
-          s.id === submissionId && s.aiDraft
-            ? { ...s, aiDraft: { ...s.aiDraft, missedErrors: [...s.aiDraft.missedErrors, errorNote.trim()] } }
-            : s
-        )
-      );
-      logServerAudit('ai', 'Flagged Missed AI Error', submissionId, errorNote.trim());
-      pushToast('Logged error missed by AI draft', 'info');
+    async (submissionId: string, errorNote: string) => {
+      const prevSnapshot = submissions;
+      try {
+        const data = await apiRequest<{ submission: Submission }>(
+          `/api/submissions/${encodeURIComponent(submissionId)}/ai-missed-error`,
+          {
+            method: 'POST',
+            body: { errorNote },
+          }
+        );
+        setSubmissions((prev) =>
+          prev.map((s) => (s.id === submissionId ? data.submission : s))
+        );
+        pushToast('Logged error missed by AI draft', 'info');
+      } catch (err) {
+        setSubmissions(prevSnapshot);
+        pushToast(err instanceof Error ? err.message : 'Failed to log AI error note.', 'error');
+      }
     },
-    [logServerAudit, pushToast]
+    [pushToast, submissions]
   );
 
   const markFeedbackRead = useCallback(
-    (submissionId: string, actedOn?: boolean) => {
-      const nowLabel = new Date().toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
-      setSubmissions((prev) =>
-        prev.map((s) =>
-          s.id === submissionId
-            ? {
-                ...s,
-                feedbackReadAt: s.feedbackReadAt ?? `Today, ${nowLabel}`,
-                feedbackActedOn: actedOn !== undefined ? actedOn : s.feedbackActedOn,
-              }
-            : s
-        )
-      );
-      if (actedOn) pushToast('Marked feedback as acted on', 'success');
+    async (submissionId: string, actedOn?: boolean) => {
+      const prevSnapshot = submissions;
+      try {
+        const data = await apiRequest<{ submission: Submission }>(
+          `/api/submissions/${encodeURIComponent(submissionId)}/feedback-read`,
+          {
+            method: 'POST',
+            body: { actedOn },
+          }
+        );
+        setSubmissions((prev) =>
+          prev.map((s) => (s.id === submissionId ? data.submission : s))
+        );
+        if (actedOn) pushToast('Marked feedback as acted on', 'success');
+      } catch (err) {
+        setSubmissions(prevSnapshot);
+        pushToast(
+          err instanceof Error ? err.message : 'Failed to update feedback status.',
+          'error'
+        );
+      }
+    },
+    [pushToast, submissions]
+  );
+
+  // ==========================================
+  // FILES & FOLDERS (PRIVATE STORAGE + SIGNED URLS)
+  // ==========================================
+  const uploadCourseFile = useCallback(
+    async (
+      courseId: string,
+      name: string,
+      kind: CourseFileKind,
+      size: string,
+      extractedText: string,
+      folderId: string | null = null,
+      fileOptions?: { mimeType?: string; contentBase64?: string }
+    ): Promise<CourseFile | null> => {
+      const prevSnapshot = files;
+      try {
+        const data = await apiRequest<{ file: CourseFile }>(
+          `/api/courses/${encodeURIComponent(courseId)}/files`,
+          {
+            method: 'POST',
+            body: {
+              name,
+              kind,
+              size,
+              extractedText,
+              folderId,
+              mimeType: fileOptions?.mimeType,
+              contentBase64: fileOptions?.contentBase64,
+            },
+          }
+        );
+        setFiles((prev) => [data.file, ...prev.filter((f) => f.id !== data.file.id)]);
+        pushToast(`Uploaded "${data.file.name}"`, 'success');
+        return data.file;
+      } catch (err) {
+        setFiles(prevSnapshot);
+        pushToast(err instanceof Error ? err.message : 'File upload failed.', 'error');
+        return null;
+      }
+    },
+    [files, pushToast]
+  );
+
+  const downloadCourseFile = useCallback(
+    async (fileId: string) => {
+      try {
+        const data = await apiRequest<{
+          signedUrl: string;
+          expiresAt: string;
+          fileName: string;
+        }>(`/api/files/${encodeURIComponent(fileId)}/download-url`);
+        const a = document.createElement('a');
+        a.href = data.signedUrl;
+        a.download = data.fileName;
+        a.rel = 'noopener noreferrer';
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+      } catch (err) {
+        pushToast(err instanceof Error ? err.message : 'Could not prepare file download.', 'error');
+      }
     },
     [pushToast]
   );
 
-  // Files (Berkas)
-  const uploadCourseFile = useCallback(
-    (courseId: string, name: string, kind: 'pdf' | 'doc' | 'slides', size: string, extractedText: string) => {
-      const created: CourseFile = {
-        id: `file-${Date.now()}`,
-        courseId,
-        name,
-        kind,
-        size,
-        uploadedAt: 'Just now',
-        extractedText,
-        attachedToAI: true,
-        versions: [
+  const createFolder = useCallback(
+    async (
+      courseId: string,
+      parentId: string | null,
+      name: string
+    ): Promise<CourseFolder | null> => {
+      const prevSnapshot = folders;
+      try {
+        const data = await apiRequest<{ folder: CourseFolder }>(
+          `/api/courses/${encodeURIComponent(courseId)}/folders`,
           {
-            id: `fv-${Date.now()}`,
-            label: 'v1.0 — Initial Upload',
-            savedAt: 'Just now',
-            size,
-            extractedText,
-          },
-        ],
-      };
-      setFiles((prev) => [created, ...prev]);
-      pushToast(`Uploaded "${name}" & extracted text`, 'success');
+            method: 'POST',
+            body: { parentId, name },
+          }
+        );
+        setFolders((prev) => [...prev.filter((f) => f.id !== data.folder.id), data.folder]);
+        pushToast(`Created folder "${data.folder.name}"`, 'success');
+        return data.folder;
+      } catch (err) {
+        setFolders(prevSnapshot);
+        pushToast(err instanceof Error ? err.message : 'Failed to create folder.', 'error');
+        return null;
+      }
     },
-    [pushToast]
+    [folders, pushToast]
+  );
+
+  const renameFolder = useCallback(
+    async (folderId: string, newName: string) => {
+      const clean = newName.trim();
+      if (!clean) return;
+      const prevSnapshot = folders;
+      try {
+        const data = await apiRequest<{ folder: CourseFolder }>(
+          `/api/folders/${encodeURIComponent(folderId)}`,
+          {
+            method: 'PATCH',
+            body: { name: clean },
+          }
+        );
+        setFolders((prev) => prev.map((f) => (f.id === folderId ? data.folder : f)));
+        pushToast(`Renamed folder to "${data.folder.name}"`, 'info');
+      } catch (err) {
+        setFolders(prevSnapshot);
+        pushToast(err instanceof Error ? err.message : 'Failed to rename folder.', 'error');
+      }
+    },
+    [folders, pushToast]
+  );
+
+  const deleteFolder = useCallback(
+    async (folderId: string) => {
+      const prevFolders = folders;
+      const prevFiles = files;
+      try {
+        await apiRequest(`/api/folders/${encodeURIComponent(folderId)}`, {
+          method: 'DELETE',
+        });
+        const toRemove = new Set<string>([folderId]);
+        let changed = true;
+        while (changed) {
+          changed = false;
+          for (const f of prevFolders) {
+            if (f.parentId && toRemove.has(f.parentId) && !toRemove.has(f.id)) {
+              toRemove.add(f.id);
+              changed = true;
+            }
+          }
+        }
+        setFolders((prev) => prev.filter((f) => !toRemove.has(f.id)));
+        setFiles((prev) =>
+          prev.map((file) =>
+            file.folderId && toRemove.has(file.folderId)
+              ? { ...file, folderId: null, trashed: true }
+              : file
+          )
+        );
+        pushToast('Folder deleted (contained files moved to Trash)', 'info');
+      } catch (err) {
+        setFolders(prevFolders);
+        setFiles(prevFiles);
+        pushToast(err instanceof Error ? err.message : 'Failed to delete folder.', 'error');
+      }
+    },
+    [files, folders, pushToast]
+  );
+
+  const patchFile = useCallback(
+    async (fileId: string, body: Record<string, unknown>, successToast?: { msg: string; tone?: 'success' | 'info' }) => {
+      const prevSnapshot = files;
+      try {
+        const data = await apiRequest<{ file: CourseFile }>(
+          `/api/files/${encodeURIComponent(fileId)}`,
+          {
+            method: 'PATCH',
+            body,
+          }
+        );
+        setFiles((prev) => prev.map((f) => (f.id === fileId ? data.file : f)));
+        if (successToast) pushToast(successToast.msg, successToast.tone ?? 'info');
+      } catch (err) {
+        setFiles(prevSnapshot);
+        pushToast(err instanceof Error ? err.message : 'Failed to update file.', 'error');
+      }
+    },
+    [files, pushToast]
+  );
+
+  const renameFile = useCallback(
+    async (fileId: string, newName: string) => {
+      const clean = newName.trim();
+      if (!clean) return;
+      await patchFile(fileId, { action: 'rename', name: clean }, { msg: `Renamed to "${clean}"`, tone: 'info' });
+    },
+    [patchFile]
+  );
+
+  const moveFileToFolder = useCallback(
+    async (fileId: string, targetFolderId: string | null, targetCourseId?: string) => {
+      await patchFile(
+        fileId,
+        { action: 'move', folderId: targetFolderId, courseId: targetCourseId },
+        { msg: 'File moved', tone: 'success' }
+      );
+    },
+    [patchFile]
+  );
+
+  const toggleFileStar = useCallback(
+    async (fileId: string) => {
+      await patchFile(fileId, { action: 'toggle_star' });
+    },
+    [patchFile]
+  );
+
+  const toggleFileTag = useCallback(
+    async (fileId: string, tag: FileTagColor) => {
+      await patchFile(fileId, { action: 'toggle_tag', tag });
+    },
+    [patchFile]
+  );
+
+  const trashFile = useCallback(
+    async (fileId: string) => {
+      await patchFile(fileId, { action: 'trash' }, { msg: 'Moved to Trash', tone: 'info' });
+    },
+    [patchFile]
+  );
+
+  const restoreTrashedFile = useCallback(
+    async (fileId: string) => {
+      await patchFile(fileId, { action: 'restore' }, { msg: 'Restored from Trash', tone: 'success' });
+    },
+    [patchFile]
+  );
+
+  const permanentlyDeleteFile = useCallback(
+    async (fileId: string) => {
+      const prevSnapshot = files;
+      try {
+        await apiRequest(`/api/files/${encodeURIComponent(fileId)}`, { method: 'DELETE' });
+        setFiles((prev) => prev.filter((f) => f.id !== fileId));
+        pushToast('Permanently deleted file', 'info');
+      } catch (err) {
+        setFiles(prevSnapshot);
+        pushToast(err instanceof Error ? err.message : 'Failed to delete file.', 'error');
+      }
+    },
+    [files, pushToast]
+  );
+
+  const emptyTrash = useCallback(
+    async (courseId?: string) => {
+      const prevSnapshot = files;
+      try {
+        const data = await apiRequest<{ deletedIds: string[] }>('/api/files/empty-trash', {
+          method: 'POST',
+          body: { courseId },
+        });
+        const removed = new Set(data.deletedIds);
+        setFiles((prev) => prev.filter((f) => !removed.has(f.id)));
+        pushToast('Trash emptied', 'info');
+      } catch (err) {
+        setFiles(prevSnapshot);
+        pushToast(err instanceof Error ? err.message : 'Failed to empty trash.', 'error');
+      }
+    },
+    [files, pushToast]
   );
 
   const snapshotFileVersion = useCallback(
-    (fileId: string, label: string, newText?: string) => {
-      const nowLabel = new Date().toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
-      setFiles((prev) =>
-        prev.map((f) => {
-          if (f.id !== fileId) return f;
-          const text = newText !== undefined ? newText : f.extractedText;
-          return {
-            ...f,
-            extractedText: text,
-            versions: [
-              { id: `fv-${Date.now()}`, label: label || `Snapshot (${nowLabel})`, savedAt: `Today, ${nowLabel}`, size: f.size, extractedText: text },
-              ...f.versions,
-            ],
-          };
-        })
+    async (fileId: string, label: string, newText?: string) => {
+      await patchFile(
+        fileId,
+        { action: 'snapshot_version', label, newText },
+        { msg: 'File version snapshot saved', tone: 'success' }
       );
-      pushToast('File version snapshot saved', 'success');
     },
-    [pushToast]
+    [patchFile]
   );
 
   const restoreFileVersion = useCallback(
-    (fileId: string, versionId: string) => {
-      setFiles((prev) =>
-        prev.map((f) => {
-          if (f.id !== fileId) return f;
-          const ver = f.versions.find((v) => v.id === versionId);
-          return ver ? { ...f, extractedText: ver.extractedText } : f;
-        })
+    async (fileId: string, versionId: string) => {
+      await patchFile(
+        fileId,
+        { action: 'restore_version', versionId },
+        { msg: 'Restored file version', tone: 'success' }
       );
-      pushToast('Restored file version', 'success');
     },
-    [pushToast]
+    [patchFile]
   );
 
-  const toggleFileAIContext = useCallback((fileId: string) => {
-    setFiles((prev) => prev.map((f) => (f.id === fileId ? { ...f, attachedToAI: !f.attachedToAI } : f)));
-  }, []);
-
-  const setFileAISuggestions = useCallback((fileId: string, suggestions: string) => {
-    setFiles((prev) => prev.map((f) => (f.id === fileId ? { ...f, aiSuggestions: suggestions } : f)));
-  }, []);
-
-  // Recommendations & Agent Tasks
-  const updateRecommendationStatus = useCallback(
-    (recId: string, status: AIRecommendation['status']) => {
-      setRecommendations((prev) => prev.map((r) => (r.id === recId ? { ...r, status } : r)));
-      logServerAudit('ai', `Recommendation ${status}`, recId, `Lecturer marked AI recommendation ${status}.`);
-      pushToast(status === 'approved' ? 'Recommendation approved' : 'Recommendation dismissed', 'info');
+  const toggleFileAIContext = useCallback(
+    async (fileId: string) => {
+      await patchFile(fileId, { action: 'toggle_ai_context' });
     },
-    [logServerAudit, pushToast]
+    [patchFile]
+  );
+
+  const setFileAISuggestions = useCallback(
+    async (fileId: string, suggestions: string) => {
+      await patchFile(fileId, { action: 'set_ai_suggestions', aiSuggestions: suggestions });
+    },
+    [patchFile]
+  );
+
+  // ==========================================
+  // RECOMMENDATIONS & AGENT TASKS
+  // ==========================================
+  const updateRecommendationStatus = useCallback(
+    async (recId: string, status: AIRecommendation['status']) => {
+      const prevSnapshot = recommendations;
+      try {
+        const data = await apiRequest<{ id: string; status: AIRecommendation['status'] }>(
+          `/api/recommendations/${encodeURIComponent(recId)}`,
+          {
+            method: 'PATCH',
+            body: { status },
+          }
+        );
+        setRecommendations((prev) =>
+          prev.map((r) => (r.id === recId ? { ...r, status: data.status } : r))
+        );
+        pushToast(
+          status === 'approved' ? 'Recommendation approved' : 'Recommendation dismissed',
+          'info'
+        );
+      } catch (err) {
+        setRecommendations(prevSnapshot);
+        pushToast(
+          err instanceof Error ? err.message : 'Failed to update recommendation.',
+          'error'
+        );
+      }
+    },
+    [pushToast, recommendations]
   );
 
   const launchAgentTask = useCallback(
-    (courseId: string, title: string, summary: string) => {
-      const id = `task-${Date.now()}`;
-      setAgentTasks((prev) => [
-        { id, courseId, title, status: 'running', progressPct: 30, summary: 'Analyzing course records…', createdAt: 'Just now' },
-        ...prev,
-      ]);
-      window.setTimeout(() => {
-        setAgentTasks((prev) =>
-          prev.map((t) => (t.id === id ? { ...t, progressPct: 75, summary: 'Drafting structured recommendations…' } : t))
+    async (courseId: string, title: string, summary: string) => {
+      const prevSnapshot = agentTasks;
+      try {
+        const data = await apiRequest<{ task: AgentTask }>(
+          `/api/courses/${encodeURIComponent(courseId)}/agent-tasks`,
+          {
+            method: 'POST',
+            body: { title, summary },
+          }
         );
-      }, 900);
-      window.setTimeout(() => {
-        setAgentTasks((prev) =>
-          prev.map((t) => (t.id === id ? { ...t, status: 'awaiting_approval', progressPct: 100, summary } : t))
-        );
-        pushToast(`Agent draft ready for review: ${title}`, 'info');
-      }, 2000);
+        setAgentTasks((prev) => [data.task, ...prev.filter((t) => t.id !== data.task.id)]);
+        pushToast(`Agent draft ready for review: ${data.task.title}`, 'info');
+      } catch (err) {
+        setAgentTasks(prevSnapshot);
+        pushToast(err instanceof Error ? err.message : 'Failed to launch agent task.', 'error');
+      }
     },
-    [pushToast]
+    [agentTasks, pushToast]
   );
 
   const updateAgentTaskStatus = useCallback(
-    (taskId: string, status: AgentTask['status']) => {
-      setAgentTasks((prev) => prev.map((t) => (t.id === taskId ? { ...t, status } : t)));
-      logServerAudit('ai', `Agent Task ${status}`, taskId, `Human reviewer set agent output to ${status}.`);
-      pushToast(status === 'approved' ? 'Agent draft approved' : 'Agent draft discarded', 'info');
+    async (taskId: string, status: AgentTask['status']) => {
+      const prevSnapshot = agentTasks;
+      try {
+        const data = await apiRequest<{ id: string; status: AgentTask['status'] }>(
+          `/api/agent-tasks/${encodeURIComponent(taskId)}`,
+          {
+            method: 'PATCH',
+            body: { status },
+          }
+        );
+        setAgentTasks((prev) =>
+          prev.map((t) => (t.id === taskId ? { ...t, status: data.status } : t))
+        );
+        pushToast(status === 'approved' ? 'Agent draft approved' : 'Agent draft discarded', 'info');
+      } catch (err) {
+        setAgentTasks(prevSnapshot);
+        pushToast(err instanceof Error ? err.message : 'Failed to update agent task.', 'error');
+      }
     },
-    [logServerAudit, pushToast]
+    [agentTasks, pushToast]
   );
 
-  // Announcements, Q&A, Reminders
+  // ==========================================
+  // ANNOUNCEMENTS, Q&A & REMINDERS
+  // ==========================================
   const postAnnouncement = useCallback(
-    (courseId: string, title: string, body: string) => {
-      const course = courses.find((c) => c.id === courseId);
-      setAnnouncements((prev) => [
-        { id: `ann-${Date.now()}`, courseId, author: authUser?.name ?? course?.instructor ?? 'Lecturer', title: title.trim(), body: body.trim(), postedAt: 'Just now', unread: true },
-        ...prev,
-      ]);
-      pushToast('Announcement posted to all students', 'success');
+    async (courseId: string, title: string, body: string) => {
+      const prevSnapshot = announcements;
+      try {
+        const data = await apiRequest<{ announcement: Announcement }>(
+          `/api/courses/${encodeURIComponent(courseId)}/announcements`,
+          {
+            method: 'POST',
+            body: { title, body },
+          }
+        );
+        setAnnouncements((prev) => [
+          data.announcement,
+          ...prev.filter((a) => a.id !== data.announcement.id),
+        ]);
+        pushToast('Announcement posted to all students', 'success');
+      } catch (err) {
+        setAnnouncements(prevSnapshot);
+        pushToast(err instanceof Error ? err.message : 'Failed to post announcement.', 'error');
+      }
     },
-    [authUser?.name, courses, pushToast]
+    [announcements, pushToast]
   );
 
   const addQuestion = useCallback(
-    (courseId: string, title: string, body: string, lessonId?: string) => {
-      setQaPosts((prev) => [
-        {
-          id: `qa-${Date.now()}`,
-          courseId,
-          lessonId: lessonId || undefined,
-          authorId: authUser?.id ?? CURRENT_STUDENT_ID,
-          authorName: authUser?.name ?? currentStudent.name,
-          title: title.trim(),
-          body: body.trim(),
-          postedAt: 'Just now',
-          replies: [],
-        },
-        ...prev,
-      ]);
-      pushToast('Question posted', 'success');
+    async (courseId: string, title: string, body: string, lessonId?: string) => {
+      const prevSnapshot = qaPosts;
+      try {
+        const data = await apiRequest<{ post: QAPost }>(
+          `/api/courses/${encodeURIComponent(courseId)}/qa`,
+          {
+            method: 'POST',
+            body: { title, body, lessonId },
+          }
+        );
+        setQaPosts((prev) => [data.post, ...prev.filter((q) => q.id !== data.post.id)]);
+        pushToast('Question posted', 'success');
+      } catch (err) {
+        setQaPosts(prevSnapshot);
+        pushToast(err instanceof Error ? err.message : 'Failed to post question.', 'error');
+      }
     },
-    [authUser, currentStudent.name, pushToast]
+    [pushToast, qaPosts]
   );
 
   const addReply = useCallback(
-    (questionId: string, body: string) => {
-      setQaPosts((prev) =>
-        prev.map((q) =>
-          q.id === questionId
-            ? {
-                ...q,
-                replies: [
-                  ...q.replies,
-                  {
-                    id: `rep-${Date.now()}`,
-                    authorId: authUser?.id ?? CURRENT_STUDENT_ID,
-                    authorName: authUser?.name ?? currentStudent.name,
-                    authorRole: role,
-                    body: body.trim(),
-                    postedAt: 'Just now',
-                    verifiedByInstructor: role === 'dosen',
-                  },
-                ],
-              }
-            : q
-        )
-      );
-      pushToast('Reply posted', 'success');
+    async (questionId: string, body: string) => {
+      const prevSnapshot = qaPosts;
+      try {
+        const data = await apiRequest<{ postId: string; reply: QAReply }>(
+          `/api/qa/${encodeURIComponent(questionId)}/replies`,
+          {
+            method: 'POST',
+            body: { body },
+          }
+        );
+        setQaPosts((prev) =>
+          prev.map((q) =>
+            q.id === questionId ? { ...q, replies: [...q.replies, data.reply] } : q
+          )
+        );
+        pushToast('Reply posted', 'success');
+      } catch (err) {
+        setQaPosts(prevSnapshot);
+        pushToast(err instanceof Error ? err.message : 'Failed to post reply.', 'error');
+      }
     },
-    [authUser, currentStudent.name, pushToast, role]
+    [pushToast, qaPosts]
   );
 
-  const toggleVerifyReply = useCallback((questionId: string, replyId: string) => {
-    setQaPosts((prev) =>
-      prev.map((q) =>
-        q.id === questionId
-          ? {
-              ...q,
-              replies: q.replies.map((r) => (r.id === replyId ? { ...r, verifiedByInstructor: !r.verifiedByInstructor } : r)),
-            }
-          : q
-      )
-    );
-  }, []);
+  const toggleVerifyReply = useCallback(
+    async (questionId: string, replyId: string) => {
+      const prevSnapshot = qaPosts;
+      try {
+        const data = await apiRequest<{
+          postId: string;
+          replyId: string;
+          verifiedByInstructor: boolean;
+        }>(`/api/qa/${encodeURIComponent(questionId)}/replies/${encodeURIComponent(replyId)}/verify`, {
+          method: 'POST',
+        });
+        setQaPosts((prev) =>
+          prev.map((q) =>
+            q.id === questionId
+              ? {
+                  ...q,
+                  replies: q.replies.map((r) =>
+                    r.id === replyId
+                      ? { ...r, verifiedByInstructor: data.verifiedByInstructor }
+                      : r
+                  ),
+                }
+              : q
+          )
+        );
+      } catch (err) {
+        setQaPosts(prevSnapshot);
+        pushToast(err instanceof Error ? err.message : 'Failed to verify reply.', 'error');
+      }
+    },
+    [pushToast, qaPosts]
+  );
 
   const sendReminder = useCallback(
-    (assignmentId: string, studentId: string) => {
+    async (assignmentId: string, studentId: string) => {
+      const prevSnapshot = remindedKeys;
       const stu = students.find((s) => s.id === studentId);
-      setRemindedKeys((prev) => ({ ...prev, [`${assignmentId}:${studentId}`]: true }));
-      pushToast(`Reminder sent to ${stu?.name ?? 'student'}`, 'success');
+      try {
+        const data = await apiRequest<{ key: string }>(
+          `/api/assignments/${encodeURIComponent(assignmentId)}/remind`,
+          {
+            method: 'POST',
+            body: { studentId },
+          }
+        );
+        setRemindedKeys((prev) => ({ ...prev, [data.key]: true }));
+        pushToast(`Reminder sent to ${stu?.name ?? 'student'}`, 'success');
+      } catch (err) {
+        setRemindedKeys(prevSnapshot);
+        pushToast(err instanceof Error ? err.message : 'Failed to send reminder.', 'error');
+      }
     },
-    [pushToast, students]
+    [pushToast, remindedKeys, students]
   );
 
   const value: LMSContextValue = {
     authUser,
     authLoading,
+    workspaceLoading,
     workspaceClaimed,
     sessionExpiresAt,
     role,
@@ -1447,14 +2399,22 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     bootstrapWorkspace,
     logout,
     changePassword,
+    submitRecoveryEmail,
+    resendEmailVerification,
     updateUserSettings,
     refreshSession,
+    refreshWorkspace,
     route,
     navigate,
     searchOpen,
     setSearchOpen,
     tourOpen,
     setTourOpen,
+    chatOpen,
+    setChatOpen,
+    openChatThreadId,
+    setOpenChatThreadId,
+    openChat,
     courses,
     lessons,
     assignments,
@@ -1463,6 +2423,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     liveSessions,
     attendance,
     files,
+    folders,
     recommendations,
     agentTasks,
     announcements,
@@ -1493,6 +2454,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     updateAttendanceStatus,
     createAttendanceSession,
     createLiveSession,
+    updateLiveSessionMeta,
     updateLiveSessionElements,
     restoreLiveSessionVersion,
     publishLiveSession,
@@ -1502,7 +2464,11 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     gradeLiveAttempt,
     toggleLessonComplete,
     addLesson,
+    updateLessonElements,
+    restoreLessonVersion,
     addAssignment,
+    updateAssignmentElements,
+    restoreAssignmentVersion,
     submitAssignment,
     gradeSubmission,
     releaseSubmission,
@@ -1513,6 +2479,18 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     flagAIMissedError,
     markFeedbackRead,
     uploadCourseFile,
+    downloadCourseFile,
+    createFolder,
+    renameFolder,
+    deleteFolder,
+    renameFile,
+    moveFileToFolder,
+    toggleFileStar,
+    toggleFileTag,
+    trashFile,
+    restoreTrashedFile,
+    permanentlyDeleteFile,
+    emptyTrash,
     snapshotFileVersion,
     restoreFileVersion,
     toggleFileAIContext,

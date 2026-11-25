@@ -1450,15 +1450,29 @@ export const INITIAL_RELEASE_HISTORY: GradeReleaseRecord[] = [
   },
 ];
 
+export const INITIAL_FOLDERS: import('../types/lms').CourseFolder[] = [
+  { id: 'fld-data-w1', courseId: 'data-101', parentId: null, name: 'Week 1–3 Foundations', createdAt: 'Sep 14, 2026' },
+  { id: 'fld-data-w4', courseId: 'data-101', parentId: null, name: 'Week 4 · Urban Transit Lab', createdAt: 'Nov 18, 2026', starred: true },
+  { id: 'fld-data-w4-ds', courseId: 'data-101', parentId: 'fld-data-w4', name: 'Datasets', createdAt: 'Nov 19, 2026' },
+  { id: 'fld-data-rubrics', courseId: 'data-101', parentId: null, name: 'Rubrics & RPS', createdAt: 'Sep 05, 2026' },
+  { id: 'fld-psyc-decks', courseId: 'psyc-215', parentId: null, name: 'Lecture Decks', createdAt: 'Oct 02, 2026', starred: true },
+  { id: 'fld-psyc-labs', courseId: 'psyc-215', parentId: null, name: 'Lab Protocols', createdAt: 'Oct 10, 2026' },
+  { id: 'fld-hist-arch', courseId: 'hist-204', parentId: null, name: 'Primary Source Packets', createdAt: 'Nov 01, 2026' },
+  { id: 'fld-econ-psets', courseId: 'econ-102', parentId: null, name: 'Problem Sets & Keys', createdAt: 'Oct 15, 2026' },
+];
+
 export const INITIAL_FILES: CourseFile[] = [
   {
     id: 'file-1',
     courseId: 'data-101',
+    folderId: 'fld-data-w4',
     name: 'Week4-Urban-Transit-Guide.pdf',
     kind: 'pdf',
     size: '420 KB',
     uploadedAt: 'Nov 22, 2026',
     attachedToAI: true,
+    starred: true,
+    tags: ['green', 'blue'],
     extractedText:
       'DATA 101 Lab Handbook — Urban Transit Reliability. Key concepts: (1) Midnight rollover correction (+1440 min when scheduled > 1400 and actual < 60). (2) Always compare median and IQR for right-skewed bus arrival delays. (3) Express detour rows have blank stop_id values and must be documented, not silently dropped.',
     aiSuggestions:
@@ -1482,13 +1496,105 @@ export const INITIAL_FILES: CourseFile[] = [
     ],
   },
   {
+    id: 'file-4',
+    courseId: 'data-101',
+    folderId: 'fld-data-w4-ds',
+    name: 'urban-transit-sample.csv',
+    kind: 'dataset',
+    size: '1.2 MB',
+    uploadedAt: 'Nov 21, 2026',
+    attachedToAI: true,
+    tags: ['purple'],
+    extractedText:
+      'Columns: trip_id, route_code, stop_id, scheduled_min, actual_min, weather_flag, is_express.\nRows: 12,480 commuter trips across 14 days. Contains 118 midnight rollover cases and 44 express detour blank stop_id entries.',
+    versions: [
+      {
+        id: 'fv-4',
+        label: 'v1.0 — Cleaned Campus Feed',
+        savedAt: 'Nov 21, 08:10',
+        size: '1.2 MB',
+        extractedText: 'Columns: trip_id, route_code, stop_id, scheduled_min, actual_min, weather_flag, is_express.',
+      },
+    ],
+  },
+  {
+    id: 'file-5',
+    courseId: 'data-101',
+    folderId: 'fld-data-w1',
+    name: 'Probability-Distributions-Cheatsheet.pdf',
+    kind: 'pdf',
+    size: '310 KB',
+    uploadedAt: 'Oct 28, 2026',
+    attachedToAI: true,
+    tags: ['blue'],
+    extractedText:
+      'Binomial, Poisson, Normal, and Student-t distributions. Includes 95% confidence interval interpretation checklist and common misconceptions about frequentist intervals.',
+    versions: [
+      {
+        id: 'fv-5',
+        label: 'v1.0 — Fall Revision',
+        savedAt: 'Oct 28, 11:00',
+        size: '310 KB',
+        extractedText: 'Binomial, Poisson, Normal, and Student-t distributions cheatsheet.',
+      },
+    ],
+  },
+  {
+    id: 'file-6',
+    courseId: 'data-101',
+    folderId: 'fld-data-rubrics',
+    name: 'DATA101-RPS-Ganjil-2026.docx',
+    kind: 'doc',
+    size: '164 KB',
+    uploadedAt: 'Sep 05, 2026',
+    attachedToAI: true,
+    tags: ['green'],
+    extractedText:
+      'Rencana Pembelajaran Semester (RPS) DATA 101: CPL-1 & CPL-2 mapped across Weeks 1–16 with CPMK-1 (EDA), CPMK-2 (Probability), and CPMK-3 (Regression Diagnostics).',
+    versions: [
+      {
+        id: 'fv-6',
+        label: 'v1.0 — Approved Syllabus',
+        savedAt: 'Sep 05, 09:00',
+        size: '164 KB',
+        extractedText: 'Approved DATA 101 RPS for Ganjil 2026/2027.',
+      },
+    ],
+  },
+  {
+    id: 'file-7',
+    courseId: 'data-101',
+    folderId: null,
+    name: 'Midterm-Review-Checklist.pdf',
+    kind: 'pdf',
+    size: '188 KB',
+    uploadedAt: 'Nov 24, 2026',
+    attachedToAI: false,
+    starred: true,
+    tags: ['red'],
+    extractedText:
+      'Midterm Exam Coverage: Exploratory Data Analysis, Outlier Handling, Sampling Distributions, Confidence Intervals, and Hypothesis Testing.',
+    versions: [
+      {
+        id: 'fv-7',
+        label: 'v1.0 — Exam Study Guide',
+        savedAt: 'Nov 24, 15:20',
+        size: '188 KB',
+        extractedText: 'Midterm Exam Coverage checklist.',
+      },
+    ],
+  },
+  {
     id: 'file-2',
     courseId: 'psyc-215',
+    folderId: 'fld-psyc-decks',
     name: 'Working-Memory-Slides-W3.pptx',
     kind: 'slides',
     size: '1.8 MB',
     uploadedAt: 'Nov 19, 2026',
     attachedToAI: true,
+    starred: true,
+    tags: ['blue', 'green'],
     extractedText:
       'Baddeley & Hitch Working Memory Model: Phonological Loop (verbal rehearsal ~2s), Visuospatial Sketchpad (mental imagery), Episodic Buffer, Central Executive. Articulatory suppression selectively disrupts verbal span while sparing spatial block-tapping.',
     versions: [
@@ -1502,15 +1608,53 @@ export const INITIAL_FILES: CourseFile[] = [
     ],
   },
   {
+    id: 'file-8',
+    courseId: 'psyc-215',
+    folderId: 'fld-psyc-labs',
+    name: 'Articulatory-Suppression-Audio-Cue.mp3',
+    kind: 'audio',
+    size: '2.4 MB',
+    uploadedAt: 'Nov 18, 2026',
+    attachedToAI: false,
+    tags: ['yellow'],
+    extractedText:
+      'Audio pacing cue (120 BPM metronome + spoken digit span trials) for Working Memory Lab session.',
+    versions: [],
+  },
+  {
     id: 'file-3',
     courseId: 'hist-204',
+    folderId: 'fld-hist-arch',
     name: 'Partition-1947-Archive-Packet.docx',
     kind: 'doc',
     size: '295 KB',
     uploadedAt: 'Nov 14, 2026',
     attachedToAI: false,
+    tags: ['orange'],
     extractedText:
       'Document A: Radcliffe Boundary Commission Directive (July 1947). Document B: Lahore Civil & Military Gazette Editorial (August 14, 1947). Compare imperial timeline compression with local neighborhood uncertainty.',
+    versions: [
+      {
+        id: 'fv-8',
+        label: 'v1.0 — Archival Excerpts',
+        savedAt: 'Nov 14, 13:05',
+        size: '295 KB',
+        extractedText: 'Radcliffe Boundary Commission Directive & Gazette Editorial.',
+      },
+    ],
+  },
+  {
+    id: 'file-9',
+    courseId: 'econ-102',
+    folderId: 'fld-econ-psets',
+    name: 'Elasticity-and-Surplus-Diagrams.png',
+    kind: 'image',
+    size: '640 KB',
+    uploadedAt: 'Nov 17, 2026',
+    attachedToAI: true,
+    tags: ['blue'],
+    extractedText:
+      'Annotated supply and demand curves illustrating deadweight loss under per-unit excise taxes across elastic vs. inelastic demand regimes.',
     versions: [],
   },
 ];

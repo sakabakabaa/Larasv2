@@ -144,17 +144,17 @@ export const SupportInboxView: React.FC = () => {
     <div className="max-w-6xl mx-auto px-5 sm:px-8 py-8 space-y-5">
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <p className="text-xs font-medium uppercase tracking-wider text-gray-500">
+          <p className="text-xs font-medium uppercase tracking-wider text-[var(--text-ink-3)]">
             Verified Student Support · Active Cap {activeList.length}/{maxLimit}
           </p>
-          <h1 className="text-2xl font-semibold text-gray-900 tracking-tight mt-1">
+          <h1 className="text-2xl font-semibold text-[var(--text-ink)] tracking-tight mt-1">
             Support Inbox
           </h1>
         </div>
         <button
           type="button"
           onClick={loadInbox}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border border-gray-200 bg-white text-gray-700 hover:bg-gray-50"
+          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)]"
         >
           <RefreshCw className="w-3.5 h-3.5" />
           Refresh
@@ -162,12 +162,12 @@ export const SupportInboxView: React.FC = () => {
       </header>
 
       {resetTokenBanner && (
-        <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-200 flex flex-wrap items-center justify-between gap-3 text-xs">
+        <div className="p-4 rounded-xl bg-[var(--semantic-success-tint)] border border-[var(--semantic-success)]/30 flex flex-wrap items-center justify-between gap-3 text-xs">
           <div>
-            <p className="font-semibold text-emerald-900">
+            <p className="font-semibold text-[var(--semantic-success)]">
               One-Time Reset Link Issued for {resetTokenBanner.studentName}
             </p>
-            <p className="font-mono text-emerald-800 mt-0.5">
+            <p className="font-mono text-[var(--semantic-success)] mt-0.5">
               {`${window.location.origin}/?reset=${resetTokenBanner.token}`}
             </p>
           </div>
@@ -179,7 +179,7 @@ export const SupportInboxView: React.FC = () => {
               setReplyText(`Here is your one-time password reset link (valid 30 min): ${link}`);
               pushToast('Copied link & pasted into reply draft', 'success');
             }}
-            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-white border border-emerald-300 text-emerald-900 font-medium"
+            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--semantic-success)]/30 text-[var(--semantic-success)] font-medium"
           >
             <Copy className="w-3.5 h-3.5" />
             Insert in Reply
@@ -188,13 +188,13 @@ export const SupportInboxView: React.FC = () => {
       )}
 
       {loading ? (
-        <div className="bg-white border border-gray-200 rounded-xl p-10 text-center text-xs text-gray-500">
+        <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl p-10 text-center text-xs text-[var(--text-ink-3)]">
           Loading support inbox...
         </div>
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
           {/* Left Rail: Active, Held Queue, Resolved */}
-          <aside className="lg:col-span-4 bg-white border border-gray-200 rounded-xl overflow-hidden divide-y divide-gray-100">
+          <aside className="lg:col-span-4 bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl overflow-hidden divide-y divide-[var(--border-subtle)]">
             {(
               [
                 ['Active Chats', activeList],
@@ -203,33 +203,33 @@ export const SupportInboxView: React.FC = () => {
               ] as const
             ).map(([label, list]) => (
               <div key={label}>
-                <div className="px-4 py-2 bg-gray-50 text-[11px] font-semibold uppercase tracking-wider text-gray-500 flex items-center justify-between">
+                <div className="px-4 py-2 bg-[var(--bg-surface-2)] text-[11px] font-semibold uppercase tracking-wider text-[var(--text-ink-3)] flex items-center justify-between">
                   <span>{label}</span>
                   <span className="font-mono">{list.length}</span>
                 </div>
                 {list.length === 0 ? (
-                  <p className="px-4 py-3 text-xs text-gray-400">None</p>
+                  <p className="px-4 py-3 text-xs text-[var(--text-ink-3)]">None</p>
                 ) : (
                   list.map((conv) => (
                     <button
                       key={conv.id}
                       type="button"
                       onClick={() => handleSelect(conv)}
-                      className={`w-full text-left px-4 py-3 border-t border-gray-100 transition-colors ${
-                        selected?.id === conv.id ? 'bg-indigo-50/70' : 'hover:bg-gray-50'
+                      className={`w-full text-left px-4 py-3 border-t border-[var(--border-subtle)] transition-colors ${
+                        selected?.id === conv.id ? 'bg-[var(--brand-tint-soft)]' : 'hover:bg-[var(--bg-surface-2)]'
                       }`}
                     >
                       <div className="flex items-center justify-between gap-2">
-                        <p className="text-sm font-medium text-gray-900 truncate">
+                        <p className="text-sm font-medium text-[var(--text-ink)] truncate">
                           {conv.studentName}
                         </p>
                         {conv.unreadByLecturer > 0 && (
-                          <span className="px-1.5 py-0.5 rounded-full text-[10px] font-mono bg-indigo-700 text-white">
+                          <span className="px-1.5 py-0.5 rounded-full text-[10px] font-mono bg-[var(--brand-action)] text-white">
                             {conv.unreadByLecturer}
                           </span>
                         )}
                       </div>
-                      <p className="text-xs text-gray-500 mt-0.5 flex items-center justify-between">
+                      <p className="text-xs text-[var(--text-ink-3)] mt-0.5 flex items-center justify-between">
                         <span className="font-mono">NIM {conv.nim}</span>
                         <span>{conv.updatedAt}</span>
                       </p>
@@ -241,33 +241,33 @@ export const SupportInboxView: React.FC = () => {
           </aside>
 
           {/* Right Thread */}
-          <section className="lg:col-span-8 bg-white border border-gray-200 rounded-xl overflow-hidden flex flex-col min-h-[460px]">
+          <section className="lg:col-span-8 bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl overflow-hidden flex flex-col min-h-[460px]">
             {!selected ? (
               <div className="flex-1 flex flex-col items-center justify-center p-10 text-center">
-                <LifeBuoy className="w-7 h-7 text-gray-400" />
-                <p className="text-sm font-medium text-gray-900 mt-2">Select a verified student conversation</p>
+                <LifeBuoy className="w-7 h-7 text-[var(--text-ink-3)]" />
+                <p className="text-sm font-medium text-[var(--text-ink)] mt-2">Select a verified student conversation</p>
               </div>
             ) : (
               <>
-                <div className="px-5 py-4 border-b border-gray-100 flex flex-wrap items-center justify-between gap-3">
+                <div className="px-5 py-4 border-b border-[var(--border-subtle)] flex flex-wrap items-center justify-between gap-3">
                   <div>
                     <div className="flex items-center gap-2">
-                      <h2 className="text-base font-semibold text-gray-900">
+                      <h2 className="text-base font-semibold text-[var(--text-ink)]">
                         {selected.studentName} (NIM {selected.nim})
                       </h2>
                       <span
                         className={`px-2 py-0.5 rounded-full text-[11px] font-medium ${
                           selected.status === 'active'
-                            ? 'bg-emerald-50 text-emerald-800'
+                            ? 'bg-[var(--semantic-success-tint)] text-[var(--semantic-success)]'
                             : selected.status === 'held'
-                            ? 'bg-amber-50 text-amber-800'
-                            : 'bg-gray-100 text-gray-600'
+                            ? 'bg-[var(--semantic-warning-tint)] text-[var(--semantic-warning)]'
+                            : 'bg-[var(--bg-surface-3)] text-[var(--text-ink-2)]'
                         }`}
                       >
                         {selected.status}
                       </span>
                     </div>
-                    <p className="text-xs text-gray-500 mt-0.5">
+                    <p className="text-xs text-[var(--text-ink-3)] mt-0.5">
                       Assigned: {selected.assignedLecturerName ?? 'Unassigned (Held Queue)'}
                     </p>
                   </div>
@@ -276,16 +276,16 @@ export const SupportInboxView: React.FC = () => {
                     <button
                       type="button"
                       onClick={handleIssueReset}
-                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium border border-gray-200 text-gray-700 hover:bg-gray-50 whitespace-nowrap"
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium border border-[var(--border-subtle)] text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)] whitespace-nowrap"
                     >
-                      <KeyRound className="w-3.5 h-3.5 text-indigo-700" />
+                      <KeyRound className="w-3.5 h-3.5 text-[var(--brand-text)]" />
                       Issue Reset Link
                     </button>
                     {selected.status === 'held' && (
                       <button
                         type="button"
                         onClick={() => handleAction('claim')}
-                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-indigo-700 text-white hover:bg-indigo-800 whitespace-nowrap"
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-[var(--brand-action)] text-white hover:bg-[var(--brand-action-hover)] whitespace-nowrap"
                       >
                         <Clock className="w-3.5 h-3.5" />
                         Claim
@@ -295,7 +295,7 @@ export const SupportInboxView: React.FC = () => {
                       <button
                         type="button"
                         onClick={() => handleAction('release')}
-                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium border border-gray-200 text-gray-700 hover:bg-gray-50 whitespace-nowrap"
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium border border-[var(--border-subtle)] text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)] whitespace-nowrap"
                       >
                         <ArrowRightLeft className="w-3.5 h-3.5" />
                         Release to Lecturer
@@ -320,12 +320,12 @@ export const SupportInboxView: React.FC = () => {
                       key={m.id}
                       className={`p-3.5 rounded-xl text-xs sm:text-sm max-w-[85%] ${
                         m.sender === 'lecturer'
-                          ? 'ml-auto bg-indigo-50 border border-indigo-200 text-gray-900'
-                          : 'bg-gray-50 border border-gray-200 text-gray-800'
+                          ? 'ml-auto bg-[var(--brand-tint)] border border-[var(--brand-action)]/25 text-[var(--text-ink)]'
+                          : 'bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] text-[var(--text-ink-2)]'
                       }`}
                     >
-                      <div className="flex items-center justify-between gap-3 text-[11px] text-gray-500 mb-1">
-                        <span className="font-semibold text-gray-800">{m.senderName}</span>
+                      <div className="flex items-center justify-between gap-3 text-[11px] text-[var(--text-ink-3)] mb-1">
+                        <span className="font-semibold text-[var(--text-ink-2)]">{m.senderName}</span>
                         <span>{m.createdAt}</span>
                       </div>
                       <p className="whitespace-pre-wrap">{m.body}</p>
@@ -333,17 +333,17 @@ export const SupportInboxView: React.FC = () => {
                   ))}
                 </div>
 
-                <form onSubmit={handleReply} className="p-4 border-t border-gray-100 flex gap-2">
+                <form onSubmit={handleReply} className="p-4 border-t border-[var(--border-subtle)] flex gap-2">
                   <input
                     value={replyText}
                     onChange={(e) => setReplyText(e.target.value)}
                     placeholder="Reply to student..."
-                    className="flex-1 px-3.5 py-2 rounded-lg border border-gray-300 text-sm"
+                    className="flex-1 px-3.5 py-2 rounded-lg border border-[var(--border-strong)] text-sm"
                   />
                   <button
                     type="submit"
                     disabled={!replyText.trim()}
-                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-medium bg-indigo-700 text-white hover:bg-indigo-800 disabled:opacity-50 whitespace-nowrap"
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-medium bg-[var(--brand-action)] text-white hover:bg-[var(--brand-action-hover)] disabled:opacity-50 whitespace-nowrap"
                   >
                     <Send className="w-3.5 h-3.5" />
                     Reply

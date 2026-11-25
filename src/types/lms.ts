@@ -14,6 +14,7 @@ export interface AuthUser {
   mustChangePassword: boolean;
   emailVerified: boolean;
   recoveryEmail?: string;
+  recoveryEmailVerified?: boolean;
   recoveryPromptDismissed: boolean;
   welcomeTourSeen: boolean;
   activatedBy?: string;
@@ -77,6 +78,8 @@ export interface Lesson {
   videoTranscript?: string;
   attachments: Attachment[];
   studentsCompletedCount: number;
+  elements?: ActivityElement[];
+  versions?: ActivityVersion[];
 }
 
 export type AttendanceStatus = 'present' | 'late' | 'absent' | 'excused';
@@ -119,6 +122,7 @@ export interface ActivityElement {
   plannedMinutes?: number; // Informational only — never locks
   points: number;
   explanation?: string;
+  layoutWidth?: 'full' | 'half';
 
   // Type-specific fields
   bodyText?: string;
@@ -205,6 +209,8 @@ export interface Assignment {
   rubric: RubricCriterion[];
   attachments: Attachment[];
   commonErrors: string[];
+  elements?: ActivityElement[];
+  versions?: ActivityVersion[];
 }
 
 export type SubmissionStatus = 'not_started' | 'missing' | 'submitted' | 'graded';
@@ -281,8 +287,21 @@ export interface GradeWeight {
 }
 
 // ==========================================
-// 7. FILES (BERKAS)
+// 7. FILES (BERKAS) — FINDER MODEL
 // ==========================================
+export type FileTagColor = 'red' | 'orange' | 'yellow' | 'green' | 'blue' | 'purple';
+
+export type CourseFileKind = 'pdf' | 'doc' | 'slides' | 'dataset' | 'image' | 'audio';
+
+export interface CourseFolder {
+  id: string;
+  courseId: string;
+  parentId: string | null;
+  name: string;
+  createdAt: string;
+  starred?: boolean;
+}
+
 export interface FileVersion {
   id: string;
   label: string;
@@ -294,13 +313,17 @@ export interface FileVersion {
 export interface CourseFile {
   id: string;
   courseId: string;
+  folderId: string | null;
   name: string;
-  kind: 'pdf' | 'doc' | 'slides';
+  kind: CourseFileKind;
   size: string;
   uploadedAt: string;
   extractedText: string;
   attachedToAI: boolean;
   aiSuggestions?: string;
+  starred?: boolean;
+  tags?: FileTagColor[];
+  trashed?: boolean;
   versions: FileVersion[];
 }
 
@@ -416,8 +439,11 @@ export interface Course {
   studentAILimits: StudentAILimits;
 }
 
+export type SettingsSection = 'profile' | 'security' | 'sessions';
+
+export type BuilderTargetType = 'live_class' | 'lesson' | 'assignment';
+
 export type ActiveRoute =
-  | { view: 'landing' }
   | { view: 'login'; resetToken?: string }
   | { view: 'home' }
   | { view: 'courses' }
@@ -426,14 +452,20 @@ export type ActiveRoute =
   | { view: 'course'; courseId: string; tab: CourseTab; openLessonId?: string }
   | { view: 'assignment'; courseId: string; assignmentId: string; viaToken?: boolean }
   | { view: 'live_class'; courseId: string; sessionId: string }
-  | { view: 'builder'; courseId: string; sessionId: string }
+  | {
+      view: 'builder';
+      courseId: string;
+      sessionId?: string;
+      targetType?: BuilderTargetType;
+      targetId?: string;
+    }
   | { view: 'grading'; courseId?: string; assignmentId?: string; submissionId?: string }
   | { view: 'files' }
   | { view: 'ai_hub' }
   | { view: 'practice'; courseId?: string }
   | { view: 'analytics' }
   | { view: 'support' }
-  | { view: 'settings' }
+  | { view: 'settings'; section?: SettingsSection }
   | { view: 'help' }
   | { view: 'audit' };
 

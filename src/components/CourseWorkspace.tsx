@@ -1,5 +1,5 @@
-import React from 'react';
-import { ArrowLeft, ClipboardCheck, Sparkles } from 'lucide-react';
+import React, { useMemo } from 'react';
+import { Check, ChevronLeft, ClipboardCheck, Sparkles } from 'lucide-react';
 import { useLMS } from '../context/LMSContext';
 import { CourseTab } from '../types/lms';
 import { CourseOverviewTab } from './CourseOverviewTab';
@@ -23,22 +23,34 @@ export const CourseWorkspace: React.FC<CourseWorkspaceProps> = ({
 }) => {
   const {
     role,
+    lessons,
+    submissions,
+    liveSessions,
     getCourseById,
     getCourseProgress,
+    getCourseStudentAverage,
     getNeedsGradingQueue,
-    liveSessions,
     navigate,
   } = useLMS();
 
   const course = getCourseById(courseId);
+
+  const courseLessons = useMemo(
+    () =>
+      lessons
+        .filter((l) => l.courseId === courseId)
+        .sort((a, b) => a.week - b.week),
+    [lessons, courseId]
+  );
+
   if (!course) {
     return (
-      <div className="max-w-5xl mx-auto px-6 py-12 text-center">
-        <p className="text-sm text-gray-600">Course not found.</p>
+      <div className="max-w-5xl mx-auto px-6 py-16 text-center space-y-4">
+        <p className="text-sm font-medium text-[var(--text-ink-2)]">Course not found.</p>
         <button
           type="button"
           onClick={() => navigate({ view: 'courses' })}
-          className="mt-4 px-4 py-2 rounded-lg text-sm font-medium bg-indigo-700 text-white"
+          className="px-5 py-2.5 rounded-full text-sm font-semibold bg-[var(--brand-action)] text-white shadow-[0_8px_20px_rgba(37,99,235,0.28)]"
         >
           Back to Courses
         </button>
@@ -48,115 +60,378 @@ export const CourseWorkspace: React.FC<CourseWorkspaceProps> = ({
 
   const prog = getCourseProgress(course.id);
   const queueCount = getNeedsGradingQueue(course.id).length;
-  const liveCount = liveSessions.filter((s) => s.courseId === course.id && s.status === 'live').length;
+  const liveCount = liveSessions.filter(
+    (s) => s.courseId === course.id && s.status === 'live'
+  ).length;
+  const studentAvg = getCourseStudentAverage(course.id);
+  const remainingLessons = courseLessons.filter((l) => !l.completed).length;
+
+  const classAvg = useMemo(() => {
+    const graded = submissions.filter(
+      (s) => s.courseId === course.id && s.status === 'graded' && s.score !== undefined
+    );
+    if (graded.length === 0) return 86;
+    const sum = graded.reduce((acc, s) => acc + (s.overrideScore ?? s.score ?? 0), 0);
+    return Math.min(100, Math.round(sum / graded.length));
+  }, [submissions, course.id]);
+
+  // First incomplete lesson is the active pulsing amber node
+  const currentLessonIdx = courseLessons.findIndex((l) => !l.completed);
+
+  // Compute smooth curved SVG path points for up to 6 milestone nodes
+  const milestoneLessons = courseLessons.slice(0, 6);
+  const nodePositions = useMemo(() => {
+    const count = Math.max(1, milestoneLessons.length);
+    const waveY = [126, 78, 114, 62, 102, 54];
+    return milestoneLessons.map((lesson, idx) => {
+      const x = count === 1 ? 360 : 84 + (idx / (count - 1)) * 552;
+      const y = waveY[idx % waveY.length];
+      return { lesson, idx, x, y };
+    });
+  }, [milestoneLessons]);
+
+  const svgCurvePath = useMemo(() => {
+    if (nodePositions.length < 2) return '';
+    let d = `M ${nodePositions[0].x} ${nodePositions[0].y}`;
+    for (let i = 0; i < nodePositions.length - 1; i++) {
+      const p0 = nodePositions[i];
+      const p1 = nodePositions[i + 1];
+      const cx = (p0.x + p1.x) / 2;
+      d += ` C ${cx} ${p0.y}, ${cx} ${p1.y}, ${p1.x} ${p1.y}`;
+    }
+    return d;
+  }, [nodePositions]);
 
   const tabs: { id: CourseTab; label: string; badge?: number; dosenOnly?: boolean }[] = [
-    { id: 'overview', label: 'Overview & RPS' },
-    { id: 'live', label: 'Live Class', badge: liveCount > 0 ? liveCount : undefined },
-    { id: 'assignments', label: 'Tugas' },
+    { id: 'overview', label: 'Lessons' },
+    { id: 'live', label: 'Live', badge: liveCount > 0 ? liveCount : undefined },
+    { id: 'assignments', label: 'Assignments' },
     { id: 'grades', label: 'Grades' },
-    { id: 'roster', label: 'Roster & Attendance', dosenOnly: true },
-    { id: 'files', label: 'Berkas' },
+    { id: 'files', label: 'Files' },
     { id: 'qa', label: 'Q&A' },
+    { id: 'roster', label: 'People', dosenOnly: true },
   ];
 
   const visibleTabs = tabs.filter((t) => !t.dosenOnly || role === 'dosen');
 
   return (
-    <div className="max-w-6xl mx-auto px-5 sm:px-8 py-6 space-y-6">
-      {/* Compact Course Header */}
-      <header className="bg-white border border-gray-200 rounded-xl overflow-hidden">
-        <div className="h-32 sm:h-36 relative overflow-hidden bg-gray-100">
-          <img src={course.coverImage} alt={course.title} className="w-full h-full object-cover" />
-          <div className="absolute inset-0 bg-gradient-to-t from-gray-950/80 via-gray-950/35 to-gray-950/15" />
+    <div className="max-w-6xl mx-auto px-5 sm:px-8 pt-5 pb-12 space-y-6">
+      {/* 1. Minimal Header */}
+      <header className="flex flex-wrap items-center justify-between gap-4">
+        <div className="flex items-center gap-4 min-w-0">
+          <button
+            type="button"
+            onClick={() => navigate({ view: 'courses' })}
+            aria-label="Back to courses"
+            className="w-11 h-11 rounded-full bg-[var(--bg-surface)] shadow-[0_8px_22px_rgba(15,23,42,0.08)] hover:shadow-[0_10px_26px_rgba(15,23,42,0.12)] flex items-center justify-center text-[var(--text-ink-2)] hover:text-[var(--text-ink)] transition-all shrink-0"
+          >
+            <ChevronLeft className="w-5 h-5" />
+          </button>
 
-          <div className="absolute top-3 left-4">
-            <button
-              type="button"
-              onClick={() => navigate({ view: 'courses' })}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium bg-white/90 text-gray-800 hover:bg-white transition-colors"
-            >
-              <ArrowLeft className="w-3.5 h-3.5" />
-              Courses
-            </button>
-          </div>
-
-          <div className="absolute bottom-3.5 left-4 right-4 flex flex-col sm:flex-row sm:items-end justify-between gap-3">
-            <div className="min-w-0">
-              <p className="text-xs font-mono text-white/85 uppercase tracking-wider">
-                {course.code} · {course.semester} · {course.scheduleLabel} ({course.meeting.room})
-              </p>
-              <h1 className="text-xl sm:text-2xl font-semibold text-white tracking-tight truncate mt-0.5">
-                {course.title}
-              </h1>
-            </div>
-
-            <div className="flex items-center gap-2 shrink-0">
-              {role === 'dosen' ? (
-                <button
-                  type="button"
-                  onClick={() => navigate({ view: 'grading', courseId: course.id })}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-white text-gray-900 hover:bg-gray-100 transition-colors whitespace-nowrap shrink-0"
-                >
-                  <ClipboardCheck className="w-3.5 h-3.5 text-indigo-700" />
-                  Grade ({queueCount})
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => navigate({ view: 'practice', courseId: course.id })}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-white text-gray-900 hover:bg-gray-100 transition-colors whitespace-nowrap shrink-0"
-                >
-                  <Sparkles className="w-3.5 h-3.5 text-indigo-700" />
-                  Course AI Assistant
-                </button>
-              )}
-            </div>
+          <div className="min-w-0">
+            <h1 className="text-2xl sm:text-[28px] font-bold tracking-tight text-[var(--text-ink)] truncate leading-tight">
+              {course.title}
+            </h1>
+            <p className="text-xs sm:text-sm font-medium text-[var(--text-ink-3)] truncate mt-0.5">
+              {course.code} · {course.semester} · {course.meeting.room}
+            </p>
           </div>
         </div>
 
-        {/* Tab Bar */}
-        <div className="px-4 flex items-center justify-between gap-4 border-t border-gray-100 overflow-x-auto">
-          <nav className="flex items-center gap-1 -mb-px">
-            {visibleTabs.map((tab) => {
-              const isActive = activeTab === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={() => navigate({ view: 'course', courseId: course.id, tab: tab.id })}
-                  className={`inline-flex items-center gap-1.5 px-3 py-3 text-sm font-medium border-b-2 transition-colors whitespace-nowrap shrink-0 ${
-                    isActive
-                      ? 'border-indigo-700 text-indigo-800'
-                      : 'border-transparent text-gray-600 hover:text-gray-900'
-                  }`}
-                >
-                  {tab.label}
-                  {tab.badge !== undefined && (
-                    <span className="px-1.5 py-0.5 rounded-full text-[10px] font-mono bg-emerald-100 text-emerald-800">
-                      LIVE
-                    </span>
-                  )}
-                </button>
-              );
-            })}
-          </nav>
-
-          {role === 'mahasiswa' && (
-            <div className="hidden md:flex items-center gap-2 shrink-0 py-2">
-              <div className="w-24 h-1.5 rounded-full bg-gray-100 overflow-hidden">
-                <div
-                  className="h-full rounded-full"
-                  style={{ width: `${prog.percent}%`, backgroundColor: course.accentColor }}
-                />
-              </div>
-              <span className="text-xs font-mono text-gray-600 tabular-nums">{prog.percent}%</span>
-            </div>
+        <div className="shrink-0">
+          {role === 'dosen' ? (
+            <button
+              type="button"
+              onClick={() => navigate({ view: 'grading', courseId: course.id })}
+              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full text-xs sm:text-sm font-semibold bg-[var(--brand-action)] hover:bg-[var(--brand-action-hover)] text-white shadow-[0_10px_24px_rgba(37,99,235,0.28)] transition-all whitespace-nowrap"
+            >
+              <ClipboardCheck className="w-4 h-4 shrink-0" />
+              <span>Grade Queue ({queueCount})</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => navigate({ view: 'practice', courseId: course.id })}
+              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full text-xs sm:text-sm font-semibold bg-[var(--brand-action)] hover:bg-[var(--brand-action-hover)] text-white shadow-[0_10px_24px_rgba(37,99,235,0.28)] transition-all whitespace-nowrap"
+            >
+              <Sparkles className="w-4 h-4 shrink-0" />
+              <span>AI Helper</span>
+            </button>
           )}
         </div>
       </header>
 
-      {/* Active Tab Body */}
+      {/* 2. Interactive Lesson Milestone Path */}
+      <section className="bento-card relative overflow-hidden p-5 sm:p-7">
+        {/* Soft faded course cover backdrop (Mount Skyrock aesthetic) */}
+        <div className="pointer-events-none absolute inset-0">
+          <img
+            src={course.coverImage}
+            alt=""
+            aria-hidden="true"
+            referrerPolicy="no-referrer"
+            className="w-full h-full object-cover opacity-[0.22] scale-105"
+          />
+          <div className="absolute inset-0 bg-gradient-to-r from-white via-white/80 to-white/45" />
+          <div className="absolute inset-0 bg-gradient-to-t from-white via-transparent to-white/75" />
+        </div>
+
+        <div className="relative z-10 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <p className="text-xs font-semibold text-[var(--text-ink-3)]">Learning Path</p>
+              <h2 className="text-base sm:text-lg font-bold text-[var(--text-ink)] tracking-tight">
+                {courseLessons.length} Weekly Milestones
+              </h2>
+            </div>
+
+            <div className="flex items-center gap-4 text-[11px] font-medium text-[var(--text-ink-3)]">
+              <span className="inline-flex items-center gap-1.5">
+                <span className="w-2.5 h-2.5 rounded-full bg-[#22C55E]" />
+                Done
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="w-2.5 h-2.5 rounded-full bg-[#F59E0B]" />
+                Current
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="w-2.5 h-2.5 rounded-full bg-slate-300" />
+                Up Next
+              </span>
+            </div>
+          </div>
+
+          {/* Interactive SVG Curved Path */}
+          <div className="w-full overflow-x-auto no-scrollbar">
+            <svg
+              viewBox="0 0 720 180"
+              className="w-full min-w-[540px] h-44 select-none"
+              role="group"
+              aria-label="Course lesson milestone path"
+            >
+              <defs>
+                <linearGradient id="alderPathGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+                  <stop offset="0%" stopColor="#22C55E" />
+                  <stop offset="55%" stopColor="#F59E0B" />
+                  <stop offset="100%" stopColor="#CBD5E1" />
+                </linearGradient>
+                <filter id="nodeGlow" x="-40%" y="-40%" width="180%" height="180%">
+                  <feGaussianBlur stdDeviation="4" result="blur" />
+                  <feMerge>
+                    <feMergeNode in="blur" />
+                    <feMergeNode in="SourceGraphic" />
+                  </feMerge>
+                </filter>
+              </defs>
+
+              {svgCurvePath && (
+                <>
+                  <path
+                    d={svgCurvePath}
+                    fill="none"
+                    stroke="rgba(255,255,255,0.85)"
+                    strokeWidth="8"
+                    strokeLinecap="round"
+                  />
+                  <path
+                    d={svgCurvePath}
+                    fill="none"
+                    stroke="url(#alderPathGrad)"
+                    strokeWidth="3.5"
+                    strokeLinecap="round"
+                    strokeDasharray="1 0"
+                  />
+                </>
+              )}
+
+              {nodePositions.map(({ lesson, idx, x, y }) => {
+                const isDone = lesson.completed;
+                const isCurrent =
+                  !isDone && (idx === currentLessonIdx || (currentLessonIdx === -1 && idx === nodePositions.length - 1));
+                const fill = isDone ? '#22C55E' : isCurrent ? '#F59E0B' : '#94A3B8';
+                const halo = isDone
+                  ? 'rgba(34,197,94,0.22)'
+                  : isCurrent
+                  ? 'rgba(245,158,11,0.28)'
+                  : 'rgba(148,163,184,0.18)';
+
+                return (
+                  <g
+                    key={lesson.id}
+                    transform={`translate(${x}, ${y})`}
+                    onClick={() =>
+                      navigate({
+                        view: 'course',
+                        courseId: course.id,
+                        tab: 'overview',
+                        openLessonId: lesson.id,
+                      })
+                    }
+                    className="cursor-pointer group"
+                    role="button"
+                    tabIndex={0}
+                    aria-label={`Week ${lesson.week}: ${lesson.title}`}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        navigate({
+                          view: 'course',
+                          courseId: course.id,
+                          tab: 'overview',
+                          openLessonId: lesson.id,
+                        });
+                      }
+                    }}
+                  >
+                    {/* Soft glow halo */}
+                    <circle r={isCurrent ? 22 : 18} fill={halo} />
+                    {/* Crisp white outer node disc */}
+                    <circle
+                      r="14"
+                      fill="#FFFFFF"
+                      filter="url(#nodeGlow)"
+                    />
+                    {/* Status core dot */}
+                    <circle r="7.5" fill={fill} />
+
+                    {/* Label pill below/above node */}
+                    <text
+                      y={y < 85 ? -24 : 32}
+                      textAnchor="middle"
+                      className="fill-slate-800 text-[11px] font-semibold"
+                    >
+                      Week {lesson.week}
+                    </text>
+                    <text
+                      y={y < 85 ? -10 : 46}
+                      textAnchor="middle"
+                      className="fill-slate-500 text-[10px] font-medium"
+                    >
+                      {lesson.title.length > 20
+                        ? `${lesson.title.slice(0, 19)}…`
+                        : lesson.title}
+                    </text>
+                  </g>
+                );
+              })}
+            </svg>
+          </div>
+
+          {/* Accessible quick-tap milestone strip */}
+          <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pt-1">
+            {courseLessons.map((lesson, idx) => {
+              const isCurrent = !lesson.completed && idx === currentLessonIdx;
+              return (
+                <button
+                  key={lesson.id}
+                  type="button"
+                  onClick={() =>
+                    navigate({
+                      view: 'course',
+                      courseId: course.id,
+                      tab: 'overview',
+                      openLessonId: lesson.id,
+                    })
+                  }
+                  className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-full text-xs font-semibold transition-all whitespace-nowrap shrink-0 ${
+                    lesson.completed
+                      ? 'bg-[var(--semantic-success-tint)] text-[var(--semantic-success)] hover:bg-[var(--semantic-success-tint)]'
+                      : isCurrent
+                      ? 'bg-[var(--semantic-warning-tint)] text-[var(--semantic-warning)] hover:bg-[var(--semantic-warning-tint)]'
+                      : 'bg-[var(--bg-surface)]/90 text-[var(--text-ink-2)] hover:bg-[var(--bg-surface)] shadow-xs'
+                  }`}
+                >
+                  {lesson.completed ? (
+                    <Check className="w-3.5 h-3.5 text-[#22C55E]" />
+                  ) : (
+                    <span
+                      className={`w-2 h-2 rounded-full ${
+                        isCurrent ? 'bg-[#F59E0B]' : 'bg-slate-300'
+                      }`}
+                    />
+                  )}
+                  <span>W{lesson.week}</span>
+                  <span className="max-w-[140px] truncate font-medium">
+                    {lesson.title}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      </section>
+
+      {/* 3. 3-Column Floating Mini-Stat Tiles */}
+      <section className="grid grid-cols-3 gap-3 sm:gap-5">
+        <div className="bg-[var(--bg-surface)] rounded-[22px] px-4 py-4 sm:px-6 sm:py-5 shadow-[0_10px_28px_rgba(15,23,42,0.06)]">
+          <p className="text-[11px] sm:text-xs font-medium text-[var(--text-ink-3)]">Progress</p>
+          <p className="mt-1 font-mono-tabular text-lg sm:text-2xl font-bold text-[var(--text-ink)]">
+            {prog.percent}%
+          </p>
+        </div>
+
+        <div className="bg-[var(--bg-surface)] rounded-[22px] px-4 py-4 sm:px-6 sm:py-5 shadow-[0_10px_28px_rgba(15,23,42,0.06)]">
+          <p className="text-[11px] sm:text-xs font-medium text-[var(--text-ink-3)]">
+            {role === 'dosen' ? 'Submissions' : 'Lessons Left'}
+          </p>
+          <p className="mt-1 font-mono-tabular text-lg sm:text-2xl font-bold text-[var(--text-ink)]">
+            {role === 'dosen' ? `${queueCount} due` : `${remainingLessons} left`}
+          </p>
+        </div>
+
+        <div className="bg-[var(--bg-surface)] rounded-[22px] px-4 py-4 sm:px-6 sm:py-5 shadow-[0_10px_28px_rgba(15,23,42,0.06)]">
+          <p className="text-[11px] sm:text-xs font-medium text-[var(--text-ink-3)]">
+            {role === 'dosen' ? 'Class Avg' : 'Current Grade'}
+          </p>
+          <p className="mt-1 font-mono-tabular text-lg sm:text-2xl font-bold text-[var(--text-ink)]">
+            {role === 'dosen'
+              ? `${classAvg}%`
+              : studentAvg !== null
+              ? `${studentAvg}%`
+              : '—'}
+          </p>
+        </div>
+      </section>
+
+      {/* 4. Pill Tab Switcher */}
+      <nav
+        aria-label="Course sections"
+        className="flex items-center gap-2 overflow-x-auto no-scrollbar py-1"
+      >
+        {visibleTabs.map((tab) => {
+          const isActive = activeTab === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() =>
+                navigate({ view: 'course', courseId: course.id, tab: tab.id })
+              }
+              aria-current={isActive ? 'page' : undefined}
+              className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-full text-xs sm:text-sm font-semibold transition-all whitespace-nowrap shrink-0 ${
+                isActive
+                  ? 'bg-[var(--brand-action)] text-white shadow-[0_8px_20px_rgba(37,99,235,0.28)]'
+                  : 'bg-[var(--bg-surface)] text-[var(--text-ink-2)] hover:text-[var(--text-ink)] shadow-[0_6px_18px_rgba(15,23,42,0.05)]'
+              }`}
+            >
+              <span>{tab.label}</span>
+              {tab.badge !== undefined && (
+                <span
+                  className={`px-1.5 py-0.5 rounded-full text-[10px] font-mono-tabular font-bold ${
+                    isActive
+                      ? 'bg-white/20 text-white'
+                      : 'bg-[var(--semantic-success-tint)] text-[#22C55E]'
+                  }`}
+                >
+                  LIVE
+                </span>
+              )}
+            </button>
+          );
+        })}
+      </nav>
+
+      {/* 5. Active Tab Body */}
       <div>
         {activeTab === 'overview' && (
           <CourseOverviewTab course={course} initialOpenLessonId={openLessonId} />

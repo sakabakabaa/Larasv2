@@ -131,10 +131,10 @@ export const StudentPracticeView: React.FC<{ initialCourseId?: string }> = ({
     <div className="max-w-5xl mx-auto px-5 sm:px-8 py-8 space-y-6">
       <header className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
-          <p className="text-xs font-medium uppercase tracking-wider text-gray-500">
+          <p className="text-xs font-medium uppercase tracking-wider text-[var(--text-ink-3)]">
             Guided Study & Self-Practice
           </p>
-          <h1 className="text-2xl font-semibold text-gray-900 tracking-tight mt-1">
+          <h1 className="text-2xl font-semibold text-[var(--text-ink)] tracking-tight mt-1">
             Practice & Course AI
           </h1>
         </div>
@@ -142,7 +142,7 @@ export const StudentPracticeView: React.FC<{ initialCourseId?: string }> = ({
         <select
           value={courseId}
           onChange={(e) => setCourseId(e.target.value)}
-          className="px-3 py-2 rounded-lg border border-gray-200 bg-white text-xs font-medium text-gray-800"
+          className="px-3 py-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-medium text-[var(--text-ink-2)]"
         >
           {courses.map((c) => (
             <option key={c.id} value={c.id}>
@@ -153,23 +153,23 @@ export const StudentPracticeView: React.FC<{ initialCourseId?: string }> = ({
       </header>
 
       {/* Lecturer Guardrail Status Strip */}
-      <div className="bg-white border border-gray-200 rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
+      <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
         <div className="flex flex-wrap items-center gap-3">
-          <span className="font-medium text-gray-900">{course.code} Course AI Rules:</span>
+          <span className="font-medium text-[var(--text-ink)]">{course.code} Course AI Rules:</span>
           <span
             className={`px-2 py-0.5 rounded-full font-medium ${
-              limits.enabled ? 'bg-emerald-50 text-emerald-800' : 'bg-rose-50 text-rose-800'
+              limits.enabled ? 'bg-[var(--semantic-success-tint)] text-[var(--semantic-success)]' : 'bg-[var(--semantic-danger-tint)] text-[var(--semantic-danger)]'
             }`}
           >
             {limits.enabled ? 'Enabled' : 'Paused by lecturer'}
           </span>
           {limits.hintsOnly && (
-            <span className="px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-800 font-medium">
+            <span className="px-2 py-0.5 rounded-full bg-[var(--brand-tint)] text-[var(--brand-text)] font-medium">
               Hints-Only Study Mode
             </span>
           )}
         </div>
-        <span className="font-mono text-gray-600 tabular-nums">
+        <span className="font-mono text-[var(--text-ink-2)] tabular-nums">
           Daily quota: {limits.usedToday} / {limits.dailyMessageLimit}
         </span>
       </div>
@@ -193,8 +193,8 @@ export const StudentPracticeView: React.FC<{ initialCourseId?: string }> = ({
               onClick={() => setMode(m.id)}
               className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-medium border transition-colors whitespace-nowrap ${
                 mode === m.id
-                  ? 'bg-indigo-700 text-white border-indigo-700'
-                  : 'bg-white text-gray-700 border-gray-200 hover:bg-gray-50'
+                  ? 'bg-[var(--brand-action)] text-white border-[var(--brand-action)]'
+                  : 'bg-[var(--bg-surface)] text-[var(--text-ink-2)] border-[var(--border-subtle)] hover:bg-[var(--bg-surface-2)]'
               }`}
             >
               <Icon className="w-3.5 h-3.5" />
@@ -206,19 +206,19 @@ export const StudentPracticeView: React.FC<{ initialCourseId?: string }> = ({
 
       {/* QUIZ GENERATOR MODE */}
       {mode === 'quiz' ? (
-        <div className="bg-white border border-gray-200 rounded-xl p-5 space-y-5">
+        <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl p-5 space-y-5">
           <div className="flex flex-col sm:flex-row gap-2">
             <input
               value={input}
               onChange={(e) => setInput(e.target.value)}
               placeholder={`Topic from ${course.code} (e.g., Missing data imputation & outliers)`}
-              className="flex-1 px-3.5 py-2 rounded-lg border border-gray-300 text-sm"
+              className="flex-1 px-3.5 py-2 rounded-lg border border-[var(--border-strong)] text-sm"
             />
             <button
               type="button"
               disabled={busy}
               onClick={() => callStudentAI('generate_quiz', input.trim() || course.title)}
-              className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-lg text-xs font-medium bg-indigo-700 text-white hover:bg-indigo-800 disabled:opacity-50 whitespace-nowrap"
+              className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-lg text-xs font-medium bg-[var(--brand-action)] text-white hover:bg-[var(--brand-action-hover)] disabled:opacity-50 whitespace-nowrap"
             >
               <Sparkles className="w-3.5 h-3.5" />
               {busy ? 'Generating Quiz...' : 'Generate 3-Question Quiz'}
@@ -227,14 +227,14 @@ export const StudentPracticeView: React.FC<{ initialCourseId?: string }> = ({
 
           {quizQuestions.length > 0 && (
             <div className="space-y-4">
-              <h2 className="text-base font-semibold text-gray-900">{quizTitle}</h2>
+              <h2 className="text-base font-semibold text-[var(--text-ink)]">{quizTitle}</h2>
               {quizQuestions.map((q, qIdx) => (
-                <div key={qIdx} className="p-4 rounded-xl bg-gray-50 border border-gray-200 space-y-2.5">
-                  <p className="text-sm font-medium text-gray-900">
+                <div key={qIdx} className="p-4 rounded-xl bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] space-y-2.5">
+                  <p className="text-sm font-medium text-[var(--text-ink)]">
                     {qIdx + 1}. {q.prompt}
                   </p>
                   {q.promptDe && (
-                    <p className="text-xs italic text-indigo-800 bg-indigo-50/70 px-2.5 py-1 rounded">
+                    <p className="text-xs italic text-[var(--brand-text)] bg-[var(--brand-tint-soft)] px-2.5 py-1 rounded">
                       DE: {q.promptDe}
                     </p>
                   )}
@@ -250,12 +250,12 @@ export const StudentPracticeView: React.FC<{ initialCourseId?: string }> = ({
                           onClick={() => !quizChecked && setQuizAnswers((prev) => ({ ...prev, [qIdx]: oIdx }))}
                           className={`w-full text-left px-3 py-2 rounded-lg border text-xs transition-colors ${
                             isCorrect
-                              ? 'bg-emerald-50 border-emerald-400 text-emerald-900 font-medium'
+                              ? 'bg-[var(--semantic-success-tint)] border-emerald-400 text-[var(--semantic-success)] font-medium'
                               : isWrong
-                              ? 'bg-rose-50 border-rose-400 text-rose-900'
+                              ? 'bg-[var(--semantic-danger-tint)] border-rose-400 text-[var(--semantic-danger)]'
                               : chosen
-                              ? 'bg-indigo-50 border-indigo-600 text-indigo-950 font-medium'
-                              : 'bg-white border-gray-200 text-gray-700 hover:bg-gray-50'
+                              ? 'bg-[var(--brand-tint)] border-[var(--brand-action)] text-[var(--text-ink)] font-medium'
+                              : 'bg-[var(--bg-surface)] border-[var(--border-subtle)] text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)]'
                           }`}
                         >
                           {opt}
@@ -264,7 +264,7 @@ export const StudentPracticeView: React.FC<{ initialCourseId?: string }> = ({
                     })}
                   </div>
                   {quizChecked && (
-                    <p className="text-xs text-emerald-800 bg-emerald-50 p-2.5 rounded-lg border border-emerald-200">
+                    <p className="text-xs text-[var(--semantic-success)] bg-[var(--semantic-success-tint)] p-2.5 rounded-lg border border-[var(--semantic-success)]/30">
                       {q.explanation}
                     </p>
                   )}
@@ -286,12 +286,12 @@ export const StudentPracticeView: React.FC<{ initialCourseId?: string }> = ({
         </div>
       ) : (
         /* INTERACTIVE CHAT / PRACTICE / CONVERSATION / SPEAKING PANEL */
-        <div className="bg-white border border-gray-200 rounded-xl overflow-hidden flex flex-col">
+        <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl overflow-hidden flex flex-col">
           <div className="p-5 space-y-3 min-h-[300px] max-h-[50vh] overflow-y-auto">
             {messages.length === 0 ? (
               <div className="py-10 text-center space-y-2">
-                <MessageSquare className="w-6 h-6 text-gray-400 mx-auto" />
-                <p className="text-sm font-medium text-gray-900">
+                <MessageSquare className="w-6 h-6 text-[var(--text-ink-3)] mx-auto" />
+                <p className="text-sm font-medium text-[var(--text-ink)]">
                   {mode === 'assistant'
                     ? `Ask a study question about ${course.code}`
                     : mode === 'practice'
@@ -307,8 +307,8 @@ export const StudentPracticeView: React.FC<{ initialCourseId?: string }> = ({
                   key={m.id}
                   className={`p-3.5 rounded-xl text-xs sm:text-sm leading-relaxed whitespace-pre-wrap ${
                     m.sender === 'student'
-                      ? 'bg-indigo-50/80 border border-indigo-200/80 ml-10 text-gray-900'
-                      : 'bg-gray-50 border border-gray-200 mr-10 text-gray-800'
+                      ? 'bg-[var(--brand-tint-soft)] border border-[var(--brand-action)]/25/80 ml-10 text-[var(--text-ink)]'
+                      : 'bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] mr-10 text-[var(--text-ink-2)]'
                   }`}
                 >
                   {m.text}
@@ -317,7 +317,7 @@ export const StudentPracticeView: React.FC<{ initialCourseId?: string }> = ({
             )}
           </div>
 
-          <div className="p-4 border-t border-gray-100 space-y-2.5">
+          <div className="p-4 border-t border-[var(--border-subtle)] space-y-2.5">
             {mode === 'speaking' && (
               <div className="flex items-center justify-between gap-2">
                 <button
@@ -326,13 +326,13 @@ export const StudentPracticeView: React.FC<{ initialCourseId?: string }> = ({
                   className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium ${
                     listening
                       ? 'bg-rose-600 text-white'
-                      : 'bg-indigo-50 text-indigo-800 border border-indigo-200 hover:bg-indigo-100'
+                      : 'bg-[var(--brand-tint)] text-[var(--brand-text)] border border-[var(--brand-action)]/25 hover:bg-[var(--brand-tint)]'
                   }`}
                 >
                   <Mic className="w-3.5 h-3.5" />
                   {listening ? 'Listening...' : 'Transcribe Speech (Mic)'}
                 </button>
-                <span className="text-[11px] text-gray-500">
+                <span className="text-[11px] text-[var(--text-ink-3)]">
                   Speech transcript is sent for clarity & phrasing feedback
                 </span>
               </div>
@@ -359,7 +359,7 @@ export const StudentPracticeView: React.FC<{ initialCourseId?: string }> = ({
                     ? 'Speak with microphone or type your oral response...'
                     : 'Type your question or practice answer...'
                 }
-                className="flex-1 min-w-52 px-3.5 py-2.5 rounded-lg border border-gray-300 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600"
+                className="flex-1 min-w-52 px-3.5 py-2.5 rounded-lg border border-[var(--border-strong)] text-sm focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]/40 focus:border-[var(--brand-action)]"
               />
 
               {mode === 'practice' ? (
@@ -372,7 +372,7 @@ export const StudentPracticeView: React.FC<{ initialCourseId?: string }> = ({
                       setInput('');
                       callStudentAI('practice_hint', t);
                     }}
-                    className="px-3.5 py-2 rounded-lg text-xs font-medium border border-indigo-200 bg-indigo-50 text-indigo-800 hover:bg-indigo-100 disabled:opacity-50 whitespace-nowrap"
+                    className="px-3.5 py-2 rounded-lg text-xs font-medium border border-[var(--brand-action)]/25 bg-[var(--brand-tint)] text-[var(--brand-text)] hover:bg-[var(--brand-tint)] disabled:opacity-50 whitespace-nowrap"
                   >
                     Get Hint
                   </button>
@@ -384,7 +384,7 @@ export const StudentPracticeView: React.FC<{ initialCourseId?: string }> = ({
                       setInput('');
                       callStudentAI('answer_check', t);
                     }}
-                    className="px-4 py-2 rounded-lg text-xs font-medium bg-indigo-700 text-white hover:bg-indigo-800 disabled:opacity-50 whitespace-nowrap"
+                    className="px-4 py-2 rounded-lg text-xs font-medium bg-[var(--brand-action)] text-white hover:bg-[var(--brand-action-hover)] disabled:opacity-50 whitespace-nowrap"
                   >
                     Check Answer
                   </button>
@@ -398,7 +398,7 @@ export const StudentPracticeView: React.FC<{ initialCourseId?: string }> = ({
                     setInput('');
                     callStudentAI(mode, t);
                   }}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-medium bg-indigo-700 text-white hover:bg-indigo-800 disabled:opacity-50 whitespace-nowrap"
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-medium bg-[var(--brand-action)] text-white hover:bg-[var(--brand-action-hover)] disabled:opacity-50 whitespace-nowrap"
                 >
                   <Send className="w-3.5 h-3.5" />
                   {busy ? 'Sending...' : 'Send'}

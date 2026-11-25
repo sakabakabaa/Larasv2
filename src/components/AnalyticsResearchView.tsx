@@ -100,10 +100,10 @@ export const AnalyticsResearchView: React.FC = () => {
     <div className="max-w-6xl mx-auto px-5 sm:px-8 py-8 space-y-6">
       <header className="flex flex-col md:flex-row md:items-end justify-between gap-4">
         <div>
-          <p className="text-xs font-medium uppercase tracking-wider text-gray-500">
+          <p className="text-xs font-medium uppercase tracking-wider text-[var(--text-ink-3)]">
             Learning Outcomes & Institutional Research
           </p>
-          <h1 className="text-2xl font-semibold text-gray-900 tracking-tight mt-1">
+          <h1 className="text-2xl font-semibold text-[var(--text-ink)] tracking-tight mt-1">
             Analytics & Research
           </h1>
         </div>
@@ -112,7 +112,7 @@ export const AnalyticsResearchView: React.FC = () => {
           <select
             value={selectedCourseId}
             onChange={(e) => setSelectedCourseId(e.target.value)}
-            className="px-3 py-1.5 rounded-lg border border-gray-200 bg-white text-xs font-medium text-gray-700"
+            className="px-3 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-medium text-[var(--text-ink-2)]"
           >
             <option value="all">All courses</option>
             {courses.map((c) => (
@@ -122,7 +122,7 @@ export const AnalyticsResearchView: React.FC = () => {
             ))}
           </select>
 
-          <div className="inline-flex rounded-lg border border-gray-200 bg-white p-1 text-xs">
+          <div className="inline-flex rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-1 text-xs">
             {(
               [
                 { id: 'course', label: 'Course Analytics', icon: BarChart3 },
@@ -137,7 +137,7 @@ export const AnalyticsResearchView: React.FC = () => {
                   type="button"
                   onClick={() => setTab(t.id)}
                   className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-md font-medium whitespace-nowrap ${
-                    tab === t.id ? 'bg-indigo-700 text-white' : 'text-gray-600 hover:text-gray-900'
+                    tab === t.id ? 'bg-[var(--brand-action)] text-white' : 'text-[var(--text-ink-2)] hover:text-[var(--text-ink)]'
                   }`}
                 >
                   <Icon className="w-3.5 h-3.5" />
@@ -151,30 +151,30 @@ export const AnalyticsResearchView: React.FC = () => {
 
       {/* Top KPI Strip */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-        <div className="bg-white border border-gray-200 rounded-xl p-5">
-          <p className="text-xs text-gray-500">Submission Participation</p>
-          <p className="text-3xl font-mono font-semibold text-gray-900 tabular-nums mt-1">
+        <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl p-5">
+          <p className="text-xs text-[var(--text-ink-3)]">Submission Participation</p>
+          <p className="text-3xl font-mono font-semibold text-[var(--text-ink)] tabular-nums mt-1">
             {participationPct}%
           </p>
-          <div className="mt-2.5 h-1.5 rounded-full bg-gray-100 overflow-hidden">
-            <div className="h-full bg-indigo-700 rounded-full" style={{ width: `${participationPct}%` }} />
+          <div className="mt-2.5 h-1.5 rounded-full bg-[var(--bg-surface-3)] overflow-hidden">
+            <div className="h-full bg-[var(--brand-action)] rounded-full" style={{ width: `${participationPct}%` }} />
           </div>
         </div>
-        <div className="bg-white border border-gray-200 rounded-xl p-5">
-          <p className="text-xs text-gray-500">Average Graded Score</p>
-          <p className="text-3xl font-mono font-semibold text-gray-900 tabular-nums mt-1">
+        <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl p-5">
+          <p className="text-xs text-[var(--text-ink-3)]">Average Graded Score</p>
+          <p className="text-3xl font-mono font-semibold text-[var(--text-ink)] tabular-nums mt-1">
             {avgScorePct}%
           </p>
-          <div className="mt-2.5 h-1.5 rounded-full bg-gray-100 overflow-hidden">
+          <div className="mt-2.5 h-1.5 rounded-full bg-[var(--bg-surface-3)] overflow-hidden">
             <div className="h-full bg-emerald-600 rounded-full" style={{ width: `${avgScorePct}%` }} />
           </div>
         </div>
-        <div className="bg-white border border-gray-200 rounded-xl p-5">
-          <p className="text-xs text-gray-500">Feedback Uptake (Read / Acted On)</p>
-          <p className="text-3xl font-mono font-semibold text-gray-900 tabular-nums mt-1">
+        <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl p-5">
+          <p className="text-xs text-[var(--text-ink-3)]">Feedback Uptake (Read / Acted On)</p>
+          <p className="text-3xl font-mono font-semibold text-[var(--text-ink)] tabular-nums mt-1">
             {feedbackUptakePct}%
           </p>
-          <div className="mt-2.5 h-1.5 rounded-full bg-gray-100 overflow-hidden">
+          <div className="mt-2.5 h-1.5 rounded-full bg-[var(--bg-surface-3)] overflow-hidden">
             <div className="h-full bg-amber-500 rounded-full" style={{ width: `${feedbackUptakePct}%` }} />
           </div>
         </div>
@@ -182,8 +182,8 @@ export const AnalyticsResearchView: React.FC = () => {
 
       {tab === 'course' && (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-          <section className="bg-white border border-gray-200 rounded-xl p-5 space-y-4">
-            <h2 className="text-base font-semibold text-gray-900">Course Score Trends</h2>
+          <section className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl p-5 space-y-4">
+            <h2 className="text-base font-semibold text-[var(--text-ink)]">Course Score Trends</h2>
             <div className="space-y-3">
               {courses.map((c) => {
                 const cGraded = submissions.filter(
@@ -200,14 +200,14 @@ export const AnalyticsResearchView: React.FC = () => {
                 return (
                   <div key={c.id} className="space-y-1.5">
                     <div className="flex items-center justify-between text-xs">
-                      <span className="font-medium text-gray-900">
+                      <span className="font-medium text-[var(--text-ink)]">
                         {c.code} · {c.title}
                       </span>
-                      <span className="font-mono font-semibold text-gray-800 tabular-nums">
+                      <span className="font-mono font-semibold text-[var(--text-ink-2)] tabular-nums">
                         {mean > 0 ? `${mean}%` : 'No grades'}
                       </span>
                     </div>
-                    <div className="h-2 rounded-full bg-gray-100 overflow-hidden">
+                    <div className="h-2 rounded-full bg-[var(--bg-surface-3)] overflow-hidden">
                       <div
                         className="h-full rounded-full"
                         style={{ width: `${mean}%`, backgroundColor: c.accentColor }}
@@ -219,18 +219,18 @@ export const AnalyticsResearchView: React.FC = () => {
             </div>
           </section>
 
-          <section className="bg-white border border-gray-200 rounded-xl p-5 space-y-3">
-            <h2 className="text-base font-semibold text-gray-900">Struggling Topics & Common Errors</h2>
+          <section className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl p-5 space-y-3">
+            <h2 className="text-base font-semibold text-[var(--text-ink)]">Struggling Topics & Common Errors</h2>
             {strugglingTopics.length === 0 ? (
-              <p className="text-xs text-gray-500">No struggling topics flagged yet.</p>
+              <p className="text-xs text-[var(--text-ink-3)]">No struggling topics flagged yet.</p>
             ) : (
               <div className="space-y-2.5">
                 {strugglingTopics.map((item, i) => (
-                  <div key={i} className="p-3 rounded-lg bg-amber-50/70 border border-amber-200/80 text-xs">
+                  <div key={i} className="p-3 rounded-lg bg-[var(--semantic-warning-tint)] border border-[var(--semantic-warning)]/30/80 text-xs">
                     <p className="font-semibold text-amber-950">
                       {item.courseCode} · {item.assignmentTitle}
                     </p>
-                    <p className="text-amber-900 mt-0.5">{item.error}</p>
+                    <p className="text-[var(--semantic-warning)] mt-0.5">{item.error}</p>
                   </div>
                 ))}
               </div>
@@ -240,15 +240,15 @@ export const AnalyticsResearchView: React.FC = () => {
       )}
 
       {tab === 'personalization' && (
-        <div className="bg-white border border-gray-200 rounded-xl overflow-hidden">
-          <div className="px-5 py-4 border-b border-gray-100">
-            <h2 className="text-base font-semibold text-gray-900">
+        <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl overflow-hidden">
+          <div className="px-5 py-4 border-b border-[var(--border-subtle)]">
+            <h2 className="text-base font-semibold text-[var(--text-ink)]">
               Practice Usage & Feedback Uptake by Student
             </h2>
           </div>
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
-              <thead className="bg-gray-50 border-b border-gray-200 text-gray-500 uppercase tracking-wider text-[11px]">
+              <thead className="bg-[var(--bg-surface-2)] border-b border-[var(--border-subtle)] text-[var(--text-ink-3)] uppercase tracking-wider text-[11px]">
                 <tr>
                   <th className="py-3 px-4 font-medium">Student (NIM)</th>
                   <th className="py-3 px-4 font-medium">Language</th>
@@ -256,23 +256,23 @@ export const AnalyticsResearchView: React.FC = () => {
                   <th className="py-3 px-4 font-medium">Feedback Uptake</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-gray-100">
+              <tbody className="divide-y divide-[var(--border-subtle)]">
                 {students.map((s) => (
-                  <tr key={s.id} className="hover:bg-gray-50/70">
-                    <td className="py-3 px-4 font-medium text-gray-900">
-                      {s.name} <span className="font-mono text-gray-400">({s.nim})</span>
+                  <tr key={s.id} className="hover:bg-[var(--bg-surface-2)]/70">
+                    <td className="py-3 px-4 font-medium text-[var(--text-ink)]">
+                      {s.name} <span className="font-mono text-[var(--text-ink-3)]">({s.nim})</span>
                     </td>
                     <td className="py-3 px-4 font-mono">{s.language.toUpperCase()}</td>
                     <td className="py-3 px-4 font-mono tabular-nums">{s.practiceSessionsCount} sessions</td>
                     <td className="py-3 px-4">
                       <div className="flex items-center gap-2">
-                        <div className="w-24 h-1.5 rounded-full bg-gray-100 overflow-hidden">
+                        <div className="w-24 h-1.5 rounded-full bg-[var(--bg-surface-3)] overflow-hidden">
                           <div
                             className="h-full bg-emerald-600 rounded-full"
                             style={{ width: `${s.feedbackUptakeRate}%` }}
                           />
                         </div>
-                        <span className="font-mono tabular-nums text-gray-700">
+                        <span className="font-mono tabular-nums text-[var(--text-ink-2)]">
                           {s.feedbackUptakeRate}%
                         </span>
                       </div>
@@ -286,13 +286,13 @@ export const AnalyticsResearchView: React.FC = () => {
       )}
 
       {tab === 'research' && (
-        <div className="bg-white border border-gray-200 rounded-xl overflow-hidden">
-          <div className="px-5 py-4 border-b border-gray-100 flex flex-wrap items-center justify-between gap-3">
+        <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl overflow-hidden">
+          <div className="px-5 py-4 border-b border-[var(--border-subtle)] flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h2 className="text-base font-semibold text-gray-900">
+              <h2 className="text-base font-semibold text-[var(--text-ink)]">
                 Anonymized Research Dataset Export
               </h2>
-              <p className="text-xs text-gray-500 mt-0.5">
+              <p className="text-xs text-[var(--text-ink-3)] mt-0.5">
                 Student names, emails, and NIM numbers are replaced with study IDs before export.
               </p>
             </div>
@@ -300,7 +300,7 @@ export const AnalyticsResearchView: React.FC = () => {
               <button
                 type="button"
                 onClick={exportCSV}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-medium bg-indigo-700 text-white hover:bg-indigo-800 whitespace-nowrap"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-medium bg-[var(--brand-action)] text-white hover:bg-[var(--brand-action-hover)] whitespace-nowrap"
               >
                 <Download className="w-3.5 h-3.5" />
                 Export CSV
@@ -308,7 +308,7 @@ export const AnalyticsResearchView: React.FC = () => {
               <button
                 type="button"
                 onClick={exportJSON}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-medium border border-gray-200 text-gray-700 hover:bg-gray-50 whitespace-nowrap"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-medium border border-[var(--border-subtle)] text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)] whitespace-nowrap"
               >
                 <Download className="w-3.5 h-3.5" />
                 Export JSON
@@ -318,7 +318,7 @@ export const AnalyticsResearchView: React.FC = () => {
 
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
-              <thead className="bg-gray-50 border-b border-gray-200 text-gray-500 uppercase tracking-wider text-[11px]">
+              <thead className="bg-[var(--bg-surface-2)] border-b border-[var(--border-subtle)] text-[var(--text-ink-3)] uppercase tracking-wider text-[11px]">
                 <tr>
                   <th className="py-3 px-4 font-medium">Participant ID</th>
                   <th className="py-3 px-4 font-medium">Lang</th>
@@ -329,10 +329,10 @@ export const AnalyticsResearchView: React.FC = () => {
                   <th className="py-3 px-4 font-medium">Feedback Uptake</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-gray-100 font-mono tabular-nums">
+              <tbody className="divide-y divide-[var(--border-subtle)] font-mono tabular-nums">
                 {anonymizedRows.map((row) => (
-                  <tr key={row.participantId} className="hover:bg-gray-50/70">
-                    <td className="py-3 px-4 font-semibold text-gray-900">{row.participantId}</td>
+                  <tr key={row.participantId} className="hover:bg-[var(--bg-surface-2)]/70">
+                    <td className="py-3 px-4 font-semibold text-[var(--text-ink)]">{row.participantId}</td>
                     <td className="py-3 px-4">{row.language}</td>
                     <td className="py-3 px-4">{row.liveCheckIns}</td>
                     <td className="py-3 px-4">{row.submissionsCount}</td>

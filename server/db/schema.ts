@@ -1,0 +1,775 @@
+import { sql } from 'drizzle-orm';
+import {
+  bigint,
+  boolean,
+  check,
+  index,
+  integer,
+  jsonb,
+  pgTable,
+  text,
+  timestamp,
+  uniqueIndex,
+} from 'drizzle-orm/pg-core';
+
+// Shared timestamp columns (timestamptz) present on every table
+const timestamps = {
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+};
+
+// ==========================================
+// 0. APP METADATA & IDEMPOTENCY
+// ==========================================
+export const appMeta = pgTable('app_meta', {
+  id: text('id').primaryKey(),
+  value: text('value').notNull(),
+  ...timestamps,
+});
+
+export const idempotencyKeys = pgTable(
+  'idempotency_keys',
+  {
+    id: text('id').primaryKey(),
+    actorScope: text('actor_scope').notNull(),
+    requestId: text('request_id').notNull(),
+    method: text('method').notNull(),
+    path: text('path').notNull(),
+    statusCode: integer('status_code').notNull(),
+    responseBody: jsonb('response_body').notNull(),
+    ...timestamps,
+  },
+  (table) => [
+    uniqueIndex('idempotency_actor_request_uq').on(table.actorScope, table.requestId),
+  ]
+);
+
+// ==========================================
+// 1. USERS, SESSIONS & RESET TOKENS
+// ==========================================
+export const users = pgTable(
+  'users',
+  {
+    id: text('id').primaryKey(),
+    role: text('role').notNull(),
+    name: text('name').notNull(),
+    email: text('email').notNull(),
+    nim: text('nim'),
+    major: text('major'),
+    year: text('year'),
+    initials: text('initials').notNull(),
+    language: text('language').notNull().default('id'),
+    passwordHash: text('password_hash'),
+    passwordHashAlgo: text('password_hash_algo').notNull().default('scrypt'),
+    mustChangePassword: boolean('must_change_password').notNull().default(false),
+    emailVerified: boolean('email_verified').notNull().default(false),
+    recoveryEmail: text('recovery_email'),
+    recoveryEmailVerified: boolean('recovery_email_verified').notNull().default(false),
+    recoveryPromptDismissed: boolean('recovery_prompt_dismissed').notNull().default(false),
+    welcomeTourSeen: boolean('welcome_tour_seen').notNull().default(false),
+    activatedBy: text('activated_by'),
+    activatedAt: timestamp('activated_at', { withTimezone: true }),
+    practiceSessionsCount: integer('practice_sessions_count').notNull().default(0),
+    feedbackUptakeRate: integer('feedback_uptake_rate').notNull().default(100),
+    ...timestamps,
+  },
+  (table) => [
+    uniqueIndex('users_email_lower_uq').on(sql`lower(${table.email})`),
+    uniqueIndex('users_nim_lower_uq')
+      .on(sql`lower(${table.nim})`)
+      .where(sql`${table.nim} IS NOT NULL`),
+    check('users_role_check', sql`${table.role} IN ('dosen', 'mahasiswa')`),
+    check('users_language_check', sql`${table.language} IN ('id', 'en', 'de')`),
+    check(
+      'users_password_hash_algo_check',
+      sql`${table.passwordHashAlgo} IN ('scrypt', 'bcrypt')`
+    ),
+  ]
+);
+
+export const sessions = pgTable(
+  'sessions',
+  {
+    id: text('id').primaryKey(), // stable session record ID
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    tokenHash: text('token_hash'), // SHA-256 hex of active session token
+    previousTokenHash: text('previous_token_hash'), // SHA-256 hex during brief rotation grace
+    previousTokenGraceUntil: timestamp('previous_token_grace_until', { withTimezone: true }),
+    lastRenewedAt: timestamp('last_renewed_at', { withTimezone: true }).notNull().defaultNow(),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+    ...timestamps,
+  },
+  (table) => [
+    index('sessions_user_id_idx').on(table.userId),
+    uniqueIndex('sessions_token_hash_uq')
+      .on(table.tokenHash)
+      .where(sql`${table.tokenHash} IS NOT NULL`),
+    index('sessions_prev_token_hash_idx').on(table.previousTokenHash),
+  ]
+);
+
+export const resetTokens = pgTable(
+  'reset_tokens',
+  {
+    id: text('id').primaryKey(), // internal record id (never the raw token)
+    tokenHash: text('token_hash'), // SHA-256 hex of single-use reset token
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+    oneTimeByLecturer: boolean('one_time_by_lecturer').notNull().default(false),
+    issuedBy: text('issued_by'),
+    used: boolean('used').notNull().default(false),
+    usedAt: timestamp('used_at', { withTimezone: true }),
+    ...timestamps,
+  },
+  (table) => [
+    index('reset_tokens_user_id_idx').on(table.userId),
+    uniqueIndex('reset_tokens_token_hash_uq')
+      .on(table.tokenHash)
+      .where(sql`${table.tokenHash} IS NOT NULL`),
+  ]
+);
+
+export const emailVerificationTokens = pgTable(
+  'email_verification_tokens',
+  {
+    id: text('id').primaryKey(),
+    tokenHash: text('token_hash').notNull(),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    email: text('email').notNull(),
+    purpose: text('purpose').notNull(),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+    used: boolean('used').notNull().default(false),
+    usedAt: timestamp('used_at', { withTimezone: true }),
+    ...timestamps,
+  },
+  (table) => [
+    index('email_verification_user_idx').on(table.userId),
+    uniqueIndex('email_verification_token_hash_uq').on(table.tokenHash),
+    check(
+      'email_verification_purpose_check',
+      sql`${table.purpose} IN ('recovery_email', 'primary_email')`
+    ),
+  ]
+);
+
+// ==========================================
+// 2. COURSES, ENROLLMENTS, LESSONS & EXAMS
+// ==========================================
+export const courses = pgTable(
+  'courses',
+  {
+    id: text('id').primaryKey(),
+    lecturerId: text('lecturer_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    code: text('code').notNull(),
+    title: text('title').notNull(),
+    instructor: text('instructor').notNull(),
+    semester: text('semester').notNull(),
+    accentColor: text('accent_color').notNull().default('#3730A3'),
+    coverImage: text('cover_image').notNull(),
+    scheduleLabel: text('schedule_label').notNull(),
+    nextClassLabel: text('next_class_label').notNull(),
+    meeting: jsonb('meeting').notNull(),
+    weights: jsonb('weights').notNull(),
+    cplOutcomes: jsonb('cpl_outcomes').notNull(),
+    cpmkOutcomes: jsonb('cpmk_outcomes').notNull(),
+    sections: jsonb('sections').notNull(),
+    studentAILimits: jsonb('student_ai_limits').notNull(),
+    ...timestamps,
+  },
+  (table) => [index('courses_lecturer_id_idx').on(table.lecturerId)]
+);
+
+export const enrollments = pgTable(
+  'enrollments',
+  {
+    id: text('id').primaryKey(),
+    courseId: text('course_id')
+      .notNull()
+      .references(() => courses.id, { onDelete: 'cascade' }),
+    studentId: text('student_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    status: text('status').notNull().default('active'),
+    enrolledAt: timestamp('enrolled_at', { withTimezone: true }).notNull().defaultNow(),
+    ...timestamps,
+  },
+  (table) => [
+    uniqueIndex('enrollments_course_student_uq').on(table.courseId, table.studentId),
+    index('enrollments_student_id_idx').on(table.studentId),
+    check('enrollments_status_check', sql`${table.status} IN ('active', 'dropped')`),
+  ]
+);
+
+export const courseExams = pgTable(
+  'course_exams',
+  {
+    id: text('id').primaryKey(),
+    courseId: text('course_id')
+      .notNull()
+      .references(() => courses.id, { onDelete: 'cascade' }),
+    title: text('title').notNull(),
+    date: text('exam_date').notNull(),
+    time: text('exam_time').notNull(),
+    room: text('room').notNull(),
+    ...timestamps,
+  },
+  (table) => [index('course_exams_course_id_idx').on(table.courseId)]
+);
+
+export const lessons = pgTable(
+  'lessons',
+  {
+    id: text('id').primaryKey(),
+    courseId: text('course_id')
+      .notNull()
+      .references(() => courses.id, { onDelete: 'cascade' }),
+    week: integer('week').notNull().default(1),
+    topic: text('topic').notNull(),
+    title: text('title').notNull(),
+    type: text('type').notNull().default('reading'),
+    duration: text('duration').notNull(),
+    summary: text('summary').notNull(),
+    contentBlocks: jsonb('content_blocks').notNull(),
+    slides: jsonb('slides'),
+    videoDuration: text('video_duration'),
+    videoTranscript: text('video_transcript'),
+    attachments: jsonb('attachments').notNull(),
+    baseCompletedCount: integer('base_completed_count').notNull().default(0),
+    elements: jsonb('elements'),
+    versions: jsonb('versions'),
+    ...timestamps,
+  },
+  (table) => [
+    index('lessons_course_id_idx').on(table.courseId),
+    check('lessons_type_check', sql`${table.type} IN ('reading', 'slides', 'video', 'lab')`),
+  ]
+);
+
+export const lessonCompletions = pgTable(
+  'lesson_completions',
+  {
+    id: text('id').primaryKey(),
+    lessonId: text('lesson_id')
+      .notNull()
+      .references(() => lessons.id, { onDelete: 'cascade' }),
+    studentId: text('student_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    completedAt: timestamp('completed_at', { withTimezone: true }).notNull().defaultNow(),
+    ...timestamps,
+  },
+  (table) => [uniqueIndex('lesson_completions_lesson_student_uq').on(table.lessonId, table.studentId)]
+);
+
+// ==========================================
+// 3. ATTENDANCE & LIVE CLASS SESSIONS
+// ==========================================
+export const attendanceSessions = pgTable(
+  'attendance_sessions',
+  {
+    id: text('id').primaryKey(),
+    courseId: text('course_id')
+      .notNull()
+      .references(() => courses.id, { onDelete: 'cascade' }),
+    title: text('title').notNull(),
+    date: text('session_date').notNull(),
+    ...timestamps,
+  },
+  (table) => [index('attendance_sessions_course_id_idx').on(table.courseId)]
+);
+
+export const attendanceRecords = pgTable(
+  'attendance_records',
+  {
+    id: text('id').primaryKey(),
+    sessionId: text('session_id')
+      .notNull()
+      .references(() => attendanceSessions.id, { onDelete: 'cascade' }),
+    studentId: text('student_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    status: text('status').notNull().default('present'),
+    ...timestamps,
+  },
+  (table) => [
+    uniqueIndex('attendance_records_session_student_uq').on(table.sessionId, table.studentId),
+    check(
+      'attendance_records_status_check',
+      sql`${table.status} IN ('present', 'late', 'absent', 'excused')`
+    ),
+  ]
+);
+
+export const liveSessions = pgTable(
+  'live_sessions',
+  {
+    id: text('id').primaryKey(),
+    courseId: text('course_id')
+      .notNull()
+      .references(() => courses.id, { onDelete: 'cascade' }),
+    title: text('title').notNull(),
+    scheduledDate: text('scheduled_date').notNull(),
+    startTime: text('start_time').notNull(),
+    joinWindowLabel: text('join_window_label').notNull(),
+    joinWindowOpen: boolean('join_window_open').notNull().default(false),
+    status: text('status').notNull().default('draft'),
+    elements: jsonb('elements').notNull(),
+    versions: jsonb('versions').notNull(),
+    ...timestamps,
+  },
+  (table) => [
+    index('live_sessions_course_id_idx').on(table.courseId),
+    check(
+      'live_sessions_status_check',
+      sql`${table.status} IN ('draft', 'scheduled', 'live', 'completed')`
+    ),
+  ]
+);
+
+export const liveAttempts = pgTable(
+  'live_attempts',
+  {
+    id: text('id').primaryKey(),
+    sessionId: text('session_id')
+      .notNull()
+      .references(() => liveSessions.id, { onDelete: 'cascade' }),
+    studentId: text('student_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    checkedInAt: text('checked_in_at').notNull(),
+    submittedAt: text('submitted_at'),
+    lastSavedAt: text('last_saved_at').notNull(),
+    answers: jsonb('answers').notNull(),
+    feedback: text('feedback'),
+    score: integer('score'),
+    ...timestamps,
+  },
+  (table) => [uniqueIndex('live_attempts_session_student_uq').on(table.sessionId, table.studentId)]
+);
+
+// ==========================================
+// 4. ASSIGNMENTS, SUBMISSIONS & GRADES
+// ==========================================
+export const assignments = pgTable(
+  'assignments',
+  {
+    id: text('id').primaryKey(),
+    courseId: text('course_id')
+      .notNull()
+      .references(() => courses.id, { onDelete: 'cascade' }),
+    title: text('title').notNull(),
+    category: text('category').notNull(),
+    dueDate: text('due_date').notNull(),
+    dueTime: text('due_time').notNull(),
+    points: integer('points').notNull(),
+    allowedAttempts: integer('allowed_attempts').notNull().default(2),
+    publicToken: text('public_token').notNull(),
+    published: boolean('published').notNull().default(true),
+    brief: text('brief').notNull(),
+    instructions: jsonb('instructions').notNull(),
+    rubric: jsonb('rubric').notNull(),
+    attachments: jsonb('attachments').notNull(),
+    commonErrors: jsonb('common_errors').notNull(),
+    elements: jsonb('elements'),
+    versions: jsonb('versions'),
+    ...timestamps,
+  },
+  (table) => [
+    index('assignments_course_id_idx').on(table.courseId),
+    uniqueIndex('assignments_public_token_uq').on(table.publicToken),
+    check(
+      'assignments_category_check',
+      sql`${table.category} IN ('Assignments', 'Quizzes', 'Midterm', 'Final', 'Labs', 'Essays')`
+    ),
+  ]
+);
+
+export const assignmentReminders = pgTable(
+  'assignment_reminders',
+  {
+    id: text('id').primaryKey(),
+    assignmentId: text('assignment_id')
+      .notNull()
+      .references(() => assignments.id, { onDelete: 'cascade' }),
+    studentId: text('student_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    sentById: text('sent_by_id').references(() => users.id, { onDelete: 'set null' }),
+    ...timestamps,
+  },
+  (table) => [
+    uniqueIndex('assignment_reminders_asg_student_uq').on(table.assignmentId, table.studentId),
+  ]
+);
+
+export const submissions = pgTable(
+  'submissions',
+  {
+    id: text('id').primaryKey(),
+    assignmentId: text('assignment_id')
+      .notNull()
+      .references(() => assignments.id, { onDelete: 'cascade' }),
+    courseId: text('course_id')
+      .notNull()
+      .references(() => courses.id, { onDelete: 'cascade' }),
+    studentId: text('student_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    status: text('status').notNull().default('not_started'),
+    submittedAt: text('submitted_at'),
+    submissionMode: text('submission_mode'),
+    textResponse: text('text_response'),
+    attachmentName: text('attachment_name'),
+    attachmentStoragePath: text('attachment_storage_path'),
+    audioDurationSec: integer('audio_duration_sec'),
+    revisions: jsonb('revisions').notNull(),
+    score: integer('score'),
+    overrideScore: integer('override_score'),
+    overrideReason: text('override_reason'),
+    rubricScores: jsonb('rubric_scores'),
+    annotations: jsonb('annotations').notNull(),
+    feedback: text('feedback'),
+    gradedAt: text('graded_at'),
+    released: boolean('released').notNull().default(false),
+    releasedAt: timestamp('released_at', { withTimezone: true }),
+    releasedAtLabel: text('released_at_label'),
+    isLate: boolean('is_late').notNull().default(false),
+    aiDraft: jsonb('ai_draft'),
+    feedbackReadAt: text('feedback_read_at'),
+    feedbackActedOn: boolean('feedback_acted_on').notNull().default(false),
+    ...timestamps,
+  },
+  (table) => [
+    uniqueIndex('submissions_assignment_student_uq').on(table.assignmentId, table.studentId),
+    index('submissions_course_id_idx').on(table.courseId),
+    index('submissions_student_id_idx').on(table.studentId),
+    check(
+      'submissions_status_check',
+      sql`${table.status} IN ('not_started', 'missing', 'submitted', 'graded')`
+    ),
+    check(
+      'submissions_mode_check',
+      sql`${table.submissionMode} IS NULL OR ${table.submissionMode} IN ('typed', 'file', 'audio', 'paper_scan')`
+    ),
+  ]
+);
+
+export const gradeReleases = pgTable(
+  'grade_releases',
+  {
+    id: text('id').primaryKey(),
+    courseId: text('course_id')
+      .notNull()
+      .references(() => courses.id, { onDelete: 'cascade' }),
+    assignmentId: text('assignment_id').references(() => assignments.id, { onDelete: 'set null' }),
+    assignmentTitle: text('assignment_title').notNull(),
+    count: integer('released_count').notNull(),
+    releasedById: text('released_by_id').references(() => users.id, { onDelete: 'set null' }),
+    releasedBy: text('released_by_name').notNull(),
+    releasedAtLabel: text('released_at_label').notNull(),
+    releasedAt: timestamp('released_at', { withTimezone: true }).notNull().defaultNow(),
+    ...timestamps,
+  },
+  (table) => [index('grade_releases_course_id_idx').on(table.courseId)]
+);
+
+// ==========================================
+// 5. FILES & FOLDERS (SUPABASE STORAGE METADATA)
+// ==========================================
+export const courseFolders = pgTable(
+  'course_folders',
+  {
+    id: text('id').primaryKey(),
+    courseId: text('course_id')
+      .notNull()
+      .references(() => courses.id, { onDelete: 'cascade' }),
+    parentId: text('parent_id'),
+    name: text('name').notNull(),
+    createdAtLabel: text('created_at_label').notNull(),
+    starred: boolean('starred').notNull().default(false),
+    ...timestamps,
+  },
+  (table) => [index('course_folders_course_id_idx').on(table.courseId)]
+);
+
+export const courseFiles = pgTable(
+  'course_files',
+  {
+    id: text('id').primaryKey(),
+    courseId: text('course_id')
+      .notNull()
+      .references(() => courses.id, { onDelete: 'cascade' }),
+    folderId: text('folder_id').references(() => courseFolders.id, { onDelete: 'set null' }),
+    name: text('name').notNull(),
+    kind: text('kind').notNull().default('doc'),
+    size: text('size_label').notNull(),
+    sizeBytes: integer('size_bytes').notNull().default(0),
+    mimeType: text('mime_type').notNull().default('application/octet-stream'),
+    storagePath: text('storage_path'),
+    checksumSha256: text('checksum_sha256'),
+    uploadedAt: text('uploaded_at_label').notNull(),
+    extractedText: text('extracted_text').notNull().default(''),
+    attachedToAI: boolean('attached_to_ai').notNull().default(false),
+    aiSuggestions: text('ai_suggestions'),
+    starred: boolean('starred').notNull().default(false),
+    tags: jsonb('tags').notNull(),
+    trashed: boolean('trashed').notNull().default(false),
+    versions: jsonb('versions').notNull(),
+    ...timestamps,
+  },
+  (table) => [
+    index('course_files_course_id_idx').on(table.courseId),
+    check(
+      'course_files_kind_check',
+      sql`${table.kind} IN ('pdf', 'doc', 'slides', 'dataset', 'image', 'audio')`
+    ),
+  ]
+);
+
+// ==========================================
+// 6. ANNOUNCEMENTS, Q&A, RECOMMENDATIONS & AGENT TASKS
+// ==========================================
+export const announcements = pgTable(
+  'announcements',
+  {
+    id: text('id').primaryKey(),
+    courseId: text('course_id')
+      .notNull()
+      .references(() => courses.id, { onDelete: 'cascade' }),
+    authorId: text('author_id').references(() => users.id, { onDelete: 'set null' }),
+    author: text('author_name').notNull(),
+    title: text('title').notNull(),
+    body: text('body').notNull(),
+    postedAt: text('posted_at_label').notNull(),
+    ...timestamps,
+  },
+  (table) => [index('announcements_course_id_idx').on(table.courseId)]
+);
+
+export const announcementReads = pgTable(
+  'announcement_reads',
+  {
+    id: text('id').primaryKey(),
+    announcementId: text('announcement_id')
+      .notNull()
+      .references(() => announcements.id, { onDelete: 'cascade' }),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    ...timestamps,
+  },
+  (table) => [uniqueIndex('announcement_reads_ann_user_uq').on(table.announcementId, table.userId)]
+);
+
+export const qaPosts = pgTable(
+  'qa_posts',
+  {
+    id: text('id').primaryKey(),
+    courseId: text('course_id')
+      .notNull()
+      .references(() => courses.id, { onDelete: 'cascade' }),
+    lessonId: text('lesson_id').references(() => lessons.id, { onDelete: 'set null' }),
+    authorId: text('author_id').references(() => users.id, { onDelete: 'set null' }),
+    authorName: text('author_name').notNull(),
+    title: text('title').notNull(),
+    body: text('body').notNull(),
+    postedAt: text('posted_at_label').notNull(),
+    ...timestamps,
+  },
+  (table) => [index('qa_posts_course_id_idx').on(table.courseId)]
+);
+
+export const qaReplies = pgTable(
+  'qa_replies',
+  {
+    id: text('id').primaryKey(),
+    postId: text('post_id')
+      .notNull()
+      .references(() => qaPosts.id, { onDelete: 'cascade' }),
+    authorId: text('author_id').references(() => users.id, { onDelete: 'set null' }),
+    authorName: text('author_name').notNull(),
+    authorRole: text('author_role').notNull(),
+    body: text('body').notNull(),
+    postedAt: text('posted_at_label').notNull(),
+    verifiedByInstructor: boolean('verified_by_instructor').notNull().default(false),
+    ...timestamps,
+  },
+  (table) => [
+    index('qa_replies_post_id_idx').on(table.postId),
+    check('qa_replies_role_check', sql`${table.authorRole} IN ('dosen', 'mahasiswa')`),
+  ]
+);
+
+export const aiRecommendations = pgTable(
+  'ai_recommendations',
+  {
+    id: text('id').primaryKey(),
+    courseId: text('course_id')
+      .notNull()
+      .references(() => courses.id, { onDelete: 'cascade' }),
+    kind: text('kind').notNull(),
+    title: text('title').notNull(),
+    detail: text('detail').notNull(),
+    status: text('status').notNull().default('pending'),
+    ...timestamps,
+  },
+  (table) => [
+    index('ai_recommendations_course_id_idx').on(table.courseId),
+    check(
+      'ai_recommendations_kind_check',
+      sql`${table.kind} IN ('student_support', 'topic_revision', 'grading_alert')`
+    ),
+    check(
+      'ai_recommendations_status_check',
+      sql`${table.status} IN ('pending', 'approved', 'dismissed')`
+    ),
+  ]
+);
+
+export const agentTasks = pgTable(
+  'agent_tasks',
+  {
+    id: text('id').primaryKey(),
+    courseId: text('course_id')
+      .notNull()
+      .references(() => courses.id, { onDelete: 'cascade' }),
+    title: text('title').notNull(),
+    status: text('status').notNull().default('running'),
+    progressPct: integer('progress_pct').notNull().default(0),
+    summary: text('summary').notNull(),
+    createdAtLabel: text('created_at_label').notNull(),
+    ...timestamps,
+  },
+  (table) => [
+    index('agent_tasks_course_id_idx').on(table.courseId),
+    check(
+      'agent_tasks_status_check',
+      sql`${table.status} IN ('running', 'awaiting_approval', 'approved', 'discarded')`
+    ),
+  ]
+);
+
+// ==========================================
+// 7. LIVE CHAT & GUEST SUPPORT
+// ==========================================
+export const chatThreads = pgTable(
+  'chat_threads',
+  {
+    id: text('id').primaryKey(),
+    kind: text('kind').notNull(),
+    title: text('title').notNull(),
+    subtitle: text('subtitle'),
+    courseId: text('course_id').references(() => courses.id, { onDelete: 'set null' }),
+    courseCode: text('course_code'),
+    studentId: text('student_id').references(() => users.id, { onDelete: 'set null' }),
+    studentNim: text('student_nim'),
+    participantIds: jsonb('participant_ids').notNull(),
+    updatedAtLabel: text('updated_at_label').notNull(),
+    updatedAtMs: bigint('updated_at_ms', { mode: 'number' }).notNull(),
+    unreadByGuest: integer('unread_by_guest').notNull().default(0),
+    ...timestamps,
+  },
+  (table) => [
+    index('chat_threads_updated_ms_idx').on(table.updatedAtMs),
+    check('chat_threads_kind_check', sql`${table.kind} IN ('course', 'dm', 'guest')`),
+  ]
+);
+
+export const chatMessages = pgTable(
+  'chat_messages',
+  {
+    id: text('id').primaryKey(),
+    threadId: text('thread_id')
+      .notNull()
+      .references(() => chatThreads.id, { onDelete: 'cascade' }),
+    senderId: text('sender_id').notNull(),
+    senderName: text('sender_name').notNull(),
+    senderRole: text('sender_role').notNull(),
+    body: text('body').notNull(),
+    attachment: jsonb('attachment'),
+    createdAtLabel: text('created_at_label').notNull(),
+    ...timestamps,
+  },
+  (table) => [
+    index('chat_messages_thread_id_idx').on(table.threadId),
+    check(
+      'chat_messages_sender_role_check',
+      sql`${table.senderRole} IN ('dosen', 'mahasiswa', 'guest')`
+    ),
+  ]
+);
+
+export const chatThreadReads = pgTable(
+  'chat_thread_reads',
+  {
+    id: text('id').primaryKey(),
+    threadId: text('thread_id')
+      .notNull()
+      .references(() => chatThreads.id, { onDelete: 'cascade' }),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    unreadCount: integer('unread_count').notNull().default(0),
+    ...timestamps,
+  },
+  (table) => [uniqueIndex('chat_thread_reads_thread_user_uq').on(table.threadId, table.userId)]
+);
+
+// ==========================================
+// 8. AUDIT LOGS & AI SETTINGS
+// ==========================================
+export const auditLogs = pgTable(
+  'audit_logs',
+  {
+    id: text('id').primaryKey(),
+    category: text('category').notNull(),
+    actorId: text('actor_id'),
+    actorName: text('actor_name').notNull(),
+    actorRole: text('actor_role').notNull(),
+    action: text('action').notNull(),
+    target: text('target').notNull(),
+    targetId: text('target_id'),
+    details: text('details').notNull(),
+    ...timestamps,
+  },
+  (table) => [
+    index('audit_logs_created_at_idx').on(table.createdAt),
+    check(
+      'audit_logs_category_check',
+      sql`${table.category} IN ('auth', 'roster', 'grades', 'ai', 'support')`
+    ),
+  ]
+);
+
+export const aiProviders = pgTable(
+  'ai_providers',
+  {
+    id: text('id').primaryKey(),
+    name: text('name').notNull(),
+    kind: text('kind').notNull(),
+    baseUrl: text('base_url'),
+    model: text('model').notNull(),
+    ...timestamps,
+  },
+  (table) => [
+    check(
+      'ai_providers_kind_check',
+      sql`${table.kind} IN ('gemini-builtin', 'openai-compatible', 'codex')`
+    ),
+  ]
+);
+
+export const aiSettings = pgTable('ai_settings', {
+  id: text('id').primaryKey(),
+  routing: jsonb('routing').notNull(),
+  usage: jsonb('usage').notNull(),
+  ...timestamps,
+});

@@ -1,8 +1,11 @@
 import crypto from 'crypto';
 import net from 'net';
+import bcrypt from 'bcryptjs';
+
+export type PasswordHashAlgo = 'scrypt' | 'bcrypt';
 
 // ==========================================
-// Password Hashing (scrypt + random salt)
+// Password Hashing (scrypt primary + legacy bcrypt verification with rehash)
 // ==========================================
 export function hashPassword(password: string): string {
   const salt = crypto.randomBytes(16).toString('hex');
@@ -10,56 +13,233 @@ export function hashPassword(password: string): string {
   return `${salt}:${derived}`;
 }
 
-export function verifyPassword(password: string, storedHash: string): boolean {
+export function detectPasswordAlgo(
+  storedHash: string,
+  declaredAlgo?: string | null
+): PasswordHashAlgo {
+  if (
+    declaredAlgo === 'bcrypt' ||
+    storedHash.startsWith('$2a$') ||
+    storedHash.startsWith('$2b$') ||
+    storedHash.startsWith('$2y$')
+  ) {
+    return 'bcrypt';
+  }
+  return 'scrypt';
+}
+
+export function verifyPasswordWithUpgrade(
+  password: string,
+  storedHash: string,
+  declaredAlgo?: string | null
+): { valid: boolean; needsRehash: boolean } {
+  const algo = detectPasswordAlgo(storedHash, declaredAlgo);
+
+  if (algo === 'bcrypt') {
+    const normalizedHash = storedHash.startsWith('$2y$')
+      ? `$2a$${storedHash.slice(4)}`
+      : storedHash;
+    try {
+      const ok = bcrypt.compareSync(password, normalizedHash);
+      return { valid: ok, needsRehash: ok };
+    } catch {
+      return { valid: false, needsRehash: false };
+    }
+  }
+
   const parts = storedHash.split(':');
-  if (parts.length !== 2) return false;
+  if (parts.length !== 2) return { valid: false, needsRehash: false };
   const [salt, expectedHex] = parts;
   const derivedBuf = crypto.scryptSync(password, salt, 64);
   const expectedBuf = Buffer.from(expectedHex, 'hex');
-  if (derivedBuf.length !== expectedBuf.length) return false;
-  return crypto.timingSafeEqual(derivedBuf, expectedBuf);
+  if (derivedBuf.length !== expectedBuf.length) {
+    return { valid: false, needsRehash: false };
+  }
+  const ok = crypto.timingSafeEqual(derivedBuf, expectedBuf);
+  return { valid: ok, needsRehash: false };
+}
+
+export function verifyPassword(
+  password: string,
+  storedHash: string,
+  declaredAlgo?: string | null
+): boolean {
+  return verifyPasswordWithUpgrade(password, storedHash, declaredAlgo).valid;
 }
 
 export function generateSecureToken(bytes = 32): string {
   return crypto.randomBytes(bytes).toString('hex');
 }
 
-// ==========================================
-// Rate Limiter (sliding window per key)
-// ==========================================
-interface RateEntry {
-  timestamps: number[];
+export function sha256Hex(input: Buffer | string): string {
+  return crypto.createHash('sha256').update(input).digest('hex');
 }
 
-const rateStore = new Map<string, RateEntry>();
+// ==========================================
+// Trusted Client IP Extraction (X-Forwarded-For right-to-left hop)
+// ==========================================
+export function normalizeIp(raw: string | undefined | null): string {
+  if (!raw) return 'unknown';
+  let trimmed = raw.trim();
+  if (!trimmed) return 'unknown';
+  // Strip IPv6 brackets and optional port for IPv4-with-port
+  if (trimmed.startsWith('[') && trimmed.includes(']')) {
+    trimmed = trimmed.slice(1, trimmed.indexOf(']'));
+  }
+  if (trimmed.startsWith('::ffff:')) {
+    const mapped = trimmed.slice(7);
+    if (net.isIP(mapped) === 4) return mapped;
+  }
+  return trimmed;
+}
+
+/**
+ * Extracts the client IP from the hop appended by our outermost trusted reverse proxy.
+ * Never trusts the leftmost client-supplied X-Forwarded-For value.
+ *
+ * Example (trustedProxyCount = 1):
+ *   Client spoofs "1.2.3.4, 5.6.7.8" -> Proxy appends real client "203.0.113.9"
+ *   Header is "1.2.3.4, 5.6.7.8, 203.0.113.9" -> hops[hops.length - 1] = "203.0.113.9"
+ *
+ * Example (trustedProxyCount = 2, e.g. CDN + LB):
+ *   Header is "spoofed, 203.0.113.9, 10.0.0.5" -> hops[hops.length - 2] = "203.0.113.9"
+ */
+export function extractTrustedClientIp(params: {
+  forwardedFor?: string | string[] | null;
+  remoteAddress?: string | null;
+  trustedProxyCount: number;
+}): string {
+  const proxyCount = Number.isInteger(params.trustedProxyCount)
+    ? Math.max(0, params.trustedProxyCount)
+    : 0;
+
+  if (proxyCount === 0) {
+    return normalizeIp(params.remoteAddress);
+  }
+
+  const rawHeader = Array.isArray(params.forwardedFor)
+    ? params.forwardedFor.join(',')
+    : params.forwardedFor ?? '';
+
+  const hops = rawHeader
+    .split(',')
+    .map((part) => normalizeIp(part))
+    .filter((ip) => ip !== 'unknown' && net.isIP(ip) !== 0);
+
+  if (hops.length >= proxyCount) {
+    return hops[hops.length - proxyCount];
+  }
+
+  return normalizeIp(params.remoteAddress);
+}
+
+// ==========================================
+// Sliding-Window Rate Limiter (injectable clock for deterministic tests)
+// ==========================================
+export interface RateLimitResult {
+  allowed: boolean;
+  remaining: number;
+  retryAfterSeconds: number;
+}
+
+export class SlidingWindowRateLimiter {
+  private readonly store = new Map<string, number[]>();
+  private readonly nowFn: () => number;
+
+  constructor(nowFn: () => number = () => Date.now()) {
+    this.nowFn = nowFn;
+  }
+
+  consume(key: string, maxAttempts: number, windowMs: number): RateLimitResult {
+    const now = this.nowFn();
+    const existing = this.store.get(key) ?? [];
+    const active = existing.filter((ts) => now - ts < windowMs);
+
+    if (active.length >= maxAttempts) {
+      const oldest = active[0];
+      const retryAfterSeconds = Math.max(1, Math.ceil((windowMs - (now - oldest)) / 1000));
+      this.store.set(key, active);
+      return { allowed: false, remaining: 0, retryAfterSeconds };
+    }
+
+    active.push(now);
+    this.store.set(key, active);
+    return {
+      allowed: true,
+      remaining: Math.max(0, maxAttempts - active.length),
+      retryAfterSeconds: 0,
+    };
+  }
+
+  /**
+   * Checks multiple independent keys atomically (e.g. IP key AND identifier key):
+   * if ANY key is already at capacity, returns denied with the max retryAfterSeconds
+   * without consuming a slot on the other key; otherwise records the attempt on all keys.
+   */
+  consumeAll(keys: string[], maxAttempts: number, windowMs: number): RateLimitResult {
+    const now = this.nowFn();
+    const uniqueKeys = Array.from(new Set(keys.filter(Boolean)));
+    const activeByKey = new Map<string, number[]>();
+
+    let maxRetry = 0;
+    for (const key of uniqueKeys) {
+      const active = (this.store.get(key) ?? []).filter((ts) => now - ts < windowMs);
+      activeByKey.set(key, active);
+      if (active.length >= maxAttempts) {
+        const oldest = active[0];
+        const retry = Math.max(1, Math.ceil((windowMs - (now - oldest)) / 1000));
+        if (retry > maxRetry) maxRetry = retry;
+      }
+    }
+
+    if (maxRetry > 0) {
+      for (const [k, active] of activeByKey) {
+        this.store.set(k, active);
+      }
+      return { allowed: false, remaining: 0, retryAfterSeconds: maxRetry };
+    }
+
+    let minRemaining = maxAttempts;
+    for (const [k, active] of activeByKey) {
+      active.push(now);
+      this.store.set(k, active);
+      const rem = Math.max(0, maxAttempts - active.length);
+      if (rem < minRemaining) minRemaining = rem;
+    }
+
+    return { allowed: true, remaining: minRemaining, retryAfterSeconds: 0 };
+  }
+
+  clear(key: string): void {
+    this.store.delete(key);
+  }
+
+  resetAll(): void {
+    this.store.clear();
+  }
+}
+
+export const LOGIN_RATE_LIMIT_MAX = 300;
+export const LOGIN_RATE_LIMIT_WINDOW_MS = 5 * 60 * 1000;
+
+const defaultLimiter = new SlidingWindowRateLimiter();
 
 export function checkRateLimit(
   key: string,
   maxAttempts: number,
   windowMs: number
-): { allowed: boolean; remaining: number; retryAfterSeconds: number } {
-  const now = Date.now();
-  const entry = rateStore.get(key) ?? { timestamps: [] };
-  entry.timestamps = entry.timestamps.filter((t) => now - t < windowMs);
+): RateLimitResult {
+  return defaultLimiter.consume(key, maxAttempts, windowMs);
+}
 
-  if (entry.timestamps.length >= maxAttempts) {
-    const oldest = entry.timestamps[0];
-    const retryAfterSeconds = Math.max(1, Math.ceil((windowMs - (now - oldest)) / 1000));
-    rateStore.set(key, entry);
-    return { allowed: false, remaining: 0, retryAfterSeconds };
-  }
-
-  entry.timestamps.push(now);
-  rateStore.set(key, entry);
-  return {
-    allowed: true,
-    remaining: Math.max(0, maxAttempts - entry.timestamps.length),
-    retryAfterSeconds: 0,
-  };
+export function checkLoginRateLimit(clientIp: string, identifier: string): RateLimitResult {
+  const ipKey = `login:ip:${normalizeIp(clientIp)}`;
+  const idKey = `login:id:${identifier.trim().toLowerCase()}`;
+  return defaultLimiter.consumeAll([ipKey, idKey], LOGIN_RATE_LIMIT_MAX, LOGIN_RATE_LIMIT_WINDOW_MS);
 }
 
 export function clearRateLimit(key: string): void {
-  rateStore.delete(key);
+  defaultLimiter.clear(key);
 }
 
 // ==========================================
@@ -83,23 +263,28 @@ function isPrivateIPv4(ip: string): boolean {
     return true;
   }
   const [a, b] = parts;
-  if (a === 0) return true; // 0.0.0.0/8
-  if (a === 10) return true; // 10.0.0.0/8
-  if (a === 127) return true; // 127.0.0.0/8 loopback
-  if (a === 169 && b === 254) return true; // 169.254.0.0/16 link-local / cloud metadata
-  if (a === 172 && b >= 16 && b <= 31) return true; // 172.16.0.0/12
-  if (a === 192 && b === 168) return true; // 192.168.0.0/16
-  if (a === 100 && b >= 64 && b <= 127) return true; // Carrier-grade NAT
-  if (a >= 224) return true; // Multicast / reserved
+  if (a === 0) return true;
+  if (a === 10) return true;
+  if (a === 127) return true;
+  if (a === 169 && b === 254) return true;
+  if (a === 172 && b >= 16 && b <= 31) return true;
+  if (a === 192 && b === 168) return true;
+  if (a === 100 && b >= 64 && b <= 127) return true;
+  if (a >= 224) return true;
   return false;
 }
 
 function isPrivateIPv6(ip: string): boolean {
   const clean = ip.replace(/^\[|\]$/g, '').toLowerCase();
   if (clean === '::1' || clean === '::') return true;
-  if (clean.startsWith('fc') || clean.startsWith('fd')) return true; // ULA
-  if (clean.startsWith('fe8') || clean.startsWith('fe9') || clean.startsWith('fea') || clean.startsWith('feb')) {
-    return true; // Link-local
+  if (clean.startsWith('fc') || clean.startsWith('fd')) return true;
+  if (
+    clean.startsWith('fe8') ||
+    clean.startsWith('fe9') ||
+    clean.startsWith('fea') ||
+    clean.startsWith('feb')
+  ) {
+    return true;
   }
   if (clean.startsWith('::ffff:')) {
     return isPrivateIPv4(clean.replace('::ffff:', ''));
@@ -107,7 +292,9 @@ function isPrivateIPv6(ip: string): boolean {
   return false;
 }
 
-export function validateProviderEndpointUrl(rawUrl: string): { valid: boolean; reason?: string; normalized?: string } {
+export function validateProviderEndpointUrl(
+  rawUrl: string
+): { valid: boolean; reason?: string; normalized?: string } {
   const trimmed = rawUrl.trim();
   if (!trimmed) {
     return { valid: false, reason: 'Provider endpoint URL is required.' };

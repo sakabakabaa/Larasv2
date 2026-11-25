@@ -191,10 +191,10 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
       {/* Top Toolbar */}
       <header className="flex flex-col md:flex-row md:items-center justify-between gap-3">
         <div>
-          <h1 className="text-xl sm:text-2xl font-semibold text-gray-900 tracking-tight">
+          <h1 className="text-xl sm:text-2xl font-semibold text-[var(--text-ink)] tracking-tight">
             Grading Queue (Penilaian)
           </h1>
-          <p className="text-xs text-gray-500 mt-0.5 tabular-nums">
+          <p className="text-xs text-[var(--text-ink-3)] mt-0.5 tabular-nums">
             {queue.length} item(s) in queue · {unreleasedCount} graded draft(s) ready for release
           </p>
         </div>
@@ -203,7 +203,7 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
           <select
             value={courseFilter}
             onChange={(e) => setCourseFilter(e.target.value)}
-            className="px-3 py-1.5 rounded-lg border border-gray-200 bg-white text-xs font-medium text-gray-700"
+            className="px-3 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-medium text-[var(--text-ink-2)]"
           >
             <option value="all">All courses</option>
             {courses.map((c) => (
@@ -213,12 +213,12 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
             ))}
           </select>
 
-          <div className="inline-flex rounded-lg border border-gray-200 bg-white p-0.5 text-xs">
+          <div className="inline-flex rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-0.5 text-xs">
             <button
               type="button"
               onClick={() => setGroupBy('assignment')}
               className={`px-2.5 py-1 rounded-md font-medium ${
-                groupBy === 'assignment' ? 'bg-gray-900 text-white' : 'text-gray-600'
+                groupBy === 'assignment' ? 'bg-[#14181f] dark:bg-[#272e38] dark:border dark:border-[var(--border-strong)] text-white' : 'text-[var(--text-ink-2)]'
               }`}
             >
               By Assignment
@@ -227,7 +227,7 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
               type="button"
               onClick={() => setGroupBy('course')}
               className={`px-2.5 py-1 rounded-md font-medium ${
-                groupBy === 'course' ? 'bg-gray-900 text-white' : 'text-gray-600'
+                groupBy === 'course' ? 'bg-[#14181f] dark:bg-[#272e38] dark:border dark:border-[var(--border-strong)] text-white' : 'text-[var(--text-ink-2)]'
               }`}
             >
               By Course
@@ -252,21 +252,21 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
       </header>
 
       {queue.length === 0 ? (
-        <div className="bg-white border border-gray-200 rounded-xl p-12 text-center">
-          <CheckCircle2 className="w-8 h-8 text-emerald-600 mx-auto" />
-          <p className="text-base font-semibold text-gray-900 mt-3">Grading queue is clear</p>
-          <p className="text-xs text-gray-500 mt-1">
+        <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl p-12 text-center">
+          <CheckCircle2 className="w-8 h-8 text-[var(--semantic-success)] mx-auto" />
+          <p className="text-base font-semibold text-[var(--text-ink)] mt-3">Grading queue is clear</p>
+          <p className="text-xs text-[var(--text-ink-3)] mt-1">
             All submitted work has been graded and released.
           </p>
         </div>
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
           {/* Left Queue Rail */}
-          <aside className="lg:col-span-4 bg-white border border-gray-200 rounded-xl overflow-hidden">
-            <div className="divide-y divide-gray-100 max-h-[75vh] overflow-y-auto">
+          <aside className="lg:col-span-4 bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl overflow-hidden">
+            <div className="divide-y divide-[var(--border-subtle)] max-h-[75vh] overflow-y-auto">
               {groupedQueue.map(([groupName, items]) => (
                 <div key={groupName}>
-                  <div className="px-4 py-2 bg-gray-50 border-b border-gray-100 text-[11px] font-semibold uppercase tracking-wider text-gray-500">
+                  <div className="px-4 py-2 bg-[var(--bg-surface-2)] border-b border-[var(--border-subtle)] text-[11px] font-semibold uppercase tracking-wider text-[var(--text-ink-3)]">
                     {groupName} ({items.length})
                   </div>
                   {items.map((sub) => {
@@ -279,29 +279,29 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
                         key={sub.id}
                         type="button"
                         onClick={() => setSelectedId(sub.id)}
-                        className={`w-full text-left px-4 py-3 border-b border-gray-100 last:border-b-0 transition-colors ${
-                          isSelected ? 'bg-indigo-50/70' : 'hover:bg-gray-50'
+                        className={`w-full text-left px-4 py-3 border-b border-[var(--border-subtle)] last:border-b-0 transition-colors ${
+                          isSelected ? 'bg-[var(--brand-tint-soft)]' : 'hover:bg-[var(--bg-surface-2)]'
                         }`}
                       >
                         <div className="flex items-center justify-between gap-2">
-                          <p className="text-sm font-medium text-gray-900 truncate">
+                          <p className="text-sm font-medium text-[var(--text-ink)] truncate">
                             {stu?.name}
                           </p>
                           <span
                             className={`px-2 py-0.5 rounded-full text-[10px] font-medium whitespace-nowrap ${
                               sub.status === 'graded'
-                                ? 'bg-indigo-100 text-indigo-800'
-                                : 'bg-amber-100 text-amber-800'
+                                ? 'bg-[var(--brand-tint)] text-[var(--brand-text)]'
+                                : 'bg-amber-100 text-[var(--semantic-warning)]'
                             }`}
                           >
                             {sub.status === 'graded' ? 'Draft Grade' : 'Submitted'}
                           </span>
                         </div>
-                        <p className="text-xs text-gray-500 truncate mt-0.5">
+                        <p className="text-xs text-[var(--text-ink-3)] truncate mt-0.5">
                           {asg?.title} · NIM {stu?.nim}
                         </p>
                         {stale && (
-                          <p className="text-[11px] text-amber-700 font-medium mt-1 flex items-center gap-1">
+                          <p className="text-[11px] text-[var(--semantic-warning)] font-medium mt-1 flex items-center gap-1">
                             <AlertTriangle className="w-3 h-3" />
                             Stale AI draft (student revised work)
                           </p>
@@ -319,9 +319,9 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
             <section className="lg:col-span-8 space-y-5">
               {/* Stale AI Draft Warning */}
               {isAiDraftStale(selectedSub) && (
-                <div className="p-4 rounded-xl bg-amber-50 border border-amber-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                  <div className="flex items-start gap-2.5 text-xs text-amber-900">
-                    <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+                <div className="p-4 rounded-xl bg-[var(--semantic-warning-tint)] border border-[var(--semantic-warning)]/30 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="flex items-start gap-2.5 text-xs text-[var(--semantic-warning)]">
+                    <AlertTriangle className="w-4 h-4 text-[var(--semantic-warning)] shrink-0 mt-0.5" />
                     <div>
                       <p className="font-semibold">Stale AI Draft Detected</p>
                       <p className="mt-0.5">
@@ -341,13 +341,13 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
               )}
 
               {/* Student Submission Viewer + Annotations */}
-              <div className="bg-white border border-gray-200 rounded-xl p-5 space-y-4">
-                <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-gray-100">
+              <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl p-5 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-[var(--border-subtle)]">
                   <div>
-                    <p className="text-xs font-mono text-gray-500">
+                    <p className="text-xs font-mono text-[var(--text-ink-3)]">
                       {selectedCourse?.code} · {selectedAsg.title} · Revision #{selectedSub.revisions.length || 1}
                     </p>
-                    <h2 className="text-base font-semibold text-gray-900 mt-0.5">
+                    <h2 className="text-base font-semibold text-[var(--text-ink)] mt-0.5">
                       {selectedStudent.name} (NIM {selectedStudent.nim})
                     </h2>
                   </div>
@@ -355,26 +355,26 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
                     type="button"
                     disabled={aiBusy}
                     onClick={handleGenerateAiDraft}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-medium bg-indigo-50 text-indigo-800 border border-indigo-200/80 hover:bg-indigo-100 disabled:opacity-50 whitespace-nowrap"
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-medium bg-[var(--brand-tint)] text-[var(--brand-text)] border border-[var(--brand-action)]/25/80 hover:bg-[var(--brand-tint)] disabled:opacity-50 whitespace-nowrap"
                   >
                     <Sparkles className="w-3.5 h-3.5" />
                     {aiBusy ? 'Drafting Evaluation...' : 'AI Draft Evaluation'}
                   </button>
                 </div>
 
-                <div className="p-4 rounded-lg bg-gray-50 border border-gray-200 text-sm text-gray-800 whitespace-pre-wrap leading-relaxed">
+                <div className="p-4 rounded-lg bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] text-sm text-[var(--text-ink-2)] whitespace-pre-wrap leading-relaxed">
                   {selectedSub.textResponse || `Submitted attachment: ${selectedSub.attachmentName}`}
                 </div>
 
                 {/* Inline Text Annotations */}
                 <div className="space-y-2.5">
-                  <p className="text-xs font-semibold text-gray-800">
+                  <p className="text-xs font-semibold text-[var(--text-ink-2)]">
                     Text Annotations ({selectedSub.annotations.length})
                   </p>
                   {selectedSub.annotations.map((ann) => (
-                    <div key={ann.id} className="p-2.5 rounded-lg bg-indigo-50/50 border border-indigo-100 text-xs">
-                      <span className="font-mono text-indigo-800">&ldquo;{ann.quote}&rdquo;</span>
-                      <p className="text-gray-700 mt-0.5">{ann.comment}</p>
+                    <div key={ann.id} className="p-2.5 rounded-lg bg-[var(--brand-tint-soft)] border border-[var(--brand-action)]/25 text-xs">
+                      <span className="font-mono text-[var(--brand-text)]">&ldquo;{ann.quote}&rdquo;</span>
+                      <p className="text-[var(--text-ink-2)] mt-0.5">{ann.comment}</p>
                     </div>
                   ))}
                   <form onSubmit={handleAddAnnotation} className="grid grid-cols-1 sm:grid-cols-12 gap-2">
@@ -382,17 +382,17 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
                       value={annQuote}
                       onChange={(e) => setAnnQuote(e.target.value)}
                       placeholder="Quote phrase from text..."
-                      className="sm:col-span-4 px-2.5 py-1.5 rounded-lg border border-gray-300 text-xs"
+                      className="sm:col-span-4 px-2.5 py-1.5 rounded-lg border border-[var(--border-strong)] text-xs"
                     />
                     <input
                       value={annComment}
                       onChange={(e) => setAnnComment(e.target.value)}
                       placeholder="Add inline annotation comment..."
-                      className="sm:col-span-6 px-2.5 py-1.5 rounded-lg border border-gray-300 text-xs"
+                      className="sm:col-span-6 px-2.5 py-1.5 rounded-lg border border-[var(--border-strong)] text-xs"
                     />
                     <button
                       type="submit"
-                      className="sm:col-span-2 inline-flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium border border-gray-200 text-gray-700 hover:bg-gray-50"
+                      className="sm:col-span-2 inline-flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium border border-[var(--border-subtle)] text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)]"
                     >
                       <MessageSquarePlus className="w-3.5 h-3.5" />
                       Annotate
@@ -403,27 +403,27 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
 
               {/* AI Draft Insights + Flag Error AI Missed */}
               {selectedSub.aiDraft && (
-                <div className="bg-white border border-indigo-200 rounded-xl p-5 space-y-3">
+                <div className="bg-[var(--bg-surface)] border border-[var(--brand-action)]/25 rounded-xl p-5 space-y-3">
                   <div className="flex items-center justify-between">
-                    <span className="text-xs font-semibold text-indigo-900">
+                    <span className="text-xs font-semibold text-[var(--text-ink)]">
                       AI Draft Evaluation (Editable — lecturer decides final score)
                     </span>
-                    <span className="text-xs font-mono text-indigo-700 tabular-nums">
+                    <span className="text-xs font-mono text-[var(--brand-text)] tabular-nums">
                       Suggested: {selectedSub.aiDraft.suggestedScore}/{selectedAsg.points}
                     </span>
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-                    <div className="p-3 rounded-lg bg-emerald-50/60 border border-emerald-200/70">
-                      <p className="font-semibold text-emerald-900">Strengths</p>
-                      <ul className="mt-1 list-disc list-inside text-gray-700 space-y-0.5">
+                    <div className="p-3 rounded-lg bg-[var(--semantic-success-tint)] border border-[var(--semantic-success)]/30/70">
+                      <p className="font-semibold text-[var(--semantic-success)]">Strengths</p>
+                      <ul className="mt-1 list-disc list-inside text-[var(--text-ink-2)] space-y-0.5">
                         {selectedSub.aiDraft.strengths.map((s, i) => (
                           <li key={i}>{s}</li>
                         ))}
                       </ul>
                     </div>
-                    <div className="p-3 rounded-lg bg-amber-50/60 border border-amber-200/70">
-                      <p className="font-semibold text-amber-900">Suggested Improvements</p>
-                      <ul className="mt-1 list-disc list-inside text-gray-700 space-y-0.5">
+                    <div className="p-3 rounded-lg bg-[var(--semantic-warning-tint)] border border-[var(--semantic-warning)]/30/70">
+                      <p className="font-semibold text-[var(--semantic-warning)]">Suggested Improvements</p>
+                      <ul className="mt-1 list-disc list-inside text-[var(--text-ink-2)] space-y-0.5">
                         {selectedSub.aiDraft.improvements.map((s, i) => (
                           <li key={i}>{s}</li>
                         ))}
@@ -437,11 +437,11 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
                       value={missedErrorInput}
                       onChange={(e) => setMissedErrorInput(e.target.value)}
                       placeholder="Flag an error the AI missed (saved to assignment insights)..."
-                      className="flex-1 px-3 py-1.5 rounded-lg border border-gray-300 text-xs"
+                      className="flex-1 px-3 py-1.5 rounded-lg border border-[var(--border-strong)] text-xs"
                     />
                     <button
                       type="submit"
-                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-medium border border-rose-200 bg-rose-50 text-rose-800 hover:bg-rose-100 whitespace-nowrap"
+                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-medium border border-[var(--semantic-danger)]/30 bg-[var(--semantic-danger-tint)] text-[var(--semantic-danger)] hover:bg-[var(--semantic-danger-tint)] whitespace-nowrap"
                     >
                       <Flag className="w-3.5 h-3.5" />
                       Flag Missed Error
@@ -452,7 +452,7 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
                       {selectedSub.aiDraft.missedErrors.map((me, i) => (
                         <span
                           key={i}
-                          className="px-2 py-0.5 rounded bg-rose-50 text-rose-800 border border-rose-200 text-[11px]"
+                          className="px-2 py-0.5 rounded bg-[var(--semantic-danger-tint)] text-[var(--semantic-danger)] border border-[var(--semantic-danger)]/30 text-[11px]"
                         >
                           Missed error: {me}
                         </span>
@@ -463,9 +463,9 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
               )}
 
               {/* Rubric + Score + Staged Release Controls */}
-              <div className="bg-white border border-gray-200 rounded-xl p-5 space-y-4">
+              <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl p-5 space-y-4">
                 <div className="flex items-center justify-between">
-                  <h3 className="text-sm font-semibold text-gray-900">Rubric & Final Score</h3>
+                  <h3 className="text-sm font-semibold text-[var(--text-ink)]">Rubric & Final Score</h3>
                   <div className="flex items-center gap-2">
                     <input
                       type="number"
@@ -473,9 +473,9 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
                       max={selectedAsg.points}
                       value={score}
                       onChange={(e) => setScore(Number(e.target.value) || 0)}
-                      className="w-20 px-2.5 py-1 rounded-lg border border-gray-300 font-mono text-sm font-semibold text-right tabular-nums"
+                      className="w-20 px-2.5 py-1 rounded-lg border border-[var(--border-strong)] font-mono text-sm font-semibold text-right tabular-nums"
                     />
-                    <span className="text-xs font-mono text-gray-500">/ {selectedAsg.points} pts</span>
+                    <span className="text-xs font-mono text-[var(--text-ink-3)]">/ {selectedAsg.points} pts</span>
                   </div>
                 </div>
 
@@ -483,8 +483,8 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
                   {selectedAsg.rubric.map((crit) => (
                     <div key={crit.id} className="space-y-1.5">
                       <div className="flex justify-between text-xs">
-                        <span className="font-medium text-gray-900">{crit.title}</span>
-                        <span className="font-mono text-gray-500 tabular-nums">
+                        <span className="font-medium text-[var(--text-ink)]">{crit.title}</span>
+                        <span className="font-mono text-[var(--text-ink-3)] tabular-nums">
                           {rubricScores[crit.id] ?? 0} / {crit.maxPoints}
                         </span>
                       </div>
@@ -498,14 +498,14 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
                               onClick={() => handleSelectRubricLevel(crit.id, lvl.points)}
                               className={`p-2 rounded-lg border text-left text-xs transition-colors ${
                                 active
-                                  ? 'border-indigo-700 bg-indigo-50/70 text-indigo-950'
-                                  : 'border-gray-200 hover:bg-gray-50 text-gray-700'
+                                  ? 'border-[var(--brand-action)] bg-[var(--brand-tint-soft)] text-[var(--text-ink)]'
+                                  : 'border-[var(--border-subtle)] hover:bg-[var(--bg-surface-2)] text-[var(--text-ink-2)]'
                               }`}
                             >
                               <p className="font-semibold">
                                 {lvl.label} ({lvl.points})
                               </p>
-                              <p className="text-[11px] text-gray-500 mt-0.5 line-clamp-2">
+                              <p className="text-[11px] text-[var(--text-ink-3)] mt-0.5 line-clamp-2">
                                 {lvl.description}
                               </p>
                             </button>
@@ -517,7 +517,7 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
                 </div>
 
                 <div>
-                  <label className="block text-xs font-medium text-gray-700 mb-1">
+                  <label className="block text-xs font-medium text-[var(--text-ink-2)] mb-1">
                     Written Feedback for Student
                   </label>
                   <textarea
@@ -525,19 +525,19 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
                     value={feedback}
                     onChange={(e) => setFeedback(e.target.value)}
                     placeholder="Concise, constructive feedback..."
-                    className="w-full px-3 py-2 rounded-lg border border-gray-300 text-sm"
+                    className="w-full px-3 py-2 rounded-lg border border-[var(--border-strong)] text-sm"
                   />
                 </div>
 
-                <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-gray-100">
-                  <p className="text-xs text-gray-500">
+                <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-[var(--border-subtle)]">
+                  <p className="text-xs text-[var(--text-ink-3)]">
                     Students cannot see draft grades until you publish them.
                   </p>
                   <div className="flex items-center gap-2">
                     <button
                       type="button"
                       onClick={() => handleSave(false)}
-                      className="px-3.5 py-2 rounded-lg text-xs font-medium border border-gray-200 text-gray-700 hover:bg-gray-50 whitespace-nowrap"
+                      className="px-3.5 py-2 rounded-lg text-xs font-medium border border-[var(--border-subtle)] text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)] whitespace-nowrap"
                     >
                       Save as Draft (Hold)
                     </button>
@@ -554,7 +554,7 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
                       <button
                         type="button"
                         onClick={() => handleSave(true)}
-                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-medium bg-indigo-700 text-white hover:bg-indigo-800 whitespace-nowrap"
+                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-medium bg-[var(--brand-action)] text-white hover:bg-[var(--brand-action-hover)] whitespace-nowrap"
                       >
                         <Send className="w-3.5 h-3.5" />
                         Save & Publish Now

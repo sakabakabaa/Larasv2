@@ -1,26 +1,151 @@
 @import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --color-canvas: var(--bg-canvas);
+  --color-surface: var(--bg-surface);
+  --color-surface-2: var(--bg-surface-2);
+  --color-surface-3: var(--bg-surface-3);
+  --color-border-subtle: var(--border-subtle);
+  --color-border-strong: var(--border-strong);
+  --color-ink: var(--text-ink);
+  --color-ink-2: var(--text-ink-2);
+  --color-ink-3: var(--text-ink-3);
+  --color-brand-900: var(--brand-900);
+  --color-brand-700: var(--brand-700);
+  --color-brand: var(--brand-action);
+  --color-brand-hover: var(--brand-action-hover);
+  --color-brand-text: var(--brand-text);
+  --color-brand-tint: var(--brand-tint);
+  --color-brand-tint-soft: var(--brand-tint-soft);
+  --color-success: var(--semantic-success);
+  --color-success-tint: var(--semantic-success-tint);
+  --color-warning: var(--semantic-warning);
+  --color-warning-tint: var(--semantic-warning-tint);
+  --color-danger: var(--semantic-danger);
+  --color-danger-tint: var(--semantic-danger-tint);
+  --color-info: var(--semantic-info);
+  --color-info-tint: var(--semantic-info-tint);
+}
 
 @layer base {
   :root {
-    --font-display: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
-    --font-sans: 'DM Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+    --font-display: 'Poppins', -apple-system, BlinkMacSystemFont, sans-serif;
+    --font-sans: 'Poppins', -apple-system, BlinkMacSystemFont, sans-serif;
     --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+
+    /* LARAS Light Palette */
+    --bg-canvas: #f5f6f8;
+    --bg-surface: #ffffff;
+    --bg-surface-2: #f0f2f5;
+    --bg-surface-3: #e9ecf1;
+    --border-subtle: #e3e6eb;
+    --border-strong: #cfd5de;
+    --text-ink: #14181f;
+    --text-ink-2: #4b5565;
+    --text-ink-3: #626c7a;
+
+    /* LARAS Crimson Brand Tokens */
+    --brand-900: #7f1d16;
+    --brand-700: #9b2118;
+    --brand-action: #b3261e;
+    --brand-action-hover: #9b2118;
+    --brand-500: #c9342b;
+    --brand-text: #b3261e;
+    --brand-tint: #fbe9e7;
+    --brand-tint-soft: #fff5f4;
+
+    /* Semantic Tokens (danger separated from brand crimson) */
+    --semantic-success: #067647;
+    --semantic-success-tint: #ecfdf3;
+    --semantic-warning: #b54708;
+    --semantic-warning-tint: #fff6e5;
+    --semantic-danger: #dc2626;
+    --semantic-danger-tint: #fef2f2;
+    --semantic-info: #175cd3;
+    --semantic-info-tint: #eff6ff;
+
+    /* Legacy compatibility aliases */
+    --canvas-bg: var(--bg-canvas);
+    --surface-card: var(--bg-surface);
+    --accent-cobalt: var(--brand-action);
+    --accent-cobalt-light: var(--brand-500);
+    --accent-emerald: var(--semantic-success);
+    --accent-amber: var(--semantic-warning);
+    --accent-coral: var(--semantic-danger);
+
+    --card-shadow: 0 8px 24px rgba(20, 24, 31, 0.04);
+    --tile-shadow: 0 4px 16px rgba(20, 24, 31, 0.035);
+    --pill-shadow: 0 4px 14px rgba(20, 24, 31, 0.04);
+  }
+
+  .dark {
+    /* LARAS Dark Palette */
+    --bg-canvas: #0f1216;
+    --bg-surface: #171b22;
+    --bg-surface-2: #20252e;
+    --bg-surface-3: #272e38;
+    --border-subtle: #2a313b;
+    --border-strong: #3a4351;
+    --text-ink: #eef2f7;
+    --text-ink-2: #c3ccd8;
+    --text-ink-3: #98a4b3;
+
+    /* Refined Dark Primary Pop (#c9342b -> hover #d9433a) */
+    --brand-900: #7f1d16;
+    --brand-700: #a53830;
+    --brand-action: #c9342b;
+    --brand-action-hover: #d9433a;
+    --brand-500: #f07168;
+    --brand-text: #f07168;
+    --brand-tint: rgba(240, 113, 104, 0.16);
+    --brand-tint-soft: rgba(240, 113, 104, 0.08);
+
+    /* Dark Semantic Tokens + Translucent Tints */
+    --semantic-success: #3dd68c;
+    --semantic-success-tint: rgba(61, 214, 140, 0.14);
+    --semantic-warning: #f5a524;
+    --semantic-warning-tint: rgba(245, 165, 36, 0.14);
+    --semantic-danger: #fda29b;
+    --semantic-danger-tint: rgba(253, 162, 155, 0.14);
+    --semantic-info: #84adff;
+    --semantic-info-tint: rgba(132, 173, 255, 0.14);
+
+    --card-shadow: 0 1px 0 rgba(255, 255, 255, 0.03);
+    --tile-shadow: 0 1px 0 rgba(255, 255, 255, 0.02);
+    --pill-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
   }
 
   body {
     font-family: var(--font-sans);
-    background-color: #F8F9FA;
-    color: #111827;
+    background-color: var(--bg-canvas);
+    color: var(--text-ink);
+  }
+
+  .dark body,
+  .dark {
+    -webkit-font-smoothing: antialiased;
+    letter-spacing: 0.005em;
   }
 
   h1, h2, h3, h4 {
     font-family: var(--font-display);
+    letter-spacing: -0.02em;
     text-wrap: balance;
   }
 
   button, a, input, textarea, select {
-    transition-duration: 150ms;
+    transition-duration: 160ms;
     transition-timing-function: cubic-bezier(0.16, 1, 0.3, 1);
+  }
+
+  button:focus-visible,
+  a:focus-visible,
+  input:focus-visible,
+  textarea:focus-visible,
+  select:focus-visible {
+    outline: 2px solid var(--brand-action);
+    outline-offset: 2px;
   }
 }
 
@@ -35,6 +160,53 @@
 
 .tabular-nums {
   font-variant-numeric: tabular-nums;
+}
+
+.bento-card {
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: 20px;
+  box-shadow: var(--card-shadow);
+}
+
+.bento-tile {
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: 16px;
+  box-shadow: var(--tile-shadow);
+}
+
+.bento-pill {
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  box-shadow: var(--pill-shadow);
+}
+
+/* Semantic primary brand button & separated destructive button helpers */
+.btn-brand {
+  background-color: var(--brand-action);
+  color: #ffffff;
+}
+.btn-brand:hover:not(:disabled) {
+  background-color: var(--brand-action-hover);
+}
+
+.btn-danger-outline {
+  background-color: var(--semantic-danger-tint);
+  color: var(--semantic-danger);
+  border: 1px solid color-mix(in srgb, var(--semantic-danger) 35%, transparent);
+}
+.btn-danger-outline:hover:not(:disabled) {
+  background-color: color-mix(in srgb, var(--semantic-danger) 18%, transparent);
+}
+
+/* Hide scrollbars cleanly for horizontal filter strips */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
 }
 
 @media (prefers-reduced-motion: reduce) {

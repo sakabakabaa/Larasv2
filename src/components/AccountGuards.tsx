@@ -1,9 +1,12 @@
 import React, { useState } from 'react';
-import { ArrowRight, CheckCircle2, KeyRound, Mail, X } from 'lucide-react';
+import { AlertCircle, KeyRound, LogOut, Mail, X } from 'lucide-react';
 import { useLMS } from '../context/LMSContext';
+import { isRecoveryPromptSnoozed, snoozeRecoveryPrompt } from '../utils/recoverySnooze';
+import { LarasLogo } from './LarasLogo';
+import { ThemeToggle } from './ThemeToggle';
 
 export const AccountGuards: React.FC = () => {
-  const { authUser, changePassword, updateUserSettings, tourOpen, setTourOpen } = useLMS();
+  const { authUser, changePassword, submitRecoveryEmail, logout } = useLMS();
 
   const [newPw, setNewPw] = useState('');
   const [confirmPw, setConfirmPw] = useState('');
@@ -11,11 +14,13 @@ export const AccountGuards: React.FC = () => {
   const [savingPw, setSavingPw] = useState(false);
 
   const [recoveryInput, setRecoveryInput] = useState('');
-  const [tourStep, setTourStep] = useState(0);
+  const [savingRecovery, setSavingRecovery] = useState(false);
+  const [recoveryError, setRecoveryError] = useState('');
+  const [snoozedLocally, setSnoozedLocally] = useState(false);
 
   if (!authUser) return null;
 
-  // 1. FORCED PASSWORD CHANGE ON FIRST LOGIN
+  // 1. FORCED PASSWORD CHANGE ON FIRST LOGIN (blocks all other routes)
   if (authUser.mustChangePassword) {
     const handleForcedChange = async (e: React.FormEvent) => {
       e.preventDefault();
@@ -42,24 +47,45 @@ export const AccountGuards: React.FC = () => {
 
     return (
       <div
-        className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-gray-900/45 backdrop-blur-[2px]"
+        className="fixed inset-0 z-50 flex flex-col items-center justify-center p-4 bg-[var(--bg-canvas)] text-[var(--text-ink)]"
         role="dialog"
         aria-modal="true"
         aria-label="Required password change"
       >
+        <div className="fixed top-4 right-4">
+          <ThemeToggle variant="icon" />
+        </div>
+        <div className="mb-5">
+          <LarasLogo variant="full" size="md" />
+        </div>
         <form
           onSubmit={handleForcedChange}
-          className="w-full max-w-md bg-white border border-gray-200 rounded-xl p-6 space-y-4 shadow-xl"
+          className="w-full max-w-md bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl p-6 space-y-4 shadow-xl"
         >
-          <div className="flex items-center gap-2.5 text-indigo-700">
-            <KeyRound className="w-5 h-5" />
-            <h2 className="text-base font-bold text-gray-900">Set Your Personal Password</h2>
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5 text-[var(--brand-text)]">
+              <KeyRound className="w-5 h-5" />
+              <h2 className="text-base font-bold text-[var(--text-ink)]">Set Your Personal Password</h2>
+            </div>
+            <button
+              type="button"
+              onClick={() => void logout()}
+              className="inline-flex items-center gap-1 text-xs font-medium text-[var(--text-ink-3)] hover:text-[var(--text-ink)]"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+              Sign out
+            </button>
           </div>
-          <p className="text-sm text-gray-600">
+          <p className="text-sm text-[var(--text-ink-2)]">
             Because your account was activated from the course roster (or reset by your lecturer),
             please choose a new password before continuing.
           </p>
-          {pwError && <p className="text-xs text-rose-700 font-medium">{pwError}</p>}
+          {pwError && (
+            <div className="flex items-center gap-2 px-3 py-2 rounded-lg bg-[var(--semantic-danger-tint)] border border-[var(--semantic-danger)]/30 text-xs text-[var(--semantic-danger)] font-medium">
+              <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+              <span>{pwError}</span>
+            </div>
+          )}
           <div className="space-y-3">
             <input
               type="password"
@@ -68,7 +94,7 @@ export const AccountGuards: React.FC = () => {
               value={newPw}
               onChange={(e) => setNewPw(e.target.value)}
               placeholder="New password (min 8 chars)"
-              className="w-full px-3.5 py-2.5 text-sm border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-600"
+              className="w-full px-3.5 py-2.5 text-sm bg-[var(--bg-surface-2)] text-[var(--text-ink)] placeholder:text-[var(--text-ink-3)] border border-[var(--border-strong)] rounded-xl focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]"
             />
             <input
               type="password"
@@ -77,13 +103,13 @@ export const AccountGuards: React.FC = () => {
               value={confirmPw}
               onChange={(e) => setConfirmPw(e.target.value)}
               placeholder="Confirm new password"
-              className="w-full px-3.5 py-2.5 text-sm border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-600"
+              className="w-full px-3.5 py-2.5 text-sm bg-[var(--bg-surface-2)] text-[var(--text-ink)] placeholder:text-[var(--text-ink-3)] border border-[var(--border-strong)] rounded-xl focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]"
             />
           </div>
           <button
             type="submit"
             disabled={savingPw}
-            className="w-full py-2.5 bg-indigo-700 hover:bg-indigo-800 text-white text-sm font-medium rounded-lg"
+            className="w-full py-2.5 btn-brand disabled:opacity-50 text-sm font-medium rounded-xl"
           >
             {savingPw ? 'Saving…' : 'Save New Password'}
           </button>
@@ -92,68 +118,87 @@ export const AccountGuards: React.FC = () => {
     );
   }
 
-  // 2. SKIPPABLE RECOVERY EMAIL PROMPT (Students)
-  if (
-    authUser.role === 'mahasiswa' &&
-    !authUser.recoveryEmail &&
-    !authUser.recoveryPromptDismissed
-  ) {
+  // 2. SKIPPABLE RECOVERY EMAIL PROMPT (Students — snoozes 3 days locally per user)
+  const isSnoozed = snoozedLocally || isRecoveryPromptSnoozed(authUser.id);
+  if (authUser.role === 'mahasiswa' && !authUser.recoveryEmail && !isSnoozed) {
+    const handleSkip = () => {
+      snoozeRecoveryPrompt(authUser.id);
+      setSnoozedLocally(true);
+    };
+
     const handleSaveRecovery = async (e: React.FormEvent) => {
       e.preventDefault();
-      if (!recoveryInput.trim()) return;
-      await updateUserSettings({ recoveryEmail: recoveryInput.trim() });
+      const email = recoveryInput.trim();
+      if (!email) return;
+      setRecoveryError('');
+      setSavingRecovery(true);
+      try {
+        await submitRecoveryEmail(email);
+        setRecoveryInput('');
+      } catch (err) {
+        setRecoveryError(err instanceof Error ? err.message : 'Unable to save recovery email.');
+      } finally {
+        setSavingRecovery(false);
+      }
     };
 
     return (
       <div
-        className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-gray-900/35 backdrop-blur-[1px]"
+        className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-[2px]"
         role="dialog"
         aria-modal="true"
         aria-label="Add recovery email"
       >
         <form
           onSubmit={handleSaveRecovery}
-          className="w-full max-w-md bg-white border border-gray-200 rounded-xl p-6 space-y-4 shadow-xl"
+          className="w-full max-w-md bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl p-6 space-y-4 shadow-xl"
         >
           <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2 text-indigo-700">
+            <div className="flex items-center gap-2 text-[var(--brand-text)]">
               <Mail className="w-5 h-5" />
-              <h2 className="text-base font-bold text-gray-900">Add a Recovery Email?</h2>
+              <h2 className="text-base font-bold text-[var(--text-ink)]">Add a Recovery Email?</h2>
             </div>
             <button
               type="button"
-              onClick={() => updateUserSettings({ recoveryPromptDismissed: true })}
-              aria-label="Skip for now"
-              className="text-gray-400 hover:text-gray-700 p-1"
+              onClick={handleSkip}
+              aria-label="Remind me in 3 days"
+              className="text-[var(--text-ink-3)] hover:text-[var(--text-ink)] p-1"
             >
               <X className="w-4 h-4" />
             </button>
           </div>
-          <p className="text-sm text-gray-600">
-            Adding a personal email lets you reset your password in 30 seconds without waiting for
-            a lecturer reset link. You can skip this and add it later in Settings.
+          <p className="text-sm text-[var(--text-ink-2)]">
+            Add a personal email to reset your password yourself. We&apos;ll send a verification
+            link before it can be used for resets. Skipping snoozes this reminder for 3 days.
           </p>
+          {recoveryError && (
+            <div className="flex items-center gap-2 px-3 py-2 rounded-lg bg-[var(--semantic-danger-tint)] border border-[var(--semantic-danger)]/30 text-xs text-[var(--semantic-danger)] font-medium">
+              <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+              <span>{recoveryError}</span>
+            </div>
+          )}
           <input
             type="email"
+            required
             value={recoveryInput}
             onChange={(e) => setRecoveryInput(e.target.value)}
-            placeholder="name@example.com"
-            className="w-full px-3.5 py-2.5 text-sm border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-600"
+            placeholder="name@laraslernen.com"
+            className="w-full px-3.5 py-2.5 text-sm bg-[var(--bg-surface-2)] text-[var(--text-ink)] placeholder:text-[var(--text-ink-3)] border border-[var(--border-strong)] rounded-xl focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]"
           />
           <div className="flex items-center justify-end gap-2">
             <button
               type="button"
-              onClick={() => updateUserSettings({ recoveryPromptDismissed: true })}
-              className="px-4 py-2 text-xs font-medium text-gray-600 hover:text-gray-900"
+              onClick={handleSkip}
+              className="px-4 py-2 text-xs font-medium text-[var(--text-ink-2)] hover:text-[var(--text-ink)]"
             >
-              Skip for now
+              Remind me in 3 days
             </button>
             <button
               type="submit"
-              disabled={!recoveryInput.trim()}
-              className="px-4 py-2 text-xs font-medium text-white bg-indigo-700 hover:bg-indigo-800 disabled:bg-gray-300 rounded-lg"
+              disabled={savingRecovery || !recoveryInput.trim()}
+              className="px-4 py-2 text-xs font-medium btn-brand disabled:opacity-50 rounded-xl"
             >
-              Save Recovery Email
+              {savingRecovery ? 'Sending link…' : 'Send Verification Link'}
             </button>
           </div>
         </form>
@@ -161,97 +206,5 @@ export const AccountGuards: React.FC = () => {
     );
   }
 
-  // 3. FIRST-VISIT WELCOME TOUR
-  if (!tourOpen) return null;
-
-  const steps =
-    authUser.role === 'dosen'
-      ? [
-          {
-            title: 'Your Lecturer Home',
-            body: 'See today’s live classes with the next session highlighted, work waiting to be graded, AI drafts waiting for your approval, and course health at a glance.',
-          },
-          {
-            title: 'Visual Activity Builder & Live Class',
-            body: 'Build 15-element interactive sessions directly on the student canvas, toggle German instruction lines per element, and run pre-publish checks before opening the join window.',
-          },
-          {
-            title: 'Human-Approved AI & Audit Trail',
-            body: 'Draft RPS outlines, assignments, and grading evaluations with AI—every output stays a draft until you review, edit, and approve it. Roster, grade, and AI actions are logged automatically.',
-          },
-        ]
-      : [
-          {
-            title: 'Welcome to Your Study Home',
-            body: 'Check in to live classes during the join window, track upcoming Tugas deadlines, and read newly released feedback right from your dashboard.',
-          },
-          {
-            title: 'Bilingual Live Classes with Autosave',
-            body: 'Work through live activities in any order. Instructions appear in your preferred language alongside German, and answers autosave continuously even if campus Wi-Fi drops.',
-          },
-          {
-            title: 'Personal Practice & Speaking Drills',
-            body: 'Open Practice & AI to chat with your course study helper, try bilingual conversation and speaking transcription drills, and generate practice quizzes from course materials.',
-          },
-        ];
-
-  const finishTour = async () => {
-    setTourOpen(false);
-    setTourStep(0);
-    await updateUserSettings({ welcomeTourSeen: true });
-  };
-
-  const current = steps[tourStep] ?? steps[0];
-
-  return (
-    <div
-      className="fixed bottom-5 right-5 z-40 w-[380px] max-w-[calc(100vw-2rem)] bg-white border border-gray-200 rounded-xl shadow-xl p-5 space-y-4"
-      role="dialog"
-      aria-label="Welcome tour"
-    >
-      <div className="flex items-start justify-between gap-3">
-        <div>
-          <p className="text-[11px] font-mono-tabular font-medium text-indigo-700">
-            Welcome Tour · {tourStep + 1} / {steps.length}
-          </p>
-          <h3 className="text-base font-bold text-gray-900 mt-0.5">{current.title}</h3>
-        </div>
-        <button
-          onClick={finishTour}
-          aria-label="Skip welcome tour"
-          className="text-gray-400 hover:text-gray-700 p-1 rounded"
-        >
-          <X className="w-4 h-4" />
-        </button>
-      </div>
-
-      <p className="text-sm text-gray-600 leading-relaxed">{current.body}</p>
-
-      <div className="flex items-center justify-between pt-2 border-t border-gray-100">
-        <button
-          onClick={finishTour}
-          className="text-xs font-medium text-gray-500 hover:text-gray-800"
-        >
-          Skip tour
-        </button>
-        {tourStep < steps.length - 1 ? (
-          <button
-            onClick={() => setTourStep((s) => s + 1)}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-white bg-indigo-700 hover:bg-indigo-800 rounded-lg"
-          >
-            <span>Next</span>
-            <ArrowRight className="w-3.5 h-3.5" />
-          </button>
-        ) : (
-          <button
-            onClick={finishTour}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg"
-          >
-            <CheckCircle2 className="w-3.5 h-3.5" />
-            <span>Get Started</span>
-          </button>
-        )}
-      </div>
-    </div>
-  );
+  return null;
 };

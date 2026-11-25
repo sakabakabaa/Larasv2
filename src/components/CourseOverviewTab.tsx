@@ -1,14 +1,18 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   BookOpen,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Circle,
   Download,
   FileText,
+  LayoutGrid,
   Megaphone,
   PlayCircle,
   Plus,
   Presentation,
+  SlidersHorizontal,
   Sparkles,
   Upload,
   X,
@@ -17,6 +21,7 @@ import { useLMS } from '../context/LMSContext';
 import { Course, CourseSection, Lesson, LessonType } from '../types/lms';
 import { apiRequest } from '../utils/apiClient';
 import { downloadTextFile } from '../utils/formatters';
+import { VisualBlocksRenderer } from './VisualBlocksRenderer';
 
 interface CourseOverviewTabProps {
   course: Course;
@@ -36,18 +41,32 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
     postAnnouncement,
     updateCourseRPS,
     updateCourseAILimits,
+    navigate,
     pushToast,
   } = useLMS();
 
-  const courseLessons = lessons.filter((l) => l.courseId === course.id);
+  const courseLessons = lessons
+    .filter((l) => l.courseId === course.id)
+    .sort((a, b) => a.week - b.week);
   const courseAnnouncements = announcements.filter((a) => a.courseId === course.id);
 
   const [selectedLesson, setSelectedLesson] = useState<Lesson | null>(
     () => courseLessons.find((l) => l.id === initialOpenLessonId) ?? null
   );
+
+  // Sync when user clicks a node on the CourseWorkspace SVG milestone path or breadcrumb
+  useEffect(() => {
+    if (initialOpenLessonId) {
+      const match = courseLessons.find((l) => l.id === initialOpenLessonId);
+      if (match) setSelectedLesson(match);
+    } else {
+      setSelectedLesson(null);
+    }
+  }, [initialOpenLessonId, courseLessons]);
+
   const [addLessonOpen, setAddLessonOpen] = useState(false);
   const [newLessonTitle, setNewLessonTitle] = useState('');
-  const [newLessonWeek, setNewLessonWeek] = useState(5);
+  const [newLessonWeek, setNewLessonWeek] = useState(courseLessons.length + 1);
   const [newLessonTopic, setNewLessonTopic] = useState('');
   const [newLessonType, setNewLessonType] = useState<LessonType>('reading');
   const [newLessonDuration, setNewLessonDuration] = useState('15 min read');
@@ -58,21 +77,23 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
   const [annTitle, setAnnTitle] = useState('');
   const [annBody, setAnnBody] = useState('');
 
-  // RPS state
-  const [rpsExpanded, setRpsExpanded] = useState(true);
-  const [importRpsOpen, setImportRpsOpen] = useState(false);
-  const [importRpsText, setImportRpsText] = useState('');
-  const [aiRpsBusy, setAiRpsBusy] = useState(false);
-  const [aiRpsDraft, setAiRpsDraft] = useState<string | null>(null);
+  // Syllabus Plan expandable drawer (tucked cleanly for dosen, collapsed by default)
+  const [syllabusOpen, setSyllabusOpen] = useState(false);
+  const [importSyllabusOpen, setImportSyllabusOpen] = useState(false);
+  const [importSyllabusText, setImportSyllabusText] = useState('');
+  const [aiSyllabusBusy, setAiSyllabusBusy] = useState(false);
+  const [aiSyllabusDraft, setAiSyllabusDraft] = useState<string | null>(null);
   const [addingWeek, setAddingWeek] = useState(false);
   const [weekTitle, setWeekTitle] = useState('');
   const [weekTopic, setWeekTopic] = useState('');
-  const [weekCpmk, setWeekCpmk] = useState(course.cpmkOutcomes[0]?.code ?? 'CPMK-1');
+  const [weekGoal, setWeekGoal] = useState(course.cpmkOutcomes[0]?.code ?? 'Goal-1');
 
-  const handleAddLesson = (e: React.FormEvent) => {
+  const firstIncompleteId = courseLessons.find((l) => !l.completed)?.id;
+
+  const handleAddLesson = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newLessonTitle.trim()) return;
-    addLesson(course.id, {
+    const created = await addLesson(course.id, {
       title: newLessonTitle,
       topic: newLessonTopic || 'Weekly Topic',
       week: newLessonWeek,
@@ -81,6 +102,7 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
       summary: newLessonContent.slice(0, 140),
       content: newLessonContent || 'Lesson notes added by lecturer.',
     });
+    if (!created) return;
     setAddLessonOpen(false);
     setNewLessonTitle('');
     setNewLessonTopic('');
@@ -96,9 +118,9 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
     setAnnBody('');
   };
 
-  const handleImportRPS = () => {
-    if (!importRpsText.trim()) return;
-    const lines = importRpsText
+  const handleImportSyllabus = () => {
+    if (!importSyllabusText.trim()) return;
+    const lines = importSyllabusText
       .split('\n')
       .map((l) => l.trim())
       .filter(Boolean);
@@ -108,18 +130,18 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
         id: `sec-imp-${Date.now()}-${i}`,
         week: course.sections.length + i + 1,
         title: titlePart || `Week ${course.sections.length + i + 1}`,
-        topic: topicPart || 'Imported from RPS document',
-        cpmkCodes: [course.cpmkOutcomes[0]?.code ?? 'CPMK-1'],
+        topic: topicPart || 'Imported from course outline',
+        cpmkCodes: [course.cpmkOutcomes[0]?.code ?? 'Goal-1'],
         learningActivity: 'Live class & guided exercise',
-        assessmentNote: 'Formative check',
+        assessmentNote: 'Quick check-in',
       };
     });
     updateCourseRPS(course.id, [...course.sections, ...imported]);
-    setImportRpsOpen(false);
-    setImportRpsText('');
+    setImportSyllabusOpen(false);
+    setImportSyllabusText('');
   };
 
-  const handleAddRpsSection = (e: React.FormEvent) => {
+  const handleAddSyllabusSection = (e: React.FormEvent) => {
     e.preventDefault();
     if (!weekTitle.trim()) return;
     const nextWeek = course.sections.length + 1;
@@ -128,7 +150,7 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
       week: nextWeek,
       title: weekTitle.trim(),
       topic: weekTopic.trim() || 'Core reading and class practice',
-      cpmkCodes: [weekCpmk],
+      cpmkCodes: [weekGoal],
       learningActivity: 'Interactive live session',
       assessmentNote: 'Quiz / Discussion',
     };
@@ -138,68 +160,277 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
     setWeekTopic('');
   };
 
-  const handleAiEditRPS = async () => {
-    setAiRpsBusy(true);
-    setAiRpsDraft(null);
+  const handleAiEditSyllabus = async () => {
+    setAiSyllabusBusy(true);
+    setAiSyllabusDraft(null);
     try {
-      const rpsSummary = [
+      const summary = [
         `Course: ${course.code} ${course.title}`,
-        `CPL: ${course.cplOutcomes.map((c) => `${c.code} ${c.description}`).join('; ')}`,
-        `CPMK: ${course.cpmkOutcomes.map((c) => `${c.code} (${c.cplCode}) ${c.description}`).join('; ')}`,
-        `Current Weeks:\n${course.sections.map((s) => `Week ${s.week}: ${s.title} - ${s.topic} [${s.cpmkCodes.join(',')}]`).join('\n')}`,
+        `Goals: ${course.cpmkOutcomes.map((c) => `${c.code} ${c.description}`).join('; ')}`,
+        `Current Weeks:\n${course.sections
+          .map((s) => `Week ${s.week}: ${s.title} - ${s.topic}`)
+          .join('\n')}`,
       ].join('\n');
 
       const data = await apiRequest<{ output: string }>('/api/ai/file-suggestions', {
         method: 'POST',
         body: {
-          fileName: `${course.code} RPS Lesson Plan`,
-          extractedText: rpsSummary,
+          fileName: `${course.code} Syllabus Plan`,
+          extractedText: summary,
           mode: 'rps',
         },
       });
-      setAiRpsDraft(data.output);
+      setAiSyllabusDraft(data.output);
     } catch (err) {
-      pushToast(err instanceof Error ? err.message : 'AI RPS suggestion failed.', 'error');
+      pushToast(
+        err instanceof Error ? err.message : 'AI syllabus suggestion failed.',
+        'error'
+      );
     } finally {
-      setAiRpsBusy(false);
+      setAiSyllabusBusy(false);
     }
   };
 
-  const lessonIcon = (type: LessonType) => {
-    if (type === 'video') return <PlayCircle className="w-4 h-4 text-indigo-600 shrink-0" />;
-    if (type === 'slides') return <Presentation className="w-4 h-4 text-amber-600 shrink-0" />;
-    return <FileText className="w-4 h-4 text-gray-500 shrink-0" />;
+  const lessonTypeMeta = (type: LessonType) => {
+    if (type === 'video') {
+      return {
+        label: 'Video',
+        icon: <PlayCircle className="w-4 h-4 text-[var(--brand-text)]" />,
+        bg: 'bg-[var(--brand-tint)] text-[var(--brand-text)]',
+      };
+    }
+    if (type === 'slides') {
+      return {
+        label: 'Slides',
+        icon: <Presentation className="w-4 h-4 text-[#8B5CF6]" />,
+        bg: 'bg-[var(--brand-tint-soft)] text-[#8B5CF6]',
+      };
+    }
+    return {
+      label: type === 'lab' ? 'Lab' : 'Reading',
+      icon: <FileText className="w-4 h-4 text-[var(--text-ink-2)]" />,
+      bg: 'bg-[var(--bg-surface-3)] text-[var(--text-ink-2)]',
+    };
   };
 
   return (
     <div className="space-y-6">
-      {/* Announcements */}
-      <section className="bg-white border border-gray-200 rounded-xl overflow-hidden">
-        <div className="px-5 py-4 border-b border-gray-100 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2">
-            <Megaphone className="w-4 h-4 text-indigo-700" />
-            <h2 className="text-base font-semibold text-gray-900">Announcements</h2>
+      {/* 2-Column Visual Highlights Grid: Lessons & Key Materials */}
+      <section className="space-y-4">
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <h2 className="text-lg font-bold text-[var(--text-ink)] tracking-tight">
+              Lessons & Materials
+            </h2>
+            <span className="font-mono-tabular text-xs font-semibold text-[var(--text-ink-3)]">
+              {courseLessons.length}
+            </span>
           </div>
+
+          {role === 'dosen' && (
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={async () => {
+                  const created = await addLesson(course.id, {
+                    title: `Week ${courseLessons.length + 1} Interactive Lesson`,
+                    topic: 'Interactive Module',
+                    week: courseLessons.length + 1,
+                    type: 'reading',
+                    duration: '15 min',
+                    summary: 'Built with the visual drag-and-drop lesson studio.',
+                    content: '',
+                  });
+                  if (!created) return;
+                  navigate({
+                    view: 'builder',
+                    courseId: course.id,
+                    targetType: 'lesson',
+                    targetId: created.id,
+                  });
+                }}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold bg-[var(--bg-surface)] border border-[var(--border-subtle)] hover:border-[var(--brand-action)]/50 text-[var(--text-ink-2)] hover:text-[var(--brand-text)] shadow-[var(--pill-shadow)] transition-all whitespace-nowrap"
+              >
+                <LayoutGrid className="w-3.5 h-3.5 text-[var(--brand-text)]" />
+                <span>Visual Builder</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setAddLessonOpen(true)}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-semibold bg-[var(--brand-action)] hover:bg-[var(--brand-action-hover)] text-white shadow-[0_8px_20px_rgba(37,99,235,0.25)] transition-all whitespace-nowrap"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Add Lesson</span>
+              </button>
+            </div>
+          )}
+        </div>
+
+        {courseLessons.length === 0 ? (
+          <div className="bento-card p-10 text-center space-y-3">
+            <BookOpen className="w-7 h-7 text-slate-300 mx-auto" />
+            <p className="text-sm font-semibold text-[var(--text-ink-2)]">No lessons yet</p>
+            {role === 'dosen' && (
+              <button
+                type="button"
+                onClick={() => setAddLessonOpen(true)}
+                className="px-4 py-2 rounded-full text-xs font-semibold bg-[var(--brand-action)] text-white"
+              >
+                + Add Lesson
+              </button>
+            )}
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+            {courseLessons.map((lesson) => {
+              const meta = lessonTypeMeta(lesson.type);
+              const isCurrent = !lesson.completed && lesson.id === firstIncompleteId;
+
+              return (
+                <div
+                  key={lesson.id}
+                  onClick={() => setSelectedLesson(lesson)}
+                  className="group bento-card p-5 hover:shadow-[0_16px_38px_rgba(15,23,42,0.1)] hover:-translate-y-0.5 transition-all cursor-pointer flex flex-col justify-between gap-4"
+                >
+                  <div className="space-y-3">
+                    {/* Top row: week + type icon + status */}
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <span
+                          className={`w-9 h-9 rounded-2xl flex items-center justify-center shrink-0 ${meta.bg}`}
+                        >
+                          {meta.icon}
+                        </span>
+                        <div>
+                          <p className="text-[11px] font-semibold text-[var(--text-ink-3)]">
+                            Week {lesson.week} · {meta.label}
+                          </p>
+                          <p className="text-[11px] font-mono-tabular text-[var(--text-ink-3)]">
+                            {lesson.duration}
+                          </p>
+                        </div>
+                      </div>
+
+                      {lesson.completed ? (
+                        <span className="px-3 py-1 rounded-full text-[11px] font-semibold bg-[var(--semantic-success-tint)] text-[#15803D] whitespace-nowrap">
+                          Done
+                        </span>
+                      ) : isCurrent ? (
+                        <span className="px-3 py-1 rounded-full text-[11px] font-semibold bg-[var(--semantic-warning-tint)] text-[var(--semantic-warning)] whitespace-nowrap">
+                          Up Next
+                        </span>
+                      ) : (
+                        <span className="px-3 py-1 rounded-full text-[11px] font-semibold bg-[var(--bg-surface-3)] text-[var(--text-ink-3)] whitespace-nowrap">
+                          Upcoming
+                        </span>
+                      )}
+                    </div>
+
+                    {/* Title + summary */}
+                    <div>
+                      <h3 className="text-[15px] font-bold text-[var(--text-ink)] group-hover:text-[var(--brand-text)] transition-colors tracking-tight leading-snug">
+                        {lesson.title}
+                      </h3>
+                      <p className="mt-1 text-xs text-[var(--text-ink-3)] line-clamp-2 leading-relaxed">
+                        {lesson.summary}
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* Card Footer: 1-click completion toggle or student read count */}
+                  <div className="pt-3 border-t border-[var(--border-subtle)] flex items-center justify-between gap-3">
+                    {role === 'mahasiswa' ? (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          toggleLessonComplete(lesson.id);
+                        }}
+                        className={`inline-flex items-center gap-1.5 text-xs font-semibold transition-colors ${
+                          lesson.completed
+                            ? 'text-[#22C55E]'
+                            : 'text-[var(--text-ink-3)] hover:text-[#22C55E]'
+                        }`}
+                      >
+                        {lesson.completed ? (
+                          <CheckCircle2 className="w-4 h-4 text-[#22C55E]" />
+                        ) : (
+                          <Circle className="w-4 h-4" />
+                        )}
+                        <span>{lesson.completed ? 'Completed' : 'Mark complete'}</span>
+                      </button>
+                    ) : (
+                      <span className="text-xs font-mono-tabular text-[var(--text-ink-3)]">
+                        {lesson.studentsCompletedCount}/{course.enrolledCount} read
+                      </span>
+                    )}
+
+                    <div className="flex items-center gap-2.5">
+                      {role === 'dosen' && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            navigate({
+                              view: 'builder',
+                              courseId: course.id,
+                              targetType: 'lesson',
+                              targetId: lesson.id,
+                            });
+                          }}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[var(--brand-tint)] hover:bg-[var(--brand-tint)] text-[var(--brand-text)] text-[11px] font-semibold transition-colors whitespace-nowrap"
+                        >
+                          <LayoutGrid className="w-3 h-3" />
+                          <span>Builder</span>
+                        </button>
+                      )}
+                      <span className="text-xs font-semibold text-[var(--brand-text)]">
+                        Open lesson →
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </section>
+
+      {/* Announcements Bento Card */}
+      <section className="bento-card p-6 space-y-4">
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <span className="w-9 h-9 rounded-2xl bg-[var(--brand-tint)] text-[var(--brand-text)] flex items-center justify-center shrink-0">
+              <Megaphone className="w-4 h-4" />
+            </span>
+            <h2 className="text-base font-bold text-[var(--text-ink)] tracking-tight">
+              Announcements
+            </h2>
+          </div>
+
           {role === 'dosen' && (
             <button
               type="button"
               onClick={() => setAnnOpen((v) => !v)}
-              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-medium bg-indigo-700 text-white hover:bg-indigo-800 whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold bg-[var(--brand-tint)] text-[var(--brand-text)] hover:bg-[var(--brand-tint)] transition-colors whitespace-nowrap"
             >
               <Plus className="w-3.5 h-3.5" />
-              Post Announcement
+              <span>Post Update</span>
             </button>
           )}
         </div>
 
         {annOpen && role === 'dosen' && (
-          <form onSubmit={handlePostAnnouncement} className="p-4 bg-gray-50 border-b border-gray-100 space-y-3">
+          <form
+            onSubmit={handlePostAnnouncement}
+            className="p-4 rounded-2xl bg-[var(--bg-canvas)] space-y-3"
+          >
             <input
               required
               value={annTitle}
               onChange={(e) => setAnnTitle(e.target.value)}
               placeholder="Announcement title"
-              className="w-full px-3 py-2 rounded-lg border border-gray-300 bg-white text-sm"
+              className="w-full px-3.5 py-2.5 rounded-xl bg-[var(--bg-surface)] text-sm text-[var(--text-ink)] focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]/40"
             />
             <textarea
               required
@@ -207,19 +438,19 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
               value={annBody}
               onChange={(e) => setAnnBody(e.target.value)}
               placeholder="Write a concise update for the class..."
-              className="w-full px-3 py-2 rounded-lg border border-gray-300 bg-white text-sm"
+              className="w-full px-3.5 py-2.5 rounded-xl bg-[var(--bg-surface)] text-sm text-[var(--text-ink)] focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]/40"
             />
             <div className="flex justify-end gap-2">
               <button
                 type="button"
                 onClick={() => setAnnOpen(false)}
-                className="px-3 py-1.5 rounded-lg text-xs text-gray-600 hover:bg-gray-200/70"
+                className="px-3.5 py-1.5 rounded-full text-xs font-medium text-[var(--text-ink-3)] hover:bg-[var(--bg-surface)]"
               >
                 Cancel
               </button>
               <button
                 type="submit"
-                className="px-3.5 py-1.5 rounded-lg text-xs font-medium bg-indigo-700 text-white hover:bg-indigo-800"
+                className="px-4 py-1.5 rounded-full text-xs font-semibold bg-[var(--brand-action)] text-white hover:bg-[var(--brand-action-hover)]"
               >
                 Publish
               </button>
@@ -227,432 +458,360 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
           </form>
         )}
 
-        <div className="divide-y divide-gray-100">
+        <div className="divide-y divide-[var(--border-subtle)]">
           {courseAnnouncements.length === 0 ? (
-            <p className="px-5 py-4 text-xs text-gray-500">No announcements posted yet.</p>
+            <p className="py-3 text-xs text-[var(--text-ink-3)]">No announcements yet.</p>
           ) : (
             courseAnnouncements.map((a) => (
-              <div key={a.id} className="px-5 py-3.5">
-                <div className="flex items-center justify-between gap-2">
-                  <p className="text-sm font-medium text-gray-900">{a.title}</p>
-                  <span className="text-xs text-gray-400 shrink-0">{a.postedAt}</span>
+              <div key={a.id} className="py-3.5 first:pt-1 last:pb-1">
+                <div className="flex items-center justify-between gap-3">
+                  <p className="text-sm font-semibold text-[var(--text-ink)]">{a.title}</p>
+                  <span className="text-xs text-[var(--text-ink-3)] shrink-0">{a.postedAt}</span>
                 </div>
-                <p className="text-xs text-gray-600 mt-1 leading-relaxed">{a.body}</p>
+                <p className="text-xs text-[var(--text-ink-3)] mt-1 leading-relaxed">{a.body}</p>
               </div>
             ))
           )}
         </div>
       </section>
 
-      {/* RPS (Rencana Pembelajaran Semester) + CPL & CPMK */}
-      <section className="bg-white border border-gray-200 rounded-xl overflow-hidden">
-        <div className="px-5 py-4 border-b border-gray-100 flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h2 className="text-base font-semibold text-gray-900">
-              Course Lesson Plan (RPS) · CPL & CPMK
-            </h2>
-            <p className="text-xs text-gray-500 mt-0.5">
-              {course.cplOutcomes.length} program outcomes (CPL) · {course.cpmkOutcomes.length} course outcomes (CPMK) · {course.sections.length} weekly sections
-            </p>
-          </div>
+      {/* Lecturer-Only Expandable Syllabus Plan Drawer (tucked away cleanly) */}
+      {role === 'dosen' && (
+        <section className="bento-card overflow-hidden">
+          <button
+            type="button"
+            onClick={() => setSyllabusOpen((v) => !v)}
+            className="w-full px-6 py-4 flex items-center justify-between gap-4 hover:bg-[var(--bg-surface-2)]/70 transition-colors text-left"
+          >
+            <div className="flex items-center gap-3 min-w-0">
+              <span className="w-9 h-9 rounded-2xl bg-[var(--brand-tint-soft)] text-[#8B5CF6] flex items-center justify-center shrink-0">
+                <SlidersHorizontal className="w-4 h-4" />
+              </span>
+              <div className="min-w-0">
+                <h2 className="text-sm font-bold text-[var(--text-ink)] tracking-tight">
+                  Syllabus Plan & AI Settings
+                </h2>
+                <p className="text-xs text-[var(--text-ink-3)] truncate">
+                  {course.sections.length} weekly topics · {course.cpmkOutcomes.length} learning
+                  goals · Student AI Helper{' '}
+                  {course.studentAILimits.enabled ? 'On' : 'Off'}
+                </p>
+              </div>
+            </div>
+            <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[var(--bg-canvas)] text-xs font-semibold text-[var(--text-ink-2)] shrink-0">
+              <span>{syllabusOpen ? 'Hide' : 'Manage'}</span>
+              {syllabusOpen ? (
+                <ChevronUp className="w-3.5 h-3.5" />
+              ) : (
+                <ChevronDown className="w-3.5 h-3.5" />
+              )}
+            </span>
+          </button>
 
-          <div className="flex flex-wrap items-center gap-2">
-            {role === 'dosen' && (
-              <>
+          {syllabusOpen && (
+            <div className="px-6 pb-6 pt-2 border-t border-[var(--border-subtle)] space-y-5">
+              {/* Action Buttons */}
+              <div className="flex flex-wrap items-center gap-2 pt-2">
                 <button
                   type="button"
-                  onClick={() => setImportRpsOpen((v) => !v)}
-                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-medium border border-gray-200 text-gray-700 hover:bg-gray-50 whitespace-nowrap"
+                  onClick={() => setImportSyllabusOpen((v) => !v)}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold bg-[var(--bg-canvas)] text-[var(--text-ink-2)] hover:bg-[var(--border-strong)]/70 whitespace-nowrap"
                 >
                   <Upload className="w-3.5 h-3.5" />
-                  Import RPS
+                  <span>Import Outline</span>
                 </button>
                 <button
                   type="button"
-                  disabled={aiRpsBusy}
-                  onClick={handleAiEditRPS}
-                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-medium bg-indigo-50 text-indigo-800 border border-indigo-200/80 hover:bg-indigo-100 disabled:opacity-50 whitespace-nowrap"
+                  disabled={aiSyllabusBusy}
+                  onClick={handleAiEditSyllabus}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold bg-[var(--brand-tint-soft)] text-[#8B5CF6] hover:bg-violet-100 disabled:opacity-50 whitespace-nowrap"
                 >
                   <Sparkles className="w-3.5 h-3.5" />
-                  {aiRpsBusy ? 'Drafting...' : 'AI-Assisted RPS Edit'}
+                  <span>{aiSyllabusBusy ? 'Drafting...' : 'AI Suggestions'}</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => setAddingWeek((v) => !v)}
-                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-medium bg-indigo-700 text-white hover:bg-indigo-800 whitespace-nowrap"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold bg-[var(--brand-action)] text-white hover:bg-[var(--brand-action-hover)] whitespace-nowrap"
                 >
                   <Plus className="w-3.5 h-3.5" />
-                  Add Section
+                  <span>Add Week</span>
                 </button>
-              </>
-            )}
-            <button
-              type="button"
-              onClick={() => setRpsExpanded((v) => !v)}
-              className="text-xs text-gray-500 hover:text-gray-800 px-2 py-1"
-            >
-              {rpsExpanded ? 'Hide' : 'Show'}
-            </button>
-          </div>
-        </div>
-
-        {importRpsOpen && role === 'dosen' && (
-          <div className="p-4 bg-gray-50 border-b border-gray-100 space-y-2.5">
-            <label className="block text-xs font-medium text-gray-700">
-              Paste RPS weekly outline (one section per line: <code className="font-mono">Section Title | Topic</code>)
-            </label>
-            <textarea
-              rows={3}
-              value={importRpsText}
-              onChange={(e) => setImportRpsText(e.target.value)}
-              placeholder={'Logistic Regression | Classification & evaluation metrics\nModel Ethics | Bias auditing and fairness'}
-              className="w-full px-3 py-2 rounded-lg border border-gray-300 bg-white text-sm font-mono"
-            />
-            <div className="flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setImportRpsOpen(false)}
-                className="px-3 py-1.5 rounded-lg text-xs text-gray-600 hover:bg-gray-200/70"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                onClick={handleImportRPS}
-                className="px-3.5 py-1.5 rounded-lg text-xs font-medium bg-indigo-700 text-white hover:bg-indigo-800"
-              >
-                Import into RPS
-              </button>
-            </div>
-          </div>
-        )}
-
-        {addingWeek && role === 'dosen' && (
-          <form onSubmit={handleAddRpsSection} className="p-4 bg-gray-50 border-b border-gray-100 grid grid-cols-1 sm:grid-cols-4 gap-3">
-            <input
-              required
-              value={weekTitle}
-              onChange={(e) => setWeekTitle(e.target.value)}
-              placeholder="Section title"
-              className="px-3 py-2 rounded-lg border border-gray-300 bg-white text-sm"
-            />
-            <input
-              value={weekTopic}
-              onChange={(e) => setWeekTopic(e.target.value)}
-              placeholder="Topic & key concepts"
-              className="px-3 py-2 rounded-lg border border-gray-300 bg-white text-sm"
-            />
-            <select
-              value={weekCpmk}
-              onChange={(e) => setWeekCpmk(e.target.value)}
-              className="px-3 py-2 rounded-lg border border-gray-300 bg-white text-sm"
-            >
-              {course.cpmkOutcomes.map((o) => (
-                <option key={o.code} value={o.code}>
-                  Link {o.code} ({o.cplCode})
-                </option>
-              ))}
-            </select>
-            <div className="flex items-center gap-2">
-              <button
-                type="submit"
-                className="flex-1 py-2 rounded-lg text-xs font-medium bg-indigo-700 text-white hover:bg-indigo-800"
-              >
-                Save Week
-              </button>
-              <button
-                type="button"
-                onClick={() => setAddingWeek(false)}
-                className="px-2.5 py-2 rounded-lg text-xs text-gray-600 hover:bg-gray-200/70"
-              >
-                Cancel
-              </button>
-            </div>
-          </form>
-        )}
-
-        {aiRpsDraft && (
-          <div className="p-4 bg-indigo-50/60 border-b border-indigo-100 space-y-2">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold text-indigo-900">
-                AI RPS Suggestions (Draft — review before editing sections)
-              </span>
-              <button
-                type="button"
-                onClick={() => setAiRpsDraft(null)}
-                className="text-xs text-indigo-700 hover:underline"
-              >
-                Close
-              </button>
-            </div>
-            <p className="text-xs text-gray-800 whitespace-pre-wrap leading-relaxed">{aiRpsDraft}</p>
-          </div>
-        )}
-
-        {rpsExpanded && (
-          <div className="p-5 space-y-5">
-            {/* CPL & CPMK Matrix */}
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div className="p-3.5 rounded-lg bg-gray-50 border border-gray-200/80 space-y-2">
-                <p className="text-xs font-semibold uppercase tracking-wider text-gray-500">
-                  Program Learning Outcomes (CPL)
-                </p>
-                {course.cplOutcomes.map((cpl) => (
-                  <div key={cpl.code} className="text-xs text-gray-700">
-                    <span className="font-mono font-semibold text-gray-900 mr-1.5">{cpl.code}</span>
-                    {cpl.description}
-                  </div>
-                ))}
               </div>
-              <div className="p-3.5 rounded-lg bg-gray-50 border border-gray-200/80 space-y-2">
-                <p className="text-xs font-semibold uppercase tracking-wider text-gray-500">
-                  Course Learning Outcomes (CPMK)
-                </p>
-                {course.cpmkOutcomes.map((cpmk) => (
-                  <div key={cpmk.code} className="text-xs text-gray-700">
-                    <span className="font-mono font-semibold text-indigo-800 mr-1.5">{cpmk.code}</span>
-                    <span className="text-[11px] font-mono text-gray-400 mr-1.5">({cpmk.cplCode})</span>
-                    {cpmk.description}
-                  </div>
-                ))}
-              </div>
-            </div>
 
-            {/* Weekly RPS Table */}
-            <div className="overflow-x-auto border border-gray-200 rounded-lg">
-              <table className="w-full text-left text-xs">
-                <thead className="bg-gray-50 border-b border-gray-200 text-gray-500 uppercase tracking-wider text-[11px]">
-                  <tr>
-                    <th className="py-2.5 px-3 font-medium">Week</th>
-                    <th className="py-2.5 px-3 font-medium">Section & Topic</th>
-                    <th className="py-2.5 px-3 font-medium">Linked CPMK</th>
-                    <th className="py-2.5 px-3 font-medium">Activity</th>
-                    <th className="py-2.5 px-3 font-medium">Assessment</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-gray-100">
-                  {course.sections.map((sec) => (
-                    <tr key={sec.id} className="hover:bg-gray-50/70">
-                      <td className="py-2.5 px-3 font-mono font-medium text-gray-900 tabular-nums whitespace-nowrap">
-                        W{sec.week}
-                      </td>
-                      <td className="py-2.5 px-3">
-                        <p className="font-medium text-gray-900">{sec.title}</p>
-                        <p className="text-gray-500 mt-0.5">{sec.topic}</p>
-                      </td>
-                      <td className="py-2.5 px-3">
-                        <div className="flex flex-wrap gap-1">
-                          {sec.cpmkCodes.map((code) => (
-                            <span
-                              key={code}
-                              className="px-2 py-0.5 rounded bg-indigo-50 text-indigo-800 font-mono text-[11px] border border-indigo-200/70"
-                            >
-                              {code}
-                            </span>
-                          ))}
-                        </div>
-                      </td>
-                      <td className="py-2.5 px-3 text-gray-700">{sec.learningActivity}</td>
-                      <td className="py-2.5 px-3 text-gray-600">{sec.assessmentNote}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        )}
-      </section>
-
-      {/* Lessons List */}
-      <section className="bg-white border border-gray-200 rounded-xl overflow-hidden">
-        <div className="px-5 py-4 border-b border-gray-100 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2">
-            <BookOpen className="w-4 h-4 text-indigo-700" />
-            <h2 className="text-base font-semibold text-gray-900">Lessons & readings</h2>
-          </div>
-          {role === 'dosen' && (
-            <button
-              type="button"
-              onClick={() => setAddLessonOpen(true)}
-              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-medium bg-indigo-700 text-white hover:bg-indigo-800 whitespace-nowrap"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              Add Lesson
-            </button>
-          )}
-        </div>
-
-        <div className="divide-y divide-gray-100">
-          {courseLessons.length === 0 ? (
-            <div className="p-8 text-center">
-              <p className="text-sm text-gray-500">No lessons published yet.</p>
-              {role === 'dosen' && (
-                <button
-                  type="button"
-                  onClick={() => setAddLessonOpen(true)}
-                  className="mt-3 px-3.5 py-2 rounded-lg text-xs font-medium bg-indigo-700 text-white"
-                >
-                  + Add Lesson
-                </button>
-              )}
-            </div>
-          ) : (
-            courseLessons.map((lesson) => (
-              <div
-                key={lesson.id}
-                onClick={() => setSelectedLesson(lesson)}
-                className="px-5 py-3.5 hover:bg-gray-50/80 transition-colors cursor-pointer flex items-center justify-between gap-4"
-              >
-                <div className="flex items-center gap-3 min-w-0">
-                  {role === 'mahasiswa' ? (
+              {importSyllabusOpen && (
+                <div className="p-4 rounded-2xl bg-[var(--bg-canvas)] space-y-2.5">
+                  <label className="block text-xs font-semibold text-[var(--text-ink-2)]">
+                    Paste weekly topics (one per line: Title | Topic)
+                  </label>
+                  <textarea
+                    rows={3}
+                    value={importSyllabusText}
+                    onChange={(e) => setImportSyllabusText(e.target.value)}
+                    placeholder={
+                      'Logistic Regression | Classification & evaluation metrics\nModel Ethics | Bias auditing and fairness'
+                    }
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-[var(--bg-surface)] text-xs font-mono"
+                  />
+                  <div className="flex justify-end gap-2">
                     <button
                       type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        toggleLessonComplete(lesson.id);
-                      }}
-                      className="text-gray-400 hover:text-emerald-600 shrink-0"
-                      aria-label={lesson.completed ? 'Mark incomplete' : 'Mark complete'}
+                      onClick={() => setImportSyllabusOpen(false)}
+                      className="px-3 py-1.5 rounded-full text-xs text-[var(--text-ink-3)]"
                     >
-                      {lesson.completed ? (
-                        <CheckCircle2 className="w-5 h-5 text-emerald-600" />
-                      ) : (
-                        <Circle className="w-5 h-5" />
-                      )}
+                      Cancel
                     </button>
-                  ) : (
-                    lessonIcon(lesson.type)
-                  )}
-                  <div className="min-w-0">
-                    <p className="text-sm font-medium text-gray-900 truncate">
-                      <span className="font-mono text-xs text-gray-400 mr-2">W{lesson.week}</span>
-                      {lesson.title}
-                    </p>
-                    <p className="text-xs text-gray-500 truncate mt-0.5">{lesson.summary}</p>
+                    <button
+                      type="button"
+                      onClick={handleImportSyllabus}
+                      className="px-4 py-1.5 rounded-full text-xs font-semibold bg-[var(--brand-action)] text-white"
+                    >
+                      Import
+                    </button>
                   </div>
                 </div>
-                <div className="flex items-center gap-3 shrink-0 text-xs text-gray-500 tabular-nums">
-                  <span>{lesson.duration}</span>
-                  {role === 'dosen' && (
-                    <span className="hidden sm:inline font-mono text-gray-400">
-                      {lesson.studentsCompletedCount}/{course.enrolledCount} read
+              )}
+
+              {addingWeek && (
+                <form
+                  onSubmit={handleAddSyllabusSection}
+                  className="p-4 rounded-2xl bg-[var(--bg-canvas)] grid grid-cols-1 sm:grid-cols-4 gap-3"
+                >
+                  <input
+                    required
+                    value={weekTitle}
+                    onChange={(e) => setWeekTitle(e.target.value)}
+                    placeholder="Week title"
+                    className="px-3 py-2 rounded-xl bg-[var(--bg-surface)] text-xs"
+                  />
+                  <input
+                    value={weekTopic}
+                    onChange={(e) => setWeekTopic(e.target.value)}
+                    placeholder="Key concepts"
+                    className="px-3 py-2 rounded-xl bg-[var(--bg-surface)] text-xs"
+                  />
+                  <select
+                    value={weekGoal}
+                    onChange={(e) => setWeekGoal(e.target.value)}
+                    className="px-3 py-2 rounded-xl bg-[var(--bg-surface)] text-xs"
+                  >
+                    {course.cpmkOutcomes.map((o) => (
+                      <option key={o.code} value={o.code}>
+                        {o.code}
+                      </option>
+                    ))}
+                  </select>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="submit"
+                      className="flex-1 py-2 rounded-xl text-xs font-semibold bg-[var(--brand-action)] text-white"
+                    >
+                      Save
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setAddingWeek(false)}
+                      className="px-2.5 py-2 rounded-xl text-xs text-[var(--text-ink-3)]"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </form>
+              )}
+
+              {aiSyllabusDraft && (
+                <div className="p-4 rounded-2xl bg-[var(--brand-tint-soft)] space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-bold text-violet-900">
+                      AI Syllabus Suggestions
                     </span>
-                  )}
+                    <button
+                      type="button"
+                      onClick={() => setAiSyllabusDraft(null)}
+                      className="text-xs font-semibold text-[#8B5CF6]"
+                    >
+                      Close
+                    </button>
+                  </div>
+                  <p className="text-xs text-[var(--text-ink-2)] whitespace-pre-wrap leading-relaxed">
+                    {aiSyllabusDraft}
+                  </p>
+                </div>
+              )}
+
+              {/* Clean Weekly Outline List */}
+              <div className="divide-y divide-[var(--border-subtle)] rounded-2xl bg-[var(--bg-canvas)]/70 px-4">
+                {course.sections.map((sec) => (
+                  <div
+                    key={sec.id}
+                    className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
+                  >
+                    <div className="flex items-start gap-3 min-w-0">
+                      <span className="font-mono-tabular font-bold text-[var(--brand-text)] shrink-0">
+                        W{sec.week}
+                      </span>
+                      <div className="min-w-0">
+                        <p className="font-semibold text-[var(--text-ink)]">{sec.title}</p>
+                        <p className="text-[var(--text-ink-3)] mt-0.5">{sec.topic}</p>
+                      </div>
+                    </div>
+                    <span className="text-[11px] font-medium text-[var(--text-ink-3)] shrink-0">
+                      {sec.learningActivity}
+                    </span>
+                  </div>
+                ))}
+              </div>
+
+              {/* Student AI Helper Settings */}
+              <div className="p-4 rounded-2xl bg-[var(--bg-canvas)] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <p className="text-xs font-bold text-[var(--text-ink)]">Student AI Helper Limits</p>
+                  <p className="text-[11px] text-[var(--text-ink-3)]">
+                    Set daily chat caps and hints-only mode for this course.
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-4 text-xs">
+                  <label className="inline-flex items-center gap-2 text-[var(--text-ink-2)] font-medium cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={course.studentAILimits.enabled}
+                      onChange={(e) =>
+                        updateCourseAILimits(course.id, {
+                          ...course.studentAILimits,
+                          enabled: e.target.checked,
+                        })
+                      }
+                      className="rounded text-[var(--brand-text)]"
+                    />
+                    Enabled
+                  </label>
+                  <label className="inline-flex items-center gap-2 text-[var(--text-ink-2)] font-medium cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={course.studentAILimits.hintsOnly}
+                      onChange={(e) =>
+                        updateCourseAILimits(course.id, {
+                          ...course.studentAILimits,
+                          hintsOnly: e.target.checked,
+                        })
+                      }
+                      className="rounded text-[var(--brand-text)]"
+                    />
+                    Hints-Only
+                  </label>
+                  <label className="inline-flex items-center gap-1.5 text-[var(--text-ink-2)]">
+                    Daily cap:
+                    <input
+                      type="number"
+                      min={1}
+                      max={50}
+                      value={course.studentAILimits.dailyMessageLimit}
+                      onChange={(e) =>
+                        updateCourseAILimits(course.id, {
+                          ...course.studentAILimits,
+                          dailyMessageLimit: Math.max(1, Number(e.target.value) || 10),
+                        })
+                      }
+                      className="w-16 px-2.5 py-1 rounded-lg bg-[var(--bg-surface)] font-mono-tabular text-xs"
+                    />
+                  </label>
                 </div>
               </div>
-            ))
+            </div>
           )}
-        </div>
-      </section>
-
-      {/* Dosen: Student AI Assistant Course Limits */}
-      {role === 'dosen' && (
-        <section className="bg-white border border-gray-200 rounded-xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div>
-            <h3 className="text-sm font-semibold text-gray-900">Student Course AI Assistant limits</h3>
-            <p className="text-xs text-gray-500 mt-0.5">
-              Control whether students can query course materials with AI and enforce hints-only study guidance.
-            </p>
-          </div>
-          <div className="flex flex-wrap items-center gap-4 text-xs">
-            <label className="inline-flex items-center gap-2 text-gray-700 font-medium cursor-pointer">
-              <input
-                type="checkbox"
-                checked={course.studentAILimits.enabled}
-                onChange={(e) =>
-                  updateCourseAILimits(course.id, {
-                    ...course.studentAILimits,
-                    enabled: e.target.checked,
-                  })
-                }
-                className="rounded border-gray-300 text-indigo-700"
-              />
-              Enabled
-            </label>
-            <label className="inline-flex items-center gap-2 text-gray-700 font-medium cursor-pointer">
-              <input
-                type="checkbox"
-                checked={course.studentAILimits.hintsOnly}
-                onChange={(e) =>
-                  updateCourseAILimits(course.id, {
-                    ...course.studentAILimits,
-                    hintsOnly: e.target.checked,
-                  })
-                }
-                className="rounded border-gray-300 text-indigo-700"
-              />
-              Hints-Only Mode
-            </label>
-            <label className="inline-flex items-center gap-1.5 text-gray-700">
-              Daily cap:
-              <input
-                type="number"
-                min={1}
-                max={50}
-                value={course.studentAILimits.dailyMessageLimit}
-                onChange={(e) =>
-                  updateCourseAILimits(course.id, {
-                    ...course.studentAILimits,
-                    dailyMessageLimit: Math.max(1, Number(e.target.value) || 10),
-                  })
-                }
-                className="w-16 px-2 py-1 rounded border border-gray-300 font-mono text-xs tabular-nums"
-              />
-            </label>
-          </div>
         </section>
       )}
 
       {/* Lesson Reader Modal */}
       {selectedLesson && (
-        <div className="fixed inset-0 z-50 bg-gray-900/40 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white border border-gray-200 rounded-2xl shadow-xl max-w-2xl w-full max-h-[85vh] flex flex-col overflow-hidden">
-            <div className="px-6 py-4 border-b border-gray-100 flex items-center justify-between gap-3">
+        <div className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center p-4">
+          <div
+            className={`bg-[var(--bg-surface)] rounded-[28px] shadow-2xl w-full max-h-[86vh] flex flex-col overflow-hidden ${
+              selectedLesson.elements && selectedLesson.elements.length > 0
+                ? 'max-w-4xl'
+                : 'max-w-2xl'
+            }`}
+          >
+            <div className="px-6 py-5 border-b border-[var(--border-subtle)] flex items-center justify-between gap-3">
               <div className="min-w-0">
-                <p className="text-xs font-mono text-gray-500">
-                  Week {selectedLesson.week} · {selectedLesson.topic} · {selectedLesson.duration}
+                <p className="text-xs font-semibold text-[var(--brand-text)]">
+                  Week {selectedLesson.week} · {selectedLesson.topic} ·{' '}
+                  {selectedLesson.duration}
                 </p>
-                <h3 className="text-lg font-semibold text-gray-900 truncate">{selectedLesson.title}</h3>
+                <h3 className="text-lg font-bold text-[var(--text-ink)] truncate mt-0.5">
+                  {selectedLesson.title}
+                </h3>
               </div>
-              <button
-                type="button"
-                onClick={() => setSelectedLesson(null)}
-                className="p-1.5 rounded-lg text-gray-500 hover:bg-gray-100"
-              >
-                <X className="w-4 h-4" />
-              </button>
+              <div className="flex items-center gap-2 shrink-0">
+                {role === 'dosen' && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const targetId = selectedLesson.id;
+                      setSelectedLesson(null);
+                      navigate({
+                        view: 'builder',
+                        courseId: course.id,
+                        targetType: 'lesson',
+                        targetId,
+                      });
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[var(--brand-tint)] hover:bg-[var(--brand-tint)] text-[var(--brand-text)] text-xs font-semibold transition-colors whitespace-nowrap"
+                  >
+                    <LayoutGrid className="w-3.5 h-3.5" />
+                    <span>Edit in Visual Builder</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setSelectedLesson(null)}
+                  aria-label="Close lesson"
+                  className="w-9 h-9 rounded-full bg-[var(--bg-canvas)] hover:bg-[var(--border-strong)]/70 flex items-center justify-center text-[var(--text-ink-3)]"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
             </div>
-            <div className="p-6 overflow-y-auto space-y-4 text-sm text-gray-700 leading-relaxed">
-              {selectedLesson.contentBlocks.map((block, i) => (
-                <p key={i}>{block}</p>
-              ))}
-              {selectedLesson.slides && selectedLesson.slides.length > 0 && (
-                <div className="space-y-2.5 pt-2">
-                  <p className="text-xs font-semibold uppercase tracking-wider text-gray-500">Slide Deck Summary</p>
-                  {selectedLesson.slides.map((sl, idx) => (
-                    <div key={idx} className="p-3.5 rounded-lg bg-gray-50 border border-gray-200">
-                      <p className="font-semibold text-gray-900 text-xs">{sl.title}</p>
-                      <ul className="mt-1.5 list-disc list-inside text-xs text-gray-700 space-y-1">
-                        {sl.points.map((pt, j) => (
-                          <li key={j}>{pt}</li>
-                        ))}
-                      </ul>
-                    </div>
+
+            <div className="p-6 overflow-y-auto space-y-5 text-sm text-[var(--text-ink-2)] leading-relaxed">
+              {selectedLesson.elements && selectedLesson.elements.length > 0 ? (
+                <VisualBlocksRenderer elements={selectedLesson.elements} />
+              ) : (
+                <>
+                  {selectedLesson.contentBlocks.map((block, i) => (
+                    <p key={i}>{block}</p>
                   ))}
-                </div>
+
+                  {selectedLesson.slides && selectedLesson.slides.length > 0 && (
+                    <div className="space-y-2.5 pt-2">
+                      <p className="text-xs font-bold text-[var(--text-ink-3)]">Slide Deck Highlights</p>
+                      {selectedLesson.slides.map((sl, idx) => (
+                        <div key={idx} className="p-4 rounded-2xl bg-[var(--bg-canvas)]">
+                          <p className="font-bold text-[var(--text-ink)] text-xs">{sl.title}</p>
+                          <ul className="mt-1.5 list-disc list-inside text-xs text-[var(--text-ink-2)] space-y-1">
+                            {sl.points.map((pt, j) => (
+                              <li key={j}>{pt}</li>
+                            ))}
+                          </ul>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </>
               )}
+
               {selectedLesson.attachments.length > 0 && (
                 <div className="pt-2 space-y-2">
-                  <p className="text-xs font-semibold uppercase tracking-wider text-gray-500">Attachments</p>
+                  <p className="text-xs font-bold text-[var(--text-ink-3)]">Downloads</p>
                   {selectedLesson.attachments.map((att) => (
                     <button
                       key={att.id}
                       type="button"
                       onClick={() => downloadTextFile(att.name, att.content)}
-                      className="w-full px-3.5 py-2.5 rounded-lg border border-gray-200 hover:bg-gray-50 flex items-center justify-between text-xs"
+                      className="w-full px-4 py-3 rounded-2xl bg-[var(--bg-canvas)] hover:bg-[var(--brand-tint)] flex items-center justify-between text-xs transition-colors"
                     >
-                      <span className="font-medium text-gray-900">{att.name}</span>
-                      <span className="inline-flex items-center gap-1.5 text-indigo-700">
+                      <span className="font-semibold text-[var(--text-ink)]">{att.name}</span>
+                      <span className="inline-flex items-center gap-1.5 font-semibold text-[var(--brand-text)]">
                         {att.size} <Download className="w-3.5 h-3.5" />
                       </span>
                     </button>
@@ -660,32 +819,36 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
                 </div>
               )}
             </div>
-            <div className="px-6 py-3.5 border-t border-gray-100 flex items-center justify-between">
+
+            <div className="px-6 py-4 border-t border-[var(--border-subtle)] flex items-center justify-between">
               {role === 'mahasiswa' ? (
                 <button
                   type="button"
                   onClick={() => {
                     toggleLessonComplete(selectedLesson.id);
-                    setSelectedLesson({ ...selectedLesson, completed: !selectedLesson.completed });
+                    setSelectedLesson({
+                      ...selectedLesson,
+                      completed: !selectedLesson.completed,
+                    });
                   }}
-                  className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-medium ${
+                  className={`inline-flex items-center gap-2 px-4 py-2 rounded-full text-xs font-semibold transition-colors ${
                     selectedLesson.completed
-                      ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
-                      : 'bg-indigo-700 text-white hover:bg-indigo-800'
+                      ? 'bg-[var(--semantic-success-tint)] text-[#15803D]'
+                      : 'bg-[#22C55E] text-white hover:bg-emerald-600'
                   }`}
                 >
                   <CheckCircle2 className="w-4 h-4" />
-                  {selectedLesson.completed ? 'Completed' : 'Mark as Complete'}
+                  <span>{selectedLesson.completed ? 'Completed' : 'Mark as Complete'}</span>
                 </button>
               ) : (
-                <span className="text-xs text-gray-500">
+                <span className="text-xs font-mono-tabular text-[var(--text-ink-3)]">
                   {selectedLesson.studentsCompletedCount} students completed
                 </span>
               )}
               <button
                 type="button"
                 onClick={() => setSelectedLesson(null)}
-                className="px-4 py-2 rounded-lg text-xs font-medium border border-gray-200 text-gray-700 hover:bg-gray-50"
+                className="px-4 py-2 rounded-full text-xs font-semibold bg-[var(--bg-canvas)] text-[var(--text-ink-2)] hover:bg-[var(--border-strong)]/70"
               >
                 Close
               </button>
@@ -696,47 +859,54 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
 
       {/* Add Lesson Modal */}
       {addLessonOpen && (
-        <div className="fixed inset-0 z-50 bg-gray-900/40 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white border border-gray-200 rounded-2xl shadow-xl max-w-lg w-full overflow-hidden">
-            <div className="px-5 py-4 border-b border-gray-100 flex items-center justify-between">
-              <h3 className="text-base font-semibold text-gray-900">Add lesson</h3>
+        <div className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-[var(--bg-surface)] rounded-[28px] shadow-2xl max-w-lg w-full overflow-hidden">
+            <div className="px-6 py-5 border-b border-[var(--border-subtle)] flex items-center justify-between">
+              <h3 className="text-base font-bold text-[var(--text-ink)]">Add Lesson</h3>
               <button
                 type="button"
                 onClick={() => setAddLessonOpen(false)}
-                className="p-1.5 rounded-lg text-gray-500 hover:bg-gray-100"
+                aria-label="Close"
+                className="w-8 h-8 rounded-full bg-[var(--bg-canvas)] flex items-center justify-center text-[var(--text-ink-3)]"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <form onSubmit={handleAddLesson} className="p-5 space-y-3.5">
+            <form onSubmit={handleAddLesson} className="p-6 space-y-4">
               <div>
-                <label className="block text-xs font-medium text-gray-700 mb-1">Lesson title</label>
+                <label className="block text-xs font-semibold text-[var(--text-ink-2)] mb-1">
+                  Lesson title
+                </label>
                 <input
                   required
                   value={newLessonTitle}
                   onChange={(e) => setNewLessonTitle(e.target.value)}
                   placeholder="Introduction to Cross-Validation"
-                  className="w-full px-3 py-2 rounded-lg border border-gray-300 text-sm"
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-[var(--bg-canvas)] text-sm focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]/40"
                 />
               </div>
               <div className="grid grid-cols-3 gap-3">
                 <div>
-                  <label className="block text-xs font-medium text-gray-700 mb-1">Week</label>
+                  <label className="block text-xs font-semibold text-[var(--text-ink-2)] mb-1">
+                    Week
+                  </label>
                   <input
                     type="number"
                     min={1}
                     max={16}
                     value={newLessonWeek}
                     onChange={(e) => setNewLessonWeek(Number(e.target.value) || 1)}
-                    className="w-full px-3 py-2 rounded-lg border border-gray-300 text-sm"
+                    className="w-full px-3 py-2 rounded-xl bg-[var(--bg-canvas)] text-sm font-mono-tabular"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-gray-700 mb-1">Type</label>
+                  <label className="block text-xs font-semibold text-[var(--text-ink-2)] mb-1">
+                    Type
+                  </label>
                   <select
                     value={newLessonType}
                     onChange={(e) => setNewLessonType(e.target.value as LessonType)}
-                    className="w-full px-3 py-2 rounded-lg border border-gray-300 text-sm"
+                    className="w-full px-3 py-2 rounded-xl bg-[var(--bg-canvas)] text-sm"
                   >
                     <option value="reading">Reading</option>
                     <option value="slides">Slides</option>
@@ -745,44 +915,50 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
                   </select>
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-gray-700 mb-1">Duration</label>
+                  <label className="block text-xs font-semibold text-[var(--text-ink-2)] mb-1">
+                    Duration
+                  </label>
                   <input
                     value={newLessonDuration}
                     onChange={(e) => setNewLessonDuration(e.target.value)}
-                    className="w-full px-3 py-2 rounded-lg border border-gray-300 text-sm"
+                    className="w-full px-3 py-2 rounded-xl bg-[var(--bg-canvas)] text-sm"
                   />
                 </div>
               </div>
               <div>
-                <label className="block text-xs font-medium text-gray-700 mb-1">Topic</label>
+                <label className="block text-xs font-semibold text-[var(--text-ink-2)] mb-1">
+                  Topic
+                </label>
                 <input
                   value={newLessonTopic}
                   onChange={(e) => setNewLessonTopic(e.target.value)}
                   placeholder="Model Evaluation"
-                  className="w-full px-3 py-2 rounded-lg border border-gray-300 text-sm"
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-[var(--bg-canvas)] text-sm"
                 />
               </div>
               <div>
-                <label className="block text-xs font-medium text-gray-700 mb-1">Lesson content</label>
+                <label className="block text-xs font-semibold text-[var(--text-ink-2)] mb-1">
+                  Lesson content
+                </label>
                 <textarea
                   rows={4}
                   value={newLessonContent}
                   onChange={(e) => setNewLessonContent(e.target.value)}
-                  placeholder="Write reading paragraphs or lab notes..."
-                  className="w-full px-3 py-2 rounded-lg border border-gray-300 text-sm"
+                  placeholder="Write reading notes or lab steps..."
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-[var(--bg-canvas)] text-sm"
                 />
               </div>
               <div className="flex justify-end gap-2 pt-2">
                 <button
                   type="button"
                   onClick={() => setAddLessonOpen(false)}
-                  className="px-4 py-2 rounded-lg text-xs text-gray-600 hover:bg-gray-100"
+                  className="px-4 py-2 rounded-full text-xs font-semibold text-[var(--text-ink-3)] hover:bg-[var(--bg-surface-3)]"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  className="px-4 py-2 rounded-lg text-xs font-medium bg-indigo-700 text-white hover:bg-indigo-800"
+                  className="px-5 py-2 rounded-full text-xs font-semibold bg-[var(--brand-action)] text-white hover:bg-[var(--brand-action-hover)]"
                 >
                   Publish Lesson
                 </button>

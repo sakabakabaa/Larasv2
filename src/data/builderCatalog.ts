@@ -1,0 +1,614 @@
+import {
+  ActivityElement,
+  ActivityElementType,
+  Assignment,
+  Lesson,
+} from '../types/lms';
+
+export type WidgetCategory = 'content' | 'questions' | 'writing';
+
+export interface BuilderWidgetMeta {
+  type: ActivityElementType;
+  label: string;
+  shortLabel: string;
+  description: string;
+  category: WidgetCategory;
+  defaultPoints: number;
+  defaultMinutes: number;
+}
+
+export const WIDGET_CATEGORIES: { id: WidgetCategory; label: string }[] = [
+  { id: 'content', label: 'Content & Media' },
+  { id: 'questions', label: 'Interactive Questions' },
+  { id: 'writing', label: 'Writing & Check-ins' },
+];
+
+export const BUILDER_WIDGETS: BuilderWidgetMeta[] = [
+  // Content & Media
+  {
+    type: 'text',
+    label: 'Text & Instructions',
+    shortLabel: 'Text Block',
+    description: 'Rich callout, directions, or concept overview',
+    category: 'content',
+    defaultPoints: 0,
+    defaultMinutes: 2,
+  },
+  {
+    type: 'passage',
+    label: 'Reading Passage',
+    shortLabel: 'Passage',
+    description: 'Highlighted excerpt or primary source text',
+    category: 'content',
+    defaultPoints: 0,
+    defaultMinutes: 4,
+  },
+  {
+    type: 'image',
+    label: 'Image',
+    shortLabel: 'Image',
+    description: 'Diagram, chart, or visual figure with alt text',
+    category: 'content',
+    defaultPoints: 0,
+    defaultMinutes: 2,
+  },
+  {
+    type: 'video',
+    label: 'Video',
+    shortLabel: 'Video',
+    description: 'Lecture clip or guided demonstration',
+    category: 'content',
+    defaultPoints: 0,
+    defaultMinutes: 5,
+  },
+  {
+    type: 'audio',
+    label: 'Audio',
+    shortLabel: 'Audio',
+    description: 'Listening prompt or pronunciation clip',
+    category: 'content',
+    defaultPoints: 0,
+    defaultMinutes: 3,
+  },
+  {
+    type: 'link_file',
+    label: 'Link / File',
+    shortLabel: 'Link & File',
+    description: 'External reference URL or downloadable resource',
+    category: 'content',
+    defaultPoints: 0,
+    defaultMinutes: 2,
+  },
+  {
+    type: 'explainer',
+    label: 'Interactive Explainer',
+    shortLabel: 'Step Guide',
+    description: 'Step-by-step interactive concept walkthrough',
+    category: 'content',
+    defaultPoints: 0,
+    defaultMinutes: 4,
+  },
+
+  // Interactive Questions
+  {
+    type: 'mcq',
+    label: 'Multiple Choice',
+    shortLabel: 'Multiple Choice',
+    description: 'Auto-graded single-select quiz question',
+    category: 'questions',
+    defaultPoints: 10,
+    defaultMinutes: 2,
+  },
+  {
+    type: 'short_answer',
+    label: 'Short Answer',
+    shortLabel: 'Short Answer',
+    description: 'Concise text response with reference key',
+    category: 'questions',
+    defaultPoints: 10,
+    defaultMinutes: 3,
+  },
+  {
+    type: 'gap_fill',
+    label: 'Gap-Fill Sentence',
+    shortLabel: 'Fill Blanks',
+    description: 'Complete missing terms using ___ blanks',
+    category: 'questions',
+    defaultPoints: 10,
+    defaultMinutes: 3,
+  },
+  {
+    type: 'sort_list',
+    label: 'Sorting List',
+    shortLabel: 'Order Steps',
+    description: 'Arrange steps or stages in the right sequence',
+    category: 'questions',
+    defaultPoints: 10,
+    defaultMinutes: 3,
+  },
+  {
+    type: 'pair_match',
+    label: 'Pairing Match',
+    shortLabel: 'Match Pairs',
+    description: 'Connect terms with matching definitions',
+    category: 'questions',
+    defaultPoints: 10,
+    defaultMinutes: 3,
+  },
+
+  // Writing & Check-ins
+  {
+    type: 'writing',
+    label: 'Short / Long Writing',
+    shortLabel: 'Essay / Write',
+    description: 'Extended response with live word counter',
+    category: 'writing',
+    defaultPoints: 15,
+    defaultMinutes: 8,
+  },
+  {
+    type: 'reflection',
+    label: 'Reflection',
+    shortLabel: 'Reflection',
+    description: 'Quick personal takeaway or muddiest point',
+    category: 'writing',
+    defaultPoints: 5,
+    defaultMinutes: 3,
+  },
+  {
+    type: 'read_confirm',
+    label: 'Read Confirmation',
+    shortLabel: 'Checkpoint',
+    description: 'Simple checkbox verifying student review',
+    category: 'writing',
+    defaultPoints: 5,
+    defaultMinutes: 1,
+  },
+];
+
+let uidCounter = 1;
+export function makeElementId(prefix = 'el'): string {
+  uidCounter += 1;
+  return `${prefix}-${Date.now().toString(36)}-${uidCounter.toString(36)}`;
+}
+
+export function createDefaultElement(
+  type: ActivityElementType,
+  layoutWidth: 'full' | 'half' = 'full'
+): ActivityElement {
+  const meta = BUILDER_WIDGETS.find((w) => w.type === type);
+  const base: ActivityElement = {
+    id: makeElementId('el'),
+    type,
+    title: meta?.label ?? 'New Block',
+    instruction: 'Follow the prompt below.',
+    instructionDe: 'Folgen Sie der untenstehenden Anweisung.',
+    showGerman: false,
+    plannedMinutes: meta?.defaultMinutes ?? 3,
+    points: meta?.defaultPoints ?? 0,
+    layoutWidth,
+  };
+
+  switch (type) {
+    case 'text':
+      return {
+        ...base,
+        title: 'Key Concept Overview',
+        instruction: 'Read the key takeaways before continuing.',
+        bodyText:
+          'Summarize the core concept, formula, or background context students need before attempting the interactive section.',
+      };
+    case 'passage':
+      return {
+        ...base,
+        title: 'Reading Excerpt',
+        instruction: 'Read the passage carefully and note the main argument.',
+        passageText:
+          'Paste a short primary source excerpt, case study paragraph, or research abstract here for students to analyze.',
+      };
+    case 'image':
+      return {
+        ...base,
+        title: 'Visual Diagram',
+        instruction: 'Inspect the diagram and identify the primary relationship.',
+        mediaName: 'concept_diagram.png',
+        altText: 'Diagram illustrating the core workflow steps',
+      };
+    case 'video':
+      return {
+        ...base,
+        title: 'Guided Video Clip',
+        instruction: 'Watch this short walkthrough before answering.',
+        mediaName: 'lecture_clip.mp4',
+      };
+    case 'audio':
+      return {
+        ...base,
+        title: 'Audio Prompt',
+        instruction: 'Listen closely and note the key terms mentioned.',
+        mediaName: 'audio_prompt.mp3',
+      };
+    case 'link_file':
+      return {
+        ...base,
+        title: 'Reference Resource',
+        instruction: 'Open the linked guide or dataset to support your work.',
+        linkLabel: 'Open Course Reference',
+        linkUrl: 'https://example.edu/course-resource',
+      };
+    case 'explainer':
+      return {
+        ...base,
+        title: 'Step-by-Step Walkthrough',
+        instruction: 'Step through each stage to see how the method works.',
+        explainerSteps: [
+          { heading: '1. Frame the problem', detail: 'Define the target variable and constraints clearly.' },
+          { heading: '2. Apply the method', detail: 'Run the core procedure on a clean sample.' },
+          { heading: '3. Verify the result', detail: 'Check edge cases and interpret the output.' },
+        ],
+      };
+    case 'mcq':
+      return {
+        ...base,
+        title: 'Quick Concept Check',
+        instruction: 'Select the best answer from the choices below.',
+        options: ['Option A — Core principle', 'Option B — Alternative case', 'Option C — Edge condition'],
+        correctOptionIndex: 0,
+        explanation: 'Option A directly satisfies the primary condition discussed in class.',
+      };
+    case 'short_answer':
+      return {
+        ...base,
+        title: 'Short Explanation',
+        instruction: 'Answer concisely in 1–2 sentences.',
+        answerKeyText: 'Reference key idea expected in a complete response.',
+      };
+    case 'gap_fill':
+      return {
+        ...base,
+        title: 'Complete the Statement',
+        instruction: 'Fill in each blank with the most accurate term.',
+        gapTemplate: 'A reliable model balances ___ with ___ when generalizing to unseen data.',
+        gapAnswers: ['bias', 'variance'],
+      };
+    case 'sort_list':
+      return {
+        ...base,
+        title: 'Order the Workflow',
+        instruction: 'Move the steps into the correct sequence from first to last.',
+        sortItems: ['Collect & inspect data', 'Clean missing values', 'Train & validate model'],
+      };
+    case 'pair_match':
+      return {
+        ...base,
+        title: 'Match Terms & Definitions',
+        instruction: 'Pair each concept on the left with its matching explanation.',
+        pairs: [
+          { left: 'Precision', right: 'Share of positive predictions that are correct' },
+          { left: 'Recall', right: 'Share of actual positives successfully detected' },
+        ],
+      };
+    case 'writing':
+      return {
+        ...base,
+        title: 'Applied Written Response',
+        instruction: 'Write a clear, evidence-backed response addressing the prompt.',
+        minWords: 60,
+      };
+    case 'reflection':
+      return {
+        ...base,
+        title: 'Quick Reflection',
+        instruction: 'What is one takeaway you feel confident about, and one question still open?',
+      };
+    case 'read_confirm':
+      return {
+        ...base,
+        title: 'Completion Checkpoint',
+        instruction: 'Confirm once you have reviewed all materials above.',
+      };
+  }
+}
+
+export interface BuilderTemplate {
+  id: string;
+  name: string;
+  tagline: string;
+  recommendedFor: 'lesson' | 'assignment' | 'live_class' | 'any';
+  hasTwoCol: boolean;
+  build: () => ActivityElement[];
+}
+
+export const BUILDER_TEMPLATES: BuilderTemplate[] = [
+  {
+    id: 'tpl-interactive-lesson',
+    name: 'Interactive Lesson',
+    tagline: 'Overview + 2-column reading & checkpoint + quick MCQ check',
+    recommendedFor: 'lesson',
+    hasTwoCol: true,
+    build: () => [
+      {
+        ...createDefaultElement('text', 'full'),
+        title: 'Lesson Goals & Context',
+        instruction: 'Review what we will cover in this lesson.',
+        bodyText:
+          'By the end of this lesson you will understand the core framework, recognize common pitfalls, and apply the concept on a short check-in.',
+      },
+      {
+        ...createDefaultElement('passage', 'half'),
+        title: 'Core Reading',
+        instruction: 'Highlight the key definition as you read.',
+      },
+      {
+        ...createDefaultElement('explainer', 'half'),
+        title: '3-Step Breakdown',
+        instruction: 'Click through each step alongside the reading.',
+      },
+      {
+        ...createDefaultElement('mcq', 'full'),
+        title: 'Check Your Understanding',
+        points: 10,
+      },
+      {
+        ...createDefaultElement('read_confirm', 'full'),
+        title: 'Ready to Move On',
+        points: 0,
+      },
+    ],
+  },
+  {
+    id: 'tpl-quick-quiz',
+    name: 'Quick Concept Quiz',
+    tagline: '2-column MCQ & gap-fill warm-up followed by pairing match',
+    recommendedFor: 'live_class',
+    hasTwoCol: true,
+    build: () => [
+      {
+        ...createDefaultElement('mcq', 'half'),
+        title: 'Question 1: Core Principle',
+        points: 10,
+      },
+      {
+        ...createDefaultElement('gap_fill', 'half'),
+        title: 'Question 2: Key Terminology',
+        points: 10,
+      },
+      {
+        ...createDefaultElement('pair_match', 'full'),
+        title: 'Question 3: Concept Matching',
+        points: 10,
+      },
+      {
+        ...createDefaultElement('short_answer', 'full'),
+        title: 'Question 4: Apply in Your Own Words',
+        points: 10,
+      },
+    ],
+  },
+  {
+    id: 'tpl-hands-on-lab',
+    name: 'Hands-On Lab Worksheet',
+    tagline: 'Dataset link + step ordering + side-by-side analysis & reflection',
+    recommendedFor: 'assignment',
+    hasTwoCol: true,
+    build: () => [
+      {
+        ...createDefaultElement('link_file', 'full'),
+        title: 'Lab Dataset & Starter Notebook',
+        linkLabel: 'Download Lab Starter Files',
+        linkUrl: 'https://example.edu/lab-starter',
+      },
+      {
+        ...createDefaultElement('sort_list', 'full'),
+        title: 'Part 1: Verify Your Experimental Pipeline',
+        points: 10,
+      },
+      {
+        ...createDefaultElement('writing', 'half'),
+        title: 'Part 2: Findings & Interpretation',
+        minWords: 80,
+        points: 20,
+      },
+      {
+        ...createDefaultElement('reflection', 'half'),
+        title: 'Part 3: Limitations & Next Steps',
+        points: 10,
+      },
+    ],
+  },
+  {
+    id: 'tpl-guided-writing',
+    name: 'Guided Writing Assignment',
+    tagline: 'Primary source passage + structured essay prompt + self-check',
+    recommendedFor: 'assignment',
+    hasTwoCol: false,
+    build: () => [
+      {
+        ...createDefaultElement('passage', 'full'),
+        title: 'Source Material',
+        instruction: 'Use direct evidence from this excerpt in your argument.',
+      },
+      {
+        ...createDefaultElement('writing', 'full'),
+        title: 'Structured Analysis Essay',
+        instruction: 'Present a clear thesis supported by at least two specific examples.',
+        minWords: 150,
+        points: 30,
+      },
+      {
+        ...createDefaultElement('read_confirm', 'full'),
+        title: 'Submission Checklist Confirmed',
+        instruction: 'I have reviewed my citations and proofread my draft.',
+        points: 0,
+      },
+    ],
+  },
+  {
+    id: 'tpl-media-split',
+    name: 'Media + Reflection Split',
+    tagline: 'Clean 2-column visual diagram paired directly beside response prompt',
+    recommendedFor: 'any',
+    hasTwoCol: true,
+    build: () => [
+      {
+        ...createDefaultElement('image', 'half'),
+        title: 'Reference Figure',
+        instruction: 'Examine the visual closely before writing.',
+      },
+      {
+        ...createDefaultElement('short_answer', 'half'),
+        title: 'Observation Prompt',
+        instruction: 'Describe the main trend or pattern shown on the left.',
+        points: 10,
+      },
+    ],
+  },
+];
+
+export function hydrateLessonToElements(lesson: Lesson): ActivityElement[] {
+  if (lesson.elements && lesson.elements.length > 0) {
+    return lesson.elements;
+  }
+  const blocks: ActivityElement[] = [];
+  if (lesson.contentBlocks.length > 0) {
+    blocks.push({
+      id: makeElementId('les-txt'),
+      type: 'text',
+      title: lesson.title,
+      instruction: lesson.summary || 'Read through the core lesson notes below.',
+      instructionDe: '',
+      showGerman: false,
+      plannedMinutes: 5,
+      points: 0,
+      layoutWidth: 'full',
+      bodyText: lesson.contentBlocks.join('\n\n'),
+    });
+  }
+  if (lesson.slides && lesson.slides.length > 0) {
+    blocks.push({
+      id: makeElementId('les-exp'),
+      type: 'explainer',
+      title: 'Slide Deck Walkthrough',
+      instruction: 'Step through the key slides from this lesson.',
+      instructionDe: '',
+      showGerman: false,
+      plannedMinutes: 4,
+      points: 0,
+      layoutWidth: 'full',
+      explainerSteps: lesson.slides.map((s) => ({
+        heading: s.title,
+        detail: s.points.join(' · '),
+      })),
+    });
+  }
+  if (lesson.attachments.length > 0) {
+    lesson.attachments.forEach((att) => {
+      blocks.push({
+        id: makeElementId('les-att'),
+        type: 'link_file',
+        title: att.name,
+        instruction: `Reference resource (${att.size}).`,
+        instructionDe: '',
+        showGerman: false,
+        plannedMinutes: 2,
+        points: 0,
+        layoutWidth: 'full',
+        linkLabel: `Download ${att.name}`,
+        linkUrl: 'https://alder.edu/materials',
+      });
+    });
+  }
+  blocks.push({
+    ...createDefaultElement('read_confirm', 'full'),
+    title: 'Lesson Completion Check',
+    points: 0,
+  });
+  return blocks;
+}
+
+export function hydrateAssignmentToElements(assignment: Assignment): ActivityElement[] {
+  if (assignment.elements && assignment.elements.length > 0) {
+    return assignment.elements;
+  }
+  const blocks: ActivityElement[] = [
+    {
+      id: makeElementId('asg-brief'),
+      type: 'text',
+      title: 'Assignment Brief',
+      instruction: 'Review the goal and deliverable expectations carefully.',
+      instructionDe: '',
+      showGerman: false,
+      plannedMinutes: 3,
+      points: 0,
+      layoutWidth: 'full',
+      bodyText: [
+        assignment.brief,
+        assignment.instructions.length > 0
+          ? assignment.instructions.map((st, idx) => `${idx + 1}. ${st}`).join('\n')
+          : '',
+      ]
+        .filter(Boolean)
+        .join('\n\n'),
+    },
+    {
+      id: makeElementId('asg-write'),
+      type: 'writing',
+      title: 'Your Submission Response',
+      instruction: 'Draft your complete solution or analysis below.',
+      instructionDe: '',
+      showGerman: false,
+      plannedMinutes: 15,
+      points: assignment.points,
+      layoutWidth: 'full',
+      minWords: 100,
+    },
+  ];
+  return blocks;
+}
+
+/**
+ * Groups sequential elements into visual rows:
+ * - 'full' elements always occupy their own 1-column row.
+ * - Consecutive 'half' elements pair up into 2-column rows (2 per row).
+ */
+export interface CanvasRow {
+  id: string;
+  isTwoCol: boolean;
+  items: { element: ActivityElement; index: number }[];
+}
+
+export function groupElementsIntoRows(elements: ActivityElement[]): CanvasRow[] {
+  const rows: CanvasRow[] = [];
+  let i = 0;
+  while (i < elements.length) {
+    const current = elements[i];
+    const isHalf = current.layoutWidth === 'half';
+    const next = elements[i + 1];
+    if (isHalf && next && next.layoutWidth === 'half') {
+      rows.push({
+        id: `row-${current.id}-${next.id}`,
+        isTwoCol: true,
+        items: [
+          { element: current, index: i },
+          { element: next, index: i + 1 },
+        ],
+      });
+      i += 2;
+    } else if (isHalf) {
+      rows.push({
+        id: `row-${current.id}`,
+        isTwoCol: true,
+        items: [{ element: current, index: i }],
+      });
+      i += 1;
+    } else {
+      rows.push({
+        id: `row-${current.id}`,
+        isTwoCol: false,
+        items: [{ element: current, index: i }],
+      });
+      i += 1;
+    }
+  }
+  return rows;
+}

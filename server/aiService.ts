@@ -1,56 +1,10 @@
 import { GoogleGenAI, Type } from '@google/genai';
 import { validateProviderEndpointUrl } from './security.ts';
-
-export interface CustomProviderConfig {
-  id: string;
-  name: string;
-  kind: 'gemini-builtin' | 'openai-compatible' | 'codex';
-  baseUrl?: string;
-  model: string;
-}
-
-export interface FeatureModelRouting {
-  lecturerAssistant: { providerId: string; model: string };
-  studentAssistant: { providerId: string; model: string };
-  gradingDraft: { providerId: string; model: string };
-  practiceAndQuiz: { providerId: string; model: string };
-  rpsAndActivity: { providerId: string; model: string };
-}
-
-export interface AIUsageStats {
-  totalRequests: number;
-  estimatedTokens: number;
-  byFeature: Record<string, number>;
-}
-
-export const aiProviders: CustomProviderConfig[] = [
-  {
-    id: 'builtin-gemini',
-    name: 'Alder Built-In Gemini',
-    kind: 'gemini-builtin',
-    model: 'gemini-4-hydrogen',
-  },
-];
-
-export const aiFeatureRouting: FeatureModelRouting = {
-  lecturerAssistant: { providerId: 'builtin-gemini', model: 'gemini-4-hydrogen' },
-  studentAssistant: { providerId: 'builtin-gemini', model: 'gemini-4-hydrogen' },
-  gradingDraft: { providerId: 'builtin-gemini', model: 'gemini-4-hydrogen' },
-  practiceAndQuiz: { providerId: 'builtin-gemini', model: 'gemini-4-hydrogen' },
-  rpsAndActivity: { providerId: 'builtin-gemini', model: 'gemini-4-hydrogen' },
-};
-
-export const aiUsage: AIUsageStats = {
-  totalRequests: 18,
-  estimatedTokens: 24680,
-  byFeature: {
-    lecturerAssistant: 5,
-    studentAssistant: 6,
-    gradingDraft: 3,
-    practiceAndQuiz: 3,
-    rpsAndActivity: 1,
-  },
-};
+import {
+  FeatureModelRouting,
+  getAiSettingsState,
+  incrementAiUsageRecord,
+} from './repositories/aiSettingsRepo.ts';
 
 function getGeminiClient(): GoogleGenAI {
   const apiKey = process.env.GEMINI_API_KEY;
@@ -69,12 +23,6 @@ function getGeminiClient(): GoogleGenAI {
   });
 }
 
-function recordUsage(feature: keyof FeatureModelRouting, promptLen: number, outputLen: number) {
-  aiUsage.totalRequests += 1;
-  aiUsage.estimatedTokens += Math.round((promptLen + outputLen) / 3.5);
-  aiUsage.byFeature[feature] = (aiUsage.byFeature[feature] ?? 0) + 1;
-}
-
 export async function generateTextWithAI(options: {
   feature: keyof FeatureModelRouting;
   systemInstruction: string;
@@ -82,11 +30,10 @@ export async function generateTextWithAI(options: {
   jsonSchema?: Record<string, unknown>;
   inlineAudioOrImage?: { mimeType: string; data: string };
 }): Promise<{ text: string; modelUsed: string; providerName: string }> {
-  const route = aiFeatureRouting[options.feature];
-  const provider =
-    aiProviders.find((p) => p.id === route.providerId) ?? aiProviders[0];
+  const { providers, routing } = await getAiSettingsState();
+  const route = routing[options.feature];
+  const provider = providers.find((p) => p.id === route.providerId) ?? providers[0];
 
-  // If custom OpenAI-compatible provider is selected, enforce strict SSRF check before fetch
   if (provider.kind === 'openai-compatible' && provider.baseUrl) {
     const check = validateProviderEndpointUrl(provider.baseUrl);
     if (!check.valid) {
@@ -112,7 +59,7 @@ export async function generateTextWithAI(options: {
       choices?: { message?: { content?: string } }[];
     };
     const out = data.choices?.[0]?.message?.content ?? '';
-    recordUsage(options.feature, options.prompt.length, out.length);
+    await incrementAiUsageRecord(options.feature, options.prompt.length, out.length);
     return {
       text: out,
       modelUsed: route.model || provider.model,
@@ -120,7 +67,6 @@ export async function generateTextWithAI(options: {
     };
   }
 
-  // Default: Server-side @google/genai SDK with gemini-4-hydrogen
   const ai = getGeminiClient();
   const model = 'gemini-4-hydrogen';
 
@@ -148,7 +94,7 @@ export async function generateTextWithAI(options: {
   });
 
   const text = (response.text ?? '').trim();
-  recordUsage(options.feature, options.prompt.length, text.length);
+  await incrementAiUsageRecord(options.feature, options.prompt.length, text.length);
   return { text, modelUsed: model, providerName: provider.name };
 }
 

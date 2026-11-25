@@ -17,19 +17,19 @@ export const ToastContainer: React.FC = () => {
             role="status"
             className={`pointer-events-auto flex items-center justify-between gap-3 px-4 py-3 rounded-xl border shadow-lg text-xs font-medium ${
               isError
-                ? 'bg-rose-50 border-rose-200 text-rose-900'
+                ? 'bg-[var(--semantic-danger-tint)] border-[var(--semantic-danger)]/35 text-[var(--semantic-danger)]'
                 : isInfo
-                ? 'bg-white border-gray-200 text-gray-800'
-                : 'bg-gray-900 border-gray-800 text-white'
+                ? 'bg-[var(--bg-surface)] border-[var(--border-strong)] text-[var(--text-ink)]'
+                : 'bg-[var(--bg-surface)] border-[var(--semantic-success)]/35 text-[var(--text-ink)]'
             }`}
           >
             <div className="flex items-center gap-2 min-w-0">
               {isError ? (
-                <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+                <AlertCircle className="w-4 h-4 text-[var(--semantic-danger)] shrink-0" />
               ) : isInfo ? (
-                <Info className="w-4 h-4 text-indigo-600 shrink-0" />
+                <Info className="w-4 h-4 text-[var(--semantic-info)] shrink-0" />
               ) : (
-                <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                <CheckCircle2 className="w-4 h-4 text-[var(--semantic-success)] shrink-0" />
               )}
               <span className="truncate">{toast.message}</span>
             </div>

@@ -7,6 +7,7 @@ import {
   Download,
   FileText,
   History,
+  LayoutGrid,
   Link2,
   MessageSquareText,
   Mic,
@@ -21,6 +22,7 @@ import {
   getStatusPillClasses,
   getStudentAssignmentStatus,
 } from '../utils/formatters';
+import { VisualBlocksRenderer } from './VisualBlocksRenderer';
 
 interface AssignmentDetailViewProps {
   courseId: string;
@@ -64,11 +66,11 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
   if (!course || !assignment) {
     return (
       <div className="max-w-4xl mx-auto px-6 py-12 text-center">
-        <p className="text-sm text-gray-600">Assignment not found.</p>
+        <p className="text-sm text-[var(--text-ink-2)]">Assignment not found.</p>
         <button
           type="button"
           onClick={() => navigate({ view: authUser ? 'home' : 'login' })}
-          className="mt-4 px-4 py-2 rounded-lg text-xs font-medium bg-indigo-700 text-white"
+          className="mt-4 px-4 py-2 rounded-lg text-xs font-medium bg-[var(--brand-action)] text-white"
         >
           Go back
         </button>
@@ -131,14 +133,14 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
                 : { view: 'login' }
             )
           }
-          className="inline-flex items-center gap-1.5 text-xs font-medium text-gray-600 hover:text-gray-900"
+          className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--text-ink-2)] hover:text-[var(--text-ink)]"
         >
           <ArrowLeft className="w-4 h-4" />
-          {authUser ? `Back to ${course.code} Assignments` : 'Sign in to Alder'}
+          {authUser ? `Back to ${course.code} Assignments` : 'Sign in to LARAS'}
         </button>
 
         {viaToken && (
-          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-indigo-50 text-indigo-800 border border-indigo-200/80">
+          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-[var(--brand-tint)] text-[var(--brand-text)] border border-[var(--brand-action)]/25/80">
             <Link2 className="w-3.5 h-3.5" />
             Opened via direct assignment token
           </span>
@@ -146,10 +148,10 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
       </div>
 
       {/* Header Card */}
-      <header className="bg-white border border-gray-200 rounded-xl p-5 sm:p-6 flex flex-col md:flex-row md:items-center justify-between gap-4">
+      <header className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl p-5 sm:p-6 flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div className="space-y-1.5 min-w-0">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="text-xs font-mono text-gray-500 uppercase">
+            <span className="text-xs font-mono text-[var(--text-ink-3)] uppercase">
               {course.code} · {assignment.category}
             </span>
             <span
@@ -160,10 +162,10 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
               {status.label}
             </span>
           </div>
-          <h1 className="text-xl sm:text-2xl font-semibold text-gray-900 tracking-tight">
+          <h1 className="text-xl sm:text-2xl font-semibold text-[var(--text-ink)] tracking-tight">
             {assignment.title}
           </h1>
-          <p className="text-xs text-gray-500 tabular-nums flex flex-wrap items-center gap-3">
+          <p className="text-xs text-[var(--text-ink-3)] tabular-nums flex flex-wrap items-center gap-3">
             <span className="inline-flex items-center gap-1">
               <Clock className="w-3.5 h-3.5" />
               Due {formatDueLabel(assignment.dueDate, assignment.dueTime)}
@@ -176,16 +178,33 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
         </div>
 
         {role === 'dosen' && authUser && (
-          <button
-            type="button"
-            onClick={() =>
-              navigate({ view: 'grading', courseId: course.id, assignmentId: assignment.id })
-            }
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-medium bg-indigo-700 text-white hover:bg-indigo-800 whitespace-nowrap shrink-0"
-          >
-            <ClipboardCheck className="w-4 h-4" />
-            Open Grading Queue
-          </button>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() =>
+                navigate({
+                  view: 'builder',
+                  courseId: course.id,
+                  targetType: 'assignment',
+                  targetId: assignment.id,
+                })
+              }
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold bg-[var(--brand-tint)] text-[var(--brand-text)] hover:bg-[var(--brand-tint)] whitespace-nowrap transition-colors"
+            >
+              <LayoutGrid className="w-4 h-4" />
+              Visual Builder
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                navigate({ view: 'grading', courseId: course.id, assignmentId: assignment.id })
+              }
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-medium bg-[var(--brand-action)] text-white hover:bg-[var(--brand-action-hover)] whitespace-nowrap"
+            >
+              <ClipboardCheck className="w-4 h-4" />
+              Open Grading Queue
+            </button>
+          </div>
         )}
       </header>
 
@@ -193,10 +212,10 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* Left: Brief, Instructions, Rubric */}
         <div className="lg:col-span-7 space-y-5">
-          <section className="bg-white border border-gray-200 rounded-xl p-5 space-y-4">
-            <h2 className="text-sm font-semibold text-gray-900">Brief & Instructions</h2>
-            <p className="text-sm text-gray-700 leading-relaxed">{assignment.brief}</p>
-            <ol className="list-decimal list-inside space-y-1.5 text-sm text-gray-700">
+          <section className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl p-5 space-y-4">
+            <h2 className="text-sm font-semibold text-[var(--text-ink)]">Brief & Instructions</h2>
+            <p className="text-sm text-[var(--text-ink-2)] leading-relaxed">{assignment.brief}</p>
+            <ol className="list-decimal list-inside space-y-1.5 text-sm text-[var(--text-ink-2)]">
               {assignment.instructions.map((step, i) => (
                 <li key={i}>{step}</li>
               ))}
@@ -204,7 +223,7 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
 
             {assignment.attachments.length > 0 && (
               <div className="pt-2 space-y-2">
-                <p className="text-xs font-semibold uppercase tracking-wider text-gray-500">
+                <p className="text-xs font-semibold uppercase tracking-wider text-[var(--text-ink-3)]">
                   Reference Files
                 </p>
                 {assignment.attachments.map((att) => (
@@ -212,13 +231,13 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
                     key={att.id}
                     type="button"
                     onClick={() => downloadTextFile(att.name, att.content)}
-                    className="w-full px-3.5 py-2 rounded-lg border border-gray-200 hover:bg-gray-50 flex items-center justify-between text-xs"
+                    className="w-full px-3.5 py-2 rounded-lg border border-[var(--border-subtle)] hover:bg-[var(--bg-surface-2)] flex items-center justify-between text-xs"
                   >
-                    <span className="inline-flex items-center gap-2 font-medium text-gray-900">
-                      <FileText className="w-4 h-4 text-gray-400" />
+                    <span className="inline-flex items-center gap-2 font-medium text-[var(--text-ink)]">
+                      <FileText className="w-4 h-4 text-[var(--text-ink-3)]" />
                       {att.name}
                     </span>
-                    <span className="inline-flex items-center gap-1.5 text-indigo-700">
+                    <span className="inline-flex items-center gap-1.5 text-[var(--brand-text)]">
                       {att.size} <Download className="w-3.5 h-3.5" />
                     </span>
                   </button>
@@ -227,10 +246,24 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
             )}
           </section>
 
-          <section className="bg-white border border-gray-200 rounded-xl p-5 space-y-3">
+          {assignment.elements && assignment.elements.length > 0 && (
+            <section className="space-y-3">
+              <div className="flex items-center justify-between">
+                <h2 className="text-sm font-semibold text-[var(--text-ink)]">
+                  Interactive Assignment Blocks
+                </h2>
+                <span className="text-xs font-mono-tabular text-[var(--text-ink-3)]">
+                  {assignment.elements.length} blocks
+                </span>
+              </div>
+              <VisualBlocksRenderer elements={assignment.elements} />
+            </section>
+          )}
+
+          <section className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl p-5 space-y-3">
             <div className="flex items-center justify-between">
-              <h2 className="text-sm font-semibold text-gray-900">Grading Rubric</h2>
-              <span className="text-xs font-mono text-gray-500 tabular-nums">
+              <h2 className="text-sm font-semibold text-[var(--text-ink)]">Grading Rubric</h2>
+              <span className="text-xs font-mono text-[var(--text-ink-3)] tabular-nums">
                 {assignment.points} pts total
               </span>
             </div>
@@ -238,20 +271,20 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
               {assignment.rubric.map((crit) => {
                 const earned = isReleased ? submission?.rubricScores?.[crit.id] : undefined;
                 return (
-                  <div key={crit.id} className="p-3.5 rounded-lg bg-gray-50 border border-gray-200/80 space-y-2">
+                  <div key={crit.id} className="p-3.5 rounded-lg bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] space-y-2">
                     <div className="flex items-center justify-between gap-2">
-                      <p className="text-xs font-semibold text-gray-900">{crit.title}</p>
-                      <span className="text-xs font-mono font-medium text-gray-700 tabular-nums">
+                      <p className="text-xs font-semibold text-[var(--text-ink)]">{crit.title}</p>
+                      <span className="text-xs font-mono font-medium text-[var(--text-ink-2)] tabular-nums">
                         {earned !== undefined ? `${earned} / ${crit.maxPoints} pts` : `${crit.maxPoints} pts`}
                       </span>
                     </div>
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                       {crit.levels.map((lvl) => (
-                        <div key={lvl.label} className="p-2 rounded bg-white border border-gray-200/70 text-[11px]">
-                          <p className="font-semibold text-gray-800">
+                        <div key={lvl.label} className="p-2 rounded bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[11px]">
+                          <p className="font-semibold text-[var(--text-ink-2)]">
                             {lvl.label} ({lvl.points})
                           </p>
-                          <p className="text-gray-500 mt-0.5">{lvl.description}</p>
+                          <p className="text-[var(--text-ink-3)] mt-0.5">{lvl.description}</p>
                         </div>
                       ))}
                     </div>
@@ -266,43 +299,43 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
         <div className="lg:col-span-5 space-y-5">
           {/* Released Grade & Feedback Card */}
           {isReleased && submission && effScore !== undefined && (
-            <section className="bg-white border border-emerald-200 rounded-xl p-5 space-y-4">
+            <section className="bg-[var(--bg-surface)] border border-[var(--semantic-success)]/30 rounded-xl p-5 space-y-4">
               <div className="flex items-center justify-between">
                 <div>
-                  <p className="text-xs font-medium uppercase tracking-wider text-emerald-700">
+                  <p className="text-xs font-medium uppercase tracking-wider text-[var(--semantic-success)]">
                     Released Grade
                   </p>
-                  <p className="text-2xl font-mono font-semibold text-gray-900 tabular-nums mt-0.5">
+                  <p className="text-2xl font-mono font-semibold text-[var(--text-ink)] tabular-nums mt-0.5">
                     {effScore} / {assignment.points}{' '}
-                    <span className="text-sm text-emerald-700">
+                    <span className="text-sm text-[var(--semantic-success)]">
                       ({Math.round((effScore / assignment.points) * 100)}%)
                     </span>
                   </p>
                 </div>
-                <CheckCircle2 className="w-7 h-7 text-emerald-600" />
+                <CheckCircle2 className="w-7 h-7 text-[var(--semantic-success)]" />
               </div>
 
               {submission.feedback && (
-                <div className="p-3.5 rounded-lg bg-emerald-50/70 border border-emerald-200/70 space-y-1">
-                  <p className="text-xs font-semibold text-emerald-900">Lecturer Feedback</p>
-                  <p className="text-xs text-gray-800 leading-relaxed">{submission.feedback}</p>
+                <div className="p-3.5 rounded-lg bg-[var(--semantic-success-tint)] border border-[var(--semantic-success)]/30/70 space-y-1">
+                  <p className="text-xs font-semibold text-[var(--semantic-success)]">Lecturer Feedback</p>
+                  <p className="text-xs text-[var(--text-ink-2)] leading-relaxed">{submission.feedback}</p>
                 </div>
               )}
 
               {/* Inline Text Annotations */}
               {submission.annotations.length > 0 && (
                 <div className="space-y-2">
-                  <p className="text-xs font-semibold text-gray-800 flex items-center gap-1.5">
-                    <MessageSquareText className="w-3.5 h-3.5 text-indigo-700" />
+                  <p className="text-xs font-semibold text-[var(--text-ink-2)] flex items-center gap-1.5">
+                    <MessageSquareText className="w-3.5 h-3.5 text-[var(--brand-text)]" />
                     Inline Annotations ({submission.annotations.length})
                   </p>
                   {submission.annotations.map((ann) => (
-                    <div key={ann.id} className="p-3 rounded-lg bg-gray-50 border border-gray-200 text-xs space-y-1">
-                      <p className="font-mono text-[11px] text-indigo-800 bg-indigo-50 px-2 py-0.5 rounded inline-block">
+                    <div key={ann.id} className="p-3 rounded-lg bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] text-xs space-y-1">
+                      <p className="font-mono text-[11px] text-[var(--brand-text)] bg-[var(--brand-tint)] px-2 py-0.5 rounded inline-block">
                         &ldquo;{ann.quote}&rdquo;
                       </p>
-                      <p className="text-gray-700">{ann.comment}</p>
-                      <p className="text-[11px] text-gray-400">
+                      <p className="text-[var(--text-ink-2)]">{ann.comment}</p>
+                      <p className="text-[11px] text-[var(--text-ink-3)]">
                         {ann.author} · {ann.createdAt}
                       </p>
                     </div>
@@ -312,8 +345,8 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
 
               {/* Feedback Uptake Tracking */}
               {role === 'mahasiswa' && (
-                <div className="pt-2 border-t border-gray-100 flex items-center justify-between gap-2">
-                  <span className="text-xs text-gray-500">
+                <div className="pt-2 border-t border-[var(--border-subtle)] flex items-center justify-between gap-2">
+                  <span className="text-xs text-[var(--text-ink-3)]">
                     {submission.feedbackActedOn
                       ? 'Marked read & acted on'
                       : submission.feedbackReadAt
@@ -325,7 +358,7 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
                       <button
                         type="button"
                         onClick={() => markFeedbackRead(submission.id, false)}
-                        className="px-2.5 py-1 rounded-md text-xs font-medium border border-gray-200 text-gray-700 hover:bg-gray-50"
+                        className="px-2.5 py-1 rounded-md text-xs font-medium border border-[var(--border-subtle)] text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)]"
                       >
                         Mark Read
                       </button>
@@ -347,36 +380,36 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
 
           {/* Unreleased Grade Notice (Never reveals unpublished score!) */}
           {role === 'mahasiswa' && submission?.status === 'graded' && !submission.released && (
-            <div className="p-4 rounded-xl bg-indigo-50/70 border border-indigo-200/80 text-xs text-indigo-900">
+            <div className="p-4 rounded-xl bg-[var(--brand-tint-soft)] border border-[var(--brand-action)]/25/80 text-xs text-[var(--text-ink)]">
               Your work has been received and is currently being reviewed. Your grade and feedback will appear here once released by your lecturer.
             </div>
           )}
 
           {/* Student Hand-In Box */}
           {!authUser ? (
-            <div className="bg-white border border-gray-200 rounded-xl p-5 space-y-3 text-center">
-              <p className="text-sm font-medium text-gray-900">Sign in to hand in this assignment</p>
+            <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl p-5 space-y-3 text-center">
+              <p className="text-sm font-medium text-[var(--text-ink)]">Sign in to hand in this assignment</p>
               <button
                 type="button"
                 onClick={() => navigate({ view: 'login' })}
-                className="w-full py-2.5 rounded-lg text-xs font-medium bg-indigo-700 text-white hover:bg-indigo-800"
+                className="w-full py-2.5 rounded-lg text-xs font-medium bg-[var(--brand-action)] text-white hover:bg-[var(--brand-action-hover)]"
               >
                 Sign In with Email or NIM
               </button>
             </div>
           ) : role === 'mahasiswa' ? (
-            <section className="bg-white border border-gray-200 rounded-xl p-5 space-y-4">
+            <section className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl p-5 space-y-4">
               <div className="flex items-center justify-between">
-                <h2 className="text-sm font-semibold text-gray-900">
+                <h2 className="text-sm font-semibold text-[var(--text-ink)]">
                   {revisionsUsed > 0 ? 'Hand In New Revision' : 'Hand In Your Work'}
                 </h2>
-                <span className="text-xs font-mono text-gray-500 tabular-nums">
+                <span className="text-xs font-mono text-[var(--text-ink-3)] tabular-nums">
                   {attemptsLeft} left
                 </span>
               </div>
 
               {/* Submission Mode Switcher: Typed | File | Audio */}
-              <div className="grid grid-cols-3 gap-1.5 p-1 rounded-lg bg-gray-100">
+              <div className="grid grid-cols-3 gap-1.5 p-1 rounded-lg bg-[var(--bg-surface-3)]">
                 {(
                   [
                     { id: 'typed', label: 'Type' },
@@ -389,7 +422,7 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
                     type="button"
                     onClick={() => setMode(m.id)}
                     className={`py-1.5 rounded-md text-xs font-medium transition-colors ${
-                      mode === m.id ? 'bg-white text-gray-900 shadow-xs' : 'text-gray-600 hover:text-gray-900'
+                      mode === m.id ? 'bg-[var(--bg-surface)] text-[var(--text-ink)] shadow-xs' : 'text-[var(--text-ink-2)] hover:text-[var(--text-ink)]'
                     }`}
                   >
                     {m.label}
@@ -404,14 +437,14 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
                     value={textResponse}
                     onChange={(e) => setTextResponse(e.target.value)}
                     placeholder="Write your response clearly..."
-                    className="w-full px-3 py-2.5 rounded-lg border border-gray-300 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600"
+                    className="w-full px-3 py-2.5 rounded-lg border border-[var(--border-strong)] text-sm focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]/40 focus:border-[var(--brand-action)]"
                   />
                 )}
 
                 {mode === 'file' && (
                   <div className="space-y-2.5">
-                    <label className="flex flex-col items-center justify-center gap-2 p-6 rounded-xl border border-dashed border-gray-300 bg-gray-50 hover:bg-gray-100 cursor-pointer text-xs text-gray-600">
-                      <Upload className="w-5 h-5 text-indigo-700" />
+                    <label className="flex flex-col items-center justify-center gap-2 p-6 rounded-xl border border-dashed border-[var(--border-strong)] bg-[var(--bg-surface-2)] hover:bg-[var(--bg-surface-3)] cursor-pointer text-xs text-[var(--text-ink-2)]">
+                      <Upload className="w-5 h-5 text-[var(--brand-text)]" />
                       <span>{attachmentName || 'Choose PDF, DOCX, CSV, or ZIP file'}</span>
                       <input
                         type="file"
@@ -427,14 +460,14 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
                       value={textResponse}
                       onChange={(e) => setTextResponse(e.target.value)}
                       placeholder="Optional note for your lecturer..."
-                      className="w-full px-3 py-2 rounded-lg border border-gray-300 text-xs"
+                      className="w-full px-3 py-2 rounded-lg border border-[var(--border-strong)] text-xs"
                     />
                   </div>
                 )}
 
                 {mode === 'audio' && (
-                  <div className="p-5 rounded-xl bg-gray-50 border border-gray-200 text-center space-y-3">
-                    <p className="text-2xl font-mono font-semibold text-gray-900 tabular-nums">
+                  <div className="p-5 rounded-xl bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] text-center space-y-3">
+                    <p className="text-2xl font-mono font-semibold text-[var(--text-ink)] tabular-nums">
                       00:{String(audioSec).padStart(2, '0')}
                     </p>
                     <button
@@ -443,13 +476,13 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
                       className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-medium transition-colors ${
                         recording
                           ? 'bg-rose-600 text-white hover:bg-rose-700'
-                          : 'bg-indigo-700 text-white hover:bg-indigo-800'
+                          : 'bg-[var(--brand-action)] text-white hover:bg-[var(--brand-action-hover)]'
                       }`}
                     >
                       {recording ? <Square className="w-3.5 h-3.5" /> : <Mic className="w-3.5 h-3.5" />}
                       {recording ? 'Stop Recording' : audioSec > 0 ? 'Re-Record Audio' : 'Start Recording'}
                     </button>
-                    <p className="text-[11px] text-gray-500">
+                    <p className="text-[11px] text-[var(--text-ink-3)]">
                       Record an oral explanation or language speaking submission.
                     </p>
                   </div>
@@ -458,7 +491,7 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
                 <button
                   type="submit"
                   disabled={attemptsLeft === 0}
-                  className="w-full py-2.5 rounded-lg text-sm font-medium bg-indigo-700 text-white hover:bg-indigo-800 disabled:opacity-40 transition-colors"
+                  className="w-full py-2.5 rounded-lg text-sm font-medium bg-[var(--brand-action)] text-white hover:bg-[var(--brand-action-hover)] disabled:opacity-40 transition-colors"
                 >
                   {attemptsLeft === 0
                     ? 'Maximum attempts reached'
@@ -470,26 +503,26 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
 
               {/* Revision History */}
               {submission && submission.revisions.length > 0 && (
-                <div className="pt-3 border-t border-gray-100 space-y-2">
-                  <p className="text-xs font-semibold text-gray-700 flex items-center gap-1.5">
-                    <History className="w-3.5 h-3.5 text-gray-400" />
+                <div className="pt-3 border-t border-[var(--border-subtle)] space-y-2">
+                  <p className="text-xs font-semibold text-[var(--text-ink-2)] flex items-center gap-1.5">
+                    <History className="w-3.5 h-3.5 text-[var(--text-ink-3)]" />
                     Revision History ({submission.revisions.length})
                   </p>
                   <div className="space-y-1.5">
                     {submission.revisions.map((rev) => (
                       <div
                         key={rev.version}
-                        className="p-2.5 rounded-lg bg-gray-50 border border-gray-200/80 text-xs flex items-center justify-between gap-2"
+                        className="p-2.5 rounded-lg bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] text-xs flex items-center justify-between gap-2"
                       >
                         <div className="min-w-0">
-                          <p className="font-medium text-gray-900">
+                          <p className="font-medium text-[var(--text-ink)]">
                             v{rev.version} · {rev.mode.replace('_', ' ')}
                           </p>
                           {rev.attachmentName && (
-                            <p className="text-[11px] text-gray-500 truncate">{rev.attachmentName}</p>
+                            <p className="text-[11px] text-[var(--text-ink-3)] truncate">{rev.attachmentName}</p>
                           )}
                         </div>
-                        <span className="text-[11px] text-gray-400 shrink-0">{rev.submittedAt}</span>
+                        <span className="text-[11px] text-[var(--text-ink-3)] shrink-0">{rev.submittedAt}</span>
                       </div>
                     ))}
                   </div>

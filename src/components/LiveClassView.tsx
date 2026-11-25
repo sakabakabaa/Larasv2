@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { useLMS } from '../context/LMSContext';
 import { ActivityElementRenderer } from './ActivityElementRenderer';
+import { groupElementsIntoRows } from '../data/builderCatalog';
 
 interface LiveClassViewProps {
   courseId: string;
@@ -65,12 +66,12 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({ courseId, sessionI
       <div className="max-w-4xl mx-auto px-6 py-10">
         <button
           onClick={() => navigate({ view: 'home' })}
-          className="inline-flex items-center gap-2 text-sm text-gray-600 hover:text-gray-900"
+          className="inline-flex items-center gap-2 text-sm text-[var(--text-ink-2)] hover:text-[var(--text-ink)]"
         >
           <ArrowLeft className="w-4 h-4" />
           Back to Home
         </button>
-        <p className="mt-4 text-sm text-gray-500">Live class session not found.</p>
+        <p className="mt-4 text-sm text-[var(--text-ink-3)]">Live class session not found.</p>
       </div>
     );
   }
@@ -109,7 +110,7 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({ courseId, sessionI
         <div className="flex flex-wrap items-center justify-between gap-4">
           <button
             onClick={() => navigate({ view: 'course', courseId: course.id, tab: 'live' })}
-            className="inline-flex items-center gap-1.5 text-sm font-medium text-gray-600 hover:text-gray-900"
+            className="inline-flex items-center gap-1.5 text-sm font-medium text-[var(--text-ink-2)] hover:text-[var(--text-ink)]"
           >
             <ArrowLeft className="w-4 h-4" />
             <span>{course.code} · Live Classes</span>
@@ -118,7 +119,7 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({ courseId, sessionI
           <div className="flex items-center gap-2.5">
             <button
               onClick={() => navigate({ view: 'builder', courseId: course.id, sessionId: session.id })}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-gray-700 bg-white hover:bg-gray-50 border border-gray-200 rounded-lg"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-[var(--text-ink-2)] bg-[var(--bg-surface)] hover:bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] rounded-lg"
             >
               <Pencil className="w-3.5 h-3.5" />
               Edit in Builder
@@ -126,21 +127,21 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({ courseId, sessionI
           </div>
         </div>
 
-        <header className="bg-white border border-gray-200 rounded-xl p-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <header className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl p-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
           <div className="space-y-1">
-            <p className="text-xs text-gray-500">
+            <p className="text-xs text-[var(--text-ink-3)]">
               {course.code} · {session.scheduledDate} · {session.joinWindowLabel}
             </p>
-            <h1 className="text-xl font-bold text-gray-900">{session.title}</h1>
+            <h1 className="text-xl font-bold text-[var(--text-ink)]">{session.title}</h1>
           </div>
 
-          <div className="inline-flex items-center gap-1 p-1 bg-[#F8F9FA] border border-gray-200 rounded-lg">
+          <div className="inline-flex items-center gap-1 p-1 bg-[var(--bg-canvas)] border border-[var(--border-subtle)] rounded-lg">
             <button
               onClick={() => setLecturerTab('monitor')}
               className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md ${
                 lecturerTab === 'monitor'
-                  ? 'bg-gray-900 text-white'
-                  : 'text-gray-600 hover:text-gray-900'
+                  ? 'bg-[#14181f] dark:bg-[#272e38] dark:border dark:border-[var(--border-strong)] text-white'
+                  : 'text-[var(--text-ink-2)] hover:text-[var(--text-ink)]'
               }`}
             >
               <Users className="w-3.5 h-3.5" />
@@ -150,8 +151,8 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({ courseId, sessionI
               onClick={() => setLecturerTab('student_mirror')}
               className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md ${
                 lecturerTab === 'student_mirror'
-                  ? 'bg-gray-900 text-white'
-                  : 'text-gray-600 hover:text-gray-900'
+                  ? 'bg-[#14181f] dark:bg-[#272e38] dark:border dark:border-[var(--border-strong)] text-white'
+                  : 'text-[var(--text-ink-2)] hover:text-[var(--text-ink)]'
               }`}
             >
               <Eye className="w-3.5 h-3.5" />
@@ -161,7 +162,7 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({ courseId, sessionI
         </header>
 
         {lecturerTab === 'monitor' ? (
-          <div className="bg-white border border-gray-200 rounded-xl divide-y divide-gray-200">
+          <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl divide-y divide-[var(--border-subtle)]">
             {students.map((stu) => {
               const att = session.attempts[stu.id];
               const answeredCount = att ? Object.keys(att.answers).length : 0;
@@ -171,15 +172,15 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({ courseId, sessionI
                   className="px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
                 >
                   <div className="flex items-center gap-3">
-                    <div className="w-8 h-8 rounded-full bg-indigo-50 text-indigo-800 text-xs font-semibold flex items-center justify-center shrink-0">
+                    <div className="w-8 h-8 rounded-full bg-[var(--brand-tint)] text-[var(--brand-text)] text-xs font-semibold flex items-center justify-center shrink-0">
                       {stu.initials}
                     </div>
                     <div>
-                      <p className="text-sm font-medium text-gray-900">
+                      <p className="text-sm font-medium text-[var(--text-ink)]">
                         {stu.name}{' '}
-                        <span className="font-mono-tabular text-xs text-gray-400">({stu.nim})</span>
+                        <span className="font-mono-tabular text-xs text-[var(--text-ink-3)]">({stu.nim})</span>
                       </p>
-                      <p className="text-xs text-gray-500">
+                      <p className="text-xs text-[var(--text-ink-3)]">
                         {att
                           ? att.submittedAt
                             ? `Submitted ${att.submittedAt} · ${answeredCount} answers`
@@ -191,7 +192,7 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({ courseId, sessionI
 
                   <div className="flex items-center gap-3 shrink-0">
                     {att?.score !== undefined && (
-                      <span className="font-mono-tabular text-xs font-semibold text-emerald-700">
+                      <span className="font-mono-tabular text-xs font-semibold text-[var(--semantic-success)]">
                         {att.score} / {totalPoints} pts
                       </span>
                     )}
@@ -203,7 +204,7 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({ courseId, sessionI
                           setScoreDraft(String(att.score ?? Math.round(totalPoints * 0.9)));
                           setLecturerTab('student_mirror');
                         }}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-indigo-700 bg-indigo-50 hover:bg-indigo-100 rounded-lg"
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[var(--brand-text)] bg-[var(--brand-tint)] hover:bg-[var(--brand-tint)] rounded-lg"
                       >
                         <Eye className="w-3.5 h-3.5" />
                         Inspect Read-Only View
@@ -217,9 +218,9 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({ courseId, sessionI
         ) : (
           <div className="space-y-5">
             {/* Read-only Student Selector & Feedback bar */}
-            <div className="bg-amber-50 border border-amber-200 rounded-xl p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+            <div className="bg-[var(--semantic-warning-tint)] border border-[var(--semantic-warning)]/30 rounded-xl p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
               <div className="flex flex-wrap items-center gap-3">
-                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-amber-900">
+                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--semantic-warning)]">
                   <Eye className="w-4 h-4" />
                   Read-Only Mirror:
                 </span>
@@ -232,7 +233,7 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({ courseId, sessionI
                     setFeedbackDraft(att?.feedback ?? '');
                     setScoreDraft(String(att?.score ?? Math.round(totalPoints * 0.9)));
                   }}
-                  className="px-3 py-1.5 text-xs font-medium bg-white border border-amber-300 rounded-lg"
+                  className="px-3 py-1.5 text-xs font-medium bg-[var(--bg-surface)] border border-[var(--semantic-warning)]/30 rounded-lg"
                 >
                   {students.map((s) => (
                     <option key={s.id} value={s.id}>
@@ -240,7 +241,7 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({ courseId, sessionI
                     </option>
                   ))}
                 </select>
-                <span className="text-xs text-amber-800">
+                <span className="text-xs text-[var(--semantic-warning)]">
                   Showing exact screen seen by {mirrorStudent?.name} (editing disabled)
                 </span>
               </div>
@@ -259,18 +260,18 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({ courseId, sessionI
                     max={totalPoints}
                     value={scoreDraft}
                     onChange={(e) => setScoreDraft(e.target.value)}
-                    className="w-16 px-2 py-1.5 text-xs font-mono-tabular bg-white border border-amber-300 rounded-lg"
+                    className="w-16 px-2 py-1.5 text-xs font-mono-tabular bg-[var(--bg-surface)] border border-[var(--semantic-warning)]/30 rounded-lg"
                   />
                   <input
                     type="text"
                     value={feedbackDraft}
                     onChange={(e) => setFeedbackDraft(e.target.value)}
                     placeholder="Short feedback for student..."
-                    className="w-52 px-2.5 py-1.5 text-xs bg-white border border-amber-300 rounded-lg"
+                    className="w-52 px-2.5 py-1.5 text-xs bg-[var(--bg-surface)] border border-[var(--semantic-warning)]/30 rounded-lg"
                   />
                   <button
                     type="submit"
-                    className="px-3 py-1.5 text-xs font-medium bg-gray-900 text-white rounded-lg"
+                    className="px-3 py-1.5 text-xs font-medium bg-[#14181f] dark:bg-[#272e38] dark:border dark:border-[var(--border-strong)] text-white rounded-lg"
                   >
                     Save Feedback
                   </button>
@@ -279,14 +280,25 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({ courseId, sessionI
             </div>
 
             <div className="space-y-4">
-              {session.elements.map((el, idx) => (
-                <ActivityElementRenderer
-                  key={el.id}
-                  element={el}
-                  index={idx}
-                  value={activeMirrorAttempt?.answers[el.id]}
-                  readOnly
-                />
+              {groupElementsIntoRows(session.elements).map((row) => (
+                <div
+                  key={row.id}
+                  className={
+                    row.isTwoCol
+                      ? 'grid grid-cols-1 md:grid-cols-2 gap-4 items-stretch'
+                      : 'grid grid-cols-1 gap-4'
+                  }
+                >
+                  {row.items.map(({ element: el, index: idx }) => (
+                    <ActivityElementRenderer
+                      key={el.id}
+                      element={el}
+                      index={idx}
+                      value={activeMirrorAttempt?.answers[el.id]}
+                      readOnly
+                    />
+                  ))}
+                </div>
               ))}
             </div>
           </div>
@@ -303,7 +315,7 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({ courseId, sessionI
       <div className="flex flex-wrap items-center justify-between gap-4">
         <button
           onClick={() => navigate({ view: 'course', courseId: course.id, tab: 'live' })}
-          className="inline-flex items-center gap-1.5 text-sm font-medium text-gray-600 hover:text-gray-900"
+          className="inline-flex items-center gap-1.5 text-sm font-medium text-[var(--text-ink-2)] hover:text-[var(--text-ink)]"
         >
           <ArrowLeft className="w-4 h-4" />
           <span>{course.code} · Live Classes</span>
@@ -315,53 +327,53 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({ courseId, sessionI
             onClick={() => setOfflineSim((o) => !o)}
             className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border ${
               offlineSim
-                ? 'bg-amber-50 text-amber-900 border-amber-200'
-                : 'bg-white text-gray-600 border-gray-200 hover:bg-gray-50'
+                ? 'bg-[var(--semantic-warning-tint)] text-[var(--semantic-warning)] border-[var(--semantic-warning)]/30'
+                : 'bg-[var(--bg-surface)] text-[var(--text-ink-2)] border-[var(--border-subtle)] hover:bg-[var(--bg-surface-2)]'
             }`}
           >
-            {offlineSim ? <WifiOff className="w-3.5 h-3.5" /> : <Wifi className="w-3.5 h-3.5 text-emerald-600" />}
+            {offlineSim ? <WifiOff className="w-3.5 h-3.5" /> : <Wifi className="w-3.5 h-3.5 text-[var(--semantic-success)]" />}
             <span>{offlineSim ? 'Offline (Drafts queued locally)' : 'Connected · Autosaving'}</span>
           </button>
         </div>
       </div>
 
       {/* Session Header */}
-      <header className="bg-white border border-gray-200 rounded-xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <header className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div className="space-y-1">
-          <p className="text-xs text-gray-500">
+          <p className="text-xs text-[var(--text-ink-3)]">
             {course.code} · {session.joinWindowLabel} · Complete activities in any order
           </p>
-          <h1 className="text-xl font-bold text-gray-900">{session.title}</h1>
+          <h1 className="text-xl font-bold text-[var(--text-ink)]">{session.title}</h1>
         </div>
 
         {!myAttempt ? (
           <button
             onClick={() => checkInLiveSession(session.id)}
-            className="px-5 py-2.5 bg-indigo-700 hover:bg-indigo-800 text-white text-sm font-medium rounded-lg whitespace-nowrap"
+            className="px-5 py-2.5 bg-[var(--brand-action)] hover:bg-[var(--brand-action-hover)] text-white text-sm font-medium rounded-lg whitespace-nowrap"
           >
             Check In & Start
           </button>
         ) : isSubmitted ? (
           <div className="text-right">
-            <p className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 px-3 py-1 rounded-full">
+            <p className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--semantic-success)] bg-[var(--semantic-success-tint)] border border-[var(--semantic-success)]/30 px-3 py-1 rounded-full">
               <CheckCircle2 className="w-3.5 h-3.5" />
               Submitted {myAttempt.submittedAt}
             </p>
             {myAttempt.score !== undefined && (
-              <p className="font-mono-tabular text-sm font-bold text-gray-900 mt-1">
+              <p className="font-mono-tabular text-sm font-bold text-[var(--text-ink)] mt-1">
                 Result: {myAttempt.score} / {totalPoints} pts
               </p>
             )}
           </div>
         ) : (
           <div className="flex items-center gap-3">
-            <span className="inline-flex items-center gap-1.5 text-xs text-gray-500 font-mono-tabular">
-              <Save className="w-3.5 h-3.5 text-emerald-600" />
+            <span className="inline-flex items-center gap-1.5 text-xs text-[var(--text-ink-3)] font-mono-tabular">
+              <Save className="w-3.5 h-3.5 text-[var(--semantic-success)]" />
               Saved {myAttempt.lastSavedAt}
             </span>
             <button
               onClick={() => submitLiveSession(session.id)}
-              className="inline-flex items-center gap-1.5 px-4 py-2 bg-indigo-700 hover:bg-indigo-800 text-white text-sm font-medium rounded-lg whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 px-4 py-2 bg-[var(--brand-action)] hover:bg-[var(--brand-action-hover)] text-white text-sm font-medium rounded-lg whitespace-nowrap"
             >
               <Send className="w-4 h-4" />
               Submit Class Work
@@ -372,14 +384,14 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({ courseId, sessionI
 
       {/* Autosave Draft Recovery Banner */}
       {hasRecoverableDraft && !isSubmitted && (
-        <div className="p-4 bg-indigo-50 border border-indigo-200 rounded-xl flex flex-wrap items-center justify-between gap-3 text-sm text-indigo-950">
+        <div className="p-4 bg-[var(--brand-tint)] border border-[var(--brand-action)]/25 rounded-xl flex flex-wrap items-center justify-between gap-3 text-sm text-[var(--text-ink)]">
           <div className="flex items-center gap-2">
-            <RefreshCw className="w-4 h-4 text-indigo-700 shrink-0" />
+            <RefreshCw className="w-4 h-4 text-[var(--brand-text)] shrink-0" />
             <span>Autosaved answers from a previous connection or tab were detected.</span>
           </div>
           <button
             onClick={handleRecoverDraft}
-            className="px-3 py-1.5 text-xs font-medium bg-indigo-700 text-white rounded-lg"
+            className="px-3 py-1.5 text-xs font-medium bg-[var(--brand-action)] text-white rounded-lg"
           >
             Recover Answers
           </button>
@@ -388,8 +400,8 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({ courseId, sessionI
 
       {/* Post-class Lecturer Feedback */}
       {isSubmitted && myAttempt?.feedback && (
-        <div className="p-4 bg-emerald-50 border border-emerald-200 rounded-xl text-sm text-emerald-950">
-          <p className="text-xs font-semibold text-emerald-800">Lecturer Feedback</p>
+        <div className="p-4 bg-[var(--semantic-success-tint)] border border-[var(--semantic-success)]/30 rounded-xl text-sm text-emerald-950">
+          <p className="text-xs font-semibold text-[var(--semantic-success)]">Lecturer Feedback</p>
           <p className="mt-1">{myAttempt.feedback}</p>
         </div>
       )}
@@ -405,8 +417,8 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({ courseId, sessionI
                 href={`#live-el-${el.id}`}
                 className={`px-2.5 py-1 rounded-md text-xs font-mono-tabular border transition-colors ${
                   answered
-                    ? 'bg-emerald-50 border-emerald-300 text-emerald-900'
-                    : 'bg-white border-gray-200 text-gray-600 hover:bg-gray-50'
+                    ? 'bg-[var(--semantic-success-tint)] border-[var(--semantic-success)]/30 text-[var(--semantic-success)]'
+                    : 'bg-[var(--bg-surface)] border-[var(--border-subtle)] text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)]'
                 }`}
               >
                 {idx + 1}
@@ -418,32 +430,43 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({ courseId, sessionI
 
       {/* Activity Canvas */}
       {!myAttempt ? (
-        <div className="bg-white border border-gray-200 rounded-xl p-10 text-center space-y-3">
-          <p className="text-base font-semibold text-gray-900">
+        <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl p-10 text-center space-y-3">
+          <p className="text-base font-semibold text-[var(--text-ink)]">
             Join window is open ({session.elements.length} activities · {totalPoints} pts)
           </p>
-          <p className="text-sm text-gray-500 max-w-md mx-auto">
+          <p className="text-sm text-[var(--text-ink-3)] max-w-md mx-auto">
             Check in to record your attendance and unlock all interactive elements with automatic
             saving.
           </p>
           <button
             onClick={() => checkInLiveSession(session.id)}
-            className="px-5 py-2.5 bg-indigo-700 hover:bg-indigo-800 text-white text-sm font-medium rounded-lg"
+            className="px-5 py-2.5 bg-[var(--brand-action)] hover:bg-[var(--brand-action-hover)] text-white text-sm font-medium rounded-lg"
           >
             Check In Now
           </button>
         </div>
       ) : (
         <div className="space-y-4">
-          {session.elements.map((el, idx) => (
-            <div key={el.id} id={`live-el-${el.id}`}>
-              <ActivityElementRenderer
-                element={el}
-                index={idx}
-                value={myAttempt.answers[el.id]}
-                onChange={(val) => saveLiveAnswer(session.id, el.id, val)}
-                showResults={isSubmitted}
-              />
+          {groupElementsIntoRows(session.elements).map((row) => (
+            <div
+              key={row.id}
+              className={
+                row.isTwoCol
+                  ? 'grid grid-cols-1 md:grid-cols-2 gap-4 items-stretch'
+                  : 'grid grid-cols-1 gap-4'
+              }
+            >
+              {row.items.map(({ element: el, index: idx }) => (
+                <div key={el.id} id={`live-el-${el.id}`} className="min-w-0">
+                  <ActivityElementRenderer
+                    element={el}
+                    index={idx}
+                    value={myAttempt.answers[el.id]}
+                    onChange={(val) => saveLiveAnswer(session.id, el.id, val)}
+                    showResults={isSubmitted}
+                  />
+                </div>
+              ))}
             </div>
           ))}
 
@@ -451,7 +474,7 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({ courseId, sessionI
             <div className="pt-2 flex justify-end">
               <button
                 onClick={() => submitLiveSession(session.id)}
-                className="inline-flex items-center gap-2 px-5 py-2.5 bg-indigo-700 hover:bg-indigo-800 text-white text-sm font-medium rounded-lg"
+                className="inline-flex items-center gap-2 px-5 py-2.5 bg-[var(--brand-action)] hover:bg-[var(--brand-action-hover)] text-white text-sm font-medium rounded-lg"
               >
                 <Send className="w-4 h-4" />
                 Submit Live Class Work

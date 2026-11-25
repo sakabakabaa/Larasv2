@@ -1,0 +1,54 @@
+import React from 'react';
+import { Moon, Sun } from 'lucide-react';
+import { useTheme } from '../context/ThemeContext';
+
+interface ThemeToggleProps {
+  variant?: 'icon' | 'row';
+  className?: string;
+}
+
+export const ThemeToggle: React.FC<ThemeToggleProps> = ({
+  variant = 'icon',
+  className = '',
+}) => {
+  const { isDark, toggleTheme } = useTheme();
+
+  if (variant === 'row') {
+    return (
+      <button
+        type="button"
+        onClick={toggleTheme}
+        aria-label={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
+        className={`w-full flex items-center justify-between gap-2.5 px-3 py-2 rounded-xl text-[13px] font-medium text-[var(--text-ink-2)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] transition-colors whitespace-nowrap ${className}`}
+      >
+        <span className="flex items-center gap-2.5">
+          {isDark ? (
+            <Sun className="w-4 h-4 text-[var(--semantic-warning)] shrink-0" />
+          ) : (
+            <Moon className="w-4 h-4 text-[var(--text-ink-2)] shrink-0" />
+          )}
+          <span>{isDark ? 'Light Mode' : 'Dark Mode'}</span>
+        </span>
+        <span className="text-[11px] font-mono-tabular text-[var(--text-ink-3)]">
+          {isDark ? 'Dark' : 'Light'}
+        </span>
+      </button>
+    );
+  }
+
+  return (
+    <button
+      type="button"
+      onClick={toggleTheme}
+      title={isDark ? 'Switch to Light mode' : 'Switch to Dark mode'}
+      aria-label={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
+      className={`inline-flex items-center justify-center w-9 h-9 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-ink-2)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] transition-colors shrink-0 ${className}`}
+    >
+      {isDark ? (
+        <Sun className="w-4 h-4 text-[var(--semantic-warning)]" />
+      ) : (
+        <Moon className="w-4 h-4" />
+      )}
+    </button>
+  );
+};

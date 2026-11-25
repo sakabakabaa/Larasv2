@@ -6,11 +6,14 @@ import {
   HelpCircle,
   KeyRound,
   MailCheck,
+  Moon,
   RefreshCw,
   Send,
   Shield,
+  Sun,
 } from 'lucide-react';
 import { useLMS } from '../context/LMSContext';
+import { useTheme } from '../context/ThemeContext';
 import { LanguageCode } from '../types/lms';
 import { apiRequest } from '../utils/apiClient';
 import { downloadTextFile } from '../utils/formatters';
@@ -18,16 +21,34 @@ import { downloadTextFile } from '../utils/formatters';
 // ==========================================
 // 1. USER SETTINGS VIEW
 // ==========================================
-export const UserSettingsView: React.FC = () => {
-  const { authUser, sessionExpiresAt, updateUserSettings, changePassword, pushToast } = useLMS();
+export const UserSettingsView: React.FC<{
+  activeSection?: 'profile' | 'security' | 'sessions';
+}> = ({ activeSection = 'profile' }) => {
+  const {
+    authUser,
+    sessionExpiresAt,
+    updateUserSettings,
+    resendEmailVerification,
+    changePassword,
+    navigate,
+    pushToast,
+  } = useLMS();
+  const { theme, setTheme } = useTheme();
   const [name, setName] = useState(authUser?.name ?? '');
   const [language, setLanguage] = useState<LanguageCode>(authUser?.language ?? 'en');
   const [recoveryEmail, setRecoveryEmail] = useState(authUser?.recoveryEmail ?? '');
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [saving, setSaving] = useState(false);
+  const [sendingVerify, setSendingVerify] = useState<'primary_email' | 'recovery_email' | null>(null);
 
   if (!authUser) return null;
+
+  const sections: { id: 'profile' | 'security' | 'sessions'; label: string }[] = [
+    { id: 'profile', label: 'Profile & Language' },
+    { id: 'security', label: 'Password & Security' },
+    { id: 'sessions', label: 'Active Session' },
+  ];
 
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -38,6 +59,17 @@ export const UserSettingsView: React.FC = () => {
       pushToast(err instanceof Error ? err.message : 'Failed to save settings.', 'error');
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleSendVerify = async (purpose: 'primary_email' | 'recovery_email') => {
+    setSendingVerify(purpose);
+    try {
+      await resendEmailVerification(purpose);
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : 'Could not send verification link.', 'error');
+    } finally {
+      setSendingVerify(null);
     }
   };
 
@@ -57,143 +89,252 @@ export const UserSettingsView: React.FC = () => {
   };
 
   return (
-    <div className="max-w-3xl mx-auto px-5 sm:px-8 py-8 space-y-6">
-      <header>
-        <p className="text-xs font-medium uppercase tracking-wider text-gray-500">
-          Account & Preferences
-        </p>
-        <h1 className="text-2xl font-semibold text-gray-900 tracking-tight mt-1">Settings</h1>
+    <div className="max-w-3xl mx-auto px-5 sm:px-8 pt-4 pb-10 space-y-6">
+      <header className="flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-bold text-[var(--text-ink)] tracking-tight">Settings</h1>
+          <p className="text-xs font-medium text-[var(--text-ink-3)] mt-1">
+            {authUser.email}
+            {authUser.nim ? ` · NIM ${authUser.nim}` : ''} ·{' '}
+            {authUser.role === 'dosen' ? 'Lecturer' : 'Student'}
+          </p>
+        </div>
+
+        <div
+          role="tablist"
+          aria-label="Settings sections"
+          className="inline-flex items-center gap-1 p-1 rounded-2xl bg-[var(--bg-surface)] shadow-[0_8px_24px_rgba(15,23,42,0.06)]"
+        >
+          {sections.map((tab) => {
+            const selected = activeSection === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={selected}
+                onClick={() => navigate({ view: 'settings', section: tab.id })}
+                className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-colors whitespace-nowrap ${
+                  selected
+                    ? 'bg-[var(--brand-action)] text-white shadow-[0_4px_12px_rgba(179,38,30,0.25)]'
+                    : 'text-[var(--text-ink-3)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)]'
+                }`}
+              >
+                {tab.label}
+              </button>
+            );
+          })}
+        </div>
       </header>
 
       {/* Profile & Language */}
-      <form onSubmit={handleSaveProfile} className="bg-white border border-gray-200 rounded-xl p-6 space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-gray-100">
-          <div>
-            <h2 className="text-sm font-semibold text-gray-900">Profile & Instruction Language</h2>
-            <p className="text-xs text-gray-500">
-              {authUser.email} {authUser.nim ? `· NIM ${authUser.nim}` : ''} · Role:{' '}
-              {authUser.role === 'dosen' ? 'Dosen (Lecturer)' : 'Mahasiswa (Student)'}
-            </p>
+      {activeSection === 'profile' && (
+        <form onSubmit={handleSaveProfile} className="bento-card p-6 space-y-5">
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-4 border-b border-[var(--border-subtle)]">
+            <div>
+              <h2 className="text-sm font-semibold text-[var(--text-ink)]">
+                Profile & Instruction Language
+              </h2>
+              <p className="text-xs text-[var(--text-ink-3)] mt-0.5">
+                Update how your name appears in courses and choose your preferred instruction language.
+              </p>
+            </div>
+            {authUser.emailVerified ? (
+              <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--semantic-success)]">
+                <CheckCircle2 className="w-3.5 h-3.5" />
+                Email Verified
+              </span>
+            ) : (
+              <button
+                type="button"
+                disabled={sendingVerify === 'primary_email'}
+                onClick={() => void handleSendVerify('primary_email')}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold bg-[var(--semantic-warning-tint)] text-[var(--semantic-warning)] hover:bg-[var(--semantic-warning-tint)] disabled:opacity-50 transition-colors"
+              >
+                <MailCheck className="w-3.5 h-3.5" />
+                {sendingVerify === 'primary_email' ? 'Sending…' : 'Send Verification Link'}
+              </button>
+            )}
           </div>
-          {authUser.emailVerified ? (
-            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium bg-emerald-50 text-emerald-800 border border-emerald-200">
-              <CheckCircle2 className="w-3.5 h-3.5" />
-              Email Verified
-            </span>
-          ) : (
-            <button
-              type="button"
-              onClick={() => updateUserSettings({ verifyEmail: true })}
-              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-medium bg-amber-50 text-amber-800 border border-amber-200 hover:bg-amber-100"
-            >
-              <MailCheck className="w-3.5 h-3.5" />
-              Verify Email Now
-            </button>
-          )}
-        </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <div>
-            <label className="block text-xs font-medium text-gray-700 mb-1">Display name</label>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label className="block text-xs font-medium text-[var(--text-ink-2)] mb-1.5">
+                Display name
+              </label>
+              <input
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                className="w-full px-3.5 py-2.5 rounded-xl border border-[var(--border-subtle)] text-sm focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]/40 focus:border-[var(--brand-action)]"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-[var(--text-ink-2)] mb-1.5">
+                Preferred instruction language
+              </label>
+              <select
+                value={language}
+                onChange={(e) => setLanguage(e.target.value as LanguageCode)}
+                className="w-full px-3.5 py-2.5 rounded-xl border border-[var(--border-subtle)] text-sm bg-[var(--bg-surface)] focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]/40 focus:border-[var(--brand-action)]"
+              >
+                <option value="id">Bahasa Indonesia (ID)</option>
+                <option value="en">English (EN)</option>
+                <option value="de">Deutsch (DE)</option>
+              </select>
+            </div>
+          </div>
+
+          <div className="space-y-1.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label className="block text-xs font-medium text-[var(--text-ink-2)]">
+                Recovery email (must be verified by link before password resets)
+              </label>
+              {authUser.recoveryEmail &&
+                (authUser.recoveryEmailVerified ? (
+                  <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[var(--semantic-success)]">
+                    <CheckCircle2 className="w-3 h-3" />
+                    Verified
+                  </span>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={sendingVerify === 'recovery_email'}
+                    onClick={() => void handleSendVerify('recovery_email')}
+                    className="text-[11px] font-semibold text-[var(--semantic-warning)] hover:text-amber-900 disabled:opacity-50"
+                  >
+                    {sendingVerify === 'recovery_email'
+                      ? 'Sending link…'
+                      : 'Pending verification · Resend link'}
+                  </button>
+                ))}
+            </div>
             <input
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              className="w-full px-3 py-2 rounded-lg border border-gray-300 text-sm"
+              type="email"
+              value={recoveryEmail}
+              onChange={(e) => setRecoveryEmail(e.target.value)}
+              placeholder="you@laraslernen.com"
+              className="w-full px-3.5 py-2.5 rounded-xl bg-[var(--bg-surface-2)] text-[var(--text-ink)] border border-[var(--border-subtle)] text-sm focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]/40 focus:border-[var(--brand-action)]"
             />
           </div>
-          <div>
-            <label className="block text-xs font-medium text-gray-700 mb-1">
-              Preferred instruction language
-            </label>
-            <select
-              value={language}
-              onChange={(e) => setLanguage(e.target.value as LanguageCode)}
-              className="w-full px-3 py-2 rounded-lg border border-gray-300 text-sm bg-white"
-            >
-              <option value="id">Bahasa Indonesia (ID)</option>
-              <option value="en">English (EN)</option>
-              <option value="de">Deutsch (DE)</option>
-            </select>
+
+          {/* Workspace Appearance (Light / Dark) */}
+          <div className="pt-4 border-t border-[var(--border-subtle)] flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <p className="text-xs font-semibold text-[var(--text-ink)]">Appearance</p>
+              <p className="text-[11px] text-[var(--text-ink-3)] mt-0.5">
+                Choose between LARAS Light (default) and Dark theme across all open tabs.
+              </p>
+            </div>
+            <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-[var(--bg-surface-2)] border border-[var(--border-subtle)]">
+              <button
+                type="button"
+                onClick={() => setTheme('light')}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
+                  theme === 'light'
+                    ? 'bg-[var(--bg-surface)] text-[var(--text-ink)] shadow-xs border border-[var(--border-subtle)]'
+                    : 'text-[var(--text-ink-3)] hover:text-[var(--text-ink)]'
+                }`}
+              >
+                <Sun className="w-3.5 h-3.5" />
+                <span>Light</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setTheme('dark')}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
+                  theme === 'dark'
+                    ? 'bg-[var(--bg-surface)] text-[var(--text-ink)] shadow-xs border border-[var(--border-subtle)]'
+                    : 'text-[var(--text-ink-3)] hover:text-[var(--text-ink)]'
+                }`}
+              >
+                <Moon className="w-3.5 h-3.5" />
+                <span>Dark</span>
+              </button>
+            </div>
           </div>
-        </div>
 
-        <div>
-          <label className="block text-xs font-medium text-gray-700 mb-1">
-            Recovery email (optional — for 30-minute self-service reset links)
-          </label>
-          <input
-            type="email"
-            value={recoveryEmail}
-            onChange={(e) => setRecoveryEmail(e.target.value)}
-            placeholder="you@personal-email.com"
-            className="w-full px-3 py-2 rounded-lg border border-gray-300 text-sm"
-          />
-        </div>
-
-        <div className="flex justify-end">
-          <button
-            type="submit"
-            disabled={saving}
-            className="px-4 py-2 rounded-lg text-xs font-medium bg-indigo-700 text-white hover:bg-indigo-800 disabled:opacity-50"
-          >
-            {saving ? 'Saving...' : 'Save Preferences'}
-          </button>
-        </div>
-      </form>
+          <div className="flex justify-end">
+            <button
+              type="submit"
+              disabled={saving}
+              className="px-5 py-2.5 rounded-xl text-xs font-semibold btn-brand transition-colors disabled:opacity-50"
+            >
+              {saving ? 'Saving...' : 'Save Preferences'}
+            </button>
+          </div>
+        </form>
+      )}
 
       {/* Change Password */}
-      <form onSubmit={handlePasswordSubmit} className="bg-white border border-gray-200 rounded-xl p-6 space-y-4">
-        <div className="flex items-center gap-2">
-          <KeyRound className="w-4 h-4 text-indigo-700" />
-          <h2 className="text-sm font-semibold text-gray-900">Change Password</h2>
-        </div>
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <div>
-            <label className="block text-xs font-medium text-gray-700 mb-1">Current password</label>
-            <input
-              type="password"
-              required
-              value={currentPassword}
-              onChange={(e) => setCurrentPassword(e.target.value)}
-              className="w-full px-3 py-2 rounded-lg border border-gray-300 text-sm"
-            />
+      {activeSection === 'security' && (
+        <form onSubmit={handlePasswordSubmit} className="bento-card p-6 space-y-5">
+          <div className="flex items-center gap-2 pb-4 border-b border-[var(--border-subtle)]">
+            <KeyRound className="w-4 h-4 text-[var(--brand-text)]" />
+            <div>
+              <h2 className="text-sm font-semibold text-[var(--text-ink)]">Change Password</h2>
+              <p className="text-xs text-[var(--text-ink-3)] mt-0.5">
+                Choose a strong password with at least 8 characters.
+              </p>
+            </div>
           </div>
-          <div>
-            <label className="block text-xs font-medium text-gray-700 mb-1">
-              New password (min 8 chars)
-            </label>
-            <input
-              type="password"
-              required
-              minLength={8}
-              value={newPassword}
-              onChange={(e) => setNewPassword(e.target.value)}
-              className="w-full px-3 py-2 rounded-lg border border-gray-300 text-sm"
-            />
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label className="block text-xs font-medium text-[var(--text-ink-2)] mb-1.5">
+                Current password
+              </label>
+              <input
+                type="password"
+                required
+                value={currentPassword}
+                onChange={(e) => setCurrentPassword(e.target.value)}
+                className="w-full px-3.5 py-2.5 rounded-xl border border-[var(--border-subtle)] text-sm focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]/40 focus:border-[var(--brand-action)]"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-[var(--text-ink-2)] mb-1.5">
+                New password (min 8 chars)
+              </label>
+              <input
+                type="password"
+                required
+                minLength={8}
+                value={newPassword}
+                onChange={(e) => setNewPassword(e.target.value)}
+                className="w-full px-3.5 py-2.5 rounded-xl border border-[var(--border-subtle)] text-sm focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]/40 focus:border-[var(--brand-action)]"
+              />
+            </div>
           </div>
-        </div>
-        <div className="flex justify-end">
-          <button
-            type="submit"
-            className="px-4 py-2 rounded-lg text-xs font-medium bg-gray-900 text-white hover:bg-gray-800"
-          >
-            Update Password
-          </button>
-        </div>
-      </form>
+          <div className="flex justify-end">
+            <button
+              type="submit"
+              className="px-5 py-2.5 rounded-full text-xs font-semibold bg-[#14181f] dark:bg-[#272e38] dark:border dark:border-[var(--border-strong)] text-white hover:bg-[#20252e] dark:hover:bg-[#323b48] transition-colors"
+            >
+              Update Password
+            </button>
+          </div>
+        </form>
+      )}
 
       {/* Session Info */}
-      <section className="bg-white border border-gray-200 rounded-xl p-5 text-xs text-gray-600 space-y-1">
-        <p className="font-semibold text-gray-900">Active Session</p>
-        <p>
-          Long-lived 1-year session renews silently on activity and syncs sign-in/sign-out across browser tabs.
-        </p>
-        {sessionExpiresAt && (
-          <p className="font-mono text-gray-500">
-            Current expiry: {new Date(sessionExpiresAt).toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' })}
+      {activeSection === 'sessions' && (
+        <section className="bento-card p-6 text-xs text-[var(--text-ink-2)] space-y-2.5">
+          <h2 className="text-sm font-semibold text-[var(--text-ink)]">Active Session</h2>
+          <p className="leading-relaxed">
+            Long-lived 1-year session renews silently on activity and syncs sign-in and sign-out
+            across open browser tabs.
           </p>
-        )}
-      </section>
+          {sessionExpiresAt && (
+            <p className="font-mono-tabular text-[var(--text-ink-3)] pt-1">
+              Current expiry:{' '}
+              {new Date(sessionExpiresAt).toLocaleDateString('en-US', {
+                year: 'numeric',
+                month: 'long',
+                day: 'numeric',
+              })}
+            </p>
+          )}
+        </section>
+      )}
     </div>
   );
 };
@@ -231,53 +372,53 @@ export const HelpReportView: React.FC = () => {
     <div className="max-w-3xl mx-auto px-5 sm:px-8 py-8 space-y-6">
       <header className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <p className="text-xs font-medium uppercase tracking-wider text-gray-500">
+          <p className="text-xs font-medium uppercase tracking-wider text-[var(--text-ink-3)]">
             Support & Guidance
           </p>
-          <h1 className="text-2xl font-semibold text-gray-900 tracking-tight mt-1">
+          <h1 className="text-2xl font-semibold text-[var(--text-ink)] tracking-tight mt-1">
             Help & Problem Report
           </h1>
         </div>
         <button
           type="button"
           onClick={() => setTourOpen(true)}
-          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-medium border border-gray-200 bg-white text-gray-700 hover:bg-gray-50"
+          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-medium border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)]"
         >
-          <Compass className="w-3.5 h-3.5 text-indigo-700" />
+          <Compass className="w-3.5 h-3.5 text-[var(--brand-text)]" />
           Replay Welcome Tour
         </button>
       </header>
 
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
-        <div className="bg-white border border-gray-200 rounded-xl p-4 space-y-1.5">
-          <p className="font-semibold text-gray-900 flex items-center gap-1.5">
-            <HelpCircle className="w-4 h-4 text-indigo-700" />
+        <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl p-4 space-y-1.5">
+          <p className="font-semibold text-[var(--text-ink)] flex items-center gap-1.5">
+            <HelpCircle className="w-4 h-4 text-[var(--brand-text)]" />
             Lost connection during a Live Class?
           </p>
-          <p className="text-gray-600 leading-relaxed">
+          <p className="text-[var(--text-ink-2)] leading-relaxed">
             Every answer autosaves locally and recovers automatically when you reopen the tab or reconnect.
           </p>
         </div>
-        <div className="bg-white border border-gray-200 rounded-xl p-4 space-y-1.5">
-          <p className="font-semibold text-gray-900 flex items-center gap-1.5">
-            <HelpCircle className="w-4 h-4 text-indigo-700" />
+        <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl p-4 space-y-1.5">
+          <p className="font-semibold text-[var(--text-ink)] flex items-center gap-1.5">
+            <HelpCircle className="w-4 h-4 text-[var(--brand-text)]" />
             Need a password reset?
           </p>
-          <p className="text-gray-600 leading-relaxed">
+          <p className="text-[var(--text-ink-2)] leading-relaxed">
             Use &ldquo;Forgot password&rdquo; on the sign-in screen for a 30-minute link, or ask your lecturer for a one-time NIM reset link.
           </p>
         </div>
       </div>
 
-      <form onSubmit={handleReport} className="bg-white border border-gray-200 rounded-xl p-6 space-y-4">
-        <h2 className="text-sm font-semibold text-gray-900">Report a Problem</h2>
+      <form onSubmit={handleReport} className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl p-6 space-y-4">
+        <h2 className="text-sm font-semibold text-[var(--text-ink)]">Report a Problem</h2>
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
           <div>
-            <label className="block text-xs font-medium text-gray-700 mb-1">Area</label>
+            <label className="block text-xs font-medium text-[var(--text-ink-2)] mb-1">Area</label>
             <select
               value={category}
               onChange={(e) => setCategory(e.target.value)}
-              className="w-full px-3 py-2 rounded-lg border border-gray-300 text-sm bg-white"
+              className="w-full px-3 py-2 rounded-lg border border-[var(--border-strong)] text-sm bg-[var(--bg-surface)]"
             >
               <option value="Live Class">Live Class</option>
               <option value="Assignments (Tugas)">Assignments (Tugas)</option>
@@ -287,31 +428,31 @@ export const HelpReportView: React.FC = () => {
             </select>
           </div>
           <div className="sm:col-span-2">
-            <label className="block text-xs font-medium text-gray-700 mb-1">Short summary</label>
+            <label className="block text-xs font-medium text-[var(--text-ink-2)] mb-1">Short summary</label>
             <input
               required
               value={summary}
               onChange={(e) => setSummary(e.target.value)}
               placeholder="Briefly describe what went wrong"
-              className="w-full px-3 py-2 rounded-lg border border-gray-300 text-sm"
+              className="w-full px-3 py-2 rounded-lg border border-[var(--border-strong)] text-sm"
             />
           </div>
         </div>
         <div>
-          <label className="block text-xs font-medium text-gray-700 mb-1">Details</label>
+          <label className="block text-xs font-medium text-[var(--text-ink-2)] mb-1">Details</label>
           <textarea
             rows={4}
             value={details}
             onChange={(e) => setDetails(e.target.value)}
             placeholder="Include course code, activity name, or steps to reproduce..."
-            className="w-full px-3 py-2 rounded-lg border border-gray-300 text-sm"
+            className="w-full px-3 py-2 rounded-lg border border-[var(--border-strong)] text-sm"
           />
         </div>
         <div className="flex justify-end">
           <button
             type="submit"
             disabled={busy}
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-medium bg-indigo-700 text-white hover:bg-indigo-800 disabled:opacity-50"
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-medium bg-[var(--brand-action)] text-white hover:bg-[var(--brand-action-hover)] disabled:opacity-50"
           >
             <Send className="w-3.5 h-3.5" />
             {busy ? 'Submitting...' : 'Submit Report'}
@@ -369,11 +510,11 @@ export const AuditLogsView: React.FC = () => {
     <div className="max-w-6xl mx-auto px-5 sm:px-8 py-8 space-y-5">
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <p className="text-xs font-medium uppercase tracking-wider text-gray-500">
+          <p className="text-xs font-medium uppercase tracking-wider text-[var(--text-ink-3)]">
             Accountability & Compliance
           </p>
-          <h1 className="text-2xl font-semibold text-gray-900 tracking-tight mt-1 flex items-center gap-2">
-            <Shield className="w-6 h-6 text-indigo-700" />
+          <h1 className="text-2xl font-semibold text-[var(--text-ink)] tracking-tight mt-1 flex items-center gap-2">
+            <Shield className="w-6 h-6 text-[var(--brand-text)]" />
             Audit Logs
           </h1>
         </div>
@@ -381,7 +522,7 @@ export const AuditLogsView: React.FC = () => {
           <select
             value={catFilter}
             onChange={(e) => setCatFilter(e.target.value)}
-            className="px-3 py-1.5 rounded-lg border border-gray-200 bg-white text-xs font-medium text-gray-700"
+            className="px-3 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-medium text-[var(--text-ink-2)]"
           >
             <option value="all">All categories</option>
             <option value="auth">Accounts & Auth</option>
@@ -393,7 +534,7 @@ export const AuditLogsView: React.FC = () => {
           <button
             type="button"
             onClick={loadLogs}
-            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-gray-200 bg-white text-xs text-gray-700 hover:bg-gray-50"
+            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)]"
           >
             <RefreshCw className="w-3.5 h-3.5" />
             Refresh
@@ -401,7 +542,7 @@ export const AuditLogsView: React.FC = () => {
           <button
             type="button"
             onClick={handleExport}
-            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-indigo-700 text-white text-xs font-medium hover:bg-indigo-800"
+            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[var(--brand-action)] text-white text-xs font-medium hover:bg-[var(--brand-action-hover)]"
           >
             <Download className="w-3.5 h-3.5" />
             Export JSON
@@ -409,13 +550,13 @@ export const AuditLogsView: React.FC = () => {
         </div>
       </header>
 
-      <div className="bg-white border border-gray-200 rounded-xl overflow-hidden">
+      <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl overflow-hidden">
         {loading ? (
-          <p className="p-8 text-center text-xs text-gray-500">Loading audit events...</p>
+          <p className="p-8 text-center text-xs text-[var(--text-ink-3)]">Loading audit events...</p>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
-              <thead className="bg-gray-50 border-b border-gray-200 text-gray-500 uppercase tracking-wider text-[11px]">
+              <thead className="bg-[var(--bg-surface-2)] border-b border-[var(--border-subtle)] text-[var(--text-ink-3)] uppercase tracking-wider text-[11px]">
                 <tr>
                   <th className="py-3 px-4 font-medium">Time</th>
                   <th className="py-3 px-4 font-medium">Category</th>
@@ -424,10 +565,10 @@ export const AuditLogsView: React.FC = () => {
                   <th className="py-3 px-4 font-medium">Details</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-gray-100">
+              <tbody className="divide-y divide-[var(--border-subtle)]">
                 {visibleLogs.map((log) => (
-                  <tr key={log.id} className="hover:bg-gray-50/70">
-                    <td className="py-3 px-4 font-mono text-[11px] text-gray-500 whitespace-nowrap">
+                  <tr key={log.id} className="hover:bg-[var(--bg-surface-2)]/70">
+                    <td className="py-3 px-4 font-mono text-[11px] text-[var(--text-ink-3)] whitespace-nowrap">
                       {new Date(log.timestamp).toLocaleString('en-US', {
                         month: 'short',
                         day: 'numeric',
@@ -436,18 +577,18 @@ export const AuditLogsView: React.FC = () => {
                       })}
                     </td>
                     <td className="py-3 px-4">
-                      <span className="px-2 py-0.5 rounded bg-gray-100 text-gray-700 font-mono text-[10px] uppercase">
+                      <span className="px-2 py-0.5 rounded bg-[var(--bg-surface-3)] text-[var(--text-ink-2)] font-mono text-[10px] uppercase">
                         {log.category}
                       </span>
                     </td>
-                    <td className="py-3 px-4 whitespace-nowrap font-medium text-gray-900">
+                    <td className="py-3 px-4 whitespace-nowrap font-medium text-[var(--text-ink)]">
                       {log.actorName}
                     </td>
                     <td className="py-3 px-4">
-                      <p className="font-medium text-gray-900">{log.action}</p>
-                      <p className="text-gray-500">{log.target}</p>
+                      <p className="font-medium text-[var(--text-ink)]">{log.action}</p>
+                      <p className="text-[var(--text-ink-3)]">{log.target}</p>
                     </td>
-                    <td className="py-3 px-4 text-gray-600">{log.details}</td>
+                    <td className="py-3 px-4 text-[var(--text-ink-2)]">{log.details}</td>
                   </tr>
                 ))}
               </tbody>

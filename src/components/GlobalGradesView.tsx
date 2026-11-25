@@ -26,17 +26,17 @@ export const GlobalGradesView: React.FC = () => {
     <div className="max-w-5xl mx-auto px-5 sm:px-8 py-8 space-y-6">
       <header className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
-          <p className="text-xs font-medium uppercase tracking-wider text-gray-500">
+          <p className="text-xs font-medium uppercase tracking-wider text-[var(--text-ink-3)]">
             Ganjil 2026/2027
           </p>
-          <h1 className="text-2xl font-semibold tracking-tight text-gray-900 mt-1">
+          <h1 className="text-2xl font-semibold tracking-tight text-[var(--text-ink)] mt-1">
             {role === 'dosen' ? 'Gradebooks across courses' : 'Your grades & feedback'}
           </h1>
         </div>
         {role === 'mahasiswa' && overallAvg !== null && (
-          <div className="bg-white border border-gray-200 rounded-xl px-4 py-2.5 text-right">
-            <p className="text-[11px] uppercase tracking-wider text-gray-500">Overall Average</p>
-            <p className="text-xl font-mono font-semibold text-gray-900 tabular-nums">
+          <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl px-4 py-2.5 text-right">
+            <p className="text-[11px] uppercase tracking-wider text-[var(--text-ink-3)]">Overall Average</p>
+            <p className="text-xl font-mono font-semibold text-[var(--text-ink)] tabular-nums">
               {overallAvg}% ({percentToLetter(overallAvg)})
             </p>
           </div>
@@ -56,7 +56,7 @@ export const GlobalGradesView: React.FC = () => {
             <div
               key={course.id}
               onClick={() => navigate({ view: 'course', courseId: course.id, tab: 'grades' })}
-              className="bg-white border border-gray-200 rounded-xl p-5 hover:border-gray-300 transition-colors cursor-pointer flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+              className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl p-5 hover:border-[var(--border-strong)] transition-colors cursor-pointer flex flex-col sm:flex-row sm:items-center justify-between gap-4"
             >
               <div className="flex items-center gap-3.5 min-w-0">
                 <span
@@ -64,12 +64,12 @@ export const GlobalGradesView: React.FC = () => {
                   style={{ backgroundColor: course.accentColor }}
                 />
                 <div className="min-w-0">
-                  <p className="text-xs font-mono text-gray-500">
+                  <p className="text-xs font-mono text-[var(--text-ink-3)]">
                     {course.code} · {course.semester}
                   </p>
-                  <h2 className="text-base font-semibold text-gray-900 truncate">{course.title}</h2>
+                  <h2 className="text-base font-semibold text-[var(--text-ink)] truncate">{course.title}</h2>
                   {role === 'mahasiswa' && unreadFeedback > 0 && (
-                    <p className="text-xs text-indigo-700 font-medium mt-0.5">
+                    <p className="text-xs text-[var(--brand-text)] font-medium mt-0.5">
                       {unreadFeedback} unread feedback note(s)
                     </p>
                   )}
@@ -79,14 +79,14 @@ export const GlobalGradesView: React.FC = () => {
               {role === 'mahasiswa' ? (
                 <div className="flex items-center gap-4 shrink-0">
                   <div className="text-right">
-                    <p className="text-lg font-mono font-semibold text-gray-900 tabular-nums">
+                    <p className="text-lg font-mono font-semibold text-[var(--text-ink)] tabular-nums">
                       {avg !== null ? `${avg}%` : '—'}
                     </p>
-                    <p className="text-xs text-gray-500">
+                    <p className="text-xs text-[var(--text-ink-3)]">
                       {avg !== null ? percentToLetter(avg) : 'Pending'}
                     </p>
                   </div>
-                  <ArrowRight className="w-4 h-4 text-gray-400" />
+                  <ArrowRight className="w-4 h-4 text-[var(--text-ink-3)]" />
                 </div>
               ) : (
                 <div className="flex items-center gap-3 shrink-0">
@@ -97,18 +97,18 @@ export const GlobalGradesView: React.FC = () => {
                         e.stopPropagation();
                         navigate({ view: 'grading', courseId: course.id });
                       }}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-amber-50 text-amber-800 border border-amber-200/80 hover:bg-amber-100 whitespace-nowrap"
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-[var(--semantic-warning-tint)] text-[var(--semantic-warning)] border border-[var(--semantic-warning)]/30/80 hover:bg-[var(--semantic-warning-tint)] whitespace-nowrap"
                     >
                       <ClipboardCheck className="w-3.5 h-3.5" />
                       Grade ({queueCount})
                     </button>
                   ) : (
-                    <span className="inline-flex items-center gap-1 text-xs font-medium text-emerald-700">
+                    <span className="inline-flex items-center gap-1 text-xs font-medium text-[var(--semantic-success)]">
                       <CheckCircle2 className="w-4 h-4" />
                       All graded
                     </span>
                   )}
-                  <ArrowRight className="w-4 h-4 text-gray-400" />
+                  <ArrowRight className="w-4 h-4 text-[var(--text-ink-3)]" />
                 </div>
               )}
             </div>

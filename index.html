@@ -3,20 +3,39 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Alder — University Learning Workspace</title>
-    <meta name="description" content="A calm, modern university learning management system for students and instructors." />
-    <meta property="og:title" content="Alder — University Learning Workspace" />
-    <meta property="og:description" content="A calm, modern university learning management system for students and instructors." />
+    <title>LARAS — Academic Workspace | laraslernen.com</title>
+    <meta name="description" content="LARAS Academic Workspace (laraslernen.com) — a calm, modern university learning management system for lecturers and students." />
+    <meta property="og:title" content="LARAS — Academic Workspace" />
+    <meta property="og:description" content="LARAS Academic Workspace (laraslernen.com) — a calm, modern university learning management system for lecturers and students." />
     <meta property="og:type" content="website" />
     <meta name="twitter:card" content="summary_large_image" />
+    <meta name="theme-color" content="#f5f6f8" />
+    <link rel="icon" type="image/svg+xml" href="/laras-favicon.svg" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
-      href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700;1,9..40,400&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@500;600;700&display=swap"
+      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Poppins:wght@400;500;600;700&display=swap"
       rel="stylesheet"
     />
+    <script>
+      (function () {
+        try {
+          var saved = localStorage.getItem('laras_theme');
+          var isDark = saved === 'dark';
+          if (isDark) {
+            document.documentElement.classList.add('dark');
+            document.documentElement.style.colorScheme = 'dark';
+            var meta = document.querySelector('meta[name="theme-color"]');
+            if (meta) meta.setAttribute('content', '#0f1216');
+          } else {
+            document.documentElement.classList.remove('dark');
+            document.documentElement.style.colorScheme = 'light';
+          }
+        } catch (e) {}
+      })();
+    </script>
   </head>
-  <body class="bg-[#F8F9FA] text-[#111827] antialiased selection:bg-indigo-100 selection:text-indigo-900">
+  <body class="bg-[var(--bg-canvas)] text-[var(--text-ink)] antialiased selection:bg-[var(--brand-tint)] selection:text-[var(--brand-900)] dark:selection:text-[var(--text-ink)]">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

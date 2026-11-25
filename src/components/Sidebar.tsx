@@ -1,258 +1,514 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   BarChart3,
   BookOpen,
   Calendar,
+  ChevronDown,
+  ChevronUp,
   ClipboardCheck,
+  FileText,
   FolderOpen,
   GraduationCap,
-  HelpCircle,
-  Home,
-  Inbox,
+  LayoutDashboard,
   LogOut,
-  Search,
+  MessageCircle,
+  MoreHorizontal,
+  PanelLeftClose,
+  PanelLeftOpen,
   Settings,
   ShieldCheck,
   Sparkles,
   X,
 } from 'lucide-react';
 import { useLMS } from '../context/LMSContext';
-import { ActiveRoute } from '../types/lms';
+import { LarasLogo } from './LarasLogo';
+import { ThemeToggle } from './ThemeToggle';
+
+export const LECTURER_AVATAR =
+  '/src/assets/images/avatar_lecturer_portrait_1795610728495.jpg';
+export const STUDENT_AVATAR =
+  '/src/assets/images/avatar_student_portrait_1795610729113.jpg';
 
 interface SidebarProps {
   mobileOpen: boolean;
   onCloseMobile: () => void;
+  desktopCollapsed: boolean;
+  onToggleDesktop: () => void;
 }
 
-export const Sidebar: React.FC<SidebarProps> = ({ mobileOpen, onCloseMobile }) => {
+type NavItem = {
+  id: string;
+  label: string;
+  icon: React.FC<{ className?: string }>;
+  badge?: number;
+  urgentBadge?: boolean;
+  active: boolean;
+  onClick: () => void;
+};
+
+export const Sidebar: React.FC<SidebarProps> = ({
+  mobileOpen,
+  onCloseMobile,
+  desktopCollapsed,
+  onToggleDesktop,
+}) => {
   const {
     authUser,
     role,
     route,
+    courses,
+    currentStudent,
     navigate,
     logout,
-    setSearchOpen,
     getNeedsGradingQueue,
     announcements,
-    supportUnreadCount,
   } = useLMS();
+
+  const [avatarFailed, setAvatarFailed] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
 
   const needsGradingCount = getNeedsGradingQueue().length;
   const unreadAnnouncements = announcements.filter((a) => a.unread).length;
+  const primaryCourseId = courses[0]?.id ?? 'data-101';
 
-  const isRouteActive = (view: ActiveRoute['view']) => {
-    if (view === 'courses' && (route.view === 'course' || route.view === 'assignment' || route.view === 'live_class' || route.view === 'builder')) {
-      return true;
-    }
-    return route.view === view;
-  };
-
-  const navItems: {
-    view: ActiveRoute['view'];
-    label: string;
-    icon: React.FC<{ className?: string }>;
-    badge?: number;
-  }[] =
+  const coreNavItems: NavItem[] = [
+    {
+      id: 'dashboard',
+      label: 'Dashboard',
+      icon: LayoutDashboard,
+      active: route.view === 'home',
+      onClick: () => navigate({ view: 'home' }),
+    },
+    {
+      id: 'courses',
+      label: 'Courses',
+      icon: BookOpen,
+      badge: role === 'mahasiswa' && unreadAnnouncements > 0 ? unreadAnnouncements : undefined,
+      active:
+        route.view === 'courses' ||
+        (route.view === 'course' && route.tab !== 'assignments' && route.tab !== 'qa'),
+      onClick: () => navigate({ view: 'courses' }),
+    },
+    {
+      id: 'calendar',
+      label: 'Calendar',
+      icon: Calendar,
+      active: route.view === 'calendar',
+      onClick: () => navigate({ view: 'calendar' }),
+    },
+    {
+      id: 'assignments',
+      label: 'Assignments',
+      icon: FileText,
+      active:
+        route.view === 'assignment' ||
+        (route.view === 'course' && route.tab === 'assignments'),
+      onClick: () =>
+        navigate({ view: 'course', courseId: primaryCourseId, tab: 'assignments' }),
+    },
     role === 'dosen'
+      ? {
+          id: 'grading',
+          label: 'Grading',
+          icon: ClipboardCheck,
+          badge: needsGradingCount > 0 ? needsGradingCount : undefined,
+          active: route.view === 'grading',
+          onClick: () => navigate({ view: 'grading' }),
+        }
+      : {
+          id: 'grades',
+          label: 'Grades',
+          icon: GraduationCap,
+          active: route.view === 'grades',
+          onClick: () => navigate({ view: 'grades' }),
+        },
+  ];
+
+  const moreNavItems: NavItem[] = [
+    {
+      id: 'files',
+      label: 'Files',
+      icon: FolderOpen,
+      active: route.view === 'files',
+      onClick: () => navigate({ view: 'files' }),
+    },
+    {
+      id: 'questions',
+      label: 'Questions',
+      icon: MessageCircle,
+      active: route.view === 'course' && route.tab === 'qa',
+      onClick: () => navigate({ view: 'course', courseId: primaryCourseId, tab: 'qa' }),
+    },
+    {
+      id: 'ai',
+      label: 'AI Helper',
+      icon: Sparkles,
+      active: route.view === 'practice' || route.view === 'ai_hub',
+      onClick: () => navigate({ view: role === 'dosen' ? 'ai_hub' : 'practice' }),
+    },
+    ...(role === 'dosen'
       ? [
-          { view: 'home', label: 'Home', icon: Home },
-          { view: 'courses', label: 'Courses', icon: BookOpen },
-          { view: 'calendar', label: 'Kalender', icon: Calendar },
           {
-            view: 'grading',
-            label: 'Penilaian',
-            icon: ClipboardCheck,
-            badge: needsGradingCount > 0 ? needsGradingCount : undefined,
+            id: 'analytics',
+            label: 'Analytics',
+            icon: BarChart3,
+            active: route.view === 'analytics',
+            onClick: () => navigate({ view: 'analytics' }),
           },
-          { view: 'files', label: 'Berkas', icon: FolderOpen },
-          { view: 'ai_hub', label: 'AI Studio', icon: Sparkles },
-          { view: 'analytics', label: 'Analytics', icon: BarChart3 },
           {
-            view: 'support',
-            label: 'Support Inbox',
-            icon: Inbox,
-            badge: supportUnreadCount > 0 ? supportUnreadCount : undefined,
+            id: 'audit',
+            label: 'Activity Log',
+            icon: ShieldCheck,
+            active: route.view === 'audit',
+            onClick: () => navigate({ view: 'audit' }),
           },
         ]
-      : [
-          { view: 'home', label: 'Home', icon: Home },
-          {
-            view: 'courses',
-            label: 'Courses',
-            icon: BookOpen,
-            badge: unreadAnnouncements > 0 ? unreadAnnouncements : undefined,
-          },
-          { view: 'calendar', label: 'Kalender', icon: Calendar },
-          { view: 'grades', label: 'Grades', icon: GraduationCap },
-          { view: 'practice', label: 'Practice & AI', icon: Sparkles },
-        ];
+      : []),
+  ];
 
-  const handleNav = (view: ActiveRoute['view']) => {
-    navigate({ view } as ActiveRoute);
+  const hasActiveMoreItem = moreNavItems.some((item) => item.active);
+  const moreBadgeTotal = moreNavItems.reduce((sum, item) => sum + (item.badge ?? 0), 0);
+
+  // Auto-expand the More group whenever user lands on a secondary route
+  useEffect(() => {
+    if (hasActiveMoreItem) {
+      setMoreOpen(true);
+    }
+  }, [hasActiveMoreItem]);
+
+  const avatarSrc = role === 'dosen' ? LECTURER_AVATAR : STUDENT_AVATAR;
+  const compactSubtitle =
+    role === 'dosen'
+      ? 'Lecturer'
+      : currentStudent.year || currentStudent.major.split('&')[0].trim();
+
+  const handleNavClick = (fn: () => void) => {
+    fn();
     onCloseMobile();
   };
 
-  const sidebarContent = (
-    <div className="flex h-full flex-col bg-white border-r border-gray-200">
-      {/* Brand Header */}
-      <div className="flex items-center justify-between px-5 pt-5 pb-4">
-        <button
-          onClick={() => handleNav('home')}
-          className="text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-600 rounded-md"
-        >
-          <span className="font-display text-lg font-bold tracking-tight text-gray-900">
-            Alder
-          </span>
-          <span className="ml-2 text-xs text-gray-400 font-normal">Ganjil 2026</span>
-        </button>
-        <button
-          onClick={onCloseMobile}
-          aria-label="Close navigation menu"
-          className="lg:hidden p-1.5 rounded-md text-gray-500 hover:text-gray-900 hover:bg-gray-100"
-        >
-          <X className="w-5 h-5" />
-        </button>
-      </div>
-
-      {/* Quick Search */}
-      <div className="px-4 pb-4">
-        <button
-          onClick={() => {
-            setSearchOpen(true);
-            onCloseMobile();
-          }}
-          className="w-full flex items-center justify-between gap-2 px-3 py-2 text-sm text-gray-500 bg-[#F8F9FA] hover:bg-gray-100 border border-gray-200 rounded-lg transition-colors"
-        >
-          <span className="flex items-center gap-2 truncate">
-            <Search className="w-4 h-4 text-gray-400 shrink-0" />
-            <span className="truncate">Quick search</span>
-          </span>
-          <kbd className="font-mono-tabular text-[11px] text-gray-400 bg-white border border-gray-200 rounded px-1.5 py-0.5 shrink-0">
-            ⌘K
-          </kbd>
-        </button>
-      </div>
-
-      {/* Primary Nav */}
-      <nav aria-label="Primary navigation" className="flex-1 px-3 space-y-0.5 overflow-y-auto">
-        {navItems.map((item) => {
-          const Icon = item.icon;
-          const active = isRouteActive(item.view);
-          return (
-            <button
-              key={item.view}
-              onClick={() => handleNav(item.view)}
-              aria-current={active ? 'page' : undefined}
-              className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-sm font-medium transition-colors whitespace-nowrap ${
-                active
-                  ? 'bg-indigo-50/85 text-indigo-900'
-                  : 'text-gray-600 hover:bg-gray-100/70 hover:text-gray-900'
+  const renderNavButton = (item: NavItem, collapsed: boolean) => {
+    const Icon = item.icon;
+    return (
+      <button
+        key={item.id}
+        type="button"
+        onClick={() => handleNavClick(item.onClick)}
+        aria-current={item.active ? 'page' : undefined}
+        aria-label={item.label}
+        title={
+          collapsed
+            ? item.badge !== undefined
+              ? `${item.label} (${item.badge})`
+              : item.label
+            : undefined
+        }
+        className={`w-full h-9 flex items-center rounded-xl text-[13px] transition-colors whitespace-nowrap ${
+          collapsed ? 'justify-center px-0' : 'px-2.5 gap-2.5'
+        } ${
+          item.active
+            ? 'bg-[var(--brand-tint)] text-[var(--brand-text)] font-semibold'
+            : 'text-[var(--text-ink-2)] font-medium hover:bg-[var(--bg-surface-2)] hover:text-[var(--text-ink)]'
+        }`}
+      >
+        <span className="relative flex items-center justify-center shrink-0">
+          <Icon
+            className={`w-[17px] h-[17px] ${
+              item.active ? 'text-[var(--brand-text)]' : 'text-[var(--text-ink-3)]'
+            }`}
+          />
+          {collapsed && item.badge !== undefined && (
+            <span
+              className={`absolute -top-1.5 -right-2 min-w-[14px] h-[14px] px-1 rounded-full text-white text-[9px] font-semibold font-mono-tabular flex items-center justify-center leading-none ${
+                item.urgentBadge ? 'bg-[var(--semantic-danger)]' : 'bg-[var(--brand-action)]'
               }`}
             >
-              <span className="flex items-center gap-3">
-                <Icon
-                  className={`w-[17px] h-[17px] shrink-0 ${
-                    active ? 'text-indigo-700' : 'text-gray-400'
+              {item.badge > 9 ? '9+' : item.badge}
+            </span>
+          )}
+        </span>
+        {!collapsed && (
+          <span className="flex-1 flex items-center justify-between gap-2 min-w-0">
+            <span className="truncate">{item.label}</span>
+            {item.badge !== undefined && (
+              <span
+                className={`font-mono-tabular text-[11px] font-semibold shrink-0 ${
+                  item.urgentBadge
+                    ? 'text-[var(--semantic-danger)]'
+                    : item.active
+                    ? 'text-[var(--brand-text)]'
+                    : 'text-[var(--text-ink-3)]'
+                }`}
+              >
+                {item.badge}
+              </span>
+            )}
+          </span>
+        )}
+      </button>
+    );
+  };
+
+  const renderSidebarContent = (collapsed: boolean) => (
+    <div className="flex h-full flex-col bg-[var(--bg-surface)] border-r border-[var(--border-subtle)] select-none">
+      {/* 1. LARAS Brand Header + Collapse Toggle */}
+      <div
+        className={`h-16 flex items-center px-3 shrink-0 border-b border-[var(--border-subtle)]/70 ${
+          collapsed ? 'justify-center' : 'justify-between'
+        }`}
+      >
+        {collapsed ? (
+          <button
+            type="button"
+            onClick={onToggleDesktop}
+            title="Expand LARAS sidebar (⌘\)"
+            aria-label="Expand navigation sidebar"
+            aria-expanded={false}
+            className="inline-flex items-center justify-center w-10 h-10 rounded-xl hover:bg-[var(--bg-surface-2)] transition-colors"
+          >
+            <LarasLogo variant="icon" size="sm" />
+          </button>
+        ) : (
+          <>
+            <button
+              type="button"
+              onClick={() => handleNavClick(() => navigate({ view: 'home' }))}
+              className="flex items-center px-1 py-1 rounded-xl whitespace-nowrap shrink-0"
+              aria-label="LARAS Academic Workspace Home"
+            >
+              <LarasLogo variant="full" size="sm" showTagline={true} />
+            </button>
+
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={onToggleDesktop}
+                title="Collapse sidebar (⌘\)"
+                aria-label="Collapse navigation sidebar"
+                aria-expanded={true}
+                className="hidden lg:inline-flex w-8 h-8 items-center justify-center rounded-xl text-[var(--text-ink-3)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] transition-colors shrink-0"
+              >
+                <PanelLeftClose className="w-[17px] h-[17px]" />
+              </button>
+              <button
+                type="button"
+                onClick={onCloseMobile}
+                aria-label="Close navigation menu"
+                className="lg:hidden w-8 h-8 inline-flex items-center justify-center rounded-xl text-[var(--text-ink-2)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          </>
+        )}
+      </div>
+
+      {/* 2. Core 5 Links + Collapsible More Group */}
+      <nav
+        aria-label="Primary navigation"
+        className="flex-1 px-2.5 pt-2.5 pb-2 overflow-y-auto overflow-x-hidden"
+      >
+        {collapsed && (
+          <div className="mb-2 flex justify-center">
+            <button
+              type="button"
+              onClick={onToggleDesktop}
+              title="Expand sidebar (⌘\)"
+              aria-label="Expand navigation sidebar"
+              className="hidden lg:inline-flex w-8 h-8 items-center justify-center rounded-xl text-[var(--text-ink-3)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] transition-colors"
+            >
+              <PanelLeftOpen className="w-[16px] h-[16px]" />
+            </button>
+          </div>
+        )}
+
+        <div className="space-y-0.5">
+          {coreNavItems.map((item) => renderNavButton(item, collapsed))}
+        </div>
+
+        {/* Hairline separator & Collapsible More toggle */}
+        <div className="mt-2.5 pt-2.5 border-t border-[var(--border-subtle)]">
+          <button
+            type="button"
+            onClick={() => setMoreOpen((v) => !v)}
+            aria-expanded={moreOpen}
+            aria-controls="sidebar-more-nav"
+            title={collapsed ? (moreOpen ? 'Hide more tools' : 'More tools') : undefined}
+            className={`w-full h-8 flex items-center rounded-xl text-[12px] font-medium transition-colors whitespace-nowrap ${
+              collapsed ? 'justify-center px-0' : 'justify-between px-2.5'
+            } ${
+              hasActiveMoreItem && !moreOpen
+                ? 'text-[var(--brand-text)] bg-[var(--brand-tint-soft)]'
+                : 'text-[var(--text-ink-3)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)]'
+            }`}
+          >
+            {collapsed ? (
+              <span className="relative flex items-center justify-center">
+                {moreOpen ? (
+                  <ChevronUp className="w-4 h-4" />
+                ) : (
+                  <MoreHorizontal className="w-4 h-4" />
+                )}
+                {!moreOpen && moreBadgeTotal > 0 && (
+                  <span className="absolute -top-1.5 -right-2 min-w-[14px] h-[14px] px-1 rounded-full bg-[var(--semantic-danger)] text-white text-[9px] font-semibold font-mono-tabular flex items-center justify-center leading-none">
+                    {moreBadgeTotal > 9 ? '9+' : moreBadgeTotal}
+                  </span>
+                )}
+              </span>
+            ) : (
+              <>
+                <span className="flex items-center gap-2 min-w-0">
+                  <span className="truncate">More</span>
+                  {!moreOpen && moreBadgeTotal > 0 && (
+                    <span className="font-mono-tabular text-[11px] font-semibold text-[var(--semantic-danger)]">
+                      {moreBadgeTotal}
+                    </span>
+                  )}
+                </span>
+                <ChevronDown
+                  className={`w-3.5 h-3.5 shrink-0 transition-transform duration-180 ${
+                    moreOpen ? 'rotate-180' : ''
                   }`}
                 />
-                <span>{item.label}</span>
-              </span>
-              {item.badge !== undefined && (
-                <span
-                  className={`font-mono-tabular text-xs font-medium px-1.5 py-0.5 rounded-md ${
-                    active ? 'bg-indigo-100 text-indigo-800' : 'bg-gray-100 text-gray-600'
-                  }`}
-                >
-                  {item.badge}
-                </span>
-              )}
-            </button>
-          );
-        })}
+              </>
+            )}
+          </button>
 
-        {/* Secondary utility links */}
-        <div className="pt-4 mt-4 border-t border-gray-100 space-y-0.5">
-          {role === 'dosen' && (
-            <button
-              onClick={() => handleNav('audit')}
-              className={`w-full flex items-center gap-3 px-3 py-2 rounded-lg text-xs font-medium transition-colors ${
-                route.view === 'audit'
-                  ? 'bg-indigo-50/85 text-indigo-900'
-                  : 'text-gray-500 hover:bg-gray-100/70 hover:text-gray-900'
-              }`}
-            >
-              <ShieldCheck className="w-4 h-4 shrink-0" />
-              <span>Audit Logs</span>
-            </button>
+          {moreOpen && (
+            <div id="sidebar-more-nav" className="mt-0.5 space-y-0.5">
+              {moreNavItems.map((item) => renderNavButton(item, collapsed))}
+            </div>
           )}
-          <button
-            onClick={() => handleNav('help')}
-            className={`w-full flex items-center gap-3 px-3 py-2 rounded-lg text-xs font-medium transition-colors ${
-              route.view === 'help'
-                ? 'bg-indigo-50/85 text-indigo-900'
-                : 'text-gray-500 hover:bg-gray-100/70 hover:text-gray-900'
-            }`}
-          >
-            <HelpCircle className="w-4 h-4 shrink-0" />
-            <span>Help & Report</span>
-          </button>
-          <button
-            onClick={() => handleNav('settings')}
-            className={`w-full flex items-center gap-3 px-3 py-2 rounded-lg text-xs font-medium transition-colors ${
-              route.view === 'settings'
-                ? 'bg-indigo-50/85 text-indigo-900'
-                : 'text-gray-500 hover:bg-gray-100/70 hover:text-gray-900'
-            }`}
-          >
-            <Settings className="w-4 h-4 shrink-0" />
-            <span>Settings</span>
-          </button>
         </div>
       </nav>
 
-      {/* Account Footer */}
-      <div className="p-4 border-t border-gray-200 space-y-3">
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-8 h-8 rounded-full bg-indigo-50 border border-indigo-200/70 text-indigo-800 flex items-center justify-center text-xs font-semibold shrink-0">
-              {authUser?.initials ?? 'AL'}
-            </div>
-            <div className="min-w-0">
-              <p className="text-sm font-medium text-gray-900 truncate">{authUser?.name}</p>
-              <p className="text-[11px] text-gray-500 truncate font-mono-tabular">
-                {role === 'dosen'
-                  ? 'Dosen'
-                  : `Mahasiswa · ${authUser?.nim ?? ''}`}
-              </p>
-            </div>
+      {/* 3. Theme Toggle + Compact Footer Profile Strip */}
+      <div className="px-2.5 py-2.5 border-t border-[var(--border-subtle)] shrink-0 space-y-2">
+        {collapsed ? (
+          <div className="flex flex-col items-center gap-1.5">
+            <ThemeToggle variant="icon" />
+            <button
+              type="button"
+              onClick={() => handleNavClick(() => navigate({ view: 'settings' }))}
+              title={`${authUser?.name ?? 'Account'} · Settings`}
+              aria-label="Account settings"
+              className={`w-9 h-9 rounded-xl overflow-hidden bg-[var(--brand-tint)] text-[var(--brand-text)] font-semibold text-xs flex items-center justify-center transition-all ${
+                route.view === 'settings'
+                  ? 'ring-2 ring-[var(--brand-action)] ring-offset-1 ring-offset-[var(--bg-surface)]'
+                  : 'hover:opacity-90'
+              }`}
+            >
+              {!avatarFailed ? (
+                <img
+                  src={avatarSrc}
+                  alt={authUser?.name ?? 'User avatar'}
+                  referrerPolicy="no-referrer"
+                  onError={() => setAvatarFailed(true)}
+                  className="w-full h-full object-cover"
+                />
+              ) : (
+                authUser?.initials ?? 'LR'
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={logout}
+              title="Sign Out"
+              aria-label="Sign Out"
+              className="w-9 h-8 flex items-center justify-center rounded-xl text-[var(--text-ink-3)] hover:bg-[var(--semantic-danger-tint)] hover:text-[var(--semantic-danger)] transition-colors"
+            >
+              <LogOut className="w-4 h-4" />
+            </button>
           </div>
+        ) : (
+          <>
+            <div className="lg:hidden">
+              <ThemeToggle variant="row" />
+            </div>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => handleNavClick(() => navigate({ view: 'settings' }))}
+                title="Account settings"
+                className={`flex-1 min-w-0 flex items-center gap-2 p-1 rounded-xl text-left transition-colors ${
+                  route.view === 'settings'
+                    ? 'bg-[var(--brand-tint-soft)]'
+                    : 'hover:bg-[var(--bg-surface-2)]'
+                }`}
+              >
+                <span className="w-8 h-8 rounded-[10px] overflow-hidden bg-[var(--brand-tint)] text-[var(--brand-text)] font-semibold text-xs flex items-center justify-center shrink-0">
+                  {!avatarFailed ? (
+                    <img
+                      src={avatarSrc}
+                      alt={authUser?.name ?? 'User profile'}
+                      referrerPolicy="no-referrer"
+                      onError={() => setAvatarFailed(true)}
+                      className="w-full h-full object-cover"
+                    />
+                  ) : (
+                    authUser?.initials ?? 'LR'
+                  )}
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block text-[12.5px] font-semibold text-[var(--text-ink)] truncate leading-tight">
+                    {authUser?.name}
+                  </span>
+                  <span className="block text-[11px] text-[var(--text-ink-3)] font-medium truncate leading-tight mt-0.5">
+                    {compactSubtitle}
+                  </span>
+                </span>
+              </button>
 
-          <button
-            onClick={logout}
-            title="Sign out"
-            aria-label="Sign out"
-            className="p-1.5 text-gray-400 hover:text-gray-800 hover:bg-gray-100 rounded-lg shrink-0"
-          >
-            <LogOut className="w-4 h-4" />
-          </button>
-        </div>
+              <div className="flex items-center gap-0.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => handleNavClick(() => navigate({ view: 'settings' }))}
+                  title="Settings"
+                  aria-label="Settings"
+                  className={`w-7 h-7 flex items-center justify-center rounded-lg transition-colors ${
+                    route.view === 'settings'
+                      ? 'bg-[var(--brand-tint)] text-[var(--brand-text)]'
+                      : 'text-[var(--text-ink-3)] hover:bg-[var(--bg-surface-2)] hover:text-[var(--text-ink)]'
+                  }`}
+                >
+                  <Settings className="w-[15px] h-[15px]" />
+                </button>
+                <button
+                  type="button"
+                  onClick={logout}
+                  title="Sign Out"
+                  aria-label="Sign Out"
+                  className="w-7 h-7 flex items-center justify-center rounded-lg text-[var(--text-ink-3)] hover:bg-[var(--semantic-danger-tint)] hover:text-[var(--semantic-danger)] transition-colors"
+                >
+                  <LogOut className="w-[15px] h-[15px]" />
+                </button>
+              </div>
+            </div>
+          </>
+        )}
       </div>
     </div>
   );
 
   return (
     <>
-      <aside className="hidden lg:block w-60 shrink-0 h-screen sticky top-0">
-        {sidebarContent}
+      <aside
+        className={`hidden lg:block shrink-0 h-screen sticky top-0 overflow-hidden transition-[width] duration-200 ease-out ${
+          desktopCollapsed ? 'w-16' : 'w-[228px]'
+        }`}
+      >
+        {renderSidebarContent(desktopCollapsed)}
       </aside>
       {mobileOpen && (
         <div className="fixed inset-0 z-50 lg:hidden flex">
           <div
-            className="fixed inset-0 bg-gray-900/30 backdrop-blur-[1px]"
+            className="fixed inset-0 bg-black/50 backdrop-blur-[2px]"
             onClick={onCloseMobile}
             aria-hidden="true"
           />
-          <div className="relative w-64 max-w-[82vw] h-full z-10">{sidebarContent}</div>
+          <div className="relative w-[248px] max-w-[82vw] h-full z-10 shadow-2xl">
+            {renderSidebarContent(false)}
+          </div>
         </div>
       )}
     </>
