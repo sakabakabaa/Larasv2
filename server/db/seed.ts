@@ -255,6 +255,7 @@ export async function runOneTimeSeedIfEnabled(): Promise<{ seeded: boolean; reas
 
     // 7. Seed live sessions & attempts
     for (const sess of INITIAL_LIVE_SESSIONS) {
+      const start = new Date(`${sess.scheduledDate} ${sess.startTime}`);
       await tx.insert(s.liveSessions).values({
         id: sess.id,
         courseId: sess.courseId,
@@ -263,6 +264,7 @@ export async function runOneTimeSeedIfEnabled(): Promise<{ seeded: boolean; reas
         startTime: sess.startTime,
         joinWindowLabel: sess.joinWindowLabel,
         joinWindowOpen: sess.joinWindowOpen,
+        joinUntil: new Date((Number.isNaN(start.getTime()) ? Date.now() : start.getTime()) + 15 * 60_000),
         status: sess.status,
         elements: sess.elements,
         versions: sess.versions,
@@ -278,6 +280,7 @@ export async function runOneTimeSeedIfEnabled(): Promise<{ seeded: boolean; reas
             submittedAt: a.submittedAt ?? null,
             lastSavedAt: a.lastSavedAt,
             answers: a.answers,
+            revision: a.revision ?? 0,
             feedback: a.feedback ?? null,
             score: a.score ?? null,
           }))

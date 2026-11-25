@@ -2,7 +2,7 @@ import { desc } from 'drizzle-orm';
 import { getDb } from '../db/client.ts';
 import { auditLogs } from '../db/schema.ts';
 
-export type AuditCategory = 'auth' | 'roster' | 'grades' | 'ai' | 'support';
+export type AuditCategory = 'auth' | 'roster' | 'grades' | 'ai' | 'support' | 'live_class';
 
 export interface AuditLogEntry {
   id: string;

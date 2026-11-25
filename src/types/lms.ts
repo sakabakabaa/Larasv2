@@ -159,6 +159,7 @@ export interface LiveStudentAttempt {
   answers: Record<string, unknown>; // elementId -> answer value
   feedback?: string;
   score?: number;
+  revision?: number;
 }
 
 export interface LiveClassSession {
@@ -169,6 +170,7 @@ export interface LiveClassSession {
   startTime: string;
   joinWindowLabel: string;
   joinWindowOpen: boolean;
+  joinUntil?: string;
   status: 'draft' | 'scheduled' | 'live' | 'completed';
   elements: ActivityElement[];
   versions: ActivityVersion[];

@@ -34,6 +34,7 @@ import * as submissionsRepo from './server/repositories/submissionsRepo.ts';
 import * as gradesRepo from './server/repositories/gradesRepo.ts';
 import * as filesRepo from './server/repositories/filesRepo.ts';
 import * as liveSessionsRepo from './server/repositories/liveSessionsRepo.ts';
+import { liveAnswerIssue } from './src/utils/answerCompleteness.ts';
 import * as supportRepo from './server/repositories/supportRepo.ts';
 import * as auditRepo from './server/repositories/auditRepo.ts';
 import * as aiSettingsRepo from './server/repositories/aiSettingsRepo.ts';
@@ -1376,6 +1377,11 @@ app.post('/api/live-sessions/:sessionId/check-in', requireAuth, async (req: Auth
     const check = await assertUserCanAccessCourse(req.authUser!, sess.courseId);
     if (!check.ok) return res.status(check.status).json({ error: check.error });
 
+    const existingAttempt = await liveSessionsRepo.findLiveAttemptRecord(sessionId, req.authUser!.id);
+    if (!existingAttempt && liveSessionsRepo.liveCheckInClosed(sess)) {
+      return res.status(403).json({ code: 'closed', error: 'Waktu check-in sudah ditutup. Hubungi dosen jika Anda belum sempat masuk.' });
+    }
+    if (existingAttempt && liveSessionsRepo.liveSessionEnded(sess)) return res.status(403).json({ code: 'closed', error: 'Kelas sudah berakhir.' });
     const attempt = await liveSessionsRepo.checkInLiveAttemptRecord(sessionId, req.authUser!.id);
     res.json({ sessionId, attempt });
   } catch (err) {
@@ -1392,16 +1398,24 @@ app.post('/api/live-sessions/:sessionId/answer', requireAuth, async (req: Authed
     const check = await assertUserCanAccessCourse(req.authUser!, sess.courseId);
     if (!check.ok) return res.status(check.status).json({ error: check.error });
 
-    const { elementId, value } = req.body as { elementId?: string; value?: unknown };
-    if (!elementId) return res.status(400).json({ error: 'elementId is required.' });
+    const currentAttempt = await liveSessionsRepo.findLiveAttemptRecord(sessionId, req.authUser!.id);
+    if (!currentAttempt) return res.status(403).json({ code: 'not_joined', error: 'Check in before saving answers.' });
+    if (currentAttempt.submittedAt) return res.status(409).json({ code: 'final', error: 'Jawaban sudah dikumpulkan.' });
+    if (liveSessionsRepo.liveSessionEnded(sess)) return res.status(403).json({ code: 'closed', error: 'Kelas sudah berakhir.' });
+    const body = req.body as { elementId?: string; value?: unknown; answers?: Record<string, unknown>; baseRevision?: number };
+    const patch = body.answers && typeof body.answers === 'object' && !Array.isArray(body.answers) ? body.answers : body.elementId ? { [body.elementId]: body.value } : null;
+    if (!patch || !Object.keys(patch).length) return res.status(400).json({ error: 'An answer is required.' });
+    if (!Number.isInteger(body.baseRevision) || (body.baseRevision ?? -1) < 0) return res.status(400).json({ code: 'invalid_request', error: 'A valid baseRevision is required.' });
+    if (liveAnswerIssue((sess.elements as ActivityElement[]) ?? [], { ...currentAttempt.answers, ...patch }) === 'too_long') return res.status(400).json({ code: 'too_long', error: 'Jawaban terlalu panjang. Maksimal 20.000 karakter.' });
 
-    const attempt = await liveSessionsRepo.saveLiveAnswerRecord(
+    const result = await liveSessionsRepo.saveLiveAnswerRecord(
       sessionId,
       req.authUser!.id,
-      elementId,
-      value
+      patch,
+      body.baseRevision!
     );
-    res.json({ sessionId, attempt });
+    if (result.conflict) return res.status(409).json({ code: 'conflict', error: 'Jawaban berubah di tab lain. Periksa kedua versi.', currentAnswers: result.conflict.current, currentRevision: result.conflict.revision, submittedAnswers: patch, submittedRevision: body.baseRevision });
+    res.json({ sessionId, attempt: result.attempt });
   } catch (err) {
     next(err);
   }
@@ -1416,12 +1430,35 @@ app.post('/api/live-sessions/:sessionId/submit', requireAuth, async (req: Authed
     const check = await assertUserCanAccessCourse(req.authUser!, sess.courseId);
     if (!check.ok) return res.status(check.status).json({ error: check.error });
 
+    const currentAttempt = await liveSessionsRepo.findLiveAttemptRecord(sessionId, req.authUser!.id);
+    if (!currentAttempt) return res.status(400).json({ code: 'not_joined', error: 'Check in before submitting.' });
+    if (currentAttempt.submittedAt) return res.status(409).json({ code: 'final', error: 'Jawaban sudah dikumpulkan.' });
+    if (liveSessionsRepo.liveSessionEnded(sess)) return res.status(403).json({ code: 'closed', error: 'Kelas sudah berakhir.' });
+    const issue = liveAnswerIssue((sess.elements as ActivityElement[]) ?? [], currentAttempt.answers);
+    if (issue === 'too_long') return res.status(400).json({ code: 'too_long', error: 'Jawaban terlalu panjang. Maksimal 20.000 karakter.' });
+    if (issue === 'incomplete') return res.status(400).json({ code: 'incomplete', error: 'Lengkapi semua jawaban wajib sebelum mengumpulkan.' });
     const attempt = await liveSessionsRepo.submitLiveAttemptRecord(sessionId, req.authUser!.id);
     if (!attempt) return res.status(400).json({ error: 'Check in before submitting.' });
+    if ('issue' in attempt) return res.status(400).json({ code: attempt.issue, error: attempt.issue === 'incomplete' ? 'Lengkapi semua jawaban wajib sebelum mengumpulkan.' : 'Jawaban terlalu panjang. Maksimal 20.000 karakter.' });
     res.json({ sessionId, attempt });
   } catch (err) {
     next(err);
   }
+});
+
+app.post('/api/live-sessions/:sessionId/view-as/:studentId', requireAuth, requireDosen, async (req: AuthedRequest, res, next) => {
+  try {
+    const sessionId = String(req.params.sessionId);
+    const session = await liveSessionsRepo.findLiveSessionById(sessionId);
+    if (!session) return res.status(404).json({ error: 'Live session not found.' });
+    const check = await assertLecturerOwnsCourse(req.authUser!, session.courseId);
+    if (!check.ok) return res.status(check.status).json({ error: check.error });
+    const studentId = String(req.params.studentId);
+    const attempt = await liveSessionsRepo.findLiveAttemptRecord(sessionId, studentId);
+    if (!attempt) return res.status(404).json({ error: 'Student has not checked in.' });
+    await auditRepo.appendAudit({ category: 'live_class', actorId: req.authUser!.id, actorName: req.authUser!.name, actorRole: req.authUser!.role, action: 'view_student_attempt', target: 'live_session', targetId: sessionId, details: `Read-only student view opened for ${studentId}.` });
+    res.json({ ok: true });
+  } catch (err) { next(err); }
 });
 
 app.post('/api/live-sessions/:sessionId/grade', requireAuth, requireDosen, async (req: AuthedRequest, res, next) => {

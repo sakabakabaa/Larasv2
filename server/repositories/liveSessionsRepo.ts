@@ -7,6 +7,8 @@ import type {
   LiveClassSession,
   LiveStudentAttempt,
 } from '../../src/types/lms.ts';
+import { scoreLiveAnswers } from '../../src/shared/liveScoring.ts';
+import { liveAnswerIssue } from '../../src/utils/answerCompleteness.ts';
 
 export async function listLiveSessionsForCourses(
   courseIds: string[],
@@ -45,6 +47,7 @@ export async function listLiveSessionsForCourses(
       answers: (a.answers as Record<string, unknown>) ?? {},
       feedback: a.feedback ?? undefined,
       score: a.score ?? undefined,
+      revision: a.revision,
     };
   }
 
@@ -56,6 +59,7 @@ export async function listLiveSessionsForCourses(
     startTime: s.startTime,
     joinWindowLabel: s.joinWindowLabel,
     joinWindowOpen: s.joinWindowOpen,
+    joinUntil: s.joinUntil.toISOString(),
     status: s.status as LiveClassSession['status'],
     elements: (s.elements as ActivityElement[]) ?? [],
     versions: (s.versions as ActivityVersion[]) ?? [],
@@ -73,6 +77,25 @@ export async function findLiveSessionById(sessionId: string) {
   return row ?? null;
 }
 
+export async function findLiveAttemptRecord(sessionId: string, studentId: string) {
+  const db = getDb();
+  const [row] = await db.select().from(liveAttempts).where(and(eq(liveAttempts.sessionId, sessionId), eq(liveAttempts.studentId, studentId))).limit(1);
+  return row ? mapAttempt(row) : null;
+}
+
+export function liveSessionEnded(session: { scheduledDate: string; startTime: string; elements: unknown }, now = new Date()): boolean {
+  const start = new Date(`${session.scheduledDate} ${session.startTime}`);
+  if (Number.isNaN(start.getTime())) return false;
+  const elements = Array.isArray(session.elements) ? session.elements as ActivityElement[] : [];
+  const minutes = elements.reduce((sum, element) => sum + (Number(element.plannedMinutes) || 0), 0) || 60;
+  return now.getTime() >= start.getTime() + Math.max(minutes, 1) * 60_000;
+}
+
+export function liveCheckInClosed(session: { joinUntil: Date; status: string; scheduledDate: string; startTime: string; elements: unknown }, now = new Date()): boolean {
+  const start = new Date(`${session.scheduledDate} ${session.startTime}`);
+  return session.status !== 'live' || (!Number.isNaN(start.getTime()) && now.getTime() < start.getTime() - 15 * 60_000) || now > session.joinUntil || liveSessionEnded(session, now);
+}
+
 export async function createLiveSessionRecord(params: {
   courseId: string;
   title: string;
@@ -81,6 +104,8 @@ export async function createLiveSessionRecord(params: {
 }): Promise<LiveClassSession> {
   const db = getDb();
   const now = new Date();
+  const start = new Date(`${params.scheduledDate} ${params.startTime}`);
+  const joinUntil = new Date((Number.isNaN(start.getTime()) ? now.getTime() : start.getTime()) + 15 * 60 * 1000);
   const id = `live-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`;
   const initialElements: ActivityElement[] = [
     {
@@ -104,8 +129,9 @@ export async function createLiveSessionRecord(params: {
       title: params.title.trim() || 'New Live Session',
       scheduledDate: params.scheduledDate,
       startTime: params.startTime,
-      joinWindowLabel: `Window opens 15 min before ${params.startTime}`,
+      joinWindowLabel: `Check-in until 15 min after ${params.startTime}`,
       joinWindowOpen: true,
+      joinUntil,
       status: 'draft',
       elements: initialElements,
       versions: [],
@@ -122,6 +148,7 @@ export async function createLiveSessionRecord(params: {
     startTime: row.startTime,
     joinWindowLabel: row.joinWindowLabel,
     joinWindowOpen: row.joinWindowOpen,
+    joinUntil: row.joinUntil.toISOString(),
     status: row.status as LiveClassSession['status'],
     elements: initialElements,
     versions: [],
@@ -233,6 +260,7 @@ export async function checkInLiveAttemptRecord(
       answers: (existing.answers as Record<string, unknown>) ?? {},
       feedback: existing.feedback ?? undefined,
       score: existing.score ?? undefined,
+      revision: existing.revision,
     };
   }
 
@@ -245,6 +273,7 @@ export async function checkInLiveAttemptRecord(
       checkedInAt: nowLabel,
       lastSavedAt: nowLabel,
       answers: {},
+      revision: 0,
       createdAt: now,
       updatedAt: now,
     })
@@ -255,15 +284,16 @@ export async function checkInLiveAttemptRecord(
     checkedInAt: nowLabel,
     lastSavedAt: nowLabel,
     answers: {},
+    revision: 0,
   };
 }
 
 export async function saveLiveAnswerRecord(
   sessionId: string,
   studentId: string,
-  elementId: string,
-  value: unknown
-): Promise<LiveStudentAttempt> {
+  answersPatch: Record<string, unknown>,
+  baseRevision: number
+): Promise<{ attempt: LiveStudentAttempt; conflict?: { current: Record<string, unknown>; revision: number } }> {
   const db = getDb();
   const now = new Date();
   const nowLabel = now.toLocaleTimeString('en-US', {
@@ -280,24 +310,29 @@ export async function saveLiveAnswerRecord(
       .for('update');
 
     if (existing) {
-      const nextAnswers = { ...((existing.answers as Record<string, unknown>) ?? {}), [elementId]: value };
+      const current = (existing.answers as Record<string, unknown>) ?? {};
+      if (existing.revision !== baseRevision) return { attempt: mapAttempt(existing), conflict: { current, revision: existing.revision } };
+      const nextAnswers = { ...current, ...answersPatch };
       const [updated] = await tx
         .update(liveAttempts)
-        .set({ answers: nextAnswers, lastSavedAt: nowLabel, updatedAt: now })
+        .set({ answers: nextAnswers, revision: existing.revision + 1, lastSavedAt: nowLabel, updatedAt: now })
         .where(eq(liveAttempts.id, existing.id))
         .returning();
       return {
-        studentId: updated.studentId,
-        checkedInAt: updated.checkedInAt,
-        submittedAt: updated.submittedAt ?? undefined,
-        lastSavedAt: updated.lastSavedAt,
-        answers: nextAnswers,
-        feedback: updated.feedback ?? undefined,
-        score: updated.score ?? undefined,
+        attempt: {
+          studentId: updated.studentId,
+          checkedInAt: updated.checkedInAt,
+          submittedAt: updated.submittedAt ?? undefined,
+          lastSavedAt: updated.lastSavedAt,
+          answers: nextAnswers,
+          feedback: updated.feedback ?? undefined,
+          score: updated.score ?? undefined,
+          revision: updated.revision,
+        },
       };
     }
 
-    const answers = { [elementId]: value };
+    const answers = answersPatch;
     await tx.insert(liveAttempts).values({
       id: `la-${sessionId}-${studentId}`,
       sessionId,
@@ -305,17 +340,22 @@ export async function saveLiveAnswerRecord(
       checkedInAt: nowLabel,
       lastSavedAt: nowLabel,
       answers,
+      revision: 1,
       createdAt: now,
       updatedAt: now,
     });
-    return { studentId, checkedInAt: nowLabel, lastSavedAt: nowLabel, answers };
+    return { attempt: { studentId, checkedInAt: nowLabel, lastSavedAt: nowLabel, answers, revision: 1 } };
   });
+}
+
+function mapAttempt(row: typeof liveAttempts.$inferSelect): LiveStudentAttempt {
+  return { studentId: row.studentId, checkedInAt: row.checkedInAt, submittedAt: row.submittedAt ?? undefined, lastSavedAt: row.lastSavedAt, answers: (row.answers as Record<string, unknown>) ?? {}, feedback: row.feedback ?? undefined, score: row.score ?? undefined, revision: row.revision };
 }
 
 export async function submitLiveAttemptRecord(
   sessionId: string,
   studentId: string
-): Promise<LiveStudentAttempt | null> {
+): Promise<LiveStudentAttempt | null | { issue: 'incomplete' | 'too_long' }> {
   const db = getDb();
   const now = new Date();
   const nowLabel = now.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
@@ -337,31 +377,10 @@ export async function submitLiveAttemptRecord(
 
     const elements = (sess.elements as ActivityElement[]) ?? [];
     const answers = (att.answers as Record<string, unknown>) ?? {};
+    const issue = liveAnswerIssue(elements, answers);
+    if (issue) return { issue };
 
-    let autoScore = 0;
-    for (const el of elements) {
-      const ans = answers[el.id];
-      if (el.type === 'mcq' && typeof ans === 'number' && ans === el.correctOptionIndex) {
-        autoScore += el.points;
-      } else if (
-        el.type === 'short_answer' &&
-        typeof ans === 'string' &&
-        el.answerKeyText &&
-        ans.trim().toLowerCase() === el.answerKeyText.trim().toLowerCase()
-      ) {
-        autoScore += el.points;
-      } else if (el.type === 'gap_fill' && Array.isArray(ans) && el.gapAnswers) {
-        const allRight = el.gapAnswers.every(
-          (expected, idx) =>
-            String(ans[idx] ?? '')
-              .trim()
-              .toLowerCase() === expected.trim().toLowerCase()
-        );
-        if (allRight) autoScore += el.points;
-      } else if (el.points > 0 && ans) {
-        autoScore += Math.round(el.points * 0.85);
-      }
-    }
+    const autoScore = scoreLiveAnswers(elements, answers);
 
     const [updated] = await tx
       .update(liveAttempts)
@@ -382,6 +401,7 @@ export async function submitLiveAttemptRecord(
       answers,
       feedback: updated.feedback ?? undefined,
       score: updated.score ?? undefined,
+      revision: updated.revision,
     };
   });
 }
@@ -408,5 +428,6 @@ export async function gradeLiveAttemptRecord(
     answers: (updated.answers as Record<string, unknown>) ?? {},
     feedback: updated.feedback ?? undefined,
     score: updated.score ?? undefined,
+    revision: updated.revision,
   };
 }
