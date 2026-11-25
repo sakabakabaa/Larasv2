@@ -2796,12 +2796,12 @@ app.post('/api/support/guest/start', async (req, res, next) => {
       return res.json(result);
     }
     const token = createGuestToken();
-    const existing = await guestSupportRepo.findReusableOpenThread(nimHash);
+    const live = await guestSupportRepo.countOpenThreads(nimHash);
+    const existing = live.length < 3 ? await guestSupportRepo.findReusableOpenThread(nimHash) : null;
     const ref = existing?.ref ?? `gs-${randomUUID()}`;
     let thread: Awaited<ReturnType<typeof guestSupportRepo.createThread>>;
     if (existing) thread = await guestSupportRepo.rotateToken(existing.id, token);
     else {
-      const live = await guestSupportRepo.countOpenThreads(nimHash);
       const status = statusForNewThread(live.length);
       thread = await guestSupportRepo.createThread({ ref, token, nimHash, studentId: student.id, status });
     }
@@ -3348,7 +3348,11 @@ async function startServer() {
   });
 }
 
-startServer().catch((err) => {
-  console.error('Fatal server startup error:', err);
-  process.exit(1);
-});
+export { app };
+
+if (process.env.NODE_ENV !== 'test') {
+  startServer().catch((err) => {
+    console.error('Fatal server startup error:', err);
+    process.exit(1);
+  });
+}
