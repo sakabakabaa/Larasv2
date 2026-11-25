@@ -320,6 +320,7 @@ export const liveSessions = pgTable(
     startTime: text('start_time').notNull(),
     joinWindowLabel: text('join_window_label').notNull(),
     joinWindowOpen: boolean('join_window_open').notNull().default(false),
+    joinUntil: timestamp('join_until', { withTimezone: true }).notNull().defaultNow(),
     status: text('status').notNull().default('draft'),
     elements: jsonb('elements').notNull(),
     versions: jsonb('versions').notNull(),
@@ -348,6 +349,7 @@ export const liveAttempts = pgTable(
     submittedAt: text('submitted_at'),
     lastSavedAt: text('last_saved_at').notNull(),
     answers: jsonb('answers').notNull(),
+    revision: integer('revision').notNull().default(0),
     feedback: text('feedback'),
     score: integer('score'),
     ...timestamps,
@@ -781,7 +783,7 @@ export const auditLogs = pgTable(
     index('audit_logs_created_at_idx').on(table.createdAt),
     check(
       'audit_logs_category_check',
-      sql`${table.category} IN ('auth', 'roster', 'grades', 'ai', 'support')`
+      sql`${table.category} IN ('auth', 'roster', 'grades', 'ai', 'support', 'live_class')`
     ),
   ]
 );

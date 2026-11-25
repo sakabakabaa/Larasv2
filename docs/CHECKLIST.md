@@ -38,13 +38,13 @@ Legend: `[x]` present, `[~]` partial, `[ ]` not done. Update this file in the sa
 - [x] Guest popup: polling schedule, backoff, cross-tab lease
 
 ### 5. Live class
-- [ ] `joinUntil` window and closed state
-- [ ] Autosave with requestId and base revision, conflict result
-- [ ] Local draft scoped by user and session, backoff, single replay, second-tab detection
-- [ ] Over-length answer kept but blocked
-- [ ] Session expiry banner keeps draft
-- [ ] Same scoring function for matching on server and client
-- [~] Check-in, answer, submit, grade routes exist
+- [x] `joinUntil` window and closed state
+- [x] Autosave with requestId and base revision, conflict result
+- [x] Local draft scoped by user and session, backoff, single replay, second-tab detection
+- [x] Over-length answer kept but blocked
+- [x] Session expiry banner keeps draft
+- [x] Same scoring function for matching on server and client
+- [x] Check-in, answer, submit, grade routes exist
 
 ### 6. Builder rules
 - [~] Alt text and issue checker (client only)
