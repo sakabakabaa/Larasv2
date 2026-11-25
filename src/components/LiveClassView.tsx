@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
   CheckCircle2,
@@ -14,10 +14,20 @@ import {
 import { useLMS } from '../context/LMSContext';
 import { ActivityElementRenderer } from './ActivityElementRenderer';
 import { groupElementsIntoRows } from '../data/builderCatalog';
+import { createAutosaver } from '../utils/autosave';
+import { liveDraftKey, readLiveDraft, writeLiveDraft, clearLiveDraft } from '../utils/liveDraft';
+import { classifySaveError } from '../utils/saveError';
+import { liveAnswerIssue } from '../utils/answerCompleteness';
+import { apiRequest, subscribeAuthSync } from '../utils/apiClient';
+import { scoreLiveAnswers } from '../shared/liveScoring';
 
 interface LiveClassViewProps {
   courseId: string;
   sessionId: string;
+}
+
+function localStorageOrNull(): Storage | null {
+  try { return window.localStorage; } catch { return null; }
 }
 
 export const LiveClassView: React.FC<LiveClassViewProps> = ({ courseId, sessionId }) => {
@@ -26,6 +36,7 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({ courseId, sessionI
     liveSessions,
     students,
     currentStudent,
+    authUser,
     getCourseById,
     checkInLiveSession,
     saveLiveAnswer,
@@ -37,9 +48,21 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({ courseId, sessionI
 
   const course = getCourseById(courseId);
   const session = liveSessions.find((s) => s.id === sessionId);
+  const totalPoints = session?.elements.reduce((acc, el) => acc + el.points, 0) ?? 0;
+  const myAttempt = session?.attempts[currentStudent.id];
+  const isSubmitted = Boolean(myAttempt?.submittedAt);
+  const clientScore = session && myAttempt ? scoreLiveAnswers(session.elements, myAttempt.answers) : undefined;
 
   const [offlineSim, setOfflineSim] = useState(false);
   const [hasRecoverableDraft, setHasRecoverableDraft] = useState(false);
+  const [draftAnswers, setDraftAnswers] = useState<Record<string, unknown>>({});
+  const [saveState, setSaveState] = useState<'saved' | 'saving' | 'unsaved' | 'offline' | 'expired' | 'conflict' | 'closed' | 'server'>('saved');
+  const [saveMessage, setSaveMessage] = useState('');
+  const [clockTick, setClockTick] = useState(Date.now());
+  const [editingElsewhere, setEditingElsewhere] = useState(false);
+  const [conflictDraft, setConflictDraft] = useState<{ current: Record<string, unknown>; submitted: Record<string, unknown>; revision: number } | null>(null);
+  const autosaverRef = useRef<ReturnType<typeof createAutosaver> | null>(null);
+  const draftKey = liveDraftKey(authUser?.id || currentStudent.id, sessionId);
 
   // Lecturer monitoring states
   const [lecturerTab, setLecturerTab] = useState<'monitor' | 'student_mirror'>('monitor');
@@ -48,18 +71,79 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({ courseId, sessionI
   const [scoreDraft, setScoreDraft] = useState('35');
 
   useEffect(() => {
+    if (role !== 'dosen' || lecturerTab !== 'student_mirror' || !session || !mirrorStudentId || !session.attempts[mirrorStudentId]) return;
+    void apiRequest(`/api/live-sessions/${encodeURIComponent(session.id)}/view-as/${encodeURIComponent(mirrorStudentId)}`, { method: 'POST' }).catch(() => undefined);
+  }, [lecturerTab, mirrorStudentId, role, session?.id]);
+
+  useEffect(() => {
     if (role !== 'mahasiswa' || !session) return;
-    try {
-      const saved = window.localStorage.getItem(
-        `alder-live-draft:${session.id}:${currentStudent.id}`
-      );
-      if (saved && !session.attempts[currentStudent.id]?.submittedAt) {
-        setHasRecoverableDraft(true);
-      }
-    } catch {
-      // ignore
+    if (!draftKey) return;
+    const saved = readLiveDraft(localStorageOrNull(), draftKey);
+    if (saved && !session.attempts[currentStudent.id]?.submittedAt) {
+      setDraftAnswers(saved.answers);
+      setHasRecoverableDraft(true);
     }
-  }, [currentStudent.id, role, session]);
+  }, [currentStudent.id, draftKey, role, session]);
+
+  useEffect(() => {
+    const interval = window.setInterval(() => setClockTick(Date.now()), 30000);
+    return () => window.clearInterval(interval);
+  }, []);
+
+  useEffect(() => subscribeAuthSync((event) => {
+    if (event.type === 'login' && event.userId === authUser?.id && autosaverRef.current) {
+      setSaveState('unsaved');
+      setSaveMessage('Belum tersimpan.');
+      autosaverRef.current.reconnect();
+    }
+  }), [authUser?.id]);
+
+  useEffect(() => {
+    if (role !== 'mahasiswa' || !session || !myAttempt || !draftKey) return;
+    const autosaver = createAutosaver({
+      save: async (payload) => {
+        try {
+          const result = await saveLiveAnswer(session.id, payload.answers, payload.baseRevision, payload.requestId);
+          autosaver.setRevision(result.revision ?? payload.baseRevision + 1);
+          const stored = readLiveDraft(localStorageOrNull(), draftKey);
+          if (stored?.pendingRequestId === payload.requestId) clearLiveDraft(localStorageOrNull(), draftKey);
+          setSaveState('saved');
+          setSaveMessage('');
+          return result;
+        } catch (error) {
+          const classified = classifySaveError(error);
+          setSaveState(classified.kind);
+          setSaveMessage(classified.message);
+          if (classified.kind === 'conflict') {
+            const payload = (error as { payload?: { currentAnswers?: Record<string, unknown>; submittedAnswers?: Record<string, unknown>; currentRevision?: number } }).payload;
+            if (payload?.currentAnswers) setConflictDraft({ current: payload.currentAnswers, submitted: payload.submittedAnswers ?? payload.currentAnswers, revision: payload.currentRevision ?? 0 });
+          }
+          const pending = autosaver.getPending();
+          if (pending?.requestId === payload.requestId) writeLiveDraft(localStorageOrNull(), draftKey, { answers: payload.answers, baseRevision: payload.baseRevision, pendingRequestId: payload.requestId, updatedAt: Date.now() });
+          throw error;
+        }
+      },
+      delayMs: 700,
+    });
+    autosaver.setRevision(myAttempt.revision ?? 0);
+    const saved = readLiveDraft(localStorageOrNull(), draftKey);
+    const initial = saved?.answers ?? myAttempt.answers;
+    setDraftAnswers(initial);
+    if (saved?.pendingRequestId) {
+      autosaver.restore(saved.answers, saved.baseRevision, saved.pendingRequestId);
+      setSaveState('unsaved');
+      if (navigator.onLine) autosaver.reconnect();
+    }
+    autosaverRef.current = autosaver;
+    const onOnline = () => { autosaver.reconnect(); };
+    const onStorage = (event: StorageEvent) => { if (event.key === draftKey && event.newValue) setEditingElsewhere(true); };
+    const channel = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel(`alder-live:${draftKey}`) : null;
+    channel?.postMessage({ type: 'editing', at: Date.now() });
+    if (channel) channel.onmessage = (event) => { if (event.data?.type === 'editing') setEditingElsewhere(true); };
+    window.addEventListener('online', onOnline);
+    window.addEventListener('storage', onStorage);
+    return () => { autosaver.dispose(); autosaverRef.current = null; channel?.close(); window.removeEventListener('online', onOnline); window.removeEventListener('storage', onStorage); };
+  }, [draftKey, myAttempt?.studentId, role, saveLiveAnswer, session?.id]);
 
   if (!course || !session) {
     return (
@@ -76,26 +160,32 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({ courseId, sessionI
     );
   }
 
-  const totalPoints = session.elements.reduce((acc, el) => acc + el.points, 0);
-  const myAttempt = session.attempts[currentStudent.id];
-  const isSubmitted = Boolean(myAttempt?.submittedAt);
-
   const handleRecoverDraft = () => {
-    try {
-      const raw = window.localStorage.getItem(
-        `alder-live-draft:${session.id}:${currentStudent.id}`
-      );
-      if (raw) {
-        const parsed = JSON.parse(raw) as Record<string, unknown>;
-        checkInLiveSession(session.id);
-        Object.entries(parsed).forEach(([elId, val]) => saveLiveAnswer(session.id, elId, val));
-        setHasRecoverableDraft(false);
-        pushToast('Recovered unsaved answers from local backup', 'success');
-      }
-    } catch {
-      pushToast('No backup answers found', 'info');
-    }
+    setHasRecoverableDraft(false);
+    if (myAttempt && draftKey) autosaverRef.current?.reconnect();
+    pushToast('Draf dipulihkan dari perangkat ini.', 'success');
   };
+
+  const handleAnswerChange = (elementId: string, value: unknown) => {
+    if (!session || !myAttempt || !draftKey) return;
+    const next = { ...myAttempt.answers, ...draftAnswers, [elementId]: value };
+    setDraftAnswers(next);
+    writeLiveDraft(localStorageOrNull(), draftKey, { answers: next, baseRevision: autosaverRef.current?.getRevision() ?? myAttempt.revision ?? 0, updatedAt: Date.now() });
+    const issue = liveAnswerIssue(session.elements, next);
+    if (issue === 'too_long') {
+      autosaverRef.current?.hold();
+      setSaveState('unsaved');
+      setSaveMessage('Jawaban terlalu panjang. Maksimal 20.000 karakter. Jawaban tersimpan di perangkat, tetapi belum dikirim.');
+      return;
+    }
+    const saver = autosaverRef.current;
+    saver?.edit(next);
+    const pending = saver?.getPending();
+    if (pending) writeLiveDraft(localStorageOrNull(), draftKey, { answers: next, baseRevision: pending.baseRevision, pendingRequestId: pending.requestId, updatedAt: Date.now() });
+    setSaveState('unsaved');
+    setSaveMessage('Belum tersimpan.');
+  };
+  const checkInClosed = Boolean(session && (session.status !== 'live' || (session.joinUntil && new Date(session.joinUntil).getTime() < clockTick) || new Date(`${session.scheduledDate} ${session.startTime}`).getTime() - 15 * 60_000 > clockTick));
 
   // ==========================================
   // LECTURER LIVE MONITOR + READ-ONLY STUDENT MIRROR
@@ -349,9 +439,10 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({ courseId, sessionI
         {!myAttempt ? (
           <button
             onClick={() => checkInLiveSession(session.id)}
+            disabled={checkInClosed || session.status !== 'live'}
             className="px-5 py-2.5 bg-[var(--brand-action)] hover:bg-[var(--brand-action-hover)] text-white text-sm font-medium rounded-lg whitespace-nowrap"
           >
-            Check In & Start
+            {checkInClosed || session.status !== 'live' ? 'Check-in closed' : 'Check In & Start'}
           </button>
         ) : isSubmitted ? (
           <div className="text-right">
@@ -359,9 +450,9 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({ courseId, sessionI
               <CheckCircle2 className="w-3.5 h-3.5" />
               Submitted {myAttempt.submittedAt}
             </p>
-            {myAttempt.score !== undefined && (
+            {(myAttempt.score ?? clientScore) !== undefined && (
               <p className="font-mono-tabular text-sm font-bold text-[var(--text-ink)] mt-1">
-                Result: {myAttempt.score} / {totalPoints} pts
+                Result: {myAttempt.score ?? clientScore} / {totalPoints} pts
               </p>
             )}
           </div>
@@ -381,6 +472,33 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({ courseId, sessionI
           </div>
         )}
       </header>
+
+      {myAttempt && !isSubmitted && saveState !== 'saved' && saveState !== 'expired' && saveState !== 'conflict' && saveState !== 'closed' && (
+        <div role="status" className="p-3 bg-[var(--semantic-warning-tint)] border border-[var(--semantic-warning)]/30 rounded-lg flex flex-wrap items-center justify-between gap-3 text-sm text-[var(--text-ink-2)]">
+          <span>{saveMessage || 'Belum tersimpan.'}</span>
+          <button type="button" disabled={liveAnswerIssue(session.elements, draftAnswers) === 'too_long'} onClick={() => void autosaverRef.current?.flush()} className="px-3 py-1.5 text-xs font-medium bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-md disabled:opacity-50">Coba lagi</button>
+        </div>
+      )}
+      {saveState === 'closed' && myAttempt && !isSubmitted && <div role="status" className="p-3 border border-[var(--semantic-warning)]/30 bg-[var(--semantic-warning-tint)] rounded-lg text-sm">{saveMessage}</div>}
+      {editingElsewhere && myAttempt && !isSubmitted && (
+        <div role="alert" className="p-3 bg-[var(--semantic-warning-tint)] border border-[var(--semantic-warning)]/30 rounded-lg text-sm text-[var(--text-ink-2)]">Sesi ini sedang dibuka di tab lain. Perubahan bisa bertabrakan.</div>
+      )}
+      {conflictDraft && myAttempt && !isSubmitted && (
+        <section role="alert" className="p-4 border border-[var(--semantic-warning)]/30 bg-[var(--semantic-warning-tint)] rounded-lg space-y-3 text-sm">
+          <p className="font-medium text-[var(--text-ink)]">Versi jawaban berbeda. Pilih versi yang ingin dipakai.</p>
+          <div className="grid md:grid-cols-2 gap-3">
+            <div><p className="text-xs font-semibold">Tersimpan di server</p><pre className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap text-xs">{JSON.stringify(conflictDraft.current, null, 2)}</pre></div>
+            <div><p className="text-xs font-semibold">Draf perangkat ini</p><pre className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap text-xs">{JSON.stringify(conflictDraft.submitted, null, 2)}</pre></div>
+          </div>
+          <div className="flex gap-2">
+            <button type="button" onClick={() => { setDraftAnswers(conflictDraft.current); autosaverRef.current?.restore(conflictDraft.current, conflictDraft.revision); setConflictDraft(null); setSaveState('saved'); setSaveMessage(''); if (draftKey) clearLiveDraft(localStorageOrNull(), draftKey); }} className="px-3 py-1.5 border border-[var(--border-subtle)] bg-[var(--bg-surface)] rounded-md">Pakai versi tersimpan</button>
+            <button type="button" onClick={() => { const keep = conflictDraft.submitted; autosaverRef.current?.restore(keep, conflictDraft.revision); autosaverRef.current?.edit(keep, conflictDraft.revision); setDraftAnswers(keep); const pending = autosaverRef.current?.getPending(); if (pending && draftKey) writeLiveDraft(localStorageOrNull(), draftKey, { answers: keep, baseRevision: conflictDraft.revision, pendingRequestId: pending.requestId, updatedAt: Date.now() }); setConflictDraft(null); setSaveState('unsaved'); setSaveMessage('Belum tersimpan.'); }} className="px-3 py-1.5 bg-[var(--brand-action)] text-white rounded-md">Pakai draf saya</button>
+          </div>
+        </section>
+      )}
+      {saveState === 'expired' && myAttempt && !isSubmitted && (
+        <div role="alert" className="p-3 bg-[var(--semantic-warning-tint)] border border-[var(--semantic-warning)]/30 rounded-lg text-sm text-[var(--text-ink-2)]">{saveMessage} <a className="underline" href={`/login?next=${encodeURIComponent(window.location.pathname + window.location.search)}`}>Masuk kembali</a></div>
+      )}
 
       {/* Autosave Draft Recovery Banner */}
       {hasRecoverableDraft && !isSubmitted && (
@@ -432,17 +550,17 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({ courseId, sessionI
       {!myAttempt ? (
         <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl p-10 text-center space-y-3">
           <p className="text-base font-semibold text-[var(--text-ink)]">
-            Join window is open ({session.elements.length} activities · {totalPoints} pts)
+            {checkInClosed ? 'Check-in is closed' : `Join window is open (${session.elements.length} activities · ${totalPoints} pts)`}
           </p>
           <p className="text-sm text-[var(--text-ink-3)] max-w-md mx-auto">
-            Check in to record your attendance and unlock all interactive elements with automatic
-            saving.
+            {checkInClosed ? 'Waktu check-in sudah ditutup. Hubungi dosen jika Anda belum sempat masuk.' : 'Check in to record your attendance and access all activities. Your answers save automatically.'}
           </p>
           <button
             onClick={() => checkInLiveSession(session.id)}
+            disabled={checkInClosed}
             className="px-5 py-2.5 bg-[var(--brand-action)] hover:bg-[var(--brand-action-hover)] text-white text-sm font-medium rounded-lg"
           >
-            Check In Now
+            {checkInClosed ? 'Check-in closed' : 'Check In Now'}
           </button>
         </div>
       ) : (
@@ -461,8 +579,8 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({ courseId, sessionI
                   <ActivityElementRenderer
                     element={el}
                     index={idx}
-                    value={myAttempt.answers[el.id]}
-                    onChange={(val) => saveLiveAnswer(session.id, el.id, val)}
+                    value={Object.prototype.hasOwnProperty.call(draftAnswers, el.id) ? draftAnswers[el.id] : myAttempt.answers[el.id]}
+                    onChange={(val) => handleAnswerChange(el.id, val)}
                     showResults={isSubmitted}
                   />
                 </div>
