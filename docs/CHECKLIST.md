@@ -1,0 +1,97 @@
+# Larasv2 (Alder) checklist
+
+Source: the prompt files in `~/laras-demo` (`larasv2-port-prompts.md`, `larasv2-ui-first-prompts.md`, `larasv2-theme-prompt.md`) compared with `origin/main` on 2026-11-25. Status comes from reading code, not from running the app.
+
+Legend: `[x]` present, `[~]` partial, `[ ]` not done. Update this file in the same commit that changes a status.
+
+## Port prompts (backend behaviour)
+
+### 1. Persistence
+- [x] Drizzle + postgres, PGlite dev fallback, migrations committed
+- [x] One repo module per area
+- [x] Idempotency middleware (requestId)
+- [x] Audit repo, `SEED_DB` flag, `/api/health` with `SELECT 1`, fail-fast config
+- [x] Supabase Storage with signed download URLs
+- [~] Transactions and `FOR UPDATE` on races, CHECK constraints, case-insensitive unique email (unverified)
+
+### 2. Accounts
+- [x] Login limit 300 per 5 min per IP and per identifier
+- [x] 1 year sessions, silent renewal, rotation grace
+- [x] Cross-tab sync (BroadcastChannel)
+- [x] Reset by email (30 min), recovery email prompt and snooze, `mustChangePassword`
+- [x] Trusted-proxy client IP, staff reset link
+- [~] Login limiter is in memory only (resets on restart)
+- [~] Cookie flags, hashed reset tokens, session revoke on reset (unverified)
+
+### 3. Roster
+- [x] `rosterLogic.ts`, batches of 200, retry subset, tests
+
+### 4. Guest support chat
+- [ ] Token based start (`ref` + hashed `token`), NIM never accepted after start
+- [ ] `SUPPORT_HASH_KEY`, fail closed
+- [ ] Unknown NIM: phantom token, hashed counter event only
+- [ ] Guest poll returns staff replies only, held maps to open
+- [ ] Adaptive latency padding on start, poll, message
+- [ ] Limits (per IP, global, per NIM, per token) and held queue
+- [ ] Secret redaction
+- [ ] Lecturer inbox: unread badge, read on open, reply, resolve, release, reset link after verify
+- [ ] Guest popup: polling schedule, backoff, cross-tab lease
+
+### 5. Live class
+- [ ] `joinUntil` window and closed state
+- [ ] Autosave with requestId and base revision, conflict result
+- [ ] Local draft scoped by user and session, backoff, single replay, second-tab detection
+- [ ] Over-length answer kept but blocked
+- [ ] Session expiry banner keeps draft
+- [ ] Same scoring function for matching on server and client
+- [~] Check-in, answer, submit, grade routes exist
+
+### 6. Builder rules
+- [~] Alt text and issue checker (client only)
+- [ ] Server refuses publish with must-fix issues
+- [ ] German main text plus optional Indonesian subtitle, per element and per activity switch
+- [ ] Draft merge on conflict
+- [~] Version restore routes
+- [ ] Document import
+
+### 7. Assignments and grading
+- [x] AI draft, missed-error log, release, override, annotations, feedback-read
+- [x] Paper submissions (`receivedVia`)
+- [x] Gradebook weights
+- [ ] Server blocks publishing a stale AI draft
+- [ ] Release history and change sets
+
+### 8. AI layer
+- [x] Providers, per-feature routing, usage endpoints
+- [~] SSRF guard for IPv4 and IPv6 literals
+- [ ] DNS resolve with 2 s timeout, re-check, redirect validation (max 3), `AI_PROVIDER_ALLOW_HOSTS`
+- [ ] `/models` catalog endpoint with timeout, cache, 1 MiB cap, rate limit
+- [ ] Keys encrypted at rest, masked hint only
+- [ ] Retry twice with backoff, abort, output cap
+- [ ] Optional Codex sign-in
+
+### 9. Files and RPS
+- [~] Files repo, extraction fields, versions in UI, `rps` route
+- [ ] Soft delete and restore
+- [ ] AI retrieval limited to course context files, with sources shown
+- [ ] RPS diff accept or reject, CPL/CPMK coverage view
+
+### 10. Analytics, export, QA
+- [ ] Server analytics with 5 min cache
+- [ ] Research CSV export (pseudonymous, audited)
+- [ ] Required secrets refuse start in production
+- [ ] Integration suite on a fresh database
+- [ ] Repo-wide check: role and ownership on every endpoint, no secrets in logs
+
+## UI-first prompts
+
+- [ ] A. Simplified navigation (Beranda, Kelas, Tugas, Berkas, Inbox icon, Asisten panel, Wawasan in user menu), old routes redirect
+- [ ] B. Typed data layer `src/data/api/` with mock and `?mock=` switches, no direct `seedData` imports
+- [ ] C. Shared state components and the unhappy states for six flows
+
+## Theme prompt
+
+- [~] D. Token layer exists, `ThemeContext`, `ThemeToggle`, `LarasLogo`
+- [ ] No raw gray, slate, red, emerald, amber, rose utilities left (about 113)
+- [ ] `/dev/theme` page
+- [ ] AA contrast list
