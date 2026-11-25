@@ -1,0 +1,444 @@
+export type UserRole = 'dosen' | 'mahasiswa';
+export type LanguageCode = 'id' | 'en' | 'de';
+
+export interface AuthUser {
+  id: string;
+  role: UserRole;
+  name: string;
+  email: string;
+  nim?: string;
+  major?: string;
+  year?: string;
+  initials: string;
+  language: LanguageCode;
+  mustChangePassword: boolean;
+  emailVerified: boolean;
+  recoveryEmail?: string;
+  recoveryPromptDismissed: boolean;
+  welcomeTourSeen: boolean;
+  activatedBy?: string;
+  activatedAt?: string;
+}
+
+export type CourseTab =
+  | 'overview'
+  | 'live'
+  | 'assignments'
+  | 'grades'
+  | 'roster'
+  | 'files'
+  | 'qa';
+
+export type LessonType = 'reading' | 'slides' | 'video' | 'lab';
+
+export interface Attachment {
+  id: string;
+  name: string;
+  size: string;
+  type: 'pdf' | 'slides' | 'dataset' | 'notes';
+  content: string;
+}
+
+export interface CPLOutcome {
+  code: string;
+  description: string;
+}
+
+export interface CPMKOutcome {
+  code: string;
+  cplCode: string;
+  description: string;
+  linkedSectionIds: string[];
+}
+
+export interface CourseSection {
+  id: string;
+  week: number;
+  title: string;
+  topic: string;
+  cpmkCodes: string[];
+  learningActivity: string;
+  assessmentNote: string;
+}
+
+export interface Lesson {
+  id: string;
+  courseId: string;
+  week: number;
+  topic: string;
+  title: string;
+  type: LessonType;
+  duration: string;
+  completed: boolean;
+  summary: string;
+  contentBlocks: string[];
+  slides?: { title: string; points: string[] }[];
+  videoDuration?: string;
+  videoTranscript?: string;
+  attachments: Attachment[];
+  studentsCompletedCount: number;
+}
+
+export type AttendanceStatus = 'present' | 'late' | 'absent' | 'excused';
+
+export interface AttendanceSession {
+  id: string;
+  courseId: string;
+  title: string;
+  date: string;
+  records: Record<string, AttendanceStatus>; // studentId -> status
+}
+
+// ==========================================
+// 3 & 4. LIVE CLASS & ACTIVITY BUILDER
+// ==========================================
+export type ActivityElementType =
+  | 'text'
+  | 'link_file'
+  | 'image'
+  | 'audio'
+  | 'video'
+  | 'mcq'
+  | 'short_answer'
+  | 'sort_list'
+  | 'pair_match'
+  | 'gap_fill'
+  | 'passage'
+  | 'writing'
+  | 'reflection'
+  | 'read_confirm'
+  | 'explainer';
+
+export interface ActivityElement {
+  id: string;
+  type: ActivityElementType;
+  title: string;
+  instruction: string;
+  instructionDe: string;
+  showGerman: boolean;
+  plannedMinutes?: number; // Informational only — never locks
+  points: number;
+  explanation?: string;
+
+  // Type-specific fields
+  bodyText?: string;
+  linkUrl?: string;
+  linkLabel?: string;
+  mediaUrl?: string;
+  mediaName?: string;
+  mediaSizeKb?: number;
+  altText?: string;
+  options?: string[];
+  correctOptionIndex?: number;
+  answerKeyText?: string;
+  sortItems?: string[]; // Correct order
+  pairs?: { left: string; right: string }[];
+  gapTemplate?: string; // Use ___ for blanks
+  gapAnswers?: string[];
+  passageText?: string;
+  minWords?: number;
+  explainerSteps?: { heading: string; detail: string }[];
+}
+
+export interface ActivityVersion {
+  id: string;
+  savedAt: string;
+  label: string;
+  elements: ActivityElement[];
+}
+
+export interface LiveStudentAttempt {
+  studentId: string;
+  checkedInAt: string;
+  submittedAt?: string;
+  lastSavedAt: string;
+  answers: Record<string, unknown>; // elementId -> answer value
+  feedback?: string;
+  score?: number;
+}
+
+export interface LiveClassSession {
+  id: string;
+  courseId: string;
+  title: string;
+  scheduledDate: string; // YYYY-MM-DD
+  startTime: string;
+  joinWindowLabel: string;
+  joinWindowOpen: boolean;
+  status: 'draft' | 'scheduled' | 'live' | 'completed';
+  elements: ActivityElement[];
+  versions: ActivityVersion[];
+  attempts: Record<string, LiveStudentAttempt>; // studentId -> attempt
+}
+
+// ==========================================
+// 5 & 6. ASSIGNMENTS, SUBMISSIONS & GRADING
+// ==========================================
+export interface RubricLevel {
+  label: string;
+  points: number;
+  description: string;
+}
+
+export interface RubricCriterion {
+  id: string;
+  title: string;
+  maxPoints: number;
+  levels: RubricLevel[];
+}
+
+export type AssignmentCategory = 'Assignments' | 'Quizzes' | 'Midterm' | 'Final' | 'Labs' | 'Essays';
+
+export interface Assignment {
+  id: string;
+  courseId: string;
+  title: string;
+  category: AssignmentCategory;
+  dueDate: string;
+  dueTime: string;
+  points: number;
+  allowedAttempts: number;
+  publicToken: string;
+  published: boolean;
+  brief: string;
+  instructions: string[];
+  rubric: RubricCriterion[];
+  attachments: Attachment[];
+  commonErrors: string[];
+}
+
+export type SubmissionStatus = 'not_started' | 'missing' | 'submitted' | 'graded';
+
+export interface SubmissionRevision {
+  version: number;
+  submittedAt: string;
+  mode: 'typed' | 'file' | 'audio' | 'paper_scan';
+  textResponse?: string;
+  attachmentName?: string;
+  audioDurationSec?: number;
+}
+
+export interface TextAnnotation {
+  id: string;
+  quote: string;
+  comment: string;
+  author: string;
+  createdAt: string;
+}
+
+export interface AIDraftEvaluation {
+  generatedAt: string;
+  generatedForRevision: number;
+  suggestedScore: number;
+  summaryFeedback: string;
+  strengths: string[];
+  improvements: string[];
+  annotations: { quote: string; comment: string }[];
+  approved: boolean;
+  missedErrors: string[];
+}
+
+export interface Submission {
+  id: string;
+  assignmentId: string;
+  courseId: string;
+  studentId: string;
+  status: SubmissionStatus;
+  submittedAt?: string;
+  submissionMode?: 'typed' | 'file' | 'audio' | 'paper_scan';
+  textResponse?: string;
+  attachmentName?: string;
+  audioDurationSec?: number;
+  revisions: SubmissionRevision[];
+  score?: number;
+  overrideScore?: number;
+  overrideReason?: string;
+  rubricScores?: Record<string, number>;
+  annotations: TextAnnotation[];
+  feedback?: string;
+  gradedAt?: string;
+  released: boolean; // Students ONLY see grade & feedback when released === true
+  releasedAt?: string;
+  isLate?: boolean;
+  aiDraft?: AIDraftEvaluation;
+  feedbackReadAt?: string;
+  feedbackActedOn?: boolean;
+}
+
+export interface GradeReleaseRecord {
+  id: string;
+  courseId: string;
+  assignmentTitle: string;
+  count: number;
+  releasedBy: string;
+  releasedAt: string;
+}
+
+export interface GradeWeight {
+  category: string;
+  weight: number;
+  color: string;
+}
+
+// ==========================================
+// 7. FILES (BERKAS)
+// ==========================================
+export interface FileVersion {
+  id: string;
+  label: string;
+  savedAt: string;
+  size: string;
+  extractedText: string;
+}
+
+export interface CourseFile {
+  id: string;
+  courseId: string;
+  name: string;
+  kind: 'pdf' | 'doc' | 'slides';
+  size: string;
+  uploadedAt: string;
+  extractedText: string;
+  attachedToAI: boolean;
+  aiSuggestions?: string;
+  versions: FileVersion[];
+}
+
+// ==========================================
+// 8. AI, ANNOUNCEMENTS, Q&A, COURSES
+// ==========================================
+export interface StudentAILimits {
+  enabled: boolean;
+  dailyMessageLimit: number;
+  usedToday: number;
+  hintsOnly: boolean;
+}
+
+export interface AIRecommendation {
+  id: string;
+  courseId: string;
+  kind: 'student_support' | 'topic_revision' | 'grading_alert';
+  title: string;
+  detail: string;
+  status: 'pending' | 'approved' | 'dismissed';
+}
+
+export interface AgentTask {
+  id: string;
+  title: string;
+  courseId: string;
+  status: 'running' | 'awaiting_approval' | 'approved' | 'discarded';
+  progressPct: number;
+  summary: string;
+  createdAt: string;
+}
+
+export interface Announcement {
+  id: string;
+  courseId: string;
+  author: string;
+  title: string;
+  body: string;
+  postedAt: string;
+  unread: boolean;
+}
+
+export interface QAReply {
+  id: string;
+  authorId: string;
+  authorName: string;
+  authorRole: UserRole;
+  body: string;
+  postedAt: string;
+  verifiedByInstructor: boolean;
+}
+
+export interface QAPost {
+  id: string;
+  courseId: string;
+  lessonId?: string;
+  authorId: string;
+  authorName: string;
+  title: string;
+  body: string;
+  postedAt: string;
+  replies: QAReply[];
+}
+
+export interface StudentProfile {
+  id: string;
+  name: string;
+  nim: string;
+  email: string;
+  major: string;
+  year: string;
+  initials: string;
+  language: LanguageCode;
+  mustChangePassword?: boolean;
+  activatedBy?: string;
+  activatedAt?: string;
+  practiceSessionsCount: number;
+  feedbackUptakeRate: number;
+}
+
+export interface ClassMeeting {
+  daysOfWeek: number[];
+  startTime: string;
+  endTime: string;
+  room: string;
+}
+
+export interface CourseExam {
+  id: string;
+  courseId: string;
+  title: string;
+  date: string;
+  time: string;
+  room: string;
+}
+
+export interface Course {
+  id: string;
+  code: string;
+  title: string;
+  instructor: string;
+  semester: string;
+  accentColor: string;
+  coverImage: string;
+  scheduleLabel: string;
+  nextClassLabel: string;
+  meeting: ClassMeeting;
+  enrolledCount: number;
+  weights: GradeWeight[];
+  cplOutcomes: CPLOutcome[];
+  cpmkOutcomes: CPMKOutcome[];
+  sections: CourseSection[];
+  studentAILimits: StudentAILimits;
+}
+
+export type ActiveRoute =
+  | { view: 'landing' }
+  | { view: 'login'; resetToken?: string }
+  | { view: 'home' }
+  | { view: 'courses' }
+  | { view: 'calendar' }
+  | { view: 'grades' }
+  | { view: 'course'; courseId: string; tab: CourseTab; openLessonId?: string }
+  | { view: 'assignment'; courseId: string; assignmentId: string; viaToken?: boolean }
+  | { view: 'live_class'; courseId: string; sessionId: string }
+  | { view: 'builder'; courseId: string; sessionId: string }
+  | { view: 'grading'; courseId?: string; assignmentId?: string; submissionId?: string }
+  | { view: 'files' }
+  | { view: 'ai_hub' }
+  | { view: 'practice'; courseId?: string }
+  | { view: 'analytics' }
+  | { view: 'support' }
+  | { view: 'settings' }
+  | { view: 'help' }
+  | { view: 'audit' };
+
+export interface ToastMessage {
+  id: string;
+  message: string;
+  tone?: 'success' | 'info' | 'error';
+}

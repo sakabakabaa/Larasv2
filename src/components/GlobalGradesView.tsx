@@ -1,0 +1,120 @@
+import React from 'react';
+import { ArrowRight, CheckCircle2, ClipboardCheck } from 'lucide-react';
+import { useLMS } from '../context/LMSContext';
+import { percentToLetter } from '../utils/formatters';
+
+export const GlobalGradesView: React.FC = () => {
+  const {
+    role,
+    courses,
+    submissions,
+    currentStudent,
+    getCourseStudentAverage,
+    getNeedsGradingQueue,
+    navigate,
+  } = useLMS();
+
+  const studentAverages = courses
+    .map((c) => getCourseStudentAverage(c.id))
+    .filter((v): v is number => v !== null);
+  const overallAvg =
+    studentAverages.length > 0
+      ? Math.round(studentAverages.reduce((a, b) => a + b, 0) / studentAverages.length)
+      : null;
+
+  return (
+    <div className="max-w-5xl mx-auto px-5 sm:px-8 py-8 space-y-6">
+      <header className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+        <div>
+          <p className="text-xs font-medium uppercase tracking-wider text-gray-500">
+            Ganjil 2026/2027
+          </p>
+          <h1 className="text-2xl font-semibold tracking-tight text-gray-900 mt-1">
+            {role === 'dosen' ? 'Gradebooks across courses' : 'Your grades & feedback'}
+          </h1>
+        </div>
+        {role === 'mahasiswa' && overallAvg !== null && (
+          <div className="bg-white border border-gray-200 rounded-xl px-4 py-2.5 text-right">
+            <p className="text-[11px] uppercase tracking-wider text-gray-500">Overall Average</p>
+            <p className="text-xl font-mono font-semibold text-gray-900 tabular-nums">
+              {overallAvg}% ({percentToLetter(overallAvg)})
+            </p>
+          </div>
+        )}
+      </header>
+
+      <div className="space-y-3">
+        {courses.map((course) => {
+          const avg = getCourseStudentAverage(course.id);
+          const queueCount = getNeedsGradingQueue(course.id).length;
+          const myReleased = submissions.filter(
+            (s) => s.courseId === course.id && s.studentId === currentStudent.id && s.released
+          );
+          const unreadFeedback = myReleased.filter((s) => s.feedback && !s.feedbackReadAt).length;
+
+          return (
+            <div
+              key={course.id}
+              onClick={() => navigate({ view: 'course', courseId: course.id, tab: 'grades' })}
+              className="bg-white border border-gray-200 rounded-xl p-5 hover:border-gray-300 transition-colors cursor-pointer flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+            >
+              <div className="flex items-center gap-3.5 min-w-0">
+                <span
+                  className="w-3 h-10 rounded-full shrink-0"
+                  style={{ backgroundColor: course.accentColor }}
+                />
+                <div className="min-w-0">
+                  <p className="text-xs font-mono text-gray-500">
+                    {course.code} · {course.semester}
+                  </p>
+                  <h2 className="text-base font-semibold text-gray-900 truncate">{course.title}</h2>
+                  {role === 'mahasiswa' && unreadFeedback > 0 && (
+                    <p className="text-xs text-indigo-700 font-medium mt-0.5">
+                      {unreadFeedback} unread feedback note(s)
+                    </p>
+                  )}
+                </div>
+              </div>
+
+              {role === 'mahasiswa' ? (
+                <div className="flex items-center gap-4 shrink-0">
+                  <div className="text-right">
+                    <p className="text-lg font-mono font-semibold text-gray-900 tabular-nums">
+                      {avg !== null ? `${avg}%` : '—'}
+                    </p>
+                    <p className="text-xs text-gray-500">
+                      {avg !== null ? percentToLetter(avg) : 'Pending'}
+                    </p>
+                  </div>
+                  <ArrowRight className="w-4 h-4 text-gray-400" />
+                </div>
+              ) : (
+                <div className="flex items-center gap-3 shrink-0">
+                  {queueCount > 0 ? (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        navigate({ view: 'grading', courseId: course.id });
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-amber-50 text-amber-800 border border-amber-200/80 hover:bg-amber-100 whitespace-nowrap"
+                    >
+                      <ClipboardCheck className="w-3.5 h-3.5" />
+                      Grade ({queueCount})
+                    </button>
+                  ) : (
+                    <span className="inline-flex items-center gap-1 text-xs font-medium text-emerald-700">
+                      <CheckCircle2 className="w-4 h-4" />
+                      All graded
+                    </span>
+                  )}
+                  <ArrowRight className="w-4 h-4 text-gray-400" />
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+};

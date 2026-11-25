@@ -1,0 +1,359 @@
+import React, { useEffect, useState } from 'react';
+import {
+  ArrowRightLeft,
+  CheckCircle2,
+  Clock,
+  Copy,
+  KeyRound,
+  LifeBuoy,
+  RefreshCw,
+  Send,
+} from 'lucide-react';
+import { useLMS } from '../context/LMSContext';
+import { apiRequest } from '../utils/apiClient';
+
+interface SupportMessage {
+  id: string;
+  sender: 'guest' | 'lecturer';
+  senderName: string;
+  body: string;
+  createdAt: string;
+}
+
+interface SupportConversation {
+  id: string;
+  nim: string;
+  studentId: string;
+  studentName: string;
+  status: 'active' | 'held' | 'resolved';
+  assignedLecturerId: string | null;
+  assignedLecturerName: string | null;
+  unreadByLecturer: number;
+  unreadByGuest: number;
+  updatedAt: string;
+  messages: SupportMessage[];
+}
+
+export const SupportInboxView: React.FC = () => {
+  const { pushToast, refreshSupportUnread } = useLMS();
+  const [conversations, setConversations] = useState<SupportConversation[]>([]);
+  const [maxLimit, setMaxLimit] = useState(3);
+  const [selectedId, setSelectedId] = useState<string>('');
+  const [replyText, setReplyText] = useState('');
+  const [resetTokenBanner, setResetTokenBanner] = useState<{
+    studentName: string;
+    token: string;
+  } | null>(null);
+  const [loading, setLoading] = useState(true);
+
+  const loadInbox = async () => {
+    try {
+      const data = await apiRequest<{
+        conversations: SupportConversation[];
+        maxActiveLimit: number;
+      }>('/api/support/inbox');
+      setConversations(data.conversations);
+      setMaxLimit(data.maxActiveLimit);
+      if (!selectedId && data.conversations[0]) {
+        setSelectedId(data.conversations[0].id);
+      }
+      refreshSupportUnread();
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : 'Failed to load support inbox.', 'error');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    loadInbox();
+  }, []);
+
+  const selected = conversations.find((c) => c.id === selectedId) ?? conversations[0] ?? null;
+  const activeList = conversations.filter((c) => c.status === 'active');
+  const heldList = conversations.filter((c) => c.status === 'held');
+  const resolvedList = conversations.filter((c) => c.status === 'resolved');
+
+  const handleSelect = async (conv: SupportConversation) => {
+    setSelectedId(conv.id);
+    if (conv.unreadByLecturer > 0) {
+      try {
+        await apiRequest(`/api/support/inbox/${conv.id}/action`, {
+          method: 'POST',
+          body: { action: 'mark_read' },
+        });
+        loadInbox();
+      } catch {
+        // ignore
+      }
+    }
+  };
+
+  const handleReply = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selected || !replyText.trim()) return;
+    try {
+      await apiRequest(`/api/support/inbox/${selected.id}/reply`, {
+        method: 'POST',
+        body: { body: replyText.trim() },
+      });
+      setReplyText('');
+      loadInbox();
+      pushToast('Reply sent to student', 'success');
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : 'Reply failed.', 'error');
+    }
+  };
+
+  const handleAction = async (action: 'resolve' | 'claim' | 'release') => {
+    if (!selected) return;
+    try {
+      await apiRequest(`/api/support/inbox/${selected.id}/action`, {
+        method: 'POST',
+        body: { action },
+      });
+      loadInbox();
+      pushToast(
+        action === 'resolve'
+          ? 'Conversation marked resolved'
+          : action === 'claim'
+          ? 'Claimed conversation from held queue'
+          : 'Released conversation to another lecturer',
+        'success'
+      );
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : 'Action failed.', 'error');
+    }
+  };
+
+  const handleIssueReset = async () => {
+    if (!selected) return;
+    try {
+      const data = await apiRequest<{ token: string; studentName: string }>(
+        `/api/roster/student/${selected.studentId}/reset-link`,
+        { method: 'POST' }
+      );
+      setResetTokenBanner(data);
+      pushToast(`Issued one-time reset link for ${data.studentName}`, 'success');
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : 'Could not issue reset link.', 'error');
+    }
+  };
+
+  return (
+    <div className="max-w-6xl mx-auto px-5 sm:px-8 py-8 space-y-5">
+      <header className="flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <p className="text-xs font-medium uppercase tracking-wider text-gray-500">
+            Verified Student Support · Active Cap {activeList.length}/{maxLimit}
+          </p>
+          <h1 className="text-2xl font-semibold text-gray-900 tracking-tight mt-1">
+            Support Inbox
+          </h1>
+        </div>
+        <button
+          type="button"
+          onClick={loadInbox}
+          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border border-gray-200 bg-white text-gray-700 hover:bg-gray-50"
+        >
+          <RefreshCw className="w-3.5 h-3.5" />
+          Refresh
+        </button>
+      </header>
+
+      {resetTokenBanner && (
+        <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-200 flex flex-wrap items-center justify-between gap-3 text-xs">
+          <div>
+            <p className="font-semibold text-emerald-900">
+              One-Time Reset Link Issued for {resetTokenBanner.studentName}
+            </p>
+            <p className="font-mono text-emerald-800 mt-0.5">
+              {`${window.location.origin}/?reset=${resetTokenBanner.token}`}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              const link = `${window.location.origin}/?reset=${resetTokenBanner.token}`;
+              navigator.clipboard?.writeText(link);
+              setReplyText(`Here is your one-time password reset link (valid 30 min): ${link}`);
+              pushToast('Copied link & pasted into reply draft', 'success');
+            }}
+            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-white border border-emerald-300 text-emerald-900 font-medium"
+          >
+            <Copy className="w-3.5 h-3.5" />
+            Insert in Reply
+          </button>
+        </div>
+      )}
+
+      {loading ? (
+        <div className="bg-white border border-gray-200 rounded-xl p-10 text-center text-xs text-gray-500">
+          Loading support inbox...
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          {/* Left Rail: Active, Held Queue, Resolved */}
+          <aside className="lg:col-span-4 bg-white border border-gray-200 rounded-xl overflow-hidden divide-y divide-gray-100">
+            {(
+              [
+                ['Active Chats', activeList],
+                ['Held Queue (Waiting)', heldList],
+                ['Resolved', resolvedList],
+              ] as const
+            ).map(([label, list]) => (
+              <div key={label}>
+                <div className="px-4 py-2 bg-gray-50 text-[11px] font-semibold uppercase tracking-wider text-gray-500 flex items-center justify-between">
+                  <span>{label}</span>
+                  <span className="font-mono">{list.length}</span>
+                </div>
+                {list.length === 0 ? (
+                  <p className="px-4 py-3 text-xs text-gray-400">None</p>
+                ) : (
+                  list.map((conv) => (
+                    <button
+                      key={conv.id}
+                      type="button"
+                      onClick={() => handleSelect(conv)}
+                      className={`w-full text-left px-4 py-3 border-t border-gray-100 transition-colors ${
+                        selected?.id === conv.id ? 'bg-indigo-50/70' : 'hover:bg-gray-50'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="text-sm font-medium text-gray-900 truncate">
+                          {conv.studentName}
+                        </p>
+                        {conv.unreadByLecturer > 0 && (
+                          <span className="px-1.5 py-0.5 rounded-full text-[10px] font-mono bg-indigo-700 text-white">
+                            {conv.unreadByLecturer}
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-xs text-gray-500 mt-0.5 flex items-center justify-between">
+                        <span className="font-mono">NIM {conv.nim}</span>
+                        <span>{conv.updatedAt}</span>
+                      </p>
+                    </button>
+                  ))
+                )}
+              </div>
+            ))}
+          </aside>
+
+          {/* Right Thread */}
+          <section className="lg:col-span-8 bg-white border border-gray-200 rounded-xl overflow-hidden flex flex-col min-h-[460px]">
+            {!selected ? (
+              <div className="flex-1 flex flex-col items-center justify-center p-10 text-center">
+                <LifeBuoy className="w-7 h-7 text-gray-400" />
+                <p className="text-sm font-medium text-gray-900 mt-2">Select a verified student conversation</p>
+              </div>
+            ) : (
+              <>
+                <div className="px-5 py-4 border-b border-gray-100 flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <h2 className="text-base font-semibold text-gray-900">
+                        {selected.studentName} (NIM {selected.nim})
+                      </h2>
+                      <span
+                        className={`px-2 py-0.5 rounded-full text-[11px] font-medium ${
+                          selected.status === 'active'
+                            ? 'bg-emerald-50 text-emerald-800'
+                            : selected.status === 'held'
+                            ? 'bg-amber-50 text-amber-800'
+                            : 'bg-gray-100 text-gray-600'
+                        }`}
+                      >
+                        {selected.status}
+                      </span>
+                    </div>
+                    <p className="text-xs text-gray-500 mt-0.5">
+                      Assigned: {selected.assignedLecturerName ?? 'Unassigned (Held Queue)'}
+                    </p>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={handleIssueReset}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium border border-gray-200 text-gray-700 hover:bg-gray-50 whitespace-nowrap"
+                    >
+                      <KeyRound className="w-3.5 h-3.5 text-indigo-700" />
+                      Issue Reset Link
+                    </button>
+                    {selected.status === 'held' && (
+                      <button
+                        type="button"
+                        onClick={() => handleAction('claim')}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-indigo-700 text-white hover:bg-indigo-800 whitespace-nowrap"
+                      >
+                        <Clock className="w-3.5 h-3.5" />
+                        Claim
+                      </button>
+                    )}
+                    {selected.status === 'active' && (
+                      <button
+                        type="button"
+                        onClick={() => handleAction('release')}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium border border-gray-200 text-gray-700 hover:bg-gray-50 whitespace-nowrap"
+                      >
+                        <ArrowRightLeft className="w-3.5 h-3.5" />
+                        Release to Lecturer
+                      </button>
+                    )}
+                    {selected.status !== 'resolved' && (
+                      <button
+                        type="button"
+                        onClick={() => handleAction('resolve')}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-emerald-700 text-white hover:bg-emerald-800 whitespace-nowrap"
+                      >
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                        Resolve
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                <div className="flex-1 p-5 space-y-3 overflow-y-auto max-h-[45vh]">
+                  {selected.messages.map((m) => (
+                    <div
+                      key={m.id}
+                      className={`p-3.5 rounded-xl text-xs sm:text-sm max-w-[85%] ${
+                        m.sender === 'lecturer'
+                          ? 'ml-auto bg-indigo-50 border border-indigo-200 text-gray-900'
+                          : 'bg-gray-50 border border-gray-200 text-gray-800'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-3 text-[11px] text-gray-500 mb-1">
+                        <span className="font-semibold text-gray-800">{m.senderName}</span>
+                        <span>{m.createdAt}</span>
+                      </div>
+                      <p className="whitespace-pre-wrap">{m.body}</p>
+                    </div>
+                  ))}
+                </div>
+
+                <form onSubmit={handleReply} className="p-4 border-t border-gray-100 flex gap-2">
+                  <input
+                    value={replyText}
+                    onChange={(e) => setReplyText(e.target.value)}
+                    placeholder="Reply to student..."
+                    className="flex-1 px-3.5 py-2 rounded-lg border border-gray-300 text-sm"
+                  />
+                  <button
+                    type="submit"
+                    disabled={!replyText.trim()}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-medium bg-indigo-700 text-white hover:bg-indigo-800 disabled:opacity-50 whitespace-nowrap"
+                  >
+                    <Send className="w-3.5 h-3.5" />
+                    Reply
+                  </button>
+                </form>
+              </>
+            )}
+          </section>
+        </div>
+      )}
+    </div>
+  );
+};

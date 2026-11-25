@@ -1,0 +1,351 @@
+import React, { useMemo, useState } from 'react';
+import { BarChart3, Download, FlaskConical, TrendingUp } from 'lucide-react';
+import { useLMS } from '../context/LMSContext';
+import { downloadTextFile, getEffectiveScore } from '../utils/formatters';
+
+export const AnalyticsResearchView: React.FC = () => {
+  const { courses, assignments, submissions, students, liveSessions, pushToast } = useLMS();
+  const [tab, setTab] = useState<'course' | 'personalization' | 'research'>('course');
+  const [selectedCourseId, setSelectedCourseId] = useState<string>('all');
+
+  const filteredSubs = useMemo(
+    () =>
+      submissions.filter((s) => selectedCourseId === 'all' || s.courseId === selectedCourseId),
+    [submissions, selectedCourseId]
+  );
+
+  const gradedSubs = filteredSubs.filter((s) => s.status === 'graded' && getEffectiveScore(s) !== undefined);
+  const avgScorePct = useMemo(() => {
+    if (gradedSubs.length === 0) return 0;
+    let sumPct = 0;
+    for (const s of gradedSubs) {
+      const asg = assignments.find((a) => a.id === s.assignmentId);
+      const eff = getEffectiveScore(s) ?? 0;
+      sumPct += asg ? (eff / asg.points) * 100 : eff;
+    }
+    return Math.round(sumPct / gradedSubs.length);
+  }, [gradedSubs, assignments]);
+
+  const participationPct = useMemo(() => {
+    if (filteredSubs.length === 0) return 0;
+    const active = filteredSubs.filter((s) => s.status === 'submitted' || s.status === 'graded').length;
+    return Math.round((active / filteredSubs.length) * 100);
+  }, [filteredSubs]);
+
+  const feedbackUptakePct = useMemo(() => {
+    const released = filteredSubs.filter((s) => s.released);
+    if (released.length === 0) return 0;
+    return Math.round((released.filter((s) => s.feedbackReadAt).length / released.length) * 100);
+  }, [filteredSubs]);
+
+  const strugglingTopics = useMemo(() => {
+    const out: { courseCode: string; assignmentTitle: string; error: string }[] = [];
+    for (const asg of assignments) {
+      if (selectedCourseId !== 'all' && asg.courseId !== selectedCourseId) continue;
+      const c = courses.find((cr) => cr.id === asg.courseId);
+      for (const err of asg.commonErrors) {
+        out.push({ courseCode: c?.code ?? '', assignmentTitle: asg.title, error: err });
+      }
+    }
+    return out;
+  }, [assignments, courses, selectedCourseId]);
+
+  // Anonymized Research Dataset (strips direct names & raw NIM)
+  const anonymizedRows = useMemo(() => {
+    return students.map((stu, idx) => {
+      const stuSubs = filteredSubs.filter((s) => s.studentId === stu.id);
+      const stuGraded = stuSubs.filter((s) => s.status === 'graded' && getEffectiveScore(s) !== undefined);
+      const meanPct = stuGraded.length
+        ? Math.round(
+            stuGraded.reduce((acc, s) => {
+              const asg = assignments.find((a) => a.id === s.assignmentId);
+              const eff = getEffectiveScore(s) ?? 0;
+              return acc + (asg ? (eff / asg.points) * 100 : eff);
+            }, 0) / stuGraded.length
+          )
+        : null;
+      const liveCheckIns = liveSessions.filter((ls) => Boolean(ls.attempts[stu.id])).length;
+      return {
+        participantId: `ANON-${String(idx + 1).padStart(3, '0')}`,
+        language: stu.language.toUpperCase(),
+        liveCheckIns,
+        submissionsCount: stuSubs.filter((s) => s.status === 'submitted' || s.status === 'graded').length,
+        meanScorePct: meanPct,
+        practiceSessions: stu.practiceSessionsCount,
+        feedbackUptakePct: stu.feedbackUptakeRate,
+      };
+    });
+  }, [students, filteredSubs, assignments, liveSessions]);
+
+  const exportCSV = () => {
+    const header = 'participant_id,language,live_check_ins,submissions_count,mean_score_pct,practice_sessions,feedback_uptake_pct';
+    const rows = anonymizedRows.map(
+      (r) =>
+        `${r.participantId},${r.language},${r.liveCheckIns},${r.submissionsCount},${r.meanScorePct ?? ''},${r.practiceSessions},${r.feedbackUptakePct}`
+    );
+    downloadTextFile('alder_research_anonymized.csv', [header, ...rows].join('\n'), 'text/csv;charset=utf-8');
+    pushToast('Exported anonymized research CSV', 'success');
+  };
+
+  const exportJSON = () => {
+    downloadTextFile(
+      'alder_research_anonymized.json',
+      JSON.stringify({ exportedAt: new Date().toISOString(), cohortSize: anonymizedRows.length, data: anonymizedRows }, null, 2),
+      'application/json'
+    );
+    pushToast('Exported anonymized research JSON', 'success');
+  };
+
+  return (
+    <div className="max-w-6xl mx-auto px-5 sm:px-8 py-8 space-y-6">
+      <header className="flex flex-col md:flex-row md:items-end justify-between gap-4">
+        <div>
+          <p className="text-xs font-medium uppercase tracking-wider text-gray-500">
+            Learning Outcomes & Institutional Research
+          </p>
+          <h1 className="text-2xl font-semibold text-gray-900 tracking-tight mt-1">
+            Analytics & Research
+          </h1>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <select
+            value={selectedCourseId}
+            onChange={(e) => setSelectedCourseId(e.target.value)}
+            className="px-3 py-1.5 rounded-lg border border-gray-200 bg-white text-xs font-medium text-gray-700"
+          >
+            <option value="all">All courses</option>
+            {courses.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.code}
+              </option>
+            ))}
+          </select>
+
+          <div className="inline-flex rounded-lg border border-gray-200 bg-white p-1 text-xs">
+            {(
+              [
+                { id: 'course', label: 'Course Analytics', icon: BarChart3 },
+                { id: 'personalization', label: 'Practice & Uptake', icon: TrendingUp },
+                { id: 'research', label: 'Research Export', icon: FlaskConical },
+              ] as const
+            ).map((t) => {
+              const Icon = t.icon;
+              return (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => setTab(t.id)}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-md font-medium whitespace-nowrap ${
+                    tab === t.id ? 'bg-indigo-700 text-white' : 'text-gray-600 hover:text-gray-900'
+                  }`}
+                >
+                  <Icon className="w-3.5 h-3.5" />
+                  {t.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      </header>
+
+      {/* Top KPI Strip */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+        <div className="bg-white border border-gray-200 rounded-xl p-5">
+          <p className="text-xs text-gray-500">Submission Participation</p>
+          <p className="text-3xl font-mono font-semibold text-gray-900 tabular-nums mt-1">
+            {participationPct}%
+          </p>
+          <div className="mt-2.5 h-1.5 rounded-full bg-gray-100 overflow-hidden">
+            <div className="h-full bg-indigo-700 rounded-full" style={{ width: `${participationPct}%` }} />
+          </div>
+        </div>
+        <div className="bg-white border border-gray-200 rounded-xl p-5">
+          <p className="text-xs text-gray-500">Average Graded Score</p>
+          <p className="text-3xl font-mono font-semibold text-gray-900 tabular-nums mt-1">
+            {avgScorePct}%
+          </p>
+          <div className="mt-2.5 h-1.5 rounded-full bg-gray-100 overflow-hidden">
+            <div className="h-full bg-emerald-600 rounded-full" style={{ width: `${avgScorePct}%` }} />
+          </div>
+        </div>
+        <div className="bg-white border border-gray-200 rounded-xl p-5">
+          <p className="text-xs text-gray-500">Feedback Uptake (Read / Acted On)</p>
+          <p className="text-3xl font-mono font-semibold text-gray-900 tabular-nums mt-1">
+            {feedbackUptakePct}%
+          </p>
+          <div className="mt-2.5 h-1.5 rounded-full bg-gray-100 overflow-hidden">
+            <div className="h-full bg-amber-500 rounded-full" style={{ width: `${feedbackUptakePct}%` }} />
+          </div>
+        </div>
+      </div>
+
+      {tab === 'course' && (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          <section className="bg-white border border-gray-200 rounded-xl p-5 space-y-4">
+            <h2 className="text-base font-semibold text-gray-900">Course Score Trends</h2>
+            <div className="space-y-3">
+              {courses.map((c) => {
+                const cGraded = submissions.filter(
+                  (s) => s.courseId === c.id && s.status === 'graded' && getEffectiveScore(s) !== undefined
+                );
+                const mean = cGraded.length
+                  ? Math.round(
+                      cGraded.reduce((acc, s) => {
+                        const a = assignments.find((asg) => asg.id === s.assignmentId);
+                        return acc + (a ? ((getEffectiveScore(s) ?? 0) / a.points) * 100 : 0);
+                      }, 0) / cGraded.length
+                    )
+                  : 0;
+                return (
+                  <div key={c.id} className="space-y-1.5">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-medium text-gray-900">
+                        {c.code} · {c.title}
+                      </span>
+                      <span className="font-mono font-semibold text-gray-800 tabular-nums">
+                        {mean > 0 ? `${mean}%` : 'No grades'}
+                      </span>
+                    </div>
+                    <div className="h-2 rounded-full bg-gray-100 overflow-hidden">
+                      <div
+                        className="h-full rounded-full"
+                        style={{ width: `${mean}%`, backgroundColor: c.accentColor }}
+                      />
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+
+          <section className="bg-white border border-gray-200 rounded-xl p-5 space-y-3">
+            <h2 className="text-base font-semibold text-gray-900">Struggling Topics & Common Errors</h2>
+            {strugglingTopics.length === 0 ? (
+              <p className="text-xs text-gray-500">No struggling topics flagged yet.</p>
+            ) : (
+              <div className="space-y-2.5">
+                {strugglingTopics.map((item, i) => (
+                  <div key={i} className="p-3 rounded-lg bg-amber-50/70 border border-amber-200/80 text-xs">
+                    <p className="font-semibold text-amber-950">
+                      {item.courseCode} · {item.assignmentTitle}
+                    </p>
+                    <p className="text-amber-900 mt-0.5">{item.error}</p>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+        </div>
+      )}
+
+      {tab === 'personalization' && (
+        <div className="bg-white border border-gray-200 rounded-xl overflow-hidden">
+          <div className="px-5 py-4 border-b border-gray-100">
+            <h2 className="text-base font-semibold text-gray-900">
+              Practice Usage & Feedback Uptake by Student
+            </h2>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead className="bg-gray-50 border-b border-gray-200 text-gray-500 uppercase tracking-wider text-[11px]">
+                <tr>
+                  <th className="py-3 px-4 font-medium">Student (NIM)</th>
+                  <th className="py-3 px-4 font-medium">Language</th>
+                  <th className="py-3 px-4 font-medium">Practice Sessions</th>
+                  <th className="py-3 px-4 font-medium">Feedback Uptake</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-gray-100">
+                {students.map((s) => (
+                  <tr key={s.id} className="hover:bg-gray-50/70">
+                    <td className="py-3 px-4 font-medium text-gray-900">
+                      {s.name} <span className="font-mono text-gray-400">({s.nim})</span>
+                    </td>
+                    <td className="py-3 px-4 font-mono">{s.language.toUpperCase()}</td>
+                    <td className="py-3 px-4 font-mono tabular-nums">{s.practiceSessionsCount} sessions</td>
+                    <td className="py-3 px-4">
+                      <div className="flex items-center gap-2">
+                        <div className="w-24 h-1.5 rounded-full bg-gray-100 overflow-hidden">
+                          <div
+                            className="h-full bg-emerald-600 rounded-full"
+                            style={{ width: `${s.feedbackUptakeRate}%` }}
+                          />
+                        </div>
+                        <span className="font-mono tabular-nums text-gray-700">
+                          {s.feedbackUptakeRate}%
+                        </span>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {tab === 'research' && (
+        <div className="bg-white border border-gray-200 rounded-xl overflow-hidden">
+          <div className="px-5 py-4 border-b border-gray-100 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-base font-semibold text-gray-900">
+                Anonymized Research Dataset Export
+              </h2>
+              <p className="text-xs text-gray-500 mt-0.5">
+                Student names, emails, and NIM numbers are replaced with study IDs before export.
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={exportCSV}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-medium bg-indigo-700 text-white hover:bg-indigo-800 whitespace-nowrap"
+              >
+                <Download className="w-3.5 h-3.5" />
+                Export CSV
+              </button>
+              <button
+                type="button"
+                onClick={exportJSON}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-medium border border-gray-200 text-gray-700 hover:bg-gray-50 whitespace-nowrap"
+              >
+                <Download className="w-3.5 h-3.5" />
+                Export JSON
+              </button>
+            </div>
+          </div>
+
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead className="bg-gray-50 border-b border-gray-200 text-gray-500 uppercase tracking-wider text-[11px]">
+                <tr>
+                  <th className="py-3 px-4 font-medium">Participant ID</th>
+                  <th className="py-3 px-4 font-medium">Lang</th>
+                  <th className="py-3 px-4 font-medium">Live Check-Ins</th>
+                  <th className="py-3 px-4 font-medium">Submissions</th>
+                  <th className="py-3 px-4 font-medium">Mean Score</th>
+                  <th className="py-3 px-4 font-medium">Practice</th>
+                  <th className="py-3 px-4 font-medium">Feedback Uptake</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-gray-100 font-mono tabular-nums">
+                {anonymizedRows.map((row) => (
+                  <tr key={row.participantId} className="hover:bg-gray-50/70">
+                    <td className="py-3 px-4 font-semibold text-gray-900">{row.participantId}</td>
+                    <td className="py-3 px-4">{row.language}</td>
+                    <td className="py-3 px-4">{row.liveCheckIns}</td>
+                    <td className="py-3 px-4">{row.submissionsCount}</td>
+                    <td className="py-3 px-4">{row.meanScorePct !== null ? `${row.meanScorePct}%` : '—'}</td>
+                    <td className="py-3 px-4">{row.practiceSessions}</td>
+                    <td className="py-3 px-4">{row.feedbackUptakePct}%</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

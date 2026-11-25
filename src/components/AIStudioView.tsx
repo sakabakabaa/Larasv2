@@ -1,0 +1,578 @@
+import React, { useEffect, useState } from 'react';
+import {
+  AlertCircle,
+  Bot,
+  CheckCircle2,
+  Cpu,
+  Play,
+  Send,
+  Settings2,
+  ShieldCheck,
+  Sparkles,
+} from 'lucide-react';
+import { useLMS } from '../context/LMSContext';
+import { apiRequest } from '../utils/apiClient';
+
+interface AIProviderConfig {
+  id: string;
+  name: string;
+  kind: 'gemini' | 'openai-compatible' | 'codex';
+  baseUrl?: string;
+  model: string;
+  isDefault?: boolean;
+}
+
+interface AIFeatureRouting {
+  lecturerAssistant: { providerId: string; model: string };
+  gradingDraft: { providerId: string; model: string };
+  rpsAndActivity: { providerId: string; model: string };
+  studentAssistant: { providerId: string; model: string };
+  practiceAndQuiz: { providerId: string; model: string };
+}
+
+interface ChatTurn {
+  id: string;
+  role: 'dosen' | 'ai';
+  toolAction?: string;
+  text: string;
+  modelUsed?: string;
+}
+
+export const AIStudioView: React.FC = () => {
+  const {
+    courses,
+    recommendations,
+    agentTasks,
+    getCourseAIContext,
+    updateRecommendationStatus,
+    launchAgentTask,
+    updateAgentTaskStatus,
+    pushToast,
+  } = useLMS();
+
+  const [activeTab, setActiveTab] = useState<'assistant' | 'agents' | 'settings'>('assistant');
+  const [selectedCourseId, setSelectedCourseId] = useState(courses[0]?.id ?? 'crs-data');
+  const [toolAction, setToolAction] = useState<'chat' | 'draft_rps' | 'draft_assignment' | 'summarize_results'>('chat');
+  const [prompt, setPrompt] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [turns, setTurns] = useState<ChatTurn[]>([
+    {
+      id: 'init-1',
+      role: 'ai',
+      text: 'Lecturer Assistant ready. Choose a course and tool action (Draft RPS, Draft Assignment, Summarize Results, or Chat). Every output is created as a draft requiring your approval before students see anything.',
+      modelUsed: 'gemini-4-hydrogen',
+    },
+  ]);
+
+  // Agent task launcher
+  const [agentTitle, setAgentTitle] = useState('');
+
+  // AI Settings state (from /api/ai/settings)
+  const [providers, setProviders] = useState<AIProviderConfig[]>([]);
+  const [routing, setRouting] = useState<AIFeatureRouting | null>(null);
+  const [usage, setUsage] = useState<{ totalRequests: number; estimatedTokens: number; lastFeature: string } | null>(null);
+  const [geminiConfigured, setGeminiConfigured] = useState(true);
+
+  // Add custom provider form (with server-side host validation)
+  const [provName, setProvName] = useState('');
+  const [provKind, setProvKind] = useState<'openai-compatible' | 'codex'>('openai-compatible');
+  const [provUrl, setProvUrl] = useState('');
+  const [provModel, setProvModel] = useState('');
+  const [provError, setProvError] = useState<string | null>(null);
+
+  const loadSettings = async () => {
+    try {
+      const data = await apiRequest<{
+        providers: AIProviderConfig[];
+        routing: AIFeatureRouting;
+        usage: { totalRequests: number; estimatedTokens: number; lastFeature: string };
+        geminiConfigured: boolean;
+      }>('/api/ai/settings');
+      setProviders(data.providers);
+      setRouting(data.routing);
+      setUsage(data.usage);
+      setGeminiConfigured(data.geminiConfigured);
+    } catch {
+      // ignore
+    }
+  };
+
+  useEffect(() => {
+    loadSettings();
+  }, [activeTab]);
+
+  const handleSendAssistant = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!prompt.trim() || busy) return;
+    const msg = prompt.trim();
+    setPrompt('');
+    setTurns((prev) => [...prev, { id: `u-${Date.now()}`, role: 'dosen', toolAction, text: msg }]);
+    setBusy(true);
+
+    try {
+      const data = await apiRequest<{
+        output: string;
+        modelUsed: string;
+        toolAction: string;
+      }>('/api/ai/lecturer-assistant', {
+        method: 'POST',
+        body: {
+          message: msg,
+          toolAction,
+          courseContext: getCourseAIContext(selectedCourseId),
+        },
+      });
+      setTurns((prev) => [
+        ...prev,
+        {
+          id: `a-${Date.now()}`,
+          role: 'ai',
+          toolAction: data.toolAction,
+          text: data.output,
+          modelUsed: data.modelUsed,
+        },
+      ]);
+      loadSettings();
+    } catch (err) {
+      const errMsg = err instanceof Error ? err.message : 'AI request failed.';
+      setTurns((prev) => [...prev, { id: `e-${Date.now()}`, role: 'ai', text: `Error: ${errMsg}` }]);
+      pushToast(errMsg, 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleLaunchAgent = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!agentTitle.trim()) return;
+    launchAgentTask(
+      selectedCourseId,
+      agentTitle.trim(),
+      'Draft package prepared from attached course files and recent student submissions. Ready for lecturer inspection.'
+    );
+    setAgentTitle('');
+  };
+
+  const handleAddProvider = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setProvError(null);
+    try {
+      const data = await apiRequest<{ providers: AIProviderConfig[] }>('/api/ai/providers', {
+        method: 'POST',
+        body: {
+          name: provName,
+          kind: provKind,
+          baseUrl: provKind === 'openai-compatible' ? provUrl : undefined,
+          model: provModel,
+        },
+      });
+      setProviders(data.providers);
+      setProvName('');
+      setProvUrl('');
+      setProvModel('');
+      pushToast('Custom AI provider saved', 'success');
+    } catch (err) {
+      setProvError(err instanceof Error ? err.message : 'Could not add provider.');
+    }
+  };
+
+  const handleRoutingChange = async (featureKey: keyof AIFeatureRouting, providerId: string) => {
+    if (!routing) return;
+    const provider = providers.find((p) => p.id === providerId);
+    const updated: AIFeatureRouting = {
+      ...routing,
+      [featureKey]: { providerId, model: provider?.model ?? routing[featureKey].model },
+    };
+    setRouting(updated);
+    try {
+      await apiRequest('/api/ai/routing', { method: 'PATCH', body: { routing: updated } });
+      pushToast('Feature model routing updated', 'success');
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : 'Failed to update routing.', 'error');
+    }
+  };
+
+  return (
+    <div className="max-w-6xl mx-auto px-5 sm:px-8 py-8 space-y-6">
+      <header className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+        <div>
+          <p className="text-xs font-medium uppercase tracking-wider text-gray-500">
+            Human-in-the-Loop Teaching Co-Pilot
+          </p>
+          <h1 className="text-2xl font-semibold text-gray-900 tracking-tight mt-1">AI Studio</h1>
+        </div>
+
+        <div className="inline-flex rounded-lg border border-gray-200 bg-white p-1 text-xs">
+          {(
+            [
+              { id: 'assistant', label: 'Lecturer Assistant', icon: Sparkles },
+              { id: 'agents', label: 'Agents & Recommendations', icon: Bot },
+              { id: 'settings', label: 'AI Settings', icon: Settings2 },
+            ] as const
+          ).map((tab) => {
+            const Icon = tab.icon;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setActiveTab(tab.id)}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md font-medium transition-colors whitespace-nowrap ${
+                  activeTab === tab.id ? 'bg-indigo-700 text-white' : 'text-gray-600 hover:text-gray-900'
+                }`}
+              >
+                <Icon className="w-3.5 h-3.5" />
+                {tab.label}
+              </button>
+            );
+          })}
+        </div>
+      </header>
+
+      {/* TAB 1: LECTURER ASSISTANT */}
+      {activeTab === 'assistant' && (
+        <div className="bg-white border border-gray-200 rounded-xl overflow-hidden flex flex-col">
+          <div className="px-5 py-3.5 border-b border-gray-100 flex flex-wrap items-center justify-between gap-3 bg-gray-50/70">
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                value={selectedCourseId}
+                onChange={(e) => setSelectedCourseId(e.target.value)}
+                className="px-3 py-1.5 rounded-lg border border-gray-200 bg-white text-xs font-medium text-gray-800"
+              >
+                {courses.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    Context: {c.code} · {c.title}
+                  </option>
+                ))}
+              </select>
+
+              {(
+                [
+                  { id: 'chat', label: 'General Chat' },
+                  { id: 'draft_rps', label: 'Tool: Draft RPS' },
+                  { id: 'draft_assignment', label: 'Tool: Draft Tugas' },
+                  { id: 'summarize_results', label: 'Tool: Summarize Class' },
+                ] as const
+              ).map((tool) => (
+                <button
+                  key={tool.id}
+                  type="button"
+                  onClick={() => setToolAction(tool.id)}
+                  className={`px-2.5 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
+                    toolAction === tool.id
+                      ? 'bg-indigo-700 text-white'
+                      : 'bg-white border border-gray-200 text-gray-700 hover:bg-gray-50'
+                  }`}
+                >
+                  {tool.label}
+                </button>
+              ))}
+            </div>
+            <span className="text-[11px] text-gray-500">All tool calls logged in Audit Logs</span>
+          </div>
+
+          <div className="p-5 space-y-4 max-h-[55vh] overflow-y-auto">
+            {turns.map((t) => (
+              <div
+                key={t.id}
+                className={`p-4 rounded-xl text-sm ${
+                  t.role === 'dosen'
+                    ? 'bg-indigo-50/80 border border-indigo-200/80 ml-8'
+                    : 'bg-gray-50 border border-gray-200 mr-8'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2 text-[11px] text-gray-500 mb-1.5">
+                  <span className="font-semibold text-gray-800">
+                    {t.role === 'dosen' ? 'You (Dosen)' : 'Alder Assistant (Draft)'}
+                  </span>
+                  <span className="font-mono">
+                    {t.toolAction ? `${t.toolAction} · ` : ''}
+                    {t.modelUsed ?? ''}
+                  </span>
+                </div>
+                <p className="text-gray-800 whitespace-pre-wrap leading-relaxed text-xs sm:text-sm">
+                  {t.text}
+                </p>
+              </div>
+            ))}
+          </div>
+
+          <form onSubmit={handleSendAssistant} className="p-4 border-t border-gray-100 flex gap-2">
+            <input
+              value={prompt}
+              onChange={(e) => setPrompt(e.target.value)}
+              placeholder={`Ask the Lecturer Assistant (${toolAction.replace('_', ' ')})...`}
+              className="flex-1 px-3.5 py-2.5 rounded-lg border border-gray-300 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600"
+            />
+            <button
+              type="submit"
+              disabled={busy || !prompt.trim()}
+              className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-lg text-sm font-medium bg-indigo-700 text-white hover:bg-indigo-800 disabled:opacity-50 whitespace-nowrap"
+            >
+              <Send className="w-4 h-4" />
+              {busy ? 'Drafting...' : 'Send'}
+            </button>
+          </form>
+        </div>
+      )}
+
+      {/* TAB 2: LONG-RUNNING AGENT TASKS & RECOMMENDATIONS */}
+      {activeTab === 'agents' && (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          <section className="bg-white border border-gray-200 rounded-xl p-5 space-y-4">
+            <div>
+              <h2 className="text-base font-semibold text-gray-900">Long-Running Agent Tasks</h2>
+              <p className="text-xs text-gray-500 mt-0.5">
+                Start multi-step background drafting tasks; review and approve or discard once complete.
+              </p>
+            </div>
+
+            <form onSubmit={handleLaunchAgent} className="flex gap-2">
+              <input
+                value={agentTitle}
+                onChange={(e) => setAgentTitle(e.target.value)}
+                placeholder="e.g., Draft bilingual practice set from Week 4 slides"
+                className="flex-1 px-3 py-2 rounded-lg border border-gray-300 text-xs"
+              />
+              <button
+                type="submit"
+                className="inline-flex items-center gap-1 px-3.5 py-2 rounded-lg text-xs font-medium bg-indigo-700 text-white hover:bg-indigo-800 whitespace-nowrap"
+              >
+                <Play className="w-3.5 h-3.5" />
+                Start Task
+              </button>
+            </form>
+
+            <div className="space-y-3">
+              {agentTasks.map((task) => (
+                <div key={task.id} className="p-4 rounded-xl border border-gray-200 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-sm font-medium text-gray-900">{task.title}</p>
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[11px] font-medium whitespace-nowrap ${
+                        task.status === 'approved'
+                          ? 'bg-emerald-50 text-emerald-800'
+                          : task.status === 'discarded'
+                          ? 'bg-gray-100 text-gray-600'
+                          : 'bg-indigo-50 text-indigo-800'
+                      }`}
+                    >
+                      {task.status.replace('_', ' ')}
+                    </span>
+                  </div>
+                  <p className="text-xs text-gray-600">{task.summary}</p>
+                  {task.status === 'awaiting_approval' && (
+                    <div className="flex items-center gap-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => updateAgentTaskStatus(task.id, 'approved')}
+                        className="px-3 py-1 rounded-md text-xs font-medium bg-indigo-700 text-white hover:bg-indigo-800"
+                      >
+                        Approve Draft
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => updateAgentTaskStatus(task.id, 'discarded')}
+                        className="px-3 py-1 rounded-md text-xs font-medium border border-gray-200 text-gray-600 hover:bg-gray-50"
+                      >
+                        Discard
+                      </button>
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          </section>
+
+          <section className="bg-white border border-gray-200 rounded-xl p-5 space-y-4">
+            <div>
+              <h2 className="text-base font-semibold text-gray-900">AI Teaching Recommendations</h2>
+              <p className="text-xs text-gray-500 mt-0.5">
+                Flagged students who may need support and topics that may need revision.
+              </p>
+            </div>
+            <div className="space-y-3">
+              {recommendations.map((rec) => (
+                <div key={rec.id} className="p-4 rounded-xl border border-gray-200 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="px-2 py-0.5 rounded bg-amber-50 text-amber-800 text-[11px] font-medium">
+                      {rec.kind.replace('_', ' ')}
+                    </span>
+                    <span className="text-xs text-gray-400 capitalize">{rec.status}</span>
+                  </div>
+                  <p className="text-sm font-medium text-gray-900">{rec.title}</p>
+                  <p className="text-xs text-gray-600">{rec.detail}</p>
+                  {rec.status === 'pending' && (
+                    <div className="flex items-center gap-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => updateRecommendationStatus(rec.id, 'approved')}
+                        className="px-3 py-1 rounded-md text-xs font-medium bg-gray-900 text-white hover:bg-gray-800"
+                      >
+                        Approve & Apply
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => updateRecommendationStatus(rec.id, 'dismissed')}
+                        className="px-3 py-1 rounded-md text-xs font-medium border border-gray-200 text-gray-600 hover:bg-gray-50"
+                      >
+                        Dismiss
+                      </button>
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          </section>
+        </div>
+      )}
+
+      {/* TAB 3: AI SETTINGS (Custom Providers, Per-Feature Routing, Usage — NO Gemini key input!) */}
+      {activeTab === 'settings' && (
+        <div className="space-y-6">
+          {/* Usage & Server Status */}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div className="bg-white border border-gray-200 rounded-xl p-4">
+              <p className="text-xs text-gray-500">Default Managed Engine</p>
+              <p className="text-sm font-semibold text-gray-900 mt-1 flex items-center gap-1.5">
+                <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                {geminiConfigured ? 'Server-Managed Gemini Active' : 'Server Environment Key Missing'}
+              </p>
+              <p className="text-[11px] text-gray-500 mt-1">
+                Credentials are managed strictly on the server via environment secrets.
+              </p>
+            </div>
+            <div className="bg-white border border-gray-200 rounded-xl p-4">
+              <p className="text-xs text-gray-500">AI Requests (Session)</p>
+              <p className="text-2xl font-mono font-semibold text-gray-900 tabular-nums mt-1">
+                {usage?.totalRequests ?? 0}
+              </p>
+              <p className="text-[11px] text-gray-500 mt-0.5">Last: {usage?.lastFeature ?? 'none'}</p>
+            </div>
+            <div className="bg-white border border-gray-200 rounded-xl p-4">
+              <p className="text-xs text-gray-500">Estimated Token Usage</p>
+              <p className="text-2xl font-mono font-semibold text-gray-900 tabular-nums mt-1">
+                {(usage?.estimatedTokens ?? 0).toLocaleString()}
+              </p>
+              <p className="text-[11px] text-gray-500 mt-0.5">Tracked across lecturer & student tools</p>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            {/* Per-Feature Model Routing */}
+            <section className="bg-white border border-gray-200 rounded-xl p-5 space-y-4">
+              <div className="flex items-center gap-2">
+                <Cpu className="w-4 h-4 text-indigo-700" />
+                <h2 className="text-sm font-semibold text-gray-900">Per-Feature Model Routing</h2>
+              </div>
+              {routing && (
+                <div className="space-y-3">
+                  {(
+                    [
+                      ['lecturerAssistant', 'Lecturer Assistant & Tools'],
+                      ['gradingDraft', 'Grading Draft Evaluation'],
+                      ['rpsAndActivity', 'RPS & File Suggestions'],
+                      ['studentAssistant', 'Student Course AI Assistant'],
+                      ['practiceAndQuiz', 'Student Practice & Quiz Generator'],
+                    ] as const
+                  ).map(([key, label]) => (
+                    <div key={key} className="flex items-center justify-between gap-3 text-xs">
+                      <span className="font-medium text-gray-800">{label}</span>
+                      <select
+                        value={routing[key].providerId}
+                        onChange={(e) => handleRoutingChange(key, e.target.value)}
+                        className="px-2.5 py-1.5 rounded-lg border border-gray-300 bg-white text-xs"
+                      >
+                        {providers.map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {p.name} ({p.model})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+
+            {/* Register Custom Provider Endpoint (Protected against private/internal hosts) */}
+            <section className="bg-white border border-gray-200 rounded-xl p-5 space-y-4">
+              <div className="flex items-center gap-2">
+                <ShieldCheck className="w-4 h-4 text-indigo-700" />
+                <h2 className="text-sm font-semibold text-gray-900">
+                  Add Custom Provider (OpenAI-Compatible or Codex)
+                </h2>
+              </div>
+              <p className="text-xs text-gray-500">
+                Custom endpoints must use public HTTPS hosts. Private networks, localhost, and cloud metadata addresses are automatically rejected.
+              </p>
+
+              <form onSubmit={handleAddProvider} className="space-y-3">
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-medium text-gray-700 mb-1">Provider name</label>
+                    <input
+                      required
+                      value={provName}
+                      onChange={(e) => setProvName(e.target.value)}
+                      placeholder="University OpenAI Proxy"
+                      className="w-full px-3 py-2 rounded-lg border border-gray-300 text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-gray-700 mb-1">Provider type</label>
+                    <select
+                      value={provKind}
+                      onChange={(e) => setProvKind(e.target.value as 'openai-compatible' | 'codex')}
+                      className="w-full px-3 py-2 rounded-lg border border-gray-300 text-xs"
+                    >
+                      <option value="openai-compatible">OpenAI-Compatible HTTPS</option>
+                      <option value="codex">Codex</option>
+                    </select>
+                  </div>
+                </div>
+
+                {provKind === 'openai-compatible' && (
+                  <div>
+                    <label className="block text-xs font-medium text-gray-700 mb-1">Base HTTPS URL</label>
+                    <input
+                      required
+                      value={provUrl}
+                      onChange={(e) => setProvUrl(e.target.value)}
+                      placeholder="https://api.example.edu/v1"
+                      className="w-full px-3 py-2 rounded-lg border border-gray-300 font-mono text-xs"
+                    />
+                  </div>
+                )}
+
+                <div>
+                  <label className="block text-xs font-medium text-gray-700 mb-1">Model identifier</label>
+                  <input
+                    required
+                    value={provModel}
+                    onChange={(e) => setProvModel(e.target.value)}
+                    placeholder="gpt-4o-mini"
+                    className="w-full px-3 py-2 rounded-lg border border-gray-300 font-mono text-xs"
+                  />
+                </div>
+
+                {provError && (
+                  <div className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-xs text-rose-800 flex items-start gap-2">
+                    <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                    <span>{provError}</span>
+                  </div>
+                )}
+
+                <button
+                  type="submit"
+                  className="px-4 py-2 rounded-lg text-xs font-medium bg-indigo-700 text-white hover:bg-indigo-800"
+                >
+                  Validate & Add Provider
+                </button>
+              </form>
+            </section>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

@@ -1,0 +1,358 @@
+import React, { useState } from 'react';
+import { CheckCircle2, Edit3, History, Send, X } from 'lucide-react';
+import { useLMS } from '../context/LMSContext';
+import { Course, Submission } from '../types/lms';
+import { getEffectiveScore, percentToLetter } from '../utils/formatters';
+
+export const CourseGradesTab: React.FC<{ course: Course }> = ({ course }) => {
+  const {
+    role,
+    assignments,
+    submissions,
+    students,
+    releaseHistory,
+    getStudentSubmission,
+    getCourseStudentAverage,
+    releaseBatchForCourseOrAssignment,
+    overrideSubmissionGrade,
+    navigate,
+  } = useLMS();
+
+  const courseAsgs = assignments.filter((a) => a.courseId === course.id);
+  const courseHistory = releaseHistory.filter((h) => h.courseId === course.id);
+
+  // Override modal state
+  const [overrideTarget, setOverrideTarget] = useState<{
+    sub: Submission;
+    maxPoints: number;
+    label: string;
+  } | null>(null);
+  const [overrideScore, setOverrideScore] = useState(0);
+  const [overrideReason, setOverrideReason] = useState('');
+
+  if (role === 'mahasiswa') {
+    const avg = getCourseStudentAverage(course.id);
+    return (
+      <div className="space-y-6">
+        <div className="bg-white border border-gray-200 rounded-xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div>
+            <p className="text-xs font-medium uppercase tracking-wider text-gray-500">
+              Current Released Grade
+            </p>
+            <p className="text-3xl font-mono font-semibold text-gray-900 tabular-nums mt-1">
+              {avg !== null ? `${avg}% (${percentToLetter(avg)})` : 'Pending release'}
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {course.weights.map((w) => (
+              <div
+                key={w.category}
+                className="px-3 py-1.5 rounded-lg bg-gray-50 border border-gray-200 text-xs tabular-nums"
+              >
+                <span className="font-medium text-gray-800">{w.category}</span>{' '}
+                <span className="font-mono text-gray-500">{w.weight}%</span>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        <div className="bg-white border border-gray-200 rounded-xl overflow-hidden">
+          <table className="w-full text-left text-xs">
+            <thead className="bg-gray-50 border-b border-gray-200 text-gray-500 uppercase tracking-wider text-[11px]">
+              <tr>
+                <th className="py-3 px-4 font-medium">Assignment</th>
+                <th className="py-3 px-4 font-medium">Category</th>
+                <th className="py-3 px-4 font-medium">Score</th>
+                <th className="py-3 px-4 font-medium">Feedback Uptake</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-gray-100">
+              {courseAsgs.map((asg) => {
+                const sub = getStudentSubmission(asg.id);
+                const eff = getEffectiveScore(sub);
+                const visible = Boolean(sub?.status === 'graded' && sub.released && eff !== undefined);
+                return (
+                  <tr
+                    key={asg.id}
+                    onClick={() => navigate({ view: 'assignment', courseId: course.id, assignmentId: asg.id })}
+                    className="hover:bg-gray-50 cursor-pointer"
+                  >
+                    <td className="py-3 px-4 font-medium text-gray-900">{asg.title}</td>
+                    <td className="py-3 px-4 text-gray-600">{asg.category}</td>
+                    <td className="py-3 px-4 font-mono tabular-nums">
+                      {visible ? (
+                        <span className="font-semibold text-emerald-700">
+                          {eff} / {asg.points} ({Math.round((eff! / asg.points) * 100)}%)
+                        </span>
+                      ) : sub?.status === 'submitted' || (sub?.status === 'graded' && !sub.released) ? (
+                        <span className="text-gray-500">Submitted (awaiting release)</span>
+                      ) : (
+                        <span className="text-gray-400">—</span>
+                      )}
+                    </td>
+                    <td className="py-3 px-4">
+                      {visible && sub?.feedback ? (
+                        sub.feedbackActedOn ? (
+                          <span className="text-emerald-700 font-medium inline-flex items-center gap-1">
+                            <CheckCircle2 className="w-3.5 h-3.5" /> Acted on
+                          </span>
+                        ) : sub.feedbackReadAt ? (
+                          <span className="text-indigo-700">Read</span>
+                        ) : (
+                          <span className="text-amber-700 font-medium">Unread feedback</span>
+                        )
+                      ) : (
+                        <span className="text-gray-400">—</span>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    );
+  }
+
+  // DOSEN WEIGHTED GRADEBOOK
+  const unreleasedInCourse = submissions.filter(
+    (s) => s.courseId === course.id && s.status === 'graded' && !s.released
+  ).length;
+
+  const releasedSubs = submissions.filter((s) => s.courseId === course.id && s.released);
+  const feedbackReadPct = releasedSubs.length
+    ? Math.round((releasedSubs.filter((s) => s.feedbackReadAt).length / releasedSubs.length) * 100)
+    : 0;
+
+  const handleSaveOverride = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!overrideTarget || !overrideReason.trim()) return;
+    overrideSubmissionGrade(overrideTarget.sub.id, overrideScore, overrideReason.trim());
+    setOverrideTarget(null);
+    setOverrideReason('');
+  };
+
+  return (
+    <div className="space-y-6">
+      {/* Gradebook Summary Header */}
+      <div className="bg-white border border-gray-200 rounded-xl p-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div className="flex flex-wrap items-center gap-6">
+          <div>
+            <p className="text-[11px] uppercase tracking-wider text-gray-500 font-medium">
+              Feedback Uptake
+            </p>
+            <p className="text-xl font-mono font-semibold text-gray-900 tabular-nums mt-0.5">
+              {feedbackReadPct}% read
+            </p>
+          </div>
+          <div>
+            <p className="text-[11px] uppercase tracking-wider text-gray-500 font-medium">
+              Unreleased Drafts
+            </p>
+            <p className="text-xl font-mono font-semibold text-indigo-700 tabular-nums mt-0.5">
+              {unreleasedInCourse}
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {course.weights.map((w) => (
+              <span
+                key={w.category}
+                className="px-2.5 py-1 rounded-md bg-gray-50 border border-gray-200 text-xs text-gray-700 tabular-nums"
+              >
+                {w.category}: {w.weight}%
+              </span>
+            ))}
+          </div>
+        </div>
+
+        {unreleasedInCourse > 0 && (
+          <button
+            type="button"
+            onClick={() => releaseBatchForCourseOrAssignment(course.id)}
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-medium bg-emerald-700 text-white hover:bg-emerald-800 whitespace-nowrap shrink-0"
+          >
+            <Send className="w-3.5 h-3.5" />
+            Release All Graded ({unreleasedInCourse})
+          </button>
+        )}
+      </div>
+
+      {/* Weighted Gradebook Matrix */}
+      <div className="bg-white border border-gray-200 rounded-xl overflow-hidden">
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-xs">
+            <thead className="bg-gray-50 border-b border-gray-200 text-gray-500 uppercase tracking-wider text-[11px]">
+              <tr>
+                <th className="py-3 px-4 font-medium">Student (NIM)</th>
+                {courseAsgs.map((a) => (
+                  <th key={a.id} className="py-3 px-3 font-medium whitespace-nowrap">
+                    {a.title.slice(0, 22)}
+                    {a.title.length > 22 ? '…' : ''}
+                  </th>
+                ))}
+                <th className="py-3 px-4 font-medium text-right">Course Avg</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-gray-100">
+              {students.map((stu) => {
+                const avg = getCourseStudentAverage(course.id, stu.id, true);
+                return (
+                  <tr key={stu.id} className="hover:bg-gray-50/70">
+                    <td className="py-3 px-4 whitespace-nowrap">
+                      <p className="font-medium text-gray-900">{stu.name}</p>
+                      <p className="font-mono text-[11px] text-gray-500">{stu.nim}</p>
+                    </td>
+                    {courseAsgs.map((asg) => {
+                      const sub = submissions.find(
+                        (s) => s.assignmentId === asg.id && s.studentId === stu.id
+                      );
+                      const eff = getEffectiveScore(sub);
+                      return (
+                        <td key={asg.id} className="py-3 px-3 font-mono tabular-nums whitespace-nowrap">
+                          {sub && eff !== undefined ? (
+                            <div className="inline-flex items-center gap-1.5">
+                              <span
+                                className={
+                                  sub.released
+                                    ? 'font-semibold text-gray-900'
+                                    : 'font-semibold text-indigo-700'
+                                }
+                              >
+                                {eff}/{asg.points}
+                              </span>
+                              {!sub.released && (
+                                <span className="text-[10px] px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700">
+                                  Draft
+                                </span>
+                              )}
+                              {sub.overrideScore !== undefined && (
+                                <span
+                                  title={`Override reason: ${sub.overrideReason}`}
+                                  className="text-[10px] px-1.5 py-0.5 rounded bg-amber-50 text-amber-800"
+                                >
+                                  OVR
+                                </span>
+                              )}
+                              <button
+                                type="button"
+                                title="Manual grade override with reason"
+                                onClick={() => {
+                                  setOverrideTarget({
+                                    sub,
+                                    maxPoints: asg.points,
+                                    label: `${stu.name} · ${asg.title}`,
+                                  });
+                                  setOverrideScore(eff);
+                                  setOverrideReason(sub.overrideReason ?? '');
+                                }}
+                                className="p-1 text-gray-400 hover:text-indigo-700"
+                              >
+                                <Edit3 className="w-3 h-3" />
+                              </button>
+                            </div>
+                          ) : sub?.status === 'submitted' ? (
+                            <span className="text-amber-700">Needs grade</span>
+                          ) : (
+                            <span className="text-gray-400">—</span>
+                          )}
+                        </td>
+                      );
+                    })}
+                    <td className="py-3 px-4 text-right font-mono font-semibold text-gray-900 tabular-nums">
+                      {avg !== null ? `${avg}% (${percentToLetter(avg)})` : '—'}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {/* Release History */}
+      <section className="bg-white border border-gray-200 rounded-xl p-5 space-y-3">
+        <h3 className="text-sm font-semibold text-gray-900 flex items-center gap-2">
+          <History className="w-4 h-4 text-gray-400" />
+          Grade Release & Publication History
+        </h3>
+        {courseHistory.length === 0 ? (
+          <p className="text-xs text-gray-500">No release events logged for this course yet.</p>
+        ) : (
+          <div className="divide-y divide-gray-100">
+            {courseHistory.map((h) => (
+              <div key={h.id} className="py-2.5 flex items-center justify-between text-xs">
+                <p className="text-gray-800">
+                  <strong>{h.assignmentTitle}</strong> · released {h.count} grade(s) by {h.releasedBy}
+                </p>
+                <span className="text-gray-400 font-mono">{h.releasedAt}</span>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+
+      {/* Manual Override Modal */}
+      {overrideTarget && (
+        <div className="fixed inset-0 z-50 bg-gray-900/40 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white border border-gray-200 rounded-2xl shadow-xl max-w-md w-full p-5 space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-semibold text-gray-900">Manual Grade Override</h3>
+              <button
+                type="button"
+                onClick={() => setOverrideTarget(null)}
+                className="p-1 rounded-lg text-gray-500 hover:bg-gray-100"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <p className="text-xs text-gray-600">{overrideTarget.label}</p>
+            <form onSubmit={handleSaveOverride} className="space-y-3">
+              <div>
+                <label className="block text-xs font-medium text-gray-700 mb-1">
+                  Override score (max {overrideTarget.maxPoints})
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  max={overrideTarget.maxPoints}
+                  value={overrideScore}
+                  onChange={(e) => setOverrideScore(Number(e.target.value) || 0)}
+                  className="w-full px-3 py-2 rounded-lg border border-gray-300 font-mono text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-gray-700 mb-1">
+                  Reason (required — recorded in audit log)
+                </label>
+                <textarea
+                  required
+                  rows={2}
+                  value={overrideReason}
+                  onChange={(e) => setOverrideReason(e.target.value)}
+                  placeholder="e.g., Medical extension approved; re-scored question 3 manually."
+                  className="w-full px-3 py-2 rounded-lg border border-gray-300 text-sm"
+                />
+              </div>
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setOverrideTarget(null)}
+                  className="px-3.5 py-2 rounded-lg text-xs text-gray-600 hover:bg-gray-100"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="px-4 py-2 rounded-lg text-xs font-medium bg-indigo-700 text-white hover:bg-indigo-800"
+                >
+                  Save Override
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
