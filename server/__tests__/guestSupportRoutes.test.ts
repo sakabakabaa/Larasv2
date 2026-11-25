@@ -38,12 +38,15 @@ test('guest support security, privacy, and ownership through Express routes and 
   const jsonSize = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
   const post = (route: string, body: unknown, headersArg = guestHeaders) => fetch(`${base}${route}`, { method: 'POST', headers: headersArg, body: JSON.stringify(body) });
   try {
-    const start = async (nim: string, message = 'Need help with my account.') => {
+    const startDetailed = async (nim: string, message = 'Need help with my account.') => {
       const response = await post('/api/support/guest/start', { nim, message });
       assert.equal(response.status, 200);
-      return response.json() as Promise<{ ref: string; token: string }>;
+      const body = await response.json() as { ref: string; token: string };
+      return { body, size: jsonSize(body) };
     };
-    const known = await start('12345678', 'password: StartSecret!');
+    const start = async (nim: string, message?: string) => (await startDetailed(nim, message)).body;
+    const knownStart = await startDetailed('12345678', 'password: StartSecret!');
+    const known = knownStart.body;
     const knownThread = await db.select().from(schema.guestSupportThreads).where((await import('drizzle-orm')).eq(schema.guestSupportThreads.ref, known.ref));
     const knownStartMessage = await db.select().from(schema.guestSupportMessages).where((await import('drizzle-orm')).eq(schema.guestSupportMessages.threadId, knownThread[0].id));
     assert.match(knownStartMessage[0].body, /\[dihapus\]/);
@@ -56,7 +59,10 @@ test('guest support security, privacy, and ownership through Express routes and 
     const unknownBefore = await db.select({ value: count() }).from(schema.guestSupportThreads);
     const unknownMessagesBefore = await db.select({ value: count() }).from(schema.guestSupportMessages);
     const unknownEventsBefore = await db.select({ value: count() }).from(schema.supportEvents).where((await import('drizzle-orm')).eq(schema.supportEvents.kind, 'chat_unknown_nim'));
-    const unknown = await start('87654321');
+    const unknownStart = await startDetailed('87654321');
+    const unknown = unknownStart.body;
+    assert.deepEqual(Object.keys(knownStart.body).sort(), Object.keys(unknownStart.body).sort());
+    assert.equal(knownStart.size, unknownStart.size, 'known and unknown start responses have the same serialized size');
     const unknownAfter = await db.select({ value: count() }).from(schema.guestSupportThreads);
     const unknownMessagesAfter = await db.select({ value: count() }).from(schema.guestSupportMessages);
     const unknownEventsAfter = await db.select({ value: count() }).from(schema.supportEvents).where((await import('drizzle-orm')).eq(schema.supportEvents.kind, 'chat_unknown_nim'));
@@ -151,6 +157,10 @@ test('guest support security, privacy, and ownership through Express routes and 
     assert.ok((await resetOwner.json() as { token?: string }).token);
 
     const key = process.env.SUPPORT_HASH_KEY;
+    delete process.env.SUPPORT_HASH_KEY;
+    assert.equal((await post('/api/support/guest/start', { nim: '12345678', message: 'hello' })).status, 503);
+    assert.equal((await fetch(`${base}/api/support/guest/poll?ref=${known.ref}`, { headers: { 'X-Support-Token': known.token } })).status, 503);
+    assert.equal((await post('/api/support/guest/message', { ...known, message: 'hello' })).status, 503);
     process.env.SUPPORT_HASH_KEY = '   ';
     assert.equal((await post('/api/support/guest/start', { nim: '12345678', message: 'hello' })).status, 503);
     assert.equal((await fetch(`${base}/api/support/guest/poll?ref=${known.ref}`, { headers: { 'X-Support-Token': known.token } })).status, 503);
