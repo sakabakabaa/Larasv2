@@ -37,6 +37,10 @@ interface GuestMessage {
 
 interface GuestSession { ref: string; token: string }
 
+function newestGuestMessages(messages: GuestMessage[]) {
+  return [...messages].sort((left, right) => Date.parse(left.createdAt) - Date.parse(right.createdAt)).slice(-100);
+}
+
 export const LoginPage: React.FC<LoginPageProps> = ({ initialResetToken }) => {
   const { workspaceClaimed, login, bootstrapWorkspace, pushToast } = useLMS();
 
@@ -63,9 +67,11 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialResetToken }) => {
   const [guestInput, setGuestInput] = useState('');
   const [guestMessages, setGuestMessages] = useState<GuestMessage[]>([]);
   const [guestUnread, setGuestUnread] = useState(0);
+  const [guestStatus, setGuestStatus] = useState('open');
   const [guestNotice, setGuestNotice] = useState('');
   const guestEndRef = useRef<HTMLDivElement | null>(null);
   const guestMessagesRef = useRef(guestMessages);
+  const leaseOwner = useRef(`${Date.now()}-${Math.random()}`);
   const closedSince = useRef<number | null>(null);
 
   useEffect(() => { guestMessagesRef.current = guestMessages; }, [guestMessages]);
@@ -91,11 +97,10 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialResetToken }) => {
   }, [supportOpen, guestMessages.length]);
 
   useEffect(() => {
-    if (!guestSession) return;
+    if (!guestSession || guestStatus === 'resolved') return;
     let stopped = false;
     let failures = 0;
     let timer = 0;
-    const owner = `${Date.now()}-${Math.random()}`;
     const run = async () => {
       if (stopped) return;
       const isOpen = supportOpen;
@@ -105,19 +110,21 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialResetToken }) => {
         try {
           const key = `laras-guest-support-lease:${guestSession.ref}`;
           const lease = JSON.parse(localStorage.getItem(key) || 'null') as { owner?: string; expiresAt?: number } | null;
-          if (lease?.owner !== owner && (lease?.expiresAt ?? 0) > Date.now()) { timer = window.setTimeout(run, 60_000); return; }
-          localStorage.setItem(key, JSON.stringify({ owner, expiresAt: Date.now() + 90_000 }));
+          if (lease?.owner !== leaseOwner.current && (lease?.expiresAt ?? 0) > Date.now()) { timer = window.setTimeout(run, 60_000); return; }
+          localStorage.setItem(key, JSON.stringify({ owner: leaseOwner.current, expiresAt: Date.now() + 90_000 }));
         } catch { /* storage can be blocked */ }
       }
       try {
         const data = await apiRequest<{ status: string; messages: GuestMessage[] }>(`/api/support/guest/poll?ref=${encodeURIComponent(guestSession.ref)}`, { headers: { 'X-Support-Token': guestSession.token } });
         const known = new Set(guestMessagesRef.current.map((message) => message.id));
         const incoming = data.messages.filter((message) => !known.has(message.id));
-        setGuestMessages((previous) => [...previous.filter((message) => message.sender === 'guest'), ...data.messages].slice(-100));
+        setGuestMessages((previous) => newestGuestMessages([...previous, ...data.messages]));
         if (!isOpen && incoming.length) setGuestUnread((count) => count + incoming.length);
         if (isOpen) setGuestUnread(0);
+        setGuestStatus(data.status);
         failures = 0;
       } catch { failures += 1; }
+      if (guestStatus === 'resolved') return;
       const base = isOpen ? 10_000 : 60_000;
       timer = window.setTimeout(run, Math.min(300_000, base * 2 ** Math.min(failures, 10)));
     };
@@ -126,7 +133,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialResetToken }) => {
       stopped = true;
       window.clearTimeout(timer);
     };
-  }, [guestSession, supportOpen]);
+  }, [guestSession, supportOpen, guestStatus]);
 
   useEffect(() => {
     if (initialResetToken) {
@@ -221,7 +228,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialResetToken }) => {
       const data = await apiRequest<{ message: GuestMessage; statusNotice: string }>('/api/support/guest/message', { method: 'POST', body: { ...session, message: text } });
       const own = { ...data.message, sender: 'guest' as const };
       setGuestMessages((prev) => {
-        const next = [...prev, own].slice(-100);
+        const next = newestGuestMessages([...prev, own]);
         try { sessionStorage.setItem(`laras-guest-support-messages:${session!.ref}`, JSON.stringify(next.filter((message) => message.sender === 'guest'))); } catch { /* storage may be unavailable */ }
         return next;
       });
@@ -241,7 +248,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialResetToken }) => {
           <ThemeToggle variant="icon" />
           <button
             type="button"
-            onClick={() => setSupportOpen(true)}
+            onClick={() => { setSupportOpen(true); setGuestUnread(0); }}
             className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium text-[var(--text-ink-2)] bg-[var(--bg-surface)] hover:bg-[var(--bg-surface-2)] hover:text-[var(--text-ink)] border border-[var(--border-subtle)] rounded-xl transition-colors whitespace-nowrap"
           >
             <MessageSquare className="w-3.5 h-3.5 text-[var(--brand-text)]" />

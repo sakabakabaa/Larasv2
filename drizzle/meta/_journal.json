@@ -29,6 +29,13 @@
       "when": 1795624334814,
       "tag": "0003_fancy_mephistopheles",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1795624850059,
+      "tag": "0004_safe_slipstream",
+      "breakpoints": true
     }
   ]
 }

@@ -32,10 +32,11 @@ Legend: `[x]` present, `[~]` partial, `[ ]` not done. Update this file in the sa
 - [x] Unknown NIM: phantom token, hashed counter event only
 - [x] Guest poll returns staff replies only, held maps to open
 - [x] Adaptive latency padding on start, poll, message
-- [x] Limits (per IP, global, per NIM, per token) and held queue
-- [x] Secret redaction
+- [x] Limits: 60 starts per IP/hour, 500 starts global/hour, three open threads per NIM, 20 open or held starts per IP/24 hours, and 60 messages or polls per IP and token/5 minutes
+- [x] Secret redaction for bearer tokens, JWTs, API keys, long mixed tokens, hex tokens, passwords, and NIMs
 - [x] Lecturer inbox: unread badge, read on open, reply, resolve, release, reset link after verify
-- [x] Guest popup: polling schedule, backoff, cross-tab lease
+- [x] Guest popup: chronological 100-message history, polling backoff and stop on resolved, cross-tab lease
+- [x] Route tests use Express and PGlite for privacy, ownership, rate limits, redaction, response parity, and held threads
 
 ### 5. Live class
 - [ ] `joinUntil` window and closed state

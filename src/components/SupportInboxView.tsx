@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowRightLeft,
   CheckCircle2,
@@ -36,7 +36,7 @@ interface SupportConversation {
 }
 
 export const SupportInboxView: React.FC = () => {
-  const { pushToast, refreshSupportUnread } = useLMS();
+  const { authUser, pushToast, refreshSupportUnread } = useLMS();
   const [conversations, setConversations] = useState<SupportConversation[]>([]);
   const [maxLimit, setMaxLimit] = useState(3);
   const [selectedId, setSelectedId] = useState<string>('');
@@ -46,13 +46,17 @@ export const SupportInboxView: React.FC = () => {
     token: string;
   } | null>(null);
   const [loading, setLoading] = useState(true);
+  const currentUserId = useRef(authUser?.id ?? null);
 
   const loadInbox = async () => {
+    const userId = authUser?.id;
+    if (!userId) return;
     try {
       const data = await apiRequest<{
         conversations: SupportConversation[];
         maxActiveLimit: number;
       }>('/api/support/inbox');
+      if (currentUserId.current !== userId) return;
       setConversations(data.conversations);
       setMaxLimit(data.maxActiveLimit);
       if (!selectedId && data.conversations[0]) {
@@ -63,15 +67,23 @@ export const SupportInboxView: React.FC = () => {
       }
       refreshSupportUnread();
     } catch (err) {
+      if (currentUserId.current !== userId) return;
       pushToast(err instanceof Error ? err.message : 'Failed to load support inbox.', 'error');
     } finally {
-      setLoading(false);
+      if (currentUserId.current === userId) setLoading(false);
     }
   };
 
   useEffect(() => {
+    currentUserId.current = authUser?.id ?? null;
+    setConversations([]);
+    setSelectedId('');
+    setResetTokenBanner(null);
+    setReplyText('');
+    setLoading(Boolean(authUser?.id));
+    if (!authUser?.id) return;
     loadInbox();
-  }, []);
+  }, [authUser?.id]);
 
   const selected = conversations.find((c) => c.id === selectedId) ?? conversations[0] ?? null;
   const activeList = conversations.filter((c) => c.status === 'active');
@@ -120,7 +132,7 @@ export const SupportInboxView: React.FC = () => {
           ? 'Guest verified for this conversation'
           : action === 'claim'
           ? 'Claimed conversation from held queue'
-          : 'Released conversation to another lecturer',
+          : 'Returned conversation to the held queue',
         'success'
       );
     } catch (err) {
@@ -307,7 +319,7 @@ export const SupportInboxView: React.FC = () => {
                         className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium border border-[var(--border-subtle)] text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)] whitespace-nowrap"
                       >
                         <ArrowRightLeft className="w-3.5 h-3.5" />
-                        Release to Lecturer
+                        Return to Held Queue
                       </button>
                     )}
                     {selected.status !== 'resolved' && (

@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray } from 'drizzle-orm';
+import { and, asc, count, desc, eq, gt, inArray } from 'drizzle-orm';
 import { randomUUID } from 'node:crypto';
 import { getDb } from '../db/client.ts';
 import { guestSupportMessages, guestSupportReads, guestSupportThreads, supportEvents } from '../db/schema.ts';
@@ -14,21 +14,17 @@ export async function authenticateThread(ref: string, token: string) {
   if (!row || !safeHashEqual(row.tokenHash, hashGuestToken(token))) return null;
   return row;
 }
-export async function createThread(params: { ref: string; token: string; nimHash: string; studentId: string | null; status: GuestStatus }) {
+export async function createThread(params: { ref: string; token: string; nimHash: string; ipHash: string; studentId: string | null; status: GuestStatus }) {
   const now = new Date();
-  const [row] = await getDb().insert(guestSupportThreads).values({ id: `gst-${randomUUID()}`, ref: params.ref, tokenHash: hashGuestToken(params.token), nimHash: params.nimHash, studentId: params.studentId, status: params.status, createdAt: now, updatedAt: now }).returning();
+  const [row] = await getDb().insert(guestSupportThreads).values({ id: `gst-${randomUUID()}`, ref: params.ref, tokenHash: hashGuestToken(params.token), nimHash: params.nimHash, ipHash: params.ipHash, studentId: params.studentId, status: params.status, createdAt: now, updatedAt: now }).returning();
   return row;
 }
 export async function countOpenThreads(nimHash: string) {
   return getDb().select().from(guestSupportThreads).where(and(eq(guestSupportThreads.nimHash, nimHash), inArray(guestSupportThreads.status, ['open', 'held'])));
 }
-export async function findReusableOpenThread(nimHash: string) {
-  const [row] = await getDb().select().from(guestSupportThreads).where(and(eq(guestSupportThreads.nimHash, nimHash), eq(guestSupportThreads.status, 'open'))).orderBy(desc(guestSupportThreads.updatedAt)).limit(1);
-  return row ?? null;
-}
-export async function rotateToken(threadId: string, token: string) {
-  const [row] = await getDb().update(guestSupportThreads).set({ tokenHash: hashGuestToken(token), updatedAt: new Date() }).where(eq(guestSupportThreads.id, threadId)).returning();
-  return row;
+export async function countRecentIpThreads(ipHash: string, since: Date) {
+  const [row] = await getDb().select({ value: count() }).from(guestSupportThreads).where(and(eq(guestSupportThreads.ipHash, ipHash), inArray(guestSupportThreads.status, ['open', 'held']), gt(guestSupportThreads.createdAt, since)));
+  return Number(row?.value ?? 0);
 }
 export async function logUnknown(nimHash: string) {
   const now = new Date();

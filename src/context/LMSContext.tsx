@@ -38,6 +38,16 @@ import {
   setMemoryToken,
   subscribeAuthSync,
 } from '../utils/apiClient';
+
+function clearGuestSupportSessionStorage() {
+  try {
+    sessionStorage.removeItem('laras-guest-support');
+    for (let index = sessionStorage.length - 1; index >= 0; index -= 1) {
+      const key = sessionStorage.key(index);
+      if (key?.startsWith('laras-guest-support-messages:')) sessionStorage.removeItem(key);
+    }
+  } catch { /* storage may be unavailable */ }
+}
 import { clearRecoverySnooze } from '../utils/recoverySnooze';
 import { getEffectiveScore } from '../utils/formatters';
 
@@ -510,6 +520,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setWorkspaceClaimed(Boolean(data.workspaceClaimed));
       if (data.authenticated && data.user) {
         if (authUserIdRef.current && authUserIdRef.current !== data.user.id) {
+          clearGuestSupportSessionStorage();
           clearDomainState();
         }
         authUserIdRef.current = data.user.id;
@@ -608,6 +619,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     const unsub = subscribeAuthSync((ev) => {
       if (ev.type === 'logout') {
+        clearGuestSupportSessionStorage();
         authUserIdRef.current = null;
         setAuthUser(null);
         setSessionExpiresAt(null);
@@ -623,6 +635,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       // On account switch or login of a different user, clear previous user's state immediately
       // before fetching the new session so previous user's data is never shown.
       if (ev.type === 'switch' || (ev.userId && ev.userId !== authUserIdRef.current)) {
+        clearGuestSupportSessionStorage();
         authUserIdRef.current = null;
         setAuthUser(null);
         setSessionExpiresAt(null);
@@ -653,6 +666,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         method: 'POST',
         body: { identifier, password },
       });
+      clearGuestSupportSessionStorage();
       if (prevUserId && prevUserId !== data.user.id) {
         clearDomainState();
       }
@@ -687,6 +701,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         method: 'POST',
         body: { password, role: initialRole },
       });
+      clearGuestSupportSessionStorage();
       authUserIdRef.current = data.user.id;
       setMemoryToken(data.token);
       setAuthUser(data.user);
@@ -707,6 +722,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const logout = useCallback(async () => {
     await apiRequest('/api/auth/logout', { method: 'POST' }).catch(() => {});
+    clearGuestSupportSessionStorage();
     authUserIdRef.current = null;
     setMemoryToken(null);
     setAuthUser(null);
