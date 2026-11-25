@@ -63,12 +63,12 @@ Legend: `[x]` present, `[~]` partial, `[ ]` not done. Update this file in the sa
 
 ### 8. AI layer
 - [x] Providers, per-feature routing, usage endpoints
-- [~] SSRF guard for IPv4 and IPv6 literals
-- [ ] DNS resolve with 2 s timeout, re-check, redirect validation (max 3), `AI_PROVIDER_ALLOW_HOSTS`
-- [ ] `/models` catalog endpoint with timeout, cache, 1 MiB cap, rate limit
-- [ ] Keys encrypted at rest, masked hint only
-- [ ] Retry twice with backoff, abort, output cap
-- [ ] Optional Codex sign-in
+- [x] SSRF guard for IPv4 and IPv6 literals
+- [x] DNS resolve with 2 s timeout, re-check, redirect validation (max 3), `AI_PROVIDER_ALLOW_HOSTS`
+- [x] `/models` catalog endpoint with timeout, cache, 1 MiB cap, rate limit
+- [x] Keys encrypted at rest, masked hint only
+- [x] Retry twice with backoff, abort, output cap
+- [~] Optional Codex sign-in skipped
 
 ### 9. Files and RPS
 - [~] Files repo, extraction fields, versions in UI, `rps` route

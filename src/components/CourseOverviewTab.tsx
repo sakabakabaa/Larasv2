@@ -667,7 +667,7 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
                 <div>
                   <p className="text-xs font-bold text-[var(--text-ink)]">Student AI Helper Limits</p>
                   <p className="text-[11px] text-[var(--text-ink-3)]">
-                    Set daily chat caps and hints-only mode for this course.
+                    Choose which student AI tools are available and set the daily cap.
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-4 text-xs">
@@ -685,6 +685,23 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
                     />
                     Enabled
                   </label>
+                  {(['assistant', 'practice'] as const).map((feature) => (
+                    <label key={feature} className="inline-flex items-center gap-2 text-[var(--text-ink-2)] font-medium cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={(course.studentAILimits.allowedFeatures ?? ['assistant', 'practice']).includes(feature)}
+                        onChange={(e) => {
+                          const current = course.studentAILimits.allowedFeatures ?? ['assistant', 'practice'];
+                          const allowedFeatures = e.target.checked
+                            ? [...new Set([...current, feature])]
+                            : current.filter((item) => item !== feature);
+                          updateCourseAILimits(course.id, { ...course.studentAILimits, allowedFeatures });
+                        }}
+                        className="rounded text-[var(--brand-text)]"
+                      />
+                      {feature === 'assistant' ? 'Assistant' : 'Practice & quiz'}
+                    </label>
+                  ))}
                   <label className="inline-flex items-center gap-2 text-[var(--text-ink-2)] font-medium cursor-pointer">
                     <input
                       type="checkbox"

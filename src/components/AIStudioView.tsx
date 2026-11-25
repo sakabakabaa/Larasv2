@@ -19,6 +19,7 @@ interface AIProviderConfig {
   kind: 'gemini' | 'openai-compatible' | 'codex';
   baseUrl?: string;
   model: string;
+  apiKeyMasked?: string | null;
   isDefault?: boolean;
 }
 
@@ -70,14 +71,17 @@ export const AIStudioView: React.FC = () => {
   // AI Settings state (from /api/ai/settings)
   const [providers, setProviders] = useState<AIProviderConfig[]>([]);
   const [routing, setRouting] = useState<AIFeatureRouting | null>(null);
-  const [usage, setUsage] = useState<{ totalRequests: number; estimatedTokens: number; lastFeature: string } | null>(null);
+  const [defaultProviderId, setDefaultProviderId] = useState<string | null>(null);
+  const [usage, setUsage] = useState<{ totalRequests: number; estimatedTokens: number; byFeature: Record<string, number> } | null>(null);
   const [geminiConfigured, setGeminiConfigured] = useState(true);
+  const [modelCatalog, setModelCatalog] = useState<string[]>([]);
 
   // Add custom provider form (with server-side host validation)
   const [provName, setProvName] = useState('');
-  const [provKind, setProvKind] = useState<'openai-compatible' | 'codex'>('openai-compatible');
+  const [provKind, setProvKind] = useState<'openai-compatible'>('openai-compatible');
   const [provUrl, setProvUrl] = useState('');
   const [provModel, setProvModel] = useState('');
+  const [provApiKey, setProvApiKey] = useState('');
   const [provError, setProvError] = useState<string | null>(null);
 
   const loadSettings = async () => {
@@ -85,13 +89,22 @@ export const AIStudioView: React.FC = () => {
       const data = await apiRequest<{
         providers: AIProviderConfig[];
         routing: AIFeatureRouting;
-        usage: { totalRequests: number; estimatedTokens: number; lastFeature: string };
+        usage: { totalRequests: number; estimatedTokens: number; byFeature: Record<string, number> };
         geminiConfigured: boolean;
+        defaultProviderId?: string | null;
       }>('/api/ai/settings');
       setProviders(data.providers);
       setRouting(data.routing);
+      setDefaultProviderId(data.defaultProviderId ?? null);
       setUsage(data.usage);
       setGeminiConfigured(data.geminiConfigured);
+      const selected = data.providers.find((provider) => provider.id === data.routing.lecturerAssistant.providerId);
+      if (selected?.kind === 'openai-compatible') {
+        const catalog = await apiRequest<{ models: string[] }>(`/api/ai/providers/${encodeURIComponent(selected.id)}/models`);
+        setModelCatalog(catalog.models ?? []);
+      } else {
+        setModelCatalog([]);
+      }
     } catch {
       // ignore
     }
@@ -157,19 +170,27 @@ export const AIStudioView: React.FC = () => {
     e.preventDefault();
     setProvError(null);
     try {
-      const data = await apiRequest<{ providers: AIProviderConfig[] }>('/api/ai/providers', {
+      const data = await apiRequest<{ provider: AIProviderConfig; providers: AIProviderConfig[] }>('/api/ai/providers', {
         method: 'POST',
         body: {
           name: provName,
           kind: provKind,
           baseUrl: provKind === 'openai-compatible' ? provUrl : undefined,
           model: provModel,
+          apiKey: provApiKey,
         },
       });
       setProviders(data.providers);
+      setProvApiKey('');
       setProvName('');
       setProvUrl('');
       setProvModel('');
+      if (data.provider.id && data.provider.kind === 'openai-compatible') {
+        try {
+          const catalog = await apiRequest<{ models: string[] }>(`/api/ai/providers/${encodeURIComponent(data.provider.id)}/models`);
+          setModelCatalog(catalog.models ?? []);
+        } catch { setModelCatalog([]); }
+      }
       pushToast('Custom AI provider saved', 'success');
     } catch (err) {
       setProvError(err instanceof Error ? err.message : 'Could not add provider.');
@@ -179,9 +200,17 @@ export const AIStudioView: React.FC = () => {
   const handleRoutingChange = async (featureKey: keyof AIFeatureRouting, providerId: string) => {
     if (!routing) return;
     const provider = providers.find((p) => p.id === providerId);
+    if (provider?.kind === 'openai-compatible') {
+      try {
+        const catalog = await apiRequest<{ models: string[] }>(`/api/ai/providers/${encodeURIComponent(provider.id)}/models`);
+        setModelCatalog(catalog.models ?? []);
+      } catch { setModelCatalog([]); }
+    } else {
+      setModelCatalog([]);
+    }
     const updated: AIFeatureRouting = {
       ...routing,
-      [featureKey]: { providerId, model: provider?.model ?? routing[featureKey].model },
+      [featureKey]: { providerId, model: provider?.model ?? (providerId ? routing[featureKey].model : '') },
     };
     setRouting(updated);
     try {
@@ -189,6 +218,32 @@ export const AIStudioView: React.FC = () => {
       pushToast('Feature model routing updated', 'success');
     } catch (err) {
       pushToast(err instanceof Error ? err.message : 'Failed to update routing.', 'error');
+    }
+  };
+
+  const handleFeatureModelChange = (featureKey: keyof AIFeatureRouting, model: string) => {
+    if (!routing) return;
+    const updated: AIFeatureRouting = { ...routing, [featureKey]: { ...routing[featureKey], model } };
+    setRouting(updated);
+  };
+
+  const saveFeatureModel = async () => {
+    if (!routing) return;
+    try {
+      await apiRequest('/api/ai/routing', { method: 'PATCH', body: { routing } });
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : 'Could not update the model.', 'error');
+    }
+  };
+
+  const handleDefaultProviderChange = async (providerId: string) => {
+    const value = providerId || null;
+    setDefaultProviderId(value);
+    try {
+      await apiRequest('/api/ai/routing', { method: 'PATCH', body: { defaultProviderId: value } });
+      pushToast('Default AI provider updated', 'success');
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : 'Could not update the default provider.', 'error');
     }
   };
 
@@ -442,18 +497,18 @@ export const AIStudioView: React.FC = () => {
               </p>
             </div>
             <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl p-4">
-              <p className="text-xs text-[var(--text-ink-3)]">AI Requests (Session)</p>
+              <p className="text-xs text-[var(--text-ink-3)]">AI Requests (Today)</p>
               <p className="text-2xl font-mono font-semibold text-[var(--text-ink)] tabular-nums mt-1">
                 {usage?.totalRequests ?? 0}
               </p>
-              <p className="text-[11px] text-[var(--text-ink-3)] mt-0.5">Last: {usage?.lastFeature ?? 'none'}</p>
+              <p className="text-[11px] text-[var(--text-ink-3)] mt-0.5">Today across all features</p>
             </div>
             <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl p-4">
-              <p className="text-xs text-[var(--text-ink-3)]">Estimated Token Usage</p>
+              <p className="text-xs text-[var(--text-ink-3)]">Estimated Tokens (Today)</p>
               <p className="text-2xl font-mono font-semibold text-[var(--text-ink)] tabular-nums mt-1">
                 {(usage?.estimatedTokens ?? 0).toLocaleString()}
               </p>
-              <p className="text-[11px] text-[var(--text-ink-3)] mt-0.5">Tracked across lecturer & student tools</p>
+              <p className="text-[11px] text-[var(--text-ink-3)] mt-0.5">Estimated from saved requests</p>
             </div>
           </div>
 
@@ -464,6 +519,19 @@ export const AIStudioView: React.FC = () => {
                 <Cpu className="w-4 h-4 text-[var(--brand-text)]" />
                 <h2 className="text-sm font-semibold text-[var(--text-ink)]">Per-Feature Model Routing</h2>
               </div>
+              <label className="grid grid-cols-[1fr_auto] items-center gap-3 text-xs">
+                <span className="font-medium text-[var(--text-ink-2)]">Lecturer default provider</span>
+                <select
+                  value={defaultProviderId ?? ''}
+                  onChange={(e) => void handleDefaultProviderChange(e.target.value)}
+                  className="px-2.5 py-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] text-xs"
+                >
+                  <option value="">Deployment default</option>
+                  {providers.map((provider) => (
+                    <option key={provider.id} value={provider.id}>{provider.name} ({provider.model})</option>
+                  ))}
+                </select>
+              </label>
               {routing && (
                 <div className="space-y-3">
                   {(
@@ -475,19 +543,31 @@ export const AIStudioView: React.FC = () => {
                       ['practiceAndQuiz', 'Student Practice & Quiz Generator'],
                     ] as const
                   ).map(([key, label]) => (
-                    <div key={key} className="flex items-center justify-between gap-3 text-xs">
+                    <div key={key} className="grid grid-cols-1 sm:grid-cols-[1fr_auto_auto] items-center gap-2 text-xs">
                       <span className="font-medium text-[var(--text-ink-2)]">{label}</span>
                       <select
                         value={routing[key].providerId}
                         onChange={(e) => handleRoutingChange(key, e.target.value)}
                         className="px-2.5 py-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] text-xs"
                       >
-                        {providers.map((p) => (
+                        <option value="">Follow lecturer default</option>
+                {providers.map((p) => (
                           <option key={p.id} value={p.id}>
                             {p.name} ({p.model})
                           </option>
                         ))}
                       </select>
+                      <input
+                        role="combobox"
+                        aria-label={`${label} model ID`}
+                        aria-autocomplete="list"
+                        list="ai-model-catalog"
+                        value={routing[key].model}
+                        onChange={(e) => void handleFeatureModelChange(key, e.target.value)}
+                        onBlur={() => void saveFeatureModel()}
+                        className="w-full sm:w-36 px-2.5 py-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] font-mono text-xs"
+                        placeholder="Model ID"
+                      />
                     </div>
                   ))}
                 </div>
@@ -499,7 +579,7 @@ export const AIStudioView: React.FC = () => {
               <div className="flex items-center gap-2">
                 <ShieldCheck className="w-4 h-4 text-[var(--brand-text)]" />
                 <h2 className="text-sm font-semibold text-[var(--text-ink)]">
-                  Add Custom Provider (OpenAI-Compatible or Codex)
+                  Add OpenAI-Compatible Provider
                 </h2>
               </div>
               <p className="text-xs text-[var(--text-ink-3)]">
@@ -522,16 +602,15 @@ export const AIStudioView: React.FC = () => {
                     <label className="block text-xs font-medium text-[var(--text-ink-2)] mb-1">Provider type</label>
                     <select
                       value={provKind}
-                      onChange={(e) => setProvKind(e.target.value as 'openai-compatible' | 'codex')}
+                      onChange={(e) => setProvKind(e.target.value as 'openai-compatible')}
                       className="w-full px-3 py-2 rounded-lg border border-[var(--border-strong)] text-xs"
                     >
                       <option value="openai-compatible">OpenAI-Compatible HTTPS</option>
-                      <option value="codex">Codex</option>
                     </select>
                   </div>
                 </div>
 
-                {provKind === 'openai-compatible' && (
+                  {provKind === 'openai-compatible' && (
                   <div>
                     <label className="block text-xs font-medium text-[var(--text-ink-2)] mb-1">Base HTTPS URL</label>
                     <input
@@ -544,15 +623,42 @@ export const AIStudioView: React.FC = () => {
                   </div>
                 )}
 
+                {provKind === 'openai-compatible' && (
+                  <div>
+                    <label className="block text-xs font-medium text-[var(--text-ink-2)] mb-1">API key</label>
+                    <input
+                      required
+                      type="password"
+                      autoComplete="new-password"
+                      value={provApiKey}
+                      onChange={(e) => setProvApiKey(e.target.value)}
+                      placeholder="Stored encrypted on the server"
+                      className="w-full px-3 py-2 rounded-lg border border-[var(--border-strong)] text-xs"
+                    />
+                  </div>
+                )}
+
                 <div>
-                  <label className="block text-xs font-medium text-[var(--text-ink-2)] mb-1">Model identifier</label>
+                    <label className="block text-xs font-medium text-[var(--text-ink-2)] mb-1">Model</label>
                   <input
+                    role="combobox"
+                    aria-label="Search or enter a model ID"
+                    aria-autocomplete="list"
+                    list="ai-model-catalog"
                     required
                     value={provModel}
                     onChange={(e) => setProvModel(e.target.value)}
-                    placeholder="gpt-4o-mini"
+                    placeholder="Search models or enter an ID"
                     className="w-full px-3 py-2 rounded-lg border border-[var(--border-strong)] font-mono text-xs"
                   />
+                  <datalist id="ai-model-catalog">
+                    {modelCatalog.map((model) => <option key={model} value={model} />)}
+                  </datalist>
+                  {providers.find((provider) => provider.kind === 'openai-compatible' && provider.apiKeyMasked)?.apiKeyMasked && (
+                    <p className="mt-1 text-[11px] text-[var(--text-ink-3)]" aria-label="Saved API key masked hint">
+                      Saved key: {providers.find((provider) => provider.kind === 'openai-compatible' && provider.apiKeyMasked)?.apiKeyMasked}
+                    </p>
+                  )}
                 </div>
 
                 {provError && (

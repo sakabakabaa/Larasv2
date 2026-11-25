@@ -11,6 +11,7 @@ export interface ServerConfig {
   devSigningSecret: string;
   trustedProxyCount: number;
   appBaseUrl: string | null;
+  aiKeyEncryptionSecret: string | null;
 }
 
 const ephemeralSigningSecret = crypto.randomBytes(32).toString('hex');
@@ -32,6 +33,7 @@ export function getServerConfig(): ServerConfig {
   const seedDbEnabled = process.env.SEED_DB === 'true';
   const trustedProxyCount = parseTrustedProxyCount(process.env.TRUSTED_PROXY_COUNT, 1);
   const appBaseUrl = process.env.APP_BASE_URL?.trim() || null;
+  const aiKeyEncryptionSecret = process.env.AI_KEY_ENCRYPTION_SECRET?.trim() || null;
 
   return {
     nodeEnv,
@@ -44,6 +46,7 @@ export function getServerConfig(): ServerConfig {
     devSigningSecret: process.env.STORAGE_SIGNING_SECRET?.trim() || ephemeralSigningSecret,
     trustedProxyCount,
     appBaseUrl,
+    aiKeyEncryptionSecret,
   };
 }
 
@@ -59,6 +62,7 @@ export function assertStartupConfig(): ServerConfig {
     if (!cfg.supabaseUrl) missing.push('SUPABASE_URL');
     if (!cfg.supabaseServiceRoleKey) missing.push('SUPABASE_SERVICE_ROLE_KEY');
     if (!cfg.supabaseStorageBucket) missing.push('SUPABASE_STORAGE_BUCKET');
+    if (!cfg.aiKeyEncryptionSecret) missing.push('AI_KEY_ENCRYPTION_SECRET');
 
     if (missing.length > 0) {
       throw new Error(

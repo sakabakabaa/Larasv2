@@ -335,6 +335,8 @@ export interface StudentAILimits {
   dailyMessageLimit: number;
   usedToday: number;
   hintsOnly: boolean;
+  allowedFeatures?: Array<'assistant' | 'practice'>;
+  usageDate?: string;
 }
 
 export interface AIRecommendation {

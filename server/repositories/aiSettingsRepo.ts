@@ -1,6 +1,7 @@
-import { eq } from 'drizzle-orm';
+import { eq, and, sql } from 'drizzle-orm';
 import { getDb } from '../db/client.ts';
-import { aiProviders as aiProvidersTable, aiSettings as aiSettingsTable } from '../db/schema.ts';
+import { aiProviders as aiProvidersTable, aiSettings as aiSettingsTable, aiUsageDaily } from '../db/schema.ts';
+import { decryptSecret, encryptSecret, maskSecret } from '../ai/secretCrypto.ts';
 
 export interface CustomProviderConfig {
   id: string;
@@ -8,6 +9,7 @@ export interface CustomProviderConfig {
   kind: 'gemini-builtin' | 'openai-compatible' | 'codex';
   baseUrl?: string;
   model: string;
+  apiKeyMasked?: string | null;
 }
 
 export interface FeatureModelRouting {
@@ -32,11 +34,11 @@ const DEFAULT_PROVIDER: CustomProviderConfig = {
 };
 
 const DEFAULT_ROUTING: FeatureModelRouting = {
-  lecturerAssistant: { providerId: 'builtin-gemini', model: 'gemini-4-hydrogen' },
-  studentAssistant: { providerId: 'builtin-gemini', model: 'gemini-4-hydrogen' },
-  gradingDraft: { providerId: 'builtin-gemini', model: 'gemini-4-hydrogen' },
-  practiceAndQuiz: { providerId: 'builtin-gemini', model: 'gemini-4-hydrogen' },
-  rpsAndActivity: { providerId: 'builtin-gemini', model: 'gemini-4-hydrogen' },
+  lecturerAssistant: { providerId: '', model: '' },
+  studentAssistant: { providerId: '', model: '' },
+  gradingDraft: { providerId: '', model: '' },
+  practiceAndQuiz: { providerId: '', model: '' },
+  rpsAndActivity: { providerId: '', model: '' },
 };
 
 const DEFAULT_USAGE: AIUsageStats = {
@@ -45,33 +47,46 @@ const DEFAULT_USAGE: AIUsageStats = {
   byFeature: {},
 };
 
-export async function getAiSettingsState(): Promise<{
+export async function getAiSettingsState(lecturerId?: string): Promise<{
   providers: CustomProviderConfig[];
   routing: FeatureModelRouting;
   usage: AIUsageStats;
+  defaultProviderId?: string | null;
 }> {
   const db = getDb();
   const [providerRows, settingsRows] = await Promise.all([
-    db.select().from(aiProvidersTable),
-    db.select().from(aiSettingsTable).where(eq(aiSettingsTable.id, 'default')).limit(1),
+    lecturerId
+      ? db.select().from(aiProvidersTable).where(eq(aiProvidersTable.ownerId, lecturerId))
+      : db.select().from(aiProvidersTable),
+    db.select().from(aiSettingsTable).where(eq(aiSettingsTable.id, lecturerId ?? 'default')).limit(1),
   ]);
 
-  const providers: CustomProviderConfig[] =
-    providerRows.length > 0
-      ? providerRows.map((p) => ({
+  const providers: CustomProviderConfig[] = [
+    DEFAULT_PROVIDER,
+    ...providerRows.map((p) => ({
           id: p.id,
           name: p.name,
           kind: p.kind as CustomProviderConfig['kind'],
           baseUrl: p.baseUrl ?? undefined,
           model: p.model,
-        }))
-      : [DEFAULT_PROVIDER];
+          apiKeyMasked: p.apiKeyHint ?? null,
+        })),
+  ];
 
   const row = settingsRows[0];
   const routing = (row?.routing as FeatureModelRouting | undefined) ?? DEFAULT_ROUTING;
-  const usage = (row?.usage as AIUsageStats | undefined) ?? DEFAULT_USAGE;
+  const usageRows = lecturerId
+    ? await db.select().from(aiUsageDaily).where(and(eq(aiUsageDaily.lecturerId, lecturerId), eq(aiUsageDaily.day, new Date().toISOString().slice(0, 10))))
+    : [];
+  const usage: AIUsageStats = lecturerId
+    ? usageRows.reduce((acc, item) => ({
+        totalRequests: acc.totalRequests + item.requests,
+        estimatedTokens: acc.estimatedTokens + item.estimatedTokens,
+        byFeature: { ...acc.byFeature, [item.feature]: item.requests },
+      }), { ...DEFAULT_USAGE, byFeature: {} })
+    : (row?.usage as AIUsageStats | undefined) ?? DEFAULT_USAGE;
 
-  return { providers, routing, usage };
+  return { providers, routing, usage, defaultProviderId: row?.defaultProviderId ?? null };
 }
 
 export async function addAiProviderRecord(params: {
@@ -79,6 +94,8 @@ export async function addAiProviderRecord(params: {
   kind: 'openai-compatible' | 'codex';
   baseUrl?: string;
   model: string;
+  ownerId: string;
+  apiKey?: string;
 }): Promise<CustomProviderConfig> {
   const db = getDb();
   const now = new Date();
@@ -86,10 +103,13 @@ export async function addAiProviderRecord(params: {
 
   await db.insert(aiProvidersTable).values({
     id,
+    ownerId: params.ownerId,
     name: params.name.trim(),
     kind: params.kind,
     baseUrl: params.baseUrl ?? null,
     model: params.model.trim(),
+    encryptedApiKey: params.apiKey ? await encryptSecret(params.apiKey) : null,
+    apiKeyHint: params.apiKey ? maskSecret(params.apiKey) : null,
     createdAt: now,
     updatedAt: now,
   });
@@ -100,61 +120,99 @@ export async function addAiProviderRecord(params: {
     kind: params.kind,
     baseUrl: params.baseUrl,
     model: params.model.trim(),
+    apiKeyMasked: params.apiKey ? maskSecret(params.apiKey) : null,
   };
 }
 
+export async function getAiProviderSecret(providerId: string, lecturerId?: string): Promise<string | null> {
+  const db = getDb();
+  const conditions = lecturerId
+    ? and(eq(aiProvidersTable.id, providerId), eq(aiProvidersTable.ownerId, lecturerId))
+    : eq(aiProvidersTable.id, providerId);
+  const [row] = await db.select().from(aiProvidersTable).where(conditions).limit(1);
+  if (!row?.encryptedApiKey) return null;
+  const secret = await decryptSecret(row.encryptedApiKey);
+  if (!row.encryptedApiKey.startsWith('v1:')) {
+    const encrypted = await encryptSecret(secret);
+    await db.update(aiProvidersTable).set({ encryptedApiKey: encrypted, apiKeyHint: maskSecret(secret), updatedAt: new Date() }).where(eq(aiProvidersTable.id, providerId));
+  }
+  return secret;
+}
+
 export async function updateAiRoutingRecord(
-  patch: Partial<FeatureModelRouting>
+  patch: Partial<FeatureModelRouting>,
+  lecturerId?: string,
+  defaultProviderId?: string | null
 ): Promise<FeatureModelRouting> {
   const db = getDb();
-  const current = await getAiSettingsState();
+  const current = await getAiSettingsState(lecturerId);
+  const id = lecturerId ?? 'default';
   const nextRouting: FeatureModelRouting = { ...current.routing, ...patch };
   const now = new Date();
 
   await db
     .insert(aiSettingsTable)
     .values({
-      id: 'default',
+      id,
       routing: nextRouting,
+      defaultProviderId: defaultProviderId ?? current.defaultProviderId ?? null,
       usage: current.usage,
       createdAt: now,
       updatedAt: now,
     })
     .onConflictDoUpdate({
       target: aiSettingsTable.id,
-      set: { routing: nextRouting, updatedAt: now },
+      set: { routing: nextRouting, defaultProviderId: defaultProviderId ?? current.defaultProviderId ?? null, updatedAt: now },
     });
 
   return nextRouting;
 }
 
 export async function incrementAiUsageRecord(
+  lecturerId: string,
   feature: keyof FeatureModelRouting,
   promptLen: number,
-  outputLen: number
+  outputLen: number,
+  countRequest = true
 ): Promise<void> {
   const db = getDb();
-  const current = await getAiSettingsState();
-  const nextUsage: AIUsageStats = {
-    totalRequests: current.usage.totalRequests + 1,
-    estimatedTokens: current.usage.estimatedTokens + Math.round((promptLen + outputLen) / 3.5),
-    byFeature: {
-      ...current.usage.byFeature,
-      [feature]: (current.usage.byFeature[feature] ?? 0) + 1,
-    },
-  };
   const now = new Date();
-  await db
-    .insert(aiSettingsTable)
+  const day = now.toISOString().slice(0, 10);
+  const id = `${lecturerId}:${feature}:${day}`;
+  await db.insert(aiUsageDaily)
     .values({
-      id: 'default',
-      routing: current.routing,
-      usage: nextUsage,
+      id,
+      lecturerId,
+      feature,
+      day,
+      requests: countRequest ? 1 : 0,
+      estimatedTokens: Math.round((promptLen + outputLen) / 3.5),
       createdAt: now,
       updatedAt: now,
     })
     .onConflictDoUpdate({
-      target: aiSettingsTable.id,
-      set: { usage: nextUsage, updatedAt: now },
+      target: [aiUsageDaily.lecturerId, aiUsageDaily.feature, aiUsageDaily.day],
+      set: {
+        requests: sql`${aiUsageDaily.requests} + ${countRequest ? 1 : 0}`,
+        estimatedTokens: sql`${aiUsageDaily.estimatedTokens} + ${Math.round((promptLen + outputLen) / 3.5)}`,
+        updatedAt: now,
+      },
     });
+}
+
+export async function reserveStudentAiMessage(studentId: string, courseId: string, limit: number): Promise<boolean> {
+  if (!Number.isFinite(limit) || limit < 1) return false;
+  const db = getDb();
+  const now = new Date();
+  const day = now.toISOString().slice(0, 10);
+  const feature = `student:${courseId}`;
+  const id = `${studentId}:${feature}:${day}`;
+  const rows = await db.insert(aiUsageDaily).values({
+    id, lecturerId: studentId, feature, day, requests: 1, estimatedTokens: 0, createdAt: now, updatedAt: now,
+  }).onConflictDoUpdate({
+    target: [aiUsageDaily.lecturerId, aiUsageDaily.feature, aiUsageDaily.day],
+    set: { requests: sql`${aiUsageDaily.requests} + 1`, updatedAt: now },
+    where: sql`${aiUsageDaily.requests} < ${limit}`,
+  }).returning({ requests: aiUsageDaily.requests });
+  return rows.length > 0;
 }
