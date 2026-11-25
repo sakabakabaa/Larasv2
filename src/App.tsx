@@ -39,6 +39,7 @@ import {
   UserSettingsView,
 } from './components/SettingsHelpAuditViews';
 import { FloatingChatWidget } from './components/FloatingChatWidget';
+import { SupportInboxView } from './components/SupportInboxView';
 import { CommandPalette } from './components/CommandPalette';
 import { ToastContainer } from './components/Toast';
 
@@ -305,6 +306,7 @@ const AppShell: React.FC = () => {
             <UserSettingsView activeSection={route.section} />
           )}
           {route.view === 'audit' && role === 'dosen' && <AuditLogsView />}
+          {route.view === 'support' && role === 'dosen' && <SupportInboxView />}
         </main>
       </div>
 

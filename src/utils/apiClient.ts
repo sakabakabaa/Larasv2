@@ -25,11 +25,13 @@ export async function apiRequest<T = unknown>(
     method?: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE';
     body?: unknown;
     requestId?: string;
+    headers?: Record<string, string>;
   } = {}
 ): Promise<T> {
   const method = options.method ?? 'GET';
   const headers: Record<string, string> = {
     'X-Requested-With': 'LarasApp',
+    ...options.headers,
   };
   if (MUTATING_METHODS.has(method)) {
     headers['X-Request-Id'] = options.requestId ?? generateRequestId();

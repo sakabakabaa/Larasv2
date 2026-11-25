@@ -825,7 +825,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const navigate = useCallback(
     (next: ActiveRoute) => {
-      if (next.view === 'support' || next.view === 'help') {
+      if (next.view === 'help') {
         setChatOpen(true);
         return;
       }

@@ -30,6 +30,7 @@ interface SupportConversation {
   assignedLecturerName: string | null;
   unreadByLecturer: number;
   unreadByGuest: number;
+  verifiedBy?: string | null;
   updatedAt: string;
   messages: SupportMessage[];
 }
@@ -56,6 +57,9 @@ export const SupportInboxView: React.FC = () => {
       setMaxLimit(data.maxActiveLimit);
       if (!selectedId && data.conversations[0]) {
         setSelectedId(data.conversations[0].id);
+        await apiRequest(`/api/support/inbox/${encodeURIComponent(data.conversations[0].id)}/action`, {
+          method: 'POST', body: { action: 'mark_read' },
+        }).catch(() => {});
       }
       refreshSupportUnread();
     } catch (err) {
@@ -76,24 +80,20 @@ export const SupportInboxView: React.FC = () => {
 
   const handleSelect = async (conv: SupportConversation) => {
     setSelectedId(conv.id);
-    if (conv.unreadByLecturer > 0) {
-      try {
-        await apiRequest(`/api/support/inbox/${conv.id}/action`, {
-          method: 'POST',
-          body: { action: 'mark_read' },
-        });
-        loadInbox();
-      } catch {
-        // ignore
-      }
-    }
+    try {
+      await apiRequest(`/api/support/inbox/${encodeURIComponent(conv.id)}/action`, {
+        method: 'POST',
+        body: { action: 'mark_read' },
+      });
+      loadInbox();
+    } catch { /* ignore */ }
   };
 
   const handleReply = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selected || !replyText.trim()) return;
     try {
-      await apiRequest(`/api/support/inbox/${selected.id}/reply`, {
+      await apiRequest(`/api/support/inbox/${encodeURIComponent(selected.id)}/reply`, {
         method: 'POST',
         body: { body: replyText.trim() },
       });
@@ -105,10 +105,10 @@ export const SupportInboxView: React.FC = () => {
     }
   };
 
-  const handleAction = async (action: 'resolve' | 'claim' | 'release') => {
+  const handleAction = async (action: 'resolve' | 'claim' | 'release' | 'verify') => {
     if (!selected) return;
     try {
-      await apiRequest(`/api/support/inbox/${selected.id}/action`, {
+      await apiRequest(`/api/support/inbox/${encodeURIComponent(selected.id)}/action`, {
         method: 'POST',
         body: { action },
       });
@@ -116,6 +116,8 @@ export const SupportInboxView: React.FC = () => {
       pushToast(
         action === 'resolve'
           ? 'Conversation marked resolved'
+          : action === 'verify'
+          ? 'Guest verified for this conversation'
           : action === 'claim'
           ? 'Claimed conversation from held queue'
           : 'Released conversation to another lecturer',
@@ -130,7 +132,7 @@ export const SupportInboxView: React.FC = () => {
     if (!selected) return;
     try {
       const data = await apiRequest<{ token: string; studentName: string }>(
-        `/api/roster/student/${selected.studentId}/reset-link`,
+        `/api/support/inbox/${encodeURIComponent(selected.id)}/reset-link`,
         { method: 'POST' }
       );
       setResetTokenBanner(data);
@@ -273,14 +275,21 @@ export const SupportInboxView: React.FC = () => {
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2">
-                    <button
+                    {selected.verifiedBy ? <button
                       type="button"
                       onClick={handleIssueReset}
                       className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium border border-[var(--border-subtle)] text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)] whitespace-nowrap"
                     >
                       <KeyRound className="w-3.5 h-3.5 text-[var(--brand-text)]" />
                       Issue Reset Link
-                    </button>
+                    </button> : <button
+                      type="button"
+                      onClick={() => handleAction('verify')}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium border border-[var(--border-subtle)] text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)] whitespace-nowrap"
+                    >
+                      <CheckCircle2 className="w-3.5 h-3.5 text-[var(--brand-text)]" />
+                      Verify Guest
+                    </button>}
                     {selected.status === 'held' && (
                       <button
                         type="button"
