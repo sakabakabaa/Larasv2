@@ -74,14 +74,13 @@ export const StudentPracticeView: React.FC<{ initialCourseId?: string }> = ({
         method: 'POST',
         body: {
           mode: apiMode,
+          courseId: course.id,
           prompt: promptText,
           courseContext: getCourseAIContext(course.id),
           language: authUser?.language ?? 'id',
           hintsOnly: limits.hintsOnly,
         },
       });
-
-      if (apiMode === 'assistant') incrementStudentAIUsage(course.id);
 
       if (apiMode === 'generate_quiz') {
         const parsed = JSON.parse(data.output) as {
@@ -95,6 +94,7 @@ export const StudentPracticeView: React.FC<{ initialCourseId?: string }> = ({
       } else {
         setMessages((prev) => [...prev, { id: `a-${Date.now()}`, sender: 'ai', text: data.output }]);
       }
+      incrementStudentAIUsage(course.id);
     } catch (err) {
       pushToast(err instanceof Error ? err.message : 'AI practice request failed.', 'error');
     } finally {
