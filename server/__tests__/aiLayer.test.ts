@@ -11,10 +11,16 @@ import { resolveAiRoute } from '../ai/routingResolver.ts';
 import { fetchModelCatalog, clearModelCatalogCache } from '../ai/modelCatalog.ts';
 
 test('host guard rejects private IPv4, IPv6, mapped and public IP literals', async () => {
-  for (const ip of ['127.0.0.1', '10.1.2.3', '169.254.1.1', '::1', 'fc00::1', 'fe80::2', '::ffff:127.0.0.1']) {
+  for (const ip of ['127.0.0.1', '10.1.2.3', '169.254.1.1', '::1', 'fc00::1', 'fe80::2', '::ffff:127.0.0.1', '::ffff:0:0:0', '2002:0a00:0001::1', '64:ff9b:1::1']) {
     assert.equal(isBlockedAddress(ip), true, ip);
   }
   assert.equal((await validateProviderEndpointUrl('https://8.8.8.8/v1')).valid, false);
+});
+
+test('provider URL validation rejects userinfo, query, fragment and unusual private IPv4 forms', () => {
+  for (const url of ['https://user:pass@example.com/v1', 'https://api.example.com/v1?token=x', 'https://api.example.com/v1#frag', 'https://2130706433/v1', 'https://0177.0.0.1/v1', 'https://0x7f000001/v1']) {
+    assert.equal(validateProviderEndpointUrl(url).valid, false, url);
+  }
 });
 
 test('host guard rejects DNS answers resolving to private addresses', async () => {
@@ -34,6 +40,48 @@ test('host guard follows redirects manually and rejects a private redirect targe
     },
   });
   assert.equal(response, null);
+  assert.equal(calls, 1);
+});
+
+test('guard resolves once and pins the already checked address for the request', async () => {
+  let lookups = 0;
+  const response = await fetchWithProviderGuard('https://pin-test.example.net/v1', {}, {
+    lookup: async () => [{ address: ++lookups === 1 ? '93.184.216.34' : '127.0.0.1', family: 4 } as never],
+    fetch: async () => Response.json({ ok: true }),
+  });
+  assert.equal(response?.status, 200);
+  assert.equal(lookups, 1);
+});
+
+test('guard rejects mixed public and private DNS answers', async () => {
+  assert.equal(await validateProviderHost('https://mixed.example.net/v1', { lookup: async () => [
+    { address: '93.184.216.34', family: 4 }, { address: '10.1.2.3', family: 4 },
+  ] as never }), false);
+});
+
+test('GET redirects strip authorization across origins, cancel bodies, and stop after three hops', async () => {
+  const seen: string[] = [];
+  let canceled = 0;
+  const response = await fetchWithProviderGuard('https://redirect-a.example.net/v1', { headers: { Authorization: 'Bearer secret' } }, {
+    lookup: async () => [{ address: '93.184.216.34', family: 4 } as never],
+    fetch: async (url, init) => {
+      seen.push(new Headers(init?.headers).get('authorization') ?? '');
+      return new Response(new ReadableStream({ cancel() { canceled += 1; } }), { status: 302, headers: { Location: `https://redirect-${seen.length + 1}.example.net/v1` } });
+    },
+  });
+  assert.equal(response, null);
+  assert.equal(seen.length, 4);
+  assert.equal(seen[0], 'Bearer secret');
+  assert.deepEqual(seen.slice(1), ['', '', '']);
+  assert.equal(canceled, 4);
+});
+
+test('authenticated POST redirects fail without following', async () => {
+  let calls = 0;
+  await assert.rejects(() => fetchWithProviderGuard('https://post-redirect.example.net/v1', { method: 'POST', body: '{}' }, {
+    lookup: async () => [{ address: '93.184.216.34', family: 4 } as never],
+    fetch: async () => { calls += 1; return new Response(null, { status: 307, headers: { Location: 'https://other.example.net/v1' } }); },
+  }), /POST redirects are not allowed/);
   assert.equal(calls, 1);
 });
 

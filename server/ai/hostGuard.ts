@@ -1,5 +1,6 @@
 import { lookup as dnsLookup } from 'node:dns/promises';
 import { isIP } from 'node:net';
+import https from 'node:https';
 
 type LookupResult = { address: string; family: number }[];
 export type ProviderDnsLookup = (hostname: string, options: { all: true; verbatim: true }) => Promise<LookupResult>;
@@ -49,11 +50,15 @@ export function isBlockedAddress(raw: string): boolean {
   const first80Zero = words.slice(0, 5).every((w) => w === 0);
   const embedded = bytes.slice(12).join('.');
   const mapped = first80Zero && words[5] === 0xffff;
+  const mappedCompat = first96Zero === false && words[0] === 0 && words[1] === 0 && words[2] === 0xffff && words[3] === 0 && words[4] === 0 && words[5] === 0;
   const compatible = first96Zero;
   const nat64 = words[0] === 0x64 && words[1] === 0xff9b && words.slice(2, 6).every((w) => w === 0);
+  const nat64Local = words[0] === 0x64 && words[1] === 0xff9b && words[2] === 1;
+  const sixToFour = words[0] === 0x2002;
+  const sixToFourIpv4 = bytes.slice(2, 6).join('.');
   return bytes.every((b) => b === 0) || (first96Zero && words[7] === 1) || (mapped && ipv4Blocked(embedded))
-    || (compatible && (ipv4Blocked(embedded) || bytes.every((b) => b === 0)))
-    || (nat64 && ipv4Blocked(embedded)) || (words[0]! & 0xfe00) === 0xfc00
+    || (compatible && (ipv4Blocked(embedded) || bytes.every((b) => b === 0))) || mappedCompat
+    || (nat64 && ipv4Blocked(embedded)) || nat64Local || (sixToFour && ipv4Blocked(sixToFourIpv4)) || (words[0]! & 0xfe00) === 0xfc00
     || (words[0]! & 0xffc0) === 0xfe80 || (words[0]! & 0xff00) === 0xff00;
 }
 
@@ -67,7 +72,7 @@ export function validateProviderEndpointUrl(raw: string): { valid: boolean; reas
   let url: URL;
   try { url = new URL(raw.trim()); } catch { return { valid: false, reason: 'Invalid provider URL.' }; }
   const host = normHost(url.hostname);
-  if (url.protocol !== 'https:' || url.username || url.password) return { valid: false, reason: 'Provider URL must use HTTPS without embedded credentials.' };
+  if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash) return { valid: false, reason: 'Provider URL must use HTTPS without credentials, query, or fragment.' };
   if (blockedHost(host)) return { valid: false, reason: 'Private, loopback, link-local, or reserved provider hosts are blocked.' };
   if (isIP(host) || (!host.includes('.') && !allowHosts().includes(host))) return { valid: false, reason: 'IP literals and unapproved bare hostnames are blocked.' };
   return { valid: true, normalized: url.toString() };
@@ -98,19 +103,66 @@ export async function validateProviderHost(url: string, deps: { lookup?: Lookup 
   return parsed.valid && await dnsSafe(new URL(parsed.normalized!).hostname, deps.lookup ?? dnsLookup as unknown as Lookup);
 }
 
+async function resolvePinned(host: string, lookup: Lookup): Promise<string | null> {
+  try {
+    const answers = await lookup(normHost(host), { all: true, verbatim: true });
+    if (!answers.length || (!allowHosts().includes(normHost(host)) && answers.some(({ address }) => isBlockedAddress(address)))) return null;
+    return answers[0]!.address;
+  } catch { return null; }
+}
+
+function fetchPinned(url: string, init: RequestInit, address: string): Promise<Response> {
+  return new Promise((resolve, reject) => {
+    const parsed = new URL(url);
+    const request = https.request({
+      protocol: parsed.protocol,
+      hostname: parsed.hostname,
+      port: parsed.port || 443,
+      path: `${parsed.pathname}${parsed.search}`,
+      method: init.method ?? 'GET',
+      headers: init.headers as Record<string, string> | undefined,
+      servername: parsed.hostname,
+      lookup: (_hostname, _options, callback) => callback(null, address, isIP(address)),
+      signal: init.signal ?? undefined,
+    }, (response) => {
+      const chunks: Buffer[] = [];
+      response.on('data', (chunk: Buffer) => chunks.push(chunk));
+      response.on('end', () => resolve(new Response(Buffer.concat(chunks), { status: response.statusCode, headers: response.headers as HeadersInit })));
+    });
+    request.on('error', reject);
+    if (typeof init.body === 'string' || init.body instanceof Uint8Array) request.write(init.body);
+    request.end();
+  });
+}
+
 export async function fetchWithProviderGuard(input: string, init: RequestInit = {}, deps: { fetch?: typeof fetch; lookup?: Lookup } = {}): Promise<Response | null> {
-  const fetcher = deps.fetch ?? fetch;
+  const fetcher = deps.fetch;
   const lookup = deps.lookup ?? dnsLookup as unknown as Lookup;
   let current = input;
+  let requestInit: RequestInit = { ...init };
+  const initialOrigin = new URL(input).origin;
   for (let hop = 0; hop <= 3; hop += 1) {
     const checked = validateProviderEndpointUrl(current);
-    if (!checked.valid || !(await dnsSafe(new URL(checked.normalized!).hostname, lookup))) return null;
-    const response = await fetcher(checked.normalized!, { ...init, redirect: 'manual' });
+    if (!checked.valid) return null;
+    const target = new URL(checked.normalized!);
+    const pinnedAddress = await resolvePinned(target.hostname, lookup);
+    if (!pinnedAddress) return null;
+    const response = fetcher
+      ? await fetcher(checked.normalized!, { ...requestInit, redirect: 'manual' })
+      : await fetchPinned(checked.normalized!, { ...requestInit, redirect: 'manual' }, pinnedAddress);
     if (response.status < 300 || response.status >= 400) return response;
-    if (hop === 3) return null;
+    if (init.method?.toUpperCase() === 'POST') { await response.body?.cancel(); throw new Error('Provider POST redirects are not allowed.'); }
+    if (hop === 3) { await response.body?.cancel(); return null; }
     const location = response.headers.get('location');
+    await response.body?.cancel();
     if (!location) return null;
-    current = new URL(location, checked.normalized).toString();
+    const next = new URL(location, checked.normalized);
+    if (next.origin !== initialOrigin) {
+      const headers = new Headers(requestInit.headers);
+      headers.delete('authorization');
+      requestInit = { ...requestInit, headers };
+    }
+    current = next.toString();
   }
   return null;
 }

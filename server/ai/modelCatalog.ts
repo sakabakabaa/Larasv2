@@ -31,11 +31,11 @@ async function readLimited(response: Response): Promise<string> {
   return new TextDecoder().decode(body);
 }
 
-export async function fetchModelCatalog(input: { baseUrl: string; apiKey: string }, deps: { fetch?: typeof fetch; now?: () => number; lookup?: ProviderDnsLookup } = {}) {
+export async function fetchModelCatalog(input: { baseUrl: string; apiKey: string; ownerId?: string; providerId?: string }, deps: { fetch?: typeof fetch; now?: () => number; lookup?: ProviderDnsLookup } = {}) {
   const checked = validateProviderEndpointUrl(input.baseUrl);
   if (!checked.valid || !input.apiKey) return { ok: false, models: [] as string[] };
   const root = checked.normalized!.replace(/\/+$/, '');
-  const key = createHash('sha256').update(`${root}:${input.apiKey}`).digest('hex');
+  const key = createHash('sha256').update(`${input.ownerId ?? ''}:${input.providerId ?? ''}:${root}:${createHash('sha256').update(input.apiKey).digest('hex')}`).digest('hex');
   const now = deps.now?.() ?? Date.now();
   const cached = cache.get(key);
   if (cached && cached.expires > now) return { ok: true, models: [...cached.models] };

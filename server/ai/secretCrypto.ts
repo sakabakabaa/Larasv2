@@ -17,9 +17,12 @@ export async function decryptSecret(value: string, secret = encryptionSecret()):
   if (!secret) throw new Error('AI_KEY_ENCRYPTION_SECRET is required to decrypt provider keys.');
   if (!value.startsWith('v1:')) return value;
   const [, nonce, tag, encrypted] = value.split(':');
-  if (!nonce || !tag || !encrypted) throw new Error('Invalid encrypted provider key.');
-  const decipher = crypto.createDecipheriv('aes-256-gcm', await deriveKey(secret), Buffer.from(nonce, 'base64'));
-  decipher.setAuthTag(Buffer.from(tag, 'base64'));
+  if (!nonce || !tag || encrypted === undefined) throw new Error('Invalid encrypted provider key.');
+  const nonceBytes = Buffer.from(nonce, 'base64');
+  const tagBytes = Buffer.from(tag, 'base64');
+  if (nonceBytes.length !== 12 || tagBytes.length !== 16) throw new Error('Invalid encrypted provider key.');
+  const decipher = crypto.createDecipheriv('aes-256-gcm', await deriveKey(secret), nonceBytes, { authTagLength: 16 });
+  decipher.setAuthTag(tagBytes);
   return Buffer.concat([decipher.update(Buffer.from(encrypted, 'base64')), decipher.final()]).toString('utf8');
 }
 
