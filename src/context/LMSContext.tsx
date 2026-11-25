@@ -214,7 +214,7 @@ interface LMSContextValue {
   restoreLiveSessionVersion: (sessionId: string, versionId: string) => Promise<void>;
   publishLiveSession: (sessionId: string, status: LiveClassSession['status']) => Promise<void>;
   checkInLiveSession: (sessionId: string) => Promise<void>;
-  saveLiveAnswer: (sessionId: string, elementId: string, value: unknown) => Promise<void>;
+  saveLiveAnswer: (sessionId: string, answers: Record<string, unknown>, baseRevision: number, requestId: string) => Promise<{ revision?: number }>;
   submitLiveSession: (sessionId: string) => Promise<void>;
   gradeLiveAttempt: (
     sessionId: string,
@@ -1316,9 +1316,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   );
 
   const saveLiveAnswer = useCallback(
-    async (sessionId: string, elementId: string, value: unknown) => {
-      const prevSnapshot = liveSessions;
-      try {
+    async (sessionId: string, answers: Record<string, unknown>, baseRevision: number, requestId: string) => {
         const data = await apiRequest<{
           sessionId: string;
           attempt: LiveClassSession['attempts'][string];
@@ -1326,7 +1324,8 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           `/api/live-sessions/${encodeURIComponent(sessionId)}/answer`,
           {
             method: 'POST',
-            body: { elementId, value },
+            body: { answers, baseRevision, requestId },
+            requestId,
           }
         );
         setLiveSessions((prev) =>
@@ -1339,12 +1338,9 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               : sess
           )
         );
-      } catch (err) {
-        setLiveSessions(prevSnapshot);
-        pushToast(err instanceof Error ? err.message : 'Failed to save live answer.', 'error');
-      }
+        return { revision: data.attempt.revision };
     },
-    [liveSessions, pushToast]
+    []
   );
 
   const submitLiveSession = useCallback(
