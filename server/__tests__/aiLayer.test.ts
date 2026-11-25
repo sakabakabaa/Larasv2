@@ -53,6 +53,20 @@ test('guard resolves once and pins the already checked address for the request',
   assert.equal(lookups, 1);
 });
 
+test('guard rejects DNS rebinding between provider setup and the outbound request', async () => {
+  let lookups = 0;
+  let requests = 0;
+  const lookup = async () => [{ address: ++lookups === 1 ? '93.184.216.34' : '127.0.0.1', family: 4 } as never];
+  assert.equal(await validateProviderHost('https://rebind-test.example.net/v1', { lookup }), true);
+  const response = await fetchWithProviderGuard('https://rebind-test.example.net/v1', { method: 'POST' }, {
+    lookup,
+    fetch: async () => { requests += 1; return Response.json({ ok: true }); },
+  });
+  assert.equal(response, null);
+  assert.equal(lookups, 2);
+  assert.equal(requests, 0);
+});
+
 test('guard rejects mixed public and private DNS answers', async () => {
   assert.equal(await validateProviderHost('https://mixed.example.net/v1', { lookup: async () => [
     { address: '93.184.216.34', family: 4 }, { address: '10.1.2.3', family: 4 },
