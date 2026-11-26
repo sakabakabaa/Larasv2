@@ -64,7 +64,7 @@ import {
   hydrateLessonToElements,
   makeElementId,
 } from '../data/builderCatalog';
-import { checkPublishIssues } from '../shared/publishIssues';
+import { checkPublishIssues, type BuilderElementLike } from '../shared/publishIssues';
 import { ActivityElementRenderer } from './ActivityElementRenderer';
 import { isSafeHttpUrl } from '../utils/formatters';
 
@@ -610,7 +610,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
 
   // Pre-Publish Checks
   const prePublishReport = useMemo(() => {
-    const shared = checkPublishIssues(currentElements);
+    const shared = checkPublishIssues(currentElements as unknown as BuilderElementLike[]);
     const mustFix: { elementId: string; title: string; issue: string }[] = [...shared.mustFix];
     const suggestions: { elementId: string; title: string; tip: string }[] = [];
 
