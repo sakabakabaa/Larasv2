@@ -1116,7 +1116,7 @@ app.post('/api/qa/:postId/replies/:replyId/verify', requireAuth, requireDosen, a
     const check = await assertLecturerOwnsCourse(req.authUser!, post.courseId);
     if (!check.ok) return res.status(check.status).json({ error: check.error });
 
-    const updated = await coursesRepo.toggleQaReplyVerified(String(req.params.replyId));
+    const updated = await coursesRepo.toggleQaReplyVerified(String(req.params.replyId), post.id);
     if (!updated) return res.status(404).json({ error: 'Reply not found.' });
     res.json({ postId: post.id, replyId: updated.id, verifiedByInstructor: updated.verifiedByInstructor });
   } catch (err) {
@@ -2518,12 +2518,17 @@ app.get('/api/files/signed/:token', (req, res) => {
 // ==========================================
 // 8. ROSTER & NIM ACTIVATION (PER-NIM LOCKS, ONE-TIME PASSWORDS, PAGINATED STATUS)
 // ==========================================
-app.get('/api/roster/users', requireAuth, requireDosen, async (_req, res, next) => {
+app.get('/api/roster/users', requireAuth, requireDosen, async (req: AuthedRequest, res, next) => {
   try {
-    const [students, lecturers] = await Promise.all([
-      usersRepo.listUsersByRole('mahasiswa'),
-      usersRepo.listUsersByRole('dosen'),
-    ]);
+    const lecturer = req.authUser!;
+    const callerCourses = await coursesRepo.listCoursesForLecturer(lecturer.id);
+    const courseIds = callerCourses.map((c) => c.id);
+    const enrolledStudents = await enrollmentsRepo.listStudentsForCourses(courseIds);
+    const students = enrolledStudents.filter((u) => u.role === 'mahasiswa');
+    const lecturerIds = Array.from(new Set([lecturer.id, ...callerCourses.map((c) => c.lecturerId)]));
+    const lecturers = (
+      await Promise.all(lecturerIds.map((id) => usersRepo.findUserById(id)))
+    ).filter((u): u is usersRepo.ServerUser => Boolean(u && u.role === 'dosen'));
     res.json({
       students: students.map(usersRepo.sanitizeUser),
       lecturers: lecturers.map(usersRepo.sanitizeUser),

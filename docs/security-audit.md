@@ -107,6 +107,6 @@ Audited `server.ts` route registrations on 2026-11-26. Route-level auth and role
 ## Non-trivial scope notes
 
 - `/api/health`, static discovery routes, password bootstrap/login/recovery/verification, public assignment links, signed download links, and guest support routes are intentionally unauthenticated. They use public health data, one-time/capability tokens, or guest-specific validation and rate controls where applicable.
-- `/api/roster/*` is lecturer-role scoped and operates on the workspace roster. This is a workspace-wide permission model; the schema has no department or tenant boundary to enforce narrower ownership.
+- `/api/roster/users` and `/api/roster/status` scope returned users to students enrolled in and lecturers of the caller's courses; remaining `/api/roster/*` endpoints require lecturer role and check `courseId` ownership when supplied.
 - Analytics and research export are limited to the owning lecturer's course. Each export creates a `grades` audit row before the response is sent. CSV student IDs are stable SHA-256 pseudonyms; names, emails, and NIMs are excluded.
 - Analytics are cached in process for five minutes by course and role. Data can remain stale for up to five minutes after writes; TTL expiry is the invalidation mechanism.

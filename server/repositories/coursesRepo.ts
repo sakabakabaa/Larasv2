@@ -616,16 +616,20 @@ export async function createQaReplyRecord(params: {
   };
 }
 
-export async function toggleQaReplyVerified(replyId: string) {
+export async function toggleQaReplyVerified(replyId: string, postId: string) {
   const db = getDb();
-  const [existing] = await db.select().from(qaReplies).where(eq(qaReplies.id, replyId)).limit(1);
+  const [existing] = await db
+    .select()
+    .from(qaReplies)
+    .where(and(eq(qaReplies.id, replyId), eq(qaReplies.postId, postId)))
+    .limit(1);
   if (!existing) return null;
   const [updated] = await db
     .update(qaReplies)
     .set({ verifiedByInstructor: !existing.verifiedByInstructor, updatedAt: new Date() })
-    .where(eq(qaReplies.id, replyId))
+    .where(and(eq(qaReplies.id, replyId), eq(qaReplies.postId, postId)))
     .returning();
-  return updated;
+  return updated ?? null;
 }
 
 export async function listRecommendationsForCourses(courseIds: string[]): Promise<AIRecommendation[]> {
