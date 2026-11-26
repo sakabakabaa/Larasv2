@@ -30,6 +30,16 @@ test('builder draft conflicts return versions and shared merge output through Ex
     assert.deepEqual(conflict.conflicts, []);
     const invalid = await fetch(`http://127.0.0.1:${addr.port}/api/live-sessions/builder-session/elements`, { method: 'PATCH', headers, body: JSON.stringify({ elements: [{ id: 'a', instructionId: 5 }] }) });
     assert.equal(invalid.status, 400);
+
+    await db.update(schema.liveSessions).set({ versions: [{ id: 'old-version', label: 'Earlier', savedAt: 'Today', elements: [{ id: 'a', instruction: 'Earlier' }] }] }).where(eq(schema.liveSessions.id, 'builder-session'));
+    const missingVersion = await fetch(`http://127.0.0.1:${addr.port}/api/live-sessions/builder-session/restore-version`, { method: 'POST', headers, body: JSON.stringify({ versionId: 'missing' }) });
+    assert.equal(missingVersion.status, 404);
+    const restored = await fetch(`http://127.0.0.1:${addr.port}/api/live-sessions/builder-session/restore-version`, { method: 'POST', headers, body: JSON.stringify({ versionId: 'old-version' }) });
+    assert.equal(restored.status, 200);
+    const afterRestore = await db.select().from(schema.liveSessions).where(eq(schema.liveSessions.id, 'builder-session'));
+    assert.deepEqual(afterRestore[0].elements, [{ id: 'a', instruction: 'Earlier' }]);
+    assert.equal((afterRestore[0].versions as Array<{ id: string }>).length, 2);
+    assert.equal((afterRestore[0].versions as Array<{ id: string }>)[1].id, 'old-version');
   } finally {
     if (server) await new Promise<void>((resolve, reject) => server!.close((err) => err ? reject(err) : resolve()));
     await dbClient.closeDatabase();
