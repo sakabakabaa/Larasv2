@@ -13,13 +13,12 @@ import {
 } from 'lucide-react';
 import { useLMS } from '../context/LMSContext';
 import { Assignment, AssignmentCategory, Course } from '../types/lms';
-import { apiRequest } from '../utils/apiClient';
 import {
   formatDueLabel,
   getStatusPillClasses,
   getStudentAssignmentStatus,
 } from '../utils/formatters';
-import { api } from '../data/api';
+import { api, generateRequestId, unwrapResult } from '../data/api';
 
 export const CourseAssignmentsTab: React.FC<{ course: Course }> = ({ course }) => {
   const {
@@ -74,14 +73,16 @@ export const CourseAssignmentsTab: React.FC<{ course: Course }> = ({ course }) =
     setAiDrafting(true);
     setAiDraftSources([]);
     try {
-      const data = await apiRequest<{ output: string; sources?: { fileId: string; fileName: string }[] }>('/api/ai/lecturer-assistant', {
-        method: 'POST',
-        body: {
-          toolAction: 'draft_assignment',
-          message: `Draft a university assignment for topic: ${topic}. Total points: ${points}.`,
-          courseId: course.id,
-        },
-      });
+      const data = unwrapResult(
+        await api.ai.lecturerAssistant(
+          {
+            toolAction: 'draft_assignment',
+            message: `Draft a university assignment for topic: ${topic}. Total points: ${points}.`,
+            courseId: course.id,
+          },
+          generateRequestId()
+        )
+      );
       const parsed = JSON.parse(data.output) as {
         title?: string;
         brief?: string;

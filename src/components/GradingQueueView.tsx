@@ -8,7 +8,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { useLMS } from '../context/LMSContext';
-import { apiRequest } from '../utils/apiClient';
+import { api, generateRequestId, unwrapResult } from '../data/api';
 import { isAiDraftStale } from '../utils/formatters';
 
 interface GradingQueueViewProps {
@@ -123,18 +123,20 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
       const rubricSummary = selectedAsg.rubric
         .map((r) => `${r.title} (${r.maxPoints} pts)`)
         .join(', ');
-      const data = await apiRequest<{ output: string }>('/api/ai/draft-evaluation', {
-        method: 'POST',
-        body: {
-          assignmentTitle: selectedAsg.title,
-          maxPoints: selectedAsg.points,
-          rubricSummary,
-          studentName: selectedStudent?.name,
-          submissionText:
-            selectedSub.textResponse ||
-            `Attachment submitted: ${selectedSub.attachmentName || 'file'}`,
-        },
-      });
+      const data = unwrapResult(
+        await api.ai.draftEvaluation(
+          {
+            assignmentTitle: selectedAsg.title,
+            maxPoints: selectedAsg.points,
+            rubricSummary,
+            studentName: selectedStudent?.name,
+            submissionText:
+              selectedSub.textResponse ||
+              `Attachment submitted: ${selectedSub.attachmentName || 'file'}`,
+          },
+          generateRequestId()
+        )
+      );
       const parsed = JSON.parse(data.output) as {
         suggestedScore: number;
         summaryFeedback: string;

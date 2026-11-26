@@ -19,7 +19,7 @@ import {
 } from 'lucide-react';
 import { useLMS } from '../context/LMSContext';
 import { Course, CourseSection, Lesson, LessonType } from '../types/lms';
-import { apiRequest } from '../utils/apiClient';
+import { api, generateRequestId, unwrapResult } from '../data/api';
 import { downloadTextFile } from '../utils/formatters';
 import { VisualBlocksRenderer } from './VisualBlocksRenderer';
 
@@ -99,11 +99,10 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
   useEffect(() => {
     if (!syllabusOpen || role !== 'dosen') return;
     let cancelled = false;
-    apiRequest<{
-      coverage: { code: string; cplCode: string; description: string; assessed: boolean; sections: { id: string; week: number; assessmentNote: string }[] }[];
-    }>(`/api/courses/${encodeURIComponent(course.id)}/rps/coverage`)
-      .then((data) => {
-        if (!cancelled) setCoverageRows(data.coverage);
+    api.courses
+      .getRpsCoverage(course.id)
+      .then((res) => {
+        if (!cancelled) setCoverageRows(res.ok ? res.data.coverage : null);
       })
       .catch(() => {
         if (!cancelled) setCoverageRows(null);
@@ -192,9 +191,8 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
       }
     });
     try {
-      const data = await apiRequest<{ changes: { id: string; before?: CourseSection; after?: CourseSection }[] }>(
-        `/api/courses/${encodeURIComponent(course.id)}/rps/diff`,
-        { method: 'POST', body: { sections: nextSections } }
+      const data = unwrapResult(
+        await api.courses.diffRps(course.id, nextSections, generateRequestId())
       );
       setRpsProposedSections(nextSections);
       setRpsDiffChanges(data.changes);
@@ -239,13 +237,15 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
     setAiSyllabusDraft(null);
     setAiSyllabusSources([]);
     try {
-      const data = await apiRequest<{ output: string; sources?: { fileId: string; fileName: string }[] }>('/api/ai/file-suggestions', {
-        method: 'POST',
-        body: {
-          courseId: course.id,
-          mode: 'rps',
-        },
-      });
+      const data = unwrapResult(
+        await api.ai.fileSuggestions(
+          {
+            courseId: course.id,
+            mode: 'rps',
+          },
+          generateRequestId()
+        )
+      );
       setAiSyllabusDraft(data.output);
       setAiSyllabusSources(data.sources ?? []);
     } catch (err) {

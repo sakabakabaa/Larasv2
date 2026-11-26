@@ -10,7 +10,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { useLMS } from '../context/LMSContext';
-import { apiRequest } from '../utils/apiClient';
+import { api, generateRequestId, unwrapResult } from '../data/api';
 
 type PracticeMode = 'assistant' | 'practice' | 'conversation' | 'speaking' | 'quiz';
 
@@ -72,20 +72,18 @@ export const StudentPracticeView: React.FC<{ initialCourseId?: string }> = ({
     }
 
     try {
-      const data = await apiRequest<{
-        output: string;
-        usedToday?: number;
-        sources?: { fileId: string; fileName: string; section?: string }[];
-      }>('/api/ai/student-help', {
-        method: 'POST',
-        body: {
-          mode: apiMode,
-          courseId: course.id,
-          prompt: promptText,
-          language: authUser?.language ?? 'id',
-          hintsOnly: limits.hintsOnly,
-        },
-      });
+      const data = unwrapResult(
+        await api.ai.studentHelp(
+          {
+            mode: apiMode,
+            courseId: course.id,
+            prompt: promptText,
+            language: authUser?.language ?? 'id',
+            hintsOnly: limits.hintsOnly,
+          },
+          generateRequestId()
+        )
+      );
 
       if (apiMode === 'generate_quiz') {
         const parsed = JSON.parse(data.output) as {

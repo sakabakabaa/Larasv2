@@ -16,7 +16,7 @@ import {
 import { useLMS } from '../context/LMSContext';
 import { useTheme } from '../context/ThemeContext';
 import { LanguageCode } from '../types/lms';
-import { apiRequest } from '../utils/apiClient';
+import { api, generateRequestId, unwrapResult } from '../data/api';
 import { downloadTextFile } from '../utils/formatters';
 
 // ==========================================
@@ -367,10 +367,9 @@ export const HelpReportView: React.FC = () => {
     if (!summary.trim()) return;
     setBusy(true);
     try {
-      await apiRequest('/api/support/report', {
-        method: 'POST',
-        body: { category, summary, details },
-      });
+      unwrapResult(
+        await api.support.reportProblem({ category, summary, details }, generateRequestId())
+      );
       setSummary('');
       setDetails('');
       pushToast('Problem report submitted to course support', 'success');
@@ -499,7 +498,7 @@ export const AuditLogsView: React.FC = () => {
   const loadLogs = async () => {
     setLoading(true);
     try {
-      const data = await apiRequest<{ logs: AuditEntry[] }>('/api/audit');
+      const data = unwrapResult(await api.audit.list());
       setLogs(data.logs);
     } catch (err) {
       pushToast(err instanceof Error ? err.message : 'Could not load audit logs.', 'error');

@@ -27,7 +27,7 @@ import {
 } from 'lucide-react';
 import { useLMS } from '../context/LMSContext';
 import { CourseFile, CourseFileKind, CourseFolder, FileTagColor } from '../types/lms';
-import { apiRequest } from '../utils/apiClient';
+import { api, generateRequestId, unwrapResult } from '../data/api';
 import { FINDER_TAGS, getTagMeta, MacFileIcon, MacFolderIcon } from './FinderIcons';
 
 interface CourseFilesViewProps {
@@ -491,14 +491,16 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
   const handleGetAiSuggestions = async (file: CourseFile) => {
     setAiBusyId(file.id);
     try {
-      const data = await apiRequest<{ output: string }>('/api/ai/file-suggestions', {
-        method: 'POST',
-        body: {
-          courseId: file.courseId,
-          fileId: file.id,
-          mode: 'file',
-        },
-      });
+      const data = unwrapResult(
+        await api.ai.fileSuggestions(
+          {
+            courseId: file.courseId,
+            fileId: file.id,
+            mode: 'file',
+          },
+          generateRequestId()
+        )
+      );
       setFileAISuggestions(file.id, data.output);
       pushToast('AI activity suggestions ready', 'success');
     } catch (err) {
