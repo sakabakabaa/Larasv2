@@ -43,7 +43,8 @@ export type ApiErrorCode =
   | 'RATE_LIMITED'
   | 'VALIDATION_ERROR'
   | 'SERVER_ERROR'
-  | 'UNKNOWN';
+  | 'UNKNOWN'
+  | (string & {});
 
 export interface ApiErrorOptions {
   code: ApiErrorCode;
@@ -520,6 +521,153 @@ export interface ImpersonationSessionInfo {
   actor: { id: string; name: string };
 }
 
+export interface StepUpResponse {
+  ok: true;
+  stepUpVerifiedAt: string;
+  stepUpExpiresAt: string;
+}
+
+export interface StartImpersonationInput {
+  userId: string;
+  mode: 'view' | 'full';
+  reason: string;
+  ticketRef?: string | null;
+  ttlMinutes?: number;
+  confirmDeactivated?: boolean;
+  adminPassword?: string;
+}
+
+export interface UpgradeImpersonationInput {
+  reason: string;
+  ticketRef?: string | null;
+  ttlMinutes?: number;
+  adminPassword?: string;
+}
+
+export interface ImpersonationStartResponse {
+  ok: true;
+  user: AuthUser;
+  actor: AuthUser;
+  impersonation: ImpersonationSessionInfo;
+}
+
+export interface ImpersonationStopResponse {
+  ok: true;
+  stopped: boolean;
+  previousTargetUserId: string | null;
+  previousMode: 'view' | 'full' | null;
+  user: AuthUser;
+  actor: null;
+  impersonation: null;
+}
+
+export interface RevertCredentialPreviewResponse {
+  valid: true;
+  changeKind: 'email' | 'password' | 'deactivate' | 'recovery_reset' | 'recovery_email';
+  maskedEmail: string;
+  createdAt: string;
+  expiresAt: string;
+}
+
+export interface RevertCredentialConsumeResponse {
+  ok: true;
+  changeKind: 'email' | 'password' | 'deactivate' | 'recovery_reset' | 'recovery_email';
+  maskedEmail: string;
+  sessionsRevoked: number;
+  impersonationsCleared: number;
+}
+
+export interface AdminAccessEntry {
+  id: string;
+  kind: 'impersonation' | 'credential_change';
+  action: string;
+  adminName: string;
+  mode: 'view' | 'full' | null;
+  reason: string | null;
+  timestamp: string;
+  revertedAt?: string | null;
+}
+
+export interface AdminUserEmailResult {
+  ok: true;
+  user: AuthUser;
+  sessionsRevoked: number;
+}
+
+export interface AdminUserPasswordInput {
+  mode: 'temporary' | 'set';
+  password?: string;
+  mustChangePassword?: boolean;
+  reason: string;
+}
+
+export interface AdminUserPasswordResult {
+  ok: true;
+  mode: 'temporary' | 'set';
+  temporaryPassword?: string;
+  mustChangePassword: boolean;
+  sessionsRevoked: number;
+  user: AuthUser;
+}
+
+export interface AdminUserDeactivateResult {
+  ok: true;
+  user: AuthUser;
+  sessionsRevoked: number;
+  impersonationsCleared: number;
+}
+
+export interface AdminUserReactivateResult {
+  ok: true;
+  user: AuthUser;
+}
+
+export interface AdminUserRecoveryResetResult {
+  ok: true;
+  user: AuthUser;
+}
+
+export interface AdminApi {
+  stepUp(password: string, requestId: string): Promise<Result<StepUpResponse>>;
+  startImpersonation(
+    input: StartImpersonationInput,
+    requestId: string
+  ): Promise<Result<ImpersonationStartResponse>>;
+  upgradeImpersonation(
+    input: UpgradeImpersonationInput,
+    requestId: string
+  ): Promise<Result<ImpersonationStartResponse>>;
+  stopImpersonation(
+    reason: string | undefined,
+    requestId: string
+  ): Promise<Result<ImpersonationStopResponse>>;
+  changeUserEmail(
+    userId: string,
+    payload: { email: string; reason: string },
+    requestId: string
+  ): Promise<Result<AdminUserEmailResult>>;
+  setUserPassword(
+    userId: string,
+    payload: AdminUserPasswordInput,
+    requestId: string
+  ): Promise<Result<AdminUserPasswordResult>>;
+  deactivateUser(
+    userId: string,
+    reason: string,
+    requestId: string
+  ): Promise<Result<AdminUserDeactivateResult>>;
+  reactivateUser(
+    userId: string,
+    reason: string,
+    requestId: string
+  ): Promise<Result<AdminUserReactivateResult>>;
+  resetUserRecovery(
+    userId: string,
+    reason: string,
+    requestId: string
+  ): Promise<Result<AdminUserRecoveryResetResult>>;
+}
+
 export interface CourseAnalyticsPayload {
   courseId: string;
   submissionsCount: number;
@@ -538,9 +686,11 @@ export interface AuthApi {
       workspaceClaimed: boolean;
       token?: string;
       sessionExpiresAt?: string;
+      serverNow?: string;
       user: AuthUser | null;
       actor?: AuthUser | null;
       impersonation?: ImpersonationSessionInfo | null;
+      stepUpActiveUntil?: string | null;
       impersonationExpired?: boolean;
       impersonationEnded?: boolean;
     }>
@@ -592,6 +742,15 @@ export interface AuthApi {
     },
     requestId: string
   ): Promise<Result<{ user: AuthUser; verificationSent?: boolean }>>;
+  getAdminAccessHistory(): Promise<Result<{ entries: AdminAccessEntry[] }>>;
+  revertCredentialPreview(
+    token: string,
+    requestId: string
+  ): Promise<Result<RevertCredentialPreviewResponse>>;
+  revertCredentialConsume(
+    token: string,
+    requestId: string
+  ): Promise<Result<RevertCredentialConsumeResponse>>;
 }
 
 export interface CoursesApi {
@@ -1221,6 +1380,7 @@ export interface AuditApi {
 
 export interface LarasApi {
   auth: AuthApi;
+  admin: AdminApi;
   courses: CoursesApi;
   roster: RosterApi;
   schedule: ScheduleApi;

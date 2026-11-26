@@ -1,6 +1,7 @@
 import { ApiError, Result, err, ok, statusToErrorCode, toApiError } from './types';
 
 let memoryBearerToken: string | null = null;
+let impersonationHeaderActive = false;
 
 export function setMemoryToken(token: string | null): void {
   memoryBearerToken = token;
@@ -8,6 +9,37 @@ export function setMemoryToken(token: string | null): void {
 
 export function getMemoryToken(): string | null {
   return memoryBearerToken;
+}
+
+export function setImpersonationHeaderActive(active: boolean): void {
+  impersonationHeaderActive = active;
+}
+
+export function isImpersonationHeaderActive(): boolean {
+  return impersonationHeaderActive;
+}
+
+export type GlobalApiErrorListener = (error: ApiError) => void;
+const globalApiErrorListeners = new Set<GlobalApiErrorListener>();
+const notifiedGlobalErrors = new WeakSet<ApiError>();
+
+export function subscribeGlobalApiError(listener: GlobalApiErrorListener): () => void {
+  globalApiErrorListeners.add(listener);
+  return () => {
+    globalApiErrorListeners.delete(listener);
+  };
+}
+
+export function notifyGlobalApiError(error: ApiError): void {
+  if (notifiedGlobalErrors.has(error)) return;
+  notifiedGlobalErrors.add(error);
+  for (const listener of globalApiErrorListeners) {
+    try {
+      listener(error);
+    } catch {
+      // ignore listener errors
+    }
+  }
 }
 
 export function generateRequestId(): string {
@@ -36,6 +68,9 @@ async function performHttpRequest(
     'X-Requested-With': 'LarasApp',
     ...options.headers,
   };
+  if (impersonationHeaderActive) {
+    headers['X-Impersonating'] = '1';
+  }
   if (MUTATING_METHODS.has(method)) {
     headers['X-Request-Id'] = options.requestId ?? generateRequestId();
   }
@@ -56,7 +91,7 @@ async function performHttpRequest(
       signal: options.signal,
     });
   } catch (networkErr) {
-    throw new ApiError({
+    const errObj = new ApiError({
       code: typeof navigator !== 'undefined' && navigator.onLine === false ? 'OFFLINE' : 'NETWORK_ERROR',
       message:
         networkErr instanceof Error && networkErr.message
@@ -64,6 +99,8 @@ async function performHttpRequest(
           : 'Network request failed.',
       status: 0,
     });
+    notifyGlobalApiError(errObj);
+    throw errObj;
   }
 
   const rotatedToken = res.headers.get('X-Session-Token');
@@ -86,7 +123,7 @@ async function performHttpRequest(
         : retryHeader && /^\d+$/.test(retryHeader)
         ? Number(retryHeader) * 1000
         : undefined;
-    throw new ApiError({
+    const apiErr = new ApiError({
       code: (payload.code as ApiError['code'] | undefined) ?? statusToErrorCode(res.status),
       message: payload.error || `Request failed (${res.status})`,
       status: res.status,
@@ -94,6 +131,8 @@ async function performHttpRequest(
       fieldErrors: payload.fieldErrors,
       payload: data,
     });
+    notifyGlobalApiError(apiErr);
+    throw apiErr;
   }
 
   return res;
@@ -120,21 +159,34 @@ export async function safeApiCall<T>(fn: () => Promise<T>): Promise<Result<T>> {
   try {
     return ok(await fn());
   } catch (error) {
-    return err(toApiError(error));
+    const apiErr = toApiError(error);
+    notifyGlobalApiError(apiErr);
+    return err(apiErr);
   }
 }
 
 // ==========================================
-// CROSS-TAB AUTH SYNCHRONIZATION
+// CROSS-TAB AUTH & IMPERSONATION SYNCHRONIZATION
 // ==========================================
 const AUTH_CHANNEL_NAME = 'larasv2-auth-sync';
 const AUTH_STORAGE_KEY = 'larasv2:auth-sync-event';
+const IMPERSONATION_CHANNEL_NAME = 'larasv2-impersonation';
+const IMPERSONATION_STORAGE_KEY = 'larasv2:impersonation-sync-event';
 
 export type AuthSyncEventType = 'login' | 'logout' | 'switch' | 'refresh';
+export type ImpersonationSyncEventType = 'start' | 'upgrade' | 'stop' | 'expired';
 
 export interface AuthSyncPayload {
   type: AuthSyncEventType;
   userId: string | null;
+  at: number;
+  nonce: string;
+}
+
+export interface ImpersonationSyncPayload {
+  type: ImpersonationSyncEventType;
+  targetUserId: string | null;
+  mode: 'view' | 'full' | null;
   at: number;
   nonce: string;
 }
@@ -207,6 +259,98 @@ export function subscribeAuthSync(
 
   const onStorage = (ev: StorageEvent) => {
     if (ev.key !== AUTH_STORAGE_KEY || !ev.newValue) return;
+    try {
+      dispatchOnce(JSON.parse(ev.newValue));
+    } catch {
+      // ignore malformed payloads
+    }
+  };
+
+  if (typeof window !== 'undefined') {
+    window.addEventListener('storage', onStorage);
+  }
+
+  return () => {
+    if (ch) {
+      try {
+        ch.close();
+      } catch {
+        // ignore
+      }
+    }
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('storage', onStorage);
+    }
+  };
+}
+
+export function broadcastImpersonationChange(
+  type: ImpersonationSyncEventType,
+  targetUserId: string | null = null,
+  mode: 'view' | 'full' | null = null
+): void {
+  const payload: ImpersonationSyncPayload = {
+    type,
+    targetUserId,
+    mode,
+    at: Date.now(),
+    nonce: makeNonce(),
+  };
+
+  if (typeof BroadcastChannel !== 'undefined') {
+    try {
+      const ch = new BroadcastChannel(IMPERSONATION_CHANNEL_NAME);
+      ch.postMessage(payload);
+      ch.close();
+    } catch {
+      // ignore in restricted environments
+    }
+  }
+
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.setItem(IMPERSONATION_STORAGE_KEY, JSON.stringify(payload));
+    }
+  } catch {
+    // ignore storage quota / privacy mode errors
+  }
+}
+
+export function subscribeImpersonationSync(
+  onChange: (payload: ImpersonationSyncPayload) => void
+): () => void {
+  const seenNonces = new Set<string>();
+  const dispatchOnce = (raw: unknown) => {
+    if (!raw || typeof raw !== 'object') return;
+    const payload = raw as Partial<ImpersonationSyncPayload>;
+    if (!payload.type || !payload.nonce) return;
+    if (seenNonces.has(payload.nonce)) return;
+    seenNonces.add(payload.nonce);
+    if (seenNonces.size > 50) {
+      const first = seenNonces.values().next().value;
+      if (first) seenNonces.delete(first);
+    }
+    onChange({
+      type: payload.type,
+      targetUserId: typeof payload.targetUserId === 'string' ? payload.targetUserId : null,
+      mode: payload.mode === 'view' || payload.mode === 'full' ? payload.mode : null,
+      at: typeof payload.at === 'number' ? payload.at : Date.now(),
+      nonce: payload.nonce,
+    });
+  };
+
+  let ch: BroadcastChannel | null = null;
+  if (typeof BroadcastChannel !== 'undefined') {
+    try {
+      ch = new BroadcastChannel(IMPERSONATION_CHANNEL_NAME);
+      ch.onmessage = (ev) => dispatchOnce(ev.data);
+    } catch {
+      ch = null;
+    }
+  }
+
+  const onStorage = (ev: StorageEvent) => {
+    if (ev.key !== IMPERSONATION_STORAGE_KEY || !ev.newValue) return;
     try {
       dispatchOnce(JSON.parse(ev.newValue));
     } catch {

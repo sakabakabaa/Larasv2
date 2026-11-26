@@ -51,11 +51,21 @@ import { DevThemePage } from './components/DevThemePage';
 import { AssistantDrawer } from './components/AssistantDrawer';
 import { UserMenu } from './components/UserMenu';
 import { LarasLogo } from './components/LarasLogo';
+import { ImpersonationBar } from './components/ImpersonationBar';
+import { RevertCredentialPage } from './components/RevertCredentialPage';
+import {
+  GlobalStepUpDialog,
+  GlobalUpgradeImpersonationDialog,
+} from './components/admin/ImpersonationDialogs';
 import {
   ForbiddenState,
   OfflineBanner,
   SessionExpiredBanner,
 } from './components/states';
+import {
+  extractRevertTokenFromSearch,
+  stripQueryParamFromUrl,
+} from './shared/impersonation';
 import {
   getHeaderUtilities,
   getMobileNavItems,
@@ -90,8 +100,13 @@ const AppShell: React.FC = () => {
     sessionExpired,
     setSessionExpired,
     login,
+    refreshSession,
     refreshWorkspace,
   } = useLMS();
+  const [revertCredentialToken, setRevertCredentialToken] = useState<string | null>(() => {
+    if (typeof window === 'undefined') return null;
+    return extractRevertTokenFromSearch(window.location.search);
+  });
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [desktopSidebarCollapsed, setDesktopSidebarCollapsed] = useState(false);
   const [reauthOpen, setReauthOpen] = useState(false);
@@ -99,6 +114,21 @@ const AppShell: React.FC = () => {
   const [reauthPassword, setReauthPassword] = useState('');
   const [reauthBusy, setReauthBusy] = useState(false);
   const [reauthError, setReauthError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    if (extractRevertTokenFromSearch(window.location.search)) {
+      const cleanedUrl = stripQueryParamFromUrl(
+        {
+          pathname: window.location.pathname,
+          search: window.location.search,
+          hash: window.location.hash,
+        },
+        'revertCredential'
+      );
+      window.history.replaceState({}, '', cleanedUrl);
+    }
+  }, []);
 
   // Study Focus Timer
   const [focusActive, setFocusActive] = useState(false);
@@ -133,6 +163,22 @@ const AppShell: React.FC = () => {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
+  // Public 24h credential revert landing (accessible signed in or signed out)
+  if (revertCredentialToken) {
+    return (
+      <>
+        <RevertCredentialPage
+          token={revertCredentialToken}
+          onDone={() => {
+            setRevertCredentialToken(null);
+            void refreshSession();
+          }}
+        />
+        <ToastContainer />
+      </>
+    );
+  }
+
   if (authLoading) {
     return (
       <div className="min-h-screen bg-[var(--bg-canvas)] flex items-center justify-center">
@@ -164,11 +210,14 @@ const AppShell: React.FC = () => {
     );
   }
 
-  // Strict route gate: students activated by roster must change password before reaching any route
+  // Strict route gate: students/users requiring password change before reaching any route
   if (authUser.mustChangePassword) {
     return (
       <>
+        <ImpersonationBar />
         <AccountGuards />
+        <GlobalStepUpDialog />
+        <GlobalUpgradeImpersonationDialog />
         <ToastContainer />
       </>
     );
@@ -192,17 +241,19 @@ const AppShell: React.FC = () => {
   };
 
   return (
-    <div className="min-h-screen bg-[var(--bg-canvas)] text-[var(--text-ink)] flex">
-      <Sidebar
-        mobileOpen={mobileMenuOpen}
-        onCloseMobile={() => setMobileMenuOpen(false)}
-        desktopCollapsed={desktopSidebarCollapsed}
-        onToggleDesktop={() => setDesktopSidebarCollapsed((v) => !v)}
-      />
+    <>
+      <ImpersonationBar />
+      <div className="min-h-screen bg-[var(--bg-canvas)] text-[var(--text-ink)] flex pt-[var(--impersonation-bar-h)]">
+        <Sidebar
+          mobileOpen={mobileMenuOpen}
+          onCloseMobile={() => setMobileMenuOpen(false)}
+          desktopCollapsed={desktopSidebarCollapsed}
+          onToggleDesktop={() => setDesktopSidebarCollapsed((v) => !v)}
+        />
 
-      <div className="flex-1 min-w-0 flex flex-col">
-        {/* Sticky Top Header (Desktop: search + theme toggle; Mobile: menu + logo + search + theme + avatar) */}
-        <header className="sticky top-0 z-30 h-16 bg-[var(--bg-canvas)]/92 backdrop-blur-md border-b border-[var(--border-subtle)]/70 px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-3">
+        <div className="flex-1 min-w-0 flex flex-col">
+          {/* Sticky Top Header (Desktop: search + theme toggle; Mobile: menu + logo + search + theme + avatar) */}
+          <header className="sticky top-[var(--impersonation-bar-h)] z-30 h-16 bg-[var(--bg-canvas)]/92 backdrop-blur-md border-b border-[var(--border-subtle)]/70 px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-3">
           {/* Mobile Left: Drawer Trigger + Logo */}
           <div className="flex lg:hidden items-center gap-2.5 min-w-0">
             <button
@@ -486,126 +537,129 @@ const AppShell: React.FC = () => {
         </main>
       </div>
 
-      {reauthOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[var(--scrim-strong)]"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="reauth-dialog-title"
-        >
-          <form
-            onSubmit={async (e) => {
-              e.preventDefault();
-              if (!reauthIdentifier.trim() || !reauthPassword) {
-                setReauthError('Masukkan email atau NIM serta kata sandi Anda.');
-                return;
-              }
-              setReauthBusy(true);
-              setReauthError(null);
-              try {
-                await login(reauthIdentifier.trim(), reauthPassword);
-                setSessionExpired(false);
-                setReauthOpen(false);
-                pushToast('Sesi dipulihkan. Draf Anda siap dikirim.', 'success');
-              } catch {
-                setReauthError('Gagal masuk kembali. Periksa akun dan kata sandi Anda, lalu coba lagi.');
-              } finally {
-                setReauthBusy(false);
-              }
-            }}
-            className="bento-card w-full max-w-md p-5 space-y-4 bg-[var(--bg-surface)]"
+        {reauthOpen && (
+          <div
+            className="fixed inset-0 top-[var(--impersonation-bar-h)] z-50 flex items-center justify-center p-4 bg-[var(--scrim-strong)]"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="reauth-dialog-title"
           >
-            <div>
-              <h2 id="reauth-dialog-title" className="text-base font-bold text-[var(--text-ink)]">
-                Masuk kembali tanpa kehilangan draf
-              </h2>
-              <p className="text-xs text-[var(--text-ink-2)] mt-1">
-                Pekerjaan yang sudah Anda ketik tetap tersimpan di perangkat ini.
-              </p>
-            </div>
-            {reauthError && (
-              <p role="alert" className="text-xs font-medium text-[var(--semantic-danger)] bg-[var(--semantic-danger-tint)] px-3 py-2 rounded-xl">
-                {reauthError}
-              </p>
-            )}
-            <div className="space-y-3">
-              <div>
-                <label className="block text-xs font-semibold text-[var(--text-ink-2)] mb-1">
-                  Email atau NIM
-                </label>
-                <input
-                  type="text"
-                  value={reauthIdentifier}
-                  onChange={(e) => setReauthIdentifier(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-sm text-[var(--text-ink)]"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-[var(--text-ink-2)] mb-1">
-                  Kata sandi
-                </label>
-                <input
-                  type="password"
-                  value={reauthPassword}
-                  onChange={(e) => setReauthPassword(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-sm text-[var(--text-ink)]"
-                />
-              </div>
-            </div>
-            <div className="flex items-center justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setReauthOpen(false)}
-                className="px-4 py-2 rounded-xl text-xs font-semibold bg-[var(--bg-surface-2)] text-[var(--text-ink)]"
-              >
-                Tutup
-              </button>
-              <button
-                type="submit"
-                disabled={reauthBusy}
-                className="btn-brand px-4 py-2 rounded-xl text-xs font-semibold disabled:opacity-60"
-              >
-                {reauthBusy ? 'Memverifikasi...' : 'Masuk dan pulihkan'}
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
-
-      {/* Mobile Floating Bottom Pill Nav (< lg) */}
-      <nav
-        aria-label="Navigasi seluler"
-        className="lg:hidden fixed bottom-4 left-3 right-3 z-40 mx-auto max-w-xs bg-[var(--bg-surface)]/95 backdrop-blur-md border border-[var(--border-subtle)] rounded-full px-2 py-1.5 shadow-[var(--pill-shadow)] flex items-center justify-around gap-1"
-      >
-        {mobileNavSpecs.map((tab) => {
-          const Icon = MOBILE_ICONS[tab.id];
-          const active = isMobileTabActive(tab.id);
-          return (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => navigate(tab.route)}
-              aria-current={active ? 'page' : undefined}
-              aria-label={tab.label}
-              title={tab.label}
-              className={`shrink-0 flex items-center justify-center w-11 h-11 rounded-full transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-action)] ${
-                active
-                  ? 'btn-brand shadow-sm'
-                  : 'text-[var(--text-ink-3)] hover:text-[var(--text-ink)]'
-              }`}
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                if (!reauthIdentifier.trim() || !reauthPassword) {
+                  setReauthError('Masukkan email atau NIM serta kata sandi Anda.');
+                  return;
+                }
+                setReauthBusy(true);
+                setReauthError(null);
+                try {
+                  await login(reauthIdentifier.trim(), reauthPassword);
+                  setSessionExpired(false);
+                  setReauthOpen(false);
+                  pushToast('Sesi dipulihkan. Draf Anda siap dikirim.', 'success');
+                } catch {
+                  setReauthError('Gagal masuk kembali. Periksa akun dan kata sandi Anda, lalu coba lagi.');
+                } finally {
+                  setReauthBusy(false);
+                }
+              }}
+              className="bento-card w-full max-w-md p-5 space-y-4 bg-[var(--bg-surface)]"
             >
-              <Icon className="w-5 h-5 shrink-0" aria-hidden="true" />
-            </button>
-          );
-        })}
-      </nav>
+              <div>
+                <h2 id="reauth-dialog-title" className="text-base font-bold text-[var(--text-ink)]">
+                  Masuk kembali tanpa kehilangan draf
+                </h2>
+                <p className="text-xs text-[var(--text-ink-2)] mt-1">
+                  Pekerjaan yang sudah Anda ketik tetap tersimpan di perangkat ini.
+                </p>
+              </div>
+              {reauthError && (
+                <p role="alert" className="text-xs font-medium text-[var(--semantic-danger)] bg-[var(--semantic-danger-tint)] px-3 py-2 rounded-xl">
+                  {reauthError}
+                </p>
+              )}
+              <div className="space-y-3">
+                <div>
+                  <label className="block text-xs font-semibold text-[var(--text-ink-2)] mb-1">
+                    Email atau NIM
+                  </label>
+                  <input
+                    type="text"
+                    value={reauthIdentifier}
+                    onChange={(e) => setReauthIdentifier(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-sm text-[var(--text-ink)]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-[var(--text-ink-2)] mb-1">
+                    Kata sandi
+                  </label>
+                  <input
+                    type="password"
+                    value={reauthPassword}
+                    onChange={(e) => setReauthPassword(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-sm text-[var(--text-ink)]"
+                  />
+                </div>
+              </div>
+              <div className="flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setReauthOpen(false)}
+                  className="px-4 py-2 rounded-xl text-xs font-semibold bg-[var(--bg-surface-2)] text-[var(--text-ink)]"
+                >
+                  Tutup
+                </button>
+                <button
+                  type="submit"
+                  disabled={reauthBusy}
+                  className="btn-brand px-4 py-2 rounded-xl text-xs font-semibold disabled:opacity-60"
+                >
+                  {reauthBusy ? 'Memverifikasi...' : 'Masuk dan pulihkan'}
+                </button>
+              </div>
+            </form>
+          </div>
+        )}
 
-      <AssistantDrawer />
-      <FloatingChatWidget />
-      <AccountGuards />
-      <CommandPalette />
-      <ToastContainer />
-    </div>
+        {/* Mobile Floating Bottom Pill Nav (< lg) */}
+        <nav
+          aria-label="Navigasi seluler"
+          className="lg:hidden fixed bottom-4 left-3 right-3 z-40 mx-auto max-w-xs bg-[var(--bg-surface)]/95 backdrop-blur-md border border-[var(--border-subtle)] rounded-full px-2 py-1.5 shadow-[var(--pill-shadow)] flex items-center justify-around gap-1"
+        >
+          {mobileNavSpecs.map((tab) => {
+            const Icon = MOBILE_ICONS[tab.id];
+            const active = isMobileTabActive(tab.id);
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => navigate(tab.route)}
+                aria-current={active ? 'page' : undefined}
+                aria-label={tab.label}
+                title={tab.label}
+                className={`shrink-0 flex items-center justify-center w-11 h-11 rounded-full transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-action)] ${
+                  active
+                    ? 'btn-brand shadow-sm'
+                    : 'text-[var(--text-ink-3)] hover:text-[var(--text-ink)]'
+                }`}
+              >
+                <Icon className="w-5 h-5 shrink-0" aria-hidden="true" />
+              </button>
+            );
+          })}
+        </nav>
+
+        <AssistantDrawer />
+        <FloatingChatWidget />
+        <AccountGuards />
+        <CommandPalette />
+        <GlobalStepUpDialog />
+        <GlobalUpgradeImpersonationDialog />
+        <ToastContainer />
+      </div>
+    </>
   );
 };
 

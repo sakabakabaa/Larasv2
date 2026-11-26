@@ -1,0 +1,1275 @@
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  AlertCircle,
+  AlertTriangle,
+  Check,
+  Copy,
+  Eye,
+  EyeOff,
+  KeyRound,
+  Lock,
+  Mail,
+  ShieldAlert,
+  ShieldCheck,
+  UserCheck,
+  UserMinus,
+  X,
+} from 'lucide-react';
+import { useLMS } from '../../context/LMSContext';
+import { AuthUser } from '../../types/lms';
+import {
+  api,
+  generateRequestId,
+  toApiError,
+  unwrapResult,
+} from '../../data/api';
+import {
+  formatRoleLabelIndonesian,
+  isStepUpValid,
+  mapImpersonationErrorMessage,
+} from '../../shared/impersonation';
+
+interface AccessibleDialogProps {
+  open: boolean;
+  onClose: () => void;
+  titleId: string;
+  maxWidthClass?: string;
+  disableClose?: boolean;
+  children: React.ReactNode;
+}
+
+export const AccessibleDialog: React.FC<AccessibleDialogProps> = ({
+  open,
+  onClose,
+  titleId,
+  maxWidthClass = 'max-w-md',
+  disableClose = false,
+  children,
+}) => {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    previousFocusRef.current =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+
+    const container = containerRef.current;
+    const focusTimer = window.setTimeout(() => {
+      if (!container) return;
+      const focusables = container.querySelectorAll<HTMLElement>(
+        'input:not([disabled]), textarea:not([disabled]), select:not([disabled]), button:not([disabled]), [tabindex]:not([tabindex="-1"])'
+      );
+      if (focusables.length > 0) {
+        focusables[0].focus();
+      } else {
+        container.focus();
+      }
+    }, 10);
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !disableClose) {
+        e.preventDefault();
+        onClose();
+        return;
+      }
+      if (e.key === 'Tab' && container) {
+        const focusables = Array.from(
+          container.querySelectorAll<HTMLElement>(
+            'input:not([disabled]), textarea:not([disabled]), select:not([disabled]), button:not([disabled]), [tabindex]:not([tabindex="-1"])'
+          )
+        ).filter((el) => el.offsetParent !== null);
+        if (focusables.length === 0) return;
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        if (e.shiftKey && document.activeElement === first) {
+          e.preventDefault();
+          last.focus();
+        } else if (!e.shiftKey && document.activeElement === last) {
+          e.preventDefault();
+          first.focus();
+        }
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.clearTimeout(focusTimer);
+      window.removeEventListener('keydown', onKeyDown);
+      if (previousFocusRef.current && document.contains(previousFocusRef.current)) {
+        previousFocusRef.current.focus();
+      }
+    };
+  }, [open, onClose, disableClose]);
+
+  if (!open) return null;
+
+  return (
+    <div
+      className="fixed inset-0 top-[var(--impersonation-bar-h)] z-50 flex items-center justify-center p-4 bg-[var(--scrim-strong)] overflow-y-auto"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby={titleId}
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget && !disableClose) {
+          onClose();
+        }
+      }}
+    >
+      <div
+        ref={containerRef}
+        tabIndex={-1}
+        className={`w-full ${maxWidthClass} bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl shadow-2xl overflow-hidden my-auto`}
+      >
+        {children}
+      </div>
+    </div>
+  );
+};
+
+// ==========================================
+// 1. GLOBAL STEP-UP DIALOG
+// ==========================================
+export const GlobalStepUpDialog: React.FC = () => {
+  const {
+    stepUpDialogOpen,
+    stepUpDialogSubtitle,
+    closeStepUpDialog,
+    verifyStepUp,
+  } = useLMS();
+  const [password, setPassword] = useState('');
+  const [showPw, setShowPw] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (stepUpDialogOpen) {
+      setPassword('');
+      setShowPw(false);
+      setError(null);
+      setBusy(false);
+    }
+  }, [stepUpDialogOpen]);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!password) {
+      setError('Kata sandi administrator wajib diisi.');
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      await verifyStepUp(password);
+      setPassword('');
+      closeStepUpDialog(true);
+    } catch (err) {
+      const apiErr = toApiError(err);
+      setError(mapImpersonationErrorMessage(apiErr));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <AccessibleDialog
+      open={stepUpDialogOpen}
+      onClose={() => closeStepUpDialog(false)}
+      titleId="step-up-dialog-title"
+      disableClose={busy}
+    >
+      <form onSubmit={handleSubmit} className="p-5 sm:p-6 space-y-4">
+        <div className="flex items-start justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <span className="w-9 h-9 rounded-xl bg-[var(--brand-tint)] text-[var(--brand-text)] flex items-center justify-center shrink-0">
+              <Lock className="w-4 h-4" aria-hidden="true" />
+            </span>
+            <div>
+              <h2 id="step-up-dialog-title" className="text-base font-bold text-[var(--text-ink)]">
+                Verifikasi Kata Sandi Administrator
+              </h2>
+              <p className="text-xs text-[var(--text-ink-3)] mt-0.5">
+                {stepUpDialogSubtitle ||
+                  'Masukkan kata sandi pribadi akun administrator Anda. Berlaku selama 5 menit.'}
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => closeStepUpDialog(false)}
+            aria-label="Tutup dialog"
+            className="p-1.5 rounded-lg text-[var(--text-ink-3)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)]"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        {error && (
+          <div
+            role="alert"
+            className="flex items-start gap-2 px-3 py-2.5 rounded-xl bg-[var(--semantic-danger-tint)] border border-[var(--semantic-danger)]/30 text-xs text-[var(--semantic-danger)] font-medium"
+          >
+            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+            <span>{error}</span>
+          </div>
+        )}
+
+        <div>
+          <label
+            htmlFor="step-up-password"
+            className="block text-xs font-medium text-[var(--text-ink-2)] mb-1.5"
+          >
+            Kata sandi administrator
+          </label>
+          <div className="relative">
+            <input
+              id="step-up-password"
+              type={showPw ? 'text' : 'password'}
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              placeholder="Masukkan kata sandi pribadi Anda"
+              autoComplete="current-password"
+              className="w-full pl-3.5 pr-10 py-2.5 rounded-xl bg-[var(--bg-surface-2)] border border-[var(--border-strong)] text-sm text-[var(--text-ink)] focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]"
+            />
+            <button
+              type="button"
+              onClick={() => setShowPw((v) => !v)}
+              aria-label={showPw ? 'Sembunyikan kata sandi' : 'Tampilkan kata sandi'}
+              className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-[var(--text-ink-3)] hover:text-[var(--text-ink)]"
+            >
+              {showPw ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+            </button>
+          </div>
+        </div>
+
+        <div className="flex items-center justify-end gap-2 pt-1">
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => closeStepUpDialog(false)}
+            className="px-4 py-2 rounded-xl text-xs font-semibold text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)]"
+          >
+            Batal
+          </button>
+          <button
+            type="submit"
+            disabled={busy || !password}
+            className="px-4 py-2 rounded-xl text-xs font-semibold btn-brand disabled:opacity-50"
+          >
+            {busy ? 'Memverifikasi…' : 'Verifikasi & Lanjutkan'}
+          </button>
+        </div>
+      </form>
+    </AccessibleDialog>
+  );
+};
+
+// ==========================================
+// 2. START IMPERSONATION DIALOG
+// ==========================================
+export const StartImpersonationDialog: React.FC<{
+  targetUser: AuthUser | null;
+  onClose: () => void;
+}> = ({ targetUser, onClose }) => {
+  const {
+    stepUpActiveUntil,
+    serverTimeOffsetMs,
+    startImpersonation,
+    ensureStepUp,
+  } = useLMS();
+
+  const [mode, setMode] = useState<'view' | 'full'>('view');
+  const [reason, setReason] = useState('');
+  const [ticketRef, setTicketRef] = useState('');
+  const [ttlMinutes, setTtlMinutes] = useState<number>(30);
+  const [confirmDeactivated, setConfirmDeactivated] = useState(false);
+  const [adminPassword, setAdminPassword] = useState('');
+  const [showPw, setShowPw] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (targetUser) {
+      setMode('view');
+      setReason('');
+      setTicketRef('');
+      setTtlMinutes(30);
+      setConfirmDeactivated(false);
+      setAdminPassword('');
+      setShowPw(false);
+      setError(null);
+      setBusy(false);
+    }
+  }, [targetUser]);
+
+  const stepUpCached = isStepUpValid(stepUpActiveUntil, Date.now() + serverTimeOffsetMs);
+
+  const handleModeChange = (nextMode: 'view' | 'full') => {
+    setMode(nextMode);
+    setTtlMinutes(nextMode === 'full' ? 15 : 30);
+    setError(null);
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!targetUser) return;
+
+    const cleanReason = reason.trim();
+    if (cleanReason.length < 5) {
+      setError('Alasan wajib diisi minimal 5 karakter.');
+      return;
+    }
+    if (targetUser.status === 'deactivated' && !confirmDeactivated) {
+      setError('Centang konfirmasi untuk menyamar ke akun yang dinonaktifkan.');
+      return;
+    }
+
+    setBusy(true);
+    setError(null);
+    try {
+      await startImpersonation({
+        userId: targetUser.id,
+        mode,
+        reason: cleanReason,
+        ticketRef: ticketRef.trim() || undefined,
+        ttlMinutes,
+        confirmDeactivated: confirmDeactivated || undefined,
+        ...(mode === 'full' && !stepUpCached && adminPassword ? { adminPassword } : {}),
+      });
+      onClose();
+    } catch (err) {
+      const apiErr = toApiError(err);
+      if (apiErr.code === 'STEP_UP_REQUIRED') {
+        const verified = await ensureStepUp(
+          'Mode Kendali penuh memerlukan verifikasi kata sandi administrator.'
+        );
+        if (verified) {
+          try {
+            await startImpersonation({
+              userId: targetUser.id,
+              mode,
+              reason: cleanReason,
+              ticketRef: ticketRef.trim() || undefined,
+              ttlMinutes,
+              confirmDeactivated: confirmDeactivated || undefined,
+            });
+            onClose();
+            return;
+          } catch (retryErr) {
+            setError(mapImpersonationErrorMessage(toApiError(retryErr)));
+          }
+        } else {
+          setError('Verifikasi kata sandi dibatalkan.');
+        }
+      } else {
+        setError(mapImpersonationErrorMessage(apiErr));
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <AccessibleDialog
+      open={Boolean(targetUser)}
+      onClose={onClose}
+      titleId="start-impersonation-title"
+      maxWidthClass="max-w-lg"
+      disableClose={busy}
+    >
+      {targetUser && (
+        <form onSubmit={handleSubmit} className="p-5 sm:p-6 space-y-4">
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <h2 id="start-impersonation-title" className="text-base font-bold text-[var(--text-ink)]">
+                Masuk sebagai {targetUser.name}
+              </h2>
+              <p className="text-xs text-[var(--text-ink-3)] mt-0.5">
+                {formatRoleLabelIndonesian(targetUser.role)} · {targetUser.email}
+                {targetUser.nim ? ` · NIM ${targetUser.nim}` : ''}
+              </p>
+            </div>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={onClose}
+              aria-label="Tutup dialog"
+              className="p-1.5 rounded-lg text-[var(--text-ink-3)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)]"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+
+          {targetUser.status === 'deactivated' && (
+            <div className="p-3 rounded-xl bg-[var(--semantic-warning-tint)] border border-[var(--semantic-warning)]/30 space-y-2">
+              <div className="flex items-start gap-2 text-xs font-semibold text-[var(--semantic-warning)]">
+                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+                <span>Akun ini sedang dinonaktifkan.</span>
+              </div>
+              <label className="flex items-start gap-2 text-xs text-[var(--text-ink-2)] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={confirmDeactivated}
+                  onChange={(e) => setConfirmDeactivated(e.target.checked)}
+                  className="mt-0.5 rounded border-[var(--border-strong)]"
+                />
+                <span>Saya memahami akun ini dinonaktifkan dan tetap ingin memeriksanya.</span>
+              </label>
+            </div>
+          )}
+
+          {error && (
+            <div
+              role="alert"
+              className="flex items-start gap-2 px-3 py-2.5 rounded-xl bg-[var(--semantic-danger-tint)] border border-[var(--semantic-danger)]/30 text-xs text-[var(--semantic-danger)] font-medium"
+            >
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+              <span>{error}</span>
+            </div>
+          )}
+
+          <div className="space-y-2">
+            <span className="block text-xs font-semibold text-[var(--text-ink-2)]">
+              Mode penyamaran
+            </span>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                onClick={() => handleModeChange('view')}
+                className={`p-3 rounded-xl border text-left transition-colors ${
+                  mode === 'view'
+                    ? 'border-[var(--semantic-warning)] bg-[var(--semantic-warning-tint)]'
+                    : 'border-[var(--border-subtle)] bg-[var(--bg-surface-2)]/60 hover:bg-[var(--bg-surface-2)]'
+                }`}
+              >
+                <div className="flex items-center gap-1.5 text-xs font-bold text-[var(--text-ink)]">
+                  <Eye className="w-3.5 h-3.5 text-[var(--semantic-warning)]" aria-hidden="true" />
+                  <span>Mode Lihat</span>
+                </div>
+                <p className="text-[11px] text-[var(--text-ink-2)] mt-1 leading-snug">
+                  Aman untuk dukungan cepat. Semua perubahan/mutasi ditolak server.
+                </p>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => handleModeChange('full')}
+                className={`p-3 rounded-xl border text-left transition-colors ${
+                  mode === 'full'
+                    ? 'border-[var(--semantic-danger)] bg-[var(--semantic-danger-tint)]'
+                    : 'border-[var(--border-subtle)] bg-[var(--bg-surface-2)]/60 hover:bg-[var(--bg-surface-2)]'
+                }`}
+              >
+                <div className="flex items-center gap-1.5 text-xs font-bold text-[var(--text-ink)]">
+                  <ShieldAlert className="w-3.5 h-3.5 text-[var(--semantic-danger)]" aria-hidden="true" />
+                  <span>Kendali penuh</span>
+                </div>
+                <p className="text-[11px] text-[var(--text-ink-2)] mt-1 leading-snug">
+                  Dapat melakukan perubahan atas nama pengguna. Wajib verifikasi kata sandi.
+                </p>
+              </button>
+            </div>
+          </div>
+
+          <div>
+            <label
+              htmlFor="imp-start-reason"
+              className="block text-xs font-medium text-[var(--text-ink-2)] mb-1.5"
+            >
+              Alasan penyamaran <span className="text-[var(--semantic-danger)]">*</span>
+            </label>
+            <textarea
+              id="imp-start-reason"
+              rows={2}
+              required
+              minLength={5}
+              maxLength={500}
+              value={reason}
+              onChange={(e) => setReason(e.target.value)}
+              placeholder="Contoh: Memeriksa kendala pengumpulan tugas sesuai laporan mahasiswa"
+              className="w-full px-3.5 py-2 rounded-xl bg-[var(--bg-surface-2)] border border-[var(--border-strong)] text-xs text-[var(--text-ink)] focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]"
+            />
+            <p className="text-[11px] text-[var(--text-ink-3)] mt-1">
+              Tercatat di Log Audit dan terlihat oleh pengguna pada bagian Akses admin.
+            </p>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label
+                htmlFor="imp-start-ticket"
+                className="block text-xs font-medium text-[var(--text-ink-2)] mb-1.5"
+              >
+                Referensi tiket (opsional)
+              </label>
+              <input
+                id="imp-start-ticket"
+                type="text"
+                value={ticketRef}
+                onChange={(e) => setTicketRef(e.target.value)}
+                placeholder="TIKET-104"
+                className="w-full px-3 py-2 rounded-xl bg-[var(--bg-surface-2)] border border-[var(--border-strong)] text-xs text-[var(--text-ink)] focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="imp-start-ttl"
+                className="block text-xs font-medium text-[var(--text-ink-2)] mb-1.5"
+              >
+                Durasi sesi
+              </label>
+              <select
+                id="imp-start-ttl"
+                value={ttlMinutes}
+                onChange={(e) => setTtlMinutes(Number(e.target.value))}
+                className="w-full px-3 py-2 rounded-xl bg-[var(--bg-surface-2)] border border-[var(--border-strong)] text-xs text-[var(--text-ink)] focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]"
+              >
+                {mode === 'full' ? (
+                  <>
+                    <option value={10}>10 menit</option>
+                    <option value={15}>15 menit (bawaan)</option>
+                    <option value={30}>30 menit (maks)</option>
+                  </>
+                ) : (
+                  <>
+                    <option value={15}>15 menit</option>
+                    <option value={30}>30 menit (bawaan)</option>
+                    <option value={60}>60 menit (maks)</option>
+                  </>
+                )}
+              </select>
+            </div>
+          </div>
+
+          {mode === 'full' && (
+            <div className="p-3 rounded-xl bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] space-y-2">
+              {stepUpCached ? (
+                <div className="flex items-center gap-2 text-xs font-medium text-[var(--semantic-success)]">
+                  <ShieldCheck className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <span>Verifikasi kata sandi administrator masih aktif.</span>
+                </div>
+              ) : (
+                <div>
+                  <label
+                    htmlFor="imp-start-pw"
+                    className="block text-xs font-medium text-[var(--text-ink-2)] mb-1.5"
+                  >
+                    Kata sandi administrator (wajib untuk Kendali penuh)
+                  </label>
+                  <div className="relative">
+                    <input
+                      id="imp-start-pw"
+                      type={showPw ? 'text' : 'password'}
+                      value={adminPassword}
+                      onChange={(e) => setAdminPassword(e.target.value)}
+                      placeholder="Masukkan kata sandi pribadi Anda"
+                      autoComplete="current-password"
+                      className="w-full pl-3 pr-9 py-2 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-strong)] text-xs text-[var(--text-ink)] focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPw((v) => !v)}
+                      aria-label={showPw ? 'Sembunyikan kata sandi' : 'Tampilkan kata sandi'}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--text-ink-3)]"
+                    >
+                      {showPw ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          <div className="flex items-center justify-end gap-2 pt-1">
+            <button
+              type="button"
+              disabled={busy}
+              onClick={onClose}
+              className="px-4 py-2 rounded-xl text-xs font-semibold text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)]"
+            >
+              Batal
+            </button>
+            <button
+              type="submit"
+              disabled={busy}
+              className={`px-4 py-2 rounded-xl text-xs font-semibold transition-colors disabled:opacity-50 ${
+                mode === 'full'
+                  ? 'bg-[var(--semantic-danger-solid)] text-[var(--on-danger-solid)] hover:bg-[var(--semantic-danger-solid-hover)]'
+                  : 'btn-brand'
+              }`}
+            >
+              {busy
+                ? 'Memulai…'
+                : mode === 'full'
+                ? 'Mulai Kendali Penuh'
+                : 'Mulai Mode Lihat'}
+            </button>
+          </div>
+        </form>
+      )}
+    </AccessibleDialog>
+  );
+};
+
+// ==========================================
+// 3. UPGRADE IMPERSONATION DIALOG
+// ==========================================
+export const GlobalUpgradeImpersonationDialog: React.FC = () => {
+  const {
+    authUser,
+    impersonation,
+    stepUpActiveUntil,
+    serverTimeOffsetMs,
+    upgradeImpersonationDialogOpen,
+    setUpgradeImpersonationDialogOpen,
+    upgradeImpersonation,
+    ensureStepUp,
+  } = useLMS();
+
+  const [reason, setReason] = useState('');
+  const [ticketRef, setTicketRef] = useState('');
+  const [ttlMinutes, setTtlMinutes] = useState(15);
+  const [adminPassword, setAdminPassword] = useState('');
+  const [showPw, setShowPw] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (upgradeImpersonationDialogOpen) {
+      setReason(impersonation?.reason ?? '');
+      setTicketRef(impersonation?.ticketRef ?? '');
+      setTtlMinutes(15);
+      setAdminPassword('');
+      setShowPw(false);
+      setError(null);
+      setBusy(false);
+    }
+  }, [upgradeImpersonationDialogOpen, impersonation]);
+
+  const stepUpCached = isStepUpValid(stepUpActiveUntil, Date.now() + serverTimeOffsetMs);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanReason = reason.trim();
+    if (cleanReason.length < 5) {
+      setError('Alasan wajib diisi minimal 5 karakter.');
+      return;
+    }
+
+    setBusy(true);
+    setError(null);
+    try {
+      await upgradeImpersonation({
+        reason: cleanReason,
+        ticketRef: ticketRef.trim() || null,
+        ttlMinutes,
+        ...(!stepUpCached && adminPassword ? { adminPassword } : {}),
+      });
+    } catch (err) {
+      const apiErr = toApiError(err);
+      if (apiErr.code === 'STEP_UP_REQUIRED') {
+        const verified = await ensureStepUp(
+          'Peningkatan ke Kendali penuh memerlukan kata sandi administrator.'
+        );
+        if (verified) {
+          try {
+            await upgradeImpersonation({
+              reason: cleanReason,
+              ticketRef: ticketRef.trim() || null,
+              ttlMinutes,
+            });
+            return;
+          } catch (retryErr) {
+            setError(mapImpersonationErrorMessage(toApiError(retryErr)));
+          }
+        } else {
+          setError('Verifikasi kata sandi dibatalkan.');
+        }
+      } else {
+        setError(mapImpersonationErrorMessage(apiErr));
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <AccessibleDialog
+      open={upgradeImpersonationDialogOpen && Boolean(impersonation?.active)}
+      onClose={() => setUpgradeImpersonationDialogOpen(false)}
+      titleId="upgrade-impersonation-title"
+      maxWidthClass="max-w-lg"
+      disableClose={busy}
+    >
+      <form onSubmit={handleSubmit} className="p-5 sm:p-6 space-y-4">
+        <div className="flex items-start justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <span className="w-9 h-9 rounded-xl bg-[var(--semantic-danger-tint)] text-[var(--semantic-danger)] flex items-center justify-center shrink-0">
+              <ShieldAlert className="w-4 h-4" aria-hidden="true" />
+            </span>
+            <div>
+              <h2 id="upgrade-impersonation-title" className="text-base font-bold text-[var(--text-ink)]">
+                Ubah ke Kendali penuh
+              </h2>
+              <p className="text-xs text-[var(--text-ink-3)] mt-0.5">
+                {authUser ? `Target: ${authUser.name} (${formatRoleLabelIndonesian(authUser.role)})` : ''}
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => setUpgradeImpersonationDialogOpen(false)}
+            aria-label="Tutup dialog"
+            className="p-1.5 rounded-lg text-[var(--text-ink-3)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)]"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        <p className="text-xs text-[var(--text-ink-2)] leading-relaxed">
+          Dalam mode Kendali penuh, seluruh aksi yang Anda lakukan akan dikirim atas nama pengguna dan tercatat sebagai tindakan admin pada log audit.
+        </p>
+
+        {error && (
+          <div
+            role="alert"
+            className="flex items-start gap-2 px-3 py-2.5 rounded-xl bg-[var(--semantic-danger-tint)] border border-[var(--semantic-danger)]/30 text-xs text-[var(--semantic-danger)] font-medium"
+          >
+            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+            <span>{error}</span>
+          </div>
+        )}
+
+        <div>
+          <label
+            htmlFor="imp-upgrade-reason"
+            className="block text-xs font-medium text-[var(--text-ink-2)] mb-1.5"
+          >
+            Alasan peningkatan mode <span className="text-[var(--semantic-danger)]">*</span>
+          </label>
+          <textarea
+            id="imp-upgrade-reason"
+            rows={2}
+            required
+            minLength={5}
+            maxLength={500}
+            value={reason}
+            onChange={(e) => setReason(e.target.value)}
+            placeholder="Jelaskan perubahan yang perlu dilakukan..."
+            className="w-full px-3.5 py-2 rounded-xl bg-[var(--bg-surface-2)] border border-[var(--border-strong)] text-xs text-[var(--text-ink)] focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]"
+          />
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label
+              htmlFor="imp-upgrade-ticket"
+              className="block text-xs font-medium text-[var(--text-ink-2)] mb-1.5"
+            >
+              Referensi tiket (opsional)
+            </label>
+            <input
+              id="imp-upgrade-ticket"
+              type="text"
+              value={ticketRef}
+              onChange={(e) => setTicketRef(e.target.value)}
+              placeholder="TIKET-104"
+              className="w-full px-3 py-2 rounded-xl bg-[var(--bg-surface-2)] border border-[var(--border-strong)] text-xs text-[var(--text-ink)]"
+            />
+          </div>
+          <div>
+            <label
+              htmlFor="imp-upgrade-ttl"
+              className="block text-xs font-medium text-[var(--text-ink-2)] mb-1.5"
+            >
+              Durasi Kendali penuh
+            </label>
+            <select
+              id="imp-upgrade-ttl"
+              value={ttlMinutes}
+              onChange={(e) => setTtlMinutes(Number(e.target.value))}
+              className="w-full px-3 py-2 rounded-xl bg-[var(--bg-surface-2)] border border-[var(--border-strong)] text-xs text-[var(--text-ink)]"
+            >
+              <option value={10}>10 menit</option>
+              <option value={15}>15 menit (bawaan)</option>
+              <option value={30}>30 menit (maks)</option>
+            </select>
+          </div>
+        </div>
+
+        {!stepUpCached && (
+          <div>
+            <label
+              htmlFor="imp-upgrade-pw"
+              className="block text-xs font-medium text-[var(--text-ink-2)] mb-1.5"
+            >
+              Kata sandi administrator
+            </label>
+            <div className="relative">
+              <input
+                id="imp-upgrade-pw"
+                type={showPw ? 'text' : 'password'}
+                value={adminPassword}
+                onChange={(e) => setAdminPassword(e.target.value)}
+                placeholder="Masukkan kata sandi pribadi Anda"
+                autoComplete="current-password"
+                className="w-full pl-3 pr-9 py-2 rounded-xl bg-[var(--bg-surface-2)] border border-[var(--border-strong)] text-xs text-[var(--text-ink)] focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]"
+              />
+              <button
+                type="button"
+                onClick={() => setShowPw((v) => !v)}
+                aria-label={showPw ? 'Sembunyikan kata sandi' : 'Tampilkan kata sandi'}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--text-ink-3)]"
+              >
+                {showPw ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+              </button>
+            </div>
+          </div>
+        )}
+
+        <div className="flex items-center justify-end gap-2 pt-1">
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => setUpgradeImpersonationDialogOpen(false)}
+            className="px-4 py-2 rounded-xl text-xs font-semibold text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)]"
+          >
+            Batal
+          </button>
+          <button
+            type="submit"
+            disabled={busy}
+            className="px-4 py-2 rounded-xl text-xs font-semibold bg-[var(--semantic-danger-solid)] text-[var(--on-danger-solid)] hover:bg-[var(--semantic-danger-solid-hover)] disabled:opacity-50"
+          >
+            {busy ? 'Memproses…' : 'Aktifkan Kendali Penuh'}
+          </button>
+        </div>
+      </form>
+    </AccessibleDialog>
+  );
+};
+
+// ==========================================
+// 4. ADMIN ACCOUNT ACTION DIALOGS (EMAIL, PASSWORD, STATUS, RECOVERY)
+// ==========================================
+export type AdminAccountActionType =
+  | 'email'
+  | 'password'
+  | 'deactivate'
+  | 'reactivate'
+  | 'recovery_reset';
+
+export const AdminAccountActionDialog: React.FC<{
+  targetUser: AuthUser | null;
+  action: AdminAccountActionType | null;
+  onClose: () => void;
+  onSuccess: () => void;
+}> = ({ targetUser, action, onClose, onSuccess }) => {
+  const { ensureStepUp, pushToast } = useLMS();
+  const [email, setEmail] = useState('');
+  const [passwordMode, setPasswordMode] = useState<'temporary' | 'set'>('temporary');
+  const [manualPassword, setManualPassword] = useState('');
+  const [mustChange, setMustChange] = useState(true);
+  const [reason, setReason] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [issuedTempPassword, setIssuedTempPassword] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    if (targetUser && action) {
+      setEmail(targetUser.email);
+      setPasswordMode('temporary');
+      setManualPassword('');
+      setMustChange(true);
+      setReason('');
+      setError(null);
+      setBusy(false);
+      setIssuedTempPassword(null);
+      setCopied(false);
+    }
+  }, [targetUser, action]);
+
+  const titleText =
+    action === 'email'
+      ? 'Ubah Email Login'
+      : action === 'password'
+      ? 'Atur Kata Sandi'
+      : action === 'deactivate'
+      ? 'Nonaktifkan Akun'
+      : action === 'reactivate'
+      ? 'Aktifkan Kembali Akun'
+      : 'Reset Email Pemulihan';
+
+  const Icon =
+    action === 'email'
+      ? Mail
+      : action === 'password'
+      ? KeyRound
+      : action === 'deactivate'
+      ? UserMinus
+      : action === 'reactivate'
+      ? UserCheck
+      : ShieldCheck;
+
+  const executeWithStepUpRetry = async (fn: () => Promise<void>) => {
+    try {
+      await fn();
+    } catch (err) {
+      const apiErr = toApiError(err);
+      if (apiErr.code === 'STEP_UP_REQUIRED') {
+        const verified = await ensureStepUp(
+          `Masukkan kata sandi administrator untuk ${titleText.toLowerCase()}.`
+        );
+        if (!verified) {
+          throw new Error('Verifikasi kata sandi dibatalkan.');
+        }
+        await fn();
+      } else {
+        throw apiErr;
+      }
+    }
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!targetUser || !action) return;
+    const cleanReason = reason.trim();
+    if (cleanReason.length < 5) {
+      setError('Alasan wajib diisi minimal 5 karakter.');
+      return;
+    }
+    if (action === 'password' && passwordMode === 'set' && manualPassword.length < 12) {
+      setError('Kata sandi manual minimal 12 karakter.');
+      return;
+    }
+
+    setBusy(true);
+    setError(null);
+    try {
+      const okStepUp = await ensureStepUp(
+        `Masukkan kata sandi administrator untuk ${titleText.toLowerCase()}.`
+      );
+      if (!okStepUp) {
+        setError('Verifikasi kata sandi dibatalkan.');
+        setBusy(false);
+        return;
+      }
+
+      if (action === 'email') {
+        await executeWithStepUpRetry(async () => {
+          unwrapResult(
+            await api.admin.changeUserEmail(
+              targetUser.id,
+              { email: email.trim(), reason: cleanReason },
+              generateRequestId()
+            )
+          );
+        });
+        pushToast(`Email ${targetUser.name} diperbarui`, 'success');
+        onSuccess();
+        onClose();
+      } else if (action === 'password') {
+        let tempPw: string | undefined;
+        await executeWithStepUpRetry(async () => {
+          const res = unwrapResult(
+            await api.admin.setUserPassword(
+              targetUser.id,
+              {
+                mode: passwordMode,
+                ...(passwordMode === 'set'
+                  ? { password: manualPassword, mustChangePassword: mustChange }
+                  : { mustChangePassword: true }),
+                reason: cleanReason,
+              },
+              generateRequestId()
+            )
+          );
+          tempPw = res.temporaryPassword;
+        });
+        onSuccess();
+        if (tempPw) {
+          setIssuedTempPassword(tempPw);
+          pushToast('Kata sandi sementara dibuat. Salin sekarang.', 'success');
+        } else {
+          pushToast(`Kata sandi ${targetUser.name} berhasil diatur`, 'success');
+          onClose();
+        }
+      } else if (action === 'deactivate') {
+        await executeWithStepUpRetry(async () => {
+          unwrapResult(
+            await api.admin.deactivateUser(targetUser.id, cleanReason, generateRequestId())
+          );
+        });
+        pushToast(`Akun ${targetUser.name} dinonaktifkan`, 'info');
+        onSuccess();
+        onClose();
+      } else if (action === 'reactivate') {
+        await executeWithStepUpRetry(async () => {
+          unwrapResult(
+            await api.admin.reactivateUser(targetUser.id, cleanReason, generateRequestId())
+          );
+        });
+        pushToast(`Akun ${targetUser.name} diaktifkan kembali`, 'success');
+        onSuccess();
+        onClose();
+      } else if (action === 'recovery_reset') {
+        await executeWithStepUpRetry(async () => {
+          unwrapResult(
+            await api.admin.resetUserRecovery(targetUser.id, cleanReason, generateRequestId())
+          );
+        });
+        pushToast(`Email pemulihan ${targetUser.name} direset`, 'info');
+        onSuccess();
+        onClose();
+      }
+    } catch (err) {
+      setError(mapImpersonationErrorMessage(toApiError(err)));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleCopyTemp = async () => {
+    if (!issuedTempPassword) return;
+    try {
+      await navigator.clipboard.writeText(issuedTempPassword);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 2000);
+    } catch {
+      pushToast('Gagal menyalin otomatis. Salin secara manual.', 'error');
+    }
+  };
+
+  return (
+    <AccessibleDialog
+      open={Boolean(targetUser && action)}
+      onClose={onClose}
+      titleId="admin-acct-action-title"
+      disableClose={busy}
+    >
+      {targetUser && action && (
+        <div className="p-5 sm:p-6 space-y-4">
+          <div className="flex items-start justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              <span className="w-9 h-9 rounded-xl bg-[var(--brand-tint)] text-[var(--brand-text)] flex items-center justify-center shrink-0">
+                <Icon className="w-4 h-4" aria-hidden="true" />
+              </span>
+              <div>
+                <h2 id="admin-acct-action-title" className="text-base font-bold text-[var(--text-ink)]">
+                  {titleText}
+                </h2>
+                <p className="text-xs text-[var(--text-ink-3)] mt-0.5">
+                  {targetUser.name} · {targetUser.email}
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={onClose}
+              aria-label="Tutup dialog"
+              className="p-1.5 rounded-lg text-[var(--text-ink-3)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)]"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+
+          {issuedTempPassword ? (
+            <div className="space-y-4">
+              <div className="p-3.5 rounded-xl bg-[var(--semantic-warning-tint)] border border-[var(--semantic-warning)]/30 space-y-2">
+                <p className="text-xs font-bold text-[var(--semantic-warning)]">
+                  Kata sandi sementara (tampil satu kali)
+                </p>
+                <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)]">
+                  <code className="font-mono text-sm font-bold text-[var(--text-ink)] select-all">
+                    {issuedTempPassword}
+                  </code>
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyTemp()}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-semibold bg-[var(--bg-surface-2)] hover:bg-[var(--bg-surface-3)] text-[var(--text-ink)]"
+                  >
+                    {copied ? (
+                      <>
+                        <Check className="w-3.5 h-3.5 text-[var(--semantic-success)]" />
+                        <span>Tersalin</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-3.5 h-3.5" />
+                        <span>Salin</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+                <p className="text-[11px] text-[var(--text-ink-2)] leading-snug">
+                  Kata sandi sementara ini hanya ditampilkan satu kali dan tidak dapat dilihat lagi setelah jendela ditutup. Pengguna wajib menggantinya saat login berikutnya.
+                </p>
+              </div>
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="px-4 py-2 rounded-xl text-xs font-semibold btn-brand"
+                >
+                  Selesai
+                </button>
+              </div>
+            </div>
+          ) : (
+            <form onSubmit={handleSubmit} className="space-y-4">
+              {error && (
+                <div
+                  role="alert"
+                  className="flex items-start gap-2 px-3 py-2.5 rounded-xl bg-[var(--semantic-danger-tint)] border border-[var(--semantic-danger)]/30 text-xs text-[var(--semantic-danger)] font-medium"
+                >
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+                  <span>{error}</span>
+                </div>
+              )}
+
+              {action === 'email' && (
+                <div>
+                  <label
+                    htmlFor="acct-new-email"
+                    className="block text-xs font-medium text-[var(--text-ink-2)] mb-1.5"
+                  >
+                    Alamat email login baru
+                  </label>
+                  <input
+                    id="acct-new-email"
+                    type="email"
+                    required
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    className="w-full px-3.5 py-2 rounded-xl bg-[var(--bg-surface-2)] border border-[var(--border-strong)] text-xs text-[var(--text-ink)] focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]"
+                  />
+                  <p className="text-[11px] text-[var(--text-ink-3)] mt-1">
+                    Semua sesi aktif pengguna akan dicabut dan email lama menerima tautan pemulihan 24 jam.
+                  </p>
+                </div>
+              )}
+
+              {action === 'password' && (
+                <div className="space-y-3">
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setPasswordMode('temporary')}
+                      className={`px-3 py-2 rounded-xl border text-xs font-semibold text-left ${
+                        passwordMode === 'temporary'
+                          ? 'border-[var(--brand-action)] bg-[var(--brand-tint-soft)] text-[var(--brand-text)]'
+                          : 'border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-[var(--text-ink-2)]'
+                      }`}
+                    >
+                      Kata sandi sementara
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPasswordMode('set')}
+                      className={`px-3 py-2 rounded-xl border text-xs font-semibold text-left ${
+                        passwordMode === 'set'
+                          ? 'border-[var(--brand-action)] bg-[var(--brand-tint-soft)] text-[var(--brand-text)]'
+                          : 'border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-[var(--text-ink-2)]'
+                      }`}
+                    >
+                      Tetapkan manual
+                    </button>
+                  </div>
+
+                  {passwordMode === 'set' && (
+                    <div className="space-y-2">
+                      <div>
+                        <label
+                          htmlFor="acct-manual-pw"
+                          className="block text-xs font-medium text-[var(--text-ink-2)] mb-1"
+                        >
+                          Kata sandi baru (min. 12 karakter)
+                        </label>
+                        <input
+                          id="acct-manual-pw"
+                          type="password"
+                          required
+                          minLength={12}
+                          value={manualPassword}
+                          onChange={(e) => setManualPassword(e.target.value)}
+                          className="w-full px-3.5 py-2 rounded-xl bg-[var(--bg-surface-2)] border border-[var(--border-strong)] text-xs text-[var(--text-ink)] focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]"
+                        />
+                      </div>
+                      <label className="flex items-center gap-2 text-xs text-[var(--text-ink-2)] cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={mustChange}
+                          onChange={(e) => setMustChange(e.target.checked)}
+                        />
+                        <span>Wajibkan ganti kata sandi saat login berikutnya</span>
+                      </label>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {action === 'deactivate' && (
+                <p className="text-xs text-[var(--text-ink-2)] leading-relaxed bg-[var(--semantic-danger-tint)] border border-[var(--semantic-danger)]/20 p-3 rounded-xl">
+                  Menonaktifkan akun ini akan segera mencabut seluruh sesi aktif dan menghentikan sesi penyamaran terhadapnya. Email pemberitahuan dengan tautan pemulihan 24 jam akan dikirim ke pengguna.
+                </p>
+              )}
+
+              {action === 'recovery_reset' && (
+                <p className="text-xs text-[var(--text-ink-2)] leading-relaxed bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] p-3 rounded-xl">
+                  Email pemulihan akun saat ini akan dihapus sehingga pengguna dapat mendaftarkan email baru. Tautan pemulihan 24 jam dikirim ke email utama pengguna.
+                </p>
+              )}
+
+              <div>
+                <label
+                  htmlFor="acct-action-reason"
+                  className="block text-xs font-medium text-[var(--text-ink-2)] mb-1.5"
+                >
+                  Alasan perubahan <span className="text-[var(--semantic-danger)]">*</span>
+                </label>
+                <textarea
+                  id="acct-action-reason"
+                  rows={2}
+                  required
+                  minLength={5}
+                  maxLength={500}
+                  value={reason}
+                  onChange={(e) => setReason(e.target.value)}
+                  placeholder="Minimal 5 karakter untuk catatan audit dan notifikasi pengguna"
+                  className="w-full px-3.5 py-2 rounded-xl bg-[var(--bg-surface-2)] border border-[var(--border-strong)] text-xs text-[var(--text-ink)] focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]"
+                />
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={onClose}
+                  className="px-4 py-2 rounded-xl text-xs font-semibold text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)]"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  disabled={busy}
+                  className={`px-4 py-2 rounded-xl text-xs font-semibold disabled:opacity-50 ${
+                    action === 'deactivate'
+                      ? 'bg-[var(--semantic-danger-solid)] text-[var(--on-danger-solid)] hover:bg-[var(--semantic-danger-solid-hover)]'
+                      : 'btn-brand'
+                  }`}
+                >
+                  {busy ? 'Memproses…' : 'Simpan Perubahan'}
+                </button>
+              </div>
+            </form>
+          )}
+        </div>
+      )}
+    </AccessibleDialog>
+  );
+};

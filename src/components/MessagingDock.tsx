@@ -234,7 +234,7 @@ export const MessagingDock = forwardRef<MessagingDockHandle, MessagingDockProps>
         <aside
           aria-label="Daftar Pesan"
           className={`pointer-events-auto w-[288px] ${
-            dockExpanded ? 'h-[520px] max-h-[calc(100vh-5.5rem)]' : 'h-[48px]'
+            dockExpanded ? 'h-[520px] max-h-[calc(100vh-5.5rem-var(--impersonation-bar-h))]' : 'h-[48px]'
           } bg-[var(--bg-surface)] border border-b-0 border-[var(--border-subtle)] rounded-t-xl shadow-lg flex flex-col overflow-hidden transition-[opacity,transform] duration-150`}
         >
           {/* Dock Bar Header */}

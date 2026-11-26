@@ -376,7 +376,7 @@ export const CourseRosterTab: React.FC<{ course: Course }> = ({ course }) => {
 
       {/* Read-Only Student Profile Modal */}
       {profileStudent && (
-        <div className="fixed inset-0 z-50 bg-[var(--scrim)] backdrop-blur-xs flex items-center justify-center p-4">
+        <div className="fixed inset-0 top-[var(--impersonation-bar-h)] z-50 bg-[var(--scrim)] backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl shadow-xl max-w-md w-full p-6 space-y-4">
             <div className="flex items-start justify-between gap-3">
               <div>

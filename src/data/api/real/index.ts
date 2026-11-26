@@ -1,4 +1,5 @@
 import { LarasApi } from '../types';
+import { createRealAdminApi } from './admin';
 import { createRealAiApi } from './ai';
 import { createRealAnalyticsApi } from './analytics';
 import { createRealAssignmentsApi } from './assignments';
@@ -17,6 +18,7 @@ import { createRealSupportApi } from './support';
 export function createRealApi(): LarasApi {
   return {
     auth: createRealAuthApi(),
+    admin: createRealAdminApi(),
     courses: createRealCoursesApi(),
     roster: createRealRosterApi(),
     schedule: createRealScheduleApi(),

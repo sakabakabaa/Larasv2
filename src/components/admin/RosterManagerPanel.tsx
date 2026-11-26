@@ -905,26 +905,28 @@ export const RosterManagerPanel: React.FC<RosterManagerPanelProps> = ({
                             : '-'}
                         </p>
                       </td>
-                      <td className="py-3 px-4 text-right whitespace-nowrap space-x-1.5">
-                        {isPending && (
+                      <td className="py-3 px-4 text-right">
+                        <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
+                          {isPending && (
+                            <button
+                              type="button"
+                              onClick={() => handleReissueSinglePassword(stu)}
+                              title="Terbitkan ulang kata sandi sekali pakai sebelum login pertama"
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md text-xs font-medium border border-[var(--semantic-warning)]/30 bg-[var(--semantic-warning-tint)] text-[var(--semantic-warning)] whitespace-nowrap"
+                            >
+                              <RotateCcw className="w-3 h-3" aria-hidden="true" />
+                              Terbitkan OTP
+                            </button>
+                          )}
                           <button
                             type="button"
-                            onClick={() => handleReissueSinglePassword(stu)}
-                            title="Terbitkan ulang kata sandi sekali pakai sebelum login pertama"
-                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md text-xs font-medium border border-[var(--semantic-warning)]/30 bg-[var(--semantic-warning-tint)] text-[var(--semantic-warning)]"
+                            onClick={() => handleIssueResetLink(stu)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md text-xs font-medium border border-[var(--border-subtle)] text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)] whitespace-nowrap"
                           >
-                            <RotateCcw className="w-3 h-3" aria-hidden="true" />
-                            Terbitkan OTP
+                            <KeyRound className="w-3.5 h-3.5 text-[var(--brand-text)]" aria-hidden="true" />
+                            Tautan Reset
                           </button>
-                        )}
-                        <button
-                          type="button"
-                          onClick={() => handleIssueResetLink(stu)}
-                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md text-xs font-medium border border-[var(--border-subtle)] text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)]"
-                        >
-                          <KeyRound className="w-3.5 h-3.5 text-[var(--brand-text)]" aria-hidden="true" />
-                          Tautan Reset
-                        </button>
+                        </div>
                       </td>
                     </tr>
                   );
@@ -937,7 +939,7 @@ export const RosterManagerPanel: React.FC<RosterManagerPanelProps> = ({
 
       {/* Student Profile Modal */}
       {profileStudent && (
-        <div className="fixed inset-0 z-50 bg-[var(--scrim)] backdrop-blur-xs flex items-center justify-center p-4">
+        <div className="fixed inset-0 top-[var(--impersonation-bar-h)] z-50 bg-[var(--scrim)] backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl shadow-xl max-w-md w-full p-6 space-y-4">
             <div className="flex items-start justify-between gap-3">
               <div>

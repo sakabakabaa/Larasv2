@@ -360,16 +360,16 @@ export const Sidebar: React.FC<SidebarProps> = ({
   return (
     <>
       <aside
-        className={`hidden lg:flex lg:flex-col lg:sticky lg:top-0 lg:h-screen shrink-0 z-30 transition-[width] duration-200 ease-out ${
+        className={`hidden lg:flex lg:flex-col lg:sticky lg:top-[var(--impersonation-bar-h)] lg:h-[calc(100vh-var(--impersonation-bar-h))] shrink-0 z-30 transition-[width] duration-200 ease-out ${
           desktopCollapsed ? 'w-16' : 'w-[224px]'
         }`}
       >
         {renderSidebarContent(desktopCollapsed)}
       </aside>
       {mobileOpen && (
-        <div className="fixed inset-0 z-50 lg:hidden flex">
+        <div className="fixed inset-0 top-[var(--impersonation-bar-h)] z-50 lg:hidden flex">
           <div
-            className="fixed inset-0 bg-black/50 backdrop-blur-[2px]"
+            className="fixed inset-0 top-[var(--impersonation-bar-h)] bg-black/50 backdrop-blur-[2px]"
             onClick={onCloseMobile}
             aria-hidden="true"
           />

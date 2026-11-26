@@ -47,12 +47,12 @@ export const AccountGuards: React.FC = () => {
 
     return (
       <div
-        className="fixed inset-0 z-50 flex flex-col items-center justify-center p-4 bg-[var(--bg-canvas)] text-[var(--text-ink)]"
+        className="fixed inset-0 top-[var(--impersonation-bar-h)] z-50 flex flex-col items-center justify-center p-4 bg-[var(--bg-canvas)] text-[var(--text-ink)]"
         role="dialog"
         aria-modal="true"
         aria-label="Required password change"
       >
-        <div className="fixed top-4 right-4">
+        <div className="fixed top-[calc(1rem+var(--impersonation-bar-h))] right-4">
           <ThemeToggle variant="icon" />
         </div>
         <div className="mb-5">
@@ -77,8 +77,9 @@ export const AccountGuards: React.FC = () => {
             </button>
           </div>
           <p className="text-sm text-[var(--text-ink-2)]">
-            Because your account was activated from the course roster (or reset by an administrator),
-            please choose a new password before continuing.
+            {authUser.role === 'admin'
+              ? 'Akun administrator Anda memerlukan kata sandi pribadi sebelum melanjutkan.'
+              : 'Because your account was activated from the course roster (or reset by an administrator), please choose a new password before continuing.'}
           </p>
           {pwError && (
             <div className="flex items-center gap-2 px-3 py-2 rounded-lg bg-[var(--semantic-danger-tint)] border border-[var(--semantic-danger)]/30 text-xs text-[var(--semantic-danger)] font-medium">
@@ -144,7 +145,7 @@ export const AccountGuards: React.FC = () => {
 
     return (
       <div
-        className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-[2px]"
+        className="fixed inset-0 top-[var(--impersonation-bar-h)] z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-[2px]"
         role="dialog"
         aria-modal="true"
         aria-label="Add recovery email"

@@ -44,6 +44,7 @@
     --font-display: 'Poppins', -apple-system, BlinkMacSystemFont, sans-serif;
     --font-sans: 'Poppins', -apple-system, BlinkMacSystemFont, sans-serif;
     --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+    --impersonation-bar-h: 0px;
 
     /* LARAS Light Palette */
     --bg-canvas: #f5f6f8;

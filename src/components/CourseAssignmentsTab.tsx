@@ -330,7 +330,7 @@ export const CourseAssignmentsTab: React.FC<{ course: Course }> = ({ course }) =
 
       {/* Create Assignment + AI Draft Modal */}
       {createOpen && role === 'dosen' && (
-        <div className="fixed inset-0 z-50 bg-[var(--scrim)] backdrop-blur-xs flex items-center justify-center p-4">
+        <div className="fixed inset-0 top-[var(--impersonation-bar-h)] z-50 bg-[var(--scrim)] backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl shadow-xl max-w-2xl w-full max-h-[90vh] flex flex-col overflow-hidden">
             <div className="px-6 py-4 border-b border-[var(--border-subtle)] flex items-center justify-between">
               <h3 className="text-base font-semibold text-[var(--text-ink)]">New Assignment (Tugas)</h3>
@@ -561,7 +561,7 @@ export const CourseAssignmentsTab: React.FC<{ course: Course }> = ({ course }) =
         const rate = students.length ? Math.round((submitted.length / students.length) * 100) : 0;
 
         return (
-          <div className="fixed inset-0 z-50 bg-[var(--scrim)] backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="fixed inset-0 top-[var(--impersonation-bar-h)] z-50 bg-[var(--scrim)] backdrop-blur-xs flex items-center justify-center p-4">
             <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl shadow-xl max-w-md w-full p-6 space-y-4">
               <div className="flex items-start justify-between gap-2">
                 <div>

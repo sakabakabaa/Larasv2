@@ -176,7 +176,7 @@ export const CommandPalette: React.FC = () => {
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-start justify-center pt-[12vh] px-4"
+      className="fixed inset-0 top-[var(--impersonation-bar-h)] z-50 bg-black/50 backdrop-blur-xs flex items-start justify-center pt-[12vh] px-4"
       onClick={() => setSearchOpen(false)}
     >
       <div

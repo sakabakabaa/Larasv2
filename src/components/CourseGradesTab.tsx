@@ -379,7 +379,7 @@ export const CourseGradesTab: React.FC<{ course: Course }> = ({ course }) => {
 
       {/* Manual Override Modal */}
       {overrideTarget && (
-        <div className="fixed inset-0 z-50 bg-[var(--scrim)] backdrop-blur-xs flex items-center justify-center p-4">
+        <div className="fixed inset-0 top-[var(--impersonation-bar-h)] z-50 bg-[var(--scrim)] backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl shadow-xl max-w-md w-full p-5 space-y-4">
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-semibold text-[var(--text-ink)]">Manual Grade Override</h3>

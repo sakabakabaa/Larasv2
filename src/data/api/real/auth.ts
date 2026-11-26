@@ -1,11 +1,15 @@
 import { swrCache } from '../cache';
-import { rawApiRequest, safeApiCall } from '../http';
+import { rawApiRequest, safeApiCall, setImpersonationHeaderActive } from '../http';
 import { AuthApi } from '../types';
 
 export function createRealAuthApi(): AuthApi {
   return {
     getSession() {
-      return safeApiCall(() => rawApiRequest('/api/auth/session'));
+      return safeApiCall(async () => {
+        const res = await rawApiRequest<any>('/api/auth/session');
+        setImpersonationHeaderActive(Boolean(res?.impersonation?.active));
+        return res;
+      });
     },
     bootstrap(password, initialRole, requestId) {
       swrCache.invalidate('workspace');
@@ -29,6 +33,7 @@ export function createRealAuthApi(): AuthApi {
     },
     logout(requestId) {
       swrCache.clear();
+      setImpersonationHeaderActive(false);
       return safeApiCall(async () => {
         await rawApiRequest('/api/auth/logout', { method: 'POST', requestId });
         return { ok: true };
@@ -94,6 +99,27 @@ export function createRealAuthApi(): AuthApi {
         rawApiRequest('/api/auth/settings', {
           method: 'PATCH',
           body: patch,
+          requestId,
+        })
+      );
+    },
+    getAdminAccessHistory() {
+      return safeApiCall(() => rawApiRequest('/api/auth/admin-access'));
+    },
+    revertCredentialPreview(token, requestId) {
+      return safeApiCall(() =>
+        rawApiRequest('/api/auth/revert-credential-change/preview', {
+          method: 'POST',
+          body: { token },
+          requestId,
+        })
+      );
+    },
+    revertCredentialConsume(token, requestId) {
+      return safeApiCall(() =>
+        rawApiRequest('/api/auth/revert-credential-change', {
+          method: 'POST',
+          body: { token },
           requestId,
         })
       );

@@ -35,18 +35,29 @@ import {
   UserRole,
 } from '../types/lms';
 import { resolvePathDeepLink, resolveRouteRedirect } from '../shared/navigation';
+import { isStepUpValid } from '../shared/impersonation';
 import {
   ApiError,
   AuditCategory,
   BatchReleaseItemResult,
+  ImpersonationSessionInfo,
+  ImpersonationStartResponse,
+  ImpersonationStopResponse,
   Result,
+  StartImpersonationInput,
+  StepUpResponse,
+  UpgradeImpersonationInput,
   api,
   broadcastAuthChange,
+  broadcastImpersonationChange,
   err,
   generateRequestId,
   ok,
+  setImpersonationHeaderActive,
   setMemoryToken,
   subscribeAuthSync,
+  subscribeGlobalApiError,
+  subscribeImpersonationSync,
   swrCache,
   toApiError,
   unwrapResult,
@@ -125,6 +136,10 @@ interface WorkspacePayload {
 interface LMSContextValue {
   // Auth & Session
   authUser: AuthUser | null;
+  actor: AuthUser | null;
+  impersonation: ImpersonationSessionInfo | null;
+  stepUpActiveUntil: string | null;
+  serverTimeOffsetMs: number;
   authLoading: boolean;
   workspaceLoading: boolean;
   workspaceError: ApiError | null;
@@ -151,6 +166,16 @@ interface LMSContextValue {
   }) => Promise<void>;
   refreshSession: () => Promise<void>;
   refreshWorkspace: () => Promise<void>;
+  verifyStepUp: (password: string) => Promise<StepUpResponse>;
+  ensureStepUp: (subtitle?: string) => Promise<boolean>;
+  stepUpDialogOpen: boolean;
+  stepUpDialogSubtitle: string | null;
+  closeStepUpDialog: (verified: boolean) => void;
+  upgradeImpersonationDialogOpen: boolean;
+  setUpgradeImpersonationDialogOpen: (open: boolean) => void;
+  startImpersonation: (input: StartImpersonationInput) => Promise<ImpersonationStartResponse>;
+  upgradeImpersonation: (input: UpgradeImpersonationInput) => Promise<ImpersonationStartResponse>;
+  stopImpersonation: (reason?: string) => Promise<ImpersonationStopResponse>;
 
   // Navigation & Search
   route: ActiveRoute;
@@ -441,9 +466,19 @@ const FALLBACK_STUDENT: StudentProfile = {
 const LMSContext = createContext<LMSContextValue | null>(null);
 
 export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  // Auth state
+  // Auth & impersonation state
   const [authUser, setAuthUser] = useState<AuthUser | null>(null);
   const authUserIdRef = useRef<string | null>(null);
+  const [actor, setActor] = useState<AuthUser | null>(null);
+  const [impersonation, setImpersonation] = useState<ImpersonationSessionInfo | null>(null);
+  const impersonationActiveRef = useRef(false);
+  const [stepUpActiveUntil, setStepUpActiveUntil] = useState<string | null>(null);
+  const stepUpActiveUntilRef = useRef<string | null>(null);
+  const [serverTimeOffsetMs, setServerTimeOffsetMs] = useState(0);
+  const [stepUpDialogOpen, setStepUpDialogOpen] = useState(false);
+  const [stepUpDialogSubtitle, setStepUpDialogSubtitle] = useState<string | null>(null);
+  const stepUpResolverRef = useRef<((verified: boolean) => void) | null>(null);
+  const [upgradeImpersonationDialogOpen, setUpgradeImpersonationDialogOpen] = useState(false);
   const [authLoading, setAuthLoading] = useState(true);
   const [workspaceLoading, setWorkspaceLoading] = useState(false);
   const [workspaceError, setWorkspaceError] = useState<ApiError | null>(null);
@@ -656,11 +691,34 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const refreshSession = useCallback(async () => {
     try {
+      const reqStart = Date.now();
       const data = unwrapResult(await api.auth.getSession());
+      if (data.serverNow) {
+        const parsedServerNow = Date.parse(data.serverNow);
+        if (Number.isFinite(parsedServerNow)) {
+          setServerTimeOffsetMs(parsedServerNow - Math.round((reqStart + Date.now()) / 2));
+        }
+      }
 
       setWorkspaceClaimed(Boolean(data.workspaceClaimed));
+      const nextImp = data.impersonation?.active ? data.impersonation : null;
+      const nextActor = nextImp ? data.actor ?? null : null;
+      const nextStepUp = data.stepUpActiveUntil ?? null;
+      const impChanged = impersonationActiveRef.current !== Boolean(nextImp);
+      impersonationActiveRef.current = Boolean(nextImp);
+      setImpersonationHeaderActive(Boolean(nextImp));
+      setActor(nextActor);
+      setImpersonation(nextImp);
+      stepUpActiveUntilRef.current = nextStepUp;
+      setStepUpActiveUntil(nextStepUp);
+
+      if (data.impersonationExpired || data.impersonationEnded) {
+        pushToast('Sesi penyamaran berakhir', 'error');
+      }
+
       if (data.authenticated && data.user) {
-        if (authUserIdRef.current && authUserIdRef.current !== data.user.id) {
+        if ((authUserIdRef.current && authUserIdRef.current !== data.user.id) || impChanged) {
+          swrCache.clear();
           clearGuestSupportSessionStorage();
           clearDomainState();
         }
@@ -669,8 +727,10 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setAuthUser(data.user);
         setSessionExpiresAt(data.sessionExpiresAt ?? null);
         setSessionExpired(false);
-        if (!data.user.welcomeTourSeen && data.user.role !== 'admin') {
+        if (!nextImp && !data.user.welcomeTourSeen && data.user.role !== 'admin') {
           setTourOpen(true);
+        } else if (nextImp) {
+          setTourOpen(false);
         }
         if (data.user.mustChangePassword) {
           clearDomainState();
@@ -692,19 +752,66 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         }
       } else {
         authUserIdRef.current = null;
+        impersonationActiveRef.current = false;
+        setImpersonationHeaderActive(false);
         setAuthUser(null);
+        setActor(null);
+        setImpersonation(null);
+        stepUpActiveUntilRef.current = null;
+        setStepUpActiveUntil(null);
         setSessionExpiresAt(null);
         setMemoryToken(null);
         clearDomainState();
       }
     } catch {
       authUserIdRef.current = null;
+      impersonationActiveRef.current = false;
+      setImpersonationHeaderActive(false);
       setAuthUser(null);
+      setActor(null);
+      setImpersonation(null);
+      stepUpActiveUntilRef.current = null;
+      setStepUpActiveUntil(null);
       clearDomainState();
     } finally {
       setAuthLoading(false);
     }
-  }, [clearDomainState, refreshWorkspace]);
+  }, [clearDomainState, pushToast, refreshWorkspace]);
+
+  // Global handler for 409 IMPERSONATION_EXPIRED and 403 IMPERSONATION_READ_ONLY
+  const lastReadOnlyToastAtRef = useRef(0);
+  const handlingImpExpiredRef = useRef(false);
+  useEffect(() => {
+    return subscribeGlobalApiError((apiErr) => {
+      if (apiErr.code === 'IMPERSONATION_READ_ONLY') {
+        const now = Date.now();
+        if (now - lastReadOnlyToastAtRef.current > 1500) {
+          lastReadOnlyToastAtRef.current = now;
+          pushToast('Mode Lihat: perubahan tidak diizinkan', 'error');
+        }
+        return;
+      }
+      if (apiErr.code === 'IMPERSONATION_EXPIRED' || apiErr.code === 'IMPERSONATION_ENDED') {
+        if (handlingImpExpiredRef.current) return;
+        handlingImpExpiredRef.current = true;
+        impersonationActiveRef.current = false;
+        setImpersonationHeaderActive(false);
+        setImpersonation(null);
+        setActor(null);
+        swrCache.clear();
+        clearGuestSupportSessionStorage();
+        clearDomainState();
+        pushToast('Sesi penyamaran berakhir', 'error');
+        broadcastImpersonationChange('expired', null, null);
+        void refreshSession().finally(() => {
+          setRoute((prev) => (prev.view === 'login' ? prev : { view: 'pengguna' }));
+          window.setTimeout(() => {
+            handlingImpExpiredRef.current = false;
+          }, 800);
+        });
+      }
+    });
+  }, [clearDomainState, pushToast, refreshSession]);
 
   // Initial session load + URL token handling (?tugas=<token>, ?reset=<token>, ?verifyEmail=<token>, ?view=login)
   useEffect(() => {
@@ -765,11 +872,17 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     void init();
 
-    const unsub = subscribeAuthSync((ev) => {
+    const unsubAuth = subscribeAuthSync((ev) => {
       if (ev.type === 'logout') {
         clearGuestSupportSessionStorage();
         authUserIdRef.current = null;
+        impersonationActiveRef.current = false;
+        setImpersonationHeaderActive(false);
         setAuthUser(null);
+        setActor(null);
+        setImpersonation(null);
+        stepUpActiveUntilRef.current = null;
+        setStepUpActiveUntil(null);
         setSessionExpiresAt(null);
         setMemoryToken(null);
         setTourOpen(false);
@@ -783,6 +896,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       // On account switch or login of a different user, clear previous user's state immediately
       // before fetching the new session so previous user's data is never shown.
       if (ev.type === 'switch' || (ev.userId && ev.userId !== authUserIdRef.current)) {
+        swrCache.clear();
         clearGuestSupportSessionStorage();
         authUserIdRef.current = null;
         setAuthUser(null);
@@ -794,7 +908,32 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
       void refreshSession();
     });
-    return unsub;
+
+    const unsubImp = subscribeImpersonationSync((ev) => {
+      swrCache.clear();
+      clearGuestSupportSessionStorage();
+      clearDomainState();
+      setChatOpen(false);
+      setOpenChatThreadId(null);
+      setSearchOpen(false);
+      setAssistantOpen(false);
+      setTourOpen(false);
+      if (ev.type === 'expired') {
+        pushToast('Sesi penyamaran berakhir', 'error');
+      }
+      void refreshSession().then(() => {
+        if (ev.type === 'start' || ev.type === 'upgrade') {
+          setRoute({ view: 'beranda' });
+        } else if (ev.type === 'stop' || ev.type === 'expired') {
+          setRoute({ view: 'pengguna' });
+        }
+      });
+    });
+
+    return () => {
+      unsubAuth();
+      unsubImp();
+    };
   }, [clearDomainState, pushToast, refreshSession]);
 
   useEffect(() => {
@@ -809,11 +948,18 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const data = unwrapResult(
         await api.auth.login(identifier, password, generateRequestId())
       );
+      swrCache.clear();
       clearGuestSupportSessionStorage();
       if (prevUserId && prevUserId !== data.user.id) {
         clearDomainState();
       }
       authUserIdRef.current = data.user.id;
+      impersonationActiveRef.current = false;
+      setImpersonationHeaderActive(false);
+      setActor(null);
+      setImpersonation(null);
+      stepUpActiveUntilRef.current = null;
+      setStepUpActiveUntil(null);
       setMemoryToken(data.token);
       setAuthUser(data.user);
       setSessionExpiresAt(data.sessionExpiresAt);
@@ -859,8 +1005,15 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const data = unwrapResult(
         await api.auth.bootstrap(password, initialRole, generateRequestId())
       );
+      swrCache.clear();
       clearGuestSupportSessionStorage();
       authUserIdRef.current = data.user.id;
+      impersonationActiveRef.current = false;
+      setImpersonationHeaderActive(false);
+      setActor(null);
+      setImpersonation(null);
+      stepUpActiveUntilRef.current = null;
+      setStepUpActiveUntil(null);
       setMemoryToken(data.token);
       setAuthUser(data.user);
       setSessionExpiresAt(data.sessionExpiresAt);
@@ -880,10 +1033,17 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const logout = useCallback(async () => {
     await api.auth.logout(generateRequestId()).catch(() => {});
+    swrCache.clear();
     clearGuestSupportSessionStorage();
     authUserIdRef.current = null;
+    impersonationActiveRef.current = false;
+    setImpersonationHeaderActive(false);
     setMemoryToken(null);
     setAuthUser(null);
+    setActor(null);
+    setImpersonation(null);
+    stepUpActiveUntilRef.current = null;
+    setStepUpActiveUntil(null);
     setSessionExpiresAt(null);
     setTourOpen(false);
     setAssistantOpen(false);
@@ -894,6 +1054,130 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setRoute({ view: 'login' });
     pushToast('Signed out', 'info');
   }, [clearDomainState, pushToast]);
+
+  const verifyStepUp = useCallback(async (password: string): Promise<StepUpResponse> => {
+    const res = unwrapResult(await api.admin.stepUp(password, generateRequestId()));
+    stepUpActiveUntilRef.current = res.stepUpExpiresAt;
+    setStepUpActiveUntil(res.stepUpExpiresAt);
+    return res;
+  }, []);
+
+  const closeStepUpDialog = useCallback((verified: boolean) => {
+    setStepUpDialogOpen(false);
+    setStepUpDialogSubtitle(null);
+    const resolver = stepUpResolverRef.current;
+    stepUpResolverRef.current = null;
+    resolver?.(verified);
+  }, []);
+
+  const ensureStepUp = useCallback(async (subtitle?: string): Promise<boolean> => {
+    if (isStepUpValid(stepUpActiveUntilRef.current, Date.now() + serverTimeOffsetMs)) {
+      return true;
+    }
+    return new Promise<boolean>((resolve) => {
+      if (stepUpResolverRef.current) {
+        stepUpResolverRef.current(false);
+      }
+      stepUpResolverRef.current = resolve;
+      setStepUpDialogSubtitle(subtitle ?? null);
+      setStepUpDialogOpen(true);
+    });
+  }, [serverTimeOffsetMs]);
+
+  const startImpersonation = useCallback(
+    async (input: StartImpersonationInput): Promise<ImpersonationStartResponse> => {
+      const res = unwrapResult(
+        await api.admin.startImpersonation(input, generateRequestId())
+      );
+      swrCache.clear();
+      clearGuestSupportSessionStorage();
+      clearDomainState();
+      authUserIdRef.current = res.user.id;
+      impersonationActiveRef.current = true;
+      setImpersonationHeaderActive(true);
+      setAuthUser(res.user);
+      setActor(res.actor);
+      setImpersonation(res.impersonation);
+      if (input.mode === 'full' && input.adminPassword) {
+        const until = new Date(Date.now() + 5 * 60 * 1000).toISOString();
+        stepUpActiveUntilRef.current = until;
+        setStepUpActiveUntil(until);
+      }
+      setTourOpen(false);
+      setAssistantOpen(false);
+      setSearchOpen(false);
+      setChatOpen(false);
+      setOpenChatThreadId(null);
+      broadcastImpersonationChange('start', res.user.id, res.impersonation.mode);
+      if (!res.user.mustChangePassword) {
+        setRoute({ view: 'beranda' });
+        await refreshWorkspace();
+      }
+      pushToast(
+        `Menyamar sebagai ${res.user.name} (${
+          res.impersonation.mode === 'full' ? 'Kendali penuh' : 'Mode Lihat'
+        })`,
+        'info'
+      );
+      return res;
+    },
+    [clearDomainState, pushToast, refreshWorkspace]
+  );
+
+  const upgradeImpersonation = useCallback(
+    async (input: UpgradeImpersonationInput): Promise<ImpersonationStartResponse> => {
+      const res = unwrapResult(
+        await api.admin.upgradeImpersonation(input, generateRequestId())
+      );
+      swrCache.clear();
+      authUserIdRef.current = res.user.id;
+      impersonationActiveRef.current = true;
+      setImpersonationHeaderActive(true);
+      setAuthUser(res.user);
+      setActor(res.actor);
+      setImpersonation(res.impersonation);
+      if (input.adminPassword) {
+        const until = new Date(Date.now() + 5 * 60 * 1000).toISOString();
+        stepUpActiveUntilRef.current = until;
+        setStepUpActiveUntil(until);
+      }
+      setUpgradeImpersonationDialogOpen(false);
+      broadcastImpersonationChange('upgrade', res.user.id, res.impersonation.mode);
+      await refreshWorkspace();
+      pushToast('Sesi penyamaran ditingkatkan ke Kendali penuh', 'info');
+      return res;
+    },
+    [pushToast, refreshWorkspace]
+  );
+
+  const stopImpersonation = useCallback(
+    async (reason?: string): Promise<ImpersonationStopResponse> => {
+      const res = unwrapResult(
+        await api.admin.stopImpersonation(reason, generateRequestId())
+      );
+      swrCache.clear();
+      clearGuestSupportSessionStorage();
+      clearDomainState();
+      authUserIdRef.current = res.user.id;
+      impersonationActiveRef.current = false;
+      setImpersonationHeaderActive(false);
+      setAuthUser(res.user);
+      setActor(null);
+      setImpersonation(null);
+      setUpgradeImpersonationDialogOpen(false);
+      setTourOpen(false);
+      setAssistantOpen(false);
+      setSearchOpen(false);
+      setChatOpen(false);
+      setOpenChatThreadId(null);
+      broadcastImpersonationChange('stop', null, null);
+      setRoute({ view: 'pengguna' });
+      await refreshWorkspace();
+      pushToast('Sesi penyamaran dihentikan', 'info');
+      return res;
+    },
+    [clearDomainState, pushToast, refreshWorkspace]
+  );
 
   const changePassword = useCallback(
     async (currentPassword: string, newPassword: string) => {
@@ -2659,6 +2943,10 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const value: LMSContextValue = {
     authUser,
+    actor,
+    impersonation,
+    stepUpActiveUntil,
+    serverTimeOffsetMs,
     authLoading,
     workspaceLoading,
     workspaceError,
@@ -2679,6 +2967,16 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     updateUserSettings,
     refreshSession,
     refreshWorkspace,
+    verifyStepUp,
+    ensureStepUp,
+    stepUpDialogOpen,
+    stepUpDialogSubtitle,
+    closeStepUpDialog,
+    upgradeImpersonationDialogOpen,
+    setUpgradeImpersonationDialogOpen,
+    startImpersonation,
+    upgradeImpersonation,
+    stopImpersonation,
     route,
     navigate,
     searchOpen,

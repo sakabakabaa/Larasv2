@@ -2999,7 +2999,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
           PRE-PUBLISH CHECK MODAL
          ============================================================ */}
       {showPrePublish && (
-        <div className="fixed inset-0 z-50 bg-[var(--scrim)] backdrop-blur-xs flex items-center justify-center p-4">
+        <div className="fixed inset-0 top-[var(--impersonation-bar-h)] z-50 bg-[var(--scrim)] backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-[var(--bg-surface)] rounded-[24px] shadow-2xl max-w-lg w-full overflow-hidden">
             <div className="px-5 py-4 border-b border-[var(--border-subtle)] flex items-center justify-between">
               <h3 className="text-sm font-bold text-[var(--text-ink)]">Pemeriksaan Sebelum Terbit</h3>
@@ -3106,7 +3106,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
           VERSION HISTORY MODAL
          ============================================================ */}
       {showVersions && (
-        <div className="fixed inset-0 z-50 bg-[var(--scrim)] backdrop-blur-xs flex items-center justify-center p-4">
+        <div className="fixed inset-0 top-[var(--impersonation-bar-h)] z-50 bg-[var(--scrim)] backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-[var(--bg-surface)] rounded-[24px] shadow-2xl max-w-md w-full overflow-hidden">
             <div className="px-5 py-4 border-b border-[var(--border-subtle)] flex items-center justify-between">
               <h3 className="text-sm font-bold text-[var(--text-ink)]">Version History</h3>
@@ -3154,7 +3154,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
           IMPORT DOCUMENT / NOTES MODAL
          ============================================================ */}
       {showImport && (
-        <div className="fixed inset-0 z-50 bg-[var(--scrim)] backdrop-blur-xs flex items-center justify-center p-4">
+        <div className="fixed inset-0 top-[var(--impersonation-bar-h)] z-50 bg-[var(--scrim)] backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-[var(--bg-surface)] rounded-[24px] shadow-2xl max-w-lg w-full overflow-hidden">
             <div className="px-5 py-4 border-b border-[var(--border-subtle)] flex items-center justify-between">
               <h3 className="text-sm font-bold text-[var(--text-ink)]">Import from Notes</h3>
@@ -3213,7 +3213,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
         conflictInfo.merged !== undefined ||
         conflictInfo.conflicts !== undefined ? (
           <div
-            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[var(--scrim-strong)]"
+            className="fixed inset-0 top-[var(--impersonation-bar-h)] z-50 flex items-center justify-center p-4 bg-[var(--scrim-strong)]"
             role="dialog"
             aria-modal="true"
             aria-labelledby="builder-conflict-title"

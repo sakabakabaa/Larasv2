@@ -19,14 +19,17 @@ import {
 } from '../../seedData';
 import { AuthUser } from '../../../types/lms';
 import { MockFailureMode, getActiveMockMode } from '../config';
+import { notifyGlobalApiError } from '../http';
 import {
   AIProviderConfig,
   AIFeatureRouting,
+  AdminAccessEntry,
   ApiError,
   AuditEntry,
   ChatContact,
   ChatThreadView,
   GuestMessage,
+  ImpersonationSessionInfo,
   Result,
   SupportConversation,
   WorkspacePayload,
@@ -39,6 +42,44 @@ export interface MockOptions {
   latencyRangeMs?: [number, number];
   initialSignedIn?: boolean;
 }
+
+export const MOCK_ADMIN_PASSWORD = 'admin123';
+export const MOCK_STEP_UP_TTL_MS = 5 * 60 * 1000;
+export const MOCK_VALID_REVERT_TOKEN = 'mock_revert_token_valid_32chars_01';
+export const MOCK_EXPIRED_REVERT_TOKEN = 'mock_revert_token_expired_32ch_02';
+export const MOCK_USED_REVERT_TOKEN = 'mock_revert_token_used_32chars_03';
+
+export interface MockRevertTokenRecord {
+  token: string;
+  targetUserId: string;
+  changeKind: 'email' | 'password' | 'deactivate' | 'recovery_reset' | 'recovery_email';
+  previousEmail?: string;
+  previousStatus?: 'active' | 'deactivated';
+  previousMustChangePassword?: boolean;
+  previousRecoveryEmail?: string | null;
+  previousRecoveryEmailVerified?: boolean;
+  adminName: string;
+  createdAt: string;
+  expiresAt: string;
+  usedAt: string | null;
+}
+
+const BYPASS_READONLY_OPERATIONS = new Set([
+  'admin.stopImpersonation',
+  'admin.upgradeImpersonation',
+  'admin.stepUp',
+  'auth.logout',
+  'auth.revertCredentialPreview',
+  'auth.revertCredentialConsume',
+]);
+
+const BYPASS_EXPIRY_OPERATIONS = new Set([
+  'auth.getSession',
+  'auth.logout',
+  'admin.stopImpersonation',
+  'auth.revertCredentialPreview',
+  'auth.revertCredentialConsume',
+]);
 
 function deepClone<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T;
@@ -76,7 +117,10 @@ export const MOCK_LECTURER_USER: AuthUser = {
   lastLoginAt: null,
 };
 
-export function studentToAuthUser(stu: (typeof STUDENTS)[number]): AuthUser {
+export function studentToAuthUser(
+  stu: (typeof STUDENTS)[number],
+  override?: Partial<AuthUser>
+): AuthUser {
   return {
     id: stu.id,
     role: 'mahasiswa',
@@ -93,7 +137,17 @@ export function studentToAuthUser(stu: (typeof STUDENTS)[number]): AuthUser {
     welcomeTourSeen: true,
     status: 'active',
     lastLoginAt: null,
+    ...override,
   };
+}
+
+export function maskEmailMock(email: string): string {
+  const trimmed = email.trim();
+  const at = trimmed.indexOf('@');
+  if (at <= 0) return '***';
+  const local = trimmed.slice(0, at);
+  const domain = trimmed.slice(at + 1);
+  return `${local.slice(0, 2)}***@${domain}`;
 }
 
 export class MockStore {
@@ -104,6 +158,12 @@ export class MockStore {
   readonly chatThreads: ChatThreadView[] = [];
   readonly chatContacts: ChatContact[] = [];
   readonly auditLogs: AuditEntry[] = [];
+  readonly lecturers: AuthUser[] = [deepClone(MOCK_LECTURER_USER)];
+  readonly admins: AuthUser[] = [deepClone(MOCK_ADMIN_USER)];
+  readonly studentAccountOverrides = new Map<string, Partial<AuthUser>>();
+  readonly adminAccessHistory = new Map<string, AdminAccessEntry[]>();
+  readonly revertTokens = new Map<string, MockRevertTokenRecord>();
+
   aiProviders: AIProviderConfig[] = [
     {
       id: 'builtin-gemini',
@@ -125,6 +185,15 @@ export class MockStore {
 
   workspaceClaimed = true;
   currentUser: AuthUser | null;
+  actorUser: AuthUser | null = null;
+  impersonation: ImpersonationSessionInfo | null = null;
+  stepUpVerifiedAtMs: number | null = null;
+  stepUpFailCount = 0;
+  stepUpLockedUntilMs: number | null = null;
+  impersonationEnabled = true;
+  mockAdminPassword = MOCK_ADMIN_PASSWORD;
+  impersonationExpiredNotice = false;
+
   readonly todayIso = TODAY_ISO;
   private readonly fixedMode?: MockFailureMode;
   private readonly latencyRangeMs: [number, number];
@@ -177,7 +246,61 @@ export class MockStore {
           },
         ],
       });
+
+      this.adminAccessHistory.set(firstStu.id, [
+        {
+          id: 'acc-seed-stu-1',
+          kind: 'impersonation',
+          action: 'Started View Impersonation',
+          adminName: MOCK_ADMIN_USER.name,
+          mode: 'view',
+          reason: 'Verifikasi tampilan kelas dan status pengumpulan tugas (TIKET-101)',
+          timestamp: new Date(Date.now() - 3 * 3600_000).toISOString(),
+        },
+      ]);
+
+      this.revertTokens.set(MOCK_VALID_REVERT_TOKEN, {
+        token: MOCK_VALID_REVERT_TOKEN,
+        targetUserId: firstStu.id,
+        changeKind: 'email',
+        previousEmail: firstStu.email,
+        adminName: MOCK_ADMIN_USER.name,
+        createdAt: new Date(Date.now() - 15 * 60_000).toISOString(),
+        expiresAt: new Date(Date.now() + 24 * 3600_000).toISOString(),
+        usedAt: null,
+      });
+      this.revertTokens.set(MOCK_EXPIRED_REVERT_TOKEN, {
+        token: MOCK_EXPIRED_REVERT_TOKEN,
+        targetUserId: firstStu.id,
+        changeKind: 'password',
+        adminName: MOCK_ADMIN_USER.name,
+        createdAt: new Date(Date.now() - 26 * 3600_000).toISOString(),
+        expiresAt: new Date(Date.now() - 2 * 3600_000).toISOString(),
+        usedAt: null,
+      });
+      this.revertTokens.set(MOCK_USED_REVERT_TOKEN, {
+        token: MOCK_USED_REVERT_TOKEN,
+        targetUserId: firstStu.id,
+        changeKind: 'deactivate',
+        previousStatus: 'active',
+        adminName: MOCK_ADMIN_USER.name,
+        createdAt: new Date(Date.now() - 3 * 3600_000).toISOString(),
+        expiresAt: new Date(Date.now() + 21 * 3600_000).toISOString(),
+        usedAt: new Date(Date.now() - 3600_000).toISOString(),
+      });
     }
+
+    this.adminAccessHistory.set(MOCK_LECTURER_USER.id, [
+      {
+        id: 'acc-seed-lec-1',
+        kind: 'impersonation',
+        action: 'Started View Impersonation',
+        adminName: MOCK_ADMIN_USER.name,
+        mode: 'view',
+        reason: 'Pengecekan konfigurasi materi kelas bersama dosen',
+        timestamp: new Date(Date.now() - 6 * 3600_000).toISOString(),
+      },
+    ]);
 
     this.chatContacts.push(
       {
@@ -249,6 +372,88 @@ export class MockStore {
     );
   }
 
+  getAllDirectoryUsers(): AuthUser[] {
+    const stuUsers = this.workspace.students.map((s) =>
+      studentToAuthUser(s, this.studentAccountOverrides.get(s.id))
+    );
+    return [...stuUsers, ...this.lecturers.map((l) => ({ ...l })), ...this.admins.map((a) => ({ ...a }))];
+  }
+
+  findAnyUserById(userId: string): AuthUser | null {
+    const adm = this.admins.find((a) => a.id === userId);
+    if (adm) return { ...adm };
+    const lec = this.lecturers.find((l) => l.id === userId);
+    if (lec) return { ...lec };
+    const stu = this.workspace.students.find((s) => s.id === userId);
+    if (stu) return studentToAuthUser(stu, this.studentAccountOverrides.get(stu.id));
+    return null;
+  }
+
+  updateAnyUser(userId: string, patch: Partial<AuthUser>): AuthUser | null {
+    const adm = this.admins.find((a) => a.id === userId);
+    if (adm) {
+      Object.assign(adm, patch);
+      return { ...adm };
+    }
+    const lec = this.lecturers.find((l) => l.id === userId);
+    if (lec) {
+      Object.assign(lec, patch);
+      return { ...lec };
+    }
+    const stu = this.workspace.students.find((s) => s.id === userId);
+    if (stu) {
+      if (patch.name !== undefined) stu.name = patch.name;
+      if (patch.email !== undefined) stu.email = patch.email;
+      if (patch.language !== undefined) stu.language = patch.language;
+      if (patch.mustChangePassword !== undefined) stu.mustChangePassword = patch.mustChangePassword;
+      const existing = this.studentAccountOverrides.get(stu.id) ?? {};
+      this.studentAccountOverrides.set(stu.id, { ...existing, ...patch });
+      return studentToAuthUser(stu, this.studentAccountOverrides.get(stu.id));
+    }
+    return null;
+  }
+
+  appendAdminAccessEntry(userId: string, entry: AdminAccessEntry): void {
+    const current = this.adminAccessHistory.get(userId) ?? [];
+    this.adminAccessHistory.set(userId, [entry, ...current]);
+  }
+
+  getStepUpActiveUntil(): string | null {
+    if (this.stepUpVerifiedAtMs === null) return null;
+    const expiresMs = this.stepUpVerifiedAtMs + MOCK_STEP_UP_TTL_MS;
+    if (Date.now() >= expiresMs) return null;
+    return new Date(expiresMs).toISOString();
+  }
+
+  hasRecentStepUp(): boolean {
+    return this.getStepUpActiveUntil() !== null;
+  }
+
+  assertRecentStepUp(): void {
+    if (!this.hasRecentStepUp()) {
+      throw new ApiError({
+        code: 'STEP_UP_REQUIRED',
+        status: 403,
+        message: 'Verifikasi ulang kata sandi administrator diperlukan.',
+      });
+    }
+  }
+
+  assertActorAdmin(): AuthUser {
+    const actor = this.actorUser ?? this.currentUser;
+    if (!actor) {
+      throw new ApiError({ code: 'UNAUTHORIZED', status: 401, message: 'Sign in required.' });
+    }
+    if (actor.role !== 'admin') {
+      throw new ApiError({
+        code: 'FORBIDDEN',
+        status: 403,
+        message: 'Administrator access required.',
+      });
+    }
+    return actor;
+  }
+
   assertAdmin(): void {
     if (!this.currentUser) {
       throw new ApiError({ code: 'UNAUTHORIZED', status: 401, message: 'Sign in required.' });
@@ -286,6 +491,43 @@ export class MockStore {
         message: 'Course participant access required.',
       });
     }
+  }
+
+  expireImpersonationIfNeeded(): boolean {
+    if (!this.impersonation) return false;
+    if (Date.now() < Date.parse(this.impersonation.expiresAt)) return false;
+    if (this.actorUser) {
+      this.currentUser = { ...this.actorUser };
+    }
+    this.actorUser = null;
+    this.impersonation = null;
+    this.impersonationExpiredNotice = true;
+    return true;
+  }
+
+  checkImpersonationGuards(isMutation: boolean, operation: string): ApiError | null {
+    if (this.impersonation && !BYPASS_EXPIRY_OPERATIONS.has(operation)) {
+      if (this.expireImpersonationIfNeeded()) {
+        return new ApiError({
+          code: 'IMPERSONATION_EXPIRED',
+          status: 409,
+          message: 'Sesi penyamaran berakhir.',
+        });
+      }
+    }
+    if (
+      isMutation &&
+      this.impersonation?.active &&
+      this.impersonation.mode === 'view' &&
+      !BYPASS_READONLY_OPERATIONS.has(operation)
+    ) {
+      return new ApiError({
+        code: 'IMPERSONATION_READ_ONLY',
+        status: 403,
+        message: 'Mode Lihat: perubahan tidak diizinkan.',
+      });
+    }
+    return null;
   }
 
   getMode(): MockFailureMode {
@@ -369,25 +611,35 @@ export class MockStore {
 
   async runQuery<T>(
     fn: () => T | Promise<T>,
-    options: { requiresAuth?: boolean } = {}
+    options: { requiresAuth?: boolean; operation?: string } = {}
   ): Promise<Result<T>> {
     await this.simulateLatency();
+    const impErr = this.checkImpersonationGuards(false, options.operation ?? 'query');
+    if (impErr) {
+      notifyGlobalApiError(impErr);
+      return err(impErr);
+    }
     const failure = this.checkFailureMode({
       requiresAuth: options.requiresAuth,
       isMutation: false,
     });
-    if (failure) return err(failure);
+    if (failure) {
+      notifyGlobalApiError(failure);
+      return err(failure);
+    }
     try {
       return ok(await fn());
     } catch (error) {
-      if (error instanceof ApiError) return err(error);
-      return err(
-        new ApiError({
-          code: 'SERVER_ERROR',
-          status: 500,
-          message: error instanceof Error ? error.message : 'Mock query failed.',
-        })
-      );
+      const apiErr =
+        error instanceof ApiError
+          ? error
+          : new ApiError({
+              code: 'SERVER_ERROR',
+              status: 500,
+              message: error instanceof Error ? error.message : 'Mock query failed.',
+            });
+      notifyGlobalApiError(apiErr);
+      return err(apiErr);
     }
   }
 
@@ -406,12 +658,20 @@ export class MockStore {
     }
 
     await this.simulateLatency();
+    const impErr = this.checkImpersonationGuards(true, operation);
+    if (impErr) {
+      notifyGlobalApiError(impErr);
+      return err(impErr);
+    }
     const failure = this.checkFailureMode({
       requiresAuth: options.requiresAuth,
       isMutation: true,
       conflictPayload: options.conflictPayload,
     });
-    if (failure) return err(failure);
+    if (failure) {
+      notifyGlobalApiError(failure);
+      return err(failure);
+    }
 
     try {
       const value = await fn();
@@ -427,6 +687,7 @@ export class MockStore {
               status: 500,
               message: error instanceof Error ? error.message : 'Mock mutation failed.',
             });
+      notifyGlobalApiError(apiErr);
       return err(apiErr);
     }
   }

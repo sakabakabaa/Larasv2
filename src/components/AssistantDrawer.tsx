@@ -33,9 +33,9 @@ export const AssistantDrawer: React.FC = () => {
   if (role !== 'dosen' && !(role === 'mahasiswa' && studentAssistantEnabled)) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex justify-end">
+    <div className="fixed inset-0 top-[var(--impersonation-bar-h)] z-50 flex justify-end">
       <div
-        className="fixed inset-0 bg-[var(--scrim)] backdrop-blur-xs"
+        className="fixed inset-0 top-[var(--impersonation-bar-h)] bg-[var(--scrim)] backdrop-blur-xs"
         onClick={() => setAssistantOpen(false)}
         aria-hidden="true"
       />

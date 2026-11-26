@@ -3,11 +3,19 @@ import { getActiveMockMode, getDataLayerConfig, isMockActive, parseMockQueryPara
 import {
   AuthSyncEventType,
   AuthSyncPayload,
+  GlobalApiErrorListener,
+  ImpersonationSyncEventType,
+  ImpersonationSyncPayload,
   broadcastAuthChange,
+  broadcastImpersonationChange,
   generateRequestId,
   getMemoryToken,
+  isImpersonationHeaderActive,
+  setImpersonationHeaderActive,
   setMemoryToken,
   subscribeAuthSync,
+  subscribeGlobalApiError,
+  subscribeImpersonationSync,
 } from './http';
 import { createMockApi } from './mock';
 import { createRealApi } from './real';
@@ -31,22 +39,34 @@ export function resetApiInstances(): void {
   cachedRealApi = null;
   cachedMockApi = null;
   swrCache.clear();
+  setImpersonationHeaderActive(false);
 }
 
 export {
   broadcastAuthChange,
+  broadcastImpersonationChange,
   createMockApi,
   createRealApi,
   generateRequestId,
   getActiveMockMode,
   getDataLayerConfig,
   getMemoryToken,
+  isImpersonationHeaderActive,
   isMockActive,
   parseMockQueryParam,
+  setImpersonationHeaderActive,
   setMemoryToken,
   setMockConfigOverride,
   subscribeAuthSync,
+  subscribeGlobalApiError,
+  subscribeImpersonationSync,
   swrCache,
 };
-export type { AuthSyncEventType, AuthSyncPayload };
+export type {
+  AuthSyncEventType,
+  AuthSyncPayload,
+  GlobalApiErrorListener,
+  ImpersonationSyncEventType,
+  ImpersonationSyncPayload,
+};
 export * from './types';

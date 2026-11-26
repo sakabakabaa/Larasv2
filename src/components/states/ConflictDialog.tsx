@@ -59,7 +59,7 @@ export const ConflictDialog: React.FC<ConflictDialogProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[var(--scrim-strong)]"
+      className="fixed inset-0 top-[var(--impersonation-bar-h)] z-50 flex items-center justify-center p-4 bg-[var(--scrim-strong)]"
       role="dialog"
       aria-modal="true"
       aria-labelledby="conflict-dialog-title"

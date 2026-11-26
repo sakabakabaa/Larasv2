@@ -11,8 +11,10 @@ export function createMockRosterApi(store: MockStore): RosterApi {
           return { students: [], lecturers: [] };
         }
         return {
-          students: store.workspace.students.map(studentToAuthUser),
-          lecturers: [{ ...MOCK_LECTURER_USER }],
+          students: store.workspace.students.map((s) =>
+            studentToAuthUser(s, store.studentAccountOverrides.get(s.id))
+          ),
+          lecturers: store.lecturers.map((l) => ({ ...l })),
         };
       });
     },

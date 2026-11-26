@@ -1,10 +1,24 @@
+import { validateRevertTokenFormatClient } from '../../../shared/impersonation';
+import { setImpersonationHeaderActive } from '../http';
 import { ApiError, AuthApi } from '../types';
-import { MOCK_ADMIN_USER, MOCK_LECTURER_USER, MockStore, studentToAuthUser } from './state';
+import {
+  MOCK_ADMIN_USER,
+  MOCK_LECTURER_USER,
+  MockStore,
+  maskEmailMock,
+  studentToAuthUser,
+} from './state';
 
 export function createMockAuthApi(store: MockStore): AuthApi {
   return {
     async getSession() {
       await store.simulateLatency();
+      const expiredNow = store.expireImpersonationIfNeeded();
+      const expiredFlag = expiredNow || store.impersonationExpiredNotice;
+      store.impersonationExpiredNotice = false;
+      setImpersonationHeaderActive(Boolean(store.impersonation?.active));
+      const activeActor = store.impersonation?.active ? store.actorUser : null;
+      const isActorAdmin = (activeActor ?? store.currentUser)?.role === 'admin';
       return {
         ok: true,
         data: {
@@ -15,6 +29,10 @@ export function createMockAuthApi(store: MockStore): AuthApi {
             ? new Date(Date.now() + 86_400_000).toISOString()
             : undefined,
           user: store.currentUser ? { ...store.currentUser } : null,
+          actor: activeActor ? { ...activeActor } : null,
+          impersonation: store.impersonation ? { ...store.impersonation } : null,
+          stepUpActiveUntil: isActorAdmin ? store.getStepUpActiveUntil() : null,
+          ...(expiredFlag ? { impersonationExpired: true } : {}),
         },
       };
     },
@@ -33,9 +51,16 @@ export function createMockAuthApi(store: MockStore): AuthApi {
           store.workspaceClaimed = true;
           const user =
             initialRole === 'dosen'
-              ? { ...MOCK_LECTURER_USER }
-              : studentToAuthUser(store.workspace.students[0]);
+              ? { ...(store.lecturers[0] ?? MOCK_LECTURER_USER) }
+              : studentToAuthUser(
+                  store.workspace.students[0],
+                  store.studentAccountOverrides.get(store.workspace.students[0].id)
+                );
           store.currentUser = user;
+          store.actorUser = null;
+          store.impersonation = null;
+          store.stepUpVerifiedAtMs = null;
+          setImpersonationHeaderActive(false);
           return {
             token: 'mock-session-token',
             sessionExpiresAt: new Date(Date.now() + 86_400_000).toISOString(),
@@ -63,12 +88,18 @@ export function createMockAuthApi(store: MockStore): AuthApi {
           const stu = store.workspace.students.find(
             (s) => s.email.toLowerCase() === clean || s.nim.toLowerCase() === clean
           );
+          const lec = store.lecturers.find((l) => l.email.toLowerCase() === clean);
           const user = isAdminMatch
-            ? { ...MOCK_ADMIN_USER }
+            ? { ...(store.admins[0] ?? MOCK_ADMIN_USER) }
             : stu
-            ? studentToAuthUser(stu)
-            : { ...MOCK_LECTURER_USER };
+            ? studentToAuthUser(stu, store.studentAccountOverrides.get(stu.id))
+            : { ...(lec ?? store.lecturers[0] ?? MOCK_LECTURER_USER) };
           store.currentUser = user;
+          store.actorUser = null;
+          store.impersonation = null;
+          store.stepUpVerifiedAtMs = null;
+          store.impersonationExpiredNotice = false;
+          setImpersonationHeaderActive(false);
           return {
             token: 'mock-session-token',
             sessionExpiresAt: new Date(Date.now() + 86_400_000).toISOString(),
@@ -84,6 +115,11 @@ export function createMockAuthApi(store: MockStore): AuthApi {
         requestId,
         () => {
           store.currentUser = null;
+          store.actorUser = null;
+          store.impersonation = null;
+          store.stepUpVerifiedAtMs = null;
+          store.impersonationExpiredNotice = false;
+          setImpersonationHeaderActive(false);
           return { ok: true };
         },
         { requiresAuth: false }
@@ -122,13 +158,16 @@ export function createMockAuthApi(store: MockStore): AuthApi {
         if (!store.currentUser) {
           throw new ApiError({ code: 'UNAUTHORIZED', status: 401, message: 'Not signed in.' });
         }
-        store.currentUser = {
-          ...store.currentUser,
+        if (store.impersonation?.active) {
+          store.assertRecentStepUp();
+        }
+        const updated = store.updateAnyUser(store.currentUser.id, {
           recoveryEmail,
           recoveryEmailVerified: false,
-        };
+        })!;
+        store.currentUser = updated;
         return {
-          user: { ...store.currentUser },
+          user: { ...updated },
           message: 'Verification link sent. Verify your email before using it for resets.',
         };
       });
@@ -155,6 +194,9 @@ export function createMockAuthApi(store: MockStore): AuthApi {
         if (!store.currentUser) {
           throw new ApiError({ code: 'UNAUTHORIZED', status: 401, message: 'Not signed in.' });
         }
+        if (store.impersonation?.active) {
+          store.assertRecentStepUp();
+        }
         if (newPassword.length < 8) {
           throw new ApiError({
             code: 'VALIDATION_ERROR',
@@ -162,8 +204,11 @@ export function createMockAuthApi(store: MockStore): AuthApi {
             message: 'New password must be at least 8 characters.',
           });
         }
-        store.currentUser = { ...store.currentUser, mustChangePassword: false };
-        return { user: { ...store.currentUser } };
+        const updated = store.updateAnyUser(store.currentUser.id, {
+          mustChangePassword: false,
+        })!;
+        store.currentUser = updated;
+        return { user: { ...updated } };
       });
     },
     updateSettings(patch, requestId) {
@@ -171,10 +216,12 @@ export function createMockAuthApi(store: MockStore): AuthApi {
         if (!store.currentUser) {
           throw new ApiError({ code: 'UNAUTHORIZED', status: 401, message: 'Not signed in.' });
         }
+        if (patch.recoveryEmail !== undefined && store.impersonation?.active) {
+          store.assertRecentStepUp();
+        }
         const verificationSent =
           Boolean(patch.recoveryEmail) && patch.recoveryEmail !== store.currentUser.recoveryEmail;
-        store.currentUser = {
-          ...store.currentUser,
+        const updated = store.updateAnyUser(store.currentUser.id, {
           ...(patch.name !== undefined ? { name: patch.name } : {}),
           ...(patch.language !== undefined ? { language: patch.language } : {}),
           ...(patch.recoveryEmail !== undefined
@@ -186,9 +233,150 @@ export function createMockAuthApi(store: MockStore): AuthApi {
           ...(patch.welcomeTourSeen !== undefined
             ? { welcomeTourSeen: patch.welcomeTourSeen }
             : {}),
-        };
-        return { user: { ...store.currentUser }, verificationSent };
+        })!;
+        store.currentUser = updated;
+        return { user: { ...updated }, verificationSent };
       });
+    },
+    getAdminAccessHistory() {
+      return store.runQuery(() => {
+        if (!store.currentUser) {
+          throw new ApiError({ code: 'UNAUTHORIZED', status: 401, message: 'Not signed in.' });
+        }
+        const entries = store.adminAccessHistory.get(store.currentUser.id) ?? [];
+        return { entries: entries.map((e) => ({ ...e })) };
+      });
+    },
+    revertCredentialPreview(token, requestId) {
+      return store.runMutation(
+        'auth.revertCredentialPreview',
+        requestId,
+        () => {
+          const clean = token.trim();
+          if (!validateRevertTokenFormatClient(clean)) {
+            throw new ApiError({
+              code: 'INVALID_REVERT_TOKEN',
+              status: 400,
+              message: 'Format tautan pemulihan tidak valid.',
+            });
+          }
+          const rec = store.revertTokens.get(clean);
+          if (!rec) {
+            throw new ApiError({
+              code: 'REVERT_TOKEN_INVALID',
+              status: 404,
+              message: 'Tautan pemulihan tidak ditemukan.',
+            });
+          }
+          if (rec.usedAt) {
+            throw new ApiError({
+              code: 'REVERT_TOKEN_USED',
+              status: 410,
+              message: 'Tautan pemulihan sudah pernah digunakan.',
+            });
+          }
+          if (Date.now() >= Date.parse(rec.expiresAt)) {
+            throw new ApiError({
+              code: 'REVERT_TOKEN_EXPIRED',
+              status: 410,
+              message: 'Tautan pemulihan sudah kedaluwarsa.',
+            });
+          }
+          const target = store.findAnyUserById(rec.targetUserId);
+          return {
+            valid: true as const,
+            changeKind: rec.changeKind,
+            maskedEmail: maskEmailMock(target?.email ?? rec.previousEmail ?? 'user@larasv2.test'),
+            createdAt: rec.createdAt,
+            expiresAt: rec.expiresAt,
+          };
+        },
+        { requiresAuth: false }
+      );
+    },
+    revertCredentialConsume(token, requestId) {
+      return store.runMutation(
+        'auth.revertCredentialConsume',
+        requestId,
+        () => {
+          const clean = token.trim();
+          if (!validateRevertTokenFormatClient(clean)) {
+            throw new ApiError({
+              code: 'INVALID_REVERT_TOKEN',
+              status: 400,
+              message: 'Format tautan pemulihan tidak valid.',
+            });
+          }
+          const rec = store.revertTokens.get(clean);
+          if (!rec) {
+            throw new ApiError({
+              code: 'REVERT_TOKEN_INVALID',
+              status: 404,
+              message: 'Tautan pemulihan tidak ditemukan.',
+            });
+          }
+          if (rec.usedAt) {
+            throw new ApiError({
+              code: 'REVERT_TOKEN_USED',
+              status: 410,
+              message: 'Tautan pemulihan sudah pernah digunakan.',
+            });
+          }
+          if (Date.now() >= Date.parse(rec.expiresAt)) {
+            throw new ApiError({
+              code: 'REVERT_TOKEN_EXPIRED',
+              status: 410,
+              message: 'Tautan pemulihan sudah kedaluwarsa.',
+            });
+          }
+          const target = store.findAnyUserById(rec.targetUserId);
+          if (!target) {
+            throw new ApiError({
+              code: 'REVERT_TOKEN_INVALID',
+              status: 404,
+              message: 'Akun target tidak ditemukan.',
+            });
+          }
+          if (rec.changeKind === 'email' && rec.previousEmail) {
+            const clash = store
+              .getAllDirectoryUsers()
+              .some(
+                (u) =>
+                  u.id !== target.id &&
+                  u.email.toLowerCase() === rec.previousEmail!.toLowerCase()
+              );
+            if (clash) {
+              throw new ApiError({
+                code: 'REVERT_EMAIL_CONFLICT',
+                status: 409,
+                message: 'Email sebelumnya kini sudah digunakan oleh akun lain.',
+              });
+            }
+            store.updateAnyUser(target.id, { email: rec.previousEmail });
+          } else if (rec.changeKind === 'password') {
+            store.updateAnyUser(target.id, {
+              mustChangePassword: Boolean(rec.previousMustChangePassword),
+            });
+          } else if (rec.changeKind === 'deactivate') {
+            store.updateAnyUser(target.id, { status: rec.previousStatus ?? 'active' });
+          } else if (rec.changeKind === 'recovery_reset' || rec.changeKind === 'recovery_email') {
+            store.updateAnyUser(target.id, {
+              recoveryEmail: rec.previousRecoveryEmail ?? undefined,
+              recoveryEmailVerified: Boolean(rec.previousRecoveryEmailVerified),
+            });
+          }
+          rec.usedAt = new Date().toISOString();
+          const refreshed = store.findAnyUserById(target.id);
+          return {
+            ok: true as const,
+            changeKind: rec.changeKind,
+            maskedEmail: maskEmailMock(refreshed?.email ?? target.email),
+            sessionsRevoked: 1,
+            impersonationsCleared: 0,
+          };
+        },
+        { requiresAuth: false }
+      );
     },
   };
 }

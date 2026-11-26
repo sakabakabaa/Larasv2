@@ -2195,7 +2195,7 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
       {/* QUICK LOOK MODAL (Spacebar / Double-Click File) */}
       {quickLookFile && (
         <div
-          className="fixed inset-0 z-50 bg-[var(--scrim)] backdrop-blur-xs flex items-center justify-center p-4"
+          className="fixed inset-0 top-[var(--impersonation-bar-h)] z-50 bg-[var(--scrim)] backdrop-blur-xs flex items-center justify-center p-4"
           onClick={() => setQuickLookFileId(null)}
         >
           <div
@@ -2283,7 +2283,7 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
       {/* MOVE TO FOLDER MODAL */}
       {moveTargetFile && (
         <div
-          className="fixed inset-0 z-50 bg-[var(--scrim)] backdrop-blur-xs flex items-center justify-center p-4"
+          className="fixed inset-0 top-[var(--impersonation-bar-h)] z-50 bg-[var(--scrim)] backdrop-blur-xs flex items-center justify-center p-4"
           onClick={() => setMoveTargetFile(null)}
         >
           <div
@@ -2344,7 +2344,7 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
       {/* UPLOAD MODAL */}
       {uploadOpen && role === 'dosen' && (
         <div
-          className="fixed inset-0 z-50 bg-[var(--scrim)] backdrop-blur-xs flex items-center justify-center p-4"
+          className="fixed inset-0 top-[var(--impersonation-bar-h)] z-50 bg-[var(--scrim)] backdrop-blur-xs flex items-center justify-center p-4"
           onClick={() => setUploadOpen(false)}
         >
           <div

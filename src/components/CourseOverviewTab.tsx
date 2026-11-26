@@ -980,7 +980,7 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
       {selectedLesson && (
         <div
           onClick={closeLessonModal}
-          className="fixed inset-0 z-50 bg-[var(--scrim)] backdrop-blur-xs flex items-center justify-center p-4"
+          className="fixed inset-0 top-[var(--impersonation-bar-h)] z-50 bg-[var(--scrim)] backdrop-blur-xs flex items-center justify-center p-4"
         >
           <div
             role="dialog"
@@ -1120,7 +1120,7 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
 
       {/* Add Lesson Modal */}
       {addLessonOpen && (
-        <div className="fixed inset-0 z-50 bg-[var(--scrim)] backdrop-blur-xs flex items-center justify-center p-4">
+        <div className="fixed inset-0 top-[var(--impersonation-bar-h)] z-50 bg-[var(--scrim)] backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-[var(--bg-surface)] rounded-[28px] shadow-2xl max-w-lg w-full overflow-hidden">
             <div className="px-6 py-5 border-b border-[var(--border-subtle)] flex items-center justify-between">
               <h3 className="text-base font-bold text-[var(--text-ink)]">Add Lesson</h3>

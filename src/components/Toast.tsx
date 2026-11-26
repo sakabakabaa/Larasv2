@@ -7,7 +7,7 @@ export const ToastContainer: React.FC = () => {
   if (toasts.length === 0) return null;
 
   return (
-    <div className="fixed bottom-24 lg:bottom-5 right-5 z-50 flex flex-col gap-2 max-w-sm w-[calc(100vw-2.5rem)] pointer-events-none">
+    <div className="fixed bottom-24 lg:bottom-5 right-5 z-50 flex flex-col gap-2 max-w-sm w-[calc(100vw-2.5rem)] max-h-[calc(100vh-var(--impersonation-bar-h)-1.5rem)] pointer-events-none">
       {toasts.map((toast) => {
         const isError = toast.tone === 'error';
         const isInfo = toast.tone === 'info';

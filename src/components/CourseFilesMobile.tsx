@@ -1624,7 +1624,7 @@ export const CourseFilesMobile: React.FC<CourseFilesMobileProps> = ({
             role="dialog"
             aria-modal="true"
             aria-label={`Pratinjau ${previewFile.name}`}
-            className="fixed inset-0 z-50 bg-[var(--bg-canvas)] flex flex-col"
+            className="fixed inset-0 top-[var(--impersonation-bar-h)] z-50 bg-[var(--bg-canvas)] flex flex-col"
           >
             {/* Preview Header */}
             <div className="px-3 py-2 bg-[var(--bg-surface)] border-b border-[var(--border-subtle)] flex items-center justify-between gap-1.5 shrink-0">
@@ -1968,7 +1968,7 @@ const BottomSheet: React.FC<{
     role="dialog"
     aria-modal="true"
     aria-label={title}
-    className="fixed inset-0 z-50 bg-[var(--scrim)] backdrop-blur-xs flex items-end justify-center"
+    className="fixed inset-0 top-[var(--impersonation-bar-h)] z-50 bg-[var(--scrim)] backdrop-blur-xs flex items-end justify-center"
     onClick={onClose}
   >
     <div

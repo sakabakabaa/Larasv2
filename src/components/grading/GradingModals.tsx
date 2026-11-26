@@ -48,7 +48,7 @@ export const PublishConfirmModal: React.FC<PublishConfirmModalProps> = ({
       role="dialog"
       aria-modal="true"
       aria-labelledby="publish-confirm-title"
-      className="fixed inset-0 z-50 bg-[var(--scrim)] backdrop-blur-xs flex items-center justify-center p-4"
+      className="fixed inset-0 top-[var(--impersonation-bar-h)] z-50 bg-[var(--scrim)] backdrop-blur-xs flex items-center justify-center p-4"
     >
       <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl shadow-xl max-w-lg w-full overflow-hidden">
         <div className="px-5 py-4 border-b border-[var(--border-subtle)] flex items-center justify-between gap-2">
@@ -178,7 +178,7 @@ export const BulkPublishModal: React.FC<BulkPublishModalProps> = ({
       role="dialog"
       aria-modal="true"
       aria-labelledby="bulk-publish-title"
-      className="fixed inset-0 z-50 bg-[var(--scrim)] backdrop-blur-xs flex items-center justify-center p-4"
+      className="fixed inset-0 top-[var(--impersonation-bar-h)] z-50 bg-[var(--scrim)] backdrop-blur-xs flex items-center justify-center p-4"
     >
       <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl shadow-xl max-w-lg w-full overflow-hidden">
         <div className="px-5 py-4 border-b border-[var(--border-subtle)] flex items-center justify-between gap-2">
@@ -356,7 +356,7 @@ export const UnsavedChangesModal: React.FC<UnsavedChangesModalProps> = ({
       role="dialog"
       aria-modal="true"
       aria-labelledby="unsaved-guard-title"
-      className="fixed inset-0 z-50 bg-[var(--scrim)] backdrop-blur-xs flex items-center justify-center p-4"
+      className="fixed inset-0 top-[var(--impersonation-bar-h)] z-50 bg-[var(--scrim)] backdrop-blur-xs flex items-center justify-center p-4"
     >
       <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl shadow-xl max-w-md w-full p-5 space-y-4">
         <div className="flex items-start gap-2.5">
@@ -524,7 +524,7 @@ export const PaperExtractModal: React.FC<PaperExtractModalProps> = ({
       role="dialog"
       aria-modal="true"
       aria-labelledby="paper-extract-title"
-      className="fixed inset-0 z-50 bg-[var(--scrim)] backdrop-blur-xs flex items-center justify-center p-4"
+      className="fixed inset-0 top-[var(--impersonation-bar-h)] z-50 bg-[var(--scrim)] backdrop-blur-xs flex items-center justify-center p-4"
     >
       <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl shadow-xl max-w-lg w-full max-h-[90vh] flex flex-col overflow-hidden">
         <div className="px-5 py-4 border-b border-[var(--border-subtle)] flex items-center justify-between gap-2">

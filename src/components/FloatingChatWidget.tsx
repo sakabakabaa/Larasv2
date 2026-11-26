@@ -1034,7 +1034,7 @@ export const FloatingChatWidget: React.FC = () => {
           role="dialog"
           aria-modal="true"
           aria-label="Pesan"
-          className="lg:hidden fixed inset-0 z-50 bg-[var(--bg-surface)] flex flex-col"
+          className="lg:hidden fixed inset-0 top-[var(--impersonation-bar-h)] z-50 bg-[var(--bg-surface)] flex flex-col"
         >
           {mobileActiveThread ? (
             <>
@@ -1171,7 +1171,7 @@ export const FloatingChatWidget: React.FC = () => {
           aria-modal="true"
           aria-label={`Pratinjau ${lightboxImage.name}`}
           onClick={() => setLightboxImage(null)}
-          className="fixed inset-0 z-[70] bg-[var(--scrim)] backdrop-blur-xs flex items-center justify-center p-4"
+          className="fixed inset-0 top-[var(--impersonation-bar-h)] z-[70] bg-[var(--scrim)] backdrop-blur-xs flex items-center justify-center p-4"
         >
           <div
             onClick={(e) => e.stopPropagation()}

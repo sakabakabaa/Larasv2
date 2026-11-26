@@ -1,8 +1,9 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
   CheckCircle2,
   Compass,
   Download,
+  Eye,
   HelpCircle,
   KeyRound,
   MailCheck,
@@ -11,12 +12,22 @@ import {
   RefreshCw,
   Send,
   Shield,
+  ShieldAlert,
   Sun,
 } from 'lucide-react';
 import { useLMS } from '../context/LMSContext';
 import { useTheme } from '../context/ThemeContext';
 import { LanguageCode } from '../types/lms';
-import { api, AuditEntry, generateRequestId, unwrapResult } from '../data/api';
+import {
+  AdminAccessEntry,
+  ApiError,
+  AuditEntry,
+  api,
+  generateRequestId,
+  toApiError,
+  unwrapResult,
+} from '../data/api';
+import { formatAdminAccessEntryTitle } from '../shared/impersonation';
 import { downloadTextFile } from '../utils/formatters';
 import { EmptyState, ErrorState, ForbiddenState, LoadingSkeleton } from './states';
 
@@ -43,6 +54,29 @@ export const UserSettingsView: React.FC<{
   const [newPassword, setNewPassword] = useState('');
   const [saving, setSaving] = useState(false);
   const [sendingVerify, setSendingVerify] = useState<'primary_email' | 'recovery_email' | null>(null);
+  const [adminAccessEntries, setAdminAccessEntries] = useState<AdminAccessEntry[]>([]);
+  const [adminAccessLoading, setAdminAccessLoading] = useState(false);
+  const [adminAccessError, setAdminAccessError] = useState<ApiError | null>(null);
+
+  const loadAdminAccess = useCallback(async () => {
+    if (!authUser || authUser.role === 'admin') return;
+    setAdminAccessLoading(true);
+    setAdminAccessError(null);
+    try {
+      const data = unwrapResult(await api.auth.getAdminAccessHistory());
+      setAdminAccessEntries(data.entries);
+    } catch (err) {
+      setAdminAccessError(toApiError(err));
+    } finally {
+      setAdminAccessLoading(false);
+    }
+  }, [authUser]);
+
+  useEffect(() => {
+    if (activeSection === 'security' && authUser && authUser.role !== 'admin') {
+      void loadAdminAccess();
+    }
+  }, [activeSection, authUser, loadAdminAccess]);
 
   if (!authUser) return null;
 
@@ -283,54 +317,160 @@ export const UserSettingsView: React.FC<{
         </form>
       )}
 
-      {/* Change Password */}
+      {/* Security: Change Password + Akses admin */}
       {activeSection === 'security' && (
-        <form onSubmit={handlePasswordSubmit} className="bento-card p-6 space-y-5">
-          <div className="flex items-center gap-2 pb-4 border-b border-[var(--border-subtle)]">
-            <KeyRound className="w-4 h-4 text-[var(--brand-text)]" />
-            <div>
-              <h2 className="text-sm font-semibold text-[var(--text-ink)]">Change Password</h2>
-              <p className="text-xs text-[var(--text-ink-3)] mt-0.5">
-                Choose a strong password with at least 8 characters.
-              </p>
+        <div className="space-y-6">
+          <form onSubmit={handlePasswordSubmit} className="bento-card p-6 space-y-5">
+            <div className="flex items-center gap-2 pb-4 border-b border-[var(--border-subtle)]">
+              <KeyRound className="w-4 h-4 text-[var(--brand-text)]" />
+              <div>
+                <h2 className="text-sm font-semibold text-[var(--text-ink)]">Change Password</h2>
+                <p className="text-xs text-[var(--text-ink-3)] mt-0.5">
+                  Choose a strong password with at least 8 characters.
+                </p>
+              </div>
             </div>
-          </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label className="block text-xs font-medium text-[var(--text-ink-2)] mb-1.5">
-                Current password
-              </label>
-              <input
-                type="password"
-                required
-                value={currentPassword}
-                onChange={(e) => setCurrentPassword(e.target.value)}
-                className="w-full px-3.5 py-2.5 rounded-xl border border-[var(--border-subtle)] text-sm focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]/40 focus:border-[var(--brand-action)]"
-              />
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-xs font-medium text-[var(--text-ink-2)] mb-1.5">
+                  Current password
+                </label>
+                <input
+                  type="password"
+                  required
+                  value={currentPassword}
+                  onChange={(e) => setCurrentPassword(e.target.value)}
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-[var(--border-subtle)] text-sm focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]/40 focus:border-[var(--brand-action)]"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-[var(--text-ink-2)] mb-1.5">
+                  New password (min 8 chars)
+                </label>
+                <input
+                  type="password"
+                  required
+                  minLength={8}
+                  value={newPassword}
+                  onChange={(e) => setNewPassword(e.target.value)}
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-[var(--border-subtle)] text-sm focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]/40 focus:border-[var(--brand-action)]"
+                />
+              </div>
             </div>
-            <div>
-              <label className="block text-xs font-medium text-[var(--text-ink-2)] mb-1.5">
-                New password (min 8 chars)
-              </label>
-              <input
-                type="password"
-                required
-                minLength={8}
-                value={newPassword}
-                onChange={(e) => setNewPassword(e.target.value)}
-                className="w-full px-3.5 py-2.5 rounded-xl border border-[var(--border-subtle)] text-sm focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]/40 focus:border-[var(--brand-action)]"
-              />
+            <div className="flex justify-end">
+              <button
+                type="submit"
+                className="px-5 py-2.5 rounded-full text-xs font-semibold bg-[var(--control-dark)] dark:border dark:border-[var(--border-strong)] text-[var(--on-control-dark)] hover:bg-[var(--control-dark-hover)] transition-colors"
+              >
+                Update Password
+              </button>
             </div>
-          </div>
-          <div className="flex justify-end">
-            <button
-              type="submit"
-              className="px-5 py-2.5 rounded-full text-xs font-semibold bg-[var(--control-dark)] dark:border dark:border-[var(--border-strong)] text-[var(--on-control-dark)] hover:bg-[var(--control-dark-hover)] transition-colors"
-            >
-              Update Password
-            </button>
-          </div>
-        </form>
+          </form>
+
+          {authUser.role !== 'admin' && (
+            <section className="bento-card p-6 space-y-4" aria-labelledby="admin-access-heading">
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-4 border-b border-[var(--border-subtle)]">
+                <div className="flex items-center gap-2">
+                  <Shield className="w-4 h-4 text-[var(--brand-text)]" aria-hidden="true" />
+                  <div>
+                    <h2 id="admin-access-heading" className="text-sm font-semibold text-[var(--text-ink)]">
+                      Akses admin
+                    </h2>
+                    <p className="text-xs text-[var(--text-ink-3)] mt-0.5">
+                      Catatan transparan setiap kali administrator mengakses atau mengubah kredensial akun Anda.
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void loadAdminAccess()}
+                  disabled={adminAccessLoading}
+                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-[var(--border-subtle)] text-xs font-medium text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)] disabled:opacity-50"
+                >
+                  <RefreshCw
+                    className={`w-3.5 h-3.5 ${adminAccessLoading ? 'animate-spin' : ''}`}
+                    aria-hidden="true"
+                  />
+                  <span>Muat Ulang</span>
+                </button>
+              </div>
+
+              {adminAccessLoading && adminAccessEntries.length === 0 ? (
+                <LoadingSkeleton variant="list" count={3} label="Memuat riwayat akses admin..." />
+              ) : adminAccessError && adminAccessEntries.length === 0 ? (
+                <ErrorState
+                  error={adminAccessError}
+                  contextLabel="riwayat akses admin"
+                  onRetry={() => void loadAdminAccess()}
+                />
+              ) : adminAccessEntries.length === 0 ? (
+                <EmptyState
+                  compact
+                  icon={Shield}
+                  title="Belum ada akses administrator"
+                  description="Belum ada catatan akses administrator atau perubahan kredensial pada akun Anda."
+                />
+              ) : (
+                <div className="divide-y divide-[var(--border-subtle)] rounded-xl border border-[var(--border-subtle)] overflow-hidden">
+                  {adminAccessEntries.map((entry) => {
+                    const isFull = entry.mode === 'full';
+                    const isView = entry.mode === 'view';
+                    const title = formatAdminAccessEntryTitle(entry);
+                    const formattedTime = Number.isNaN(Date.parse(entry.timestamp))
+                      ? entry.timestamp
+                      : new Date(entry.timestamp).toLocaleString('id-ID', {
+                          day: 'numeric',
+                          month: 'short',
+                          year: 'numeric',
+                          hour: '2-digit',
+                          minute: '2-digit',
+                        });
+                    return (
+                      <div
+                        key={entry.id}
+                        className="p-4 bg-[var(--bg-surface)] hover:bg-[var(--bg-surface-2)]/50 transition-colors flex flex-col sm:flex-row sm:items-start justify-between gap-2.5 text-xs"
+                      >
+                        <div className="space-y-1 min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-semibold text-[var(--text-ink)]">{title}</span>
+                            {isFull && (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-[var(--semantic-danger-tint)] text-[var(--semantic-danger)]">
+                                <ShieldAlert className="w-3 h-3" aria-hidden="true" />
+                                Kendali penuh
+                              </span>
+                            )}
+                            {isView && (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-[var(--semantic-warning-tint)] text-[var(--semantic-warning)]">
+                                <Eye className="w-3 h-3" aria-hidden="true" />
+                                Mode Lihat
+                              </span>
+                            )}
+                            {entry.revertedAt && (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-[var(--semantic-success-tint)] text-[var(--semantic-success)]">
+                                Dipulihkan
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-[var(--text-ink-2)]">
+                            Oleh administrator: <strong className="font-medium">{entry.adminName}</strong>
+                          </p>
+                          {entry.reason && (
+                            <p className="text-[var(--text-ink-3)] leading-relaxed">
+                              Alasan: {entry.reason}
+                            </p>
+                          )}
+                        </div>
+                        <span className="font-mono-tabular text-[11px] text-[var(--text-ink-3)] whitespace-nowrap shrink-0">
+                          {formattedTime}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+          )}
+        </div>
       )}
 
       {/* Session Info */}
