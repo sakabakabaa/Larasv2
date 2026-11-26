@@ -218,7 +218,7 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
               type="button"
               onClick={() => setGroupBy('assignment')}
               className={`px-2.5 py-1 rounded-md font-medium ${
-                groupBy === 'assignment' ? 'bg-[#14181f] dark:bg-[#272e38] dark:border dark:border-[var(--border-strong)] text-white' : 'text-[var(--text-ink-2)]'
+                groupBy === 'assignment' ? 'bg-[var(--control-dark)] dark:border dark:border-[var(--border-strong)] text-[var(--on-control-dark)]' : 'text-[var(--text-ink-2)]'
               }`}
             >
               By Assignment
@@ -227,7 +227,7 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
               type="button"
               onClick={() => setGroupBy('course')}
               className={`px-2.5 py-1 rounded-md font-medium ${
-                groupBy === 'course' ? 'bg-[#14181f] dark:bg-[#272e38] dark:border dark:border-[var(--border-strong)] text-white' : 'text-[var(--text-ink-2)]'
+                groupBy === 'course' ? 'bg-[var(--control-dark)] dark:border dark:border-[var(--border-strong)] text-[var(--on-control-dark)]' : 'text-[var(--text-ink-2)]'
               }`}
             >
               By Course
@@ -242,7 +242,7 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
                   courseFilter === 'all' ? undefined : courseFilter
                 )
               }
-              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-medium bg-emerald-700 text-white hover:bg-emerald-800 whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-medium bg-[var(--semantic-success-solid)] text-[var(--on-success-solid)] hover:bg-[var(--semantic-success-solid-hover)] whitespace-nowrap"
             >
               <Send className="w-3.5 h-3.5" />
               Batch Publish ({unreleasedCount})
@@ -291,7 +291,7 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
                             className={`px-2 py-0.5 rounded-full text-[10px] font-medium whitespace-nowrap ${
                               sub.status === 'graded'
                                 ? 'bg-[var(--brand-tint)] text-[var(--brand-text)]'
-                                : 'bg-amber-100 text-[var(--semantic-warning)]'
+                                : 'bg-[var(--semantic-warning-tint)] text-[var(--semantic-warning)]'
                             }`}
                           >
                             {sub.status === 'graded' ? 'Draft Grade' : 'Submitted'}
@@ -333,7 +333,7 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
                     type="button"
                     disabled={aiBusy}
                     onClick={handleGenerateAiDraft}
-                    className="px-3 py-1.5 rounded-lg text-xs font-medium bg-amber-700 text-white hover:bg-amber-800 whitespace-nowrap shrink-0"
+                    className="px-3 py-1.5 rounded-lg text-xs font-medium bg-[var(--semantic-warning-solid)] text-[var(--on-warning-solid)] hover:bg-[var(--semantic-warning-solid-hover)] whitespace-nowrap shrink-0"
                   >
                     Re-Run AI Draft
                   </button>
@@ -545,7 +545,7 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
                       <button
                         type="button"
                         onClick={() => releaseSubmission(selectedSub.id)}
-                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-medium bg-emerald-700 text-white hover:bg-emerald-800 whitespace-nowrap"
+                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-medium bg-[var(--semantic-success-solid)] text-[var(--on-success-solid)] hover:bg-[var(--semantic-success-solid-hover)] whitespace-nowrap"
                       >
                         <Send className="w-3.5 h-3.5" />
                         Release Now

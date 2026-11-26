@@ -266,9 +266,9 @@ export const StudentPracticeView: React.FC<{ initialCourseId?: string }> = ({
                           onClick={() => !quizChecked && setQuizAnswers((prev) => ({ ...prev, [qIdx]: oIdx }))}
                           className={`w-full text-left px-3 py-2 rounded-lg border text-xs transition-colors ${
                             isCorrect
-                              ? 'bg-[var(--semantic-success-tint)] border-emerald-400 text-[var(--semantic-success)] font-medium'
+                              ? 'bg-[var(--semantic-success-tint)] border-[var(--semantic-success)]/50 text-[var(--semantic-success)] font-medium'
                               : isWrong
-                              ? 'bg-[var(--semantic-danger-tint)] border-rose-400 text-[var(--semantic-danger)]'
+                              ? 'bg-[var(--semantic-danger-tint)] border-[var(--semantic-danger)]/50 text-[var(--semantic-danger)]'
                               : chosen
                               ? 'bg-[var(--brand-tint)] border-[var(--brand-action)] text-[var(--text-ink)] font-medium'
                               : 'bg-[var(--bg-surface)] border-[var(--border-subtle)] text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)]'
@@ -291,7 +291,7 @@ export const StudentPracticeView: React.FC<{ initialCourseId?: string }> = ({
                 <button
                   type="button"
                   onClick={() => setQuizChecked(true)}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-medium bg-emerald-700 text-white hover:bg-emerald-800"
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-medium bg-[var(--semantic-success-solid)] text-[var(--on-success-solid)] hover:bg-[var(--semantic-success-solid-hover)]"
                 >
                   <CheckCircle2 className="w-4 h-4" />
                   Check Quiz Answers
@@ -346,7 +346,7 @@ export const StudentPracticeView: React.FC<{ initialCourseId?: string }> = ({
                   onClick={handleStartSpeechRecognition}
                   className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium ${
                     listening
-                      ? 'bg-rose-600 text-white'
+                      ? 'bg-[var(--semantic-danger-solid)] text-[var(--on-danger-solid)]'
                       : 'bg-[var(--brand-tint)] text-[var(--brand-text)] border border-[var(--brand-action)]/25 hover:bg-[var(--brand-tint)]'
                   }`}
                 >

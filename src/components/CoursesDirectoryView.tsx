@@ -115,7 +115,7 @@ export const CoursesDirectoryView: React.FC = () => {
               onClick={() => setFilterId(course.id)}
               className={`inline-flex items-center gap-2 px-4 py-2 rounded-full text-xs font-semibold transition-all whitespace-nowrap shrink-0 ${
                 active
-                  ? 'bg-[#14181f] dark:bg-[#272e38] dark:border dark:border-[var(--border-strong)] text-white shadow-[0_6px_16px_rgba(15,23,42,0.2)]'
+                  ? 'bg-[var(--control-dark)] dark:border dark:border-[var(--border-strong)] text-[var(--on-control-dark)] shadow-[0_6px_16px_rgba(15,23,42,0.2)]'
                   : 'bg-[var(--bg-surface)] text-[var(--text-ink-2)] shadow-[0_6px_18px_rgba(15,23,42,0.05)] hover:text-[var(--text-ink)]'
               }`}
             >
@@ -156,11 +156,11 @@ export const CoursesDirectoryView: React.FC = () => {
                   referrerPolicy="no-referrer"
                   className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
                 />
-                <div className="absolute inset-0 bg-gradient-to-t from-slate-950/75 via-slate-950/15 to-transparent" />
+                <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-black/15 to-transparent" />
 
                 <div className="absolute top-3 right-3 flex items-center gap-2">
                   {liveNow && (
-                    <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-semibold bg-[#22C55E] text-white shadow-sm">
+                    <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-semibold bg-[var(--semantic-success-solid)] text-[var(--on-success-solid)] shadow-sm">
                       <Radio className="w-3 h-3" />
                       Live Now
                     </span>
@@ -282,7 +282,7 @@ export const CoursesDirectoryView: React.FC = () => {
 
       {/* Create Course Modal */}
       {createOpen && (
-        <div className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-[var(--scrim)] backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-[var(--bg-surface)] rounded-[28px] shadow-2xl max-w-lg w-full overflow-hidden">
             <div className="px-6 py-5 border-b border-[var(--border-subtle)] flex items-center justify-between">
               <h2 className="text-base font-bold text-[var(--text-ink)]">Create New Course</h2>

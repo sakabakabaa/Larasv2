@@ -166,7 +166,7 @@ export const AnalyticsResearchView: React.FC = () => {
             {avgScorePct}%
           </p>
           <div className="mt-2.5 h-1.5 rounded-full bg-[var(--bg-surface-3)] overflow-hidden">
-            <div className="h-full bg-emerald-600 rounded-full" style={{ width: `${avgScorePct}%` }} />
+            <div className="h-full bg-[var(--semantic-success)] rounded-full" style={{ width: `${avgScorePct}%` }} />
           </div>
         </div>
         <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl p-5">
@@ -175,7 +175,7 @@ export const AnalyticsResearchView: React.FC = () => {
             {feedbackUptakePct}%
           </p>
           <div className="mt-2.5 h-1.5 rounded-full bg-[var(--bg-surface-3)] overflow-hidden">
-            <div className="h-full bg-amber-500 rounded-full" style={{ width: `${feedbackUptakePct}%` }} />
+            <div className="h-full bg-[var(--semantic-warning)] rounded-full" style={{ width: `${feedbackUptakePct}%` }} />
           </div>
         </div>
       </div>
@@ -227,7 +227,7 @@ export const AnalyticsResearchView: React.FC = () => {
               <div className="space-y-2.5">
                 {strugglingTopics.map((item, i) => (
                   <div key={i} className="p-3 rounded-lg bg-[var(--semantic-warning-tint)] border border-[var(--semantic-warning)]/30/80 text-xs">
-                    <p className="font-semibold text-amber-950">
+                    <p className="font-semibold text-[var(--text-ink)]">
                       {item.courseCode} · {item.assignmentTitle}
                     </p>
                     <p className="text-[var(--semantic-warning)] mt-0.5">{item.error}</p>
@@ -268,7 +268,7 @@ export const AnalyticsResearchView: React.FC = () => {
                       <div className="flex items-center gap-2">
                         <div className="w-24 h-1.5 rounded-full bg-[var(--bg-surface-3)] overflow-hidden">
                           <div
-                            className="h-full bg-emerald-600 rounded-full"
+                            className="h-full bg-[var(--semantic-success)] rounded-full"
                             style={{ width: `${s.feedbackUptakeRate}%` }}
                           />
                         </div>
