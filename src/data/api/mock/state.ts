@@ -210,6 +210,10 @@ export class MockStore {
     return this.fixedMode ?? getActiveMockMode();
   }
 
+  isEmptyMode(): boolean {
+    return this.getMode() === 'empty';
+  }
+
   async simulateLatency(): Promise<void> {
     const mode = this.getMode();
     const [minMs, maxMs] = this.latencyRangeMs;
@@ -246,6 +250,28 @@ export class MockStore {
         code: 'UNAUTHORIZED',
         status: 401,
         message: 'Sesi Anda telah berakhir (simulasi ?mock=expired). Silakan masuk kembali.',
+      });
+    }
+    if (mode === 'forbidden' && options.requiresAuth !== false) {
+      return new ApiError({
+        code: 'FORBIDDEN',
+        status: 403,
+        message: 'Anda tidak memiliki izin untuk mengakses data ini.',
+      });
+    }
+    if (mode === 'not_found' && options.requiresAuth !== false) {
+      return new ApiError({
+        code: 'NOT_FOUND',
+        status: 404,
+        message: 'Data yang diminta tidak ditemukan.',
+      });
+    }
+    if (mode === 'rate_limit') {
+      return new ApiError({
+        code: 'RATE_LIMITED',
+        status: 429,
+        retryAfterMs: 5000,
+        message: 'Terlalu banyak permintaan. Tunggu sebentar sebelum mencoba lagi.',
       });
     }
     if (mode === 'conflict' && options.isMutation) {

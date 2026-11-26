@@ -5,10 +5,34 @@ import { MockStore } from './state';
 export function createMockCoursesApi(store: MockStore): CoursesApi {
   return {
     getWorkspace() {
-      return store.runQuery(() => JSON.parse(JSON.stringify(store.workspace)));
+      return store.runQuery(() => {
+        if (store.isEmptyMode()) {
+          return {
+            courses: [],
+            lessons: [],
+            assignments: [],
+            submissions: [],
+            releaseHistory: [],
+            liveSessions: [],
+            attendance: [],
+            files: [],
+            folders: [],
+            recommendations: [],
+            agentTasks: [],
+            announcements: [],
+            qaPosts: [],
+            exams: [],
+            students: [],
+            remindedKeys: {},
+          };
+        }
+        return JSON.parse(JSON.stringify(store.workspace));
+      });
     },
     list(params) {
-      return store.runQuery(() => paginateArray(store.workspace.courses, params));
+      return store.runQuery(() =>
+        paginateArray(store.isEmptyMode() ? [] : store.workspace.courses, params)
+      );
     },
     create(input, requestId) {
       return store.runMutation('courses.create', requestId, () => {

@@ -4,7 +4,11 @@ export type MockFailureMode =
   | 'offline'
   | 'error'
   | 'conflict'
-  | 'expired';
+  | 'expired'
+  | 'empty'
+  | 'forbidden'
+  | 'not_found'
+  | 'rate_limit';
 
 export interface DataLayerConfig {
   useMock: boolean;
@@ -18,6 +22,10 @@ const VALID_MODES = new Set<MockFailureMode>([
   'error',
   'conflict',
   'expired',
+  'empty',
+  'forbidden',
+  'not_found',
+  'rate_limit',
 ]);
 
 let overrideConfig: DataLayerConfig | null = null;
@@ -52,6 +60,12 @@ export function parseMockQueryParam(search: string): DataLayerConfig | null {
   }
   if (val === '' || val === '1' || val === 'true' || val === 'normal') {
     return { useMock: true, mockMode: 'normal' };
+  }
+  if (val === 'ratelimit' || val === 'rate-limit') {
+    return { useMock: true, mockMode: 'rate_limit' };
+  }
+  if (val === 'notfound' || val === 'not-found') {
+    return { useMock: true, mockMode: 'not_found' };
   }
   if (VALID_MODES.has(val as MockFailureMode)) {
     return { useMock: true, mockMode: val as MockFailureMode };

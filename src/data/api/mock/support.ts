@@ -60,10 +60,11 @@ export function createMockSupportApi(store: MockStore): SupportApi {
     },
     listInbox(params) {
       return store.runQuery(() => {
-        const paged = paginateArray(store.supportInbox, params);
+        const items = store.isEmptyMode() ? [] : store.supportInbox;
+        const paged = paginateArray(items, params);
         return {
           ...paged,
-          conversations: JSON.parse(JSON.stringify(store.supportInbox)),
+          conversations: JSON.parse(JSON.stringify(items)),
           maxActiveLimit: 3,
         };
       });

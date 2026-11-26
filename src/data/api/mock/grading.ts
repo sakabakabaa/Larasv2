@@ -6,6 +6,9 @@ export function createMockGradingApi(store: MockStore): GradingApi {
   return {
     listQueue(params) {
       return store.runQuery(() => {
+        if (store.isEmptyMode()) {
+          return paginateArray([], params);
+        }
         const queue = store.workspace.submissions.filter((s) => {
           if (s.status !== 'submitted' && !(s.status === 'graded' && !s.released)) return false;
           if (params?.courseId && s.courseId !== params.courseId) return false;
