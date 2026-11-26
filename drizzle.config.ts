@@ -6,7 +6,7 @@ export default defineConfig({
   out: './drizzle',
   dialect: 'postgresql',
   dbCredentials: {
-    url: process.env.DATABASE_URL || 'postgresql://localhost:5432/alder_lms',
+    url: process.env.DATABASE_URL || 'postgresql://localhost:5432/larasv2',
   },
   verbose: true,
   strict: true,

@@ -184,7 +184,7 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({ courseId, sessionI
       }
     };
     const onStorage = (event: StorageEvent) => { if (event.key === draftKey && event.newValue) setEditingElsewhere(true); };
-    const channel = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel(`alder-live:${draftKey}`) : null;
+    const channel = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel(`larasv2-live:${draftKey}`) : null;
     channel?.postMessage({ type: 'editing', at: Date.now() });
     if (channel) channel.onmessage = (event) => { if (event.data?.type === 'editing') setEditingElsewhere(true); };
     window.addEventListener('online', onOnline);

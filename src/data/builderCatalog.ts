@@ -514,7 +514,7 @@ export function hydrateLessonToElements(lesson: Lesson): ActivityElement[] {
         points: 0,
         layoutWidth: 'full',
         linkLabel: `Download ${att.name}`,
-        linkUrl: 'https://alder.edu/materials',
+        linkUrl: 'https://larasv2.test/materials',
       });
     });
   }

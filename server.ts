@@ -93,7 +93,7 @@ app.set('trust proxy', serverConfig.trustedProxyCount);
 app.use('/api/support/guest', express.json({ limit: '32kb' }));
 app.use(express.json({ limit: '15mb' }));
 
-const SESSION_COOKIE = 'alder_session';
+const SESSION_COOKIE = 'larasv2_session';
 const ONE_YEAR_SECONDS = 365 * 24 * 60 * 60;
 
 interface AuthedRequest extends Request {
@@ -150,7 +150,7 @@ function extractToken(req: Request): string | undefined {
 function verifyCsrfIfCookieAuth(req: Request, res: Response, next: NextFunction) {
   if (['GET', 'HEAD', 'OPTIONS'].includes(req.method)) return next();
   if (req.headers.authorization?.startsWith('Bearer ')) return next();
-  if (req.headers['x-requested-with'] === 'LarasApp' || req.headers['x-requested-with'] === 'AlderApp') return next();
+  if (req.headers['x-requested-with'] === 'LarasApp') return next();
   const origin = req.headers.origin;
   const host = (req.headers['x-forwarded-host'] as string) || req.headers.host;
   if (origin && host) {
@@ -271,7 +271,7 @@ app.get('/api/health', async (_req, res) => {
     res.json({
       status: 'ok',
       db: 'ok',
-      service: 'alder-lms',
+      service: 'larasv2',
       uptimeSeconds: Math.round(process.uptime()),
       timestamp: new Date().toISOString(),
       aiConfigured: Boolean(process.env.GEMINI_API_KEY),
@@ -281,7 +281,7 @@ app.get('/api/health', async (_req, res) => {
     res.status(503).json({
       status: 'degraded',
       db: 'error',
-      service: 'alder-lms',
+      service: 'larasv2',
       timestamp: new Date().toISOString(),
     });
   }

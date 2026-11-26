@@ -43,7 +43,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialResetToken }) => {
   const [mode, setMode] = useState<'login' | 'forgot' | 'reset'>(
     initialResetToken ? 'reset' : 'login'
   );
-  const [identifier, setIdentifier] = useState('elena.rostova@alder.ac.id');
+  const [identifier, setIdentifier] = useState('elena.rostova@larasv2.test');
   const [password, setPassword] = useState('');
   const [bootstrapPassword, setBootstrapPassword] = useState('');
   const [bootstrapRole, setBootstrapRole] = useState<UserRole>('dosen');
@@ -394,7 +394,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialResetToken }) => {
 
               <p className="text-xs text-[var(--text-ink-3)] leading-relaxed">
                 This password is hashed with scrypt on the server and unlocks both seeded accounts (
-                <span className="font-mono-tabular text-[var(--text-ink-2)]">elena.rostova@alder.ac.id</span> and NIM{' '}
+                <span className="font-mono-tabular text-[var(--text-ink-2)]">elena.rostova@larasv2.test</span> and NIM{' '}
                 <span className="font-mono-tabular text-[var(--text-ink-2)]">230610042</span>) so you can sign out and test
                 both roles anytime.
               </p>
@@ -406,7 +406,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialResetToken }) => {
                 <span className="text-[var(--text-ink-3)]">Account:</span>
                 <button
                   type="button"
-                  onClick={() => setIdentifier('elena.rostova@alder.ac.id')}
+                  onClick={() => setIdentifier('elena.rostova@larasv2.test')}
                   className="px-2.5 py-1 rounded-lg bg-[var(--bg-surface-2)] hover:bg-[var(--bg-surface-3)] border border-[var(--border-subtle)] text-[var(--text-ink-2)] hover:text-[var(--text-ink)] font-medium transition-colors"
                 >
                   Dosen (Dr. Elena)

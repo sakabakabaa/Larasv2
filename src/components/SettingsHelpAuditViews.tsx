@@ -514,7 +514,7 @@ export const AuditLogsView: React.FC = () => {
   const visibleLogs = logs.filter((l) => catFilter === 'all' || l.category === catFilter);
 
   const handleExport = () => {
-    downloadTextFile('alder_audit_logs.json', JSON.stringify(visibleLogs, null, 2), 'application/json');
+    downloadTextFile('larasv2_audit_logs.json', JSON.stringify(visibleLogs, null, 2), 'application/json');
     pushToast('Exported audit logs JSON', 'success');
   };
 

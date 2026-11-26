@@ -29,7 +29,7 @@ export function getServerConfig(): ServerConfig {
   const databaseUrl = process.env.DATABASE_URL?.trim() || null;
   const supabaseUrl = process.env.SUPABASE_URL?.trim() || null;
   const supabaseServiceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim() || null;
-  const supabaseStorageBucket = process.env.SUPABASE_STORAGE_BUCKET?.trim() || 'alder-files';
+  const supabaseStorageBucket = process.env.SUPABASE_STORAGE_BUCKET?.trim() || 'larasv2-files';
   const seedDbEnabled = process.env.SEED_DB === 'true';
   const trustedProxyCount = parseTrustedProxyCount(process.env.TRUSTED_PROXY_COUNT, 1);
   const appBaseUrl = process.env.APP_BASE_URL?.trim() || null;

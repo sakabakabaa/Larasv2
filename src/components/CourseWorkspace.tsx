@@ -238,7 +238,7 @@ export const CourseWorkspace: React.FC<CourseWorkspaceProps> = ({
               aria-label="Course lesson milestone path"
             >
               <defs>
-                <linearGradient id="alderPathGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+                <linearGradient id="larasv2PathGrad" x1="0%" y1="0%" x2="100%" y2="0%">
                   <stop offset="0%" stopColor="var(--semantic-success)" />
                   <stop offset="55%" stopColor="var(--semantic-warning)" />
                   <stop offset="100%" stopColor="var(--border-strong)" />
@@ -265,7 +265,7 @@ export const CourseWorkspace: React.FC<CourseWorkspaceProps> = ({
                   <path
                     d={svgCurvePath}
                     fill="none"
-                    stroke="url(#alderPathGrad)"
+                    stroke="url(#larasv2PathGrad)"
                     strokeWidth="3.5"
                     strokeLinecap="round"
                     strokeDasharray="1 0"

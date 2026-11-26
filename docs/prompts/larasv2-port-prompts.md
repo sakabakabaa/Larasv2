@@ -1,11 +1,11 @@
-# Prompts: port Laras behaviour into Alder (Larasv2)
+# Prompts: port Laras behaviour into Larasv2
 
 How to use: paste PREAMBLE first, then one prompt per turn, in order. Check each one works before the next. Each prompt keeps the current UI and changes behaviour only.
 
 ## PREAMBLE (paste once at the start of the session)
 
 ```
-You are working on the existing Alder app (React + Vite + Express, files: server.ts, server/authStore.ts, server/security.ts, server/aiService.ts, src/context/LMSContext.tsx, src/data/seedData.ts, src/types/lms.ts). I will give you a series of tasks that port proven behaviour from an older production app called Laras. Rules for every task:
+You are working on the existing Larasv2 app (React + Vite + Express, files: server.ts, server/authStore.ts, server/security.ts, server/aiService.ts, src/context/LMSContext.tsx, src/data/seedData.ts, src/types/lms.ts). I will give you a series of tasks that port proven behaviour from an older production app called Laras. Rules for every task:
 - Keep the current UI, layout, components and visual style. Change behaviour, data flow and server code only; touch UI only where a task says so.
 - Every change must work end to end (UI -> API -> storage) and survive a server restart and a page reload.
 - Server code is the source of truth: validate every input on the server, check the caller's role and ownership of the record, return plain JSON errors, never trust ids sent by the client.

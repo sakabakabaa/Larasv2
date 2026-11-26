@@ -1,7 +1,7 @@
 export interface LiveDraft { answers: Record<string, unknown>; baseRevision: number; pendingRequestId?: string; updatedAt: number; }
 const safePart = (value: string) => encodeURIComponent(value.trim()).replace(/%/g, '_');
 export function liveDraftKey(userId: string | null | undefined, sessionId: string): string | null {
-  return userId && sessionId ? `alder-live-draft:${safePart(userId)}:${safePart(sessionId)}` : null;
+  return userId && sessionId ? `larasv2-live-draft:${safePart(userId)}:${safePart(sessionId)}` : null;
 }
 export function readLiveDraft(storage: Pick<Storage, 'getItem'> | null, key: string): LiveDraft | null {
   try {

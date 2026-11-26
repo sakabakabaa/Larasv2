@@ -125,8 +125,8 @@ export async function safeApiCall<T>(fn: () => Promise<T>): Promise<Result<T>> {
 // ==========================================
 // CROSS-TAB AUTH SYNCHRONIZATION
 // ==========================================
-const AUTH_CHANNEL_NAME = 'alder-auth-sync';
-const AUTH_STORAGE_KEY = 'alder:auth-sync-event';
+const AUTH_CHANNEL_NAME = 'larasv2-auth-sync';
+const AUTH_STORAGE_KEY = 'larasv2:auth-sync-event';
 
 export type AuthSyncEventType = 'login' | 'logout' | 'switch' | 'refresh';
 

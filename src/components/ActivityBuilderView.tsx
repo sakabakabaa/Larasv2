@@ -189,7 +189,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
     return [];
   }, [targetType, liveSession, lesson, assignment]);
 
-  const draftStorageKey = `alder:builder-draft:${targetType}:${resolvedId}`;
+  const draftStorageKey = `larasv2:builder-draft:${targetType}:${resolvedId}`;
   const [localElements, setLocalElements] = useState<ActivityElement[] | null>(null);
   const baseElementsRef = useRef<ActivityElement[]>(hydratedInitial);
   const serverRevisionRef = useRef<number | undefined>(liveSession?.revision);
@@ -462,7 +462,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
   useEffect(() => {
     const channel =
       typeof BroadcastChannel !== 'undefined'
-        ? new BroadcastChannel(`alder-builder:${targetType}:${resolvedId}`)
+        ? new BroadcastChannel(`larasv2-builder:${targetType}:${resolvedId}`)
         : null;
     if (channel) {
       channel.onmessage = (event) => {
@@ -688,7 +688,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
   const handleStartDragNew = (e: React.DragEvent, type: ActivityElementType) => {
     const payload: DragPayload = { kind: 'new', elementType: type };
     dragRef.current = payload;
-    e.dataTransfer.setData('application/x-alder-builder', JSON.stringify(payload));
+    e.dataTransfer.setData('application/x-larasv2-builder', JSON.stringify(payload));
     e.dataTransfer.effectAllowed = 'copy';
     setIsDragging(true);
   };
@@ -696,7 +696,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
   const handleStartDragExisting = (e: React.DragEvent, elementId: string) => {
     const payload: DragPayload = { kind: 'move', elementId };
     dragRef.current = payload;
-    e.dataTransfer.setData('application/x-alder-builder', JSON.stringify(payload));
+    e.dataTransfer.setData('application/x-larasv2-builder', JSON.stringify(payload));
     e.dataTransfer.effectAllowed = 'move';
     setIsDragging(true);
   };
@@ -711,7 +711,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
   const readDragPayload = (e: React.DragEvent): DragPayload | null => {
     if (dragRef.current) return dragRef.current;
     try {
-      const raw = e.dataTransfer.getData('application/x-alder-builder');
+      const raw = e.dataTransfer.getData('application/x-larasv2-builder');
       if (raw) return JSON.parse(raw) as DragPayload;
     } catch {
       return null;

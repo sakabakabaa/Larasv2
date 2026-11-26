@@ -35,7 +35,7 @@ test('SlidingWindowRateLimiter enforces 300 attempts per 5 minutes independently
 
   for (let i = 0; i < 300; i++) {
     const res = limiter.consumeAll(
-      ['ip:203.0.113.5', 'id:student@alder.ac.id'],
+      ['ip:203.0.113.5', 'id:student@larasv2.test'],
       LOGIN_RATE_LIMIT_MAX,
       LOGIN_RATE_LIMIT_WINDOW_MS
     );
@@ -44,7 +44,7 @@ test('SlidingWindowRateLimiter enforces 300 attempts per 5 minutes independently
 
   // 301st attempt on same IP + identifier must be rejected
   const blockedSame = limiter.consumeAll(
-    ['ip:203.0.113.5', 'id:student@alder.ac.id'],
+    ['ip:203.0.113.5', 'id:student@larasv2.test'],
     LOGIN_RATE_LIMIT_MAX,
     LOGIN_RATE_LIMIT_WINDOW_MS
   );
@@ -53,7 +53,7 @@ test('SlidingWindowRateLimiter enforces 300 attempts per 5 minutes independently
 
   // Same IP with a DIFFERENT identifier is still blocked because IP hit 300
   const blockedIp = limiter.consumeAll(
-    ['ip:203.0.113.5', 'id:other@alder.ac.id'],
+    ['ip:203.0.113.5', 'id:other@larasv2.test'],
     LOGIN_RATE_LIMIT_MAX,
     LOGIN_RATE_LIMIT_WINDOW_MS
   );
@@ -61,7 +61,7 @@ test('SlidingWindowRateLimiter enforces 300 attempts per 5 minutes independently
 
   // DIFFERENT IP with the SAME identifier is still blocked because identifier hit 300
   const blockedId = limiter.consumeAll(
-    ['ip:198.51.100.8', 'id:student@alder.ac.id'],
+    ['ip:198.51.100.8', 'id:student@larasv2.test'],
     LOGIN_RATE_LIMIT_MAX,
     LOGIN_RATE_LIMIT_WINDOW_MS
   );
@@ -69,7 +69,7 @@ test('SlidingWindowRateLimiter enforces 300 attempts per 5 minutes independently
 
   // Unrelated IP + identifier is unaffected
   const unrelated = limiter.consumeAll(
-    ['ip:198.51.100.8', 'id:other@alder.ac.id'],
+    ['ip:198.51.100.8', 'id:other@larasv2.test'],
     LOGIN_RATE_LIMIT_MAX,
     LOGIN_RATE_LIMIT_WINDOW_MS
   );
@@ -78,7 +78,7 @@ test('SlidingWindowRateLimiter enforces 300 attempts per 5 minutes independently
   // Advance clock past 5 minutes -> window resets
   now += LOGIN_RATE_LIMIT_WINDOW_MS + 1;
   const afterWindow = limiter.consumeAll(
-    ['ip:203.0.113.5', 'id:student@alder.ac.id'],
+    ['ip:203.0.113.5', 'id:student@larasv2.test'],
     LOGIN_RATE_LIMIT_MAX,
     LOGIN_RATE_LIMIT_WINDOW_MS
   );
@@ -179,7 +179,7 @@ test('reset token claim race, expiry, release-on-failure, session rotation, and 
     id: 'test-stu-001',
     role: 'mahasiswa',
     name: 'Test Student',
-    email: 'test.student@alder.ac.id',
+    email: 'test.student@larasv2.test',
     nim: '230999001',
     initials: 'TS',
     language: 'en',

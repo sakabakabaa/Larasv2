@@ -19,7 +19,7 @@ test('POST /api/auth/recovery-email accepts both email and legacy recoveryEmail 
       id: 'rec-user-1',
       role: 'mahasiswa',
       name: 'Recovery Student',
-      email: 'rec.student@alder.ac.id',
+      email: 'rec.student@larasv2.test',
       nim: '2400001',
       initials: 'RS',
     });

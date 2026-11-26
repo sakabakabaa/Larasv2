@@ -1,4 +1,4 @@
-# Larasv2 (Alder) checklist
+# Larasv2 checklist
 
 Source: the prompt files in `~/laras-demo` (`larasv2-port-prompts.md`, `larasv2-ui-first-prompts.md`, `larasv2-theme-prompt.md`) compared with `origin/main` on 2026-11-25. Status comes from reading code, not from running the app.
 

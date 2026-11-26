@@ -27,8 +27,8 @@ delete process.env.DATABASE_URL;
 test('rosterLogic parses CSV/TSV, validates rows, encodes cursors, generates random OTPs, and builds formula-safe CSV', () => {
   const raw = [
     'NIM, Name, Email, Language',
-    '2401001, Siti Rahma, siti@alder.ac.id, id',
-    '2401002\tLukas Weber\tlukas@alder.ac.id\tde',
+    '2401001, Siti Rahma, siti@larasv2.test, id',
+    '2401002\tLukas Weber\tlukas@larasv2.test\tde',
     'BAD, Short, not-an-email, xx',
   ].join('\n');
 
@@ -69,7 +69,7 @@ test('rosterLogic parses CSV/TSV, validates rows, encodes cursors, generates ran
 
   // CSV formula injection neutralization on untrusted name while keeping OTP intact
   const csv = buildOneTimePasswordsCsv([
-    { nim: '2401001', name: '=CMD("calc")', email: 'a@alder.ac.id', oneTimePassword: otp1 },
+    { nim: '2401001', name: '=CMD("calc")', email: 'a@larasv2.test', oneTimePassword: otp1 },
   ]);
   assert.ok(csv.includes(`"'=CMD(""calc"")"`));
   assert.ok(csv.includes(otp1));
@@ -92,7 +92,7 @@ test('roster activation: 450 rows in 3 batches with failure in batch 2, concurre
       id: 'dos-alpha',
       role: 'dosen',
       name: 'Dr. Alpha',
-      email: 'alpha@alder.ac.id',
+      email: 'alpha@larasv2.test',
       initials: 'DA',
       language: 'en',
       passwordHash: lecturerHash,
@@ -104,7 +104,7 @@ test('roster activation: 450 rows in 3 batches with failure in batch 2, concurre
       id: 'dos-beta',
       role: 'dosen',
       name: 'Dr. Beta',
-      email: 'beta@alder.ac.id',
+      email: 'beta@larasv2.test',
       initials: 'DB',
       language: 'id',
       passwordHash: lecturerHash,
@@ -165,7 +165,7 @@ test('roster activation: 450 rows in 3 batches with failure in batch 2, concurre
         rowIndex: n,
         nim,
         name: `Student ${n}`,
-        email: `student.${n}@alder.ac.id`,
+        email: `student.${n}@larasv2.test`,
         language: (n % 3 === 0 ? 'de' : n % 2 === 0 ? 'en' : 'id') as 'id' | 'en' | 'de',
       };
     });
@@ -333,7 +333,7 @@ test('roster activation: 450 rows in 3 batches with failure in batch 2, concurre
       enrollmentsRepo.activateStudentByNimAtomic({
         nim: raceNim,
         name: 'Concurrent Student',
-        email: 'concurrent@alder.ac.id',
+        email: 'concurrent@larasv2.test',
         language: 'id',
         lecturer: alpha,
         courseId: 'course-alpha',
@@ -341,7 +341,7 @@ test('roster activation: 450 rows in 3 batches with failure in batch 2, concurre
       enrollmentsRepo.activateStudentByNimAtomic({
         nim: raceNim,
         name: 'Concurrent Student',
-        email: 'concurrent@alder.ac.id',
+        email: 'concurrent@larasv2.test',
         language: 'en',
         lecturer: beta,
         courseId: 'course-beta',

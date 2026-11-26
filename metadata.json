@@ -1,5 +1,5 @@
 {
-  "name": "Alder",
+  "name": "Larasv2",
   "description": "A calm, modern university learning management system for students and instructors.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]

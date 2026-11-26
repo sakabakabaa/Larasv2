@@ -132,7 +132,7 @@ export function createMockAuthApi(store: MockStore): AuthApi {
         () => ({
           message: `Email verified (${token.slice(0, 6)}).`,
           purpose: 'recovery_email',
-          email: store.currentUser?.recoveryEmail ?? 'user@alder.ac.id',
+          email: store.currentUser?.recoveryEmail ?? 'user@larasv2.test',
         }),
         { requiresAuth: false }
       );

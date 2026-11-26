@@ -1,4 +1,4 @@
-# Theme prompt for Alder (Larasv2): Laras colours via tokens
+# Theme prompt for Larasv2: Laras colours via tokens
 
 Run after the PREAMBLE from larasv2-port-prompts.md. Upload the logo files first (laras-lockup.png, laras-lockup-dark-bg.png, laras-mark.png, laras-leaf-mark.webp, favicon files from /home/t3/laras-demo/brand/) so the model can reference them; the colour values are written out below so nothing needs to be looked up.
 

@@ -1,4 +1,4 @@
-# UI-first prompts for Alder (Larasv2)
+# UI-first prompts for Larasv2
 
 Paste PREAMBLE from larasv2-port-prompts.md first (but ignore its line "every change must survive a restart"; for these three tasks data stays mock). Run A, then B, then C. Check each before the next.
 

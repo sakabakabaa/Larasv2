@@ -11,7 +11,7 @@ export interface MinimalStorage {
 }
 
 export function getRecoverySnoozeKey(userId: string): string {
-  return `alder:recovery-snooze:${userId}`;
+  return `larasv2:recovery-snooze:${userId}`;
 }
 
 function resolveDefaultStorage(): MinimalStorage | null {

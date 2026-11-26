@@ -125,7 +125,7 @@ export function createMockRosterApi(store: MockStore): RosterApi {
             id: `stu-${row.nim.trim()}`,
             nim: row.nim.trim(),
             name: row.name.trim(),
-            email: row.email ?? `${row.nim.trim().toLowerCase()}@alder.ac.id`,
+            email: row.email ?? `${row.nim.trim().toLowerCase()}@larasv2.test`,
             major: row.major ?? 'General Studies',
             year: 'Semester 1',
             initials: row.name
