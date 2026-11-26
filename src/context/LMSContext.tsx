@@ -188,6 +188,7 @@ interface LMSContextValue {
   // Course, RPS, Roster, Attendance actions (API-first with rollback)
   createCourse: (input: NewCourseInput) => Promise<Course | null>;
   updateCourseRPS: (courseId: string, sections: CourseSection[]) => Promise<void>;
+  resolveCourseRpsDiff: (courseId: string, proposed: CourseSection[], decisions: Record<string, 'accept' | 'reject'>) => Promise<CourseSection[] | null>;
   updateCourseAILimits: (courseId: string, limits: StudentAILimits) => Promise<void>;
   incrementStudentAIUsage: (courseId: string, usedToday?: number) => void;
   syncStudentsFromRoster: (newStudents: Partial<StudentProfile>[]) => void;
@@ -1003,6 +1004,35 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       } catch (err) {
         setCourses(prevSnapshot);
         pushToast(err instanceof Error ? err.message : 'Failed to save RPS plan.', 'error');
+      }
+    },
+    [courses, pushToast]
+  );
+
+  const resolveCourseRpsDiff = useCallback(
+    async (
+      courseId: string,
+      proposed: CourseSection[],
+      decisions: Record<string, 'accept' | 'reject'>
+    ): Promise<CourseSection[] | null> => {
+      const prevSnapshot = courses;
+      try {
+        const data = await apiRequest<{ courseId: string; sections: CourseSection[] }>(
+          `/api/courses/${encodeURIComponent(courseId)}/rps/diff/resolve`,
+          {
+            method: 'POST',
+            body: { proposed, decisions },
+          }
+        );
+        setCourses((prev) =>
+          prev.map((c) => (c.id === courseId ? { ...c, sections: data.sections } : c))
+        );
+        pushToast('RPS diff decisions applied', 'success');
+        return data.sections;
+      } catch (err) {
+        setCourses(prevSnapshot);
+        pushToast(err instanceof Error ? err.message : 'Failed to apply RPS diff.', 'error');
+        return null;
       }
     },
     [courses, pushToast]
@@ -2466,6 +2496,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     getCourseAIContext,
     createCourse,
     updateCourseRPS,
+    resolveCourseRpsDiff,
     updateCourseAILimits,
     incrementStudentAIUsage,
     syncStudentsFromRoster,

@@ -40,6 +40,7 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
     addLesson,
     postAnnouncement,
     updateCourseRPS,
+    resolveCourseRpsDiff,
     updateCourseAILimits,
     navigate,
     pushToast,
@@ -81,6 +82,12 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
   const [syllabusOpen, setSyllabusOpen] = useState(false);
   const [importSyllabusOpen, setImportSyllabusOpen] = useState(false);
   const [importSyllabusText, setImportSyllabusText] = useState('');
+  const [rpsDiffChanges, setRpsDiffChanges] = useState<{ id: string; before?: CourseSection; after?: CourseSection }[]>([]);
+  const [rpsProposedSections, setRpsProposedSections] = useState<CourseSection[]>([]);
+  const [rpsDecisions, setRpsDecisions] = useState<Record<string, 'accept' | 'reject'>>({});
+  const [coverageRows, setCoverageRows] = useState<
+    { code: string; cplCode: string; description: string; assessed: boolean; sections: { id: string; week: number; assessmentNote: string }[] }[] | null
+  >(null);
   const [aiSyllabusBusy, setAiSyllabusBusy] = useState(false);
   const [aiSyllabusDraft, setAiSyllabusDraft] = useState<string | null>(null);
   const [aiSyllabusSources, setAiSyllabusSources] = useState<{ fileId: string; fileName: string }[]>([]);
@@ -88,6 +95,23 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
   const [weekTitle, setWeekTitle] = useState('');
   const [weekTopic, setWeekTopic] = useState('');
   const [weekGoal, setWeekGoal] = useState(course.cpmkOutcomes[0]?.code ?? 'Goal-1');
+
+  useEffect(() => {
+    if (!syllabusOpen || role !== 'dosen') return;
+    let cancelled = false;
+    apiRequest<{
+      coverage: { code: string; cplCode: string; description: string; assessed: boolean; sections: { id: string; week: number; assessmentNote: string }[] }[];
+    }>(`/api/courses/${encodeURIComponent(course.id)}/rps/coverage`)
+      .then((data) => {
+        if (!cancelled) setCoverageRows(data.coverage);
+      })
+      .catch(() => {
+        if (!cancelled) setCoverageRows(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [syllabusOpen, role, course.id, course.sections]);
 
   const firstIncompleteId = courseLessons.find((l) => !l.completed)?.id;
 
@@ -140,6 +164,55 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
     updateCourseRPS(course.id, [...course.sections, ...imported]);
     setImportSyllabusOpen(false);
     setImportSyllabusText('');
+  };
+
+  const handlePreviewRpsDiff = async () => {
+    if (!importSyllabusText.trim()) return;
+    const lines = importSyllabusText.split('\n').map((l) => l.trim()).filter(Boolean);
+    const nextSections = [...course.sections];
+    lines.forEach((line, i) => {
+      const [titlePart, topicPart, assessPart] = line.split('|').map((s) => s.trim());
+      if (i < nextSections.length) {
+        nextSections[i] = {
+          ...nextSections[i],
+          title: titlePart || nextSections[i].title,
+          topic: topicPart || nextSections[i].topic,
+          ...(assessPart !== undefined ? { assessmentNote: assessPart } : {}),
+        };
+      } else {
+        nextSections.push({
+          id: `sec-diff-${Date.now()}-${i}`,
+          week: nextSections.length + 1,
+          title: titlePart || `Week ${nextSections.length + 1}`,
+          topic: topicPart || 'Proposed update',
+          cpmkCodes: [course.cpmkOutcomes[0]?.code ?? 'Goal-1'],
+          learningActivity: 'Live class & guided exercise',
+          assessmentNote: assessPart ?? 'Quick check-in',
+        });
+      }
+    });
+    try {
+      const data = await apiRequest<{ changes: { id: string; before?: CourseSection; after?: CourseSection }[] }>(
+        `/api/courses/${encodeURIComponent(course.id)}/rps/diff`,
+        { method: 'POST', body: { sections: nextSections } }
+      );
+      setRpsProposedSections(nextSections);
+      setRpsDiffChanges(data.changes);
+      setRpsDecisions(Object.fromEntries(data.changes.map((c) => [c.id, 'accept'])));
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : 'Could not compute RPS diff.', 'error');
+    }
+  };
+
+  const handleApplyRpsDiff = async () => {
+    const applied = await resolveCourseRpsDiff(course.id, rpsProposedSections, rpsDecisions);
+    if (applied) {
+      setRpsDiffChanges([]);
+      setRpsProposedSections([]);
+      setRpsDecisions({});
+      setImportSyllabusOpen(false);
+      setImportSyllabusText('');
+    }
   };
 
   const handleAddSyllabusSection = (e: React.FormEvent) => {
@@ -535,37 +608,92 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
 
               <div className="overflow-x-auto rounded-xl border border-[var(--border-subtle)]">
                 <table className="w-full text-left text-xs">
-                  <caption className="px-3 py-2 text-left font-semibold text-[var(--text-ink-2)]">Assessment coverage</caption>
-                  <thead className="bg-[var(--bg-canvas)] text-[var(--text-ink-3)]"><tr><th className="px-3 py-2">CPMK</th><th className="px-3 py-2">CPL</th><th className="px-3 py-2">Coverage</th></tr></thead>
-                  <tbody>{course.cpmkOutcomes.map((outcome) => {
-                    const linked = course.sections.filter((section) => outcome.linkedSectionIds.includes(section.id));
-                    const assessed = linked.some((section) => Boolean(section.assessmentNote?.trim()));
-                    return <tr key={outcome.code} className="border-t border-[var(--border-subtle)]"><th className="px-3 py-2 font-medium">{outcome.code}</th><td className="px-3 py-2">{outcome.cplCode}</td><td className="px-3 py-2">{assessed ? 'Assessed' : 'No assessment'}</td></tr>;
-                  })}</tbody>
+                  <caption className="px-3 py-2 text-left font-semibold text-[var(--text-ink-2)]">
+                    CPL / CPMK Assessment Coverage
+                  </caption>
+                  <thead className="bg-[var(--bg-canvas)] text-[var(--text-ink-3)]">
+                    <tr>
+                      <th className="px-3 py-2">CPMK</th>
+                      <th className="px-3 py-2">CPL</th>
+                      <th className="px-3 py-2">Weeks</th>
+                      <th className="px-3 py-2">Coverage</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {(coverageRows ??
+                      course.cpmkOutcomes.map((outcome) => {
+                        const linked = course.sections.filter(
+                          (section) =>
+                            outcome.linkedSectionIds.includes(section.id) ||
+                            section.cpmkCodes?.includes(outcome.code)
+                        );
+                        return {
+                          code: outcome.code,
+                          cplCode: outcome.cplCode,
+                          description: outcome.description,
+                          assessed: linked.some((section) => Boolean(section.assessmentNote?.trim())),
+                          sections: linked.map((section) => ({
+                            id: section.id,
+                            week: section.week,
+                            assessmentNote: section.assessmentNote,
+                          })),
+                        };
+                      })
+                    ).map((row) => (
+                      <tr key={row.code} className="border-t border-[var(--border-subtle)]">
+                        <th className="px-3 py-2 font-medium">{row.code}</th>
+                        <td className="px-3 py-2">{row.cplCode}</td>
+                        <td className="px-3 py-2 font-mono-tabular">
+                          {row.sections.length > 0 ? row.sections.map((s) => `W${s.week}`).join(', ') : '-'}
+                        </td>
+                        <td className="px-3 py-2">
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-[11px] font-medium ${
+                              row.assessed
+                                ? 'bg-[var(--semantic-success-tint)] text-[var(--semantic-success)]'
+                                : 'bg-[var(--semantic-warning-tint)] text-[var(--semantic-warning)]'
+                            }`}
+                          >
+                            {row.assessed ? 'Assessed' : 'No assessment'}
+                          </span>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
                 </table>
               </div>
 
               {importSyllabusOpen && (
                 <div className="p-4 rounded-2xl bg-[var(--bg-canvas)] space-y-2.5">
                   <label className="block text-xs font-semibold text-[var(--text-ink-2)]">
-                    Paste weekly topics (one per line: Title | Topic)
+                    Paste weekly topics (one per line: Title | Topic | Optional assessment)
                   </label>
                   <textarea
                     rows={3}
                     value={importSyllabusText}
                     onChange={(e) => setImportSyllabusText(e.target.value)}
                     placeholder={
-                      'Logistic Regression | Classification & evaluation metrics\nModel Ethics | Bias auditing and fairness'
+                      'Logistic Regression | Classification & evaluation metrics | Lab Quiz\nModel Ethics | Bias auditing and fairness'
                     }
                     className="w-full px-3.5 py-2.5 rounded-xl bg-[var(--bg-surface)] text-xs font-mono"
                   />
                   <div className="flex justify-end gap-2">
                     <button
                       type="button"
-                      onClick={() => setImportSyllabusOpen(false)}
+                      onClick={() => {
+                        setImportSyllabusOpen(false);
+                        setRpsDiffChanges([]);
+                      }}
                       className="px-3 py-1.5 rounded-full text-xs text-[var(--text-ink-3)]"
                     >
                       Cancel
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handlePreviewRpsDiff}
+                      className="px-3.5 py-1.5 rounded-full text-xs font-semibold bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-ink-2)]"
+                    >
+                      Preview Diff
                     </button>
                     <button
                       type="button"
@@ -575,6 +703,64 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
                       Import
                     </button>
                   </div>
+
+                  {rpsDiffChanges.length > 0 && (
+                    <div className="pt-2 border-t border-[var(--border-subtle)] space-y-2">
+                      <p className="text-xs font-semibold text-[var(--text-ink)]">
+                        Review RPS Diff ({rpsDiffChanges.length} change{rpsDiffChanges.length === 1 ? '' : 's'})
+                      </p>
+                      {rpsDiffChanges.map((change) => (
+                        <div
+                          key={change.id}
+                          className="p-2.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] flex items-center justify-between gap-3 text-xs"
+                        >
+                          <div className="min-w-0">
+                            <p className="font-semibold text-[var(--text-ink)] truncate">
+                              {change.after ? `W${change.after.week}: ${change.after.title}` : `Remove: ${change.before?.title}`}
+                            </p>
+                            {change.before && change.after && (
+                              <p className="text-[11px] text-[var(--text-ink-3)] truncate">
+                                Was: {change.before.title} · {change.before.topic}
+                              </p>
+                            )}
+                          </div>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => setRpsDecisions((prev) => ({ ...prev, [change.id]: 'accept' }))}
+                              className={`px-2.5 py-1 rounded-full text-[11px] font-semibold ${
+                                rpsDecisions[change.id] === 'accept'
+                                  ? 'bg-[var(--semantic-success-tint)] text-[var(--semantic-success)]'
+                                  : 'bg-[var(--bg-canvas)] text-[var(--text-ink-3)]'
+                              }`}
+                            >
+                              Accept
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setRpsDecisions((prev) => ({ ...prev, [change.id]: 'reject' }))}
+                              className={`px-2.5 py-1 rounded-full text-[11px] font-semibold ${
+                                rpsDecisions[change.id] === 'reject'
+                                  ? 'bg-[var(--semantic-danger-tint)] text-[var(--semantic-danger)]'
+                                  : 'bg-[var(--bg-canvas)] text-[var(--text-ink-3)]'
+                              }`}
+                            >
+                              Reject
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                      <div className="flex justify-end">
+                        <button
+                          type="button"
+                          onClick={handleApplyRpsDiff}
+                          className="px-4 py-1.5 rounded-full text-xs font-semibold bg-[var(--brand-action)] text-white"
+                        >
+                          Apply Decisions
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </div>
               )}
 

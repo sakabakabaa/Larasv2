@@ -34,7 +34,7 @@ import * as assignmentsRepo from './server/repositories/assignmentsRepo.ts';
 import * as submissionsRepo from './server/repositories/submissionsRepo.ts';
 import * as gradesRepo from './server/repositories/gradesRepo.ts';
 import * as filesRepo from './server/repositories/filesRepo.ts';
-import { diffRpsSections } from './server/rpsDiff.ts';
+import { applyRpsDecisions, computeOutcomeCoverage, diffRpsSections } from './server/rpsDiff.ts';
 import * as liveSessionsRepo from './server/repositories/liveSessionsRepo.ts';
 import { liveAnswerIssue } from './src/utils/answerCompleteness.ts';
 import * as supportRepo from './server/repositories/supportRepo.ts';
@@ -59,6 +59,8 @@ import type {
   AIRecommendation,
   AssignmentCategory,
   AttendanceStatus,
+  CPLOutcome,
+  CPMKOutcome,
   CourseFileKind,
   CourseSection,
   FileTagColor,
@@ -946,7 +948,7 @@ app.post('/api/courses/:courseId/rps/diff', requireAuth, requireDosen, async (re
     const check = await assertLecturerOwnsCourse(req.authUser!, courseId);
     if (!check.ok) return res.status(check.status).json({ error: check.error });
     const course = await coursesRepo.findCourseRowById(courseId);
-    const proposed = req.body?.sections;
+    const proposed = req.body?.sections ?? req.body?.proposed;
     if (!course || !Array.isArray(proposed)) return res.status(400).json({ error: 'Sections array is required.' });
     res.json({ changes: diffRpsSections(course.sections as CourseSection[], proposed as CourseSection[]) });
   } catch (err) { next(err); }
@@ -960,21 +962,10 @@ app.post('/api/courses/:courseId/rps/diff/resolve', requireAuth, requireDosen, a
     const course = await coursesRepo.findCourseRowById(courseId);
     const { proposed, decisions } = req.body as { proposed?: CourseSection[]; decisions?: Record<string, 'accept' | 'reject'> };
     if (!course || !Array.isArray(proposed) || !decisions || typeof decisions !== 'object') return res.status(400).json({ error: 'Proposed sections and decisions are required.' });
-    const oldSections = course.sections as CourseSection[];
-    const changes = diffRpsSections(oldSections, proposed);
-    const proposedById = new Map(proposed.map((section) => [section.id, section]));
-    const resolved = [...oldSections];
-    for (const change of changes) {
-      if (decisions[change.id] === 'reject') continue;
-      if (decisions[change.id] !== 'accept') return res.status(400).json({ error: `Choose accept or reject for ${change.id}.` });
-      const index = resolved.findIndex((section) => section.id === change.id);
-      const next = proposedById.get(change.id);
-      if (next && index >= 0) resolved[index] = next;
-      else if (next) resolved.push(next);
-      else if (index >= 0) resolved.splice(index, 1);
-    }
-    await coursesRepo.updateCourseRpsSections(courseId, resolved);
-    res.json({ courseId, sections: resolved, changes });
+    const outcome = applyRpsDecisions(course.sections as CourseSection[], proposed, decisions);
+    if (!outcome.ok) return res.status(400).json({ error: outcome.error });
+    await coursesRepo.updateCourseRpsSections(courseId, outcome.sections);
+    res.json({ courseId, sections: outcome.sections, changes: outcome.changes });
   } catch (err) { next(err); }
 });
 
@@ -985,12 +976,12 @@ app.get('/api/courses/:courseId/rps/coverage', requireAuth, requireDosen, async 
     if (!check.ok) return res.status(check.status).json({ error: check.error });
     const course = await coursesRepo.findCourseRowById(courseId);
     if (!course) return res.status(404).json({ error: 'Course not found.' });
-    const sections = course.sections as CourseSection[];
-    const coverage = (course.cpmkOutcomes as { code: string; cplCode: string; description: string; linkedSectionIds: string[] }[]).map((outcome) => {
-      const linked = sections.filter((section) => outcome.linkedSectionIds.includes(section.id));
-      return { code: outcome.code, cplCode: outcome.cplCode, description: outcome.description, assessed: linked.some((section) => Boolean(section.assessmentNote?.trim())), sections: linked.map((section) => ({ id: section.id, week: section.week, assessmentNote: section.assessmentNote })) };
-    });
-    res.json({ coverage, uncovered: coverage.filter((item) => !item.assessed) });
+    const result = computeOutcomeCoverage(
+      course.cplOutcomes as CPLOutcome[],
+      course.cpmkOutcomes as CPMKOutcome[],
+      course.sections as CourseSection[]
+    );
+    res.json(result);
   } catch (err) { next(err); }
 });
 
