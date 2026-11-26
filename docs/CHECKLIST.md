@@ -91,7 +91,7 @@ Legend: `[x]` present, `[~]` partial, `[ ]` not done. Update this file in the sa
 
 ## UI-first prompts
 
-- [x] A. Simplified navigation (Beranda, Kelas, Tugas, Berkas, Inbox icon, Asisten panel, Wawasan in user menu), old routes redirect
+- [x] A. Grouped sidebar navigation (lecturer: Beranda, Mengajar [Kelas, Jadwal, Tugas, Penilaian], Sumber [Berkas, Asisten panel], Komunikasi [Inbox], Wawasan [Analitik, Research]; student: Beranda, Belajar [Kelas, Tugas, Latihan, Berkas], Asisten panel when enabled; collapsible groups with localStorage persistence; icon rail with top-slot hover/focus expand swap; bottom user block opening upward menu), minimal header (desktop: search + theme toggle; mobile: drawer, search, theme, avatar + bottom tab bar), greeting and clock/date on Beranda, old routes redirect (`docs/screenshots/nav2-*.png`)
 - [x] B. Typed data layer `src/data/api/` with mock and DEV-only `?mock=` switches, shared `rawTextRequest`/`rawApiRequest` transport, background SWR 401/403 surfacing, no direct `seedData` imports or raw `fetch(` outside `src/data/api/`
 - [x] C. Shared state components and the unhappy states for six flows
 
