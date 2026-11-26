@@ -228,6 +228,18 @@ export const GRADING_DRAFT_SCHEMA = {
         },
       },
     },
+    findings: {
+      type: Type.ARRAY,
+      items: {
+        type: Type.OBJECT,
+        properties: {
+          quote: { type: Type.STRING },
+          comment: { type: Type.STRING },
+          severity: { type: Type.STRING },
+          criterionId: { type: Type.STRING },
+        },
+      },
+    },
   },
 };
 

@@ -67,6 +67,33 @@ export async function runMigrations(): Promise<void> {
       migrationsFolder: MIGRATIONS_FOLDER,
     });
   }
+  await db.execute(
+    sql`ALTER TABLE chat_messages ADD COLUMN IF NOT EXISTS reactions jsonb NOT NULL DEFAULT '{}'::jsonb`
+  );
+  await db.execute(
+    sql`ALTER TABLE chat_thread_reads ADD COLUMN IF NOT EXISTS last_read_at_ms bigint NOT NULL DEFAULT 0`
+  );
+  await db.execute(
+    sql`ALTER TABLE submissions ADD COLUMN IF NOT EXISTS attachment_text text`
+  );
+  await db.execute(
+    sql`ALTER TABLE submissions ADD COLUMN IF NOT EXISTS link_url text`
+  );
+  await db.execute(
+    sql`ALTER TABLE submissions ADD COLUMN IF NOT EXISTS previous_grade_snapshot jsonb`
+  );
+  await db.execute(
+    sql`ALTER TABLE grade_releases ADD COLUMN IF NOT EXISTS action text NOT NULL DEFAULT 'publish'`
+  );
+  await db.execute(
+    sql`ALTER TABLE grade_releases ADD COLUMN IF NOT EXISTS details text`
+  );
+  await db.execute(
+    sql`ALTER TABLE audit_logs ADD COLUMN IF NOT EXISTS course_id text`
+  );
+  await db.execute(
+    sql`CREATE INDEX IF NOT EXISTS audit_logs_course_id_idx ON audit_logs (course_id)`
+  );
 }
 
 export async function checkDatabaseHealth(): Promise<boolean> {

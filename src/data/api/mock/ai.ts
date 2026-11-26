@@ -84,15 +84,49 @@ export function createMockAiApi(store: MockStore): AiApi {
       });
     },
     draftEvaluation(payload, requestId) {
-      return store.runMutation('ai.draftEvaluation', requestId, () => ({
-        output: JSON.stringify({
-          suggestedScore: Math.round(payload.maxPoints * 0.85),
-          summaryFeedback: `Mock AI evaluation draft for ${payload.studentName ?? 'student'} on ${payload.assignmentTitle}.`,
+      return store.runMutation('ai.draftEvaluation', requestId, () => {
+        const sub = store.workspace.submissions.find((s) => s.id === payload.submissionId);
+        const asg = sub
+          ? store.workspace.assignments.find((a) => a.id === sub.assignmentId)
+          : undefined;
+        const maxPoints = asg?.points ?? 100;
+        const outputObj = {
+          suggestedScore: Math.round(maxPoints * 0.85),
+          summaryFeedback: `Mock AI evaluation draft for ${asg?.title ?? 'assignment'}.`,
           strengths: ['Clear structure', 'Addresses the main prompt'],
           improvements: ['Add one more supporting example'],
           annotations: [],
-        }),
-      }));
+          findings: [
+            {
+              id: `fnd-mock-${Date.now().toString(36)}-1`,
+              quote: (sub?.textResponse ?? '').slice(0, 60) || 'Paragraph 1',
+              comment: 'Argument is clear, consider adding quantitative evidence.',
+              severity: 'minor' as const,
+              status: 'pending' as const,
+            },
+          ],
+        };
+        if (sub) {
+          sub.aiDraft = {
+            generatedAt: new Date().toISOString(),
+            generatedForRevision: sub.revisions.length,
+            suggestedScore: outputObj.suggestedScore,
+            summaryFeedback: outputObj.summaryFeedback,
+            strengths: outputObj.strengths,
+            improvements: outputObj.improvements,
+            annotations: [],
+            findings: outputObj.findings,
+            approved: false,
+            missedErrors: sub.aiDraft?.missedErrors ?? [],
+          };
+        }
+        return {
+          draft: true,
+          output: JSON.stringify(outputObj),
+          modelUsed: 'mock-ai-studio',
+          submission: sub,
+        };
+      });
     },
     fileSuggestions(payload, requestId) {
       return store.runMutation('ai.fileSuggestions', requestId, () => {

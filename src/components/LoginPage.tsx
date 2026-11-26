@@ -1,14 +1,19 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
+  ArrowLeft,
   CheckCircle2,
+  ChevronDown,
   Clock,
   Download,
+  Eye,
+  EyeOff,
   FileText,
-  MessageSquare,
+  Loader2,
+  Lock,
+  MessageCircle,
   RefreshCw,
   Send,
-  Shield,
   X,
 } from 'lucide-react';
 import { useLMS } from '../context/LMSContext';
@@ -16,12 +21,12 @@ import {
   api,
   generateRequestId,
   unwrapResult,
-  type GuestAttachment,
   type GuestMessage,
   type GuestSession,
 } from '../data/api';
 import { UserRole } from '../types/lms';
 import { LarasLogo } from './LarasLogo';
+import { LoginWorldMapBackground } from './LoginWorldMapBackground';
 import { ThemeToggle } from './ThemeToggle';
 import {
   computeRetryDelayMs,
@@ -33,8 +38,37 @@ interface LoginPageProps {
   initialResetToken?: string;
 }
 
+const DEMO_ACCOUNTS = [
+  {
+    roleLabel: 'Dosen',
+    name: 'Dr. Elena Rostova',
+    identifier: 'elena.rostova@larasv2.test',
+  },
+  {
+    roleLabel: 'Mahasiswa',
+    name: 'Maya Chen',
+    identifier: '230610042',
+  },
+  {
+    roleLabel: 'Login Pertama',
+    name: 'Akun Wajib Ganti Sandi',
+    identifier: '230610048',
+  },
+] as const;
+
 function newestGuestMessages(messages: GuestMessage[]) {
-  return [...messages].sort((left, right) => Date.parse(left.createdAt) - Date.parse(right.createdAt)).slice(-100);
+  return [...messages]
+    .sort((left, right) => Date.parse(left.createdAt) - Date.parse(right.createdAt))
+    .slice(-100);
+}
+
+function formatGuestTimestamp(raw: string): string {
+  const parsed = Date.parse(raw);
+  if (Number.isNaN(parsed)) return raw;
+  return new Date(parsed).toLocaleTimeString('id-ID', {
+    hour: '2-digit',
+    minute: '2-digit',
+  });
 }
 
 export const LoginPage: React.FC<LoginPageProps> = ({ initialResetToken }) => {
@@ -45,6 +79,8 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialResetToken }) => {
   );
   const [identifier, setIdentifier] = useState('elena.rostova@larasv2.test');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [quickFillOpen, setQuickFillOpen] = useState(false);
   const [bootstrapPassword, setBootstrapPassword] = useState('');
   const [bootstrapRole, setBootstrapRole] = useState<UserRole>('dosen');
   const [error, setError] = useState('');
@@ -56,8 +92,18 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialResetToken }) => {
   const [resetToken, setResetToken] = useState(initialResetToken ?? '');
   const [newPassword, setNewPassword] = useState('');
 
-  // Guest Support Chat Popup (Tamu)
+  const passwordInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Guest Support Chat Popover Sheet (Bantuan Tamu)
   const [supportOpen, setSupportOpen] = useState(false);
+  const [helpPromptDismissed, setHelpPromptDismissed] = useState<boolean>(() => {
+    try {
+      return sessionStorage.getItem('laras-login-help-prompt-dismissed') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const [helpPromptVisible, setHelpPromptVisible] = useState(false);
   const [guestNim, setGuestNim] = useState('');
   const [guestSession, setGuestSession] = useState<GuestSession | null>(null);
   const [guestInput, setGuestInput] = useState('');
@@ -76,7 +122,9 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialResetToken }) => {
   const leaseOwner = useRef(`${Date.now()}-${Math.random()}`);
   const closedSince = useRef<number | null>(null);
 
-  useEffect(() => { guestMessagesRef.current = guestMessages; }, [guestMessages]);
+  useEffect(() => {
+    guestMessagesRef.current = guestMessages;
+  }, [guestMessages]);
 
   useEffect(() => {
     try {
@@ -85,12 +133,39 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialResetToken }) => {
       const session = JSON.parse(raw) as GuestSession;
       if (!session.ref || !session.token) return;
       setGuestSession(session);
-      const messages = JSON.parse(sessionStorage.getItem(`laras-guest-support-messages:${session.ref}`) || '[]') as GuestMessage[];
+      const messages = JSON.parse(
+        sessionStorage.getItem(`laras-guest-support-messages:${session.ref}`) || '[]'
+      ) as GuestMessage[];
       setGuestMessages(messages.filter((message) => message.sender === 'guest').slice(-100));
-    } catch { /* storage may be unavailable or malformed */ }
+    } catch {
+      /* storage may be unavailable or malformed */
+    }
   }, []);
 
-  useEffect(() => { closedSince.current = supportOpen ? null : (closedSince.current ?? Date.now()); }, [supportOpen]);
+  useEffect(() => {
+    closedSince.current = supportOpen ? null : (closedSince.current ?? Date.now());
+  }, [supportOpen]);
+
+  useEffect(() => {
+    if (supportOpen || helpPromptDismissed || guestUnread > 0) {
+      setHelpPromptVisible(false);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setHelpPromptVisible(true);
+    }, 1800);
+    return () => window.clearTimeout(timer);
+  }, [supportOpen, helpPromptDismissed, guestUnread]);
+
+  const dismissHelpPrompt = () => {
+    setHelpPromptDismissed(true);
+    setHelpPromptVisible(false);
+    try {
+      sessionStorage.setItem('laras-login-help-prompt-dismissed', '1');
+    } catch {
+      /* storage may be unavailable */
+    }
+  };
 
   useEffect(() => {
     if (supportOpen) {
@@ -123,14 +198,28 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialResetToken }) => {
       if (stopped) return;
       const isOpen = supportOpen;
       if (!isOpen && closedSince.current !== null && Date.now() - closedSince.current >= 30 * 60_000) return;
-      if (document.visibilityState !== 'visible') { timer = window.setTimeout(run, isOpen ? 10_000 : 60_000); return; }
+      if (document.visibilityState !== 'visible') {
+        timer = window.setTimeout(run, isOpen ? 10_000 : 60_000);
+        return;
+      }
       {
         try {
           const key = `laras-guest-support-lease:${guestSession.ref}`;
-          const lease = JSON.parse(localStorage.getItem(key) || 'null') as { owner?: string; expiresAt?: number } | null;
-          if (lease?.owner !== leaseOwner.current && (lease?.expiresAt ?? 0) > Date.now()) { timer = window.setTimeout(run, 60_000); return; }
-          localStorage.setItem(key, JSON.stringify({ owner: leaseOwner.current, expiresAt: Date.now() + 90_000 }));
-        } catch { /* storage can be blocked */ }
+          const lease = JSON.parse(localStorage.getItem(key) || 'null') as {
+            owner?: string;
+            expiresAt?: number;
+          } | null;
+          if (lease?.owner !== leaseOwner.current && (lease?.expiresAt ?? 0) > Date.now()) {
+            timer = window.setTimeout(run, 60_000);
+            return;
+          }
+          localStorage.setItem(
+            key,
+            JSON.stringify({ owner: leaseOwner.current, expiresAt: Date.now() + 90_000 })
+          );
+        } catch {
+          /* storage can be blocked */
+        }
       }
       let retryAfterFromErr: number | undefined;
       try {
@@ -177,6 +266,24 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialResetToken }) => {
     }
   }, [initialResetToken]);
 
+  const switchMode = (nextMode: 'login' | 'forgot' | 'reset') => {
+    setError('');
+    setShowPassword(false);
+    if (nextMode === 'forgot') {
+      setForgotInfo(null);
+    }
+    setMode(nextMode);
+  };
+
+  const handleSelectDemoAccount = (nextIdentifier: string) => {
+    setIdentifier(nextIdentifier);
+    setError('');
+    setQuickFillOpen(false);
+    window.requestAnimationFrame(() => {
+      passwordInputRef.current?.focus();
+    });
+  };
+
   const handleBootstrap = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
@@ -184,7 +291,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialResetToken }) => {
     try {
       await bootstrapWorkspace(bootstrapPassword, bootstrapRole);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Setup failed.');
+      setError(err instanceof Error ? err.message : 'Pengaturan awal gagal. Silakan coba lagi.');
     } finally {
       setSubmitting(false);
     }
@@ -197,7 +304,11 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialResetToken }) => {
     try {
       await login(identifier, password);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Sign-in failed.');
+      setError(
+        err instanceof Error
+          ? err.message
+          : 'Gagal masuk. Periksa kembali email/NIM dan kata sandi Anda.'
+      );
     } finally {
       setSubmitting(false);
     }
@@ -213,7 +324,11 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialResetToken }) => {
       );
       setForgotInfo({ message: data.message });
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to send reset link.');
+      setError(
+        err instanceof Error
+          ? err.message
+          : 'Tidak dapat mengirim tautan reset saat ini.'
+      );
     } finally {
       setSubmitting(false);
     }
@@ -227,12 +342,17 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialResetToken }) => {
       unwrapResult(
         await api.auth.resetPassword(resetToken, newPassword, generateRequestId())
       );
-      pushToast('Password reset complete. Sign in with your new password.', 'success');
-      setMode('login');
+      pushToast(
+        'Kata sandi berhasil diperbarui. Silakan masuk dengan kata sandi baru Anda.',
+        'success'
+      );
+      switchMode('login');
       setPassword('');
       setNewPassword('');
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Reset failed.');
+      setError(
+        err instanceof Error ? err.message : 'Gagal memperbarui kata sandi. Periksa token Anda.'
+      );
     } finally {
       setSubmitting(false);
     }
@@ -240,7 +360,14 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialResetToken }) => {
 
   const handleSendGuestMessage = async (e: React.FormEvent) => {
     e.preventDefault();
-    if ((!guestSession && !guestNim.trim()) || !guestInput.trim() || guestSending || guestCooldownMs > 0) return;
+    if (
+      (!guestSession && !guestNim.trim()) ||
+      !guestInput.trim() ||
+      guestSending ||
+      guestCooldownMs > 0
+    ) {
+      return;
+    }
     const text = guestInput.trim();
     setGuestSending(true);
     setGuestError(null);
@@ -252,10 +379,27 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialResetToken }) => {
           await api.support.guestStart(guestNim.trim(), text, generateRequestId())
         );
         setGuestSession(session);
-        try { sessionStorage.setItem('laras-guest-support', JSON.stringify(session)); } catch { /* storage may be unavailable */ }
-        const own = { id: `local-${Date.now()}`, sender: 'guest' as const, senderName: 'Tamu', body: text, createdAt: new Date().toISOString() };
+        try {
+          sessionStorage.setItem('laras-guest-support', JSON.stringify(session));
+        } catch {
+          /* storage may be unavailable */
+        }
+        const own = {
+          id: `local-${Date.now()}`,
+          sender: 'guest' as const,
+          senderName: 'Anda',
+          body: text,
+          createdAt: new Date().toISOString(),
+        };
         setGuestMessages([own]);
-        try { sessionStorage.setItem(`laras-guest-support-messages:${session.ref}`, JSON.stringify([own])); } catch { /* storage may be unavailable */ }
+        try {
+          sessionStorage.setItem(
+            `laras-guest-support-messages:${session.ref}`,
+            JSON.stringify([own])
+          );
+        } catch {
+          /* storage may be unavailable */
+        }
         setGuestInput('');
         setGuestNotice('Pesan diterima. Dosen akan membalas di sini jika akun terdaftar.');
         return;
@@ -263,10 +407,17 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialResetToken }) => {
       const data = unwrapResult(
         await api.support.guestMessage(session, text, generateRequestId())
       );
-      const own = { ...data.message, sender: 'guest' as const };
+      const own = { ...data.message, sender: 'guest' as const, senderName: 'Anda' };
       setGuestMessages((prev) => {
         const next = newestGuestMessages([...prev, own]);
-        try { sessionStorage.setItem(`laras-guest-support-messages:${session!.ref}`, JSON.stringify(next.filter((message) => message.sender === 'guest'))); } catch { /* storage may be unavailable */ }
+        try {
+          sessionStorage.setItem(
+            `laras-guest-support-messages:${session!.ref}`,
+            JSON.stringify(next.filter((message) => message.sender === 'guest'))
+          );
+        } catch {
+          /* storage may be unavailable */
+        }
         return next;
       });
       setGuestInput('');
@@ -282,365 +433,614 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialResetToken }) => {
     }
   };
 
-  return (
-    <div className="min-h-screen bg-[var(--bg-canvas)] text-[var(--text-ink)] flex flex-col justify-between">
-      {/* Compact Header */}
-      <header className="px-6 py-4 flex items-center justify-between max-w-5xl w-full mx-auto">
-        <LarasLogo variant="full" size="md" showTagline={true} />
+  const isBootstrapMode = !workspaceClaimed && mode === 'login';
+  const headingText = isBootstrapMode
+    ? 'Atur Ruang Kerja LARAS'
+    : mode === 'forgot'
+    ? 'Lupa Kata Sandi'
+    : mode === 'reset'
+    ? 'Atur Ulang Kata Sandi'
+    : 'Masuk ke LARAS';
 
-        <div className="flex items-center gap-2.5">
-          <ThemeToggle variant="icon" />
-          <button
-            type="button"
-            onClick={() => { setSupportOpen(true); setGuestUnread(0); }}
-            className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium text-[var(--text-ink-2)] bg-[var(--bg-surface)] hover:bg-[var(--bg-surface-2)] hover:text-[var(--text-ink)] border border-[var(--border-subtle)] rounded-xl transition-colors whitespace-nowrap"
-          >
-            <MessageSquare className="w-3.5 h-3.5 text-[var(--brand-text)]" />
-            <span>Contact Support (Tamu)</span>
-            {guestUnread > 0 && (
-              <span aria-label="Unread support reply" className="w-2 h-2 rounded-full bg-[var(--brand-action)]" />
-            )}
-          </button>
+  const subtitleText = isBootstrapMode
+    ? 'Buat kata sandi awal untuk mengaktifkan akun Dosen dan Mahasiswa.'
+    : mode === 'forgot'
+    ? 'Masukkan email kampus atau pemulihan yang terverifikasi.'
+    : mode === 'reset'
+    ? 'Masukkan token reset 30 menit dan kata sandi baru Anda.'
+    : 'Gunakan email kampus atau NIM Anda.';
+
+  return (
+    <div className="relative min-h-screen ios-login-canvas text-[var(--text-ink)] flex flex-col justify-between overflow-hidden selection:bg-[var(--brand-tint)] selection:text-[var(--brand-text)]">
+      {/* Interactive LARAS Dotted World Map Background */}
+      <LoginWorldMapBackground />
+
+      {/* Floating Minimal Top Utility Bar */}
+      <header
+        data-map-keep
+        className="relative z-10 w-full max-w-5xl mx-auto px-5 sm:px-8 pt-5 pb-2 flex items-center justify-between gap-4"
+      >
+        <LarasLogo variant="full" size="sm" showTagline={false} />
+
+        <div className="flex items-center gap-2 shrink-0">
+          <ThemeToggle variant="icon" className="rounded-full min-w-[40px] min-h-[40px]" />
         </div>
       </header>
 
-      {/* Main Card */}
-      <main className="flex-1 flex items-center justify-center px-5 py-8">
-        <div className="w-full max-w-md bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl p-7 space-y-6 shadow-[var(--card-shadow)]">
-          <div className="space-y-1.5">
-            <h1 className="text-xl font-bold tracking-tight text-[var(--text-ink)]">
-              {!workspaceClaimed && mode === 'login'
-                ? 'Set Up Your LARAS Workspace'
-                : mode === 'forgot'
-                ? 'Reset Your Password'
-                : mode === 'reset'
-                ? 'Choose a New Password'
-                : 'Sign in to LARAS'}
-            </h1>
-            <p className="text-sm text-[var(--text-ink-2)] leading-relaxed">
-              {!workspaceClaimed && mode === 'login'
-                ? 'Choose a password to activate your faculty (Dosen) and student (Mahasiswa) accounts.'
-                : mode === 'forgot'
-                ? 'Enter your verified university or recovery email to receive a 30-minute reset link.'
-                : mode === 'reset'
-                ? 'Enter your reset token and set a new password (min 8 characters).'
-                : 'Sign in with your university email or NIM. Sessions stay active for 1 year across tabs.'}
-            </p>
-          </div>
+      {/* Main Centered Apple ID / iCloud Frosted Sheet */}
+      <main className="relative z-10 flex-1 flex flex-col items-center justify-center px-5 py-8 sm:py-12">
+        <div data-map-keep className="w-full max-w-[420px] space-y-4">
+          <section
+            aria-labelledby="auth-sheet-title"
+            className="ios-sheet rounded-[28px] p-7 sm:p-9 space-y-6"
+          >
+            {/* Back navigation for secondary modes */}
+            {(mode === 'forgot' || mode === 'reset') && (
+              <div className="-mt-1 -mb-2">
+                <button
+                  type="button"
+                  onClick={() => switchMode('login')}
+                  className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--text-ink-2)] hover:text-[var(--text-ink)] transition-colors py-1"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Kembali ke masuk</span>
+                </button>
+              </div>
+            )}
 
-          {error && (
-            <div className="flex items-start gap-2.5 p-3.5 bg-[var(--semantic-danger-tint)] border border-[var(--semantic-danger)]/35 rounded-xl text-sm text-[var(--semantic-danger)]">
-              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-              <span>{error}</span>
+            {/* Centered Emblem & Heading */}
+            <div className="flex flex-col items-center text-center space-y-3">
+              <div className="w-16 h-16 rounded-[20px] bg-[var(--bg-surface)] border border-[var(--border-subtle)] shadow-[var(--tile-shadow)] flex items-center justify-center">
+                <LarasLogo variant="icon" size="lg" />
+              </div>
+
+              <div className="space-y-1.5">
+                <h1
+                  id="auth-sheet-title"
+                  className="text-[24px] leading-tight font-bold tracking-[-0.02em] text-[var(--text-ink)]"
+                >
+                  {headingText}
+                </h1>
+                <p className="text-[13.5px] text-[var(--text-ink-2)] leading-relaxed max-w-[32ch] mx-auto">
+                  {subtitleText}
+                </p>
+              </div>
             </div>
-          )}
 
-          {/* FIRST-RUN ATOMIC WORKSPACE CLAIM (when no env password configured yet) */}
-          {!workspaceClaimed && mode === 'login' ? (
-            <form onSubmit={handleBootstrap} className="space-y-4">
-              <div className="space-y-2">
-                <label className="block text-xs font-medium text-[var(--text-ink-2)]">Enter first as</label>
-                <div className="grid grid-cols-2 gap-2">
+            {/* Inline Semantic Error Banner */}
+            {error && (
+              <div
+                role="alert"
+                aria-live="assertive"
+                className="flex items-start gap-2.5 p-3.5 bg-[var(--semantic-danger-tint)] border border-[var(--semantic-danger)]/30 rounded-2xl text-[13px] text-[var(--semantic-danger)] leading-snug"
+              >
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+                <span>{error}</span>
+              </div>
+            )}
+
+            {/* MODE 1: FIRST-RUN WORKSPACE CLAIM */}
+            {isBootstrapMode ? (
+              <form onSubmit={handleBootstrap} className="space-y-5">
+                <div className="space-y-2">
+                  <span className="block text-xs font-medium text-[var(--text-ink-2)] text-center">
+                    Masuk pertama sebagai
+                  </span>
+                  <div
+                    role="radiogroup"
+                    aria-label="Peran awal"
+                    className="grid grid-cols-2 gap-1 p-1 rounded-[16px] bg-[var(--bg-surface-2)] border border-[var(--border-subtle)]"
+                  >
+                    <button
+                      type="button"
+                      role="radio"
+                      aria-checked={bootstrapRole === 'dosen'}
+                      onClick={() => setBootstrapRole('dosen')}
+                      className={`py-2.5 px-3 rounded-[12px] text-center transition-all ${
+                        bootstrapRole === 'dosen'
+                          ? 'bg-[var(--bg-surface)] text-[var(--text-ink)] shadow-xs border border-[var(--border-subtle)]'
+                          : 'text-[var(--text-ink-2)] hover:text-[var(--text-ink)] border border-transparent'
+                      }`}
+                    >
+                      <p className="text-[13px] font-semibold">Dosen</p>
+                      <p className="text-[11px] text-[var(--text-ink-3)] truncate">Dr. Elena Rostova</p>
+                    </button>
+                    <button
+                      type="button"
+                      role="radio"
+                      aria-checked={bootstrapRole === 'mahasiswa'}
+                      onClick={() => setBootstrapRole('mahasiswa')}
+                      className={`py-2.5 px-3 rounded-[12px] text-center transition-all ${
+                        bootstrapRole === 'mahasiswa'
+                          ? 'bg-[var(--bg-surface)] text-[var(--text-ink)] shadow-xs border border-[var(--border-subtle)]'
+                          : 'text-[var(--text-ink-2)] hover:text-[var(--text-ink)] border border-transparent'
+                      }`}
+                    >
+                      <p className="text-[13px] font-semibold">Mahasiswa</p>
+                      <p className="text-[11px] text-[var(--text-ink-3)] font-mono-tabular truncate">
+                        230610042
+                      </p>
+                    </button>
+                  </div>
+                </div>
+
+                <div className="ios-input-group">
+                  <div className="px-4 py-3 flex items-center gap-2">
+                    <div className="flex-1 min-w-0">
+                      <label
+                        htmlFor="setup-pw"
+                        className="block text-[11px] font-medium text-[var(--text-ink-3)]"
+                      >
+                        Kata sandi ruang kerja (min. 8 karakter)
+                      </label>
+                      <input
+                        id="setup-pw"
+                        type={showPassword ? 'text' : 'password'}
+                        minLength={8}
+                        required
+                        autoComplete="new-password"
+                        value={bootstrapPassword}
+                        onChange={(e) => setBootstrapPassword(e.target.value)}
+                        placeholder="Minimal 8 karakter"
+                        className="w-full mt-0.5 text-[15px] bg-transparent text-[var(--text-ink)] placeholder:text-[var(--text-ink-3)]"
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword((prev) => !prev)}
+                      aria-label={showPassword ? 'Sembunyikan kata sandi' : 'Tampilkan kata sandi'}
+                      className="inline-flex items-center justify-center w-10 h-10 -mr-1.5 rounded-full text-[var(--text-ink-3)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-3)] transition-colors shrink-0"
+                    >
+                      {showPassword ? (
+                        <EyeOff className="w-4 h-4" aria-hidden="true" />
+                      ) : (
+                        <Eye className="w-4 h-4" aria-hidden="true" />
+                      )}
+                    </button>
+                  </div>
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={submitting}
+                  className="w-full min-h-[48px] py-3 px-5 btn-brand disabled:opacity-50 text-[15px] font-semibold rounded-full inline-flex items-center justify-center gap-2 transition-all active:scale-[0.99]"
+                >
+                  {submitting && <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />}
+                  <span>{submitting ? 'Menyiapkan…' : 'Simpan & Masuk'}</span>
+                </button>
+
+                <p className="text-[12px] text-[var(--text-ink-3)] text-center leading-relaxed">
+                  Kata sandi ini dienkripsi di server dan mengaktifkan akun{' '}
+                  <span className="font-mono-tabular text-[var(--text-ink-2)]">
+                    elena.rostova@larasv2.test
+                  </span>{' '}
+                  serta NIM{' '}
+                  <span className="font-mono-tabular text-[var(--text-ink-2)]">230610042</span>.
+                </p>
+              </form>
+            ) : mode === 'login' ? (
+              /* MODE 2: STANDARD SIGN-IN */
+              <form onSubmit={handleSignIn} className="space-y-5">
+                <div className="ios-input-group">
+                  <div className="px-4 py-3">
+                    <label
+                      htmlFor="login-id"
+                      className="block text-[11px] font-medium text-[var(--text-ink-3)]"
+                    >
+                      Email atau NIM
+                    </label>
+                    <input
+                      id="login-id"
+                      type="text"
+                      required
+                      autoComplete="username"
+                      value={identifier}
+                      onChange={(e) => setIdentifier(e.target.value)}
+                      placeholder="nama@laraslernen.com atau 230610042"
+                      className="w-full mt-0.5 text-[15px] bg-transparent text-[var(--text-ink)] placeholder:text-[var(--text-ink-3)]"
+                    />
+                  </div>
+
+                  <div className="h-px bg-[var(--border-subtle)] mx-4" aria-hidden="true" />
+
+                  <div className="px-4 py-3 flex items-center gap-2">
+                    <div className="flex-1 min-w-0">
+                      <label
+                        htmlFor="login-pw"
+                        className="block text-[11px] font-medium text-[var(--text-ink-3)]"
+                      >
+                        Kata sandi
+                      </label>
+                      <input
+                        ref={passwordInputRef}
+                        id="login-pw"
+                        type={showPassword ? 'text' : 'password'}
+                        required
+                        autoComplete="current-password"
+                        value={password}
+                        onChange={(e) => setPassword(e.target.value)}
+                        placeholder="Masukkan kata sandi"
+                        className="w-full mt-0.5 text-[15px] bg-transparent text-[var(--text-ink)] placeholder:text-[var(--text-ink-3)]"
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword((prev) => !prev)}
+                      aria-label={showPassword ? 'Sembunyikan kata sandi' : 'Tampilkan kata sandi'}
+                      className="inline-flex items-center justify-center w-10 h-10 -mr-1.5 rounded-full text-[var(--text-ink-3)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-3)] transition-colors shrink-0"
+                    >
+                      {showPassword ? (
+                        <EyeOff className="w-4 h-4" aria-hidden="true" />
+                      ) : (
+                        <Eye className="w-4 h-4" aria-hidden="true" />
+                      )}
+                    </button>
+                  </div>
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={submitting}
+                  className="w-full min-h-[48px] py-3 px-5 btn-brand disabled:opacity-50 text-[15px] font-semibold rounded-full inline-flex items-center justify-center gap-2 transition-all active:scale-[0.99]"
+                >
+                  {submitting && <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />}
+                  <span>{submitting ? 'Memproses…' : 'Masuk'}</span>
+                </button>
+
+                <div className="flex items-center justify-center gap-2.5 text-[13px] text-[var(--text-ink-3)] pt-0.5">
                   <button
                     type="button"
-                    onClick={() => setBootstrapRole('dosen')}
-                    className={`p-3 rounded-xl border text-left transition-colors ${
-                      bootstrapRole === 'dosen'
-                        ? 'bg-[var(--brand-tint)] border-[var(--brand-action)] text-[var(--text-ink)]'
-                        : 'bg-[var(--bg-surface-2)] border-[var(--border-subtle)] text-[var(--text-ink-2)] hover:text-[var(--text-ink)]'
-                    }`}
+                    onClick={() => switchMode('forgot')}
+                    className="font-medium text-[var(--brand-text)] hover:underline whitespace-nowrap"
                   >
-                    <p className="text-sm font-semibold">Dosen (Lecturer)</p>
-                    <p className="text-xs text-[var(--text-ink-3)] mt-0.5">Dr. Elena Rostova</p>
+                    Lupa kata sandi?
                   </button>
+                  <span aria-hidden="true">·</span>
                   <button
                     type="button"
-                    onClick={() => setBootstrapRole('mahasiswa')}
-                    className={`p-3 rounded-xl border text-left transition-colors ${
-                      bootstrapRole === 'mahasiswa'
-                        ? 'bg-[var(--brand-tint)] border-[var(--brand-action)] text-[var(--text-ink)]'
-                        : 'bg-[var(--bg-surface-2)] border-[var(--border-subtle)] text-[var(--text-ink-2)] hover:text-[var(--text-ink)]'
-                    }`}
+                    onClick={() => switchMode('reset')}
+                    className="font-medium text-[var(--text-ink-2)] hover:text-[var(--text-ink)] hover:underline whitespace-nowrap"
                   >
-                    <p className="text-sm font-semibold">Mahasiswa</p>
-                    <p className="text-xs text-[var(--text-ink-3)] mt-0.5">Maya Chen · 230610042</p>
+                    Punya token reset?
                   </button>
                 </div>
-              </div>
-
-              <div className="space-y-1.5">
-                <label htmlFor="setup-pw" className="block text-xs font-medium text-[var(--text-ink-2)]">
-                  Create workspace password (min 8 characters)
-                </label>
-                <input
-                  id="setup-pw"
-                  type="password"
-                  minLength={8}
-                  required
-                  value={bootstrapPassword}
-                  onChange={(e) => setBootstrapPassword(e.target.value)}
-                  placeholder="At least 8 characters"
-                  className="w-full px-3.5 py-2.5 text-sm bg-[var(--bg-surface-2)] text-[var(--text-ink)] placeholder:text-[var(--text-ink-3)] border border-[var(--border-strong)] rounded-xl focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]"
-                />
-              </div>
-
-              <button
-                type="submit"
-                disabled={submitting}
-                className="w-full py-2.5 px-4 btn-brand disabled:opacity-50 text-sm font-medium rounded-xl transition-colors"
-              >
-                {submitting ? 'Setting up…' : 'Set Password & Sign In'}
-              </button>
-
-              <p className="text-xs text-[var(--text-ink-3)] leading-relaxed">
-                This password is hashed with scrypt on the server and unlocks both seeded accounts (
-                <span className="font-mono-tabular text-[var(--text-ink-2)]">elena.rostova@larasv2.test</span> and NIM{' '}
-                <span className="font-mono-tabular text-[var(--text-ink-2)]">230610042</span>) so you can sign out and test
-                both roles anytime.
-              </p>
-            </form>
-          ) : mode === 'login' ? (
-            <form onSubmit={handleSignIn} className="space-y-4">
-              {/* Quick account fill helpers (email/NIM only, never passwords) */}
-              <div className="flex flex-wrap items-center gap-2 text-xs">
-                <span className="text-[var(--text-ink-3)]">Account:</span>
-                <button
-                  type="button"
-                  onClick={() => setIdentifier('elena.rostova@larasv2.test')}
-                  className="px-2.5 py-1 rounded-lg bg-[var(--bg-surface-2)] hover:bg-[var(--bg-surface-3)] border border-[var(--border-subtle)] text-[var(--text-ink-2)] hover:text-[var(--text-ink)] font-medium transition-colors"
-                >
-                  Dosen (Dr. Elena)
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setIdentifier('230610042')}
-                  className="px-2.5 py-1 rounded-lg bg-[var(--bg-surface-2)] hover:bg-[var(--bg-surface-3)] border border-[var(--border-subtle)] text-[var(--text-ink-2)] hover:text-[var(--text-ink)] font-medium transition-colors"
-                >
-                  Mahasiswa (NIM 230610042)
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setIdentifier('230610048')}
-                  className="px-2.5 py-1 rounded-lg bg-[var(--bg-surface-2)] hover:bg-[var(--bg-surface-3)] border border-[var(--border-subtle)] text-[var(--text-ink-2)] hover:text-[var(--text-ink)] font-medium transition-colors"
-                >
-                  First-Login Student (230610048)
-                </button>
-              </div>
-
-              <div className="space-y-1.5">
-                <label htmlFor="login-id" className="block text-xs font-medium text-[var(--text-ink-2)]">
-                  Email or NIM
-                </label>
-                <input
-                  id="login-id"
-                  type="text"
-                  required
-                  value={identifier}
-                  onChange={(e) => setIdentifier(e.target.value)}
-                  placeholder="name@laraslernen.com or 230610042"
-                  className="w-full px-3.5 py-2.5 text-sm bg-[var(--bg-surface-2)] text-[var(--text-ink)] placeholder:text-[var(--text-ink-3)] border border-[var(--border-strong)] rounded-xl focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]"
-                />
-              </div>
-
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between">
-                  <label htmlFor="login-pw" className="block text-xs font-medium text-[var(--text-ink-2)]">
-                    Password
-                  </label>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setError('');
-                      setForgotInfo(null);
-                      setMode('forgot');
-                    }}
-                    className="text-xs font-medium text-[var(--brand-text)] hover:underline"
-                  >
-                    Forgot password?
-                  </button>
+              </form>
+            ) : mode === 'forgot' ? (
+              /* MODE 3: FORGOT PASSWORD */
+              <form onSubmit={handleForgotSubmit} className="space-y-5">
+                <div className="ios-input-group">
+                  <div className="px-4 py-3">
+                    <label
+                      htmlFor="forgot-email"
+                      className="block text-[11px] font-medium text-[var(--text-ink-3)]"
+                    >
+                      Alamat email terverifikasi
+                    </label>
+                    <input
+                      id="forgot-email"
+                      type="email"
+                      required
+                      autoComplete="email"
+                      value={forgotEmail}
+                      onChange={(e) => setForgotEmail(e.target.value)}
+                      placeholder="nama@laraslernen.com"
+                      className="w-full mt-0.5 text-[15px] bg-transparent text-[var(--text-ink)] placeholder:text-[var(--text-ink-3)]"
+                    />
+                  </div>
                 </div>
-                <input
-                  id="login-pw"
-                  type="password"
-                  required
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  className="w-full px-3.5 py-2.5 text-sm bg-[var(--bg-surface-2)] text-[var(--text-ink)] border border-[var(--border-strong)] rounded-xl focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]"
-                />
-              </div>
 
-              <button
-                type="submit"
-                disabled={submitting}
-                className="w-full py-2.5 px-4 btn-brand disabled:opacity-50 text-sm font-medium rounded-xl transition-colors"
-              >
-                {submitting ? 'Signing in…' : 'Sign In'}
-              </button>
-
-              <div className="pt-2.5 border-t border-[var(--border-subtle)] flex items-center justify-between text-xs text-[var(--text-ink-3)]">
-                <span className="inline-flex items-center gap-1.5">
-                  <Shield className="w-3.5 h-3.5" />
-                  Rate-limited & synced across tabs
-                </span>
                 <button
-                  type="button"
-                  onClick={() => {
-                    setError('');
-                    setMode('reset');
-                  }}
-                  className="text-[var(--brand-text)] hover:underline font-medium"
+                  type="submit"
+                  disabled={submitting}
+                  className="w-full min-h-[48px] py-3 px-5 btn-brand disabled:opacity-50 text-[15px] font-semibold rounded-full inline-flex items-center justify-center gap-2 transition-all active:scale-[0.99]"
                 >
-                  Have a reset token?
+                  {submitting && <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />}
+                  <span>{submitting ? 'Mengirim…' : 'Kirim Tautan Reset'}</span>
                 </button>
-              </div>
-            </form>
-          ) : mode === 'forgot' ? (
-            <form onSubmit={handleForgotSubmit} className="space-y-4">
-              <div className="space-y-1.5">
-                <label htmlFor="forgot-email" className="block text-xs font-medium text-[var(--text-ink-2)]">
-                  Verified email address
-                </label>
-                <input
-                  id="forgot-email"
-                  type="email"
-                  required
-                  value={forgotEmail}
-                  onChange={(e) => setForgotEmail(e.target.value)}
-                  placeholder="name@laraslernen.com"
-                  className="w-full px-3.5 py-2.5 text-sm bg-[var(--bg-surface-2)] text-[var(--text-ink)] placeholder:text-[var(--text-ink-3)] border border-[var(--border-strong)] rounded-xl focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]"
-                />
-              </div>
 
+                {forgotInfo && (
+                  <div
+                    role="status"
+                    className="p-3.5 bg-[var(--semantic-success-tint)] border border-[var(--semantic-success)]/30 rounded-2xl text-[13px] text-[var(--semantic-success)]"
+                  >
+                    <p className="flex items-start gap-2 font-medium leading-relaxed">
+                      <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+                      <span>{forgotInfo.message}</span>
+                    </p>
+                  </div>
+                )}
+              </form>
+            ) : (
+              /* MODE 4: TOKEN RESET */
+              <form onSubmit={handleResetSubmit} className="space-y-5">
+                <div className="ios-input-group">
+                  <div className="px-4 py-3">
+                    <label
+                      htmlFor="reset-tok"
+                      className="block text-[11px] font-medium text-[var(--text-ink-3)]"
+                    >
+                      Token reset (berlaku 30 menit)
+                    </label>
+                    <input
+                      id="reset-tok"
+                      type="text"
+                      required
+                      value={resetToken}
+                      onChange={(e) => setResetToken(e.target.value)}
+                      placeholder="Tempel token reset di sini"
+                      className="w-full mt-0.5 text-[13px] font-mono-tabular bg-transparent text-[var(--text-ink)] placeholder:text-[var(--text-ink-3)]"
+                    />
+                  </div>
+
+                  <div className="h-px bg-[var(--border-subtle)] mx-4" aria-hidden="true" />
+
+                  <div className="px-4 py-3 flex items-center gap-2">
+                    <div className="flex-1 min-w-0">
+                      <label
+                        htmlFor="reset-pw"
+                        className="block text-[11px] font-medium text-[var(--text-ink-3)]"
+                      >
+                        Kata sandi baru (min. 8 karakter)
+                      </label>
+                      <input
+                        id="reset-pw"
+                        type={showPassword ? 'text' : 'password'}
+                        minLength={8}
+                        required
+                        autoComplete="new-password"
+                        value={newPassword}
+                        onChange={(e) => setNewPassword(e.target.value)}
+                        placeholder="Minimal 8 karakter"
+                        className="w-full mt-0.5 text-[15px] bg-transparent text-[var(--text-ink)] placeholder:text-[var(--text-ink-3)]"
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword((prev) => !prev)}
+                      aria-label={showPassword ? 'Sembunyikan kata sandi' : 'Tampilkan kata sandi'}
+                      className="inline-flex items-center justify-center w-10 h-10 -mr-1.5 rounded-full text-[var(--text-ink-3)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-3)] transition-colors shrink-0"
+                    >
+                      {showPassword ? (
+                        <EyeOff className="w-4 h-4" aria-hidden="true" />
+                      ) : (
+                        <Eye className="w-4 h-4" aria-hidden="true" />
+                      )}
+                    </button>
+                  </div>
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={submitting}
+                  className="w-full min-h-[48px] py-3 px-5 btn-brand disabled:opacity-50 text-[15px] font-semibold rounded-full inline-flex items-center justify-center gap-2 transition-all active:scale-[0.99]"
+                >
+                  {submitting && <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />}
+                  <span>{submitting ? 'Memperbarui…' : 'Perbarui Kata Sandi'}</span>
+                </button>
+              </form>
+            )}
+          </section>
+
+          {/* Subtle Collapsible Demo Account Switcher (collapsed by default) */}
+          {workspaceClaimed && mode === 'login' && (
+            <div className="flex flex-col items-center">
               <button
-                type="submit"
-                disabled={submitting}
-                className="w-full py-2.5 px-4 btn-brand disabled:opacity-50 text-sm font-medium rounded-xl"
+                type="button"
+                aria-expanded={quickFillOpen}
+                aria-controls="demo-account-switcher"
+                onClick={() => setQuickFillOpen((prev) => !prev)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium text-[var(--text-ink-3)] hover:text-[var(--text-ink-2)] transition-colors"
               >
-                Send 30-Minute Reset Link
+                <span>Akun uji coba</span>
+                <ChevronDown
+                  className={`w-3.5 h-3.5 transition-transform ${quickFillOpen ? 'rotate-180' : ''}`}
+                  aria-hidden="true"
+                />
               </button>
 
-              {forgotInfo && (
-                <div className="p-3.5 bg-[var(--semantic-success-tint)] border border-[var(--semantic-success)]/35 rounded-xl text-xs text-[var(--semantic-success)]">
-                  <p className="flex items-start gap-1.5 font-medium leading-relaxed">
-                    <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
-                    <span>{forgotInfo.message}</span>
-                  </p>
+              {quickFillOpen && (
+                <div
+                  id="demo-account-switcher"
+                  className="mt-2 w-full rounded-[20px] bg-[var(--bg-surface)]/80 backdrop-blur-md border border-[var(--border-subtle)] divide-y divide-[var(--border-subtle)] overflow-hidden"
+                >
+                  {DEMO_ACCOUNTS.map((acc) => {
+                    const isSelected = identifier.trim().toLowerCase() === acc.identifier.toLowerCase();
+                    return (
+                      <button
+                        key={acc.identifier}
+                        type="button"
+                        onClick={() => handleSelectDemoAccount(acc.identifier)}
+                        className={`w-full px-4 py-2.5 flex items-center justify-between gap-3 text-left transition-colors ${
+                          isSelected
+                            ? 'bg-[var(--brand-tint-soft)]'
+                            : 'hover:bg-[var(--bg-surface-2)]'
+                        }`}
+                      >
+                        <div className="min-w-0">
+                          <p className="text-[13px] font-medium text-[var(--text-ink)] truncate">
+                            {acc.roleLabel} · {acc.name}
+                          </p>
+                          <p className="text-[11px] font-mono-tabular text-[var(--text-ink-3)] truncate">
+                            {acc.identifier}
+                          </p>
+                        </div>
+                        <span className="text-[11px] font-medium text-[var(--brand-text)] shrink-0">
+                          {isSelected ? 'Terpilih' : 'Isi'}
+                        </span>
+                      </button>
+                    );
+                  })}
                 </div>
               )}
-
-              <button
-                type="button"
-                onClick={() => setMode('login')}
-                className="w-full text-center text-xs font-medium text-[var(--text-ink-2)] hover:text-[var(--text-ink)]"
-              >
-                Back to sign in
-              </button>
-            </form>
-          ) : (
-            <form onSubmit={handleResetSubmit} className="space-y-4">
-              <div className="space-y-1.5">
-                <label htmlFor="reset-tok" className="block text-xs font-medium text-[var(--text-ink-2)]">
-                  Reset Token (valid 30 minutes)
-                </label>
-                <input
-                  id="reset-tok"
-                  type="text"
-                  required
-                  value={resetToken}
-                  onChange={(e) => setResetToken(e.target.value)}
-                  className="w-full px-3.5 py-2 text-xs font-mono-tabular bg-[var(--bg-surface-2)] text-[var(--text-ink)] border border-[var(--border-strong)] rounded-xl focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]"
-                />
-              </div>
-              <div className="space-y-1.5">
-                <label htmlFor="reset-pw" className="block text-xs font-medium text-[var(--text-ink-2)]">
-                  New Password (min 8 characters)
-                </label>
-                <input
-                  id="reset-pw"
-                  type="password"
-                  minLength={8}
-                  required
-                  value={newPassword}
-                  onChange={(e) => setNewPassword(e.target.value)}
-                  className="w-full px-3.5 py-2.5 text-sm bg-[var(--bg-surface-2)] text-[var(--text-ink)] border border-[var(--border-strong)] rounded-xl focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]"
-                />
-              </div>
-              <button
-                type="submit"
-                disabled={submitting}
-                className="w-full py-2.5 px-4 btn-brand disabled:opacity-50 text-sm font-medium rounded-xl"
-              >
-                Update Password
-              </button>
-              <button
-                type="button"
-                onClick={() => setMode('login')}
-                className="w-full text-center text-xs font-medium text-[var(--text-ink-2)] hover:text-[var(--text-ink)]"
-              >
-                Back to sign in
-              </button>
-            </form>
+            </div>
           )}
         </div>
       </main>
 
-      <footer className="py-4 px-5 text-center text-xs text-[var(--text-ink-3)]">
-        LARAS Academic Workspace · laraslernen.com · Tamu (Guests) can reach faculty support via the Support button above.
+      {/* Quiet Footer */}
+      <footer
+        data-map-keep
+        className="relative z-10 py-5 px-5 text-center text-xs text-[var(--text-ink-3)]"
+      >
+        <span>LARAS</span>
+        <span className="mx-1.5" aria-hidden="true">·</span>
+        <span>laraslernen.com</span>
+        <span className="mx-1.5" aria-hidden="true">·</span>
+        <span>Sesi aktif lintas tab</span>
       </footer>
 
       {/* =========================================
-          GUEST SUPPORT CHAT POPUP (Section 10)
-          Unknown NIMs get identical UI; nothing stored on server!
+          FLOATING BANTUAN CIRCULAR LAUNCHER + INCOMING PROMPT
+          Matches logged-in desktop circular chat icon, paired with
+          a delayed, dismissible incoming message bubble.
+          Unknown NIMs get identical UI; nothing stored on server.
           ========================================= */}
-      {supportOpen && (
+      {!supportOpen && (
         <div
-          className="fixed bottom-5 right-5 z-50 w-[360px] max-w-[calc(100vw-2rem)] bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl shadow-2xl flex flex-col overflow-hidden"
-          role="dialog"
-          aria-label="Guest Support Chat"
+          data-map-keep
+          className="fixed bottom-5 right-5 sm:bottom-6 sm:right-6 z-40 flex items-center gap-3"
         >
-          <div className="px-4 py-3.5 bg-[var(--control-dark)] dark:bg-[var(--bg-surface-2)] text-[var(--on-control-dark)] flex items-center justify-between border-b border-[var(--border-subtle)]/20">
-            <div>
-              <p className="text-sm font-semibold flex items-center gap-2">
-                <span>LARAS Live Support</span>
+          {/* Delayed, Dismissible Incoming Help Message Bubble */}
+          <div
+            aria-hidden={!helpPromptVisible}
+            className={`transition-all duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] origin-bottom-right ${
+              helpPromptVisible
+                ? 'opacity-100 translate-y-0 scale-100 pointer-events-auto'
+                : 'opacity-0 translate-y-1.5 scale-95 pointer-events-none'
+            }`}
+          >
+            <div className="relative flex items-center gap-2 pl-3.5 pr-2 py-2.5 rounded-2xl rounded-br-sm bg-[var(--bg-surface)]/95 backdrop-blur-md border border-[var(--border-subtle)] shadow-[0_14px_34px_rgba(20,24,31,0.14)] max-w-[248px]">
+              <button
+                type="button"
+                tabIndex={helpPromptVisible ? 0 : -1}
+                onClick={() => {
+                  dismissHelpPrompt();
+                  setSupportOpen(true);
+                  setGuestUnread(0);
+                }}
+                className="text-left text-[13px] font-medium leading-snug text-[var(--text-ink)] hover:text-[var(--brand-text)] transition-colors rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-action)]"
+              >
+                Ada kendala masuk? Hubungi bantuan.
+              </button>
+              <button
+                type="button"
+                tabIndex={helpPromptVisible ? 0 : -1}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  dismissHelpPrompt();
+                }}
+                aria-label="Tutup pesan bantuan"
+                className="w-6 h-6 rounded-full flex items-center justify-center text-[var(--text-ink-3)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-action)]"
+              >
+                <X className="w-3.5 h-3.5" aria-hidden="true" />
+              </button>
+            </div>
+          </div>
+
+          {/* Circular Crimson Floating Chat Icon Button */}
+          <button
+            type="button"
+            onClick={() => {
+              dismissHelpPrompt();
+              setSupportOpen(true);
+              setGuestUnread(0);
+            }}
+            aria-label={
+              guestUnread > 0
+                ? `Buka bantuan (${guestUnread} belum dibaca)`
+                : 'Buka bantuan'
+            }
+            aria-expanded={false}
+            aria-haspopup="dialog"
+            title={
+              guestUnread > 0
+                ? `Buka bantuan (${guestUnread} belum dibaca)`
+                : 'Buka bantuan'
+            }
+            className="relative inline-flex items-center justify-center w-[52px] h-[52px] rounded-full btn-brand shadow-[0_14px_34px_rgba(179,38,30,0.32)] hover:shadow-[0_18px_40px_rgba(179,38,30,0.4)] hover:-translate-y-0.5 active:scale-95 transition-all shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-action)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg-canvas)]"
+          >
+            <MessageCircle className="w-5 h-5" aria-hidden="true" />
+            {guestUnread > 0 && (
+              <span
+                aria-hidden="true"
+                className="absolute -top-1 -right-1 min-w-[20px] h-5 px-1.5 rounded-full bg-[var(--bg-surface)] text-[var(--brand-text)] border border-[var(--border-subtle)] shadow-xs font-mono-tabular text-[11px] font-bold leading-none inline-flex items-center justify-center"
+              >
+                {guestUnread > 99 ? '99+' : guestUnread}
+              </span>
+            )}
+          </button>
+        </div>
+      )}
+
+      {supportOpen && (
+        <section
+          className="fixed bottom-5 right-5 sm:bottom-6 sm:right-6 z-50 w-[390px] max-w-[calc(100vw-2rem)] h-[520px] max-h-[calc(100vh-4rem)] bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl shadow-[0_22px_54px_rgba(15,23,42,0.18)] flex flex-col overflow-hidden"
+          role="dialog"
+          aria-label="Bantuan Tamu LARAS"
+        >
+          {/* Chat Header (matches FloatingChatWidget) */}
+          <div className="px-4 py-3 bg-[var(--bg-surface)] border-b border-[var(--border-subtle)] flex items-center justify-between gap-2 shrink-0">
+            <div className="min-w-0">
+              <div className="flex items-center gap-2">
+                <MessageCircle className="w-4 h-4 text-[var(--brand-text)] shrink-0" aria-hidden="true" />
+                <h2 className="text-[14px] font-semibold text-[var(--text-ink)] tracking-tight truncate">
+                  Bantuan
+                </h2>
+              </div>
+              <p className="text-[11px] text-[var(--text-ink-3)] font-medium truncate">
+                Hubungi tim pengajar tanpa masuk akun
               </p>
-              <p className="text-[11px] text-[var(--on-control-dark)]/80">Send a message to contact support</p>
             </div>
             <button
+              type="button"
               onClick={() => setSupportOpen(false)}
-              aria-label="Close support chat"
-              className="p-1 text-[var(--on-control-dark)]/80 hover:text-[var(--on-control-dark)] rounded"
+              aria-label="Tutup chat Bantuan"
+              className="w-7 h-7 rounded-lg flex items-center justify-center text-[var(--text-ink-3)] hover:bg-[var(--bg-surface-3)] hover:text-[var(--text-ink)] transition-colors shrink-0"
             >
-              <X className="w-4 h-4" />
+              <X className="w-4 h-4" aria-hidden="true" />
             </button>
           </div>
 
-          <div className="p-4 space-y-3 border-b border-[var(--border-subtle)] bg-[var(--bg-surface-2)]">
-            <div className="flex items-center gap-2">
+          {/* NIM Identification Strip */}
+          <div className="px-3.5 py-2.5 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] space-y-1.5 shrink-0">
+            <div className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] focus-within:bg-[var(--bg-surface)] focus-within:ring-2 focus-within:ring-[var(--brand-action)]/40 focus-within:border-[var(--brand-action)]">
               <input
                 type="text"
                 value={guestNim}
                 disabled={Boolean(guestSession)}
-                onChange={(e) => {
-                  setGuestNim(e.target.value);
-                }}
-                placeholder="Enter your NIM (e.g. 230610042)"
-                className="flex-1 px-3 py-1.5 text-sm font-mono-tabular bg-[var(--bg-surface)] text-[var(--text-ink)] placeholder:text-[var(--text-ink-3)] border border-[var(--border-strong)] rounded-lg focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]"
+                onChange={(e) => setGuestNim(e.target.value)}
+                aria-label="Nomor Induk Mahasiswa (NIM)"
+                placeholder="Masukkan NIM Anda (mis. 230610042)"
+                className="flex-1 min-w-0 text-xs font-mono-tabular bg-transparent text-[var(--text-ink)] placeholder:text-[var(--text-ink-3)] focus:outline-none disabled:opacity-70"
               />
+              {guestSession && (
+                <Lock
+                  className="w-3.5 h-3.5 text-[var(--text-ink-3)] shrink-0"
+                  aria-label="NIM terkunci untuk sesi ini"
+                />
+              )}
             </div>
             {guestUnread > 0 && (
-              <p className="text-xs font-medium text-[var(--brand-text)]">
-                {guestUnread} new reply from faculty
+              <p className="text-[11px] font-medium text-[var(--brand-text)]">
+                {guestUnread} balasan baru dari pengajar
               </p>
             )}
           </div>
 
-          <div className="h-56 overflow-y-auto p-4 space-y-3 bg-[var(--bg-surface)]">
+          {/* Messages Stream (matches FloatingChatWidget bubbles) */}
+          <div className="flex-1 overflow-y-auto px-3.5 py-3 space-y-3 bg-[var(--bg-canvas)]">
             {guestMessages.length === 0 ? (
-              <p className="text-xs text-[var(--text-ink-3)] text-center py-8">
-                {guestSession
-                  ? 'Your support conversation is ready.'
-                  : 'Enter your NIM and message. If it is registered, a lecturer can reply here.'}
-              </p>
+              <div className="py-10 px-3 text-center space-y-1.5">
+                <MessageCircle className="w-6 h-6 text-[var(--border-strong)] mx-auto" aria-hidden="true" />
+                <p className="text-xs font-medium text-[var(--text-ink-2)]">
+                  {guestSession ? 'Percakapan bantuan siap' : 'Mulai percakapan bantuan'}
+                </p>
+                <p className="text-[11px] text-[var(--text-ink-3)] leading-relaxed max-w-[260px] mx-auto">
+                  {guestSession
+                    ? 'Balasan dari tim pengajar akan muncul di sini secara otomatis.'
+                    : 'Masukkan NIM dan tulis kendala Anda. Jika akun terdaftar, dosen dapat membalas langsung di sini.'}
+                </p>
+              </div>
             ) : (
               guestMessages.map((m) => {
                 const isImg =
@@ -658,78 +1058,110 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialResetToken }) => {
                     m.attachment.mimeType === 'text/csv') &&
                   m.attachment.dataUrl.startsWith(`data:${m.attachment.mimeType};base64,`);
 
+                const isOwn = m.sender !== 'lecturer';
+
                 return (
                   <div
                     key={m.id}
-                    className={`p-3 rounded-xl text-xs space-y-1.5 ${
-                      m.sender === 'lecturer'
-                        ? 'bg-[var(--brand-tint-soft)] border border-[var(--brand-action)]/25 text-[var(--text-ink)] mr-4'
-                        : 'bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] text-[var(--text-ink)] ml-4'
-                    }`}
+                    className={`flex flex-col ${isOwn ? 'items-end' : 'items-start'}`}
                   >
-                    <div className="flex items-center justify-between text-[11px] text-[var(--text-ink-3)]">
-                      <span className="font-semibold text-[var(--text-ink-2)]">{m.senderName}</span>
-                      <span>{m.createdAt}</span>
+                    <div className="flex items-center gap-1.5 mb-1 px-1">
+                      {!isOwn && (
+                        <span className="text-[11px] font-semibold text-[var(--text-ink-2)]">
+                          {m.senderName}
+                        </span>
+                      )}
+                      {!isOwn && (
+                        <span className="text-[10px] font-medium text-[var(--brand-text)]">
+                          Dosen
+                        </span>
+                      )}
+                      <span className="text-[10px] text-[var(--text-ink-3)] font-mono-tabular">
+                        {formatGuestTimestamp(m.createdAt)}
+                      </span>
                     </div>
-                    {m.body && <p className="leading-relaxed whitespace-pre-wrap break-words">{m.body}</p>}
-                    {isImg && m.attachment && (
-                      <img
-                        src={m.attachment.dataUrl}
-                        alt={m.attachment.name}
-                        className="max-h-36 rounded-lg border border-[var(--border-subtle)]"
-                      />
-                    )}
-                    {isDoc && m.attachment && (
-                      <a
-                        href={m.attachment.dataUrl}
-                        download={m.attachment.name}
-                        className="inline-flex items-center gap-1.5 px-2 py-1 rounded bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[11px] font-medium text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)]"
-                      >
-                        <FileText className="w-3.5 h-3.5 text-[var(--brand-text)]" />
-                        <span className="truncate max-w-[160px]">{m.attachment.name}</span>
-                        <Download className="w-3 h-3" />
-                      </a>
-                    )}
+
+                    <div
+                      className={`max-w-[84%] rounded-2xl px-3.5 py-2 text-[12.5px] leading-relaxed space-y-2 ${
+                        isOwn
+                          ? 'bg-[var(--brand-action)] text-[var(--on-brand)] rounded-br-md'
+                          : 'bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-ink-2)] rounded-bl-md shadow-[0_1px_2px_rgba(15,23,42,0.03)]'
+                      }`}
+                    >
+                      {m.body && <p className="whitespace-pre-wrap break-words">{m.body}</p>}
+                      {isImg && m.attachment && (
+                        <img
+                          src={m.attachment.dataUrl}
+                          alt={m.attachment.name}
+                          className="max-h-40 rounded-xl border border-black/10"
+                        />
+                      )}
+                      {isDoc && m.attachment && (
+                        <a
+                          href={m.attachment.dataUrl}
+                          download={m.attachment.name}
+                          className={`flex items-center gap-2 px-2.5 py-2 rounded-xl border transition-colors ${
+                            isOwn
+                              ? 'bg-[var(--on-brand)]/15 border-[var(--on-brand)]/25 text-[var(--on-brand)]'
+                              : 'bg-[var(--bg-surface-2)] border-[var(--border-subtle)] text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-3)]'
+                          }`}
+                        >
+                          <FileText className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                          <span className="truncate max-w-[160px] text-[11.5px] font-medium">
+                            {m.attachment.name}
+                          </span>
+                          <Download className="w-3.5 h-3.5 shrink-0 opacity-80" aria-hidden="true" />
+                        </a>
+                      )}
+                    </div>
                   </div>
                 );
               })
             )}
+
             {guestPollFailures > 0 && (
               <div
                 role="status"
                 aria-live="polite"
-                className="p-2.5 rounded-lg bg-[var(--semantic-warning-tint)] border border-[var(--semantic-warning)]/35 text-[11px] flex items-center justify-between gap-2"
+                className="p-2.5 rounded-xl bg-[var(--semantic-warning-tint)] border border-[var(--semantic-warning)]/30 text-[11px] flex items-center justify-between gap-2"
               >
                 <div className="flex items-start gap-1.5 text-[var(--semantic-warning)]">
                   <Clock className="w-3.5 h-3.5 shrink-0 mt-0.5" aria-hidden="true" />
                   <span>
                     {guestPollCountdownMs > 0
                       ? `Koneksi terganggu (percobaan ke-${guestPollFailures}). Memeriksa ulang dalam ${formatRetryAfterIndonesian(guestPollCountdownMs)}.`
-                      : `Mencoba menghubungkan ulang (percobaan ke-${guestPollFailures})...`}
+                      : `Mencoba menghubungkan ulang (percobaan ke-${guestPollFailures})…`}
                   </span>
                 </div>
                 <button
                   type="button"
                   onClick={() => setGuestPollTrigger((n) => n + 1)}
-                  className="inline-flex items-center gap-1 px-2 py-1 rounded bg-[var(--bg-surface)] border border-[var(--semantic-warning)]/40 text-[var(--text-ink)] font-medium shrink-0"
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[var(--bg-surface)] border border-[var(--semantic-warning)]/35 text-[var(--text-ink)] font-medium shrink-0"
                 >
                   <RefreshCw className="w-3 h-3" aria-hidden="true" />
-                  Coba
+                  <span>Coba lagi</span>
                 </button>
               </div>
             )}
+
             {guestNotice && (
-              <p className="text-[11px] text-[var(--semantic-success)] text-center">{guestNotice}</p>
+              <p className="text-[11px] text-[var(--semantic-success)] text-center px-2">
+                {guestNotice}
+              </p>
             )}
+
             {Boolean(guestError || guestCooldownMs > 0) && (() => {
               const errCopy = getErrorCopy(guestError, 'pesan dukungan');
               return (
                 <div
                   role="alert"
                   aria-live="assertive"
-                  className="p-2.5 rounded-lg bg-[var(--semantic-danger-tint)] border border-[var(--semantic-danger)]/35 text-[11px] flex items-start gap-1.5"
+                  className="p-2.5 rounded-xl bg-[var(--semantic-danger-tint)] border border-[var(--semantic-danger)]/35 text-[11px] flex items-start gap-2"
                 >
-                  <AlertCircle className="w-3.5 h-3.5 text-[var(--semantic-danger)] shrink-0 mt-0.5" aria-hidden="true" />
+                  <AlertCircle
+                    className="w-3.5 h-3.5 text-[var(--semantic-danger)] shrink-0 mt-0.5"
+                    aria-hidden="true"
+                  />
                   <div className="min-w-0">
                     <p className="font-semibold text-[var(--semantic-danger)]">{errCopy.title}</p>
                     <p className="text-[var(--text-ink-2)] mt-0.5">
@@ -744,35 +1176,48 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialResetToken }) => {
             <div ref={guestEndRef} />
           </div>
 
+          {/* Composer (matches FloatingChatWidget) */}
           <form
             onSubmit={handleSendGuestMessage}
-            className="p-3 border-t border-[var(--border-subtle)] flex items-center gap-2 bg-[var(--bg-surface-2)]"
+            className="px-3 py-2.5 bg-[var(--bg-surface)] border-t border-[var(--border-subtle)] flex items-end gap-2 shrink-0"
           >
             <input
               type="text"
               value={guestInput}
               onChange={(e) => setGuestInput(e.target.value)}
-              placeholder="Tulis pesan Anda..."
-              className="flex-1 px-3 py-2 text-xs bg-[var(--bg-surface)] text-[var(--text-ink)] placeholder:text-[var(--text-ink-3)] border border-[var(--border-strong)] rounded-lg focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]"
+              disabled={guestStatus === 'resolved'}
+              placeholder={
+                guestStatus === 'resolved'
+                  ? 'Percakapan telah diselesaikan'
+                  : 'Tulis pesan bantuan…'
+              }
+              className="flex-1 min-w-0 px-3 py-2 text-xs bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] rounded-xl text-[var(--text-ink)] placeholder:text-[var(--text-ink-3)] focus:outline-none focus:bg-[var(--bg-surface)] focus:ring-2 focus:ring-[var(--brand-action)]/40 focus:border-[var(--brand-action)] disabled:opacity-60"
             />
             <button
               type="submit"
               disabled={
+                guestStatus === 'resolved' ||
                 (!guestSession && !guestNim.trim()) ||
                 !guestInput.trim() ||
                 guestSending ||
                 guestCooldownMs > 0
               }
-              aria-label="Send support message"
-              className="px-2.5 py-2 btn-brand disabled:opacity-40 rounded-lg inline-flex items-center gap-1 text-[11px] font-semibold"
+              aria-label="Kirim pesan bantuan"
+              className="h-8 px-2.5 rounded-xl btn-brand disabled:opacity-45 flex items-center justify-center gap-1 text-[11px] font-semibold transition-colors shrink-0"
             >
-              <Send className="w-3.5 h-3.5" aria-hidden="true" />
+              {guestSending ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+              ) : (
+                <Send className="w-3.5 h-3.5" aria-hidden="true" />
+              )}
               {guestCooldownMs > 0 ? (
-                <span>{formatRetryAfterIndonesian(guestCooldownMs)}</span>
+                <span className="font-mono-tabular">
+                  {formatRetryAfterIndonesian(guestCooldownMs)}
+                </span>
               ) : null}
             </button>
           </form>
-        </div>
+        </section>
       )}
     </div>
   );

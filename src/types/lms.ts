@@ -228,6 +228,8 @@ export interface Assignment {
   commonErrors: string[];
   elements?: ActivityElement[];
   versions?: ActivityVersion[];
+  updatedAt?: string;
+  rubricHash?: string;
 }
 
 export type SubmissionStatus = 'not_started' | 'missing' | 'submitted' | 'graded';
@@ -241,24 +243,53 @@ export interface SubmissionRevision {
   audioDurationSec?: number;
 }
 
+export type AnnotationSeverity = 'minor' | 'major' | 'positive';
+
 export interface TextAnnotation {
   id: string;
   quote: string;
   comment: string;
+  severity?: AnnotationSeverity;
   author: string;
   createdAt: string;
+  updatedAt?: string;
+}
+
+export type AIFindingReviewStatus = 'pending' | 'approved' | 'edited' | 'rejected';
+
+export interface AIDraftFinding {
+  id: string;
+  criterionId?: string;
+  quote: string;
+  comment: string;
+  severity: AnnotationSeverity;
+  status: AIFindingReviewStatus;
+  editedComment?: string;
 }
 
 export interface AIDraftEvaluation {
   generatedAt: string;
   generatedForRevision: number;
+  contentHash?: string;
+  rubricHash?: string;
   suggestedScore: number;
   summaryFeedback: string;
   strengths: string[];
   improvements: string[];
   annotations: { quote: string; comment: string }[];
+  findings?: AIDraftFinding[];
   approved: boolean;
   missedErrors: string[];
+}
+
+export interface PreviousGradeSnapshot {
+  score?: number;
+  overrideScore?: number;
+  overrideReason?: string;
+  rubricScores?: Record<string, number>;
+  feedback?: string;
+  gradedAt?: string;
+  clearedAt: string;
 }
 
 export interface Submission {
@@ -271,6 +302,8 @@ export interface Submission {
   submissionMode?: 'typed' | 'file' | 'audio' | 'paper_scan';
   textResponse?: string;
   attachmentName?: string;
+  attachmentText?: string;
+  linkUrl?: string;
   audioDurationSec?: number;
   revisions: SubmissionRevision[];
   score?: number;
@@ -284,9 +317,12 @@ export interface Submission {
   releasedAt?: string;
   isLate?: boolean;
   aiDraft?: AIDraftEvaluation;
+  previousGradeSnapshot?: PreviousGradeSnapshot;
   feedbackReadAt?: string;
   feedbackActedOn?: boolean;
 }
+
+export type GradeReleaseAction = 'publish' | 'republish' | 'unrelease' | 'post_release_edit';
 
 export interface GradeReleaseRecord {
   id: string;
@@ -295,6 +331,8 @@ export interface GradeReleaseRecord {
   count: number;
   releasedBy: string;
   releasedAt: string;
+  action?: GradeReleaseAction;
+  details?: string;
 }
 
 export interface GradeWeight {

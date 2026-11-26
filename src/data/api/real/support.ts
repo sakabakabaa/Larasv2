@@ -101,11 +101,14 @@ export function createRealSupportApi(): SupportApi {
     },
     markChatRead(threadId, requestId) {
       return safeApiCall(async () => {
-        await rawApiRequest(`/api/chat/threads/${encodeURIComponent(threadId)}/read`, {
-          method: 'POST',
-          requestId,
-        });
-        return { ok: true };
+        const res = await rawApiRequest<{ ok: boolean; lastReadAtMs?: number }>(
+          `/api/chat/threads/${encodeURIComponent(threadId)}/read`,
+          {
+            method: 'POST',
+            requestId,
+          }
+        );
+        return { ok: true, lastReadAtMs: res.lastReadAtMs };
       });
     },
     startDm(targetUserId, requestId) {
@@ -124,6 +127,18 @@ export function createRealSupportApi(): SupportApi {
           body: payload,
           requestId,
         })
+      );
+    },
+    toggleChatReaction(threadId, messageId, emoji, requestId) {
+      return safeApiCall(() =>
+        rawApiRequest<{ messageId: string; reactions: Record<string, string[]> }>(
+          `/api/chat/threads/${encodeURIComponent(threadId)}/messages/${encodeURIComponent(messageId)}/reactions`,
+          {
+            method: 'POST',
+            body: { emoji },
+            requestId,
+          }
+        )
       );
     },
     sendChatResetLink(threadId, postInChat, requestId) {

@@ -24,6 +24,7 @@ export interface HttpRequestOptions {
   body?: unknown;
   requestId?: string;
   headers?: Record<string, string>;
+  signal?: AbortSignal;
 }
 
 async function performHttpRequest(
@@ -52,6 +53,7 @@ async function performHttpRequest(
       headers,
       credentials: 'include',
       body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
+      signal: options.signal,
     });
   } catch (networkErr) {
     throw new ApiError({

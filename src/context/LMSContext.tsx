@@ -6,6 +6,7 @@ import {
   AgentTask,
   AIDraftEvaluation,
   AIRecommendation,
+  AnnotationSeverity,
   Announcement,
   Assignment,
   AssignmentCategory,
@@ -36,6 +37,7 @@ import {
 import { resolvePathDeepLink, resolveRouteRedirect } from '../shared/navigation';
 import {
   ApiError,
+  BatchReleaseItemResult,
   Result,
   api,
   broadcastAuthChange,
@@ -160,6 +162,8 @@ interface LMSContextValue {
   setTourOpen: (open: boolean) => void;
   chatOpen: boolean;
   setChatOpen: (open: boolean) => void;
+  chatUnreadCount: number;
+  setChatUnreadCount: (count: number) => void;
   openChatThreadId: string | null;
   setOpenChatThreadId: (threadId: string | null) => void;
   openChat: (threadId?: string) => void;
@@ -285,10 +289,15 @@ interface LMSContextValue {
       mode: 'typed' | 'file' | 'audio' | 'paper_scan';
       textResponse?: string;
       attachmentName?: string;
+      attachmentText?: string;
+      attachmentContentBase64?: string;
+      attachmentMimeType?: string;
+      linkUrl?: string;
       audioDurationSec?: number;
       onBehalfOfStudentId?: string;
     }
-  ) => Promise<void>;
+  ) => Promise<Submission | null>;
+  applyUpdatedSubmission: (submission: Submission) => void;
   gradeSubmission: (
     submissionId: string,
     score: number,
@@ -298,18 +307,56 @@ interface LMSContextValue {
     requestId?: string
   ) => Promise<Result<void>>;
   releaseSubmission: (submissionId: string, requestId?: string) => Promise<Result<void>>;
+  republishSubmission: (submissionId: string, requestId?: string) => Promise<Result<void>>;
+  unreleaseSubmission: (
+    submissionId: string,
+    reason?: string,
+    requestId?: string
+  ) => Promise<Result<void>>;
   releaseBatchForCourseOrAssignment: (
     courseId?: string,
     assignmentId?: string,
-    requestId?: string
-  ) => Promise<Result<number>>;
+    requestId?: string,
+    options?: {
+      submissionIds?: string[];
+      approvePendingFindings?: boolean;
+      continueOnError?: boolean;
+    }
+  ) => Promise<
+    Result<{
+      count: number;
+      skippedCount: number;
+      failedCount: number;
+      capped: boolean;
+      results: BatchReleaseItemResult[];
+    }>
+  >;
   overrideSubmissionGrade: (
     submissionId: string,
     overrideScore: number,
     reason: string
+  ) => Promise<Result<void>>;
+  addSubmissionAnnotation: (
+    submissionId: string,
+    quote: string,
+    comment: string,
+    severity?: AnnotationSeverity
   ) => Promise<void>;
-  addSubmissionAnnotation: (submissionId: string, quote: string, comment: string) => Promise<void>;
+  updateSubmissionAnnotation: (
+    submissionId: string,
+    annotationId: string,
+    patch: { quote?: string; comment?: string; severity?: AnnotationSeverity }
+  ) => Promise<void>;
+  deleteSubmissionAnnotation: (submissionId: string, annotationId: string) => Promise<void>;
   setSubmissionAIDraft: (submissionId: string, draft: AIDraftEvaluation) => Promise<void>;
+  reviewSubmissionAiDraft: (
+    submissionId: string,
+    payload: {
+      action: 'approve' | 'edit' | 'reject' | 'approve_all';
+      findingId?: string;
+      editedComment?: string;
+    }
+  ) => Promise<Result<Submission>>;
   flagAIMissedError: (submissionId: string, errorNote: string) => Promise<void>;
   markFeedbackRead: (submissionId: string, actedOn?: boolean) => Promise<void>;
 
@@ -443,6 +490,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [assistantOpen, setAssistantOpen] = useState(false);
   const [tourOpen, setTourOpen] = useState(false);
   const [chatOpen, setChatOpen] = useState(false);
+  const [chatUnreadCount, setChatUnreadCount] = useState(0);
   const [openChatThreadId, setOpenChatThreadId] = useState<string | null>(null);
   const [supportUnreadCount, setSupportUnreadCount] = useState(0);
 
@@ -534,6 +582,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setStudents([]);
     setRemindedKeys({});
     setSupportUnreadCount(0);
+    setChatUnreadCount(0);
   }, []);
 
   const refreshWorkspace = useCallback(async () => {
@@ -1735,6 +1784,18 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [assignments, pushToast]
   );
 
+  const applyUpdatedSubmission = useCallback((updated: Submission) => {
+    setSubmissions((prev) => {
+      const idx = prev.findIndex((s) => s.id === updated.id);
+      if (idx >= 0) {
+        const copy = [...prev];
+        copy[idx] = updated;
+        return copy;
+      }
+      return [updated, ...prev];
+    });
+  }, []);
+
   const submitAssignment = useCallback(
     async (
       assignmentId: string,
@@ -1742,37 +1803,35 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         mode: 'typed' | 'file' | 'audio' | 'paper_scan';
         textResponse?: string;
         attachmentName?: string;
+        attachmentText?: string;
+        attachmentContentBase64?: string;
+        attachmentMimeType?: string;
+        linkUrl?: string;
         audioDurationSec?: number;
         onBehalfOfStudentId?: string;
       }
-    ) => {
+    ): Promise<Submission | null> => {
       const prevSnapshot = submissions;
       const asg = assignments.find((a) => a.id === assignmentId);
       try {
         const data = unwrapResult(
           await api.assignments.submit(assignmentId, payload, generateRequestId())
         );
-        setSubmissions((prev) => {
-          const idx = prev.findIndex((s) => s.id === data.submission.id);
-          if (idx >= 0) {
-            const copy = [...prev];
-            copy[idx] = data.submission;
-            return copy;
-          }
-          return [data.submission, ...prev];
-        });
+        applyUpdatedSubmission(data.submission);
         pushToast(
           payload.onBehalfOfStudentId
-            ? `Submitted scanned paper for ${students.find((s) => s.id === payload.onBehalfOfStudentId)?.name ?? 'student'}`
-            : `Handed in "${asg?.title ?? 'Assignment'}"`,
+            ? `Lembar kertas dikirim untuk ${students.find((s) => s.id === payload.onBehalfOfStudentId)?.name ?? 'mahasiswa'}`
+            : `Tugas "${asg?.title ?? 'Tugas'}" berhasil dikumpulkan`,
           'success'
         );
+        return data.submission;
       } catch (err) {
         setSubmissions(prevSnapshot);
-        pushToast(err instanceof Error ? err.message : 'Failed to submit assignment.', 'error');
+        pushToast(err instanceof Error ? err.message : 'Gagal mengumpulkan tugas.', 'error');
+        return null;
       }
     },
-    [assignments, pushToast, students, submissions]
+    [applyUpdatedSubmission, assignments, pushToast, students, submissions]
   );
 
   const gradeSubmission = useCallback(
@@ -1794,9 +1853,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             requestId ?? generateRequestId()
           )
         );
-        setSubmissions((prev) =>
-          prev.map((s) => (s.id === submissionId ? data.submission : s))
-        );
+        applyUpdatedSubmission(data.submission);
         if (data.releaseRecord) {
           setReleaseHistory((prev) => [
             data.releaseRecord!,
@@ -1816,7 +1873,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return { ok: false, error: apiErr };
       }
     },
-    [pushToast, releaseHistory, reportApiError, submissions]
+    [applyUpdatedSubmission, pushToast, releaseHistory, reportApiError, submissions]
   );
 
   const releaseSubmission = useCallback(
@@ -1827,9 +1884,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         const data = unwrapResult(
           await api.grading.releaseSubmission(submissionId, requestId ?? generateRequestId())
         );
-        setSubmissions((prev) =>
-          prev.map((s) => (s.id === submissionId ? data.submission : s))
-        );
+        applyUpdatedSubmission(data.submission);
         if (data.releaseRecord) {
           setReleaseHistory((prev) => [
             data.releaseRecord!,
@@ -1849,32 +1904,140 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return { ok: false, error: apiErr };
       }
     },
-    [pushToast, releaseHistory, reportApiError, submissions]
+    [applyUpdatedSubmission, pushToast, releaseHistory, reportApiError, submissions]
   );
 
-  const releaseBatchForCourseOrAssignment = useCallback(
-    async (courseId?: string, assignmentId?: string, requestId?: string): Promise<Result<number>> => {
+  const republishSubmission = useCallback(
+    async (submissionId: string, requestId?: string): Promise<Result<void>> => {
       const prevSubmissions = submissions;
       const prevHistory = releaseHistory;
       try {
         const data = unwrapResult(
-          await api.grading.releaseBatch({ courseId, assignmentId }, requestId ?? generateRequestId())
+          await api.grading.republishSubmission(submissionId, requestId ?? generateRequestId())
         );
-        if (data.count === 0) return { ok: true, data: 0 };
-        const ids = new Set(data.releasedIds);
-        setSubmissions((prev) =>
-          prev.map((s) =>
-            ids.has(s.id) ? { ...s, released: true, releasedAt: data.releasedAt ?? 'Just now' } : s
-          )
-        );
+        applyUpdatedSubmission(data.submission);
         if (data.releaseRecord) {
           setReleaseHistory((prev) => [
             data.releaseRecord!,
             ...prev.filter((r) => r.id !== data.releaseRecord!.id),
           ]);
         }
-        pushToast(`${data.count} nilai berhasil diterbitkan ke mahasiswa`, 'success');
-        return { ok: true, data: data.count };
+        pushToast('Nilai yang diperbarui berhasil diterbitkan ulang', 'success');
+        return { ok: true, data: undefined };
+      } catch (err) {
+        setSubmissions(prevSubmissions);
+        setReleaseHistory(prevHistory);
+        const apiErr = reportApiError(err);
+        pushToast(apiErr.message || 'Gagal menerbitkan ulang nilai.', 'error');
+        return { ok: false, error: apiErr };
+      }
+    },
+    [applyUpdatedSubmission, pushToast, releaseHistory, reportApiError, submissions]
+  );
+
+  const unreleaseSubmission = useCallback(
+    async (submissionId: string, reason?: string, requestId?: string): Promise<Result<void>> => {
+      const prevSubmissions = submissions;
+      const prevHistory = releaseHistory;
+      try {
+        const data = unwrapResult(
+          await api.grading.unreleaseSubmission(submissionId, reason, requestId ?? generateRequestId())
+        );
+        applyUpdatedSubmission(data.submission);
+        if (data.releaseRecord) {
+          setReleaseHistory((prev) => [
+            data.releaseRecord!,
+            ...prev.filter((r) => r.id !== data.releaseRecord!.id),
+          ]);
+        }
+        pushToast(
+          data.alreadyUnreleased
+            ? 'Nilai sudah dalam status belum diterbitkan'
+            : 'Penerbitan nilai dibatalkan (disembunyikan dari mahasiswa)',
+          'info'
+        );
+        return { ok: true, data: undefined };
+      } catch (err) {
+        setSubmissions(prevSubmissions);
+        setReleaseHistory(prevHistory);
+        const apiErr = reportApiError(err);
+        pushToast(apiErr.message || 'Gagal membatalkan penerbitan nilai.', 'error');
+        return { ok: false, error: apiErr };
+      }
+    },
+    [applyUpdatedSubmission, pushToast, releaseHistory, reportApiError, submissions]
+  );
+
+  const releaseBatchForCourseOrAssignment = useCallback(
+    async (
+      courseId?: string,
+      assignmentId?: string,
+      requestId?: string,
+      options?: {
+        submissionIds?: string[];
+        approvePendingFindings?: boolean;
+        continueOnError?: boolean;
+      }
+    ): Promise<
+      Result<{
+        count: number;
+        skippedCount: number;
+        failedCount: number;
+        capped: boolean;
+        results: BatchReleaseItemResult[];
+      }>
+    > => {
+      const prevSubmissions = submissions;
+      const prevHistory = releaseHistory;
+      try {
+        const data = unwrapResult(
+          await api.grading.releaseBatch(
+            {
+              courseId,
+              assignmentId,
+              submissionIds: options?.submissionIds,
+              approvePendingFindings: options?.approvePendingFindings,
+              continueOnError: options?.continueOnError,
+            },
+            requestId ?? generateRequestId()
+          )
+        );
+        if (Array.isArray(data.submissions) && data.submissions.length > 0) {
+          const updatedMap = new Map(data.submissions.map((s) => [s.id, s]));
+          setSubmissions((prev) => prev.map((s) => updatedMap.get(s.id) ?? s));
+        } else if (data.releasedIds.length > 0) {
+          const ids = new Set(data.releasedIds);
+          setSubmissions((prev) =>
+            prev.map((s) =>
+              ids.has(s.id) ? { ...s, released: true, releasedAt: data.releasedAt ?? new Date().toISOString() } : s
+            )
+          );
+        }
+        if (data.releaseRecord) {
+          setReleaseHistory((prev) => [
+            data.releaseRecord!,
+            ...prev.filter((r) => r.id !== data.releaseRecord!.id),
+          ]);
+        }
+        if (data.count > 0) {
+          const extra =
+            (data.skippedCount ?? 0) > 0 || (data.failedCount ?? 0) > 0
+              ? ` (${data.skippedCount ?? 0} dilewati, ${data.failedCount ?? 0} gagal)`
+              : '';
+          pushToast(`${data.count} nilai berhasil diterbitkan ke mahasiswa${extra}`, 'success');
+        } else {
+          pushToast('Tidak ada pengumpulan yang siap diterbitkan.', 'info');
+        }
+        return {
+          ok: true,
+          data: {
+            count: data.count,
+            skippedCount: data.skippedCount ?? 0,
+            failedCount: data.failedCount ?? 0,
+            capped: Boolean(data.capped),
+            results: data.results ?? [],
+          },
+        };
       } catch (err) {
         setSubmissions(prevSubmissions);
         setReleaseHistory(prevHistory);
@@ -1887,8 +2050,9 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   );
 
   const overrideSubmissionGrade = useCallback(
-    async (submissionId: string, overrideScore: number, reason: string) => {
+    async (submissionId: string, overrideScore: number, reason: string): Promise<Result<void>> => {
       const prevSnapshot = submissions;
+      const prevHistory = releaseHistory;
       try {
         const data = unwrapResult(
           await api.grading.overrideGrade(
@@ -1897,35 +2061,88 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             generateRequestId()
           )
         );
-        setSubmissions((prev) =>
-          prev.map((s) => (s.id === submissionId ? data.submission : s))
-        );
-        pushToast('Manual grade override recorded in audit log', 'success');
+        applyUpdatedSubmission(data.submission);
+        if (data.releaseRecord) {
+          setReleaseHistory((prev) => [
+            data.releaseRecord!,
+            ...prev.filter((r) => r.id !== data.releaseRecord!.id),
+          ]);
+        }
+        pushToast('Perubahan skor manual tercatat di riwayat nilai', 'success');
+        return { ok: true, data: undefined };
       } catch (err) {
         setSubmissions(prevSnapshot);
-        pushToast(err instanceof Error ? err.message : 'Failed to override grade.', 'error');
+        setReleaseHistory(prevHistory);
+        const apiErr = reportApiError(err);
+        pushToast(apiErr.message || 'Gagal menyimpan perubahan skor manual.', 'error');
+        return { ok: false, error: apiErr };
       }
     },
-    [pushToast, submissions]
+    [applyUpdatedSubmission, pushToast, releaseHistory, reportApiError, submissions]
   );
 
   const addSubmissionAnnotation = useCallback(
-    async (submissionId: string, quote: string, comment: string) => {
+    async (
+      submissionId: string,
+      quote: string,
+      comment: string,
+      severity: AnnotationSeverity = 'minor'
+    ) => {
       const prevSnapshot = submissions;
       try {
         const data = unwrapResult(
-          await api.grading.addAnnotation(submissionId, { quote, comment }, generateRequestId())
+          await api.grading.addAnnotation(
+            submissionId,
+            { quote, comment, severity },
+            generateRequestId()
+          )
         );
-        setSubmissions((prev) =>
-          prev.map((s) => (s.id === submissionId ? data.submission : s))
-        );
-        pushToast('Inline annotation added', 'info');
+        applyUpdatedSubmission(data.submission);
+        pushToast('Catatan inline ditambahkan', 'info');
       } catch (err) {
         setSubmissions(prevSnapshot);
-        pushToast(err instanceof Error ? err.message : 'Failed to add annotation.', 'error');
+        pushToast(err instanceof Error ? err.message : 'Gagal menambahkan catatan inline.', 'error');
       }
     },
-    [pushToast, submissions]
+    [applyUpdatedSubmission, pushToast, submissions]
+  );
+
+  const updateSubmissionAnnotation = useCallback(
+    async (
+      submissionId: string,
+      annotationId: string,
+      patch: { quote?: string; comment?: string; severity?: AnnotationSeverity }
+    ) => {
+      const prevSnapshot = submissions;
+      try {
+        const data = unwrapResult(
+          await api.grading.updateAnnotation(submissionId, annotationId, patch, generateRequestId())
+        );
+        applyUpdatedSubmission(data.submission);
+        pushToast('Catatan inline diperbarui', 'info');
+      } catch (err) {
+        setSubmissions(prevSnapshot);
+        pushToast(err instanceof Error ? err.message : 'Gagal memperbarui catatan inline.', 'error');
+      }
+    },
+    [applyUpdatedSubmission, pushToast, submissions]
+  );
+
+  const deleteSubmissionAnnotation = useCallback(
+    async (submissionId: string, annotationId: string) => {
+      const prevSnapshot = submissions;
+      try {
+        const data = unwrapResult(
+          await api.grading.deleteAnnotation(submissionId, annotationId, generateRequestId())
+        );
+        applyUpdatedSubmission(data.submission);
+        pushToast('Catatan inline dihapus', 'info');
+      } catch (err) {
+        setSubmissions(prevSnapshot);
+        pushToast(err instanceof Error ? err.message : 'Gagal menghapus catatan inline.', 'error');
+      }
+    },
+    [applyUpdatedSubmission, pushToast, submissions]
   );
 
   const setSubmissionAIDraft = useCallback(
@@ -1935,34 +2152,64 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         const data = unwrapResult(
           await api.grading.setAiDraft(submissionId, draft, generateRequestId())
         );
-        setSubmissions((prev) =>
-          prev.map((s) => (s.id === submissionId ? data.submission : s))
-        );
+        applyUpdatedSubmission(data.submission);
       } catch (err) {
         setSubmissions(prevSnapshot);
-        pushToast(err instanceof Error ? err.message : 'Failed to save AI draft.', 'error');
+        pushToast(err instanceof Error ? err.message : 'Gagal menyimpan draf AI.', 'error');
       }
     },
-    [pushToast, submissions]
+    [applyUpdatedSubmission, pushToast, submissions]
+  );
+
+  const reviewSubmissionAiDraft = useCallback(
+    async (
+      submissionId: string,
+      payload: {
+        action: 'approve' | 'edit' | 'reject' | 'approve_all';
+        findingId?: string;
+        editedComment?: string;
+      }
+    ): Promise<Result<Submission>> => {
+      const prevSnapshot = submissions;
+      try {
+        const data = unwrapResult(
+          await api.grading.reviewAiDraft(submissionId, payload, generateRequestId())
+        );
+        applyUpdatedSubmission(data.submission);
+        return { ok: true, data: data.submission };
+      } catch (err) {
+        setSubmissions(prevSnapshot);
+        const apiErr = reportApiError(err);
+        pushToast(apiErr.message || 'Gagal menyimpan tinjauan temuan AI.', 'error');
+        return { ok: false, error: apiErr };
+      }
+    },
+    [applyUpdatedSubmission, pushToast, reportApiError, submissions]
   );
 
   const flagAIMissedError = useCallback(
     async (submissionId: string, errorNote: string) => {
       const prevSnapshot = submissions;
+      const prevAssignments = assignments;
       try {
         const data = unwrapResult(
           await api.grading.flagAiMissedError(submissionId, errorNote, generateRequestId())
         );
-        setSubmissions((prev) =>
-          prev.map((s) => (s.id === submissionId ? data.submission : s))
-        );
-        pushToast('Logged error missed by AI draft', 'info');
+        applyUpdatedSubmission(data.submission);
+        if (Array.isArray(data.commonErrors)) {
+          const asgId = data.submission.assignmentId;
+          setAssignments((prev) =>
+            prev.map((a) => (a.id === asgId ? { ...a, commonErrors: data.commonErrors! } : a))
+          );
+        }
+        pushToast('Kesalahan yang terlewat AI dicatat ke wawasan tugas', 'info');
       } catch (err) {
         setSubmissions(prevSnapshot);
-        pushToast(err instanceof Error ? err.message : 'Failed to log AI error note.', 'error');
+        setAssignments(prevAssignments);
+        pushToast(err instanceof Error ? err.message : 'Gagal mencatat kesalahan AI.', 'error');
       }
     },
-    [pushToast, submissions]
+    [applyUpdatedSubmission, assignments, pushToast, submissions]
   );
 
   const markFeedbackRead = useCallback(
@@ -2470,6 +2717,8 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setTourOpen,
     chatOpen,
     setChatOpen,
+    chatUnreadCount,
+    setChatUnreadCount,
     openChatThreadId,
     setOpenChatThreadId,
     openChat,
@@ -2530,12 +2779,18 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     updateAssignmentElements,
     restoreAssignmentVersion,
     submitAssignment,
+    applyUpdatedSubmission,
     gradeSubmission,
     releaseSubmission,
+    republishSubmission,
+    unreleaseSubmission,
     releaseBatchForCourseOrAssignment,
     overrideSubmissionGrade,
     addSubmissionAnnotation,
+    updateSubmissionAnnotation,
+    deleteSubmissionAnnotation,
     setSubmissionAIDraft,
+    reviewSubmissionAiDraft,
     flagAIMissedError,
     markFeedbackRead,
     uploadCourseFile,

@@ -1,13 +1,24 @@
 import { and, eq, inArray } from 'drizzle-orm';
 import { getDb } from '../db/client.ts';
-import { submissions } from '../db/schema.ts';
+import { assignments, submissions } from '../db/schema.ts';
 import type {
   AIDraftEvaluation,
+  AIDraftFinding,
+  AnnotationSeverity,
+  PreviousGradeSnapshot,
+  RubricCriterion,
   Submission,
   SubmissionRevision,
   SubmissionStatus,
   TextAnnotation,
 } from '../../src/types/lms.ts';
+import {
+  computeRubricHash,
+  computeSubmissionContentHash,
+  computeSubmissionIsLate,
+  mergeDraftPreservingLecturerDecisions,
+  normalizeFindingSeverity,
+} from '../../src/shared/gradingRules.ts';
 
 export function mapSubmissionRow(
   row: typeof submissions.$inferSelect,
@@ -24,6 +35,8 @@ export function mapSubmissionRow(
     submissionMode: (row.submissionMode as Submission['submissionMode']) ?? undefined,
     textResponse: row.textResponse ?? undefined,
     attachmentName: row.attachmentName ?? undefined,
+    attachmentText: row.attachmentText ?? undefined,
+    linkUrl: row.linkUrl ?? undefined,
     audioDurationSec: row.audioDurationSec ?? undefined,
     revisions: row.revisions as SubmissionRevision[],
     score: hideGrades ? undefined : (row.score ?? undefined),
@@ -36,11 +49,16 @@ export function mapSubmissionRow(
     feedback: hideGrades ? undefined : (row.feedback ?? undefined),
     gradedAt: hideGrades ? undefined : (row.gradedAt ?? undefined),
     released: row.released,
-    releasedAt: row.releasedAtLabel ?? (row.releasedAt ? row.releasedAt.toISOString() : undefined),
+    releasedAt: row.releasedAt
+      ? row.releasedAt.toISOString()
+      : (row.releasedAtLabel ?? undefined),
     isLate: row.isLate,
     aiDraft: hideGrades
       ? undefined
       : ((row.aiDraft as AIDraftEvaluation | null) ?? undefined),
+    previousGradeSnapshot: hideGrades
+      ? undefined
+      : ((row.previousGradeSnapshot as PreviousGradeSnapshot | null) ?? undefined),
     feedbackReadAt: row.feedbackReadAt ?? undefined,
     feedbackActedOn: row.feedbackActedOn,
   };
@@ -68,6 +86,15 @@ export async function listSubmissionsForCourses(
   return rows.map((r) => mapSubmissionRow(r, mask));
 }
 
+export async function listSubmissionsForAssignment(assignmentId: string): Promise<Submission[]> {
+  const db = getDb();
+  const rows = await db
+    .select()
+    .from(submissions)
+    .where(eq(submissions.assignmentId, assignmentId));
+  return rows.map((r) => mapSubmissionRow(r, false));
+}
+
 export async function findSubmissionById(submissionId: string) {
   const db = getDb();
   const [row] = await db
@@ -86,16 +113,25 @@ export async function upsertStudentSubmission(params: {
   textResponse?: string;
   attachmentName?: string;
   attachmentStoragePath?: string;
+  attachmentText?: string;
+  linkUrl?: string;
   audioDurationSec?: number;
+  now?: Date;
 }): Promise<Submission> {
   const db = getDb();
-  const now = new Date();
-  const submittedAt = `Today, ${now.toLocaleTimeString('en-US', {
-    hour: 'numeric',
-    minute: '2-digit',
-  })}`;
+  const now = params.now ?? new Date();
+  const submittedAt = now.toISOString();
 
   return await db.transaction(async (tx) => {
+    const [asg] = await tx
+      .select()
+      .from(assignments)
+      .where(eq(assignments.id, params.assignmentId))
+      .limit(1);
+    if (!asg) {
+      throw Object.assign(new Error('Assignment not found.'), { status: 404 });
+    }
+
     const [existing] = await tx
       .select()
       .from(submissions)
@@ -107,8 +143,19 @@ export async function upsertStudentSubmission(params: {
       )
       .for('update');
 
+    const isLate = computeSubmissionIsLate(asg.dueDate, asg.dueTime, now);
+
     if (existing) {
       const prevRevs = (existing.revisions as SubmissionRevision[]) ?? [];
+      if (asg.allowedAttempts > 0 && prevRevs.length >= asg.allowedAttempts) {
+        throw Object.assign(
+          new Error(
+            `Maximum allowed attempts (${asg.allowedAttempts}) reached for this assignment.`
+          ),
+          { status: 409, code: 'max_attempts_reached' }
+        );
+      }
+
       const nextRev: SubmissionRevision = {
         version: prevRevs.length + 1,
         submittedAt,
@@ -117,24 +164,72 @@ export async function upsertStudentSubmission(params: {
         attachmentName: params.attachmentName,
         audioDurationSec: params.audioDurationSec,
       };
+
+      const hadPreviousGrade =
+        existing.status === 'graded' ||
+        existing.score !== null ||
+        existing.overrideScore !== null ||
+        Boolean(existing.feedback?.trim());
+
+      const previousGradeSnapshot: PreviousGradeSnapshot | null = hadPreviousGrade
+        ? {
+            score: existing.score ?? undefined,
+            overrideScore: existing.overrideScore ?? undefined,
+            overrideReason: existing.overrideReason ?? undefined,
+            rubricScores:
+              (existing.rubricScores as Record<string, number> | null) ?? undefined,
+            feedback: existing.feedback ?? undefined,
+            gradedAt: existing.gradedAt ?? undefined,
+            clearedAt: now.toISOString(),
+          }
+        : ((existing.previousGradeSnapshot as PreviousGradeSnapshot | null) ?? null);
+
       const [updated] = await tx
         .update(submissions)
         .set({
           status: 'submitted',
           submittedAt,
           submissionMode: params.mode,
-          textResponse: params.textResponse ?? existing.textResponse,
-          attachmentName: params.attachmentName ?? existing.attachmentName,
+          textResponse:
+            params.textResponse !== undefined ? params.textResponse : existing.textResponse,
+          attachmentName:
+            params.attachmentName !== undefined ? params.attachmentName : existing.attachmentName,
           attachmentStoragePath:
-            params.attachmentStoragePath ?? existing.attachmentStoragePath,
-          audioDurationSec: params.audioDurationSec ?? existing.audioDurationSec,
+            params.attachmentStoragePath !== undefined
+              ? params.attachmentStoragePath
+              : existing.attachmentStoragePath,
+          attachmentText:
+            params.attachmentText !== undefined ? params.attachmentText : existing.attachmentText,
+          linkUrl: params.linkUrl !== undefined ? params.linkUrl : existing.linkUrl,
+          audioDurationSec:
+            params.audioDurationSec !== undefined
+              ? params.audioDurationSec
+              : existing.audioDurationSec,
           revisions: [...prevRevs, nextRev],
+          // G1: Resubmission clears and flags previous score and feedback
+          score: hadPreviousGrade ? null : existing.score,
+          overrideScore: hadPreviousGrade ? null : existing.overrideScore,
+          overrideReason: hadPreviousGrade ? null : existing.overrideReason,
+          rubricScores: hadPreviousGrade ? null : existing.rubricScores,
+          feedback: hadPreviousGrade ? null : existing.feedback,
+          gradedAt: hadPreviousGrade ? null : existing.gradedAt,
           released: false,
+          releasedAt: null,
+          releasedAtLabel: null,
+          isLate,
+          previousGradeSnapshot,
           updatedAt: now,
         })
         .where(eq(submissions.id, existing.id))
         .returning();
       return mapSubmissionRow(updated, false);
+    }
+
+    if (asg.allowedAttempts <= 0) {
+      throw Object.assign(new Error('Submissions are closed (0 attempts allowed).'), {
+        status: 409,
+        code: 'max_attempts_reached',
+      });
     }
 
     const id = `sub-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
@@ -160,11 +255,13 @@ export async function upsertStudentSubmission(params: {
         textResponse: params.textResponse ?? null,
         attachmentName: params.attachmentName ?? null,
         attachmentStoragePath: params.attachmentStoragePath ?? null,
+        attachmentText: params.attachmentText ?? null,
+        linkUrl: params.linkUrl ?? null,
         audioDurationSec: params.audioDurationSec ?? null,
         revisions: [firstRev],
         annotations: [],
         released: false,
-        isLate: false,
+        isLate,
         feedbackActedOn: false,
         createdAt: now,
         updatedAt: now,
@@ -177,70 +274,308 @@ export async function upsertStudentSubmission(params: {
 
 export async function addAnnotationToSubmission(
   submissionId: string,
-  annotation: { quote: string; comment: string; author: string }
+  annotation: {
+    quote: string;
+    comment: string;
+    severity?: AnnotationSeverity;
+    author: string;
+  }
 ): Promise<Submission | null> {
   const db = getDb();
-  const [existing] = await db
-    .select()
-    .from(submissions)
-    .where(eq(submissions.id, submissionId))
-    .limit(1);
-  if (!existing) return null;
+  return await db.transaction(async (tx) => {
+    const [existing] = await tx
+      .select()
+      .from(submissions)
+      .where(eq(submissions.id, submissionId))
+      .for('update');
+    if (!existing) return null;
 
-  const list = (existing.annotations as TextAnnotation[]) ?? [];
-  const next: TextAnnotation = {
-    id: `ann-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
-    quote: annotation.quote,
-    comment: annotation.comment,
-    author: annotation.author,
-    createdAt: 'Just now',
-  };
+    const list = (existing.annotations as TextAnnotation[]) ?? [];
+    const now = new Date();
+    const next: TextAnnotation = {
+      id: `ann-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+      quote: annotation.quote,
+      comment: annotation.comment,
+      severity: normalizeFindingSeverity(annotation.severity),
+      author: annotation.author,
+      createdAt: now.toISOString(),
+    };
 
-  const [updated] = await db
-    .update(submissions)
-    .set({ annotations: [...list, next], updatedAt: new Date() })
-    .where(eq(submissions.id, submissionId))
-    .returning();
-  return updated ? mapSubmissionRow(updated, false) : null;
+    const [updated] = await tx
+      .update(submissions)
+      .set({ annotations: [...list, next], updatedAt: now })
+      .where(eq(submissions.id, submissionId))
+      .returning();
+    return updated ? mapSubmissionRow(updated, false) : null;
+  });
+}
+
+export async function updateAnnotationOnSubmission(
+  submissionId: string,
+  annotationId: string,
+  patch: { quote?: string; comment?: string; severity?: AnnotationSeverity }
+): Promise<Submission | null | 'not_found'> {
+  const db = getDb();
+  return await db.transaction(async (tx) => {
+    const [existing] = await tx
+      .select()
+      .from(submissions)
+      .where(eq(submissions.id, submissionId))
+      .for('update');
+    if (!existing) return null;
+
+    const list = (existing.annotations as TextAnnotation[]) ?? [];
+    const idx = list.findIndex((a) => a.id === annotationId);
+    if (idx < 0) return 'not_found';
+
+    const now = new Date();
+    const updatedList = [...list];
+    updatedList[idx] = {
+      ...updatedList[idx],
+      ...(patch.quote !== undefined ? { quote: patch.quote } : {}),
+      ...(patch.comment !== undefined ? { comment: patch.comment } : {}),
+      ...(patch.severity !== undefined ? { severity: normalizeFindingSeverity(patch.severity) } : {}),
+      updatedAt: now.toISOString(),
+    };
+
+    const [updated] = await tx
+      .update(submissions)
+      .set({ annotations: updatedList, updatedAt: now })
+      .where(eq(submissions.id, submissionId))
+      .returning();
+    return updated ? mapSubmissionRow(updated, false) : null;
+  });
+}
+
+export async function deleteAnnotationOnSubmission(
+  submissionId: string,
+  annotationId: string
+): Promise<Submission | null | 'not_found'> {
+  const db = getDb();
+  return await db.transaction(async (tx) => {
+    const [existing] = await tx
+      .select()
+      .from(submissions)
+      .where(eq(submissions.id, submissionId))
+      .for('update');
+    if (!existing) return null;
+
+    const list = (existing.annotations as TextAnnotation[]) ?? [];
+    if (!list.some((a) => a.id === annotationId)) return 'not_found';
+
+    const now = new Date();
+    const updatedList = list.filter((a) => a.id !== annotationId);
+    const [updated] = await tx
+      .update(submissions)
+      .set({ annotations: updatedList, updatedAt: now })
+      .where(eq(submissions.id, submissionId))
+      .returning();
+    return updated ? mapSubmissionRow(updated, false) : null;
+  });
 }
 
 export async function setAiDraftOnSubmission(
   submissionId: string,
-  draft: AIDraftEvaluation
+  draft: AIDraftEvaluation,
+  options?: { preserveDecisions?: boolean }
 ): Promise<Submission | null> {
   const db = getDb();
-  const [updated] = await db
-    .update(submissions)
-    .set({ aiDraft: draft, updatedAt: new Date() })
-    .where(eq(submissions.id, submissionId))
-    .returning();
-  return updated ? mapSubmissionRow(updated, false) : null;
+  return await db.transaction(async (tx) => {
+    const [existing] = await tx
+      .select()
+      .from(submissions)
+      .where(eq(submissions.id, submissionId))
+      .for('update');
+    if (!existing) return null;
+
+    const [asg] = await tx
+      .select({ rubric: assignments.rubric })
+      .from(assignments)
+      .where(eq(assignments.id, existing.assignmentId))
+      .limit(1);
+
+    const now = new Date();
+    const contentHash = computeSubmissionContentHash({
+      textResponse: existing.textResponse,
+      attachmentText: existing.attachmentText,
+      attachmentName: existing.attachmentName,
+      linkUrl: existing.linkUrl,
+    });
+    const rubricHash = computeRubricHash((asg?.rubric as RubricCriterion[] | undefined) ?? []);
+
+    const normalizedFindings: AIDraftFinding[] | undefined = Array.isArray(draft.findings)
+      ? draft.findings.map((f, idx) => ({
+          id: f.id || `fnd-${Date.now().toString(36)}-${idx}`,
+          criterionId: f.criterionId,
+          quote: String(f.quote ?? '').trim(),
+          comment: String(f.comment ?? '').trim(),
+          severity: normalizeFindingSeverity(f.severity),
+          status:
+            f.status === 'approved' ||
+            f.status === 'edited' ||
+            f.status === 'rejected' ||
+            f.status === 'pending'
+              ? f.status
+              : 'pending',
+          editedComment: f.editedComment,
+        }))
+      : undefined;
+
+    const stampedDraft: AIDraftEvaluation = {
+      ...draft,
+      generatedAt: now.toISOString(),
+      generatedForRevision: Array.isArray(existing.revisions) ? existing.revisions.length : 0,
+      contentHash,
+      rubricHash,
+      ...(normalizedFindings ? { findings: normalizedFindings } : {}),
+    };
+
+    const existingDraft = (existing.aiDraft as AIDraftEvaluation | null) ?? null;
+    const finalDraft =
+      options?.preserveDecisions !== false
+        ? mergeDraftPreservingLecturerDecisions(existingDraft, stampedDraft)
+        : stampedDraft;
+
+    const [updated] = await tx
+      .update(submissions)
+      .set({ aiDraft: finalDraft, updatedAt: now })
+      .where(eq(submissions.id, submissionId))
+      .returning();
+    return updated ? mapSubmissionRow(updated, false) : null;
+  });
 }
 
+/**
+ * G2: Per-finding review (approve, edit, reject, bulk approve).
+ * Never mutates submission score, rubricScores, feedback, or status.
+ */
+export async function reviewAiDraftFindingOnSubmission(params: {
+  submissionId: string;
+  action: 'approve' | 'edit' | 'reject' | 'approve_all';
+  findingId?: string;
+  editedComment?: string;
+}): Promise<Submission | null | 'no_draft' | 'finding_not_found'> {
+  const db = getDb();
+  return await db.transaction(async (tx) => {
+    const [existing] = await tx
+      .select()
+      .from(submissions)
+      .where(eq(submissions.id, params.submissionId))
+      .for('update');
+    if (!existing) return null;
+    if (!existing.aiDraft) return 'no_draft';
+
+    const draft = existing.aiDraft as AIDraftEvaluation;
+    const findings: AIDraftFinding[] = Array.isArray(draft.findings) ? [...draft.findings] : [];
+
+    if (params.action === 'approve_all') {
+      const updatedFindings = findings.map((f) =>
+        f.status === 'pending' ? { ...f, status: 'approved' as const } : f
+      );
+      const nextDraft: AIDraftEvaluation = {
+        ...draft,
+        findings: updatedFindings,
+        approved: updatedFindings.every((f) => f.status !== 'pending'),
+      };
+      const [updated] = await tx
+        .update(submissions)
+        .set({ aiDraft: nextDraft, updatedAt: new Date() })
+        .where(eq(submissions.id, existing.id))
+        .returning();
+      return updated ? mapSubmissionRow(updated, false) : null;
+    }
+
+    const idx = findings.findIndex((f) => f.id === params.findingId);
+    if (idx < 0) return 'finding_not_found';
+
+    if (params.action === 'approve') {
+      findings[idx] = { ...findings[idx], status: 'approved' };
+    } else if (params.action === 'reject') {
+      findings[idx] = { ...findings[idx], status: 'rejected' };
+    } else if (params.action === 'edit') {
+      findings[idx] = {
+        ...findings[idx],
+        status: 'edited',
+        editedComment: (params.editedComment ?? findings[idx].comment).trim(),
+      };
+    }
+
+    const hasPending = findings.some((f) => f.status === 'pending');
+    const nextDraft: AIDraftEvaluation = {
+      ...draft,
+      findings,
+      approved: !hasPending,
+    };
+
+    const [updated] = await tx
+      .update(submissions)
+      .set({ aiDraft: nextDraft, updatedAt: new Date() })
+      .where(eq(submissions.id, existing.id))
+      .returning();
+    return updated ? mapSubmissionRow(updated, false) : null;
+  });
+}
+
+/**
+ * G1: Records a flagged AI miss on the submission AND appends it to the assignment's
+ * commonErrors insights array (deduplicated case-insensitively).
+ */
 export async function flagAiMissedErrorOnSubmission(
   submissionId: string,
   errorNote: string
-): Promise<Submission | null> {
+): Promise<{ submission: Submission; commonErrors: string[] } | null> {
   const db = getDb();
-  const [existing] = await db
-    .select()
-    .from(submissions)
-    .where(eq(submissions.id, submissionId))
-    .limit(1);
-  if (!existing || !existing.aiDraft) return null;
+  const trimmed = errorNote.trim();
 
-  const draft = existing.aiDraft as AIDraftEvaluation;
-  const updatedDraft: AIDraftEvaluation = {
-    ...draft,
-    missedErrors: [...(draft.missedErrors ?? []), errorNote],
-  };
+  return await db.transaction(async (tx) => {
+    const [existing] = await tx
+      .select()
+      .from(submissions)
+      .where(eq(submissions.id, submissionId))
+      .for('update');
+    if (!existing) return null;
 
-  const [updated] = await db
-    .update(submissions)
-    .set({ aiDraft: updatedDraft, updatedAt: new Date() })
-    .where(eq(submissions.id, submissionId))
-    .returning();
-  return updated ? mapSubmissionRow(updated, false) : null;
+    const [asg] = await tx
+      .select()
+      .from(assignments)
+      .where(eq(assignments.id, existing.assignmentId))
+      .for('update');
+
+    const now = new Date();
+    const existingCommon = ((asg?.commonErrors as string[] | null) ?? []).slice();
+    const alreadyExists = existingCommon.some(
+      (item) => item.trim().toLowerCase() === trimmed.toLowerCase()
+    );
+    const nextCommonErrors = alreadyExists ? existingCommon : [...existingCommon, trimmed];
+
+    if (asg && !alreadyExists) {
+      await tx
+        .update(assignments)
+        .set({ commonErrors: nextCommonErrors })
+        .where(eq(assignments.id, asg.id));
+    }
+
+    const draft = (existing.aiDraft as AIDraftEvaluation | null) ?? null;
+    if (draft) {
+      const updatedDraft: AIDraftEvaluation = {
+        ...draft,
+        missedErrors: [...(draft.missedErrors ?? []), trimmed],
+      };
+      const [updated] = await tx
+        .update(submissions)
+        .set({ aiDraft: updatedDraft, updatedAt: now })
+        .where(eq(submissions.id, submissionId))
+        .returning();
+      return updated
+        ? { submission: mapSubmissionRow(updated, false), commonErrors: nextCommonErrors }
+        : null;
+    }
+
+    return {
+      submission: mapSubmissionRow(existing, false),
+      commonErrors: nextCommonErrors,
+    };
+  });
 }
 
 export async function markSubmissionFeedbackRead(
@@ -258,7 +593,7 @@ export async function markSubmissionFeedbackRead(
   const [updated] = await db
     .update(submissions)
     .set({
-      feedbackReadAt: existing.feedbackReadAt ?? 'Just now',
+      feedbackReadAt: existing.feedbackReadAt ?? new Date().toISOString(),
       feedbackActedOn: actedOn ? true : existing.feedbackActedOn,
       updatedAt: new Date(),
     })

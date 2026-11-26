@@ -1,0 +1,2020 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ArrowDownUp,
+  Check,
+  CheckSquare,
+  ChevronLeft,
+  ChevronRight,
+  Clock,
+  Download,
+  Eye,
+  FolderInput,
+  FolderOpen,
+  FolderPlus,
+  HardDrive,
+  History,
+  Info,
+  MoreHorizontal,
+  Pencil,
+  RotateCcw,
+  Search,
+  SlidersHorizontal,
+  Sparkles,
+  Square,
+  Star,
+  Trash2,
+  Upload,
+  X,
+} from 'lucide-react';
+import { useLMS } from '../context/LMSContext';
+import {
+  CourseFile,
+  CourseFileKind,
+  CourseFolder,
+  FileTagColor,
+} from '../types/lms';
+import { FINDER_TAGS, getTagMeta, MacFileIcon, MacFolderIcon } from './FinderIcons';
+import { EmptyState, ErrorState, LoadingSkeleton } from './states';
+
+export type MobileFinderSortKey = 'name' | 'date' | 'size' | 'kind';
+
+export type MobileFinderLocation =
+  | { kind: 'all' }
+  | { kind: 'recents' }
+  | { kind: 'starred' }
+  | { kind: 'ai_context' }
+  | { kind: 'trash' }
+  | { kind: 'course'; courseId: string }
+  | { kind: 'tag'; tag: FileTagColor };
+
+export function useIsDesktopLg(): boolean {
+  const [isDesktop, setIsDesktop] = useState<boolean>(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+      return true;
+    }
+    return window.matchMedia('(min-width: 1024px)').matches;
+  });
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const mql = window.matchMedia('(min-width: 1024px)');
+    const onChange = (e: MediaQueryListEvent) => setIsDesktop(e.matches);
+    setIsDesktop(mql.matches);
+    mql.addEventListener('change', onChange);
+    return () => mql.removeEventListener('change', onChange);
+  }, []);
+
+  return isDesktop;
+}
+
+export interface CourseFilesMobileProps {
+  filterCourseId?: string;
+  embedded?: boolean;
+  location: MobileFinderLocation;
+  currentFolderId: string | null;
+  folderAncestry: CourseFolder[];
+  scopedFiles: CourseFile[];
+  scopedFolders: CourseFolder[];
+  sortedFolders: CourseFolder[];
+  sortedFiles: CourseFile[];
+  searchQuery: string;
+  setSearchQuery: (q: string) => void;
+  sortKey: MobileFinderSortKey;
+  sortAsc: boolean;
+  onSortClick: (key: MobileFinderSortKey) => void;
+  onSelectLocation: (loc: MobileFinderLocation, folderId: string | null) => void;
+  onOpenFolder: (folder: CourseFolder) => void;
+  aiActiveCount: number;
+  trashCount: number;
+  aiBusyId: string | null;
+  onGetAiSuggestions: (file: CourseFile) => Promise<void>;
+}
+
+type MobilePane = 'locations' | 'list';
+type PreviewTab = 'pratinjau' | 'versi' | 'info';
+type RowDensity = 'normal' | 'compact';
+
+const FILE_KIND_OPTIONS: { id: 'all' | CourseFileKind; label: string }[] = [
+  { id: 'all', label: 'Semua jenis' },
+  { id: 'pdf', label: 'PDF' },
+  { id: 'doc', label: 'Dokumen' },
+  { id: 'slides', label: 'Slide' },
+  { id: 'dataset', label: 'Dataset' },
+  { id: 'image', label: 'Gambar' },
+  { id: 'audio', label: 'Audio' },
+];
+
+const SORT_OPTIONS: { key: MobileFinderSortKey; label: string }[] = [
+  { key: 'name', label: 'Nama' },
+  { key: 'date', label: 'Tanggal' },
+  { key: 'size', label: 'Ukuran' },
+  { key: 'kind', label: 'Jenis' },
+];
+
+const KIND_LABELS: Record<CourseFileKind, string> = {
+  pdf: 'Dokumen PDF',
+  doc: 'Dokumen',
+  slides: 'Presentasi',
+  dataset: 'Dataset',
+  image: 'Gambar',
+  audio: 'Audio',
+};
+
+function detectFileKind(fileName: string): CourseFileKind {
+  const lower = fileName.toLowerCase();
+  if (lower.endsWith('.pdf')) return 'pdf';
+  if (lower.endsWith('.ppt') || lower.endsWith('.pptx') || lower.endsWith('.key')) return 'slides';
+  if (lower.endsWith('.csv') || lower.endsWith('.xlsx') || lower.endsWith('.json')) return 'dataset';
+  if (
+    lower.endsWith('.png') ||
+    lower.endsWith('.jpg') ||
+    lower.endsWith('.jpeg') ||
+    lower.endsWith('.webp')
+  ) {
+    return 'image';
+  }
+  if (lower.endsWith('.mp3') || lower.endsWith('.wav') || lower.endsWith('.m4a')) return 'audio';
+  return 'doc';
+}
+
+function readFileBase64(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = String(reader.result ?? '');
+      const commaIdx = result.indexOf(',');
+      resolve(commaIdx >= 0 ? result.slice(commaIdx + 1) : '');
+    };
+    reader.onerror = () => reject(reader.error ?? new Error('Gagal membaca berkas'));
+    reader.readAsDataURL(file);
+  });
+}
+
+const FOCUS_RING =
+  'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-action)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg-surface)]';
+
+export const CourseFilesMobile: React.FC<CourseFilesMobileProps> = ({
+  filterCourseId,
+  embedded = false,
+  location,
+  currentFolderId,
+  folderAncestry,
+  scopedFiles,
+  scopedFolders,
+  sortedFolders,
+  sortedFiles,
+  searchQuery,
+  setSearchQuery,
+  sortKey,
+  sortAsc,
+  onSortClick,
+  onSelectLocation,
+  onOpenFolder,
+  aiActiveCount,
+  trashCount,
+  aiBusyId,
+  onGetAiSuggestions,
+}) => {
+  const {
+    role,
+    courses,
+    files,
+    folders,
+    workspaceLoading,
+    workspaceError,
+    refreshWorkspace,
+    uploadCourseFile,
+    downloadCourseFile,
+    createFolder,
+    renameFolder,
+    deleteFolder,
+    renameFile,
+    moveFileToFolder,
+    toggleFileStar,
+    toggleFileTag,
+    trashFile,
+    restoreTrashedFile,
+    permanentlyDeleteFile,
+    emptyTrash,
+    snapshotFileVersion,
+    restoreFileVersion,
+    toggleFileAIContext,
+  } = useLMS();
+
+  const isLecturer = role === 'dosen';
+
+  // Screen 1 (Locations) vs Screen 2 (File List). Start on list if embedded inside a course.
+  const [pane, setPane] = useState<MobilePane>(filterCourseId ? 'list' : 'locations');
+  const [kindFilter, setKindFilter] = useState<'all' | CourseFileKind>('all');
+  const [rowDensity, setRowDensity] = useState<RowDensity>('normal');
+
+  // Menus & Bottom Sheets
+  const [overflowMenuOpen, setOverflowMenuOpen] = useState(false);
+  const [sortSheetOpen, setSortSheetOpen] = useState(false);
+  const [actionSheetTarget, setActionSheetTarget] = useState<
+    { type: 'file'; id: string } | { type: 'folder'; id: string } | null
+  >(null);
+
+  // Full-screen Preview
+  const [previewFileId, setPreviewFileId] = useState<string | null>(null);
+  const [previewTab, setPreviewTab] = useState<PreviewTab>('pratinjau');
+  const [editingText, setEditingText] = useState(false);
+  const [draftText, setDraftText] = useState('');
+  const [verLabel, setVerLabel] = useState('');
+
+  // Dialog / Sheet Modals (Rename, New Folder, Move Folder Picker, Upload)
+  const [renameTarget, setRenameTarget] = useState<{
+    type: 'file' | 'folder';
+    id: string;
+    value: string;
+  } | null>(null);
+  const [newFolderOpen, setNewFolderOpen] = useState(false);
+  const [newFolderName, setNewFolderName] = useState('');
+  const [moveFileIds, setMoveFileIds] = useState<string[] | null>(null);
+
+  // Upload bottom sheet
+  const [uploadOpen, setUploadOpen] = useState(false);
+  const [uploadCourseId, setUploadCourseId] = useState(
+    filterCourseId ?? courses[0]?.id ?? 'data-101'
+  );
+  const [uploadName, setUploadName] = useState('');
+  const [uploadKind, setUploadKind] = useState<CourseFileKind>('pdf');
+  const [uploadSize, setUploadSize] = useState('340 KB');
+  const [uploadText, setUploadText] = useState('');
+  const [uploadMimeType, setUploadMimeType] = useState('text/plain');
+  const [uploadBase64, setUploadBase64] = useState<string | undefined>(undefined);
+  const [uploading, setUploading] = useState(false);
+
+  // Long-press multi-select state
+  const [selectedFileIds, setSelectedFileIds] = useState<Set<string>>(new Set());
+  const isSelecting = selectedFileIds.size > 0;
+  const longPressTimerRef = useRef<number | null>(null);
+  const longPressOriginRef = useRef<{ x: number; y: number } | null>(null);
+  const longPressTriggeredRef = useRef(false);
+
+  // Keep pane synced if course context switches while embedded
+  useEffect(() => {
+    if (filterCourseId) {
+      setPane('list');
+      setUploadCourseId(filterCourseId);
+    }
+  }, [filterCourseId]);
+
+  // Clear multi-select when switching location or folder
+  useEffect(() => {
+    setSelectedFileIds(new Set());
+  }, [location, currentFolderId, pane]);
+
+  // Close overlays on Escape
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (renameTarget) setRenameTarget(null);
+      else if (moveFileIds) setMoveFileIds(null);
+      else if (newFolderOpen) setNewFolderOpen(false);
+      else if (uploadOpen) setUploadOpen(false);
+      else if (actionSheetTarget) setActionSheetTarget(null);
+      else if (sortSheetOpen) setSortSheetOpen(false);
+      else if (overflowMenuOpen) setOverflowMenuOpen(false);
+      else if (previewFileId) setPreviewFileId(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    renameTarget,
+    moveFileIds,
+    newFolderOpen,
+    uploadOpen,
+    actionSheetTarget,
+    sortSheetOpen,
+    overflowMenuOpen,
+    previewFileId,
+  ]);
+
+  const previewFile = useMemo(
+    () => (previewFileId ? files.find((f) => f.id === previewFileId) ?? null : null),
+    [files, previewFileId]
+  );
+
+  useEffect(() => {
+    setEditingText(false);
+    setDraftText(previewFile?.extractedText ?? '');
+    setVerLabel('');
+  }, [previewFile?.id]);
+
+  const activeCourseScopeId =
+    filterCourseId ??
+    (location.kind === 'course'
+      ? location.courseId
+      : currentFolderId
+      ? folders.find((f) => f.id === currentFolderId)?.courseId
+      : undefined);
+
+  // Apply optional mobile file-kind filter on top of CourseFilesView's already-filtered sortedFiles
+  const displayedFiles = useMemo(() => {
+    if (kindFilter === 'all') return sortedFiles;
+    return sortedFiles.filter((f) => f.kind === kindFilter);
+  }, [sortedFiles, kindFilter]);
+
+  const activeFilesAll = useMemo(
+    () => scopedFiles.filter((f) => !f.trashed),
+    [scopedFiles]
+  );
+
+  const starredCount = useMemo(
+    () =>
+      activeFilesAll.filter((f) => f.starred).length +
+      scopedFolders.filter((fl) => fl.starred).length,
+    [activeFilesAll, scopedFolders]
+  );
+
+  const locationTitle = useMemo(() => {
+    if (currentFolderId) {
+      return folders.find((f) => f.id === currentFolderId)?.name ?? 'Folder';
+    }
+    if (location.kind === 'all') return 'Semua Berkas';
+    if (location.kind === 'recents') return 'Terbaru';
+    if (location.kind === 'starred') return 'Berbintang';
+    if (location.kind === 'ai_context') return 'Konteks AI';
+    if (location.kind === 'trash') return 'Sampah';
+    if (location.kind === 'tag') return `Tag ${getTagMeta(location.tag).label}`;
+    const c = courses.find((cr) => cr.id === location.courseId);
+    return c ? c.code : 'Mata Kuliah';
+  }, [currentFolderId, folders, location, courses]);
+
+  const rootCrumbLabel = useMemo(() => {
+    if (location.kind === 'all') return 'Semua Berkas';
+    if (location.kind === 'recents') return 'Terbaru';
+    if (location.kind === 'starred') return 'Berbintang';
+    if (location.kind === 'ai_context') return 'Konteks AI';
+    if (location.kind === 'trash') return 'Sampah';
+    if (location.kind === 'tag') return getTagMeta(location.tag).label;
+    const c = courses.find((cr) => cr.id === location.courseId);
+    return c ? c.code : 'Kelas';
+  }, [location, courses]);
+
+  const openLocationScreen = (loc: MobileFinderLocation) => {
+    onSelectLocation(loc, null);
+    setKindFilter('all');
+    setPane('list');
+  };
+
+  const handleBackNavigation = () => {
+    if (currentFolderId) {
+      const parentId = folders.find((f) => f.id === currentFolderId)?.parentId ?? null;
+      onSelectLocation(location, parentId);
+      return;
+    }
+    if (!filterCourseId) {
+      setSearchQuery('');
+      setKindFilter('all');
+      setPane('locations');
+    }
+  };
+
+  const openFilePreview = (fileId: string, initialTab: PreviewTab = 'pratinjau') => {
+    setPreviewFileId(fileId);
+    setPreviewTab(initialTab);
+  };
+
+  // Long-press helpers (cancelled automatically if pointer moves > 10px during scroll)
+  const clearLongPress = () => {
+    if (longPressTimerRef.current !== null) {
+      window.clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
+    }
+    longPressOriginRef.current = null;
+  };
+
+  const startFileLongPress = (e: React.PointerEvent, fileId: string) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    longPressTriggeredRef.current = false;
+    clearLongPress();
+    longPressOriginRef.current = { x: e.clientX, y: e.clientY };
+    longPressTimerRef.current = window.setTimeout(() => {
+      longPressTriggeredRef.current = true;
+      setSelectedFileIds((prev) => {
+        const next = new Set(prev);
+        next.add(fileId);
+        return next;
+      });
+    }, 450);
+  };
+
+  const moveFileLongPress = (e: React.PointerEvent) => {
+    const origin = longPressOriginRef.current;
+    if (!origin) return;
+    if (Math.hypot(e.clientX - origin.x, e.clientY - origin.y) > 10) {
+      clearLongPress();
+    }
+  };
+
+  const toggleFileSelection = (fileId: string) => {
+    setSelectedFileIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(fileId)) next.delete(fileId);
+      else next.add(fileId);
+      return next;
+    });
+  };
+
+  const handleFileRowTap = (file: CourseFile) => {
+    if (longPressTriggeredRef.current) {
+      longPressTriggeredRef.current = false;
+      return;
+    }
+    if (isSelecting) {
+      toggleFileSelection(file.id);
+      return;
+    }
+    openFilePreview(file.id, 'pratinjau');
+  };
+
+  const handleBulkStar = () => {
+    const ids = Array.from(selectedFileIds);
+    ids.forEach((id) => {
+      void toggleFileStar(id);
+    });
+    setSelectedFileIds(new Set());
+  };
+
+  const handleBulkTrash = () => {
+    if (!isLecturer) return;
+    const ids = Array.from(selectedFileIds);
+    ids.forEach((id) => {
+      void trashFile(id);
+    });
+    setSelectedFileIds(new Set());
+  };
+
+  const handleMoveToDestination = (destFolderId: string | null, destCourseId?: string) => {
+    if (!moveFileIds || !isLecturer) return;
+    moveFileIds.forEach((id) => {
+      const file = files.find((f) => f.id === id);
+      const targetCourse = destCourseId ?? file?.courseId;
+      void moveFileToFolder(id, destFolderId, targetCourse);
+    });
+    setMoveFileIds(null);
+    setSelectedFileIds(new Set());
+  };
+
+  const handleCommitRename = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!renameTarget || !renameTarget.value.trim()) return;
+    if (renameTarget.type === 'folder') {
+      await renameFolder(renameTarget.id, renameTarget.value.trim());
+    } else {
+      await renameFile(renameTarget.id, renameTarget.value.trim());
+    }
+    setRenameTarget(null);
+  };
+
+  const handleCreateFolderSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newFolderName.trim() || !isLecturer) return;
+    const targetCourseId = activeCourseScopeId ?? courses[0]?.id ?? 'data-101';
+    const created = await createFolder(targetCourseId, currentFolderId, newFolderName.trim());
+    if (!created) return;
+    setNewFolderName('');
+    setNewFolderOpen(false);
+  };
+
+  const handleMobileFilePicker = (file: File | undefined) => {
+    if (!file) return;
+    setUploadName(file.name);
+    const kb = Math.max(1, Math.round(file.size / 1024));
+    setUploadSize(kb > 1024 ? `${(kb / 1024).toFixed(1)} MB` : `${kb} KB`);
+    setUploadKind(detectFileKind(file.name));
+    setUploadMimeType(file.type || 'application/octet-stream');
+
+    readFileBase64(file)
+      .then((b64) => setUploadBase64(b64))
+      .catch(() => setUploadBase64(undefined));
+
+    if (
+      file.type.startsWith('text/') ||
+      file.name.endsWith('.csv') ||
+      file.name.endsWith('.md')
+    ) {
+      const reader = new FileReader();
+      reader.onload = () => setUploadText(String(reader.result ?? '').slice(0, 4000));
+      reader.readAsText(file);
+    } else {
+      setUploadText(
+        `Teks terekstrak dari ${file.name}: Diindeks otomatis untuk pencarian Berkas dan Konteks AI.`
+      );
+    }
+  };
+
+  const handleMobileUploadSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!uploadName.trim() || !isLecturer) return;
+    setUploading(true);
+    try {
+      const targetCourseId = activeCourseScopeId ?? uploadCourseId;
+      const created = await uploadCourseFile(
+        targetCourseId,
+        uploadName.trim(),
+        uploadKind,
+        uploadSize,
+        uploadText.trim() || `Konten terekstrak dari ${uploadName.trim()}.`,
+        currentFolderId,
+        { mimeType: uploadMimeType, contentBase64: uploadBase64 }
+      );
+      if (created) {
+        setUploadOpen(false);
+        setUploadName('');
+        setUploadText('');
+        setUploadBase64(undefined);
+      }
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  const getCourseForId = (courseId: string) => courses.find((c) => c.id === courseId);
+
+  const actionFile =
+    actionSheetTarget?.type === 'file'
+      ? files.find((f) => f.id === actionSheetTarget.id) ?? null
+      : null;
+  const actionFolder =
+    actionSheetTarget?.type === 'folder'
+      ? folders.find((f) => f.id === actionSheetTarget.id) ?? null
+      : null;
+
+  const wrapperClass = embedded
+    ? 'w-full max-w-full overflow-x-hidden pb-28'
+    : 'w-full max-w-full overflow-x-hidden px-4 pt-3 pb-28';
+
+  // Loading / Error States (Shared components)
+  if (workspaceLoading && files.length === 0 && folders.length === 0) {
+    return (
+      <div className={wrapperClass}>
+        <div className="mb-3">
+          <h1 className="text-lg font-bold text-[var(--text-ink)]">Berkas</h1>
+        </div>
+        <LoadingSkeleton variant="list" count={5} label="Memuat berkas..." />
+      </div>
+    );
+  }
+
+  if (workspaceError && files.length === 0 && folders.length === 0) {
+    return (
+      <div className={wrapperClass}>
+        <div className="mb-3">
+          <h1 className="text-lg font-bold text-[var(--text-ink)]">Berkas</h1>
+        </div>
+        <ErrorState
+          error={workspaceError}
+          contextLabel="daftar berkas"
+          onRetry={() => refreshWorkspace()}
+        />
+      </div>
+    );
+  }
+
+  return (
+    <div className={`${wrapperClass} ${isSelecting ? 'pb-36' : ''}`}>
+      {/* ======================================================
+          SCREEN 1: LOCATIONS LIST (DRILL-DOWN HOME)
+          ====================================================== */}
+      {pane === 'locations' && !filterCourseId ? (
+        <div className="space-y-5">
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <h1 className="text-xl font-bold text-[var(--text-ink)] tracking-tight">Berkas</h1>
+              <p className="text-xs text-[var(--text-ink-3)] mt-0.5 tabular-nums">
+                {activeFilesAll.length} berkas · {aiActiveCount} dalam Konteks AI
+              </p>
+            </div>
+          </div>
+
+          {/* Global quick search bar on locations screen jumps straight to filtered Semua Berkas */}
+          <div className="relative">
+            <Search
+              className="w-4 h-4 text-[var(--text-ink-3)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
+              aria-hidden="true"
+            />
+            <input
+              type="search"
+              value={searchQuery}
+              onChange={(e) => {
+                setSearchQuery(e.target.value);
+                if (e.target.value.trim()) {
+                  onSelectLocation({ kind: 'all' }, null);
+                  setPane('list');
+                }
+              }}
+              placeholder="Cari berkas…"
+              aria-label="Cari berkas"
+              className={`w-full min-h-[44px] pl-10 pr-4 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-sm text-[var(--text-ink)] placeholder:text-[var(--text-ink-3)] ${FOCUS_RING}`}
+            />
+          </div>
+
+          {/* Primary Locations */}
+          <section aria-label="Lokasi utama" className="space-y-1.5">
+            <h2 className="px-1 text-xs font-semibold text-[var(--text-ink-3)]">Lokasi</h2>
+            <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl divide-y divide-[var(--border-subtle)] overflow-hidden">
+              <LocationRow
+                icon={<HardDrive className="w-5 h-5 text-[var(--brand-text)]" aria-hidden="true" />}
+                label="Semua Berkas"
+                count={activeFilesAll.length}
+                onClick={() => openLocationScreen({ kind: 'all' })}
+              />
+              <LocationRow
+                icon={<Clock className="w-5 h-5 text-[var(--semantic-info)]" aria-hidden="true" />}
+                label="Terbaru"
+                count={activeFilesAll.length}
+                onClick={() => openLocationScreen({ kind: 'recents' })}
+              />
+              <LocationRow
+                icon={<Star className="w-5 h-5 text-[var(--semantic-warning)]" aria-hidden="true" />}
+                label="Berbintang"
+                count={starredCount}
+                onClick={() => openLocationScreen({ kind: 'starred' })}
+              />
+              <LocationRow
+                icon={<Sparkles className="w-5 h-5 text-[var(--semantic-success)]" aria-hidden="true" />}
+                label="Konteks AI"
+                count={aiActiveCount}
+                onClick={() => openLocationScreen({ kind: 'ai_context' })}
+              />
+              {isLecturer && (
+                <LocationRow
+                  icon={<Trash2 className="w-5 h-5 text-[var(--text-ink-3)]" aria-hidden="true" />}
+                  label="Sampah"
+                  count={trashCount}
+                  onClick={() => openLocationScreen({ kind: 'trash' })}
+                />
+              )}
+            </div>
+          </section>
+
+          {/* Courses Section */}
+          <section aria-label="Mata kuliah" className="space-y-1.5">
+            <h2 className="px-1 text-xs font-semibold text-[var(--text-ink-3)]">Mata Kuliah</h2>
+            <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl divide-y divide-[var(--border-subtle)] overflow-hidden">
+              {courses.map((course) => {
+                const count = files.filter((f) => f.courseId === course.id && !f.trashed).length;
+                return (
+                  <LocationRow
+                    key={course.id}
+                    icon={
+                      <span
+                        className="w-3 h-3 rounded-full shrink-0"
+                        style={{ backgroundColor: course.accentColor || 'var(--brand-action)' }}
+                        aria-hidden="true"
+                      />
+                    }
+                    label={course.code}
+                    subtitle={course.title}
+                    count={count}
+                    onClick={() => openLocationScreen({ kind: 'course', courseId: course.id })}
+                  />
+                );
+              })}
+            </div>
+          </section>
+
+          {/* Tags Section */}
+          <section aria-label="Tag" className="space-y-1.5">
+            <h2 className="px-1 text-xs font-semibold text-[var(--text-ink-3)]">Tag</h2>
+            <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl divide-y divide-[var(--border-subtle)] overflow-hidden">
+              {FINDER_TAGS.map((tag) => {
+                const count = activeFilesAll.filter((f) => f.tags?.includes(tag.color)).length;
+                return (
+                  <LocationRow
+                    key={tag.color}
+                    icon={<span className={`w-3 h-3 rounded-full ${tag.dotClass} shrink-0`} aria-hidden="true" />}
+                    label={tag.label}
+                    count={count}
+                    onClick={() => openLocationScreen({ kind: 'tag', tag: tag.color })}
+                  />
+                );
+              })}
+            </div>
+          </section>
+        </div>
+      ) : (
+        /* ======================================================
+           SCREEN 2: FULL-WIDTH FILE LIST WITH BACK + BREADCRUMB
+           ====================================================== */
+        <div className="space-y-3">
+          {/* Top Navigation Bar (Normal or Multi-Select Header) */}
+          {isSelecting ? (
+            <div className="flex items-center justify-between gap-2 min-h-[48px] px-2 py-1 rounded-2xl bg-[var(--brand-tint-soft)] border border-[var(--brand-action)]/30">
+              <div className="flex items-center gap-1 min-w-0">
+                <button
+                  type="button"
+                  onClick={() => setSelectedFileIds(new Set())}
+                  aria-label="Batalkan pilihan"
+                  className={`min-w-[44px] min-h-[44px] rounded-xl inline-flex items-center justify-center text-[var(--text-ink)] hover:bg-[var(--bg-surface)]/70 ${FOCUS_RING}`}
+                >
+                  <X className="w-5 h-5" aria-hidden="true" />
+                </button>
+                <span className="text-sm font-semibold text-[var(--text-ink)] tabular-nums truncate">
+                  {selectedFileIds.size} dipilih
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  if (selectedFileIds.size === displayedFiles.length) {
+                    setSelectedFileIds(new Set());
+                  } else {
+                    setSelectedFileIds(new Set(displayedFiles.map((f) => f.id)));
+                  }
+                }}
+                className={`min-h-[44px] px-3 rounded-xl text-xs font-semibold text-[var(--brand-text)] hover:bg-[var(--bg-surface)]/70 whitespace-nowrap ${FOCUS_RING}`}
+              >
+                {selectedFileIds.size === displayedFiles.length ? 'Batal semua' : 'Pilih semua'}
+              </button>
+            </div>
+          ) : (
+            <div className="flex items-center justify-between gap-1.5 min-h-[44px]">
+              <div className="flex items-center gap-1 min-w-0 flex-1">
+                {(!filterCourseId || currentFolderId) && (
+                  <button
+                    type="button"
+                    onClick={handleBackNavigation}
+                    aria-label="Kembali"
+                    className={`min-w-[44px] min-h-[44px] -ml-2 rounded-xl inline-flex items-center justify-center text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] shrink-0 ${FOCUS_RING}`}
+                  >
+                    <ChevronLeft className="w-5 h-5" aria-hidden="true" />
+                  </button>
+                )}
+                <div className="min-w-0 flex-1">
+                  <h1 className="text-base font-bold text-[var(--text-ink)] truncate">
+                    {locationTitle}
+                  </h1>
+                  {/* Compact Scrollable Breadcrumb */}
+                  <nav
+                    aria-label="Jalur berkas"
+                    className="flex items-center gap-1 text-[11px] text-[var(--text-ink-3)] overflow-x-auto no-scrollbar whitespace-nowrap"
+                  >
+                    {!filterCourseId && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSearchQuery('');
+                            setKindFilter('all');
+                            setPane('locations');
+                          }}
+                          className={`hover:text-[var(--text-ink)] shrink-0 rounded px-0.5 py-0.5 ${FOCUS_RING}`}
+                        >
+                          Berkas
+                        </button>
+                        <ChevronRight className="w-3 h-3 shrink-0" aria-hidden="true" />
+                      </>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => onSelectLocation(location, null)}
+                      className={`hover:text-[var(--text-ink)] shrink-0 rounded px-0.5 py-0.5 ${FOCUS_RING}`}
+                    >
+                      {rootCrumbLabel}
+                    </button>
+                    {folderAncestry.map((anc) => (
+                      <React.Fragment key={anc.id}>
+                        <ChevronRight className="w-3 h-3 shrink-0" aria-hidden="true" />
+                        <button
+                          type="button"
+                          onClick={() => onOpenFolder(anc)}
+                          className={`hover:text-[var(--text-ink)] shrink-0 max-w-[140px] truncate rounded px-0.5 py-0.5 ${FOCUS_RING}`}
+                        >
+                          {anc.name}
+                        </button>
+                      </React.Fragment>
+                    ))}
+                  </nav>
+                </div>
+              </div>
+
+              {/* Overflow Menu ("⋯") */}
+              <button
+                type="button"
+                onClick={() => setOverflowMenuOpen(true)}
+                aria-label="Menu berkas"
+                className={`min-w-[44px] min-h-[44px] rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] inline-flex items-center justify-center text-[var(--text-ink-2)] hover:text-[var(--text-ink)] shrink-0 ${FOCUS_RING}`}
+              >
+                <MoreHorizontal className="w-5 h-5" aria-hidden="true" />
+              </button>
+            </div>
+          )}
+
+          {/* Toolbar: Search field + Sort/Filter icon button */}
+          <div className="flex items-center gap-2">
+            <div className="relative flex-1 min-w-0">
+              <Search
+                className="w-4 h-4 text-[var(--text-ink-3)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                aria-hidden="true"
+              />
+              <input
+                type="search"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Cari berkas…"
+                aria-label="Cari berkas"
+                className={`w-full min-h-[44px] pl-10 pr-11 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-sm text-[var(--text-ink)] placeholder:text-[var(--text-ink-3)] ${FOCUS_RING}`}
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery('')}
+                  aria-label="Hapus pencarian"
+                  className={`absolute right-0 top-1/2 -translate-y-1/2 min-w-[44px] min-h-[44px] rounded-xl inline-flex items-center justify-center text-[var(--text-ink-3)] hover:text-[var(--text-ink)] ${FOCUS_RING}`}
+                >
+                  <X className="w-4 h-4" aria-hidden="true" />
+                </button>
+              )}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setSortSheetOpen(true)}
+              aria-label="Urutkan dan filter berkas"
+              className={`relative min-w-[44px] min-h-[44px] rounded-xl border inline-flex items-center justify-center shrink-0 transition-colors ${FOCUS_RING} ${
+                kindFilter !== 'all'
+                  ? 'border-[var(--brand-action)]/45 bg-[var(--brand-tint-soft)] text-[var(--brand-text)]'
+                  : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-ink-2)] hover:text-[var(--text-ink)]'
+              }`}
+            >
+              <SlidersHorizontal className="w-4 h-4" aria-hidden="true" />
+            </button>
+          </div>
+
+          {/* Active filter summary line (quiet unboxed text) */}
+          <div className="flex items-center justify-between gap-2 px-1 text-[11px] text-[var(--text-ink-3)]">
+            <span className="truncate">
+              Urut: {SORT_OPTIONS.find((s) => s.key === sortKey)?.label} ({sortAsc ? 'A–Z' : 'Z–A'})
+              {kindFilter !== 'all'
+                ? ` · ${FILE_KIND_OPTIONS.find((k) => k.id === kindFilter)?.label}`
+                : ''}
+            </span>
+            <span className="font-mono-tabular shrink-0">
+              {sortedFolders.length + displayedFiles.length} item
+            </span>
+          </div>
+
+          {/* Trash Banner (Lecturer) */}
+          {location.kind === 'trash' && trashCount > 0 && isLecturer && (
+            <div className="p-3 rounded-2xl bg-[var(--semantic-warning-tint)] border border-[var(--semantic-warning)]/30 flex items-center justify-between gap-3">
+              <p className="text-xs text-[var(--semantic-warning)] leading-snug">
+                Berkas di Sampah tidak tampil di kelas maupun Konteks AI.
+              </p>
+              <button
+                type="button"
+                onClick={() => emptyTrash(filterCourseId)}
+                className={`min-h-[44px] px-3 rounded-xl bg-[var(--bg-surface)] border border-[var(--semantic-warning)]/35 text-xs font-semibold text-[var(--semantic-warning)] whitespace-nowrap shrink-0 ${FOCUS_RING}`}
+              >
+                Kosongkan
+              </button>
+            </div>
+          )}
+
+          {/* File & Folder Rows */}
+          {sortedFolders.length === 0 && displayedFiles.length === 0 ? (
+            <EmptyState
+              icon={FolderOpen}
+              title="Tidak ada berkas"
+              description={
+                searchQuery || kindFilter !== 'all'
+                  ? 'Tidak ada berkas yang cocok dengan pencarian atau filter saat ini.'
+                  : location.kind === 'trash'
+                  ? 'Sampah kosong.'
+                  : 'Belum ada berkas di lokasi ini.'
+              }
+              action={
+                searchQuery || kindFilter !== 'all'
+                  ? {
+                      label: 'Reset filter',
+                      onClick: () => {
+                        setSearchQuery('');
+                        setKindFilter('all');
+                      },
+                    }
+                  : isLecturer && location.kind !== 'trash'
+                  ? {
+                      label: 'Unggah',
+                      onClick: () => {
+                        setUploadCourseId(activeCourseScopeId ?? courses[0]?.id ?? 'data-101');
+                        setUploadOpen(true);
+                      },
+                    }
+                  : undefined
+              }
+            />
+          ) : (
+            <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl divide-y divide-[var(--border-subtle)] overflow-hidden">
+              {/* Folders */}
+              {sortedFolders.map((folder) => {
+                const course = getCourseForId(folder.courseId);
+                return (
+                  <div
+                    key={folder.id}
+                    className={`flex items-center gap-2 pl-3 pr-1 ${
+                      rowDensity === 'compact' ? 'min-h-[52px] py-1.5' : 'min-h-[60px] py-2'
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => onOpenFolder(folder)}
+                      className={`flex-1 min-w-0 flex items-center gap-3 text-left min-h-[44px] rounded-xl ${FOCUS_RING}`}
+                    >
+                      <MacFolderIcon size="sm" />
+                      <div className="min-w-0 flex-1">
+                        <p className="text-sm font-medium text-[var(--text-ink)] truncate">
+                          {folder.name}
+                        </p>
+                        <div className="flex items-center gap-1.5 mt-0.5 text-[11px] text-[var(--text-ink-3)]">
+                          <span
+                            className="w-2 h-2 rounded-full shrink-0"
+                            style={{ backgroundColor: course?.accentColor ?? 'var(--brand-action)' }}
+                            aria-hidden="true"
+                          />
+                          <span className="truncate">
+                            Folder{course ? ` · ${course.code}` : ''} · {folder.createdAt}
+                          </span>
+                        </div>
+                      </div>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setActionSheetTarget({ type: 'folder', id: folder.id })}
+                      aria-label={`Opsi untuk folder ${folder.name}`}
+                      className={`min-w-[44px] min-h-[44px] rounded-xl inline-flex items-center justify-center text-[var(--text-ink-3)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] shrink-0 ${FOCUS_RING}`}
+                    >
+                      <MoreHorizontal className="w-5 h-5" aria-hidden="true" />
+                    </button>
+                  </div>
+                );
+              })}
+
+              {/* Files */}
+              {displayedFiles.map((file) => {
+                const course = getCourseForId(file.courseId);
+                const selected = selectedFileIds.has(file.id);
+                return (
+                  <div
+                    key={file.id}
+                    onPointerDown={(e) => startFileLongPress(e, file.id)}
+                    onPointerMove={moveFileLongPress}
+                    onPointerUp={clearLongPress}
+                    onPointerCancel={clearLongPress}
+                    className={`flex items-center gap-2 pl-3 pr-1 select-none transition-colors ${
+                      rowDensity === 'compact' ? 'min-h-[52px] py-1.5' : 'min-h-[60px] py-2'
+                    } ${selected ? 'bg-[var(--brand-tint-soft)]' : ''}`}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => handleFileRowTap(file)}
+                      className={`flex-1 min-w-0 flex items-center gap-3 text-left min-h-[44px] rounded-xl ${FOCUS_RING}`}
+                    >
+                      {isSelecting ? (
+                        selected ? (
+                          <CheckSquare
+                            className="w-5 h-5 text-[var(--brand-text)] shrink-0"
+                            aria-hidden="true"
+                          />
+                        ) : (
+                          <Square
+                            className="w-5 h-5 text-[var(--text-ink-3)] shrink-0"
+                            aria-hidden="true"
+                          />
+                        )
+                      ) : (
+                        <MacFileIcon kind={file.kind} size="sm" />
+                      )}
+
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <p className="text-sm font-medium text-[var(--text-ink)] truncate">
+                            {file.name}
+                          </p>
+                          {file.starred && (
+                            <Star
+                              className="w-3.5 h-3.5 text-[var(--semantic-warning)] fill-[var(--semantic-warning)] shrink-0"
+                              aria-label="Berbintang"
+                            />
+                          )}
+                          {file.attachedToAI && (
+                            <Sparkles
+                              className="w-3.5 h-3.5 text-[var(--semantic-success)] shrink-0"
+                              aria-label="Dalam Konteks AI"
+                            />
+                          )}
+                        </div>
+                        <div className="flex items-center gap-1.5 mt-0.5 text-[11px] text-[var(--text-ink-3)]">
+                          <span
+                            className="w-2 h-2 rounded-full shrink-0"
+                            style={{ backgroundColor: course?.accentColor ?? 'var(--brand-action)' }}
+                            aria-hidden="true"
+                          />
+                          <span className="font-mono-tabular shrink-0">{file.size}</span>
+                          <span aria-hidden="true">·</span>
+                          <span className="truncate">{file.uploadedAt}</span>
+                        </div>
+                      </div>
+                    </button>
+
+                    {!isSelecting && (
+                      <button
+                        type="button"
+                        onPointerDown={(e) => e.stopPropagation()}
+                        onClick={() => setActionSheetTarget({ type: 'file', id: file.id })}
+                        aria-label={`Opsi untuk berkas ${file.name}`}
+                        className={`min-w-[44px] min-h-[44px] rounded-xl inline-flex items-center justify-center text-[var(--text-ink-3)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] shrink-0 ${FOCUS_RING}`}
+                      >
+                        <MoreHorizontal className="w-5 h-5" aria-hidden="true" />
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {!isSelecting && displayedFiles.length > 0 && (
+            <p className="text-center text-[11px] text-[var(--text-ink-3)] pt-1">
+              Tekan lama pada berkas untuk memilih beberapa berkas sekaligus.
+            </p>
+          )}
+        </div>
+      )}
+
+      {/* ======================================================
+          UPLOAD FLOATING ACTION BUTTON (LECTURER ONLY)
+          Above the fixed mobile bottom nav (bottom-24 right-4)
+          ====================================================== */}
+      {isLecturer && location.kind !== 'trash' && !isSelecting && !previewFile && (
+        <button
+          type="button"
+          onClick={() => {
+            setUploadCourseId(activeCourseScopeId ?? courses[0]?.id ?? 'data-101');
+            setUploadOpen(true);
+          }}
+          aria-label="Unggah berkas"
+          className={`fixed bottom-24 right-4 z-30 min-w-[52px] min-h-[52px] px-4 rounded-full btn-brand shadow-lg inline-flex items-center justify-center gap-2 text-sm font-semibold active:scale-95 transition-transform ${FOCUS_RING}`}
+        >
+          <Upload className="w-4 h-4 shrink-0" aria-hidden="true" />
+          <span>Unggah</span>
+        </button>
+      )}
+
+      {/* ======================================================
+          MULTI-SELECT BOTTOM ACTION BAR (ABOVE BOTTOM NAV)
+          ====================================================== */}
+      {isSelecting && (
+        <div
+          role="toolbar"
+          aria-label="Tindakan berkas terpilih"
+          className="fixed bottom-20 left-3 right-3 z-40 rounded-2xl bg-[var(--bg-surface)]/95 backdrop-blur-md border border-[var(--border-subtle)] shadow-[var(--pill-shadow)] p-1.5 flex items-center justify-around gap-1"
+        >
+          {isLecturer && location.kind !== 'trash' && (
+            <button
+              type="button"
+              onClick={() => setMoveFileIds(Array.from(selectedFileIds))}
+              className={`flex-1 min-h-[44px] rounded-xl flex items-center justify-center gap-1.5 text-xs font-semibold text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] ${FOCUS_RING}`}
+            >
+              <FolderInput className="w-4 h-4 text-[var(--semantic-info)]" aria-hidden="true" />
+              <span>Pindahkan</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={handleBulkStar}
+            className={`flex-1 min-h-[44px] rounded-xl flex items-center justify-center gap-1.5 text-xs font-semibold text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] ${FOCUS_RING}`}
+          >
+            <Star className="w-4 h-4 text-[var(--semantic-warning)]" aria-hidden="true" />
+            <span>Bintang</span>
+          </button>
+          {isLecturer && location.kind !== 'trash' && (
+            <button
+              type="button"
+              onClick={handleBulkTrash}
+              className={`flex-1 min-h-[44px] rounded-xl flex items-center justify-center gap-1.5 text-xs font-semibold text-[var(--semantic-danger)] hover:bg-[var(--semantic-danger-tint)] ${FOCUS_RING}`}
+            >
+              <Trash2 className="w-4 h-4" aria-hidden="true" />
+              <span>Hapus</span>
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* ======================================================
+          OVERFLOW ("⋯") MENU SHEET (New folder, density, sort)
+          ====================================================== */}
+      {overflowMenuOpen && (
+        <BottomSheet title="Opsi Berkas" onClose={() => setOverflowMenuOpen(false)}>
+          <div className="divide-y divide-[var(--border-subtle)]">
+            {isLecturer && location.kind !== 'trash' && (
+              <SheetActionRow
+                icon={<FolderPlus className="w-5 h-5 text-[var(--semantic-info)]" />}
+                label="Folder baru"
+                onClick={() => {
+                  setOverflowMenuOpen(false);
+                  setNewFolderOpen(true);
+                }}
+              />
+            )}
+            <SheetActionRow
+              icon={<ArrowDownUp className="w-5 h-5 text-[var(--text-ink-2)]" />}
+              label="Urutkan & Filter"
+              onClick={() => {
+                setOverflowMenuOpen(false);
+                setSortSheetOpen(true);
+              }}
+            />
+            <SheetActionRow
+              icon={<SlidersHorizontal className="w-5 h-5 text-[var(--text-ink-2)]" />}
+              label={rowDensity === 'normal' ? 'Tampilan daftar ringkas' : 'Tampilan daftar standar'}
+              onClick={() => {
+                setRowDensity((d) => (d === 'normal' ? 'compact' : 'normal'));
+                setOverflowMenuOpen(false);
+              }}
+            />
+          </div>
+        </BottomSheet>
+      )}
+
+      {/* ======================================================
+          SORT & FILTER BOTTOM SHEET
+          ====================================================== */}
+      {sortSheetOpen && (
+        <BottomSheet title="Urutkan & Filter" onClose={() => setSortSheetOpen(false)}>
+          <div className="p-4 space-y-5">
+            <div className="space-y-2">
+              <p className="text-xs font-semibold text-[var(--text-ink-3)]">Urutkan berdasarkan</p>
+              <div className="grid grid-cols-2 gap-2">
+                {SORT_OPTIONS.map((opt) => {
+                  const active = sortKey === opt.key;
+                  return (
+                    <button
+                      key={opt.key}
+                      type="button"
+                      onClick={() => onSortClick(opt.key)}
+                      className={`min-h-[44px] px-3 rounded-xl border text-xs font-semibold flex items-center justify-between gap-2 ${FOCUS_RING} ${
+                        active
+                          ? 'border-[var(--brand-action)] bg-[var(--brand-tint-soft)] text-[var(--brand-text)]'
+                          : 'border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-[var(--text-ink-2)]'
+                      }`}
+                    >
+                      <span>{opt.label}</span>
+                      {active && (
+                        <span className="text-[10px] font-mono-tabular">
+                          {sortAsc ? 'Naik' : 'Turun'}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              <p className="text-xs font-semibold text-[var(--text-ink-3)]">Filter jenis berkas</p>
+              <div className="flex flex-wrap gap-2">
+                {FILE_KIND_OPTIONS.map((opt) => {
+                  const active = kindFilter === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setKindFilter(opt.id)}
+                      className={`min-h-[44px] px-3.5 rounded-xl border text-xs font-medium ${FOCUS_RING} ${
+                        active
+                          ? 'border-[var(--brand-action)] bg-[var(--brand-action)] text-[var(--on-brand)]'
+                          : 'border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-[var(--text-ink-2)]'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        </BottomSheet>
+      )}
+
+      {/* ======================================================
+          ROW ACTION BOTTOM SHEET ("⋯" on each row)
+          ====================================================== */}
+      {actionFile && (
+        <BottomSheet title={actionFile.name} onClose={() => setActionSheetTarget(null)}>
+          <div className="divide-y divide-[var(--border-subtle)]">
+            <SheetActionRow
+              icon={<Eye className="w-5 h-5 text-[var(--text-ink-2)]" />}
+              label="Buka"
+              onClick={() => {
+                const id = actionFile.id;
+                setActionSheetTarget(null);
+                openFilePreview(id, 'pratinjau');
+              }}
+            />
+            <SheetActionRow
+              icon={<Download className="w-5 h-5 text-[var(--text-ink-2)]" />}
+              label="Unduh"
+              onClick={() => {
+                void downloadCourseFile(actionFile.id);
+                setActionSheetTarget(null);
+              }}
+            />
+            {isLecturer && !actionFile.trashed && (
+              <SheetActionRow
+                icon={<Pencil className="w-5 h-5 text-[var(--text-ink-2)]" />}
+                label="Ganti nama"
+                onClick={() => {
+                  setRenameTarget({ type: 'file', id: actionFile.id, value: actionFile.name });
+                  setActionSheetTarget(null);
+                }}
+              />
+            )}
+            {isLecturer && !actionFile.trashed && (
+              <SheetActionRow
+                icon={<FolderInput className="w-5 h-5 text-[var(--semantic-info)]" />}
+                label="Pindahkan"
+                onClick={() => {
+                  setMoveFileIds([actionFile.id]);
+                  setActionSheetTarget(null);
+                }}
+              />
+            )}
+            <SheetActionRow
+              icon={
+                <Star
+                  className={`w-5 h-5 ${
+                    actionFile.starred
+                      ? 'text-[var(--semantic-warning)] fill-[var(--semantic-warning)]'
+                      : 'text-[var(--text-ink-2)]'
+                  }`}
+                />
+              }
+              label={actionFile.starred ? 'Hapus bintang' : 'Bintang'}
+              onClick={() => {
+                void toggleFileStar(actionFile.id);
+                setActionSheetTarget(null);
+              }}
+            />
+            <SheetActionRow
+              icon={<History className="w-5 h-5 text-[var(--text-ink-2)]" />}
+              label={`Versi (${actionFile.versions.length})`}
+              onClick={() => {
+                const id = actionFile.id;
+                setActionSheetTarget(null);
+                openFilePreview(id, 'versi');
+              }}
+            />
+            {isLecturer && !actionFile.trashed && (
+              <SheetActionRow
+                icon={<Sparkles className="w-5 h-5 text-[var(--semantic-success)]" />}
+                label={actionFile.attachedToAI ? 'Hapus dari Konteks AI' : 'Tambah ke Konteks AI'}
+                onClick={() => {
+                  void toggleFileAIContext(actionFile.id);
+                  setActionSheetTarget(null);
+                }}
+              />
+            )}
+            {isLecturer &&
+              (actionFile.trashed ? (
+                <>
+                  <SheetActionRow
+                    icon={<RotateCcw className="w-5 h-5 text-[var(--semantic-success)]" />}
+                    label="Pulihkan"
+                    onClick={() => {
+                      void restoreTrashedFile(actionFile.id);
+                      setActionSheetTarget(null);
+                    }}
+                  />
+                  <SheetActionRow
+                    icon={<Trash2 className="w-5 h-5 text-[var(--semantic-danger)]" />}
+                    label="Hapus permanen"
+                    danger
+                    onClick={() => {
+                      void permanentlyDeleteFile(actionFile.id);
+                      setActionSheetTarget(null);
+                    }}
+                  />
+                </>
+              ) : (
+                <SheetActionRow
+                  icon={<Trash2 className="w-5 h-5 text-[var(--semantic-danger)]" />}
+                  label="Hapus"
+                  danger
+                  onClick={() => {
+                    void trashFile(actionFile.id);
+                    setActionSheetTarget(null);
+                  }}
+                />
+              ))}
+          </div>
+        </BottomSheet>
+      )}
+
+      {actionFolder && (
+        <BottomSheet title={actionFolder.name} onClose={() => setActionSheetTarget(null)}>
+          <div className="divide-y divide-[var(--border-subtle)]">
+            <SheetActionRow
+              icon={<FolderOpen className="w-5 h-5 text-[var(--semantic-info)]" />}
+              label="Buka"
+              onClick={() => {
+                onOpenFolder(actionFolder);
+                setActionSheetTarget(null);
+              }}
+            />
+            {isLecturer && (
+              <>
+                <SheetActionRow
+                  icon={<Pencil className="w-5 h-5 text-[var(--text-ink-2)]" />}
+                  label="Ganti nama"
+                  onClick={() => {
+                    setRenameTarget({
+                      type: 'folder',
+                      id: actionFolder.id,
+                      value: actionFolder.name,
+                    });
+                    setActionSheetTarget(null);
+                  }}
+                />
+                <SheetActionRow
+                  icon={<Trash2 className="w-5 h-5 text-[var(--semantic-danger)]" />}
+                  label="Hapus"
+                  danger
+                  onClick={() => {
+                    void deleteFolder(actionFolder.id);
+                    setActionSheetTarget(null);
+                  }}
+                />
+              </>
+            )}
+          </div>
+        </BottomSheet>
+      )}
+
+      {/* ======================================================
+          FOLDER PICKER BOTTOM SHEET ("Pindahkan")
+          ====================================================== */}
+      {moveFileIds && isLecturer && (
+        <BottomSheet
+          title={
+            moveFileIds.length > 1
+              ? `Pindahkan ${moveFileIds.length} berkas`
+              : 'Pindahkan ke Folder'
+          }
+          onClose={() => setMoveFileIds(null)}
+        >
+          <div className="max-h-[60vh] overflow-y-auto divide-y divide-[var(--border-subtle)]">
+            {(filterCourseId
+              ? courses.filter((c) => c.id === filterCourseId)
+              : courses
+            ).map((course) => (
+              <button
+                key={`root-${course.id}`}
+                type="button"
+                onClick={() => handleMoveToDestination(null, course.id)}
+                className={`w-full min-h-[48px] px-4 py-2.5 flex items-center justify-between gap-3 text-left hover:bg-[var(--bg-surface-2)] ${FOCUS_RING}`}
+              >
+                <span className="flex items-center gap-3 min-w-0">
+                  <HardDrive className="w-4 h-4 text-[var(--text-ink-3)] shrink-0" aria-hidden="true" />
+                  <span className="text-sm font-medium text-[var(--text-ink)] truncate">
+                    Utama ({course.code})
+                  </span>
+                </span>
+                <span
+                  className="w-2.5 h-2.5 rounded-full shrink-0"
+                  style={{ backgroundColor: course.accentColor || 'var(--brand-action)' }}
+                  aria-hidden="true"
+                />
+              </button>
+            ))}
+
+            {folders
+              .filter((fl) => !filterCourseId || fl.courseId === filterCourseId)
+              .map((fl) => {
+                const course = getCourseForId(fl.courseId);
+                return (
+                  <button
+                    key={fl.id}
+                    type="button"
+                    onClick={() => handleMoveToDestination(fl.id, fl.courseId)}
+                    className={`w-full min-h-[48px] px-4 py-2.5 flex items-center justify-between gap-3 text-left hover:bg-[var(--bg-surface-2)] ${FOCUS_RING}`}
+                  >
+                    <span className="flex items-center gap-3 min-w-0">
+                      <MacFolderIcon size="sm" />
+                      <span className="text-sm font-medium text-[var(--text-ink)] truncate">
+                        {fl.name}
+                      </span>
+                    </span>
+                    <span className="text-[11px] font-mono-tabular text-[var(--text-ink-3)] shrink-0">
+                      {course?.code}
+                    </span>
+                  </button>
+                );
+              })}
+          </div>
+        </BottomSheet>
+      )}
+
+      {/* ======================================================
+          RENAME SHEET
+          ====================================================== */}
+      {renameTarget && isLecturer && (
+        <BottomSheet title="Ganti nama" onClose={() => setRenameTarget(null)}>
+          <form onSubmit={handleCommitRename} className="p-4 space-y-3">
+            <label htmlFor="mobile-rename-input" className="block text-xs font-medium text-[var(--text-ink-2)]">
+              Nama baru
+            </label>
+            <input
+              id="mobile-rename-input"
+              autoFocus
+              required
+              value={renameTarget.value}
+              onChange={(e) =>
+                setRenameTarget((prev) => (prev ? { ...prev, value: e.target.value } : null))
+              }
+              className={`w-full min-h-[44px] px-3.5 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface-2)] text-sm text-[var(--text-ink)] ${FOCUS_RING}`}
+            />
+            <div className="flex items-center gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setRenameTarget(null)}
+                className={`flex-1 min-h-[44px] rounded-xl bg-[var(--bg-surface-2)] text-sm font-semibold text-[var(--text-ink)] ${FOCUS_RING}`}
+              >
+                Batal
+              </button>
+              <button
+                type="submit"
+                className={`flex-1 min-h-[44px] rounded-xl btn-brand text-sm font-semibold ${FOCUS_RING}`}
+              >
+                Simpan
+              </button>
+            </div>
+          </form>
+        </BottomSheet>
+      )}
+
+      {/* ======================================================
+          NEW FOLDER SHEET (LECTURER ONLY)
+          ====================================================== */}
+      {newFolderOpen && isLecturer && (
+        <BottomSheet title="Folder baru" onClose={() => setNewFolderOpen(false)}>
+          <form onSubmit={handleCreateFolderSubmit} className="p-4 space-y-3">
+            <label htmlFor="mobile-new-folder-input" className="block text-xs font-medium text-[var(--text-ink-2)]">
+              Nama folder
+            </label>
+            <input
+              id="mobile-new-folder-input"
+              autoFocus
+              required
+              value={newFolderName}
+              onChange={(e) => setNewFolderName(e.target.value)}
+              placeholder="Mis. Minggu 5 · Materi Regresi"
+              className={`w-full min-h-[44px] px-3.5 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface-2)] text-sm text-[var(--text-ink)] placeholder:text-[var(--text-ink-3)] ${FOCUS_RING}`}
+            />
+            <div className="flex items-center gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setNewFolderOpen(false);
+                  setNewFolderName('');
+                }}
+                className={`flex-1 min-h-[44px] rounded-xl bg-[var(--bg-surface-2)] text-sm font-semibold text-[var(--text-ink)] ${FOCUS_RING}`}
+              >
+                Batal
+              </button>
+              <button
+                type="submit"
+                className={`flex-1 min-h-[44px] rounded-xl btn-brand text-sm font-semibold ${FOCUS_RING}`}
+              >
+                Buat Folder
+              </button>
+            </div>
+          </form>
+        </BottomSheet>
+      )}
+
+      {/* ======================================================
+          UPLOAD BOTTOM SHEET (LECTURER ONLY)
+          ====================================================== */}
+      {uploadOpen && isLecturer && (
+        <BottomSheet title="Unggah Berkas" onClose={() => setUploadOpen(false)}>
+          <form onSubmit={handleMobileUploadSubmit} className="p-4 space-y-3.5 max-h-[75vh] overflow-y-auto">
+            {!activeCourseScopeId && (
+              <div>
+                <label htmlFor="mobile-upload-course" className="block text-xs font-medium text-[var(--text-ink-2)] mb-1">
+                  Mata Kuliah
+                </label>
+                <select
+                  id="mobile-upload-course"
+                  value={uploadCourseId}
+                  onChange={(e) => setUploadCourseId(e.target.value)}
+                  className={`w-full min-h-[44px] px-3 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface-2)] text-sm text-[var(--text-ink)] ${FOCUS_RING}`}
+                >
+                  {courses.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.code} · {c.title}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
+            <label className="flex flex-col items-center justify-center gap-1.5 p-5 rounded-2xl border border-dashed border-[var(--border-strong)] bg-[var(--bg-surface-2)] cursor-pointer text-xs text-[var(--text-ink-2)] text-center focus-within:ring-2 focus-within:ring-[var(--brand-action)] focus-within:ring-offset-2 focus-within:ring-offset-[var(--bg-surface)]">
+              <Upload className="w-5 h-5 text-[var(--brand-text)]" aria-hidden="true" />
+              <span className="font-medium break-all">
+                {uploadName || 'Pilih berkas (PDF, DOCX, PPTX, CSV, gambar, audio)'}
+              </span>
+              <input
+                type="file"
+                className="sr-only"
+                onChange={(e) => handleMobileFilePicker(e.target.files?.[0])}
+              />
+            </label>
+
+            <div className="space-y-3">
+              <div>
+                <label htmlFor="mobile-upload-name" className="block text-xs font-medium text-[var(--text-ink-2)] mb-1">
+                  Nama berkas
+                </label>
+                <input
+                  id="mobile-upload-name"
+                  required
+                  value={uploadName}
+                  onChange={(e) => {
+                    setUploadName(e.target.value);
+                    setUploadKind(detectFileKind(e.target.value));
+                  }}
+                  placeholder="Materi-Minggu-5.pdf"
+                  className={`w-full min-h-[44px] px-3.5 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface-2)] text-sm text-[var(--text-ink)] ${FOCUS_RING}`}
+                />
+              </div>
+
+              <div>
+                <label htmlFor="mobile-upload-kind" className="block text-xs font-medium text-[var(--text-ink-2)] mb-1">
+                  Jenis
+                </label>
+                <select
+                  id="mobile-upload-kind"
+                  value={uploadKind}
+                  onChange={(e) => setUploadKind(e.target.value as CourseFileKind)}
+                  className={`w-full min-h-[44px] px-3 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface-2)] text-sm text-[var(--text-ink)] ${FOCUS_RING}`}
+                >
+                  <option value="pdf">PDF</option>
+                  <option value="doc">Dokumen</option>
+                  <option value="slides">Slide</option>
+                  <option value="dataset">Dataset</option>
+                  <option value="image">Gambar</option>
+                  <option value="audio">Audio</option>
+                </select>
+              </div>
+
+              <div>
+                <label htmlFor="mobile-upload-text" className="block text-xs font-medium text-[var(--text-ink-2)] mb-1">
+                  Catatan / teks pratinjau (opsional)
+                </label>
+                <textarea
+                  id="mobile-upload-text"
+                  rows={3}
+                  value={uploadText}
+                  onChange={(e) => setUploadText(e.target.value)}
+                  placeholder="Ringkasan atau teks terekstrak untuk pencarian..."
+                  className={`w-full p-3 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface-2)] text-xs font-mono-tabular text-[var(--text-ink)] ${FOCUS_RING}`}
+                />
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setUploadOpen(false)}
+                className={`flex-1 min-h-[44px] rounded-xl bg-[var(--bg-surface-2)] text-sm font-semibold text-[var(--text-ink)] ${FOCUS_RING}`}
+              >
+                Batal
+              </button>
+              <button
+                type="submit"
+                disabled={uploading}
+                className={`flex-1 min-h-[44px] rounded-xl btn-brand text-sm font-semibold disabled:opacity-50 ${FOCUS_RING}`}
+              >
+                {uploading ? 'Mengunggah…' : 'Unggah'}
+              </button>
+            </div>
+          </form>
+        </BottomSheet>
+      )}
+
+      {/* ======================================================
+          FULL-SCREEN PREVIEW (Pratinjau | Versi | Info)
+          ====================================================== */}
+      {previewFile && (() => {
+        const course = getCourseForId(previewFile.courseId);
+        const folderName = previewFile.folderId
+          ? folders.find((f) => f.id === previewFile.folderId)?.name ?? 'Utama'
+          : 'Utama';
+
+        return (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={`Pratinjau ${previewFile.name}`}
+            className="fixed inset-0 z-50 bg-[var(--bg-canvas)] flex flex-col"
+          >
+            {/* Preview Header */}
+            <div className="px-3 py-2 bg-[var(--bg-surface)] border-b border-[var(--border-subtle)] flex items-center justify-between gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => setPreviewFileId(null)}
+                aria-label="Tutup pratinjau"
+                className={`min-w-[44px] min-h-[44px] rounded-xl inline-flex items-center justify-center text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] shrink-0 ${FOCUS_RING}`}
+              >
+                <ChevronLeft className="w-5 h-5" aria-hidden="true" />
+              </button>
+
+              <div className="flex items-center gap-2 min-w-0 flex-1">
+                <MacFileIcon kind={previewFile.kind} size="sm" />
+                <div className="min-w-0">
+                  <p className="text-sm font-semibold text-[var(--text-ink)] truncate">
+                    {previewFile.name}
+                  </p>
+                  <p className="text-[11px] font-mono-tabular text-[var(--text-ink-3)] truncate">
+                    {course?.code} · {previewFile.size}
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-1 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => void toggleFileStar(previewFile.id)}
+                  aria-label={previewFile.starred ? 'Hapus bintang' : 'Tambahkan bintang'}
+                  className={`min-w-[44px] min-h-[44px] rounded-xl inline-flex items-center justify-center hover:bg-[var(--bg-surface-2)] ${FOCUS_RING}`}
+                >
+                  <Star
+                    className={`w-4 h-4 ${
+                      previewFile.starred
+                        ? 'text-[var(--semantic-warning)] fill-[var(--semantic-warning)]'
+                        : 'text-[var(--text-ink-3)]'
+                    }`}
+                    aria-hidden="true"
+                  />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void downloadCourseFile(previewFile.id)}
+                  aria-label="Unduh berkas"
+                  className={`min-w-[44px] min-h-[44px] rounded-xl inline-flex items-center justify-center text-[var(--text-ink-2)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] ${FOCUS_RING}`}
+                >
+                  <Download className="w-4 h-4" aria-hidden="true" />
+                </button>
+              </div>
+            </div>
+
+            {/* Segmented Tab Bar: Pratinjau | Versi | Info */}
+            <div
+              role="tablist"
+              aria-label="Bagian detail berkas"
+              className="px-4 py-2 bg-[var(--bg-surface)] border-b border-[var(--border-subtle)] grid grid-cols-3 gap-1 shrink-0"
+            >
+              {(
+                [
+                  { id: 'pratinjau', label: 'Pratinjau', icon: Eye },
+                  { id: 'versi', label: `Versi (${previewFile.versions.length})`, icon: History },
+                  { id: 'info', label: 'Info', icon: Info },
+                ] as const
+              ).map((tab) => {
+                const Icon = tab.icon;
+                const active = previewTab === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    onClick={() => setPreviewTab(tab.id)}
+                    className={`min-h-[44px] px-2 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap ${FOCUS_RING} ${
+                      active
+                        ? 'bg-[var(--brand-tint)] text-[var(--brand-text)]'
+                        : 'text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)]'
+                    }`}
+                  >
+                    <Icon className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                    <span>{tab.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Scrollable Tab Panel */}
+            <div className="flex-1 overflow-y-auto p-4 space-y-4">
+              {previewTab === 'pratinjau' && (
+                <>
+                  <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl p-4 space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-xs font-semibold text-[var(--text-ink-3)]">
+                        Isi Pratinjau
+                      </p>
+                      {isLecturer && !previewFile.trashed && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingText((v) => !v);
+                            setDraftText(previewFile.extractedText);
+                          }}
+                          className={`min-h-[44px] px-3 rounded-xl text-xs font-semibold text-[var(--brand-text)] hover:bg-[var(--brand-tint-soft)] ${FOCUS_RING}`}
+                        >
+                          {editingText ? 'Batal' : 'Edit & Simpan Versi'}
+                        </button>
+                      )}
+                    </div>
+
+                    {editingText && isLecturer ? (
+                      <div className="space-y-2.5">
+                        <textarea
+                          rows={6}
+                          value={draftText}
+                          onChange={(e) => setDraftText(e.target.value)}
+                          className={`w-full p-3 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface-2)] text-xs font-mono-tabular text-[var(--text-ink)] ${FOCUS_RING}`}
+                        />
+                        <input
+                          value={verLabel}
+                          onChange={(e) => setVerLabel(e.target.value)}
+                          placeholder="Label versi (mis. v1.2)"
+                          className={`w-full min-h-[44px] px-3 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface-2)] text-sm text-[var(--text-ink)] ${FOCUS_RING}`}
+                        />
+                        <button
+                          type="button"
+                          onClick={() => {
+                            void snapshotFileVersion(
+                              previewFile.id,
+                              verLabel || 'Catatan diperbarui',
+                              draftText
+                            );
+                            setEditingText(false);
+                          }}
+                          className={`w-full min-h-[44px] rounded-xl btn-brand text-sm font-semibold ${FOCUS_RING}`}
+                        >
+                          Simpan Versi Baru
+                        </button>
+                      </div>
+                    ) : (
+                      <p className="text-sm text-[var(--text-ink-2)] whitespace-pre-wrap leading-relaxed break-words">
+                        {previewFile.extractedText || 'Belum ada pratinjau teks untuk berkas ini.'}
+                      </p>
+                    )}
+                  </div>
+
+                  {/* AI Teaching Suggestions (reused from Quick Look / Inspector) */}
+                  {(previewFile.aiSuggestions || (isLecturer && !previewFile.trashed)) && (
+                    <div className="bg-[var(--brand-tint-soft)] border border-[var(--brand-action)]/25 rounded-2xl p-4 space-y-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="text-xs font-semibold text-[var(--text-ink)]">
+                          Saran Aktivitas AI
+                        </p>
+                        {isLecturer && !previewFile.trashed && (
+                          <button
+                            type="button"
+                            disabled={aiBusyId === previewFile.id}
+                            onClick={() => void onGetAiSuggestions(previewFile)}
+                            className={`min-h-[44px] px-3 rounded-xl inline-flex items-center gap-1 text-xs font-semibold text-[var(--brand-text)] hover:bg-[var(--bg-surface)]/70 disabled:opacity-50 ${FOCUS_RING}`}
+                          >
+                            <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
+                            <span>{aiBusyId === previewFile.id ? 'Menyusun…' : 'Buat Saran'}</span>
+                          </button>
+                        )}
+                      </div>
+                      <p className="text-xs text-[var(--text-ink-2)] whitespace-pre-wrap leading-relaxed">
+                        {previewFile.aiSuggestions ||
+                          'Ketuk Buat Saran untuk ide diskusi kelas dan kuis dari berkas ini.'}
+                      </p>
+                    </div>
+                  )}
+                </>
+              )}
+
+              {previewTab === 'versi' && (
+                previewFile.versions.length === 0 ? (
+                  <EmptyState
+                    compact
+                    icon={History}
+                    title="Belum ada versi tersimpan"
+                    description="Riwayat versi berkas akan muncul di sini setiap kali perubahan disimpan."
+                  />
+                ) : (
+                  <div className="space-y-2.5">
+                    {previewFile.versions.map((ver) => (
+                      <div
+                        key={ver.id}
+                        className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl p-3.5 flex items-center justify-between gap-3"
+                      >
+                        <div className="min-w-0">
+                          <p className="text-sm font-semibold text-[var(--text-ink)] truncate">
+                            {ver.label}
+                          </p>
+                          <p className="text-xs font-mono-tabular text-[var(--text-ink-3)] mt-0.5">
+                            {ver.savedAt} · {ver.size}
+                          </p>
+                        </div>
+                        {isLecturer && !previewFile.trashed && (
+                          <button
+                            type="button"
+                            onClick={() => void restoreFileVersion(previewFile.id, ver.id)}
+                            className={`min-h-[44px] px-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-xs font-semibold text-[var(--text-ink)] inline-flex items-center gap-1.5 shrink-0 ${FOCUS_RING}`}
+                          >
+                            <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+                            <span>Pulihkan</span>
+                          </button>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )
+              )}
+
+              {previewTab === 'info' && (
+                <div className="space-y-4">
+                  <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl divide-y divide-[var(--border-subtle)] text-sm">
+                    <InfoRow
+                      label="Mata Kuliah"
+                      value={
+                        <span className="inline-flex items-center gap-1.5">
+                          <span
+                            className="w-2.5 h-2.5 rounded-full shrink-0"
+                            style={{ backgroundColor: course?.accentColor ?? 'var(--brand-action)' }}
+                            aria-hidden="true"
+                          />
+                          <span className="font-mono-tabular">{course?.code ?? '—'}</span>
+                        </span>
+                      }
+                    />
+                    <InfoRow label="Folder" value={folderName} />
+                    <InfoRow label="Jenis" value={KIND_LABELS[previewFile.kind] ?? previewFile.kind} />
+                    <InfoRow
+                      label="Ukuran"
+                      value={<span className="font-mono-tabular">{previewFile.size}</span>}
+                    />
+                    <InfoRow label="Diunggah" value={previewFile.uploadedAt} />
+                    <InfoRow
+                      label="Versi"
+                      value={<span className="font-mono-tabular">{previewFile.versions.length}</span>}
+                    />
+                    <div className="px-4 py-3 flex items-center justify-between gap-3">
+                      <span className="text-xs text-[var(--text-ink-3)]">Konteks AI</span>
+                      {isLecturer && !previewFile.trashed ? (
+                        <button
+                          type="button"
+                          onClick={() => void toggleFileAIContext(previewFile.id)}
+                          className={`min-h-[44px] px-3 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 ${FOCUS_RING} ${
+                            previewFile.attachedToAI
+                              ? 'bg-[var(--semantic-success-tint)] text-[var(--semantic-success)]'
+                              : 'bg-[var(--bg-surface-2)] text-[var(--text-ink-2)]'
+                          }`}
+                        >
+                          <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span>{previewFile.attachedToAI ? 'Aktif' : 'Nonaktif'}</span>
+                        </button>
+                      ) : (
+                        <span className="text-xs font-medium text-[var(--text-ink)]">
+                          {previewFile.attachedToAI ? 'Aktif' : 'Nonaktif'}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Tags */}
+                  <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl p-4 space-y-2.5">
+                    <p className="text-xs font-semibold text-[var(--text-ink-3)]">Tag</p>
+                    <div className="flex flex-wrap gap-2">
+                      {FINDER_TAGS.map((tag) => {
+                        const active = previewFile.tags?.includes(tag.color);
+                        return (
+                          <button
+                            key={tag.color}
+                            type="button"
+                            disabled={!isLecturer || previewFile.trashed}
+                            onClick={() => isLecturer && void toggleFileTag(previewFile.id, tag.color)}
+                            className={`min-h-[44px] px-3 rounded-xl border text-xs font-medium inline-flex items-center gap-1.5 disabled:opacity-75 ${FOCUS_RING} ${
+                              active
+                                ? 'border-[var(--brand-action)] bg-[var(--brand-tint-soft)] text-[var(--text-ink)] font-semibold'
+                                : 'border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-[var(--text-ink-2)]'
+                            }`}
+                          >
+                            <span className={`w-2.5 h-2.5 rounded-full ${tag.dotClass}`} aria-hidden="true" />
+                            <span>{tag.label}</span>
+                            {active && <Check className="w-3.5 h-3.5 text-[var(--brand-text)]" aria-hidden="true" />}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        );
+      })()}
+    </div>
+  );
+};
+
+/* ======================================================
+   LOCAL MOBILE UI SUB-COMPONENTS (Semantic Tokens Only)
+   ====================================================== */
+
+const LocationRow: React.FC<{
+  icon: React.ReactNode;
+  label: string;
+  subtitle?: string;
+  count?: number;
+  onClick: () => void;
+}> = ({ icon, label, subtitle, count, onClick }) => (
+  <button
+    type="button"
+    onClick={onClick}
+    className={`w-full min-h-[54px] px-4 py-2.5 flex items-center justify-between gap-3 text-left hover:bg-[var(--bg-surface-2)] active:bg-[var(--bg-surface-3)] transition-colors ${FOCUS_RING}`}
+  >
+    <span className="flex items-center gap-3 min-w-0 flex-1">
+      <span className="w-8 h-8 rounded-xl bg-[var(--bg-surface-2)] flex items-center justify-center shrink-0">
+        {icon}
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="block text-sm font-medium text-[var(--text-ink)] truncate">{label}</span>
+        {subtitle && (
+          <span className="block text-xs text-[var(--text-ink-3)] truncate">{subtitle}</span>
+        )}
+      </span>
+    </span>
+    <span className="flex items-center gap-2 shrink-0">
+      {count !== undefined && (
+        <span className="text-xs font-mono-tabular text-[var(--text-ink-3)]">{count}</span>
+      )}
+      <ChevronRight className="w-4 h-4 text-[var(--text-ink-3)]" aria-hidden="true" />
+    </span>
+  </button>
+);
+
+const BottomSheet: React.FC<{
+  title: string;
+  onClose: () => void;
+  children: React.ReactNode;
+}> = ({ title, onClose, children }) => (
+  <div
+    role="dialog"
+    aria-modal="true"
+    aria-label={title}
+    className="fixed inset-0 z-50 bg-[var(--scrim)] backdrop-blur-xs flex items-end justify-center"
+    onClick={onClose}
+  >
+    <div
+      className="w-full max-w-lg bg-[var(--bg-surface)] border-t border-[var(--border-subtle)] rounded-t-3xl shadow-2xl overflow-hidden pb-6"
+      onClick={(e) => e.stopPropagation()}
+    >
+      <div className="pt-3 pb-1 flex justify-center" aria-hidden="true">
+        <div className="w-10 h-1.5 rounded-full bg-[var(--border-strong)]" />
+      </div>
+      <div className="px-4 py-2 border-b border-[var(--border-subtle)] flex items-center justify-between gap-2">
+        <h3 className="text-sm font-semibold text-[var(--text-ink)] truncate">{title}</h3>
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="Tutup"
+          className={`min-w-[44px] min-h-[44px] -mr-2 rounded-xl inline-flex items-center justify-center text-[var(--text-ink-3)] hover:text-[var(--text-ink)] ${FOCUS_RING}`}
+        >
+          <X className="w-5 h-5" aria-hidden="true" />
+        </button>
+      </div>
+      {children}
+    </div>
+  </div>
+);
+
+const SheetActionRow: React.FC<{
+  icon: React.ReactNode;
+  label: string;
+  danger?: boolean;
+  onClick: () => void;
+}> = ({ icon, label, danger, onClick }) => (
+  <button
+    type="button"
+    onClick={onClick}
+    className={`w-full min-h-[50px] px-4 py-2.5 flex items-center gap-3 text-left text-sm font-medium transition-colors ${FOCUS_RING} ${
+      danger
+        ? 'text-[var(--semantic-danger)] hover:bg-[var(--semantic-danger-tint)]'
+        : 'text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)]'
+    }`}
+  >
+    <span className="shrink-0" aria-hidden="true">
+      {icon}
+    </span>
+    <span className="truncate">{label}</span>
+  </button>
+);
+
+const InfoRow: React.FC<{ label: string; value: React.ReactNode }> = ({ label, value }) => (
+  <div className="px-4 py-3 flex items-center justify-between gap-3">
+    <span className="text-xs text-[var(--text-ink-3)] shrink-0">{label}</span>
+    <span className="text-xs font-medium text-[var(--text-ink)] text-right truncate">{value}</span>
+  </div>
+);

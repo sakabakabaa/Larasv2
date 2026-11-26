@@ -4,6 +4,7 @@ import {
   AgentTask,
   AIDraftEvaluation,
   AIRecommendation,
+  AnnotationSeverity,
   Announcement,
   Assignment,
   AssignmentCategory,
@@ -401,7 +402,9 @@ export interface ChatMessage {
   senderRole: 'dosen' | 'mahasiswa' | 'guest';
   body: string;
   attachment?: ChatAttachment;
+  reactions?: Record<string, string[]>;
   createdAt: string;
+  createdAtMs?: number;
 }
 
 export interface ChatThreadView {
@@ -418,6 +421,7 @@ export interface ChatThreadView {
   updatedAtMs: number;
   messages: ChatMessage[];
   unreadCount: number;
+  readReceipts?: Record<string, number>;
 }
 
 export interface ChatContact {
@@ -762,9 +766,43 @@ export interface BuilderApi {
   ): Promise<Result<{ elements: Array<Record<string, unknown>> }>>;
 }
 
+export interface AssignmentParticipantDto {
+  student: StudentProfile;
+  submission: Submission | null;
+}
+
+export interface PaperExtractResponse {
+  extractedText: string;
+  method: 'text' | 'ai_ocr';
+  matchStatus: 'matched' | 'ambiguous' | 'unmatched';
+  matchedStudent: { id: string; name: string; nim: string } | null;
+  candidates: Array<{ id: string; name: string; nim: string }>;
+  skippedReason?: string;
+}
+
+export interface BatchReleaseItemResult {
+  submissionId: string;
+  studentId: string;
+  status: 'released' | 'skipped' | 'failed';
+  reason?: string;
+}
+
 export interface AssignmentsApi {
   list(params?: PageParams & { courseId?: string }): Promise<Result<PageResult<Assignment>>>;
   getPublicByToken(token: string): Promise<Result<{ assignment: Assignment; course: Course | null }>>;
+  getParticipants(
+    assignmentId: string
+  ): Promise<Result<{ assignment: Assignment; participants: AssignmentParticipantDto[] }>>;
+  extractPaper(
+    assignmentId: string,
+    payload: {
+      fileName: string;
+      mimeType?: string;
+      contentBase64?: string;
+      rawText?: string;
+    },
+    requestId: string
+  ): Promise<Result<PaperExtractResponse>>;
   create(
     courseId: string,
     input: NewAssignmentInput,
@@ -776,6 +814,10 @@ export interface AssignmentsApi {
       mode: 'typed' | 'file' | 'audio' | 'paper_scan';
       textResponse?: string;
       attachmentName?: string;
+      attachmentText?: string;
+      attachmentContentBase64?: string;
+      attachmentMimeType?: string;
+      linkUrl?: string;
       audioDurationSec?: number;
       onBehalfOfStudentId?: string;
     },
@@ -796,7 +838,7 @@ export interface GradingApi {
     submissionId: string,
     payload: {
       score: number;
-      rubricScores: Record<string, number>;
+      rubricScores?: Record<string, number>;
       feedback: string;
       releaseNow: boolean;
     },
@@ -806,14 +848,34 @@ export interface GradingApi {
     submissionId: string,
     requestId: string
   ): Promise<Result<{ submission: Submission; releaseRecord?: GradeReleaseRecord; alreadyReleased: boolean }>>;
+  republishSubmission(
+    submissionId: string,
+    requestId: string
+  ): Promise<Result<{ submission: Submission; releaseRecord?: GradeReleaseRecord; alreadyReleased: boolean }>>;
+  unreleaseSubmission(
+    submissionId: string,
+    reason: string | undefined,
+    requestId: string
+  ): Promise<Result<{ submission: Submission; releaseRecord?: GradeReleaseRecord; alreadyUnreleased: boolean }>>;
   releaseBatch(
-    payload: { courseId?: string; assignmentId?: string },
+    payload: {
+      courseId?: string;
+      assignmentId?: string;
+      submissionIds?: string[];
+      approvePendingFindings?: boolean;
+      continueOnError?: boolean;
+    },
     requestId: string
   ): Promise<
     Result<{
       count: number;
       releasedIds: string[];
       releasedAt?: string;
+      submissions?: Submission[];
+      skippedCount?: number;
+      failedCount?: number;
+      capped?: boolean;
+      results?: BatchReleaseItemResult[];
       releaseRecord?: GradeReleaseRecord;
     }>
   >;
@@ -821,10 +883,25 @@ export interface GradingApi {
     submissionId: string,
     payload: { overrideScore: number; reason: string },
     requestId: string
-  ): Promise<Result<{ submission: Submission }>>;
+  ): Promise<Result<{ submission: Submission; releaseRecord?: GradeReleaseRecord }>>;
+  getGradeHistory(submissionId: string): Promise<Result<{ history: AuditEntry[] }>>;
+  getAttachmentDownload(
+    submissionId: string
+  ): Promise<Result<{ signedUrl?: string; expiresAt?: string; inlineContent?: string; fileName: string }>>;
   addAnnotation(
     submissionId: string,
-    payload: { quote: string; comment: string },
+    payload: { quote: string; comment: string; severity?: AnnotationSeverity },
+    requestId: string
+  ): Promise<Result<{ submission: Submission }>>;
+  updateAnnotation(
+    submissionId: string,
+    annotationId: string,
+    payload: { quote?: string; comment?: string; severity?: AnnotationSeverity },
+    requestId: string
+  ): Promise<Result<{ submission: Submission }>>;
+  deleteAnnotation(
+    submissionId: string,
+    annotationId: string,
     requestId: string
   ): Promise<Result<{ submission: Submission }>>;
   setAiDraft(
@@ -832,11 +909,20 @@ export interface GradingApi {
     draft: AIDraftEvaluation,
     requestId: string
   ): Promise<Result<{ submission: Submission }>>;
+  reviewAiDraft(
+    submissionId: string,
+    payload: {
+      action: 'approve' | 'edit' | 'reject' | 'approve_all';
+      findingId?: string;
+      editedComment?: string;
+    },
+    requestId: string
+  ): Promise<Result<{ submission: Submission }>>;
   flagAiMissedError(
     submissionId: string,
     errorNote: string,
     requestId: string
-  ): Promise<Result<{ submission: Submission }>>;
+  ): Promise<Result<{ submission: Submission; commonErrors?: string[] }>>;
   markFeedbackRead(
     submissionId: string,
     actedOn: boolean | undefined,
@@ -941,13 +1027,22 @@ export interface SupportApi {
       }
     >
   >;
-  markChatRead(threadId: string, requestId: string): Promise<Result<{ ok: boolean }>>;
+  markChatRead(
+    threadId: string,
+    requestId: string
+  ): Promise<Result<{ ok: boolean; lastReadAtMs?: number }>>;
   startDm(targetUserId: string, requestId: string): Promise<Result<{ thread: ChatThreadView }>>;
   sendChatMessage(
     threadId: string,
     payload: { body: string; attachment?: ChatAttachment },
     requestId: string
   ): Promise<Result<{ message: ChatMessage; thread: ChatThreadView }>>;
+  toggleChatReaction(
+    threadId: string,
+    messageId: string,
+    emoji: string,
+    requestId: string
+  ): Promise<Result<{ messageId: string; reactions: Record<string, string[]> }>>;
   sendChatResetLink(
     threadId: string,
     postInChat: boolean,
@@ -992,15 +1087,10 @@ export interface AiApi {
     }>
   >;
   draftEvaluation(
-    payload: {
-      assignmentTitle: string;
-      maxPoints: number;
-      rubricSummary: string;
-      studentName?: string;
-      submissionText: string;
-    },
-    requestId: string
-  ): Promise<Result<{ output: string }>>;
+    payload: { submissionId: string },
+    requestId: string,
+    signal?: AbortSignal
+  ): Promise<Result<{ draft?: boolean; output: string; modelUsed?: string; submission?: Submission }>>;
   fileSuggestions(
     payload: { courseId: string; mode: 'rps' | 'file'; fileId?: string },
     requestId: string

@@ -12,6 +12,9 @@ export interface ChatAttachment {
   dataUrl: string;
 }
 
+export const ALLOWED_REACTION_EMOJIS = ['👍', '❤️', '👏', '😂', '🎉', '🙏'] as const;
+const ALLOWED_REACTION_SET = new Set<string>(ALLOWED_REACTION_EMOJIS);
+
 export interface ChatMessage {
   id: string;
   threadId: string;
@@ -20,7 +23,9 @@ export interface ChatMessage {
   senderRole: 'dosen' | 'mahasiswa' | 'guest';
   body: string;
   attachment?: ChatAttachment;
+  reactions: Record<string, string[]>;
   createdAt: string;
+  createdAtMs: number;
 }
 
 export interface ChatThread {
@@ -37,6 +42,7 @@ export interface ChatThread {
   updatedAtMs: number;
   messages: ChatMessage[];
   unreadByUser: Record<string, number>;
+  readReceipts: Record<string, number>;
   unreadByGuest: number;
 }
 
@@ -124,7 +130,21 @@ export function serializeThreadForUser(
     updatedAtMs: thread.updatedAtMs,
     messages: thread.messages,
     unreadCount: thread.unreadByUser[user.id] ?? 0,
+    readReceipts: thread.readReceipts,
   };
+}
+
+function sanitizeReactionsMap(raw: unknown): Record<string, string[]> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const result: Record<string, string[]> = {};
+  for (const [emoji, list] of Object.entries(raw as Record<string, unknown>)) {
+    if (!ALLOWED_REACTION_SET.has(emoji) || !Array.isArray(list)) continue;
+    const uniqueUsers = Array.from(new Set(list.filter((id): id is string => typeof id === 'string' && id.length > 0)));
+    if (uniqueUsers.length > 0) {
+      result[emoji] = uniqueUsers;
+    }
+  }
+  return result;
 }
 
 async function hydrateThreads(rows: (typeof chatThreads.$inferSelect)[]): Promise<ChatThread[]> {
@@ -152,14 +172,24 @@ async function hydrateThreads(rows: (typeof chatThreads.$inferSelect)[]): Promis
       senderRole: m.senderRole as ChatMessage['senderRole'],
       body: m.body,
       attachment: (m.attachment as ChatAttachment | null) ?? undefined,
+      reactions: sanitizeReactionsMap(m.reactions),
       createdAt: m.createdAtLabel,
+      createdAtMs: m.createdAt instanceof Date ? m.createdAt.getTime() : Date.now(),
     });
   }
 
   const readsByThread: Record<string, Record<string, number>> = {};
+  const receiptsByThread: Record<string, Record<string, number>> = {};
   for (const r of readRows) {
     if (!readsByThread[r.threadId]) readsByThread[r.threadId] = {};
+    if (!receiptsByThread[r.threadId]) receiptsByThread[r.threadId] = {};
     readsByThread[r.threadId][r.userId] = r.unreadCount;
+    const persistedReadMs = typeof r.lastReadAtMs === 'number' ? r.lastReadAtMs : Number(r.lastReadAtMs ?? 0);
+    if (persistedReadMs > 0) {
+      receiptsByThread[r.threadId][r.userId] = persistedReadMs;
+    } else if (r.unreadCount === 0 && r.updatedAt instanceof Date) {
+      receiptsByThread[r.threadId][r.userId] = r.updatedAt.getTime();
+    }
   }
 
   return rows.map((t) => ({
@@ -176,6 +206,7 @@ async function hydrateThreads(rows: (typeof chatThreads.$inferSelect)[]): Promis
     updatedAtMs: t.updatedAtMs,
     messages: msgsByThread[t.id] ?? [],
     unreadByUser: readsByThread[t.id] ?? {},
+    readReceipts: receiptsByThread[t.id] ?? {},
     unreadByGuest: t.unreadByGuest,
   }));
 }
@@ -349,12 +380,13 @@ export async function appendChatMessage(
             threadId: thread.id,
             userId: u.id,
             unreadCount: 0,
+            lastReadAtMs: now.getTime(),
             createdAt: now,
             updatedAt: now,
           })
           .onConflictDoUpdate({
             target: [chatThreadReads.threadId, chatThreadReads.userId],
-            set: { unreadCount: 0, updatedAt: now },
+            set: { unreadCount: 0, lastReadAtMs: now.getTime(), updatedAt: now },
           });
       } else {
         const nextCount = (thread.unreadByUser[u.id] ?? 0) + 1;
@@ -365,6 +397,7 @@ export async function appendChatMessage(
             threadId: thread.id,
             userId: u.id,
             unreadCount: nextCount,
+            lastReadAtMs: thread.readReceipts[u.id] ?? 0,
             createdAt: now,
             updatedAt: now,
           })
@@ -385,15 +418,21 @@ export async function appendChatMessage(
     senderRole: params.senderRole,
     body: params.body,
     attachment: params.attachment,
+    reactions: {},
     createdAt: nowLabel,
+    createdAtMs: now.getTime(),
   };
 
   return { message, thread: refreshed };
 }
 
-export async function markChatThreadReadForUser(threadId: string, userId: string): Promise<void> {
+export async function markChatThreadReadForUser(
+  threadId: string,
+  userId: string
+): Promise<number> {
   const db = getDb();
   const now = new Date();
+  const lastReadAtMs = now.getTime();
   await db
     .insert(chatThreadReads)
     .values({
@@ -401,13 +440,53 @@ export async function markChatThreadReadForUser(threadId: string, userId: string
       threadId,
       userId,
       unreadCount: 0,
+      lastReadAtMs,
       createdAt: now,
       updatedAt: now,
     })
     .onConflictDoUpdate({
       target: [chatThreadReads.threadId, chatThreadReads.userId],
-      set: { unreadCount: 0, updatedAt: now },
+      set: { unreadCount: 0, lastReadAtMs, updatedAt: now },
     });
+  return lastReadAtMs;
+}
+
+export async function toggleMessageReaction(
+  threadId: string,
+  messageId: string,
+  userId: string,
+  emoji: string
+): Promise<{ messageId: string; reactions: Record<string, string[]> } | null> {
+  if (!ALLOWED_REACTION_SET.has(emoji)) {
+    throw new Error('Emoji reaksi tidak didukung.');
+  }
+  const db = getDb();
+  const [msg] = await db
+    .select()
+    .from(chatMessages)
+    .where(and(eq(chatMessages.id, messageId), eq(chatMessages.threadId, threadId)))
+    .limit(1);
+  if (!msg) return null;
+
+  const current = sanitizeReactionsMap(msg.reactions);
+  const existingUsers = current[emoji] ?? [];
+  const nextUsers = existingUsers.includes(userId)
+    ? existingUsers.filter((id) => id !== userId)
+    : [...existingUsers, userId];
+
+  const nextReactions: Record<string, string[]> = { ...current };
+  if (nextUsers.length > 0) {
+    nextReactions[emoji] = nextUsers;
+  } else {
+    delete nextReactions[emoji];
+  }
+
+  await db
+    .update(chatMessages)
+    .set({ reactions: nextReactions, updatedAt: new Date() })
+    .where(and(eq(chatMessages.id, messageId), eq(chatMessages.threadId, threadId)));
+
+  return { messageId, reactions: nextReactions };
 }
 
 export async function markGuestThreadRead(studentId: string): Promise<void> {

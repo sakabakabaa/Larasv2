@@ -114,44 +114,44 @@ Legend: `[x]` present, `[~]` partial, `[ ]` not done. Update this file in the sa
 Source: read-through of /home/t3/laras (grading, gradebook, evaluation, scheduled classes) compared with this repo, 2026-11-26. P0 = trust or correctness rule missing, P1 = visible capability missing, P2 = later or optional. Larasv2 scores rubric points per criterion; Laras uses 0-100 weighted criteria, so port the rules, not the scale.
 
 ### G1. Score and publish rules (P0)
-- [ ] Server rejects a score outside 0..max points (grade, override, live grade)
-- [ ] Server checks each rubric criterion is within its max and that criteria sum to the total
-- [ ] Publish refused unless score set, every criterion scored, no AI finding still pending; batch release applies the same checks (today it only checks `status='graded'`)
-- [ ] Resubmission clears or flags the previous score and feedback
-- [ ] `isLate` computed from the deadline; `allowedAttempts` enforced server-side (also for lecturer on-behalf submit)
-- [ ] A flagged AI miss is written to the assignment insights (`commonErrors`)
+- [x] Server rejects a score outside 0..max points (grade, override, live grade)
+- [x] Server checks each rubric criterion is within its max and that criteria sum to the total
+- [x] Publish refused unless score set, every criterion scored, no AI finding still pending; batch release applies the same checks
+- [x] Resubmission clears or flags the previous score and feedback
+- [x] `isLate` computed from the deadline; `allowedAttempts` enforced server-side (also for lecturer on-behalf submit)
+- [x] A flagged AI miss is written to the assignment insights (`commonErrors`)
 
 ### G2. AI draft evaluation
-- [ ] (P0) Draft evaluation takes a submission id and checks course ownership (today free text, no binding)
-- [ ] (P0) Stale check by hash of the submitted text; client warning matches server rules (rubric change currently blocks release with no visible warning)
-- [ ] (P0) Regenerating a draft never overwrites decisions the lecturer already saved
-- [ ] (P1) AI reads attachment text, not only the file name
-- [ ] (P1) Per-finding review: approve, edit, reject, bulk approve; only approved findings count toward student feedback
-- [ ] (P1) Lecturer inline marks (quote + note + severity) with edit and delete
-- [ ] (P1) Saving a draft review does not change grade or submission status (today any save marks the AI draft approved)
+- [x] (P0) Draft evaluation takes a submission id and checks course ownership
+- [x] (P0) Stale check by hash of the submitted text; client warning matches server rules (including rubric change warning)
+- [x] (P0) Regenerating a draft never overwrites decisions the lecturer already saved
+- [x] (P1) AI reads attachment text, not only the file name
+- [x] (P1) Per-finding review: approve, edit, reject, bulk approve; only approved findings count toward student feedback
+- [x] (P1) Lecturer inline marks (quote + note + severity) with edit and delete
+- [x] (P1) Saving a draft review does not change grade or submission status
 - [ ] (P2) Warn when AI score and computed score diverge by a wide margin
 
 ### G3. Queue and grading workspace (P1)
-- [ ] Participant list per assignment including students who have not submitted
-- [ ] Filters (all, pending AI, ready to approve, graded, late), search by name or NIM, sort by name, grade, newest
-- [ ] Previous/next and keyboard shortcuts; auto-advance after save or publish
-- [ ] Unsaved-changes guard when switching submission
-- [ ] Summary counts (graded, pending, late, ready)
-- [ ] Download submission files, show link submissions
-- [ ] Grade history screen (endpoint `GET /api/submissions/:id/grade-history` exists, no UI)
+- [x] Participant list per assignment including students who have not submitted
+- [x] Filters (all, pending AI, ready to approve, graded, late), search by name or NIM, sort by name, grade, newest
+- [x] Previous/next and keyboard shortcuts; auto-advance after save or publish
+- [x] Unsaved-changes guard when switching submission
+- [x] Summary counts (graded, pending, late, ready)
+- [x] Download submission files, show link submissions
+- [x] Grade history screen (wired to `GET /api/submissions/:id/grade-history`)
 - [ ] (P2) Preview the assignment as the student sees it
 
 ### G4. Bulk actions (P1)
-- [ ] Run AI draft for all: waves of 3, progress, stop, failure count
-- [ ] Regenerate all stale drafts
-- [ ] Publish all ready: cap 300, server recomputes readiness, per-item results, one failure does not stop the rest, warns that pending findings get approved
-- [ ] Paper input: real extraction, server-side match to enrolled students, skip ambiguous, verify enrolment (today faked OCR, no enrolment check)
+- [x] Run AI draft for all: waves of 3, progress, stop, failure count
+- [x] Regenerate all stale drafts
+- [x] Publish all ready: cap 300, server recomputes readiness, per-item results, one failure does not stop the rest, warns that pending findings get approved
+- [x] Paper input: real extraction, server-side match to enrolled students, skip ambiguous, verify enrolment
 - [ ] (P2) Bulk re-extract text for stale submissions
 
 ### G5. Release (P1)
-- [ ] Publish confirmation with final score, finding counts, feedback preview
-- [ ] Republish an edited grade and unrelease; record edits to released grades in release history
-- [ ] Release history stores a real timestamp (not a locale string)
+- [x] Publish confirmation with final score, finding counts, feedback preview
+- [x] Republish an edited grade and unrelease; record edits to released grades in release history
+- [x] Release history stores a real timestamp (not a locale string)
 
 ### G6. Gradebook (P1, mostly new)
 - [ ] Weighted components (attendance, tasks, midterm, final, participation, bonus); weights actually applied to the average
@@ -181,8 +181,8 @@ Source: read-through of /home/t3/laras (grading, gradebook, evaluation, schedule
 - [ ] AI draft for written answers after the class ends, with per-finding review
 
 ### G9. Authorization gaps (P0)
-- [ ] `GET /api/audit` scoped to the lecturer's own courses (today latest 250 across all)
-- [ ] Restrict agent-task and recommendation status transitions
+- [x] `GET /api/audit` scoped to the lecturer's own courses
+- [x] Restrict agent-task and recommendation status transitions
 - [ ] (P2) Research rater access needs an explicit assignment
 
 ### G10. Rubric helpers (P2)

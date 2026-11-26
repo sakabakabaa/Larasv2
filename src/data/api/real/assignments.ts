@@ -19,6 +19,20 @@ export function createRealAssignmentsApi(): AssignmentsApi {
         rawApiRequest(`/api/public/assignments/${encodeURIComponent(token)}`)
       );
     },
+    getParticipants(assignmentId) {
+      return safeApiCall(() =>
+        rawApiRequest(`/api/assignments/${encodeURIComponent(assignmentId)}/participants`)
+      );
+    },
+    extractPaper(assignmentId, payload, requestId) {
+      return safeApiCall(() =>
+        rawApiRequest(`/api/assignments/${encodeURIComponent(assignmentId)}/paper-extract`, {
+          method: 'POST',
+          body: payload,
+          requestId,
+        })
+      );
+    },
     create(courseId, input, requestId) {
       return safeApiCall(async () => {
         const res = await rawApiRequest<any>(

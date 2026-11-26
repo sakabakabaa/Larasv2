@@ -1,22 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  AlertTriangle,
   ArrowLeft,
-  BookOpen,
-  Check,
-  Clock,
-  Copy,
   Download,
-  FileText,
-  KeyRound,
-  Maximize2,
   MessageCircle,
-  Minimize2,
-  Paperclip,
-  Plus,
   Search,
-  Send,
   ShieldAlert,
+  SquarePen,
   Users,
   X,
 } from 'lucide-react';
@@ -37,83 +26,45 @@ import {
   EmptyState,
   ErrorState,
   LoadingSkeleton,
-  formatRetryAfterIndonesian,
   getErrorCopy,
 } from './states';
+import { ChatConversationBody } from './chat/ChatConversationBody';
+import { MessagingDock, type MessagingDockHandle } from './MessagingDock';
+import {
+  FOCUS_RING,
+  ResetBannerState,
+  ThreadDraft,
+  TypingUser,
+  formatIndonesianChatTime,
+  formatTypingSummary,
+  getInitials,
+  mergeThreadList,
+} from './chat/chatShared';
 
 export type { ChatThreadKind, ChatAttachment, ChatMessage, ChatThreadView };
 
-interface ResetBannerState {
-  threadId: string;
-  token: string;
-  studentName: string;
-  studentNim: string;
-  expiresInMinutes: number;
-  copied: boolean;
-  sentInChat: boolean;
-}
+type FilterTab = 'fokus' | 'belum_dibaca' | 'mata_kuliah';
 
-const ALLOWED_FILE_MIMES = new Set([
-  'image/png',
-  'image/jpeg',
-  'image/webp',
-  'image/gif',
-  'application/pdf',
-  'text/plain',
-  'text/csv',
-]);
+const EMPTY_DRAFT: ThreadDraft = { body: '', attachment: null };
 
-const MAX_FILE_BYTES = 5 * 1024 * 1024; // 5 MB
-
-function formatFileSize(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
-
-function getInitials(label: string): string {
-  const clean = label.replace(/\(.*?\)/g, '').trim();
-  const parts = clean.split(/\s+/).filter(Boolean);
-  if (parts.length === 0) return 'CH';
-  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
-  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
-}
-
-function isSafeImageAttachment(att?: ChatAttachment): boolean {
-  if (!att) return false;
-  return (
-    (att.mimeType === 'image/png' ||
-      att.mimeType === 'image/jpeg' ||
-      att.mimeType === 'image/webp' ||
-      att.mimeType === 'image/gif') &&
-    att.dataUrl.startsWith(`data:${att.mimeType};base64,`)
-  );
-}
-
-function isSafeDownloadableAttachment(att?: ChatAttachment): boolean {
-  if (!att) return false;
-  return ALLOWED_FILE_MIMES.has(att.mimeType) && att.dataUrl.startsWith(`data:${att.mimeType};base64,`);
-}
-
-function mergeThreadList(prev: ChatThreadView[], incoming: ChatThreadView): ChatThreadView[] {
-  const existingIdx = prev.findIndex((t) => t.id === incoming.id);
-  let next: ChatThreadView[];
-  if (existingIdx === -1) {
-    next = [incoming, ...prev];
-  } else {
-    // Deduplicate messages idempotently by id
-    const seen = new Set<string>();
-    const dedupedMessages: ChatMessage[] = [];
-    for (const m of incoming.messages) {
-      if (!seen.has(m.id)) {
-        seen.add(m.id);
-        dedupedMessages.push(m);
-      }
+function useIsDesktopLg(): boolean {
+  const [isDesktop, setIsDesktop] = useState(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+      return true;
     }
-    const merged: ChatThreadView = { ...incoming, messages: dedupedMessages };
-    next = prev.map((t, i) => (i === existingIdx ? merged : t));
-  }
-  return next.sort((a, b) => b.updatedAtMs - a.updatedAtMs);
+    return window.matchMedia('(min-width: 1024px)').matches;
+  });
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const lgMql = window.matchMedia('(min-width: 1024px)');
+    const sync = () => setIsDesktop(lgMql.matches);
+    sync();
+    lgMql.addEventListener('change', sync);
+    return () => lgMql.removeEventListener('change', sync);
+  }, []);
+
+  return isDesktop;
 }
 
 export const FloatingChatWidget: React.FC = () => {
@@ -124,10 +75,13 @@ export const FloatingChatWidget: React.FC = () => {
     pushToast,
     chatOpen,
     setChatOpen,
+    setChatUnreadCount,
     openChatThreadId,
     setOpenChatThreadId,
     supportUnreadCount,
   } = useLMS();
+
+  const isDesktop = useIsDesktopLg();
 
   const [threads, setThreads] = useState<ChatThreadView[]>([]);
   const [contacts, setContacts] = useState<ChatContact[]>([]);
@@ -136,34 +90,45 @@ export const FloatingChatWidget: React.FC = () => {
   const [loadingThreads, setLoadingThreads] = useState(false);
   const [threadsError, setThreadsError] = useState<unknown | null>(null);
 
-  const [activeThreadId, setActiveThreadId] = useState<string | null>(null);
-  const [expanded, setExpanded] = useState(false);
-  const [filterTab, setFilterTab] = useState<'all' | 'course' | 'dm' | 'guest'>('all');
+  // Mobile full-screen drill-down active thread
+  const [mobileThreadId, setMobileThreadId] = useState<string | null>(null);
+
+  // List filters & new DM picker
+  const [filterTab, setFilterTab] = useState<FilterTab>('fokus');
   const [searchQuery, setSearchQuery] = useState('');
   const [newDmOpen, setNewDmOpen] = useState(false);
+  const [contactSearch, setContactSearch] = useState('');
 
-  const [draftBody, setDraftBody] = useState('');
-  const [pendingAttachment, setPendingAttachment] = useState<ChatAttachment | null>(null);
-  const [sending, setSending] = useState(false);
-  const [sendError, setSendError] = useState<unknown | null>(null);
+  // Per-thread drafts, typing indicators, and sending/error states
+  const [draftsByThread, setDraftsByThread] = useState<Record<string, ThreadDraft>>({});
+  const [typingByThread, setTypingByThread] = useState<Record<string, TypingUser[]>>({});
+  const [sendingByThread, setSendingByThread] = useState<Record<string, boolean>>({});
+  const [sendErrorByThread, setSendErrorByThread] = useState<Record<string, unknown | null>>({});
   const [sendCooldownMs, setSendCooldownMs] = useState(0);
-  const [issuingReset, setIssuingReset] = useState(false);
+  const [issuingResetThreadId, setIssuingResetThreadId] = useState<string | null>(null);
   const [resetBanner, setResetBanner] = useState<ResetBannerState | null>(null);
   const [lightboxImage, setLightboxImage] = useState<ChatAttachment | null>(null);
 
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const messagesEndRef = useRef<HTMLDivElement | null>(null);
-  const chatOpenRef = useRef(chatOpen);
-  const activeThreadIdRef = useRef(activeThreadId);
+  const wsRef = useRef<WebSocket | null>(null);
+  const dockRef = useRef<MessagingDockHandle | null>(null);
+  const lastTypingSentRef = useRef<Record<string, number>>({});
+  const mobileThreadIdRef = useRef<string | null>(mobileThreadId);
+  const chatOpenRef = useRef<boolean>(chatOpen);
+  const isDesktopRef = useRef<boolean>(isDesktop);
+
+  useEffect(() => {
+    mobileThreadIdRef.current = mobileThreadId;
+  }, [mobileThreadId]);
 
   useEffect(() => {
     chatOpenRef.current = chatOpen;
   }, [chatOpen]);
 
   useEffect(() => {
-    activeThreadIdRef.current = activeThreadId;
-  }, [activeThreadId]);
+    isDesktopRef.current = isDesktop;
+  }, [isDesktop]);
 
+  // Cooldown timer for rate-limited sends
   useEffect(() => {
     if (sendCooldownMs <= 0) return;
     const id = window.setInterval(() => {
@@ -171,6 +136,24 @@ export const FloatingChatWidget: React.FC = () => {
     }, 1000);
     return () => window.clearInterval(id);
   }, [sendCooldownMs]);
+
+  // Auto-expire typing indicators older than 3.5 seconds
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      const now = Date.now();
+      setTypingByThread((prev) => {
+        let changed = false;
+        const next: Record<string, TypingUser[]> = {};
+        for (const [tid, list] of Object.entries(prev)) {
+          const active = list.filter((u) => u.expiresAt > now);
+          if (active.length !== list.length) changed = true;
+          if (active.length > 0) next[tid] = active;
+        }
+        return changed ? next : prev;
+      });
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, []);
 
   const fetchThreads = useCallback(async () => {
     if (!authUser) return;
@@ -188,37 +171,91 @@ export const FloatingChatWidget: React.FC = () => {
     }
   }, [authUser]);
 
-  const markThreadRead = useCallback(async (threadId: string) => {
-    setThreads((prev) =>
-      prev.map((t) => (t.id === threadId && t.unreadCount > 0 ? { ...t, unreadCount: 0 } : t))
-    );
-    try {
-      unwrapResult(await api.support.markChatRead(threadId, generateRequestId()));
-    } catch {
-      // ignore network blips
-    }
-  }, []);
+  const markThreadRead = useCallback(
+    async (threadId: string) => {
+      const optimisticMs = Date.now();
+      setThreads((prev) =>
+        prev.map((t) =>
+          t.id === threadId
+            ? {
+                ...t,
+                unreadCount: 0,
+                readReceipts: authUser
+                  ? { ...(t.readReceipts ?? {}), [authUser.id]: optimisticMs }
+                  : t.readReceipts,
+              }
+            : t
+        )
+      );
+      try {
+        const res = unwrapResult(await api.support.markChatRead(threadId, generateRequestId()));
+        if (res.lastReadAtMs && authUser) {
+          setThreads((prev) =>
+            prev.map((t) =>
+              t.id === threadId
+                ? {
+                    ...t,
+                    readReceipts: {
+                      ...(t.readReceipts ?? {}),
+                      [authUser.id]: res.lastReadAtMs!,
+                    },
+                  }
+                : t
+            )
+          );
+        }
+      } catch {
+        // ignore transient read-sync errors
+      }
+    },
+    [authUser]
+  );
 
-  // Honor external openChat(threadId) requests
+  // Honor external openChat(threadId?) calls from LMSContext (Dashboard quick action, Mobile header, etc.)
   useEffect(() => {
-    if (openChatThreadId) {
-      setActiveThreadId(openChatThreadId);
-      markThreadRead(openChatThreadId);
-      setOpenChatThreadId(null);
-    }
-  }, [openChatThreadId, markThreadRead, setOpenChatThreadId]);
+    if (!chatOpen && !openChatThreadId) return;
 
-  // Initial load
+    if (isDesktop) {
+      if (openChatThreadId) {
+        dockRef.current?.openThreadWindow(openChatThreadId);
+        setOpenChatThreadId(null);
+      } else if (chatOpen) {
+        dockRef.current?.expandDock();
+      }
+      // Reset context chatOpen flag on desktop once applied to dock/window state
+      if (chatOpen) {
+        setChatOpen(false);
+      }
+    } else {
+      if (openChatThreadId) {
+        setMobileThreadId(openChatThreadId);
+        void markThreadRead(openChatThreadId);
+        setOpenChatThreadId(null);
+      }
+    }
+  }, [
+    chatOpen,
+    openChatThreadId,
+    isDesktop,
+    markThreadRead,
+    setOpenChatThreadId,
+    setChatOpen,
+  ]);
+
+  // Initial load & logout reset
   useEffect(() => {
     if (authUser) {
-      fetchThreads();
+      void fetchThreads();
     } else {
       setThreads([]);
       setContacts([]);
       setOnlineUserIds([]);
-      setActiveThreadId(null);
+      dockRef.current?.reset();
+      setMobileThreadId(null);
+      setTypingByThread({});
+      setDraftsByThread({});
       setThreadsError(null);
-      setSendError(null);
+      setSendErrorByThread({});
       setSendCooldownMs(0);
     }
   }, [authUser, fetchThreads]);
@@ -233,6 +270,13 @@ export const FloatingChatWidget: React.FC = () => {
     let pingTimer: number | null = null;
     let backoffMs = 1000;
 
+    const isActivelyViewingThread = (threadId: string) => {
+      if (isDesktopRef.current) {
+        return dockRef.current?.isThreadActivelyOpen(threadId) ?? false;
+      }
+      return chatOpenRef.current && mobileThreadIdRef.current === threadId;
+    };
+
     const connect = () => {
       if (cancelled) return;
       const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
@@ -240,6 +284,7 @@ export const FloatingChatWidget: React.FC = () => {
 
       try {
         ws = new WebSocket(wsUrl);
+        wsRef.current = ws;
       } catch {
         scheduleReconnect();
         return;
@@ -253,7 +298,7 @@ export const FloatingChatWidget: React.FC = () => {
           ws.send(JSON.stringify({ type: 'auth', token }));
         }
         setWsConnected(true);
-        fetchThreads();
+        void fetchThreads();
 
         pingTimer = window.setInterval(() => {
           if (ws && ws.readyState === WebSocket.OPEN) {
@@ -269,6 +314,12 @@ export const FloatingChatWidget: React.FC = () => {
             type?: string;
             onlineUserIds?: string[];
             threadId?: string;
+            userId?: string;
+            userName?: string;
+            isTyping?: boolean;
+            lastReadAtMs?: number;
+            messageId?: string;
+            reactions?: Record<string, string[]>;
             message?: ChatMessage;
             thread?: ChatThreadView;
           };
@@ -285,24 +336,105 @@ export const FloatingChatWidget: React.FC = () => {
           } else if (payload.type === 'chat:message' && payload.thread && payload.message) {
             const incomingThread = payload.thread;
             const incomingMsg = payload.message;
-            const isViewingThisThread =
-              chatOpenRef.current && activeThreadIdRef.current === incomingThread.id;
+            const viewingNow = isActivelyViewingThread(incomingThread.id);
 
-            const normalizedThread: ChatThreadView = isViewingThisThread
+            // Clear typing indicator for the sender immediately
+            setTypingByThread((prev) => {
+              const existing = prev[incomingThread.id];
+              if (!existing) return prev;
+              const filtered = existing.filter((u) => u.userId !== incomingMsg.senderId);
+              if (filtered.length === existing.length) return prev;
+              const next = { ...prev };
+              if (filtered.length > 0) next[incomingThread.id] = filtered;
+              else delete next[incomingThread.id];
+              return next;
+            });
+
+            const normalizedThread: ChatThreadView = viewingNow
               ? { ...incomingThread, unreadCount: 0 }
               : incomingThread;
 
             setThreads((prev) => mergeThreadList(prev, normalizedThread));
 
-            if (isViewingThisThread && incomingMsg.senderId !== authUser.id) {
-              markThreadRead(incomingThread.id);
-            } else if (!chatOpenRef.current && incomingMsg.senderId !== authUser.id) {
+            if (viewingNow && incomingMsg.senderId !== authUser.id) {
+              void markThreadRead(incomingThread.id);
+            } else if (!viewingNow && incomingMsg.senderId !== authUser.id) {
               const snippet =
                 incomingMsg.body ||
-                (incomingMsg.attachment ? `Sent ${incomingMsg.attachment.name}` : 'New message');
+                (incomingMsg.attachment ? `Mengirim ${incomingMsg.attachment.name}` : 'Pesan baru');
               const preview = snippet.length > 56 ? `${snippet.slice(0, 56)}…` : snippet;
               pushToast(`${incomingMsg.senderName}: ${preview}`, 'info');
             }
+          } else if (
+            payload.type === 'chat:read' &&
+            payload.threadId &&
+            payload.userId &&
+            typeof payload.lastReadAtMs === 'number'
+          ) {
+            const { threadId, userId, lastReadAtMs } = payload;
+            setThreads((prev) =>
+              prev.map((t) =>
+                t.id === threadId
+                  ? {
+                      ...t,
+                      unreadCount: userId === authUser.id ? 0 : t.unreadCount,
+                      readReceipts: {
+                        ...(t.readReceipts ?? {}),
+                        [userId]: Math.max(t.readReceipts?.[userId] ?? 0, lastReadAtMs),
+                      },
+                    }
+                  : t
+              )
+            );
+          } else if (
+            payload.type === 'chat:reaction' &&
+            payload.threadId &&
+            payload.messageId &&
+            payload.reactions
+          ) {
+            const { threadId, messageId, reactions } = payload;
+            setThreads((prev) =>
+              prev.map((t) =>
+                t.id === threadId
+                  ? {
+                      ...t,
+                      messages: t.messages.map((m) =>
+                        m.id === messageId ? { ...m, reactions } : m
+                      ),
+                    }
+                  : t
+              )
+            );
+          } else if (
+            payload.type === 'chat:typing' &&
+            payload.threadId &&
+            payload.userId &&
+            payload.userId !== authUser.id
+          ) {
+            const { threadId, userId, userName, isTyping } = payload;
+            setTypingByThread((prev) => {
+              const current = prev[threadId] ?? [];
+              const withoutUser = current.filter((u) => u.userId !== userId);
+              if (isTyping) {
+                return {
+                  ...prev,
+                  [threadId]: [
+                    ...withoutUser,
+                    {
+                      userId,
+                      userName: userName || 'Seseorang',
+                      expiresAt: Date.now() + 3500,
+                    },
+                  ],
+                };
+              }
+              if (withoutUser.length === 0) {
+                const next = { ...prev };
+                delete next[threadId];
+                return next;
+              }
+              return { ...prev, [threadId]: withoutUser };
+            });
           }
         } catch {
           // ignore malformed frames
@@ -311,6 +443,7 @@ export const FloatingChatWidget: React.FC = () => {
 
       ws.onclose = () => {
         setWsConnected(false);
+        if (wsRef.current === ws) wsRef.current = null;
         if (pingTimer !== null) {
           window.clearInterval(pingTimer);
           pingTimer = null;
@@ -340,52 +473,34 @@ export const FloatingChatWidget: React.FC = () => {
       if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
       if (pingTimer !== null) window.clearInterval(pingTimer);
       if (ws) ws.close();
+      wsRef.current = null;
     };
   }, [authUser, fetchThreads, markThreadRead, pushToast]);
 
-  // Select first thread automatically when entering expanded 2-pane mode with none selected
-  useEffect(() => {
-    if (chatOpen && expanded && !activeThreadId && threads.length > 0) {
-      setActiveThreadId(threads[0].id);
-      if (threads[0].unreadCount > 0) {
-        markThreadRead(threads[0].id);
-      }
-    }
-  }, [chatOpen, expanded, activeThreadId, threads, markThreadRead]);
-
-  // Scroll to bottom when active thread messages update
-  const activeThread = useMemo(
-    () => threads.find((t) => t.id === activeThreadId) ?? null,
-    [threads, activeThreadId]
-  );
-
-  useEffect(() => {
-    if (chatOpen && activeThread) {
-      messagesEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
-    }
-  }, [chatOpen, activeThread?.id, activeThread?.messages.length]);
-
-  // Clear stale reset banner when switching threads
-  useEffect(() => {
-    if (resetBanner && resetBanner.threadId !== activeThreadId) {
-      setResetBanner(null);
-    }
-  }, [activeThreadId, resetBanner]);
-
+  // Sync unread count to LMSContext for mobile header badge
   const totalUnread = useMemo(
     () => threads.reduce((sum, t) => sum + (t.unreadCount || 0), 0),
     [threads]
   );
 
-  const guestUnread = useMemo(
-    () => supportUnreadCount,
-    [supportUnreadCount]
+  useEffect(() => {
+    setChatUnreadCount(totalUnread);
+  }, [totalUnread, setChatUnreadCount]);
+
+  useEffect(() => {
+    return () => setChatUnreadCount(0);
+  }, [setChatUnreadCount]);
+
+  const unreadThreadsCount = useMemo(
+    () => threads.filter((t) => t.unreadCount > 0).length,
+    [threads]
   );
 
   const filteredThreads = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return threads.filter((t) => {
-      if (filterTab !== 'all' && t.kind !== filterTab) return false;
+      if (filterTab === 'belum_dibaca' && t.unreadCount <= 0) return false;
+      if (filterTab === 'mata_kuliah' && t.kind !== 'course') return false;
       if (!q) return true;
       const lastMsg = t.messages[t.messages.length - 1]?.body ?? '';
       return (
@@ -396,6 +511,17 @@ export const FloatingChatWidget: React.FC = () => {
       );
     });
   }, [threads, filterTab, searchQuery]);
+
+  const filteredContacts = useMemo(() => {
+    const q = contactSearch.trim().toLowerCase();
+    if (!q) return contacts;
+    return contacts.filter(
+      (c) =>
+        c.name.toLowerCase().includes(q) ||
+        (c.nim ?? '').toLowerCase().includes(q) ||
+        (c.major ?? '').toLowerCase().includes(q)
+    );
+  }, [contacts, contactSearch]);
 
   const isThreadCounterpartOnline = useCallback(
     (thread: ChatThreadView): boolean => {
@@ -412,117 +538,181 @@ export const FloatingChatWidget: React.FC = () => {
     [authUser, onlineUserIds]
   );
 
+  const emitTyping = useCallback((threadId: string, isTyping: boolean) => {
+    const ws = wsRef.current;
+    if (!ws || ws.readyState !== WebSocket.OPEN) return;
+    const now = Date.now();
+    if (isTyping) {
+      const last = lastTypingSentRef.current[threadId] ?? 0;
+      if (now - last < 1500) return;
+      lastTypingSentRef.current[threadId] = now;
+    } else {
+      delete lastTypingSentRef.current[threadId];
+    }
+    try {
+      ws.send(JSON.stringify({ type: 'typing', threadId, isTyping }));
+    } catch {
+      // ignore transient socket errors
+    }
+  }, []);
+
   const handleSelectThread = (thread: ChatThreadView) => {
-    setActiveThreadId(thread.id);
     setNewDmOpen(false);
-    if (thread.unreadCount > 0) {
-      markThreadRead(thread.id);
+    setContactSearch('');
+    if (isDesktop) {
+      dockRef.current?.openThreadWindow(thread.id);
+    } else {
+      setMobileThreadId(thread.id);
+      if (thread.unreadCount > 0) {
+        void markThreadRead(thread.id);
+      }
     }
   };
 
   const handleStartDm = async (contact: ChatContact) => {
     try {
-      const data = unwrapResult(
-        await api.support.startDm(contact.id, generateRequestId())
-      );
+      const data = unwrapResult(await api.support.startDm(contact.id, generateRequestId()));
       setThreads((prev) => mergeThreadList(prev, data.thread));
-      setActiveThreadId(data.thread.id);
       setNewDmOpen(false);
-      setFilterTab('all');
+      setContactSearch('');
+      setFilterTab('fokus');
+      if (isDesktop) {
+        dockRef.current?.openThreadWindow(data.thread.id);
+      } else {
+        setMobileThreadId(data.thread.id);
+      }
     } catch (err) {
-      pushToast(err instanceof Error ? err.message : 'Unable to start direct message.', 'error');
+      pushToast(
+        err instanceof Error ? err.message : 'Tidak dapat memulai pesan langsung.',
+        'error'
+      );
     }
   };
 
-  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file) return;
+  const handleSendMessage = async (threadId: string) => {
+    const draft = draftsByThread[threadId] ?? EMPTY_DRAFT;
+    if (sendingByThread[threadId] || sendCooldownMs > 0) return;
+    const text = draft.body.trim();
+    if (!text && !draft.attachment) return;
 
-    const mime = file.type.toLowerCase();
-    if (!ALLOWED_FILE_MIMES.has(mime)) {
-      pushToast('Supported files: PNG, JPG, WebP, GIF, PDF, TXT, or CSV.', 'error');
-      return;
-    }
-    if (file.size > MAX_FILE_BYTES) {
-      pushToast('File exceeds the 5 MB attachment limit.', 'error');
-      return;
-    }
-
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result !== 'string') return;
-      setPendingAttachment({
-        name: file.name,
-        mimeType: mime,
-        sizeLabel: formatFileSize(file.size),
-        dataUrl: reader.result,
-      });
-    };
-    reader.readAsDataURL(file);
-  };
-
-  const handleSendMessage = async (e?: React.FormEvent) => {
-    if (e) e.preventDefault();
-    if (!activeThread || sending || sendCooldownMs > 0) return;
-    const text = draftBody.trim();
-    if (!text && !pendingAttachment) return;
-
-    setSending(true);
-    setSendError(null);
+    setSendingByThread((prev) => ({ ...prev, [threadId]: true }));
+    setSendErrorByThread((prev) => ({ ...prev, [threadId]: null }));
     try {
       const data = unwrapResult(
         await api.support.sendChatMessage(
-          activeThread.id,
+          threadId,
           {
             body: text,
-            attachment: pendingAttachment ?? undefined,
+            attachment: draft.attachment ?? undefined,
           },
           generateRequestId()
         )
       );
       setThreads((prev) => mergeThreadList(prev, { ...data.thread, unreadCount: 0 }));
-      setDraftBody('');
-      setPendingAttachment(null);
+      setDraftsByThread((prev) => ({ ...prev, [threadId]: EMPTY_DRAFT }));
     } catch (err) {
-      setSendError(err);
+      setSendErrorByThread((prev) => ({ ...prev, [threadId]: err }));
       const copy = getErrorCopy(err, 'mengirim pesan');
       if (copy.kind === 'rate_limited') {
         setSendCooldownMs(copy.retryAfterMs ?? 5000);
       }
       pushToast(copy.description, 'error');
     } finally {
-      setSending(false);
+      setSendingByThread((prev) => ({ ...prev, [threadId]: false }));
     }
   };
 
-  const handleIssueResetLink = async (postInChat = false) => {
-    if (!activeThread || role !== 'dosen' || issuingReset) return;
-    setIssuingReset(true);
+  const handleToggleReaction = async (threadId: string, messageId: string, emoji: string) => {
+    if (!authUser) return;
+    const targetThread = threads.find((t) => t.id === threadId);
+    const targetMsg = targetThread?.messages.find((m) => m.id === messageId);
+    if (!targetMsg) return;
+
+    const previousReactions = targetMsg.reactions ?? {};
+    const existingUsers = previousReactions[emoji] ?? [];
+    const nextUsers = existingUsers.includes(authUser.id)
+      ? existingUsers.filter((id) => id !== authUser.id)
+      : [...existingUsers, authUser.id];
+    const optimisticReactions: Record<string, string[]> = { ...previousReactions };
+    if (nextUsers.length > 0) optimisticReactions[emoji] = nextUsers;
+    else delete optimisticReactions[emoji];
+
+    // Optimistic update
+    setThreads((prev) =>
+      prev.map((t) =>
+        t.id === threadId
+          ? {
+              ...t,
+              messages: t.messages.map((m) =>
+                m.id === messageId ? { ...m, reactions: optimisticReactions } : m
+              ),
+            }
+          : t
+      )
+    );
+
+    try {
+      const res = unwrapResult(
+        await api.support.toggleChatReaction(threadId, messageId, emoji, generateRequestId())
+      );
+      setThreads((prev) =>
+        prev.map((t) =>
+          t.id === threadId
+            ? {
+                ...t,
+                messages: t.messages.map((m) =>
+                  m.id === res.messageId ? { ...m, reactions: res.reactions } : m
+                ),
+              }
+            : t
+        )
+      );
+    } catch (err) {
+      // Rollback on failure
+      setThreads((prev) =>
+        prev.map((t) =>
+          t.id === threadId
+            ? {
+                ...t,
+                messages: t.messages.map((m) =>
+                  m.id === messageId ? { ...m, reactions: previousReactions } : m
+                ),
+              }
+            : t
+        )
+      );
+      pushToast(
+        err instanceof Error ? err.message : 'Gagal memperbarui reaksi pesan.',
+        'error'
+      );
+    }
+  };
+
+  const handleIssueResetLink = async (threadId: string) => {
+    if (role !== 'dosen' || issuingResetThreadId) return;
+    setIssuingResetThreadId(threadId);
     try {
       const data = unwrapResult(
-        await api.support.sendChatResetLink(activeThread.id, postInChat, generateRequestId())
+        await api.support.sendChatResetLink(threadId, false, generateRequestId())
       );
       setThreads((prev) => mergeThreadList(prev, { ...data.thread, unreadCount: 0 }));
       setResetBanner({
-        threadId: activeThread.id,
+        threadId,
         token: data.token,
         studentName: data.studentName,
         studentNim: data.studentNim,
         expiresInMinutes: data.expiresInMinutes,
         copied: false,
-        sentInChat: postInChat,
+        sentInChat: false,
       });
-      pushToast(
-        postInChat
-          ? `Reset link sent to ${data.studentName}`
-          : `30-min reset link generated for ${data.studentName}`,
-        'success'
-      );
+      pushToast(`Tautan reset 30 menit dibuat untuk ${data.studentName}`, 'success');
     } catch (err) {
-      pushToast(err instanceof Error ? err.message : 'Unable to issue reset link.', 'error');
+      pushToast(
+        err instanceof Error ? err.message : 'Tidak dapat membuat tautan reset kata sandi.',
+        'error'
+      );
     } finally {
-      setIssuingReset(false);
+      setIssuingResetThreadId(null);
     }
   };
 
@@ -532,166 +722,157 @@ export const FloatingChatWidget: React.FC = () => {
     try {
       await navigator.clipboard.writeText(url);
       setResetBanner((prev) => (prev ? { ...prev, copied: true } : prev));
-      pushToast('Reset link copied to clipboard', 'success');
+      pushToast('Tautan reset disalin ke papan klip', 'success');
     } catch {
-      pushToast('Copy failed. Select the token manually.', 'info');
+      pushToast('Gagal menyalin otomatis. Salin token secara manual.', 'info');
     }
   };
 
-  const handleSendResetInChat = async () => {
-    if (!activeThread || !resetBanner || resetBanner.sentInChat) return;
+  const handleSendResetInChat = async (threadId: string) => {
+    if (!resetBanner || resetBanner.threadId !== threadId || resetBanner.sentInChat) return;
     try {
       const url = `${window.location.origin}/?reset=${encodeURIComponent(resetBanner.token)}`;
       const data = unwrapResult(
         await api.support.sendChatMessage(
-          activeThread.id,
+          threadId,
           {
-            body: `Here is your one-time 30-minute password reset link for NIM ${resetBanner.studentNim}: ${url} (Token: ${resetBanner.token})`,
+            body: `Berikut tautan reset kata sandi sekali pakai (berlaku ${resetBanner.expiresInMinutes} menit) untuk NIM ${resetBanner.studentNim}: ${url} (Token: ${resetBanner.token})`,
           },
           generateRequestId()
         )
       );
       setThreads((prev) => mergeThreadList(prev, { ...data.thread, unreadCount: 0 }));
       setResetBanner((prev) => (prev ? { ...prev, sentInChat: true } : prev));
-      pushToast('Reset link shared in chat', 'success');
+      pushToast('Tautan reset dikirim ke percakapan', 'success');
     } catch (err) {
-      pushToast(err instanceof Error ? err.message : 'Could not send reset link.', 'error');
+      pushToast(
+        err instanceof Error ? err.message : 'Gagal mengirim tautan reset ke obrolan.',
+        'error'
+      );
     }
   };
 
   if (!authUser) return null;
 
   const otherOnlineCount = onlineUserIds.filter((id) => id !== authUser.id).length;
+  const mobileActiveThread = mobileThreadId
+    ? threads.find((t) => t.id === mobileThreadId) ?? null
+    : null;
 
-  const renderThreadListPane = () => (
-    <div
-      className={`flex flex-col h-full bg-[var(--bg-surface)] ${
-        expanded ? 'w-[258px] shrink-0 border-r border-[var(--border-subtle)]' : 'w-full'
-      }`}
-    >
-      {/* Header */}
-      <div className="px-4 py-3 border-b border-[var(--border-subtle)] flex items-center justify-between gap-2 shrink-0">
-        <div className="min-w-0">
-          <div className="flex items-center gap-2">
-            <h2 className="text-[14px] font-semibold text-[var(--text-ink)] tracking-tight">Live Chat</h2>
-            <span
-              className={`w-2 h-2 rounded-full shrink-0 ${
-                wsConnected ? 'bg-[var(--semantic-success-solid)]' : 'bg-[var(--semantic-warning-solid)]'
-              }`}
-              title={wsConnected ? 'Connected live' : 'Reconnecting'}
-            />
-          </div>
-          <p className="text-[11px] text-[var(--text-ink-3)] font-medium">
-            {wsConnected
-              ? otherOnlineCount > 0
-                ? `${otherOnlineCount} active now`
-                : 'Synced in real time'
-              : 'Reconnecting…'}
-          </p>
-        </div>
-
-        <div className="flex items-center gap-1 shrink-0">
-          <button
-            type="button"
-            onClick={() => setNewDmOpen((v) => !v)}
-            title={role === 'dosen' ? 'New message to student' : 'Message a lecturer'}
-            aria-label="Start new direct message"
-            className={`w-7 h-7 rounded-lg flex items-center justify-center transition-colors ${
-              newDmOpen
-                ? 'bg-[var(--brand-action)] text-white'
-                : 'text-[var(--text-ink-3)] hover:bg-[var(--bg-surface-3)] hover:text-[var(--text-ink)]'
-            }`}
-          >
-            <Plus className="w-4 h-4" />
-          </button>
-          <button
-            type="button"
-            onClick={() => setExpanded((v) => !v)}
-            title={expanded ? 'Compact view' : 'Expand 2-pane view'}
-            aria-label={expanded ? 'Compact chat view' : 'Expand chat view'}
-            className="hidden sm:inline-flex w-7 h-7 rounded-lg items-center justify-center text-[var(--text-ink-3)] hover:bg-[var(--bg-surface-3)] hover:text-[var(--text-ink)] transition-colors"
-          >
-            {expanded ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
-          </button>
-          {!expanded && (
-            <button
-              type="button"
-              onClick={() => setChatOpen(false)}
-              aria-label="Close live chat"
-              className="w-7 h-7 rounded-lg flex items-center justify-center text-[var(--text-ink-3)] hover:bg-[var(--bg-surface-3)] hover:text-[var(--text-ink)] transition-colors"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          )}
-        </div>
-      </div>
-
-      {/* New Direct Message Contact Picker */}
+  const renderThreadListContent = (
+    mobileMode: boolean,
+    openThreadIds: string[] = [],
+    onCollapseDock?: () => void
+  ) => (
+    <>
+      {/* New Direct Message Picker */}
       {newDmOpen && (
-        <div className="p-3 bg-[var(--bg-surface-2)]/90 border-b border-[var(--border-subtle)] space-y-2 shrink-0">
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] font-semibold text-[var(--text-ink-2)]">
-              {role === 'dosen' ? 'Message a student' : 'Message a lecturer'}
+        <div className="p-3 bg-[var(--bg-surface-2)] border-b border-[var(--border-subtle)] space-y-2 shrink-0">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-semibold text-[var(--text-ink)]">
+              {role === 'dosen' ? 'Kirim pesan ke mahasiswa' : 'Kirim pesan ke dosen'}
             </span>
             <button
               type="button"
-              onClick={() => setNewDmOpen(false)}
-              className="text-[11px] text-[var(--text-ink-3)] hover:text-[var(--text-ink)]"
+              onClick={() => {
+                setNewDmOpen(false);
+                setContactSearch('');
+              }}
+              className={`text-xs font-medium text-[var(--text-ink-3)] hover:text-[var(--text-ink)] px-2 py-1 rounded-lg ${FOCUS_RING}`}
             >
-              Cancel
+              Batal
             </button>
           </div>
-          <div className="max-h-36 overflow-y-auto space-y-1">
-            {contacts.map((c) => {
-              const isOnline = onlineUserIds.includes(c.id);
-              return (
-                <button
-                  key={c.id}
-                  type="button"
-                  onClick={() => handleStartDm(c)}
-                  className="w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg bg-[var(--bg-surface)] hover:bg-[var(--brand-tint)]/70 border border-[var(--border-subtle)] text-left transition-colors"
-                >
-                  <span className="relative w-7 h-7 rounded-lg bg-[var(--brand-tint)] text-[var(--brand-text)] text-[11px] font-semibold flex items-center justify-center shrink-0">
-                    {c.initials}
-                    {isOnline && (
-                      <span className="absolute -bottom-0.5 -right-0.5 w-2 h-2 rounded-full bg-[var(--semantic-success-solid)] ring-2 ring-[var(--bg-surface)]" />
-                    )}
-                  </span>
-                  <span className="min-w-0 flex-1">
-                    <span className="block text-xs font-medium text-[var(--text-ink)] truncate">
-                      {c.name}
+
+          <div className="relative">
+            <Search
+              className="w-3.5 h-3.5 text-[var(--text-ink-3)] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
+              aria-hidden="true"
+            />
+            <input
+              type="search"
+              value={contactSearch}
+              onChange={(e) => setContactSearch(e.target.value)}
+              placeholder={role === 'dosen' ? 'Cari nama atau NIM…' : 'Cari nama dosen…'}
+              aria-label="Cari kontak pesan baru"
+              className={`w-full pl-8 pr-3 ${
+                mobileMode ? 'min-h-[44px] text-sm' : 'py-1.5 text-xs'
+              } bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-lg text-[var(--text-ink)] placeholder:text-[var(--text-ink-3)] ${FOCUS_RING}`}
+            />
+          </div>
+
+          <div className={`${mobileMode ? 'max-h-56' : 'max-h-40'} overflow-y-auto space-y-1`}>
+            {filteredContacts.length === 0 ? (
+              <p className="text-xs text-[var(--text-ink-3)] py-3 text-center">
+                Kontak tidak ditemukan.
+              </p>
+            ) : (
+              filteredContacts.map((c) => {
+                const isOnline = onlineUserIds.includes(c.id);
+                return (
+                  <button
+                    key={c.id}
+                    type="button"
+                    onClick={() => void handleStartDm(c)}
+                    className={`w-full flex items-center gap-2.5 px-2.5 ${
+                      mobileMode ? 'min-h-[48px] py-2' : 'py-1.5'
+                    } rounded-lg bg-[var(--bg-surface)] hover:bg-[var(--brand-tint-soft)] border border-[var(--border-subtle)] text-left transition-colors ${FOCUS_RING}`}
+                  >
+                    <span className="relative w-8 h-8 rounded-full bg-[var(--brand-tint)] text-[var(--brand-text)] text-xs font-semibold flex items-center justify-center shrink-0">
+                      {c.initials}
+                      {isOnline && (
+                        <span className="absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full bg-[var(--semantic-success-solid)] ring-2 ring-[var(--bg-surface)]" />
+                      )}
                     </span>
-                    <span className="block text-[10.5px] text-[var(--text-ink-3)] truncate">
-                      {c.nim ? `NIM ${c.nim}` : 'Faculty Lecturer'}
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-xs font-semibold text-[var(--text-ink)] truncate">
+                        {c.name}
+                      </span>
+                      <span className="block text-[11px] text-[var(--text-ink-3)] truncate">
+                        {c.nim ? `NIM ${c.nim}` : 'Dosen Pengampu'}
+                      </span>
                     </span>
-                  </span>
-                </button>
-              );
-            })}
+                  </button>
+                );
+              })
+            )}
           </div>
         </div>
       )}
 
-      {/* Search & Filter Tabs */}
-      <div className="px-3 pt-2.5 pb-2 space-y-2 border-b border-[var(--border-subtle)] shrink-0">
+      {/* Search & LinkedIn-style Filter Tabs (Fokus | Belum dibaca | Mata Kuliah) */}
+      <div className="px-3 pt-2.5 pb-2 space-y-2 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] shrink-0">
         <div className="relative">
-          <Search className="w-3.5 h-3.5 text-[var(--text-ink-3)] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <Search
+            className="w-3.5 h-3.5 text-[var(--text-ink-3)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+            aria-hidden="true"
+          />
           <input
-            type="text"
+            type="search"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search chats, courses, NIM…"
-            className="w-full pl-8 pr-3 py-1.5 text-xs bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] rounded-lg text-[var(--text-ink-2)] placeholder:text-[var(--text-ink-3)] focus:outline-none focus:bg-[var(--bg-surface)] focus:ring-2 focus:ring-[var(--brand-action)]/40 focus:border-[var(--brand-action)]"
+            placeholder="Cari pesan…"
+            aria-label="Cari pesan"
+            className={`w-full pl-8 pr-3 ${
+              mobileMode ? 'min-h-[44px] text-sm' : 'h-8 text-xs'
+            } bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] rounded-lg text-[var(--text-ink)] placeholder:text-[var(--text-ink-3)] focus:bg-[var(--bg-surface)] ${FOCUS_RING}`}
           />
         </div>
 
-        <div className="flex items-center gap-1">
+        <div
+          role="tablist"
+          aria-label="Filter percakapan"
+          className="flex items-center gap-1 overflow-x-auto no-scrollbar"
+        >
           {(
             [
-              { id: 'all', label: 'All' },
-              { id: 'course', label: 'Courses' },
-              { id: 'dm', label: 'Direct' },
-              ...(role === 'dosen' ? [{ id: 'guest' as const, label: 'Support' }] : []),
+              { id: 'fokus', label: 'Fokus' },
+              {
+                id: 'belum_dibaca',
+                label: 'Belum dibaca',
+                count: unreadThreadsCount,
+              },
+              { id: 'mata_kuliah', label: 'Mata Kuliah' },
             ] as const
           ).map((tab) => {
             const active = filterTab === tab.id;
@@ -699,69 +880,111 @@ export const FloatingChatWidget: React.FC = () => {
               <button
                 key={tab.id}
                 type="button"
-                onClick={() => tab.id === 'guest' ? navigate({ view: 'inbox' }) : setFilterTab(tab.id)}
-                className={`flex-1 py-1 px-2 rounded-lg text-[11px] font-medium transition-colors flex items-center justify-center gap-1 whitespace-nowrap ${
+                role="tab"
+                aria-selected={active}
+                onClick={() => setFilterTab(tab.id)}
+                className={`${
+                  mobileMode ? 'min-h-[38px] px-3 text-xs' : 'py-1 px-2 text-[11px]'
+                } rounded-lg font-medium transition-colors inline-flex items-center justify-center gap-1 whitespace-nowrap shrink-0 ${
                   active
-                    ? 'bg-[var(--control-dark)] dark:bg-[var(--bg-surface-3)] dark:border dark:border-[var(--border-strong)] text-[var(--on-control-dark)]'
-                    : 'text-[var(--text-ink-3)] hover:bg-[var(--bg-surface-3)] hover:text-[var(--text-ink)]'
-                }`}
+                    ? 'bg-[var(--brand-tint)] text-[var(--brand-text)] font-semibold'
+                    : 'text-[var(--text-ink-3)] hover:bg-[var(--bg-surface-2)] hover:text-[var(--text-ink)]'
+                } ${FOCUS_RING}`}
               >
                 <span>{tab.label}</span>
-                {tab.id === 'guest' && guestUnread > 0 && (
-                  <span
-                    className={`font-mono-tabular text-[10px] font-semibold ${
-                      active ? 'text-[var(--semantic-warning)]' : 'text-[var(--semantic-danger)]'
-                    }`}
-                  >
-                    {guestUnread}
+                {'count' in tab && tab.count > 0 && (
+                  <span className="font-mono-tabular text-[10px] font-semibold">
+                    ({tab.count})
                   </span>
                 )}
               </button>
             );
           })}
+
+          {role === 'dosen' && (
+            <button
+              type="button"
+              onClick={() => {
+                if (!mobileMode) onCollapseDock?.();
+                else setChatOpen(false);
+                navigate({ view: 'inbox' });
+              }}
+              className={`${
+                mobileMode ? 'min-h-[38px] px-3 text-xs' : 'py-1 px-2 text-[11px]'
+              } rounded-lg font-medium text-[var(--text-ink-3)] hover:bg-[var(--bg-surface-2)] hover:text-[var(--text-ink)] transition-colors inline-flex items-center gap-1 whitespace-nowrap shrink-0 ${FOCUS_RING}`}
+            >
+              <span>Bantuan</span>
+              {supportUnreadCount > 0 && (
+                <span className="font-mono-tabular text-[10px] font-semibold text-[var(--semantic-danger)]">
+                  {supportUnreadCount}
+                </span>
+              )}
+            </button>
+          )}
         </div>
       </div>
 
       {/* Thread Rows */}
-      <div className="flex-1 overflow-y-auto divide-y divide-[var(--border-subtle)]">
+      <div className="flex-1 overflow-y-auto divide-y divide-[var(--border-subtle)] bg-[var(--bg-surface)]">
         {loadingThreads && threads.length === 0 ? (
           <div className="p-3">
-            <LoadingSkeleton variant="list" count={3} label="Memuat percakapan..." />
+            <LoadingSkeleton variant="list" count={4} label="Memuat percakapan…" />
           </div>
         ) : threadsError && threads.length === 0 ? (
           <div className="p-3">
             <ErrorState
               compact
               error={threadsError}
-              contextLabel="daftar percakapan"
-              onRetry={fetchThreads}
+              contextLabel="daftar pesan"
+              onRetry={() => void fetchThreads()}
             />
           </div>
         ) : filteredThreads.length === 0 ? (
-          <div className="p-3">
+          <div className="p-4">
             <EmptyState
               compact
               icon={MessageCircle}
-              title={searchQuery ? 'Tidak ada percakapan cocok' : 'Belum ada percakapan'}
+              title={
+                searchQuery
+                  ? 'Tidak ada pesan cocok'
+                  : filterTab === 'belum_dibaca'
+                  ? 'Semua pesan sudah dibaca'
+                  : 'Belum ada percakapan'
+              }
               description={
                 searchQuery
-                  ? 'Coba kata kunci atau filter lain.'
-                  : 'Mulai pesan langsung dengan dosen atau mahasiswa.'
+                  ? 'Coba kata kunci atau tab filter lainnya.'
+                  : filterTab === 'belum_dibaca'
+                  ? 'Tidak ada pesan baru yang menunggu balasan.'
+                  : 'Mulai percakapan baru dengan dosen atau mahasiswa.'
               }
-              action={{
-                label: 'Mulai Pesan Baru',
-                onClick: () => setNewDmOpen(true),
-              }}
+              action={
+                filterTab === 'belum_dibaca'
+                  ? {
+                      label: 'Lihat Semua',
+                      onClick: () => setFilterTab('fokus'),
+                    }
+                  : {
+                      label: 'Pesan Baru',
+                      onClick: () => setNewDmOpen(true),
+                    }
+              }
             />
           </div>
         ) : (
           filteredThreads.map((thread) => {
-            const selected = activeThreadId === thread.id;
+            const isOpenInDesktop = openThreadIds.includes(thread.id);
             const lastMsg = thread.messages[thread.messages.length - 1];
-            const previewText = lastMsg
-              ? lastMsg.body ||
-                (lastMsg.attachment ? `Attachment: ${lastMsg.attachment.name}` : '')
-              : 'No messages yet. Say hello.';
+            const typers = typingByThread[thread.id] ?? [];
+            const previewText =
+              typers.length > 0
+                ? formatTypingSummary(typers)
+                : lastMsg
+                ? `${lastMsg.senderId === authUser.id ? 'Anda: ' : ''}${
+                    lastMsg.body ||
+                    (lastMsg.attachment ? `Lampiran: ${lastMsg.attachment.name}` : '')
+                  }`
+                : 'Belum ada pesan. Mulai menyapa.';
             const online = isThreadCounterpartOnline(thread);
 
             return (
@@ -769,56 +992,72 @@ export const FloatingChatWidget: React.FC = () => {
                 key={thread.id}
                 type="button"
                 onClick={() => handleSelectThread(thread)}
-                className={`w-full px-3.5 py-2.5 flex items-start gap-2.5 text-left transition-colors ${
-                  selected ? 'bg-[var(--brand-tint-soft)]' : 'hover:bg-[var(--bg-surface-2)]'
-                }`}
+                className={`w-full px-3.5 ${
+                  mobileMode ? 'min-h-[68px] py-3' : 'py-2.5'
+                } flex items-start gap-3 text-left transition-colors ${
+                  isOpenInDesktop && !mobileMode
+                    ? 'bg-[var(--brand-tint-soft)]'
+                    : 'hover:bg-[var(--bg-surface-2)]'
+                } ${FOCUS_RING}`}
               >
                 <span
-                  className={`relative w-9 h-9 rounded-xl flex items-center justify-center text-xs font-semibold shrink-0 mt-0.5 ${
-                    thread.kind === 'course'
-                      ? 'bg-[var(--brand-tint)] text-[var(--brand-text)]'
-                      : thread.kind === 'guest'
+                  className={`relative ${
+                    mobileMode ? 'w-11 h-11 text-sm' : 'w-10 h-10 text-xs'
+                  } rounded-full flex items-center justify-center font-semibold shrink-0 ${
+                    thread.kind === 'guest'
                       ? 'bg-[var(--semantic-warning-tint)] text-[var(--semantic-warning)]'
                       : 'bg-[var(--brand-tint)] text-[var(--brand-text)]'
                   }`}
                 >
                   {thread.kind === 'course' ? (
-                    <Users className="w-4 h-4" />
+                    <Users className="w-4 h-4" aria-hidden="true" />
                   ) : thread.kind === 'guest' ? (
-                    <ShieldAlert className="w-4 h-4" />
+                    <ShieldAlert className="w-4 h-4" aria-hidden="true" />
                   ) : (
                     getInitials(thread.title)
                   )}
                   {online && (
-                    <span className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-[var(--semantic-success-solid)] ring-2 ring-[var(--bg-surface)]" />
+                    <span
+                      className="absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full bg-[var(--semantic-success-solid)] ring-2 ring-[var(--bg-surface)]"
+                      title="Aktif sekarang"
+                    />
                   )}
                 </span>
 
                 <span className="min-w-0 flex-1">
                   <span className="flex items-center justify-between gap-2">
                     <span
-                      className={`text-[12.5px] truncate ${
+                      className={`${
+                        mobileMode ? 'text-sm' : 'text-[12.5px]'
+                      } truncate ${
                         thread.unreadCount > 0
                           ? 'font-semibold text-[var(--text-ink)]'
-                          : 'font-medium text-[var(--text-ink-2)]'
+                          : 'font-medium text-[var(--text-ink)]'
                       }`}
                     >
                       {thread.title}
                     </span>
-                    <span className="text-[10px] text-[var(--text-ink-3)] font-mono-tabular shrink-0">
-                      {thread.updatedAt.replace('Today, ', '')}
+                    <span className="text-[10.5px] text-[var(--text-ink-3)] font-mono-tabular shrink-0">
+                      {formatIndonesianChatTime(thread.updatedAt)}
                     </span>
                   </span>
+
                   <span className="flex items-center justify-between gap-2 mt-0.5">
                     <span
-                      className={`text-[11.5px] truncate ${
-                        thread.unreadCount > 0 ? 'text-[var(--text-ink-2)] font-medium' : 'text-[var(--text-ink-3)]'
+                      className={`${
+                        mobileMode ? 'text-xs' : 'text-[11.5px]'
+                      } truncate ${
+                        typers.length > 0
+                          ? 'text-[var(--brand-text)] font-medium'
+                          : thread.unreadCount > 0
+                          ? 'text-[var(--text-ink-2)] font-medium'
+                          : 'text-[var(--text-ink-3)]'
                       }`}
                     >
                       {previewText}
                     </span>
                     {thread.unreadCount > 0 && (
-                      <span className="min-w-[18px] h-[18px] px-1 rounded-full bg-[var(--brand-action)] text-white font-mono-tabular text-[10px] font-semibold flex items-center justify-center shrink-0">
+                      <span className="min-w-[18px] h-[18px] px-1.5 rounded-full bg-[var(--brand-action)] text-[var(--on-brand)] font-mono-tabular text-[10px] font-semibold inline-flex items-center justify-center shrink-0">
                         {thread.unreadCount > 9 ? '9+' : thread.unreadCount}
                       </span>
                     )}
@@ -829,451 +1068,241 @@ export const FloatingChatWidget: React.FC = () => {
           })
         )}
       </div>
-    </div>
+    </>
   );
-
-  const renderConversationPane = () => {
-    if (!activeThread) {
-      return (
-        <div className="flex-1 flex flex-col bg-[var(--bg-canvas)]">
-          <div className="px-4 py-3 bg-[var(--bg-surface)] border-b border-[var(--border-subtle)] flex items-center justify-end">
-            <button
-              type="button"
-              onClick={() => setChatOpen(false)}
-              aria-label="Close live chat"
-              className="w-7 h-7 rounded-lg flex items-center justify-center text-[var(--text-ink-3)] hover:bg-[var(--bg-surface-3)] hover:text-[var(--text-ink)]"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          </div>
-          <div className="flex-1 flex flex-col items-center justify-center p-6 text-center space-y-2">
-            <MessageCircle className="w-7 h-7 text-[var(--border-strong)]" />
-            <p className="text-sm font-medium text-[var(--text-ink-2)]">Select a conversation</p>
-            <p className="text-xs text-[var(--text-ink-3)] max-w-[240px]">
-              Choose a course group chat or direct message on the left to chat live.
-            </p>
-          </div>
-        </div>
-      );
-    }
-
-    const counterpartOnline = isThreadCounterpartOnline(activeThread);
-    const showLecturerActions = role === 'dosen' && activeThread.kind === 'dm';
-
-    return (
-      <div className="flex-1 min-w-0 flex flex-col h-full bg-[var(--bg-canvas)]">
-        {/* Conversation Header */}
-        <div className="px-3.5 py-2.5 bg-[var(--bg-surface)] border-b border-[var(--border-subtle)] flex items-center justify-between gap-2 shrink-0">
-          <div className="flex items-center gap-2 min-w-0">
-            {!expanded && (
-              <button
-                type="button"
-                onClick={() => setActiveThreadId(null)}
-                aria-label="Back to conversations"
-                className="w-7 h-7 rounded-lg flex items-center justify-center text-[var(--text-ink-3)] hover:bg-[var(--bg-surface-3)] hover:text-[var(--text-ink)] shrink-0"
-              >
-                <ArrowLeft className="w-4 h-4" />
-              </button>
-            )}
-            <div className="min-w-0">
-              <div className="flex items-center gap-1.5">
-                <p className="text-[13px] font-semibold text-[var(--text-ink)] truncate">
-                  {activeThread.title}
-                </p>
-                {counterpartOnline && (
-                  <span
-                    className="w-2 h-2 rounded-full bg-[var(--semantic-success-solid)] shrink-0"
-                    title="Online now"
-                  />
-                )}
-              </div>
-              <p className="text-[11px] text-[var(--text-ink-3)] truncate">{activeThread.subtitle}</p>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-1 shrink-0">
-            {!expanded && (
-              <button
-                type="button"
-                onClick={() => setExpanded(true)}
-                title="Expand 2-pane view"
-                aria-label="Expand chat view"
-                className="hidden sm:inline-flex w-7 h-7 rounded-lg items-center justify-center text-[var(--text-ink-3)] hover:bg-[var(--bg-surface-3)] hover:text-[var(--text-ink)]"
-              >
-                <Maximize2 className="w-3.5 h-3.5" />
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={() => setChatOpen(false)}
-              aria-label="Close live chat"
-              className="w-7 h-7 rounded-lg flex items-center justify-center text-[var(--text-ink-3)] hover:bg-[var(--bg-surface-3)] hover:text-[var(--text-ink)]"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          </div>
-        </div>
-
-        {/* Lecturer Quick Actions Bar */}
-        {showLecturerActions && (
-          <div className="px-3.5 py-2 bg-[var(--bg-surface)]/95 border-b border-[var(--border-subtle)] flex flex-wrap items-center gap-2 shrink-0">
-            <button
-              type="button"
-              disabled={issuingReset}
-              onClick={() => handleIssueResetLink(false)}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11.5px] font-medium text-[var(--brand-text)] bg-[var(--brand-tint-soft)] hover:bg-[var(--brand-tint)]/80 disabled:opacity-50 transition-colors"
-            >
-              <KeyRound className="w-3.5 h-3.5 shrink-0" />
-              <span>{issuingReset ? 'Generating…' : 'Issue Reset Link'}</span>
-            </button>
-            {activeThread.courseId && (
-              <button
-                type="button"
-                onClick={() => {
-                  navigate({
-                    view: 'course',
-                    courseId: activeThread.courseId!,
-                    tab: 'ringkasan',
-                  });
-                }}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11.5px] font-medium text-[var(--text-ink-2)] bg-[var(--bg-surface-3)] hover:bg-[var(--border-strong)]/80 transition-colors"
-              >
-                <BookOpen className="w-3.5 h-3.5 shrink-0 text-[var(--text-ink-3)]" />
-                <span>Open Course</span>
-              </button>
-            )}
-          </div>
-        )}
-
-        {/* Issued One-Time Reset Link Banner */}
-        {resetBanner && resetBanner.threadId === activeThread.id && (
-          <div className="mx-3 mt-2.5 p-2.5 rounded-xl bg-[var(--semantic-success-tint)] border border-[var(--semantic-success)]/30/90 space-y-2 shrink-0">
-            <div className="flex items-start justify-between gap-2">
-              <div className="min-w-0">
-                <p className="text-[11.5px] font-semibold text-[var(--semantic-success)]">
-                  30-min reset link ready for {resetBanner.studentName}
-                </p>
-                <p className="text-[10.5px] font-mono-tabular text-[var(--semantic-success)] truncate mt-0.5">
-                  Token: {resetBanner.token}
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setResetBanner(null)}
-                aria-label="Dismiss reset link"
-                className="text-[var(--semantic-success)]/70 hover:text-[var(--semantic-success)]"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            </div>
-            <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                onClick={handleCopyResetLink}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[var(--bg-surface)] border border-[var(--semantic-success)]/30 text-[11px] font-medium text-[var(--semantic-success)] hover:bg-[var(--semantic-success-tint)]/50"
-              >
-                {resetBanner.copied ? (
-                  <Check className="w-3 h-3 text-[var(--semantic-success)]" />
-                ) : (
-                  <Copy className="w-3 h-3" />
-                )}
-                <span>{resetBanner.copied ? 'Copied' : 'Copy Link'}</span>
-              </button>
-              <button
-                type="button"
-                disabled={resetBanner.sentInChat}
-                onClick={handleSendResetInChat}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[var(--semantic-success-solid)] hover:bg-[var(--semantic-success-solid-hover)] disabled:opacity-50 text-[var(--on-success-solid)] text-[11px] font-medium"
-              >
-                <Send className="w-3 h-3" />
-                <span>{resetBanner.sentInChat ? 'Sent in Chat' : 'Send in Chat'}</span>
-              </button>
-            </div>
-          </div>
-        )}
-
-        {/* Messages Stream */}
-        <div className="flex-1 overflow-y-auto px-3.5 py-3 space-y-3">
-          {activeThread.messages.length === 0 ? (
-            <div className="py-10 text-center space-y-1">
-              <p className="text-xs font-medium text-[var(--text-ink-2)]">Start the conversation</p>
-              <p className="text-[11px] text-[var(--text-ink-3)]">
-                Messages sync instantaneously across lecturer and student sessions.
-              </p>
-            </div>
-          ) : (
-            activeThread.messages.map((msg) => {
-              const isOwn = msg.senderId === authUser.id;
-              const imgAtt = isSafeImageAttachment(msg.attachment) ? msg.attachment : undefined;
-              const docAtt =
-                !imgAtt && isSafeDownloadableAttachment(msg.attachment)
-                  ? msg.attachment
-                  : undefined;
-
-              return (
-                <div
-                  key={msg.id}
-                  className={`flex flex-col ${isOwn ? 'items-end' : 'items-start'}`}
-                >
-                  <div className="flex items-center gap-1.5 mb-1 px-1">
-                    {!isOwn && (
-                      <span className="text-[11px] font-semibold text-[var(--text-ink-2)]">
-                        {msg.senderName}
-                      </span>
-                    )}
-                    {!isOwn && msg.senderRole === 'dosen' && (
-                      <span className="text-[10px] font-medium text-[var(--brand-text)]">Lecturer</span>
-                    )}
-                    {!isOwn && msg.senderRole === 'guest' && (
-                      <span className="text-[10px] font-medium text-[var(--semantic-warning)]">Login Help</span>
-                    )}
-                    <span className="text-[10px] text-[var(--text-ink-3)] font-mono-tabular">
-                      {msg.createdAt.replace('Today, ', '')}
-                    </span>
-                  </div>
-
-                  <div
-                    className={`max-w-[84%] rounded-2xl px-3.5 py-2 text-[12.5px] leading-relaxed space-y-2 ${
-                      isOwn
-                        ? 'bg-[var(--brand-action)] text-white rounded-br-md'
-                        : 'bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-ink-2)] rounded-bl-md shadow-[0_1px_2px_rgba(15,23,42,0.03)]'
-                    }`}
-                  >
-                    {msg.body && <p className="whitespace-pre-wrap break-words">{msg.body}</p>}
-
-                    {imgAtt && (
-                      <div className="space-y-1">
-                        <button
-                          type="button"
-                          onClick={() => setLightboxImage(imgAtt)}
-                          className="block rounded-xl overflow-hidden border border-black/10 focus:outline-none focus:ring-2 focus:ring-white/60"
-                        >
-                          <img
-                            src={imgAtt.dataUrl}
-                            alt={imgAtt.name}
-                            className="max-h-44 max-w-full object-cover"
-                          />
-                        </button>
-                        <div className="flex items-center justify-between gap-2 text-[10.5px] opacity-85">
-                          <span className="truncate">{imgAtt.name}</span>
-                          <a
-                            href={imgAtt.dataUrl}
-                            download={imgAtt.name}
-                            className="inline-flex items-center gap-1 underline shrink-0"
-                          >
-                            <Download className="w-3 h-3" />
-                            <span>Save</span>
-                          </a>
-                        </div>
-                      </div>
-                    )}
-
-                    {docAtt && (
-                      <a
-                        href={docAtt.dataUrl}
-                        download={docAtt.name}
-                        className={`flex items-center gap-2.5 px-2.5 py-2 rounded-xl border transition-colors ${
-                          isOwn
-                            ? 'bg-white/15 border-white/25 text-white hover:bg-white/20'
-                            : 'bg-[var(--bg-surface-2)] border-[var(--border-subtle)] text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-3)]'
-                        }`}
-                      >
-                        <FileText className="w-4 h-4 shrink-0" />
-                        <span className="min-w-0 flex-1">
-                          <span className="block text-[11.5px] font-medium truncate">
-                            {docAtt.name}
-                          </span>
-                          <span className="block text-[10px] opacity-75">{docAtt.sizeLabel}</span>
-                        </span>
-                        <Download className="w-3.5 h-3.5 shrink-0 opacity-80" />
-                      </a>
-                    )}
-                  </div>
-                </div>
-              );
-            })
-          )}
-          <div ref={messagesEndRef} />
-        </div>
-
-        {/* Pending Attachment Preview */}
-        {pendingAttachment && (
-          <div className="px-3.5 py-2 bg-[var(--bg-surface)] border-t border-[var(--border-subtle)] flex items-center justify-between gap-2 shrink-0">
-            <div className="flex items-center gap-2 min-w-0">
-              {isSafeImageAttachment(pendingAttachment) ? (
-                <img
-                  src={pendingAttachment.dataUrl}
-                  alt={pendingAttachment.name}
-                  className="w-8 h-8 rounded-lg object-cover border border-[var(--border-subtle)] shrink-0"
-                />
-              ) : (
-                <span className="w-8 h-8 rounded-lg bg-[var(--brand-tint)] text-[var(--brand-text)] flex items-center justify-center shrink-0">
-                  <FileText className="w-4 h-4" />
-                </span>
-              )}
-              <div className="min-w-0">
-                <p className="text-xs font-medium text-[var(--text-ink-2)] truncate">
-                  {pendingAttachment.name}
-                </p>
-                <p className="text-[10.5px] text-[var(--text-ink-3)]">{pendingAttachment.sizeLabel}</p>
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={() => setPendingAttachment(null)}
-              aria-label="Remove attachment"
-              className="p-1 rounded-lg text-[var(--text-ink-3)] hover:bg-[var(--bg-surface-3)] hover:text-[var(--text-ink)]"
-            >
-              <X className="w-3.5 h-3.5" />
-            </button>
-          </div>
-        )}
-
-        {(sendError || sendCooldownMs > 0) && (() => {
-          const errCopy = getErrorCopy(sendError, 'mengirim pesan');
-          return (
-            <div
-              role="alert"
-              aria-live="assertive"
-              className="mx-3 mb-2 p-2.5 rounded-xl border border-[var(--semantic-danger)]/35 bg-[var(--semantic-danger-tint)]/75 text-[11px] flex items-start gap-2 shrink-0"
-            >
-              {sendCooldownMs > 0 ? (
-                <Clock className="w-3.5 h-3.5 text-[var(--semantic-warning)] shrink-0 mt-0.5" aria-hidden="true" />
-              ) : (
-                <AlertTriangle className="w-3.5 h-3.5 text-[var(--semantic-danger)] shrink-0 mt-0.5" aria-hidden="true" />
-              )}
-              <div className="min-w-0 flex-1">
-                <p className="font-semibold text-[var(--semantic-danger)]">{errCopy.title}</p>
-                <p className="text-[var(--text-ink-2)] mt-0.5">
-                  {sendCooldownMs > 0
-                    ? `Tunggu ${formatRetryAfterIndonesian(sendCooldownMs)} sebelum mengirim pesan lagi. Pesan Anda tetap tersimpan.`
-                    : errCopy.description}
-                </p>
-              </div>
-            </div>
-          );
-        })()}
-
-        {/* Composer */}
-        <form
-          onSubmit={handleSendMessage}
-          className="px-3 py-2.5 bg-[var(--bg-surface)] border-t border-[var(--border-subtle)] flex items-end gap-2 shrink-0"
-        >
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept=".png,.jpg,.jpeg,.webp,.gif,.pdf,.txt,.csv"
-            onChange={handleFileChange}
-            className="hidden"
-          />
-          <button
-            type="button"
-            onClick={() => fileInputRef.current?.click()}
-            title="Attach image or file (max 5 MB)"
-            aria-label="Attach image or file"
-            className="w-8 h-8 rounded-xl flex items-center justify-center text-[var(--text-ink-3)] hover:bg-[var(--bg-surface-3)] hover:text-[var(--text-ink)] transition-colors shrink-0"
-          >
-            <Paperclip className="w-4 h-4" />
-          </button>
-
-          <textarea
-            rows={1}
-            value={draftBody}
-            onChange={(e) => setDraftBody(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' && !e.shiftKey) {
-                e.preventDefault();
-                handleSendMessage();
-              }
-            }}
-            placeholder={
-              activeThread.kind === 'course'
-                ? `Message ${activeThread.courseCode ?? 'course'}…`
-                : 'Write a live message…'
-            }
-            className="flex-1 resize-none max-h-24 px-3 py-2 text-xs bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] rounded-xl text-[var(--text-ink)] placeholder:text-[var(--text-ink-3)] focus:outline-none focus:bg-[var(--bg-surface)] focus:ring-2 focus:ring-[var(--brand-action)]/40 focus:border-[var(--brand-action)]"
-          />
-
-          <button
-            type="submit"
-            disabled={sending || sendCooldownMs > 0 || (!draftBody.trim() && !pendingAttachment)}
-            aria-label="Send message"
-            className="h-8 px-2.5 rounded-xl bg-[var(--brand-action)] hover:bg-[var(--brand-action-hover)] disabled:opacity-45 text-white flex items-center justify-center gap-1 text-[11px] font-semibold transition-colors shrink-0"
-          >
-            <Send className="w-3.5 h-3.5" aria-hidden="true" />
-            {sendCooldownMs > 0 && <span>{formatRetryAfterIndonesian(sendCooldownMs)}</span>}
-          </button>
-        </form>
-      </div>
-    );
-  };
 
   return (
     <>
-      {chatOpen && (
-        <div className="fixed inset-0 z-50 bg-[var(--scrim)] backdrop-blur-xs flex items-center justify-center p-4" onClick={() => setChatOpen(false)}>
-          <section
-            role="dialog"
-            aria-label="LARAS Live Chat"
-            onClick={(e) => e.stopPropagation()}
-            className={`bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl shadow-[0_22px_54px_rgba(15,23,42,0.18)] overflow-hidden flex transition-[width,height] duration-200 ${
-              expanded
-                ? 'w-[760px] max-w-[calc(100vw-2rem)] h-[600px] max-h-[calc(100vh-4rem)]'
-                : 'w-[420px] max-w-[calc(100vw-2rem)] h-[560px] max-h-[calc(100vh-4rem)]'
-            }`}
-          >
-            {expanded ? (
-              <>
-                {renderThreadListPane()}
-                {renderConversationPane()}
-              </>
-            ) : activeThread ? (
-              renderConversationPane()
-            ) : (
-              renderThreadListPane()
-            )}
-          </section>
+      {/* =====================================================================
+          DESKTOP: LINKEDIN-STYLE BOTTOM-RIGHT MULTI-WINDOW MESSAGING DOCK
+          ===================================================================== */}
+      <MessagingDock
+        ref={dockRef}
+        currentUserId={authUser.id}
+        currentUserName={authUser.name}
+        currentUserInitials={authUser.initials}
+        role={role}
+        wsConnected={wsConnected}
+        otherOnlineCount={otherOnlineCount}
+        totalUnread={totalUnread}
+        threads={threads}
+        draftsByThread={draftsByThread}
+        typingByThread={typingByThread}
+        sendingByThread={sendingByThread}
+        sendErrorByThread={sendErrorByThread}
+        sendCooldownMs={sendCooldownMs}
+        issuingResetThreadId={issuingResetThreadId}
+        resetBanner={resetBanner}
+        newDmOpen={newDmOpen}
+        isThreadCounterpartOnline={isThreadCounterpartOnline}
+        renderThreadList={(openThreadIds, collapseDock) =>
+          renderThreadListContent(false, openThreadIds, collapseDock)
+        }
+        onToggleNewDm={() => setNewDmOpen((v) => !v)}
+        onMarkThreadRead={(threadId) => void markThreadRead(threadId)}
+        onDraftChange={(threadId, next) =>
+          setDraftsByThread((prev) => ({ ...prev, [threadId]: next }))
+        }
+        onTypingChange={(threadId, isTyping) => emitTyping(threadId, isTyping)}
+        onSend={(threadId) => void handleSendMessage(threadId)}
+        onToggleReaction={(threadId, messageId, emoji) =>
+          void handleToggleReaction(threadId, messageId, emoji)
+        }
+        onOpenLightbox={(att) => setLightboxImage(att)}
+        onIssueResetLink={(threadId) => void handleIssueResetLink(threadId)}
+        onCopyResetLink={() => void handleCopyResetLink()}
+        onSendResetInChat={(threadId) => void handleSendResetInChat(threadId)}
+        onDismissResetBanner={() => setResetBanner(null)}
+        onOpenCourse={(courseId) => navigate({ view: 'course', courseId, tab: 'ringkasan' })}
+        onToastError={(msg) => pushToast(msg, 'error')}
+      />
+
+      {/* =====================================================================
+          MOBILE (<1024px): FULL-SCREEN DRILL-DOWN MESSAGING
+          Triggered by the existing mobile header chat icon
+          ===================================================================== */}
+      {!isDesktop && chatOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Pesan"
+          className="lg:hidden fixed inset-0 z-50 bg-[var(--bg-surface)] flex flex-col"
+        >
+          {mobileActiveThread ? (
+            <>
+              {/* Mobile Screen 2 Header: Conversation */}
+              <div className="h-[56px] px-2 bg-[var(--bg-surface)] border-b border-[var(--border-subtle)] flex items-center justify-between gap-2 shrink-0">
+                <div className="flex items-center gap-1.5 min-w-0 flex-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      emitTyping(mobileActiveThread.id, false);
+                      setMobileThreadId(null);
+                    }}
+                    aria-label="Kembali ke daftar pesan"
+                    className={`min-w-[44px] min-h-[44px] rounded-xl inline-flex items-center justify-center text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] shrink-0 ${FOCUS_RING}`}
+                  >
+                    <ArrowLeft className="w-5 h-5" aria-hidden="true" />
+                  </button>
+
+                  <span className="relative w-9 h-9 rounded-full bg-[var(--brand-tint)] text-[var(--brand-text)] text-xs font-semibold flex items-center justify-center shrink-0">
+                    {mobileActiveThread.kind === 'course' ? (
+                      <Users className="w-4 h-4" aria-hidden="true" />
+                    ) : (
+                      getInitials(mobileActiveThread.title)
+                    )}
+                    {isThreadCounterpartOnline(mobileActiveThread) && (
+                      <span className="absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full bg-[var(--semantic-success-solid)] ring-2 ring-[var(--bg-surface)]" />
+                    )}
+                  </span>
+
+                  <div className="min-w-0 flex-1">
+                    <p className="text-sm font-semibold text-[var(--text-ink)] truncate">
+                      {mobileActiveThread.title}
+                    </p>
+                    <p className="text-[11px] text-[var(--text-ink-3)] truncate">
+                      {(typingByThread[mobileActiveThread.id] ?? []).length > 0
+                        ? formatTypingSummary(typingByThread[mobileActiveThread.id] ?? [])
+                        : isThreadCounterpartOnline(mobileActiveThread)
+                        ? `Aktif sekarang · ${mobileActiveThread.subtitle}`
+                        : mobileActiveThread.subtitle}
+                    </p>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    emitTyping(mobileActiveThread.id, false);
+                    setMobileThreadId(null);
+                    setChatOpen(false);
+                  }}
+                  aria-label="Tutup pesan"
+                  className={`min-w-[44px] min-h-[44px] rounded-xl inline-flex items-center justify-center text-[var(--text-ink-3)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] shrink-0 ${FOCUS_RING}`}
+                >
+                  <X className="w-5 h-5" aria-hidden="true" />
+                </button>
+              </div>
+
+              <ChatConversationBody
+                thread={mobileActiveThread}
+                currentUserId={authUser.id}
+                role={role}
+                mobile
+                draft={draftsByThread[mobileActiveThread.id] ?? EMPTY_DRAFT}
+                typingUsers={typingByThread[mobileActiveThread.id] ?? []}
+                sending={Boolean(sendingByThread[mobileActiveThread.id])}
+                sendError={sendErrorByThread[mobileActiveThread.id] ?? null}
+                sendCooldownMs={sendCooldownMs}
+                issuingReset={issuingResetThreadId === mobileActiveThread.id}
+                resetBanner={resetBanner}
+                onDraftChange={(next) =>
+                  setDraftsByThread((prev) => ({ ...prev, [mobileActiveThread.id]: next }))
+                }
+                onTypingChange={(isTyping) => emitTyping(mobileActiveThread.id, isTyping)}
+                onSend={() => void handleSendMessage(mobileActiveThread.id)}
+                onToggleReaction={(messageId, emoji) =>
+                  void handleToggleReaction(mobileActiveThread.id, messageId, emoji)
+                }
+                onOpenLightbox={(att) => setLightboxImage(att)}
+                onIssueResetLink={() => void handleIssueResetLink(mobileActiveThread.id)}
+                onCopyResetLink={() => void handleCopyResetLink()}
+                onSendResetInChat={() => void handleSendResetInChat(mobileActiveThread.id)}
+                onDismissResetBanner={() => setResetBanner(null)}
+                onOpenCourse={(courseId) => {
+                  setMobileThreadId(null);
+                  setChatOpen(false);
+                  navigate({ view: 'course', courseId, tab: 'ringkasan' });
+                }}
+                onToastError={(msg) => pushToast(msg, 'error')}
+              />
+            </>
+          ) : (
+            <>
+              {/* Mobile Screen 1 Header: Thread List */}
+              <div className="h-[56px] px-3 bg-[var(--bg-surface)] border-b border-[var(--border-subtle)] flex items-center justify-between gap-2 shrink-0">
+                <div className="flex items-center gap-2 min-w-0">
+                  <h2 className="text-base font-bold text-[var(--text-ink)] tracking-tight">
+                    Pesan
+                  </h2>
+                  {totalUnread > 0 && (
+                    <span className="min-w-[20px] h-[20px] px-1.5 rounded-full bg-[var(--brand-action)] text-[var(--on-brand)] font-mono-tabular text-[11px] font-semibold inline-flex items-center justify-center">
+                      {totalUnread > 99 ? '99+' : totalUnread}
+                    </span>
+                  )}
+                </div>
+
+                <div className="flex items-center gap-1 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setNewDmOpen((v) => !v)}
+                    aria-label="Mulai pesan baru"
+                    className={`min-w-[44px] min-h-[44px] rounded-xl inline-flex items-center justify-center transition-colors ${
+                      newDmOpen
+                        ? 'bg-[var(--brand-action)] text-[var(--on-brand)]'
+                        : 'text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)]'
+                    } ${FOCUS_RING}`}
+                  >
+                    <SquarePen className="w-5 h-5" aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setChatOpen(false)}
+                    aria-label="Tutup pesan"
+                    className={`min-w-[44px] min-h-[44px] rounded-xl inline-flex items-center justify-center text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)] ${FOCUS_RING}`}
+                  >
+                    <X className="w-5 h-5" aria-hidden="true" />
+                  </button>
+                </div>
+              </div>
+
+              {renderThreadListContent(true)}
+            </>
+          )}
         </div>
       )}
 
-      {/* Image Attachment Lightbox Modal */}
+      {/* Full-Screen Image Lightbox */}
       {lightboxImage && (
         <div
-          className="fixed inset-0 z-50 bg-[var(--scrim-strong)] backdrop-blur-xs flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Pratinjau ${lightboxImage.name}`}
           onClick={() => setLightboxImage(null)}
+          className="fixed inset-0 z-[70] bg-[var(--scrim)] backdrop-blur-xs flex items-center justify-center p-4"
         >
           <div
-            className="relative max-w-3xl max-h-[88vh] bg-[var(--bg-surface)] rounded-2xl overflow-hidden shadow-2xl flex flex-col"
             onClick={(e) => e.stopPropagation()}
+            className="max-w-3xl max-h-[88vh] bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl overflow-hidden shadow-2xl flex flex-col"
           >
-            <div className="px-4 py-2.5 border-b border-[var(--border-subtle)] flex items-center justify-between gap-4">
-              <span className="text-xs font-medium text-[var(--text-ink-2)] truncate">
+            <div className="px-4 py-2.5 border-b border-[var(--border-subtle)] flex items-center justify-between gap-3">
+              <span className="text-xs font-semibold text-[var(--text-ink)] truncate">
                 {lightboxImage.name}
               </span>
               <div className="flex items-center gap-2 shrink-0">
                 <a
                   href={lightboxImage.dataUrl}
                   download={lightboxImage.name}
-                  className="inline-flex items-center gap-1 text-xs font-medium text-[var(--brand-text)] hover:underline"
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[var(--bg-surface-2)] hover:bg-[var(--bg-surface-3)] text-xs font-medium text-[var(--text-ink)] ${FOCUS_RING}`}
                 >
-                  <Download className="w-3.5 h-3.5" />
-                  <span>Download</span>
+                  <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Unduh</span>
                 </a>
                 <button
                   type="button"
                   onClick={() => setLightboxImage(null)}
-                  aria-label="Close image preview"
-                  className="p-1 rounded-lg text-[var(--text-ink-3)] hover:bg-[var(--bg-surface-3)]"
+                  aria-label="Tutup pratinjau gambar"
+                  className={`min-w-[36px] min-h-[36px] rounded-lg inline-flex items-center justify-center text-[var(--text-ink-3)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] ${FOCUS_RING}`}
                 >
-                  <X className="w-4 h-4" />
+                  <X className="w-4 h-4" aria-hidden="true" />
                 </button>
               </div>
             </div>
-            <div className="p-3 bg-[var(--control-dark)] dark:bg-[var(--bg-surface-3)] dark:border dark:border-[var(--border-strong)] flex items-center justify-center overflow-auto">
+            <div className="p-3 bg-[var(--bg-canvas)] flex items-center justify-center overflow-auto">
               <img
                 src={lightboxImage.dataUrl}
                 alt={lightboxImage.name}
-                className="max-h-[75vh] max-w-full object-contain rounded-lg"
+                className="max-h-[74vh] max-w-full object-contain rounded-lg"
               />
             </div>
           </div>

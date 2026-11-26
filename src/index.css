@@ -271,6 +271,59 @@
   scrollbar-width: none;
 }
 
+/* iOS / Apple-inspired login canvas & frosted sheet primitives (semantic tokens only) */
+.ios-login-canvas {
+  background-color: var(--bg-canvas);
+  background-image:
+    radial-gradient(ellipse 50% 55% at 50% 50%, rgba(255, 255, 255, 0.32) 0%, rgba(255, 255, 255, 0.12) 50%, rgba(255, 255, 255, 0) 100%),
+    radial-gradient(ellipse farthest-corner at 50% 50%, rgba(179, 38, 30, 0) 0%, rgba(179, 38, 30, 0) 32%, rgba(179, 38, 30, 0.025) 58%, rgba(179, 38, 30, 0.055) 82%, rgba(179, 38, 30, 0.085) 100%);
+}
+
+.dark .ios-login-canvas,
+[data-theme="dark"] .ios-login-canvas {
+  background-image:
+    radial-gradient(ellipse 50% 55% at 50% 50%, rgba(255, 255, 255, 0.02) 0%, rgba(255, 255, 255, 0.008) 50%, rgba(255, 255, 255, 0) 100%),
+    radial-gradient(ellipse farthest-corner at 50% 50%, rgba(201, 52, 43, 0) 0%, rgba(201, 52, 43, 0) 34%, rgba(201, 52, 43, 0.035) 60%, rgba(201, 52, 43, 0.07) 82%, rgba(201, 52, 43, 0.11) 100%);
+}
+
+.ios-sheet {
+  background-color: color-mix(in srgb, var(--bg-surface) 90%, transparent);
+  backdrop-filter: blur(24px) saturate(165%);
+  -webkit-backdrop-filter: blur(24px) saturate(165%);
+  border: 1px solid color-mix(in srgb, var(--border-subtle) 92%, transparent);
+  box-shadow:
+    0 24px 60px -24px rgba(20, 24, 31, 0.16),
+    0 4px 16px -4px rgba(20, 24, 31, 0.06),
+    inset 0 1px 0 rgba(255, 255, 255, 0.78);
+}
+
+.dark .ios-sheet,
+[data-theme="dark"] .ios-sheet {
+  background-color: color-mix(in srgb, var(--bg-surface) 88%, transparent);
+  border: 1px solid color-mix(in srgb, var(--border-strong) 74%, transparent);
+  box-shadow:
+    0 28px 68px -22px rgba(0, 0, 0, 0.64),
+    0 4px 16px -4px rgba(0, 0, 0, 0.36),
+    inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+
+.ios-input-group {
+  background-color: var(--bg-surface-2);
+  border: 1px solid var(--border-strong);
+  border-radius: 16px;
+  overflow: hidden;
+  transition: border-color 160ms cubic-bezier(0.16, 1, 0.3, 1), box-shadow 160ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.ios-input-group:focus-within {
+  border-color: var(--brand-action);
+  box-shadow: var(--focus-ring);
+}
+
+.ios-input-group input:focus-visible {
+  outline: none;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;

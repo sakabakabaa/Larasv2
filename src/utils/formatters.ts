@@ -1,5 +1,10 @@
 import { Assignment, Submission } from '../types/lms';
 import { api } from '../data/api';
+import {
+  computeRubricHash,
+  computeSubmissionContentHash,
+  evaluateAiDraftStaleness,
+} from '../shared/gradingRules';
 
 export function daysBetween(isoA: string, isoB: string): number {
   const a = new Date(isoA + 'T00:00:00');
@@ -61,10 +66,38 @@ export function getStudentAssignmentStatus(
   return { label: `Due ${formatDueLabel(assignment.dueDate)}`, tone: 'slate' };
 }
 
-export function isAiDraftStale(submission: Submission): boolean {
+export function isAiDraftStale(submission: Submission, assignment?: Assignment | null): boolean {
   if (!submission.aiDraft) return false;
-  const currentRev = submission.revisions.length || 1;
-  return submission.aiDraft.generatedForRevision < currentRev;
+  const currentRev = submission.revisions.length;
+  const currentContentHash = computeSubmissionContentHash({
+    textResponse: submission.textResponse,
+    attachmentText: submission.attachmentText,
+    attachmentName: submission.attachmentName,
+    linkUrl: submission.linkUrl,
+  });
+  const currentRubricHash = assignment
+    ? assignment.rubricHash ?? computeRubricHash(assignment.rubric)
+    : undefined;
+  return evaluateAiDraftStaleness({
+    draft: submission.aiDraft,
+    submissionRevisionCount: currentRev,
+    currentContentHash,
+    currentRubricHash,
+    rubricUpdatedAt: assignment?.updatedAt,
+  }).stale;
+}
+
+export function formatIsoTimestamp(isoOrLabel: string | undefined | null): string {
+  if (!isoOrLabel) return '—';
+  const parsed = Date.parse(isoOrLabel);
+  if (!Number.isFinite(parsed)) return isoOrLabel;
+  return new Date(parsed).toLocaleString('id-ID', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
 }
 
 export function getStatusPillClasses(tone: StatusDisplay['tone']): string {

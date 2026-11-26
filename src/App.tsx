@@ -10,6 +10,7 @@ import {
   FolderOpen,
   Home,
   Menu,
+  MessageCircle,
   Search,
   Sparkles,
 } from 'lucide-react';
@@ -71,6 +72,9 @@ const AppShell: React.FC = () => {
     route,
     navigate,
     setSearchOpen,
+    chatOpen,
+    chatUnreadCount,
+    openChat,
     pushToast,
     isOffline,
     sessionExpired,
@@ -237,6 +241,38 @@ const AppShell: React.FC = () => {
                 </button>
               </>
             )}
+
+            <button
+              type="button"
+              onClick={() => openChat()}
+              aria-label={
+                chatUnreadCount > 0
+                  ? `Buka chat (${chatUnreadCount} belum dibaca)`
+                  : 'Buka chat'
+              }
+              aria-expanded={chatOpen}
+              aria-haspopup="dialog"
+              title={
+                chatUnreadCount > 0
+                  ? `Buka chat (${chatUnreadCount} belum dibaca)`
+                  : 'Buka chat'
+              }
+              className={`lg:hidden relative inline-flex items-center justify-center w-9 h-9 rounded-xl border transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-action)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg-canvas)] ${
+                chatOpen
+                  ? 'border-[var(--brand-action)]/45 bg-[var(--brand-tint-soft)] text-[var(--brand-text)]'
+                  : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-ink-2)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)]'
+              }`}
+            >
+              <MessageCircle className="w-4 h-4" aria-hidden="true" />
+              {chatUnreadCount > 0 && (
+                <span
+                  aria-hidden="true"
+                  className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-[var(--brand-action)] text-[var(--on-brand)] text-[10px] font-bold font-mono-tabular leading-none inline-flex items-center justify-center shadow-xs"
+                >
+                  {chatUnreadCount > 99 ? '99+' : chatUnreadCount}
+                </span>
+              )}
+            </button>
 
             {headerUtils.showThemeToggle && <ThemeToggle variant="icon" />}
 

@@ -433,6 +433,8 @@ export const submissions = pgTable(
     textResponse: text('text_response'),
     attachmentName: text('attachment_name'),
     attachmentStoragePath: text('attachment_storage_path'),
+    attachmentText: text('attachment_text'),
+    linkUrl: text('link_url'),
     audioDurationSec: integer('audio_duration_sec'),
     revisions: jsonb('revisions').notNull(),
     score: integer('score'),
@@ -447,6 +449,7 @@ export const submissions = pgTable(
     releasedAtLabel: text('released_at_label'),
     isLate: boolean('is_late').notNull().default(false),
     aiDraft: jsonb('ai_draft'),
+    previousGradeSnapshot: jsonb('previous_grade_snapshot'),
     feedbackReadAt: text('feedback_read_at'),
     feedbackActedOn: boolean('feedback_acted_on').notNull().default(false),
     ...timestamps,
@@ -480,6 +483,8 @@ export const gradeReleases = pgTable(
     releasedBy: text('released_by_name').notNull(),
     releasedAtLabel: text('released_at_label').notNull(),
     releasedAt: timestamp('released_at', { withTimezone: true }).notNull().defaultNow(),
+    action: text('action').notNull().default('publish'),
+    details: text('details'),
     ...timestamps,
   },
   (table) => [index('grade_releases_course_id_idx').on(table.courseId)]
@@ -700,6 +705,7 @@ export const chatMessages = pgTable(
     senderRole: text('sender_role').notNull(),
     body: text('body').notNull(),
     attachment: jsonb('attachment'),
+    reactions: jsonb('reactions').$type<Record<string, string[]>>().notNull().default({}),
     createdAtLabel: text('created_at_label').notNull(),
     ...timestamps,
   },
@@ -723,6 +729,7 @@ export const chatThreadReads = pgTable(
       .notNull()
       .references(() => users.id, { onDelete: 'cascade' }),
     unreadCount: integer('unread_count').notNull().default(0),
+    lastReadAtMs: bigint('last_read_at_ms', { mode: 'number' }).notNull().default(0),
     ...timestamps,
   },
   (table) => [uniqueIndex('chat_thread_reads_thread_user_uq').on(table.threadId, table.userId)]
@@ -780,11 +787,13 @@ export const auditLogs = pgTable(
     action: text('action').notNull(),
     target: text('target').notNull(),
     targetId: text('target_id'),
+    courseId: text('course_id'),
     details: text('details').notNull(),
     ...timestamps,
   },
   (table) => [
     index('audit_logs_created_at_idx').on(table.createdAt),
+    index('audit_logs_course_id_idx').on(table.courseId),
     check(
       'audit_logs_category_check',
       sql`${table.category} IN ('auth', 'roster', 'grades', 'ai', 'support', 'live_class')`

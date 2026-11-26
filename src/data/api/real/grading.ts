@@ -37,6 +37,26 @@ export function createRealGradingApi(): GradingApi {
         return res;
       });
     },
+    republishSubmission(submissionId, requestId) {
+      return safeApiCall(async () => {
+        const res = await rawApiRequest<any>(
+          `/api/submissions/${encodeURIComponent(submissionId)}/republish`,
+          { method: 'POST', requestId }
+        );
+        swrCache.invalidate('workspace');
+        return res;
+      });
+    },
+    unreleaseSubmission(submissionId, reason, requestId) {
+      return safeApiCall(async () => {
+        const res = await rawApiRequest<any>(
+          `/api/submissions/${encodeURIComponent(submissionId)}/unrelease`,
+          { method: 'POST', body: { reason }, requestId }
+        );
+        swrCache.invalidate('workspace');
+        return res;
+      });
+    },
     releaseBatch(payload, requestId) {
       return safeApiCall(async () => {
         const res = await rawApiRequest<any>('/api/grades/release-batch', {
@@ -58,6 +78,16 @@ export function createRealGradingApi(): GradingApi {
         return res;
       });
     },
+    getGradeHistory(submissionId) {
+      return safeApiCall(() =>
+        rawApiRequest(`/api/submissions/${encodeURIComponent(submissionId)}/grade-history`)
+      );
+    },
+    getAttachmentDownload(submissionId) {
+      return safeApiCall(() =>
+        rawApiRequest(`/api/submissions/${encodeURIComponent(submissionId)}/attachment-download`)
+      );
+    },
     addAnnotation(submissionId, payload, requestId) {
       return safeApiCall(async () => {
         const res = await rawApiRequest<any>(
@@ -68,11 +98,41 @@ export function createRealGradingApi(): GradingApi {
         return res;
       });
     },
+    updateAnnotation(submissionId, annotationId, payload, requestId) {
+      return safeApiCall(async () => {
+        const res = await rawApiRequest<any>(
+          `/api/submissions/${encodeURIComponent(submissionId)}/annotations/${encodeURIComponent(annotationId)}`,
+          { method: 'PATCH', body: payload, requestId }
+        );
+        swrCache.invalidate('workspace');
+        return res;
+      });
+    },
+    deleteAnnotation(submissionId, annotationId, requestId) {
+      return safeApiCall(async () => {
+        const res = await rawApiRequest<any>(
+          `/api/submissions/${encodeURIComponent(submissionId)}/annotations/${encodeURIComponent(annotationId)}`,
+          { method: 'DELETE', requestId }
+        );
+        swrCache.invalidate('workspace');
+        return res;
+      });
+    },
     setAiDraft(submissionId, draft, requestId) {
       return safeApiCall(async () => {
         const res = await rawApiRequest<any>(
           `/api/submissions/${encodeURIComponent(submissionId)}/ai-draft`,
           { method: 'POST', body: { draft }, requestId }
+        );
+        swrCache.invalidate('workspace');
+        return res;
+      });
+    },
+    reviewAiDraft(submissionId, payload, requestId) {
+      return safeApiCall(async () => {
+        const res = await rawApiRequest<any>(
+          `/api/submissions/${encodeURIComponent(submissionId)}/ai-draft/review`,
+          { method: 'PATCH', body: payload, requestId }
         );
         swrCache.invalidate('workspace');
         return res;

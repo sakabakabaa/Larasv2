@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   BookOpen,
   CheckCircle2,
@@ -47,9 +47,13 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
     pushToast,
   } = useLMS();
 
-  const courseLessons = lessons
-    .filter((l) => l.courseId === course.id)
-    .sort((a, b) => a.week - b.week);
+  const courseLessons = useMemo(
+    () =>
+      lessons
+        .filter((l) => l.courseId === course.id)
+        .sort((a, b) => a.week - b.week),
+    [lessons, course.id]
+  );
   const courseAnnouncements = announcements.filter((a) => a.courseId === course.id);
 
   const [selectedLesson, setSelectedLesson] = useState<Lesson | null>(
@@ -65,6 +69,22 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
       setSelectedLesson(null);
     }
   }, [initialOpenLessonId, courseLessons]);
+
+  const closeLessonModal = useCallback(() => {
+    setSelectedLesson(null);
+    if (initialOpenLessonId) {
+      navigate({ view: 'course', courseId: course.id, tab: 'ringkasan' });
+    }
+  }, [initialOpenLessonId, navigate, course.id]);
+
+  useEffect(() => {
+    if (!selectedLesson) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') closeLessonModal();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [selectedLesson, closeLessonModal]);
 
   const [addLessonOpen, setAddLessonOpen] = useState(false);
   const [newLessonTitle, setNewLessonTitle] = useState('');
@@ -954,8 +974,15 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
 
       {/* Lesson Reader Modal */}
       {selectedLesson && (
-        <div className="fixed inset-0 z-50 bg-[var(--scrim)] backdrop-blur-xs flex items-center justify-center p-4">
+        <div
+          onClick={closeLessonModal}
+          className="fixed inset-0 z-50 bg-[var(--scrim)] backdrop-blur-xs flex items-center justify-center p-4"
+        >
           <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={selectedLesson.title}
+            onClick={(e) => e.stopPropagation()}
             className={`bg-[var(--bg-surface)] rounded-[28px] shadow-2xl w-full max-h-[86vh] flex flex-col overflow-hidden ${
               selectedLesson.elements && selectedLesson.elements.length > 0
                 ? 'max-w-4xl'
@@ -994,7 +1021,7 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
                 )}
                 <button
                   type="button"
-                  onClick={() => setSelectedLesson(null)}
+                  onClick={closeLessonModal}
                   aria-label="Close lesson"
                   className="w-9 h-9 rounded-full bg-[var(--bg-canvas)] hover:bg-[var(--border-strong)]/70 flex items-center justify-center text-[var(--text-ink-3)]"
                 >
@@ -1077,7 +1104,7 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
               )}
               <button
                 type="button"
-                onClick={() => setSelectedLesson(null)}
+                onClick={closeLessonModal}
                 className="px-4 py-2 rounded-full text-xs font-semibold bg-[var(--bg-canvas)] text-[var(--text-ink-2)] hover:bg-[var(--border-strong)]/70"
               >
                 Close

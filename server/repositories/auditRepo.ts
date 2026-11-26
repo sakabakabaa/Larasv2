@@ -1,12 +1,6 @@
-import { desc, eq } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNull, or } from 'drizzle-orm';
 import { getDb } from '../db/client.ts';
 import { auditLogs } from '../db/schema.ts';
-
-export async function listAuditLogsForTarget(targetId: string): Promise<AuditLogEntry[]> {
-  const db = getDb();
-  const rows = await db.select().from(auditLogs).where(eq(auditLogs.targetId, targetId)).orderBy(desc(auditLogs.createdAt));
-  return rows.map((row) => ({ id: row.id, category: row.category as AuditCategory, actorId: row.actorId, actorName: row.actorName, actorRole: row.actorRole, action: row.action, target: row.target, targetId: row.targetId, details: row.details, timestamp: row.createdAt.toISOString() }));
-}
 
 export type AuditCategory = 'auth' | 'roster' | 'grades' | 'ai' | 'support' | 'live_class';
 
@@ -19,8 +13,35 @@ export interface AuditLogEntry {
   action: string;
   target: string;
   targetId?: string | null;
+  courseId?: string | null;
   details: string;
   timestamp: string;
+}
+
+function mapAuditRow(row: typeof auditLogs.$inferSelect): AuditLogEntry {
+  return {
+    id: row.id,
+    category: row.category as AuditCategory,
+    actorId: row.actorId,
+    actorName: row.actorName,
+    actorRole: row.actorRole,
+    action: row.action,
+    target: row.target,
+    targetId: row.targetId,
+    courseId: row.courseId,
+    details: row.details,
+    timestamp: row.createdAt.toISOString(),
+  };
+}
+
+export async function listAuditLogsForTarget(targetId: string): Promise<AuditLogEntry[]> {
+  const db = getDb();
+  const rows = await db
+    .select()
+    .from(auditLogs)
+    .where(eq(auditLogs.targetId, targetId))
+    .orderBy(desc(auditLogs.createdAt));
+  return rows.map(mapAuditRow);
 }
 
 export async function appendAudit(input: {
@@ -31,6 +52,7 @@ export async function appendAudit(input: {
   action: string;
   target: string;
   targetId?: string | null;
+  courseId?: string | null;
   details: string;
 }): Promise<AuditLogEntry> {
   const db = getDb();
@@ -48,24 +70,14 @@ export async function appendAudit(input: {
       action: input.action,
       target: input.target,
       targetId: input.targetId ?? null,
+      courseId: input.courseId ?? null,
       details: input.details,
       createdAt: now,
       updatedAt: now,
     })
     .returning();
 
-  return {
-    id: row.id,
-    category: row.category as AuditCategory,
-    actorId: row.actorId,
-    actorName: row.actorName,
-    actorRole: row.actorRole,
-    action: row.action,
-    target: row.target,
-    targetId: row.targetId,
-    details: row.details,
-    timestamp: row.createdAt.toISOString(),
-  };
+  return mapAuditRow(row);
 }
 
 export async function listAuditLogs(limit = 250): Promise<AuditLogEntry[]> {
@@ -76,16 +88,32 @@ export async function listAuditLogs(limit = 250): Promise<AuditLogEntry[]> {
     .orderBy(desc(auditLogs.createdAt))
     .limit(limit);
 
-  return rows.map((row) => ({
-    id: row.id,
-    category: row.category as AuditCategory,
-    actorId: row.actorId,
-    actorName: row.actorName,
-    actorRole: row.actorRole,
-    action: row.action,
-    target: row.target,
-    targetId: row.targetId,
-    details: row.details,
-    timestamp: row.createdAt.toISOString(),
-  }));
+  return rows.map(mapAuditRow);
+}
+
+/**
+ * G9: Returns audit logs strictly scoped to the lecturer's owned courses,
+ * plus unscoped personal events where the lecturer is the actor (e.g. own login/logout).
+ * Never exposes another lecturer's courses or audit records.
+ */
+export async function listAuditLogsForLecturer(
+  lecturerId: string,
+  ownedCourseIds: string[],
+  limit = 250
+): Promise<AuditLogEntry[]> {
+  const db = getDb();
+  const selfUnscoped = and(isNull(auditLogs.courseId), eq(auditLogs.actorId, lecturerId));
+  const whereClause =
+    ownedCourseIds.length > 0
+      ? or(inArray(auditLogs.courseId, ownedCourseIds), selfUnscoped)
+      : selfUnscoped;
+
+  const rows = await db
+    .select()
+    .from(auditLogs)
+    .where(whereClause)
+    .orderBy(desc(auditLogs.createdAt))
+    .limit(limit);
+
+  return rows.map(mapAuditRow);
 }

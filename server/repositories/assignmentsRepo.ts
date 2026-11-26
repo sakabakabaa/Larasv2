@@ -8,6 +8,7 @@ import type {
   AssignmentCategory,
   RubricCriterion,
 } from '../../src/types/lms.ts';
+import { computeRubricHash } from '../../src/shared/gradingRules.ts';
 
 function mapAssignmentRow(row: typeof assignments.$inferSelect): Assignment {
   return {
@@ -28,6 +29,8 @@ function mapAssignmentRow(row: typeof assignments.$inferSelect): Assignment {
     commonErrors: row.commonErrors as string[],
     elements: (row.elements as ActivityElement[] | null) ?? undefined,
     versions: (row.versions as ActivityVersion[] | null) ?? undefined,
+    updatedAt: row.updatedAt.toISOString(),
+    rubricHash: computeRubricHash(row.rubric as RubricCriterion[]),
   };
 }
 

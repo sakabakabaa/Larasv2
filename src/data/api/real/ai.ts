@@ -44,14 +44,17 @@ export function createRealAiApi(): AiApi {
         })
       );
     },
-    draftEvaluation(payload, requestId) {
-      return safeApiCall(() =>
-        rawApiRequest('/api/ai/draft-evaluation', {
+    draftEvaluation(payload, requestId, signal) {
+      return safeApiCall(async () => {
+        const res = await rawApiRequest<any>('/api/ai/draft-evaluation', {
           method: 'POST',
           body: payload,
           requestId,
-        })
-      );
+          signal,
+        });
+        swrCache.invalidate('workspace');
+        return res;
+      });
     },
     fileSuggestions(payload, requestId) {
       return safeApiCall(() =>

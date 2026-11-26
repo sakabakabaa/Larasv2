@@ -29,6 +29,7 @@ import { useLMS } from '../context/LMSContext';
 import { CourseFile, CourseFileKind, CourseFolder, FileTagColor } from '../types/lms';
 import { api, generateRequestId, unwrapResult } from '../data/api';
 import { FINDER_TAGS, getTagMeta, MacFileIcon, MacFolderIcon } from './FinderIcons';
+import { CourseFilesMobile, useIsDesktopLg } from './CourseFilesMobile';
 
 interface CourseFilesViewProps {
   filterCourseId?: string;
@@ -107,6 +108,8 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
     setFileAISuggestions,
     pushToast,
   } = useLMS();
+
+  const isDesktop = useIsDesktopLg();
 
   const initialLocation: SidebarLocation = filterCourseId
     ? { kind: 'course', courseId: filterCourseId }
@@ -588,6 +591,33 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
     : 'max-w-[1380px] mx-auto px-4 sm:px-6 py-5 space-y-4';
 
   const windowHeightClass = embedded ? 'min-h-[580px] h-[660px]' : 'min-h-[600px] h-[calc(100vh-7rem)]';
+
+  if (!isDesktop) {
+    return (
+      <CourseFilesMobile
+        filterCourseId={filterCourseId}
+        embedded={embedded}
+        location={location}
+        currentFolderId={currentFolderId}
+        folderAncestry={folderAncestry}
+        scopedFiles={scopedFiles}
+        scopedFolders={scopedFolders}
+        sortedFolders={sortedFolders}
+        sortedFiles={sortedFiles}
+        searchQuery={searchQuery}
+        setSearchQuery={setSearchQuery}
+        sortKey={sortKey}
+        sortAsc={sortAsc}
+        onSortClick={handleSortClick}
+        onSelectLocation={pushNav}
+        onOpenFolder={openFolder}
+        aiActiveCount={aiActiveCount}
+        trashCount={trashCount}
+        aiBusyId={aiBusyId}
+        onGetAiSuggestions={handleGetAiSuggestions}
+      />
+    );
+  }
 
   return (
     <div className={outerWrapperClass} ref={finderRootRef} tabIndex={-1} onKeyDown={handleKeyDown}>

@@ -1,6 +1,7 @@
 import { Assignment, Submission } from '../../../types/lms';
 import { ApiError, AssignmentsApi, paginateArray } from '../types';
 import { MockStore } from './state';
+import { computeRubricHash, computeSubmissionIsLate } from '../../../shared/gradingRules';
 
 export function createMockAssignmentsApi(store: MockStore): AssignmentsApi {
   return {
@@ -30,8 +31,91 @@ export function createMockAssignmentsApi(store: MockStore): AssignmentsApi {
         { requiresAuth: false }
       );
     },
+    getParticipants(assignmentId) {
+      return store.runQuery(() => {
+        const assignment = store.workspace.assignments.find((a) => a.id === assignmentId);
+        if (!assignment) {
+          throw new ApiError({ code: 'NOT_FOUND', status: 404, message: 'Assignment not found.' });
+        }
+        const participants = store.workspace.students.map((student) => ({
+          student,
+          submission:
+            store.workspace.submissions.find(
+              (s) => s.assignmentId === assignmentId && s.studentId === student.id
+            ) ?? null,
+        }));
+        return { assignment, participants };
+      });
+    },
+    extractPaper(assignmentId, payload, requestId) {
+      return store.runMutation('assignments.extractPaper', requestId, () => {
+        const assignment = store.workspace.assignments.find((a) => a.id === assignmentId);
+        if (!assignment) {
+          throw new ApiError({ code: 'NOT_FOUND', status: 404, message: 'Assignment not found.' });
+        }
+        const extractedText = (payload.rawText ?? '').trim();
+        if (!extractedText) {
+          throw new ApiError({
+            code: 'VALIDATION_ERROR',
+            status: 400,
+            message: 'Text content is required for extraction in mock mode.',
+          });
+        }
+        const matches = store.workspace.students.filter(
+          (s) =>
+            (s.nim && extractedText.includes(s.nim)) ||
+            extractedText.toLowerCase().includes(s.name.toLowerCase())
+        );
+        const candidates = matches.map((s) => ({ id: s.id, name: s.name, nim: s.nim }));
+        if (matches.length === 1) {
+          return {
+            extractedText,
+            method: 'text' as const,
+            matchStatus: 'matched' as const,
+            matchedStudent: candidates[0],
+            candidates,
+          };
+        }
+        if (matches.length > 1) {
+          return {
+            extractedText,
+            method: 'text' as const,
+            matchStatus: 'ambiguous' as const,
+            matchedStudent: null,
+            candidates,
+            skippedReason: 'Multiple enrolled students matched.',
+          };
+        }
+        return {
+          extractedText,
+          method: 'text' as const,
+          matchStatus: 'unmatched' as const,
+          matchedStudent: null,
+          candidates: [],
+          skippedReason: 'No enrolled student matched.',
+        };
+      });
+    },
     create(courseId, input, requestId) {
       return store.runMutation('assignments.create', requestId, () => {
+        const rubric = input.criteria.map((c, idx) => ({
+          id: `rub-${idx + 1}`,
+          title: c.title,
+          maxPoints: c.maxPoints,
+          levels: [
+            { label: 'Exemplary', points: c.maxPoints, description: c.exemplary ?? 'Complete' },
+            {
+              label: 'Proficient',
+              points: Math.round(c.maxPoints * 0.8),
+              description: c.proficient ?? 'Solid',
+            },
+            {
+              label: 'Developing',
+              points: Math.round(c.maxPoints * 0.5),
+              description: c.developing ?? 'Needs work',
+            },
+          ],
+        }));
         const assignment: Assignment = {
           id: `asg-${Date.now().toString(36)}`,
           courseId,
@@ -45,26 +129,11 @@ export function createMockAssignmentsApi(store: MockStore): AssignmentsApi {
           published: true,
           brief: input.brief,
           instructions: input.instructions,
-          rubric: input.criteria.map((c, idx) => ({
-            id: `rub-${idx + 1}`,
-            title: c.title,
-            maxPoints: c.maxPoints,
-            levels: [
-              { label: 'Exemplary', points: c.maxPoints, description: c.exemplary ?? 'Complete' },
-              {
-                label: 'Proficient',
-                points: Math.round(c.maxPoints * 0.8),
-                description: c.proficient ?? 'Solid',
-              },
-              {
-                label: 'Developing',
-                points: Math.round(c.maxPoints * 0.5),
-                description: c.developing ?? 'Needs work',
-              },
-            ],
-          })),
+          rubric,
           attachments: [],
           commonErrors: [],
+          updatedAt: new Date().toISOString(),
+          rubricHash: computeRubricHash(rubric),
         };
         store.workspace.assignments = [assignment, ...store.workspace.assignments];
         return { assignment };
@@ -78,14 +147,41 @@ export function createMockAssignmentsApi(store: MockStore): AssignmentsApi {
         let sub = store.workspace.submissions.find(
           (s) => s.assignmentId === assignmentId && s.studentId === studentId
         );
-        const now = 'Just now';
+        const now = new Date().toISOString();
+        const isLate = computeSubmissionIsLate(asg.dueDate, asg.dueTime);
         if (sub) {
+          if (asg.allowedAttempts > 0 && sub.revisions.length >= asg.allowedAttempts) {
+            throw new ApiError({
+              code: 'CONFLICT',
+              status: 409,
+              message: `Maximum allowed attempts (${asg.allowedAttempts}) reached.`,
+            });
+          }
+          if (sub.status === 'graded' || sub.score !== undefined) {
+            sub.previousGradeSnapshot = {
+              score: sub.score,
+              overrideScore: sub.overrideScore,
+              feedback: sub.feedback,
+              rubricScores: sub.rubricScores,
+              gradedAt: sub.gradedAt,
+              clearedAt: now,
+            };
+            sub.score = undefined;
+            sub.overrideScore = undefined;
+            sub.feedback = undefined;
+            sub.rubricScores = undefined;
+            sub.released = false;
+            sub.releasedAt = undefined;
+          }
           sub.status = 'submitted';
           sub.submittedAt = now;
           sub.submissionMode = payload.mode;
           sub.textResponse = payload.textResponse;
           sub.attachmentName = payload.attachmentName;
+          sub.attachmentText = payload.attachmentText;
+          sub.linkUrl = payload.linkUrl;
           sub.audioDurationSec = payload.audioDurationSec;
+          sub.isLate = isLate;
           sub.revisions = [
             ...sub.revisions,
             {
@@ -108,7 +204,10 @@ export function createMockAssignmentsApi(store: MockStore): AssignmentsApi {
             submissionMode: payload.mode,
             textResponse: payload.textResponse,
             attachmentName: payload.attachmentName,
+            attachmentText: payload.attachmentText,
+            linkUrl: payload.linkUrl,
             audioDurationSec: payload.audioDurationSec,
+            isLate,
             revisions: [
               {
                 version: 1,

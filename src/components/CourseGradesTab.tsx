@@ -2,9 +2,16 @@ import React, { useRef, useState } from 'react';
 import { CheckCircle2, Clock, Edit3, History, Lock, Send, X } from 'lucide-react';
 import { useLMS } from '../context/LMSContext';
 import { ApiError, generateRequestId } from '../data/api';
-import { Course, Submission } from '../types/lms';
-import { getEffectiveScore, percentToLetter } from '../utils/formatters';
+import { Course, GradeReleaseAction, Submission } from '../types/lms';
+import { formatIsoTimestamp, getEffectiveScore, percentToLetter } from '../utils/formatters';
 import { ErrorState } from './states';
+
+const RELEASE_ACTION_LABEL: Record<GradeReleaseAction, string> = {
+  publish: 'Terbit',
+  republish: 'Terbit Ulang',
+  unrelease: 'Batal Terbit',
+  post_release_edit: 'Edit Pasca-Terbit',
+};
 
 export const CourseGradesTab: React.FC<{ course: Course }> = ({ course }) => {
   const {
@@ -331,14 +338,37 @@ export const CourseGradesTab: React.FC<{ course: Course }> = ({ course }) => {
           <p className="text-xs text-[var(--text-ink-3)]">No release events logged for this course yet.</p>
         ) : (
           <div className="divide-y divide-[var(--border-subtle)]">
-            {courseHistory.map((h) => (
-              <div key={h.id} className="py-2.5 flex items-center justify-between text-xs">
-                <p className="text-[var(--text-ink-2)]">
-                  <strong>{h.assignmentTitle}</strong> · released {h.count} grade(s) by {h.releasedBy}
-                </p>
-                <span className="text-[var(--text-ink-3)] font-mono">{h.releasedAt}</span>
-              </div>
-            ))}
+            {courseHistory.map((h) => {
+              const actionLabel = RELEASE_ACTION_LABEL[h.action ?? 'publish'];
+              const actionCls =
+                h.action === 'unrelease'
+                  ? 'bg-[var(--semantic-danger-tint)] text-[var(--semantic-danger)]'
+                  : h.action === 'post_release_edit'
+                  ? 'bg-[var(--semantic-warning-tint)] text-[var(--semantic-warning)]'
+                  : h.action === 'republish'
+                  ? 'bg-[var(--brand-tint)] text-[var(--brand-text)]'
+                  : 'bg-[var(--semantic-success-tint)] text-[var(--semantic-success)]';
+              return (
+                <div key={h.id} className="py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${actionCls}`}>
+                        {actionLabel}
+                      </span>
+                      <p className="text-[var(--text-ink-2)]">
+                        <strong>{h.assignmentTitle}</strong> · {h.count} nilai oleh {h.releasedBy}
+                      </p>
+                    </div>
+                    {h.details && (
+                      <p className="text-[11px] text-[var(--text-ink-3)] mt-0.5">{h.details}</p>
+                    )}
+                  </div>
+                  <span className="text-[var(--text-ink-3)] font-mono tabular-nums whitespace-nowrap">
+                    {formatIsoTimestamp(h.releasedAt)}
+                  </span>
+                </div>
+              );
+            })}
           </div>
         )}
       </section>

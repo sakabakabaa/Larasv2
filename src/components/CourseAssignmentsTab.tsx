@@ -8,17 +8,17 @@ import {
   LayoutGrid,
   Plus,
   Sparkles,
-  Upload,
   X,
 } from 'lucide-react';
 import { useLMS } from '../context/LMSContext';
-import { Assignment, AssignmentCategory, Course } from '../types/lms';
+import { Assignment, AssignmentCategory, Course, StudentProfile } from '../types/lms';
 import {
   formatDueLabel,
   getStatusPillClasses,
   getStudentAssignmentStatus,
 } from '../utils/formatters';
 import { api, generateRequestId, unwrapResult } from '../data/api';
+import { PaperExtractModal } from './grading/GradingModals';
 
 export const CourseAssignmentsTab: React.FC<{ course: Course }> = ({ course }) => {
   const {
@@ -57,16 +57,22 @@ export const CourseAssignmentsTab: React.FC<{ course: Course }> = ({ course }) =
   const [aiDrafting, setAiDrafting] = useState(false);
   const [aiDraftSources, setAiDraftSources] = useState<{ fileId: string; fileName: string }[]>([]);
 
-  // Bulk Paper Submission drawer
+  // Bulk Paper Submission modal (real server extraction & enrolled student match)
   const [paperAsg, setPaperAsg] = useState<Assignment | null>(null);
-  const [paperFileName, setPaperFileName] = useState('handwritten_scan_batch1.pdf');
-  const [extractedPaperText, setExtractedPaperText] = useState(
-    'NIM: 2401001 - Maya Lin\nQ1: Stratified K-Fold preserves class balance across all folds.\nQ2: Median imputation avoids outlier distortion in skewed income variables.'
-  );
-  const [matchedStudentId, setMatchedStudentId] = useState<string>(students[0]?.id ?? '');
+  const [paperEnrolledStudents, setPaperEnrolledStudents] = useState<StudentProfile[]>(students);
 
   // Insights drawer
   const [insightsAsg, setInsightsAsg] = useState<Assignment | null>(null);
+
+  const openPaperModal = (asg: Assignment) => {
+    setPaperAsg(asg);
+    setPaperEnrolledStudents(students);
+    void api.assignments.getParticipants(asg.id).then((res) => {
+      if (res.ok) {
+        setPaperEnrolledStudents(res.data.participants.map((p) => p.student));
+      }
+    });
+  };
 
   const handleAiDraftAssignment = async () => {
     const topic = aiTopicPrompt.trim() || title.trim() || `${course.title} applied assignment`;
@@ -130,43 +136,7 @@ export const CourseAssignmentsTab: React.FC<{ course: Course }> = ({ course }) =
     setAiTopicPrompt('');
   };
 
-  const handleExtractPaperFile = (file: File | undefined) => {
-    if (!file) return;
-    setPaperFileName(file.name);
-    const reader = new FileReader();
-    reader.onload = () => {
-      const raw = typeof reader.result === 'string' ? reader.result : '';
-      const text = raw.trim()
-        ? raw.slice(0, 2000)
-        : `[OCR Extracted from ${file.name}]\nNIM: ${students[1]?.nim ?? '2401002'} - ${students[1]?.name ?? 'Student'}\nHandwritten solution extracted cleanly for review.`;
-      setExtractedPaperText(text);
-      // Auto-match by NIM or name
-      const match = students.find(
-        (s) => text.includes(s.nim) || text.toLowerCase().includes(s.name.toLowerCase())
-      );
-      if (match) setMatchedStudentId(match.id);
-    };
-    if (file.type.startsWith('text/')) {
-      reader.readAsText(file);
-    } else {
-      const fallbackText = `[Extracted from scan ${file.name}]\nNIM: ${students[0]?.nim ?? '2401001'} - ${students[0]?.name ?? 'Maya Lin'}\nTranscribed handwritten response ready for rubric grading.`;
-      setExtractedPaperText(fallbackText);
-      const match = students.find((s) => fallbackText.includes(s.nim));
-      if (match) setMatchedStudentId(match.id);
-    }
-  };
-
-  const handleSubmitPaperOnBehalf = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!paperAsg || !matchedStudentId) return;
-    submitAssignment(paperAsg.id, {
-      mode: 'paper_scan',
-      textResponse: extractedPaperText,
-      attachmentName: paperFileName,
-      onBehalfOfStudentId: matchedStudentId,
-    });
-    setPaperAsg(null);
-  };
+  // Paper extraction & submission handled cleanly by PaperExtractModal
 
   return (
     <div className="space-y-5">
@@ -318,7 +288,7 @@ export const CourseAssignmentsTab: React.FC<{ course: Course }> = ({ course }) =
                     </button>
                     <button
                       type="button"
-                      onClick={() => setPaperAsg(asg)}
+                      onClick={() => openPaperModal(asg)}
                       className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md text-xs font-medium border border-[var(--border-subtle)] text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)] whitespace-nowrap"
                     >
                       <FileScan className="w-3.5 h-3.5" />
@@ -558,87 +528,24 @@ export const CourseAssignmentsTab: React.FC<{ course: Course }> = ({ course }) =
         </div>
       )}
 
-      {/* Bulk Paper Submission Drawer */}
-      {paperAsg && role === 'dosen' && (
-        <div className="fixed inset-0 z-50 bg-[var(--scrim)] backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl shadow-xl max-w-lg w-full overflow-hidden">
-            <div className="px-5 py-4 border-b border-[var(--border-subtle)] flex items-center justify-between">
-              <div>
-                <h3 className="text-base font-semibold text-[var(--text-ink)]">Bulk Paper Submission</h3>
-                <p className="text-xs text-[var(--text-ink-3)] mt-0.5">{paperAsg.title}</p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setPaperAsg(null)}
-                className="p-1.5 rounded-lg text-[var(--text-ink-3)] hover:bg-[var(--bg-surface-3)]"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            <form onSubmit={handleSubmitPaperOnBehalf} className="p-5 space-y-4">
-              <div>
-                <label className="block text-xs font-medium text-[var(--text-ink-2)] mb-1.5">
-                  Upload handwritten scan / PDF / text
-                </label>
-                <label className="flex items-center justify-center gap-2 px-4 py-4 rounded-xl border border-dashed border-[var(--border-strong)] bg-[var(--bg-surface-2)] hover:bg-[var(--bg-surface-3)] cursor-pointer text-xs text-[var(--text-ink-2)]">
-                  <Upload className="w-4 h-4 text-[var(--brand-text)]" />
-                  <span>{paperFileName || 'Choose scan or PDF'}</span>
-                  <input
-                    type="file"
-                    accept=".pdf,.png,.jpg,.jpeg,.txt"
-                    className="hidden"
-                    onChange={(e) => handleExtractPaperFile(e.target.files?.[0])}
-                  />
-                </label>
-              </div>
-
-              <div>
-                <label className="block text-xs font-medium text-[var(--text-ink-2)] mb-1">
-                  Matched student (auto-detected by NIM — override if needed)
-                </label>
-                <select
-                  value={matchedStudentId}
-                  onChange={(e) => setMatchedStudentId(e.target.value)}
-                  className="w-full px-3 py-2 rounded-lg border border-[var(--border-strong)] text-sm"
-                >
-                  {students.map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {s.name} (NIM {s.nim})
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label className="block text-xs font-medium text-[var(--text-ink-2)] mb-1">
-                  Extracted text (editable before submitting)
-                </label>
-                <textarea
-                  rows={5}
-                  value={extractedPaperText}
-                  onChange={(e) => setExtractedPaperText(e.target.value)}
-                  className="w-full px-3 py-2 rounded-lg border border-[var(--border-strong)] font-mono text-xs"
-                />
-              </div>
-
-              <div className="flex justify-end gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setPaperAsg(null)}
-                  className="px-4 py-2 rounded-lg text-xs text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-3)]"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="px-4 py-2 rounded-lg text-xs font-medium bg-[var(--brand-action)] text-white hover:bg-[var(--brand-action-hover)]"
-                >
-                  Submit on Student&apos;s Behalf
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
+      {/* Real Paper Extraction & Enrolled Student Match Modal */}
+      {role === 'dosen' && (
+        <PaperExtractModal
+          open={Boolean(paperAsg)}
+          assignment={paperAsg}
+          enrolledStudents={paperEnrolledStudents}
+          onSubmitPaper={async (payload) => {
+            await submitAssignment(payload.assignmentId, {
+              mode: 'paper_scan',
+              textResponse: payload.textResponse,
+              attachmentName: payload.attachmentName,
+              attachmentContentBase64: payload.attachmentContentBase64,
+              attachmentMimeType: payload.attachmentMimeType,
+              onBehalfOfStudentId: payload.studentId,
+            });
+          }}
+          onClose={() => setPaperAsg(null)}
+        />
       )}
 
       {/* Assignment Insights Modal */}

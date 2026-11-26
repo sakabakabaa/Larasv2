@@ -125,8 +125,13 @@ export function createMockSupportApi(store: MockStore): SupportApi {
     markChatRead(threadId, requestId) {
       return store.runMutation('support.markChatRead', requestId, () => {
         const t = store.chatThreads.find((th) => th.id === threadId);
-        if (t) t.unreadCount = 0;
-        return { ok: true };
+        const nowMs = Date.now();
+        if (t) {
+          t.unreadCount = 0;
+          const uid = store.currentUser?.id ?? 'lec-elena';
+          t.readReceipts = { ...(t.readReceipts ?? {}), [uid]: nowMs };
+        }
+        return { ok: true, lastReadAtMs: nowMs };
       });
     },
     startDm(targetUserId, requestId) {
@@ -139,15 +144,16 @@ export function createMockSupportApi(store: MockStore): SupportApi {
         const thread: ChatThreadView = {
           id: `chat-dm-${Date.now().toString(36)}`,
           kind: 'dm',
-          title: contact?.name ?? 'Direct Message',
-          subtitle: contact?.nim ? `NIM ${contact.nim}` : 'Direct conversation',
+          title: contact?.name ?? 'Pesan Langsung',
+          subtitle: contact?.nim ? `NIM ${contact.nim}` : 'Percakapan langsung',
           studentId: contact?.role === 'mahasiswa' ? contact.id : undefined,
           studentNim: contact?.nim,
           participantIds: [store.currentUser?.id ?? 'lec-elena', targetUserId],
-          updatedAt: 'Just now',
+          updatedAt: 'Baru saja',
           updatedAtMs: Date.now(),
           messages: [],
           unreadCount: 0,
+          readReceipts: {},
         };
         store.chatThreads.unshift(thread);
         return { thread };
@@ -157,20 +163,38 @@ export function createMockSupportApi(store: MockStore): SupportApi {
       return store.runMutation('support.sendChatMessage', requestId, () => {
         const thread = store.chatThreads.find((t) => t.id === threadId);
         if (!thread) throw new ApiError({ code: 'NOT_FOUND', status: 404, message: 'Thread not found.' });
+        const nowMs = Date.now();
         const message = {
-          id: `cmsg-${Date.now().toString(36)}`,
+          id: `cmsg-${nowMs.toString(36)}`,
           threadId,
           senderId: store.currentUser?.id ?? 'lec-elena',
           senderName: store.currentUser?.name ?? 'User',
           senderRole: store.currentUser?.role ?? 'dosen',
           body: payload.body,
           attachment: payload.attachment,
-          createdAt: new Date().toISOString(),
+          reactions: {},
+          createdAt: new Date(nowMs).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', hour12: false }),
+          createdAtMs: nowMs,
         };
         thread.messages.push(message);
-        thread.updatedAt = 'Just now';
-        thread.updatedAtMs = Date.now();
+        thread.updatedAt = 'Baru saja';
+        thread.updatedAtMs = nowMs;
         return { message, thread };
+      });
+    },
+    toggleChatReaction(threadId, messageId, emoji, requestId) {
+      return store.runMutation('support.toggleChatReaction', requestId, () => {
+        const thread = store.chatThreads.find((t) => t.id === threadId);
+        const msg = thread?.messages.find((m) => m.id === messageId);
+        if (!msg) throw new ApiError({ code: 'NOT_FOUND', status: 404, message: 'Message not found.' });
+        const uid = store.currentUser?.id ?? 'lec-elena';
+        const next: Record<string, string[]> = { ...(msg.reactions ?? {}) };
+        const users = next[emoji] ?? [];
+        const updated = users.includes(uid) ? users.filter((id) => id !== uid) : [...users, uid];
+        if (updated.length > 0) next[emoji] = updated;
+        else delete next[emoji];
+        msg.reactions = next;
+        return { messageId, reactions: next };
       });
     },
     sendChatResetLink(threadId, _postInChat, requestId) {
