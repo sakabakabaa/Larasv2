@@ -18,7 +18,7 @@ import { createAutosaver } from '../utils/autosave';
 import { liveDraftKey, readLiveDraft, writeLiveDraft, clearLiveDraft } from '../utils/liveDraft';
 import { classifySaveError } from '../utils/saveError';
 import { liveAnswerIssue } from '../utils/answerCompleteness';
-import { apiRequest, subscribeAuthSync } from '../utils/apiClient';
+import { api, generateRequestId, subscribeAuthSync } from '../data/api';
 import { scoreLiveAnswers } from '../shared/liveScoring';
 
 interface LiveClassViewProps {
@@ -72,7 +72,7 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({ courseId, sessionI
 
   useEffect(() => {
     if (role !== 'dosen' || lecturerTab !== 'student_mirror' || !session || !mirrorStudentId || !session.attempts[mirrorStudentId]) return;
-    void apiRequest(`/api/live-sessions/${encodeURIComponent(session.id)}/view-as/${encodeURIComponent(mirrorStudentId)}`, { method: 'POST' }).catch(() => undefined);
+    void api.liveClass.viewAs(session.id, mirrorStudentId, generateRequestId()).catch(() => undefined);
   }, [lecturerTab, mirrorStudentId, role, session?.id]);
 
   useEffect(() => {

@@ -67,7 +67,7 @@ import {
 import { checkPublishIssues, type BuilderElementLike } from '../shared/publishIssues';
 import { ActivityElementRenderer } from './ActivityElementRenderer';
 import { isSafeHttpUrl } from '../utils/formatters';
-import { apiRequest } from '../utils/apiClient';
+import { api, generateRequestId, unwrapResult } from '../data/api';
 
 interface ActivityBuilderViewProps {
   courseId: string;
@@ -677,10 +677,9 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
     const raw = importDocText.trim();
     if (!raw) return;
     try {
-      const data = await apiRequest<{ elements: Array<Record<string, unknown>> }>('/api/builder/import-document', {
-        method: 'POST',
-        body: { text: raw },
-      });
+      const data = unwrapResult(
+        await api.builder.importDocument({ text: raw }, generateRequestId())
+      );
       applyImportedElements(data.elements);
     } catch (err) {
       pushToast(err instanceof Error ? err.message : 'Document import failed.', 'error');
@@ -698,10 +697,12 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
       try {
         const result = typeof reader.result === 'string' ? reader.result : '';
         const base64 = result.includes(',') ? result.split(',')[1] : result;
-        const data = await apiRequest<{ elements: Array<Record<string, unknown>> }>('/api/builder/import-document', {
-          method: 'POST',
-          body: { fileName: file.name, mimeType: file.type || undefined, contentBase64: base64 },
-        });
+        const data = unwrapResult(
+          await api.builder.importDocument(
+            { fileName: file.name, mimeType: file.type || undefined, contentBase64: base64 },
+            generateRequestId()
+          )
+        );
         applyImportedElements(data.elements);
       } catch (err) {
         pushToast(err instanceof Error ? err.message : 'Document import failed.', 'error');

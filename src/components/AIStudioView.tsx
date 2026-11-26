@@ -11,25 +11,14 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { useLMS } from '../context/LMSContext';
-import { apiRequest } from '../utils/apiClient';
-
-interface AIProviderConfig {
-  id: string;
-  name: string;
-  kind: 'gemini' | 'openai-compatible' | 'codex';
-  baseUrl?: string;
-  model: string;
-  apiKeyMasked?: string | null;
-  isDefault?: boolean;
-}
-
-interface AIFeatureRouting {
-  lecturerAssistant: { providerId: string; model: string };
-  gradingDraft: { providerId: string; model: string };
-  rpsAndActivity: { providerId: string; model: string };
-  studentAssistant: { providerId: string; model: string };
-  practiceAndQuiz: { providerId: string; model: string };
-}
+import {
+  api,
+  generateRequestId,
+  unwrapResult,
+  type AIFeatureRouting,
+  type AIProviderConfig,
+  type AISourceRef,
+} from '../data/api';
 
 const routingFeatures: (keyof AIFeatureRouting)[] = ['lecturerAssistant', 'gradingDraft', 'rpsAndActivity', 'studentAssistant', 'practiceAndQuiz'];
 const normalizeRouting = (value: Partial<AIFeatureRouting> | null | undefined): AIFeatureRouting => Object.fromEntries(
@@ -38,12 +27,6 @@ const normalizeRouting = (value: Partial<AIFeatureRouting> | null | undefined): 
     return [key, { providerId: typeof choice?.providerId === 'string' ? choice.providerId : '', model: typeof choice?.model === 'string' ? choice.model : '' }];
   }),
 ) as unknown as AIFeatureRouting;
-
-interface AISourceRef {
-  fileId: string;
-  fileName: string;
-  section?: string;
-}
 
 interface ChatTurn {
   id: string;
@@ -100,13 +83,7 @@ export const AIStudioView: React.FC = () => {
 
   const loadSettings = async () => {
     try {
-      const data = await apiRequest<{
-        providers: AIProviderConfig[];
-        routing: Partial<AIFeatureRouting> | null;
-        usage: { totalRequests: number; estimatedTokens: number; byFeature: Record<string, number> };
-        geminiConfigured: boolean;
-        defaultProviderId?: string | null;
-      }>('/api/ai/settings');
+      const data = unwrapResult(await api.ai.getSettings());
       setProviders(data.providers);
       const safeRouting = normalizeRouting(data.routing);
       setRouting(safeRouting);
@@ -115,7 +92,7 @@ export const AIStudioView: React.FC = () => {
       setGeminiConfigured(data.geminiConfigured);
       const selected = data.providers.find((provider) => provider.id === safeRouting.lecturerAssistant.providerId);
       if (selected?.kind === 'openai-compatible') {
-        const catalog = await apiRequest<{ models: string[] }>(`/api/ai/providers/${encodeURIComponent(selected.id)}/models`);
+        const catalog = unwrapResult(await api.ai.listProviderModels(selected.id));
         setModelCatalog(catalog.models ?? []);
       } else {
         setModelCatalog([]);
@@ -138,19 +115,16 @@ export const AIStudioView: React.FC = () => {
     setBusy(true);
 
     try {
-      const data = await apiRequest<{
-        output: string;
-        modelUsed: string;
-        toolAction: string;
-        sources?: AISourceRef[];
-      }>('/api/ai/lecturer-assistant', {
-        method: 'POST',
-        body: {
-          message: msg,
-          toolAction,
-          courseId: selectedCourseId,
-        },
-      });
+      const data = unwrapResult(
+        await api.ai.lecturerAssistant(
+          {
+            message: msg,
+            toolAction,
+            courseId: selectedCourseId,
+          },
+          generateRequestId()
+        )
+      );
       setTurns((prev) => [
         ...prev,
         {
@@ -187,16 +161,18 @@ export const AIStudioView: React.FC = () => {
     e.preventDefault();
     setProvError(null);
     try {
-      const data = await apiRequest<{ provider: AIProviderConfig; providers: AIProviderConfig[] }>('/api/ai/providers', {
-        method: 'POST',
-        body: {
-          name: provName,
-          kind: provKind,
-          baseUrl: provKind === 'openai-compatible' ? provUrl : undefined,
-          model: provModel,
-          apiKey: provApiKey,
-        },
-      });
+      const data = unwrapResult(
+        await api.ai.saveProvider(
+          {
+            name: provName,
+            kind: provKind,
+            baseUrl: provKind === 'openai-compatible' ? provUrl : undefined,
+            model: provModel,
+            apiKey: provApiKey,
+          },
+          generateRequestId()
+        )
+      );
       setProviders(data.providers);
       setProvApiKey('');
       setProvName('');
@@ -204,7 +180,7 @@ export const AIStudioView: React.FC = () => {
       setProvModel('');
       if (data.provider.id && data.provider.kind === 'openai-compatible') {
         try {
-          const catalog = await apiRequest<{ models: string[] }>(`/api/ai/providers/${encodeURIComponent(data.provider.id)}/models`);
+          const catalog = unwrapResult(await api.ai.listProviderModels(data.provider.id));
           setModelCatalog(catalog.models ?? []);
         } catch { setModelCatalog([]); }
       }
@@ -219,7 +195,7 @@ export const AIStudioView: React.FC = () => {
     const provider = providers.find((p) => p.id === providerId);
     if (provider?.kind === 'openai-compatible') {
       try {
-        const catalog = await apiRequest<{ models: string[] }>(`/api/ai/providers/${encodeURIComponent(provider.id)}/models`);
+        const catalog = unwrapResult(await api.ai.listProviderModels(provider.id));
         setModelCatalog(catalog.models ?? []);
       } catch { setModelCatalog([]); }
     } else {
@@ -231,7 +207,7 @@ export const AIStudioView: React.FC = () => {
     };
     setRouting(updated);
     try {
-      await apiRequest('/api/ai/routing', { method: 'PATCH', body: { routing: updated } });
+      unwrapResult(await api.ai.updateRouting({ routing: updated }, generateRequestId()));
       pushToast('Feature model routing updated', 'success');
     } catch (err) {
       pushToast(err instanceof Error ? err.message : 'Failed to update routing.', 'error');
@@ -247,7 +223,7 @@ export const AIStudioView: React.FC = () => {
   const saveFeatureModel = async () => {
     if (!routing) return;
     try {
-      await apiRequest('/api/ai/routing', { method: 'PATCH', body: { routing } });
+      unwrapResult(await api.ai.updateRouting({ routing }, generateRequestId()));
     } catch (err) {
       pushToast(err instanceof Error ? err.message : 'Could not update the model.', 'error');
     }
@@ -257,7 +233,7 @@ export const AIStudioView: React.FC = () => {
     const value = providerId || null;
     setDefaultProviderId(value);
     try {
-      await apiRequest('/api/ai/routing', { method: 'PATCH', body: { defaultProviderId: value } });
+      unwrapResult(await api.ai.updateRouting({ defaultProviderId: value }, generateRequestId()));
       pushToast('Default AI provider updated', 'success');
     } catch (err) {
       pushToast(err instanceof Error ? err.message : 'Could not update the default provider.', 'error');

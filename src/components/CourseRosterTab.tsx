@@ -19,7 +19,6 @@ import {
 } from 'lucide-react';
 import { useLMS } from '../context/LMSContext';
 import { AttendanceStatus, Course, LanguageCode, StudentProfile } from '../types/lms';
-import { apiRequest } from '../utils/apiClient';
 import { downloadTextFile } from '../utils/formatters';
 import {
   IssuedOtpEntry,
@@ -29,7 +28,7 @@ import {
   formatRosterRowLine,
   parseRosterInputText,
 } from '../utils/rosterClient';
-import { api } from '../data/api';
+import { api, generateRequestId, unwrapResult } from '../data/api';
 
 type RosterRowStatus = 'created' | 'already_active' | 'invalid' | 'failed';
 type ActivationState = 'pending_first_login' | 'active';
@@ -174,14 +173,13 @@ export const CourseRosterTab: React.FC<{ course: Course }> = ({ course }) => {
     async (page: number, search: string) => {
       setRosterLoading(true);
       try {
-        const params = new URLSearchParams({
-          courseId: course.id,
-          page: String(page),
-          pageSize: '25',
-        });
-        if (search.trim()) params.set('search', search.trim());
-        const data = await apiRequest<PaginatedRosterResponse>(
-          `/api/roster/status?${params.toString()}`
+        const data = unwrapResult(
+          await api.roster.listStatus({
+            courseId: course.id,
+            page,
+            pageSize: 25,
+            search: search.trim() || undefined,
+          })
         );
         setRosterItems(data.items);
         setPagination(data.pagination);
@@ -238,15 +236,17 @@ export const CourseRosterTab: React.FC<{ course: Course }> = ({ course }) => {
         setBatchProgress(`Processing batch ${b + 1} of ${totalBatches} (${slice.length} rows)…`);
 
         try {
-          const data: RosterBatchResponse = await apiRequest<RosterBatchResponse>('/api/roster/bulk-activate', {
-            method: 'POST',
-            body: {
-              courseId: course.id,
-              rows: slice,
-              cursor,
-              totalRows,
-            },
-          });
+          const data: RosterBatchResponse = unwrapResult(
+            await api.roster.bulkActivate(
+              {
+                courseId: course.id,
+                rows: slice,
+                cursor,
+                totalRows,
+              },
+              generateRequestId()
+            )
+          );
 
           cursor = data.nextCursor;
           aggCreated += data.summary.created;
@@ -333,12 +333,11 @@ export const CourseRosterTab: React.FC<{ course: Course }> = ({ course }) => {
       const allStatuses: VerifiedNimStatus[] = [];
       for (let i = 0; i < uncertainRows.length; i += ROSTER_BATCH_LIMIT) {
         const chunk = uncertainRows.slice(i, i + ROSTER_BATCH_LIMIT);
-        const res = await apiRequest<{ statuses: VerifiedNimStatus[] }>(
-          '/api/roster/verify-status',
-          {
-            method: 'POST',
-            body: { courseId: course.id, nims: chunk.map((r) => r.nim) },
-          }
+        const res = unwrapResult(
+          await api.roster.verifyStatus(
+            { courseId: course.id, nims: chunk.map((r) => r.nim) },
+            generateRequestId()
+          )
         );
         allStatuses.push(...res.statuses);
       }
@@ -382,10 +381,9 @@ export const CourseRosterTab: React.FC<{ course: Course }> = ({ course }) => {
     if (ids.length === 0) return;
     setBulkBusy(true);
     try {
-      const data = await apiRequest<{ reissued: IssuedOtpEntry[] }>('/api/roster/reissue-passwords', {
-        method: 'POST',
-        body: { studentIds: ids },
-      });
+      const data = unwrapResult(
+        await api.roster.reissuePasswords(ids, generateRequestId())
+      );
       if (data.reissued.length > 0) {
         setIssuedPasswords((prev) => [...data.reissued, ...prev]);
         pushToast(`Reissued ${data.reissued.length} stranded one-time password(s).`, 'success');
@@ -400,9 +398,8 @@ export const CourseRosterTab: React.FC<{ course: Course }> = ({ course }) => {
 
   const handleReissueSinglePassword = async (student: RosterStatusItem) => {
     try {
-      const data = await apiRequest<IssuedOtpEntry & { studentId: string }>(
-        `/api/roster/student/${encodeURIComponent(student.id)}/reissue-password`,
-        { method: 'POST' }
+      const data = unwrapResult(
+        await api.roster.reissueStudentPassword(student.id, generateRequestId())
       );
       setIssuedPasswords((prev) => [
         {
@@ -436,10 +433,9 @@ export const CourseRosterTab: React.FC<{ course: Course }> = ({ course }) => {
     setRosterItems((prev) => prev.map((s) => (s.id === studentId ? { ...s, language } : s)));
     updateStudentLanguageLocal(studentId, language);
     try {
-      await apiRequest(`/api/roster/student/${encodeURIComponent(studentId)}/language`, {
-        method: 'PATCH',
-        body: { language },
-      });
+      unwrapResult(
+        await api.roster.updateStudentLanguage(studentId, language, generateRequestId())
+      );
       pushToast(`Updated student language to ${language.toUpperCase()}`, 'success');
     } catch (err) {
       setRosterItems(prevItems);
@@ -449,12 +445,9 @@ export const CourseRosterTab: React.FC<{ course: Course }> = ({ course }) => {
 
   const handleIssueResetLink = async (student: { id: string; name: string }) => {
     try {
-      const data = await apiRequest<{
-        token: string;
-        expiresAt: string;
-        studentName: string;
-        nim: string;
-      }>(`/api/roster/student/${encodeURIComponent(student.id)}/reset-link`, { method: 'POST' });
+      const data = unwrapResult(
+        await api.roster.issueResetLink(student.id, generateRequestId())
+      );
       setIssuedReset(data);
       void loadPaginatedRoster(rosterPage, rosterSearch);
       pushToast(`Issued one-time reset link for ${student.name}`, 'success');
