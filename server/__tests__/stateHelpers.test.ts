@@ -89,10 +89,11 @@ test('partitionConflictFields auto-merges non-conflicting fields and preserves c
 });
 
 test('mock query switches support empty, forbidden, not_found, and rate_limit', async () => {
-  assert.deepEqual(parseMockQueryParam('?mock=empty'), { useMock: true, mockMode: 'empty' });
-  assert.deepEqual(parseMockQueryParam('?mock=forbidden'), { useMock: true, mockMode: 'forbidden' });
-  assert.deepEqual(parseMockQueryParam('?mock=not_found'), { useMock: true, mockMode: 'not_found' });
-  assert.deepEqual(parseMockQueryParam('?mock=ratelimit'), { useMock: true, mockMode: 'rate_limit' });
+  assert.equal(parseMockQueryParam('?mock=empty'), null);
+  assert.deepEqual(parseMockQueryParam('?mock=empty', true), { useMock: true, mockMode: 'empty' });
+  assert.deepEqual(parseMockQueryParam('?mock=forbidden', true), { useMock: true, mockMode: 'forbidden' });
+  assert.deepEqual(parseMockQueryParam('?mock=not_found', true), { useMock: true, mockMode: 'not_found' });
+  assert.deepEqual(parseMockQueryParam('?mock=ratelimit', true), { useMock: true, mockMode: 'rate_limit' });
 
   const emptyApi = createMockApi({ mode: 'empty', latencyRangeMs: [0, 0] });
   const ws = await emptyApi.courses.getWorkspace();

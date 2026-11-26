@@ -67,15 +67,17 @@ test('paginateArray slices items with cursor and limit', () => {
   assert.deepEqual(p3, { items: ['e'], nextCursor: null });
 });
 
-test('parseMockQueryParam and config override select mock modes', () => {
-  assert.deepEqual(parseMockQueryParam('?mock=1'), { useMock: true, mockMode: 'normal' });
-  assert.deepEqual(parseMockQueryParam('?mock=slow'), { useMock: true, mockMode: 'slow' });
-  assert.deepEqual(parseMockQueryParam('?mock=offline'), { useMock: true, mockMode: 'offline' });
-  assert.deepEqual(parseMockQueryParam('?mock=error'), { useMock: true, mockMode: 'error' });
-  assert.deepEqual(parseMockQueryParam('?mock=conflict'), { useMock: true, mockMode: 'conflict' });
-  assert.deepEqual(parseMockQueryParam('?mock=expired'), { useMock: true, mockMode: 'expired' });
-  assert.deepEqual(parseMockQueryParam('?mock=off'), { useMock: false, mockMode: 'normal' });
-  assert.equal(parseMockQueryParam('?view=home'), null);
+test('parseMockQueryParam ignores ?mock= outside DEV and selects mock modes when DEV is true', () => {
+  assert.equal(parseMockQueryParam('?mock=1'), null);
+  assert.equal(parseMockQueryParam('?mock=offline', false), null);
+  assert.deepEqual(parseMockQueryParam('?mock=1', true), { useMock: true, mockMode: 'normal' });
+  assert.deepEqual(parseMockQueryParam('?mock=slow', true), { useMock: true, mockMode: 'slow' });
+  assert.deepEqual(parseMockQueryParam('?mock=offline', true), { useMock: true, mockMode: 'offline' });
+  assert.deepEqual(parseMockQueryParam('?mock=error', true), { useMock: true, mockMode: 'error' });
+  assert.deepEqual(parseMockQueryParam('?mock=conflict', true), { useMock: true, mockMode: 'conflict' });
+  assert.deepEqual(parseMockQueryParam('?mock=expired', true), { useMock: true, mockMode: 'expired' });
+  assert.deepEqual(parseMockQueryParam('?mock=off', true), { useMock: false, mockMode: 'normal' });
+  assert.equal(parseMockQueryParam('?view=home', true), null);
 
   setMockConfigOverride({ useMock: true, mockMode: 'conflict' });
   try {

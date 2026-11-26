@@ -48,8 +48,11 @@ function readEnvFlag(): boolean {
   return normalized === '1' || normalized === 'true' || normalized === 'yes';
 }
 
-export function parseMockQueryParam(search: string): DataLayerConfig | null {
-  if (!search) return null;
+export function parseMockQueryParam(
+  search: string,
+  isDev: boolean = Boolean(import.meta.env && import.meta.env.DEV === true)
+): DataLayerConfig | null {
+  if (!isDev || !search) return null;
   const params = new URLSearchParams(search);
   const raw = params.get('mock');
   if (raw === null) return null;
@@ -76,8 +79,13 @@ export function parseMockQueryParam(search: string): DataLayerConfig | null {
 export function getDataLayerConfig(): DataLayerConfig {
   if (overrideConfig) return overrideConfig;
 
-  if (typeof window !== 'undefined' && window.location?.search) {
-    const fromQuery = parseMockQueryParam(window.location.search);
+  if (
+    import.meta.env &&
+    import.meta.env.DEV === true &&
+    typeof window !== 'undefined' &&
+    window.location?.search
+  ) {
+    const fromQuery = parseMockQueryParam(window.location.search, true);
     if (fromQuery) return fromQuery;
   }
 
