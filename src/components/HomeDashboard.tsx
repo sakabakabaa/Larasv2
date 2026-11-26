@@ -20,6 +20,13 @@ import {
 } from 'lucide-react';
 import { useLMS } from '../context/LMSContext';
 import { api } from '../data/api';
+import {
+  EmptyState,
+  ErrorState,
+  ForbiddenState,
+  LoadingSkeleton,
+  NotFoundState,
+} from './states';
 
 interface HomeDashboardProps {
   focusActive?: boolean;
@@ -94,6 +101,9 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
     checkInLiveSession,
     toggleLessonComplete,
     pushToast,
+    workspaceLoading,
+    workspaceError,
+    refreshWorkspace,
   } = useLMS();
 
   const firstName = (authUser?.name ?? 'User').split(' ')[0];
@@ -662,6 +672,60 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
 
   const featuredMobileCourse = heroCourse ?? courses[0];
 
+  if (workspaceLoading && courses.length === 0) {
+    return (
+      <div className="max-w-6xl mx-auto px-5 sm:px-8 pt-5 pb-12">
+        <LoadingSkeleton variant="dashboard" label="Memuat beranda Anda..." />
+      </div>
+    );
+  }
+
+  if (workspaceError && courses.length === 0) {
+    return (
+      <div className="max-w-4xl mx-auto px-5 sm:px-8 pt-6 pb-12">
+        {workspaceError.code === 'FORBIDDEN' ? (
+          <ForbiddenState onBack={() => navigate({ view: 'kelas' })} />
+        ) : workspaceError.code === 'NOT_FOUND' ? (
+          <NotFoundState onBack={() => void refreshWorkspace()} actionLabel="Muat ulang beranda" />
+        ) : (
+          <ErrorState
+            error={workspaceError}
+            contextLabel="beranda"
+            onRetry={refreshWorkspace}
+          />
+        )}
+      </div>
+    );
+  }
+
+  if (courses.length === 0) {
+    return (
+      <div className="max-w-4xl mx-auto px-5 sm:px-8 pt-6 pb-12 space-y-4">
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight text-[var(--text-ink)]">
+            Halo, {firstName}
+          </h1>
+          <p className="text-sm text-[var(--text-ink-2)] mt-1">
+            {role === 'dosen' ? 'Belum ada kelas aktif atau jadwal hari ini.' : 'Belum ada kelas yang diikuti semester ini.'}
+          </p>
+        </div>
+        <EmptyState
+          title="Belum ada kelas yang terdaftar"
+          description={
+            role === 'dosen'
+              ? 'Buat kelas pertama Anda di daftar kelas untuk mulai mengatur jadwal hari ini, tugas, dan materi.'
+              : 'Anda belum terdaftar di kelas mana pun, sehingga jadwal kelas hari ini masih kosong.'
+          }
+          icon={BookOpen}
+          action={{
+            label: role === 'dosen' ? 'Buat atau Lihat Kelas' : 'Lihat Daftar Kelas',
+            onClick: () => navigate({ view: 'kelas' }),
+          }}
+        />
+      </div>
+    );
+  }
+
   return (
     <>
       {/* ================================================================
@@ -901,7 +965,11 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                   Kelas Hari Ini
                 </p>
                 <p className="text-sm font-bold text-[var(--text-ink)] truncate mt-0.5">
-                  {nextLiveClass ? nextLiveClass.title : `${activeLiveSessions.length} sesi terjadwal`}
+                  {nextLiveClass
+                    ? nextLiveClass.title
+                    : activeLiveSessions.length > 0
+                    ? `${activeLiveSessions.length} sesi terjadwal`
+                    : 'Tidak ada kelas hari ini'}
                 </p>
               </div>
               <span className="px-2.5 py-1 rounded-full text-[11px] font-semibold bg-[var(--brand-tint)] text-[var(--brand-text)] shrink-0">

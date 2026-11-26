@@ -47,6 +47,11 @@ import { AssistantDrawer } from './components/AssistantDrawer';
 import { UserMenu } from './components/UserMenu';
 import { LarasLogo } from './components/LarasLogo';
 import {
+  ForbiddenState,
+  OfflineBanner,
+  SessionExpiredBanner,
+} from './components/states';
+import {
   getHeaderUtilities,
   getMobileNavItems,
   PrimaryNavId,
@@ -103,9 +108,19 @@ const AppShell: React.FC = () => {
     setAssistantOpen,
     supportUnreadCount,
     pushToast,
+    isOffline,
+    sessionExpired,
+    setSessionExpired,
+    login,
+    refreshWorkspace,
   } = useLMS();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [desktopSidebarCollapsed, setDesktopSidebarCollapsed] = useState(false);
+  const [reauthOpen, setReauthOpen] = useState(false);
+  const [reauthIdentifier, setReauthIdentifier] = useState('');
+  const [reauthPassword, setReauthPassword] = useState('');
+  const [reauthBusy, setReauthBusy] = useState(false);
+  const [reauthError, setReauthError] = useState<string | null>(null);
 
   // Live clock for top bar
   const [now, setNow] = useState<Date>(() => new Date());
@@ -338,6 +353,24 @@ const AppShell: React.FC = () => {
 
         <main className="flex-1 min-w-0 pb-24 lg:pb-10">
           <BreadcrumbBar />
+          {sessionExpired && route.view !== 'live_class' && (
+            <div className="max-w-6xl mx-auto px-5 sm:px-8 pt-3">
+              <SessionExpiredBanner
+                hasDraft
+                onSignInAgain={() => {
+                  setReauthIdentifier(authUser.email || authUser.nim || '');
+                  setReauthPassword('');
+                  setReauthError(null);
+                  setReauthOpen(true);
+                }}
+              />
+            </div>
+          )}
+          {isOffline && route.view !== 'live_class' && route.view !== 'builder' && (
+            <div className="max-w-6xl mx-auto px-5 sm:px-8 pt-3">
+              <OfflineBanner onRetrySync={() => void refreshWorkspace()} />
+            </div>
+          )}
           {route.view === 'beranda' && (
             <HomeDashboard
               focusActive={focusActive}
@@ -373,30 +406,149 @@ const AppShell: React.FC = () => {
             />
           )}
           {route.view === 'berkas' && <CourseFilesView filterCourseId={route.courseId} />}
-          {route.view === 'inbox' && role === 'dosen' && <SupportInboxView />}
+          {route.view === 'inbox' &&
+            (role === 'dosen' ? (
+              <SupportInboxView />
+            ) : (
+              <div className="max-w-3xl mx-auto px-5 sm:px-8 pt-6">
+                <ForbiddenState onBack={() => navigate({ view: 'beranda' })} />
+              </div>
+            ))}
           {route.view === 'latihan' && (
             <StudentPracticeView initialCourseId={route.courseId} />
           )}
           {route.view === 'live_class' && (
-            <LiveClassView courseId={route.courseId} sessionId={route.sessionId} />
-          )}
-          {route.view === 'builder' && role === 'dosen' && (
-            <ActivityBuilderView
+            <LiveClassView
               courseId={route.courseId}
-              targetType={route.targetType ?? 'live_class'}
-              targetId={route.targetId ?? route.sessionId ?? ''}
+              sessionId={route.sessionId}
+              onRequestReauth={() => {
+                setReauthIdentifier(authUser.email || authUser.nim || '');
+                setReauthPassword('');
+                setReauthError(null);
+                setReauthOpen(true);
+              }}
             />
           )}
-          {route.view === 'wawasan' && role === 'dosen' && (
-            <AnalyticsResearchView initialTab={route.tab} />
-          )}
+          {route.view === 'builder' &&
+            (role === 'dosen' ? (
+              <ActivityBuilderView
+                courseId={route.courseId}
+                targetType={route.targetType ?? 'live_class'}
+                targetId={route.targetId ?? route.sessionId ?? ''}
+              />
+            ) : (
+              <div className="max-w-3xl mx-auto px-5 sm:px-8 pt-6">
+                <ForbiddenState onBack={() => navigate({ view: 'beranda' })} />
+              </div>
+            ))}
+          {route.view === 'wawasan' &&
+            (role === 'dosen' ? (
+              <AnalyticsResearchView initialTab={route.tab} />
+            ) : (
+              <div className="max-w-3xl mx-auto px-5 sm:px-8 pt-6">
+                <ForbiddenState onBack={() => navigate({ view: 'beranda' })} />
+              </div>
+            ))}
           {route.view === 'settings' && (
             <UserSettingsView activeSection={route.section} />
           )}
           {route.view === 'help' && <HelpReportView />}
-          {route.view === 'audit' && role === 'dosen' && <AuditLogsView />}
+          {route.view === 'audit' &&
+            (role === 'dosen' ? (
+              <AuditLogsView />
+            ) : (
+              <div className="max-w-3xl mx-auto px-5 sm:px-8 pt-6">
+                <ForbiddenState onBack={() => navigate({ view: 'beranda' })} />
+              </div>
+            ))}
         </main>
       </div>
+
+      {reauthOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[var(--scrim-strong)]"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="reauth-dialog-title"
+        >
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (!reauthIdentifier.trim() || !reauthPassword) {
+                setReauthError('Masukkan email atau NIM serta kata sandi Anda.');
+                return;
+              }
+              setReauthBusy(true);
+              setReauthError(null);
+              try {
+                await login(reauthIdentifier.trim(), reauthPassword);
+                setSessionExpired(false);
+                setReauthOpen(false);
+                pushToast('Sesi dipulihkan. Draf Anda siap dikirim.', 'success');
+              } catch {
+                setReauthError('Gagal masuk kembali. Periksa akun dan kata sandi Anda, lalu coba lagi.');
+              } finally {
+                setReauthBusy(false);
+              }
+            }}
+            className="bento-card w-full max-w-md p-5 space-y-4 bg-[var(--bg-surface)]"
+          >
+            <div>
+              <h2 id="reauth-dialog-title" className="text-base font-bold text-[var(--text-ink)]">
+                Masuk kembali tanpa kehilangan draf
+              </h2>
+              <p className="text-xs text-[var(--text-ink-2)] mt-1">
+                Pekerjaan yang sudah Anda ketik tetap tersimpan di perangkat ini.
+              </p>
+            </div>
+            {reauthError && (
+              <p role="alert" className="text-xs font-medium text-[var(--semantic-danger)] bg-[var(--semantic-danger-tint)] px-3 py-2 rounded-xl">
+                {reauthError}
+              </p>
+            )}
+            <div className="space-y-3">
+              <div>
+                <label className="block text-xs font-semibold text-[var(--text-ink-2)] mb-1">
+                  Email atau NIM
+                </label>
+                <input
+                  type="text"
+                  value={reauthIdentifier}
+                  onChange={(e) => setReauthIdentifier(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-sm text-[var(--text-ink)]"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-[var(--text-ink-2)] mb-1">
+                  Kata sandi
+                </label>
+                <input
+                  type="password"
+                  value={reauthPassword}
+                  onChange={(e) => setReauthPassword(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-sm text-[var(--text-ink)]"
+                />
+              </div>
+            </div>
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setReauthOpen(false)}
+                className="px-4 py-2 rounded-xl text-xs font-semibold bg-[var(--bg-surface-2)] text-[var(--text-ink)]"
+              >
+                Tutup
+              </button>
+              <button
+                type="submit"
+                disabled={reauthBusy}
+                className="btn-brand px-4 py-2 rounded-xl text-xs font-semibold disabled:opacity-60"
+              >
+                {reauthBusy ? 'Memverifikasi...' : 'Masuk dan pulihkan'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
 
       {/* Mobile Floating Bottom Pill Nav (< lg) */}
       <nav

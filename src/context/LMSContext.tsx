@@ -35,11 +35,13 @@ import {
 } from '../types/lms';
 import { resolvePathDeepLink, resolveRouteRedirect } from '../shared/navigation';
 import {
+  ApiError,
   api,
   broadcastAuthChange,
   generateRequestId,
   setMemoryToken,
   subscribeAuthSync,
+  toApiError,
   unwrapResult,
 } from '../data/api';
 
@@ -118,6 +120,12 @@ interface LMSContextValue {
   authUser: AuthUser | null;
   authLoading: boolean;
   workspaceLoading: boolean;
+  workspaceError: ApiError | null;
+  isOffline: boolean;
+  sessionExpired: boolean;
+  setSessionExpired: (expired: boolean) => void;
+  setIsOffline: (offline: boolean) => void;
+  reportApiError: (error: unknown) => ApiError;
   workspaceClaimed: boolean;
   sessionExpiresAt: string | null;
   role: UserRole;
@@ -372,8 +380,36 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const authUserIdRef = useRef<string | null>(null);
   const [authLoading, setAuthLoading] = useState(true);
   const [workspaceLoading, setWorkspaceLoading] = useState(false);
+  const [workspaceError, setWorkspaceError] = useState<ApiError | null>(null);
+  const [isOffline, setIsOffline] = useState<boolean>(() =>
+    typeof navigator !== 'undefined' ? navigator.onLine === false : false
+  );
+  const [sessionExpired, setSessionExpired] = useState(false);
   const [workspaceClaimed, setWorkspaceClaimed] = useState(false);
   const [sessionExpiresAt, setSessionExpiresAt] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onOffline = () => setIsOffline(true);
+    const onOnline = () => setIsOffline(false);
+    window.addEventListener('offline', onOffline);
+    window.addEventListener('online', onOnline);
+    return () => {
+      window.removeEventListener('offline', onOffline);
+      window.removeEventListener('online', onOnline);
+    };
+  }, []);
+
+  const reportApiError = useCallback((error: unknown): ApiError => {
+    const apiErr = toApiError(error);
+    if (apiErr.code === 'OFFLINE' || apiErr.code === 'NETWORK_ERROR') {
+      setIsOffline(true);
+    }
+    if (apiErr.code === 'UNAUTHORIZED') {
+      setSessionExpired(true);
+    }
+    return apiErr;
+  }, []);
 
   const [route, setRoute] = useState<ActiveRoute>({ view: 'login' });
   const [searchOpen, setSearchOpen] = useState(false);
@@ -461,6 +497,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const refreshWorkspace = useCallback(async () => {
     setWorkspaceLoading(true);
+    setWorkspaceError(null);
     try {
       const data = unwrapResult(await api.courses.getWorkspace());
       setCourses(data.courses ?? []);
@@ -479,12 +516,16 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setExams(data.exams ?? []);
       setStudents(data.students ?? []);
       setRemindedKeys(data.remindedKeys ?? {});
+      setSessionExpired(false);
+      setIsOffline(typeof navigator !== 'undefined' ? navigator.onLine === false : false);
     } catch (err) {
-      pushToast(err instanceof Error ? err.message : 'Failed to load workspace data.', 'error');
+      const apiErr = reportApiError(err);
+      setWorkspaceError(apiErr);
+      pushToast(apiErr.message || 'Gagal memuat data ruang kerja.', 'error');
     } finally {
       setWorkspaceLoading(false);
     }
-  }, [pushToast]);
+  }, [pushToast, reportApiError]);
 
   const logServerAudit = useCallback(
     (
@@ -524,6 +565,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         if (data.token) setMemoryToken(data.token);
         setAuthUser(data.user);
         setSessionExpiresAt(data.sessionExpiresAt ?? null);
+        setSessionExpired(false);
         if (!data.user.welcomeTourSeen) {
           setTourOpen(true);
         }
@@ -541,7 +583,9 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           } else {
             setRoute((prev) => (prev.view === 'login' ? { view: 'beranda' } : prev));
           }
-          await refreshWorkspace();
+          setWorkspaceLoading(true);
+          setAuthLoading(false);
+          void refreshWorkspace();
         }
       } else {
         authUserIdRef.current = null;
@@ -2278,6 +2322,12 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     authUser,
     authLoading,
     workspaceLoading,
+    workspaceError,
+    isOffline,
+    sessionExpired,
+    setSessionExpired,
+    setIsOffline,
+    reportApiError,
     workspaceClaimed,
     sessionExpiresAt,
     role,

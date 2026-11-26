@@ -24,13 +24,14 @@ import { scoreLiveAnswers } from '../shared/liveScoring';
 interface LiveClassViewProps {
   courseId: string;
   sessionId: string;
+  onRequestReauth?: () => void;
 }
 
 function localStorageOrNull(): Storage | null {
   try { return window.localStorage; } catch { return null; }
 }
 
-export const LiveClassView: React.FC<LiveClassViewProps> = ({ courseId, sessionId }) => {
+export const LiveClassView: React.FC<LiveClassViewProps> = ({ courseId, sessionId, onRequestReauth }) => {
   const {
     role,
     liveSessions,

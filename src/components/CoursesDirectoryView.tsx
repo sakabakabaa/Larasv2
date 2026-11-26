@@ -2,6 +2,13 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { BookOpen, Calendar as CalendarIcon, LayoutGrid, Plus, Radio, Users, X } from 'lucide-react';
 import { useLMS } from '../context/LMSContext';
 import { CalendarView } from './CalendarView';
+import {
+  EmptyState,
+  ErrorState,
+  ForbiddenState,
+  LoadingSkeleton,
+  NotFoundState,
+} from './states';
 
 const COVER_CHOICES = [
   {
@@ -39,6 +46,9 @@ export const CoursesDirectoryView: React.FC<{ initialShowCalendar?: boolean }> =
     getUnreadCountForCourse,
     getNeedsGradingQueue,
     createCourse,
+    workspaceLoading,
+    workspaceError,
+    refreshWorkspace,
   } = useLMS();
 
   const [showCalendar, setShowCalendar] = useState(initialShowCalendar);
@@ -136,8 +146,37 @@ export const CoursesDirectoryView: React.FC<{ initialShowCalendar?: boolean }> =
         </div>
       </header>
 
-      {showCalendar ? (
+      {workspaceLoading && courses.length === 0 ? (
+        <LoadingSkeleton variant="course-list" count={4} label="Memuat daftar kelas..." />
+      ) : workspaceError && courses.length === 0 ? (
+        workspaceError.code === 'FORBIDDEN' ? (
+          <ForbiddenState onBack={() => navigate({ view: 'beranda' })} />
+        ) : workspaceError.code === 'NOT_FOUND' ? (
+          <NotFoundState onBack={() => void refreshWorkspace()} actionLabel="Muat ulang kelas" />
+        ) : (
+          <ErrorState
+            error={workspaceError}
+            contextLabel="daftar kelas"
+            onRetry={refreshWorkspace}
+          />
+        )
+      ) : showCalendar ? (
         <CalendarView embedded />
+      ) : courses.length === 0 ? (
+        <EmptyState
+          title="Belum ada kelas yang tersedia"
+          description={
+            role === 'dosen'
+              ? 'Tambahkan kelas pertama Anda untuk mulai mengatur RPS, jadwal, dan daftar mahasiswa.'
+              : 'Anda belum terdaftar pada kelas mana pun untuk semester ini.'
+          }
+          icon={BookOpen}
+          action={
+            role === 'dosen'
+              ? { label: 'Buat Kelas Baru', onClick: () => setCreateOpen(true) }
+              : { label: 'Kembali ke Beranda', onClick: () => navigate({ view: 'beranda' }) }
+          }
+        />
       ) : (
         <>
 
@@ -178,6 +217,15 @@ export const CoursesDirectoryView: React.FC<{ initialShowCalendar?: boolean }> =
       </div>
 
       {/* Photo-Forward Floating Bento Course Cards */}
+      {visibleCourses.length === 0 ? (
+        <EmptyState
+          compact
+          title="Tidak ada kelas yang cocok dengan filter"
+          description="Pilih filter semua kelas untuk melihat kembali daftar kelas Anda."
+          icon={BookOpen}
+          action={{ label: 'Tampilkan semua kelas', onClick: () => setFilterId('all') }}
+        />
+      ) : (
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
         {visibleCourses.map((course) => {
           const prog = getCourseProgress(course.id);
@@ -327,6 +375,7 @@ export const CoursesDirectoryView: React.FC<{ initialShowCalendar?: boolean }> =
           );
         })}
       </div>
+      )}
         </>
       )}
 
