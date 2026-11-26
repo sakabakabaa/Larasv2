@@ -589,7 +589,7 @@ export const FloatingChatWidget: React.FC = () => {
             <h2 className="text-[14px] font-semibold text-[var(--text-ink)] tracking-tight">Live Chat</h2>
             <span
               className={`w-2 h-2 rounded-full shrink-0 ${
-                wsConnected ? 'bg-emerald-500' : 'bg-amber-400'
+                wsConnected ? 'bg-[var(--semantic-success-solid)]' : 'bg-[var(--semantic-warning-solid)]'
               }`}
               title={wsConnected ? 'Connected live' : 'Reconnecting'}
             />
@@ -667,7 +667,7 @@ export const FloatingChatWidget: React.FC = () => {
                   <span className="relative w-7 h-7 rounded-lg bg-[var(--brand-tint)] text-[var(--brand-text)] text-[11px] font-semibold flex items-center justify-center shrink-0">
                     {c.initials}
                     {isOnline && (
-                      <span className="absolute -bottom-0.5 -right-0.5 w-2 h-2 rounded-full bg-emerald-500 ring-2 ring-[var(--bg-surface)]" />
+                      <span className="absolute -bottom-0.5 -right-0.5 w-2 h-2 rounded-full bg-[var(--semantic-success-solid)] ring-2 ring-[var(--bg-surface)]" />
                     )}
                   </span>
                   <span className="min-w-0 flex-1">
@@ -715,7 +715,7 @@ export const FloatingChatWidget: React.FC = () => {
                 onClick={() => tab.id === 'guest' ? navigate({ view: 'support' }) : setFilterTab(tab.id)}
                 className={`flex-1 py-1 px-2 rounded-lg text-[11px] font-medium transition-colors flex items-center justify-center gap-1 whitespace-nowrap ${
                   active
-                    ? 'bg-[#14181f] dark:bg-[#272e38] dark:border dark:border-[var(--border-strong)] text-white'
+                    ? 'bg-[var(--control-dark)] dark:bg-[var(--bg-surface-3)] dark:border dark:border-[var(--border-strong)] text-[var(--on-control-dark)]'
                     : 'text-[var(--text-ink-3)] hover:bg-[var(--bg-surface-3)] hover:text-[var(--text-ink)]'
                 }`}
               >
@@ -723,7 +723,7 @@ export const FloatingChatWidget: React.FC = () => {
                 {tab.id === 'guest' && guestUnread > 0 && (
                   <span
                     className={`font-mono-tabular text-[10px] font-semibold ${
-                      active ? 'text-amber-300' : 'text-[var(--semantic-danger)]'
+                      active ? 'text-[var(--semantic-warning)]' : 'text-[var(--semantic-danger)]'
                     }`}
                   >
                     {guestUnread}
@@ -784,7 +784,7 @@ export const FloatingChatWidget: React.FC = () => {
                     getInitials(thread.title)
                   )}
                   {online && (
-                    <span className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-emerald-500 ring-2 ring-[var(--bg-surface)]" />
+                    <span className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-[var(--semantic-success-solid)] ring-2 ring-[var(--bg-surface)]" />
                   )}
                 </span>
 
@@ -829,7 +829,7 @@ export const FloatingChatWidget: React.FC = () => {
   const renderConversationPane = () => {
     if (!activeThread) {
       return (
-        <div className="flex-1 flex flex-col bg-[#F8FAFC]">
+        <div className="flex-1 flex flex-col bg-[var(--bg-canvas)]">
           <div className="px-4 py-3 bg-[var(--bg-surface)] border-b border-[var(--border-subtle)] flex items-center justify-end">
             <button
               type="button"
@@ -841,7 +841,7 @@ export const FloatingChatWidget: React.FC = () => {
             </button>
           </div>
           <div className="flex-1 flex flex-col items-center justify-center p-6 text-center space-y-2">
-            <MessageCircle className="w-7 h-7 text-slate-300" />
+            <MessageCircle className="w-7 h-7 text-[var(--border-strong)]" />
             <p className="text-sm font-medium text-[var(--text-ink-2)]">Select a conversation</p>
             <p className="text-xs text-[var(--text-ink-3)] max-w-[240px]">
               Choose a course group chat or direct message on the left to chat live.
@@ -855,7 +855,7 @@ export const FloatingChatWidget: React.FC = () => {
     const showLecturerActions = role === 'dosen' && activeThread.kind === 'dm';
 
     return (
-      <div className="flex-1 min-w-0 flex flex-col h-full bg-[#F8FAFC]">
+      <div className="flex-1 min-w-0 flex flex-col h-full bg-[var(--bg-canvas)]">
         {/* Conversation Header */}
         <div className="px-3.5 py-2.5 bg-[var(--bg-surface)] border-b border-[var(--border-subtle)] flex items-center justify-between gap-2 shrink-0">
           <div className="flex items-center gap-2 min-w-0">
@@ -876,7 +876,7 @@ export const FloatingChatWidget: React.FC = () => {
                 </p>
                 {counterpartOnline && (
                   <span
-                    className="w-2 h-2 rounded-full bg-emerald-500 shrink-0"
+                    className="w-2 h-2 rounded-full bg-[var(--semantic-success-solid)] shrink-0"
                     title="Online now"
                   />
                 )}
@@ -955,7 +955,7 @@ export const FloatingChatWidget: React.FC = () => {
                 type="button"
                 onClick={() => setResetBanner(null)}
                 aria-label="Dismiss reset link"
-                className="text-[var(--semantic-success)]/70 hover:text-emerald-900"
+                className="text-[var(--semantic-success)]/70 hover:text-[var(--semantic-success)]"
               >
                 <X className="w-3.5 h-3.5" />
               </button>
@@ -977,7 +977,7 @@ export const FloatingChatWidget: React.FC = () => {
                 type="button"
                 disabled={resetBanner.sentInChat}
                 onClick={handleSendResetInChat}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-700 hover:bg-emerald-800 disabled:bg-emerald-400 text-white text-[11px] font-medium"
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[var(--semantic-success-solid)] hover:bg-[var(--semantic-success-solid-hover)] disabled:opacity-50 text-[var(--on-success-solid)] text-[11px] font-medium"
               >
                 <Send className="w-3 h-3" />
                 <span>{resetBanner.sentInChat ? 'Sent in Chat' : 'Send in Chat'}</span>
@@ -1220,13 +1220,13 @@ export const FloatingChatWidget: React.FC = () => {
           {/* Subtle Live Connection Dot */}
           <span
             className={`absolute bottom-0.5 right-0.5 w-3 h-3 rounded-full ring-2 ring-[var(--bg-surface)] ${
-              wsConnected ? 'bg-emerald-400' : 'bg-amber-400'
+              wsConnected ? 'bg-[var(--semantic-success-solid)]' : 'bg-[var(--semantic-warning-solid)]'
             }`}
           />
 
           {/* Unread Count Badge */}
           {!chatOpen && totalUnread > 0 && (
-            <span className="absolute -top-1 -right-1 min-w-[20px] h-5 px-1.5 rounded-full bg-[#EF4444] text-white text-[10.5px] font-bold font-mono-tabular flex items-center justify-center ring-2 ring-[var(--bg-surface)]">
+            <span className="absolute -top-1 -right-1 min-w-[20px] h-5 px-1.5 rounded-full bg-[var(--semantic-danger-solid)] text-[var(--on-danger-solid)] text-[10.5px] font-bold font-mono-tabular flex items-center justify-center ring-2 ring-[var(--bg-surface)]">
               {totalUnread > 99 ? '99+' : totalUnread}
             </span>
           )}
@@ -1236,7 +1236,7 @@ export const FloatingChatWidget: React.FC = () => {
       {/* Image Attachment Lightbox Modal */}
       {lightboxImage && (
         <div
-          className="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-xs flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-[var(--scrim-strong)] backdrop-blur-xs flex items-center justify-center p-4"
           onClick={() => setLightboxImage(null)}
         >
           <div
@@ -1266,7 +1266,7 @@ export const FloatingChatWidget: React.FC = () => {
                 </button>
               </div>
             </div>
-            <div className="p-3 bg-[#14181f] dark:bg-[#272e38] dark:border dark:border-[var(--border-strong)] flex items-center justify-center overflow-auto">
+            <div className="p-3 bg-[var(--control-dark)] dark:bg-[var(--bg-surface-3)] dark:border dark:border-[var(--border-strong)] flex items-center justify-center overflow-auto">
               <img
                 src={lightboxImage.dataUrl}
                 alt={lightboxImage.name}

@@ -27,17 +27,17 @@ export const LarasLogo: React.FC<LarasLogoProps> = ({
 
   const wordmarkColorClass =
     tone === 'light'
-      ? 'text-[#7f1d16]'
+      ? 'text-[var(--brand-900)]'
       : tone === 'dark' || tone === 'mono-white'
-        ? 'text-[#eef2f7]'
-        : 'text-[#7f1d16] dark:text-[#eef2f7]';
+        ? 'text-[var(--on-brand)]'
+        : 'text-[var(--brand-900)] dark:text-[var(--text-ink)]';
 
   const taglineColorClass =
     tone === 'light'
-      ? 'text-[#4b5565]'
+      ? 'text-[var(--text-ink-2)]'
       : tone === 'dark' || tone === 'mono-white'
-        ? 'text-[#98a4b3]'
-        : 'text-[#4b5565] dark:text-[#98a4b3]';
+        ? 'text-[var(--on-brand)]/75'
+        : 'text-[var(--text-ink-2)] dark:text-[var(--text-ink-3)]';
 
   const wordmarkSizeClass =
     size === 'lg'

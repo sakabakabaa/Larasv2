@@ -837,7 +837,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
         {/* ============================================================
             TOP STUDIO TOOLBAR
            ============================================================ */}
-        <header className="h-[54px] px-3.5 bg-[#FAFBFC] border-b border-[var(--border-subtle)] flex items-center justify-between gap-2 shrink-0 overflow-x-auto no-scrollbar">
+        <header className="h-[54px] px-3.5 bg-[var(--bg-surface-2)] border-b border-[var(--border-subtle)] flex items-center justify-between gap-2 shrink-0 overflow-x-auto no-scrollbar">
           {/* Left: Back + Target + Editable Title + Undo/Redo */}
           <div className="flex items-center gap-2 min-w-0 shrink-0">
             <button
@@ -858,7 +858,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
               value={currentTitle}
               onChange={(e) => handleUpdateTitle(e.target.value)}
               aria-label="Activity title"
-              className="w-36 sm:w-52 lg:w-64 px-2 py-1 rounded-lg bg-transparent hover:bg-[var(--bg-surface)] focus:bg-[var(--bg-surface)] border border-transparent focus:border-slate-200 text-[13.5px] font-bold text-[var(--text-ink)] tracking-tight truncate focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]/40"
+              className="w-36 sm:w-52 lg:w-64 px-2 py-1 rounded-lg bg-transparent hover:bg-[var(--bg-surface)] focus:bg-[var(--bg-surface)] border border-transparent focus:border-[var(--border-strong)] text-[13.5px] font-bold text-[var(--text-ink)] tracking-tight truncate focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]/40"
             />
 
             <div className="h-5 w-px bg-[var(--border-subtle)]/80 mx-0.5 hidden md:block" />
@@ -1017,7 +1017,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
             <button
               type="button"
               onClick={handleSaveSnapshot}
-              className="inline-flex items-center gap-1.5 h-8 px-3 rounded-xl bg-[#14181f] dark:bg-[#272e38] dark:border dark:border-[var(--border-strong)] hover:bg-[#20252e] dark:hover:bg-[#323b48] text-white text-[11.5px] font-semibold transition-colors whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 h-8 px-3 rounded-xl bg-[var(--control-dark)] dark:bg-[var(--bg-surface-3)] dark:border dark:border-[var(--border-strong)] hover:bg-[var(--control-dark-hover)] dark:hover:bg-[var(--bg-surface-2)] text-[var(--on-control-dark)] text-[11.5px] font-semibold transition-colors whitespace-nowrap"
             >
               <Save className="w-3.5 h-3.5" />
               <span>Save</span>
@@ -1027,7 +1027,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
               <button
                 type="button"
                 onClick={handlePublishLive}
-                className="inline-flex items-center gap-1.5 h-8 px-3 rounded-xl bg-[#22C55E] hover:bg-emerald-600 text-white text-[11.5px] font-semibold shadow-[0_6px_16px_rgba(34,197,94,0.28)] transition-colors whitespace-nowrap"
+                className="inline-flex items-center gap-1.5 h-8 px-3 rounded-xl bg-[var(--semantic-success-solid)] hover:bg-[var(--semantic-success-solid-hover)] text-[var(--on-success-solid)] text-[11.5px] font-semibold shadow-[0_6px_16px_rgba(34,197,94,0.28)] transition-colors whitespace-nowrap"
               >
                 <Play className="w-3.5 h-3.5" />
                 <span>Go Live</span>
@@ -1044,7 +1044,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
               LEFT PANE: COLLAPSIBLE ELEMENTOR WIDGET PALETTE / TEMPLATES / OUTLINE
              ---------------------------------------------------------- */}
           {!previewMode && showLeftPanel && (
-            <aside className="w-[260px] shrink-0 border-r border-[var(--border-subtle)] bg-[#FAFBFC] flex flex-col overflow-hidden">
+            <aside className="w-[260px] shrink-0 border-r border-[var(--border-subtle)] bg-[var(--bg-surface-2)] flex flex-col overflow-hidden">
               {/* 3-Tab Switcher */}
               <div className="p-2.5 border-b border-[var(--border-subtle)] shrink-0">
                 <div className="grid grid-cols-3 gap-1 p-0.5 rounded-xl bg-[var(--border-subtle)]/60">
@@ -1094,7 +1094,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                           type="button"
                           onClick={() => setWidgetQuery('')}
                           aria-label="Clear widget search"
-                          className="absolute right-2 top-1/2 -translate-y-1/2 text-[var(--text-ink-3)] hover:text-slate-600"
+                          className="absolute right-2 top-1/2 -translate-y-1/2 text-[var(--text-ink-3)] hover:text-[var(--text-ink)]"
                         >
                           <X className="w-3 h-3" />
                         </button>
@@ -1122,7 +1122,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                                   onDragStart={(e) => handleStartDragNew(e, w.type)}
                                   onDragEnd={handleDragEnd}
                                   onClick={() => insertNewElement(w.type)}
-                                  title={`${w.label} — Drag onto canvas or click to add`}
+                                  title={`${w.label} - Drag onto canvas or click to add`}
                                   className="group p-2.5 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] hover:border-[var(--brand-action)]/60 hover:bg-[var(--brand-tint)]/40 shadow-[var(--tile-shadow)] flex flex-col items-center justify-center text-center gap-1.5 cursor-grab active:cursor-grabbing transition-all"
                                 >
                                   <span className="w-8 h-8 rounded-xl bg-[var(--bg-canvas)] group-hover:bg-[var(--brand-tint)]/80 text-[var(--text-ink-2)] group-hover:text-[var(--brand-text)] flex items-center justify-center transition-colors">
@@ -1233,7 +1233,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                               : 'text-[var(--text-ink-2)] hover:bg-[var(--bg-surface)] hover:text-[var(--text-ink)]'
                           }`}
                         >
-                          <GripVertical className="w-3.5 h-3.5 text-slate-300 shrink-0 cursor-grab" />
+                          <GripVertical className="w-3.5 h-3.5 text-[var(--border-strong)] shrink-0 cursor-grab" />
                           <span className="font-mono-tabular text-[10.5px] text-[var(--text-ink-3)] shrink-0">
                             {String(idx + 1).padStart(2, '0')}
                           </span>
@@ -1251,7 +1251,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                               removeElement(el.id);
                             }}
                             aria-label="Remove block"
-                            className="opacity-0 group-hover:opacity-100 text-[var(--text-ink-3)] hover:text-[#EF4444] transition-opacity"
+                            className="opacity-0 group-hover:opacity-100 text-[var(--text-ink-3)] hover:text-[var(--semantic-danger)] transition-opacity"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
                           </button>
@@ -1303,7 +1303,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
               className={`mx-auto transition-[width,max-width] duration-200 ease-out bg-[var(--bg-surface)] rounded-[24px] shadow-[0_14px_38px_rgba(15,23,42,0.07)] border border-[var(--border-subtle)] overflow-hidden ${canvasWidthClass}`}
             >
               {/* Canvas Document Header */}
-              <div className="px-6 py-5 border-b border-[var(--border-subtle)] flex flex-wrap items-center justify-between gap-3 bg-gradient-to-b from-white to-slate-50/40">
+              <div className="px-6 py-5 border-b border-[var(--border-subtle)] flex flex-wrap items-center justify-between gap-3 bg-gradient-to-b from-[var(--bg-surface)] to-[var(--bg-surface-2)]/60">
                 <div className="min-w-0">
                   <p className="text-[11px] font-semibold text-[var(--brand-text)]">
                     {course.code} · {targetBadgeLabel}
@@ -1346,7 +1346,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                     className={`rounded-2xl border-2 border-dashed p-10 text-center space-y-4 transition-colors ${
                       bottomDropActive
                         ? 'border-[var(--brand-action)] bg-[var(--brand-tint-soft)]'
-                        : 'border-[var(--border-subtle)] bg-[#FAFBFC]'
+                        : 'border-[var(--border-subtle)] bg-[var(--bg-surface-2)]'
                     }`}
                   >
                     <div className="w-11 h-11 rounded-2xl bg-[var(--brand-tint)] text-[var(--brand-text)] mx-auto flex items-center justify-center">
@@ -1548,8 +1548,8 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                                     title="Delete block"
                                     className={`w-6 h-6 rounded-full flex items-center justify-center ${
                                       isSelected
-                                        ? 'hover:bg-red-500/80'
-                                        : 'hover:bg-[var(--semantic-danger-tint)] hover:text-[#EF4444]'
+                                        ? 'hover:bg-[var(--semantic-danger-solid)]'
+                                        : 'hover:bg-[var(--semantic-danger-tint)] hover:text-[var(--semantic-danger)]'
                                     }`}
                                   >
                                     <Trash2 className="w-3 h-3" />
@@ -1639,7 +1639,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                               onDrop={(e) => handleBlockDrop(e, row.items[0].element.id)}
                               className="rounded-2xl border-2 border-dashed border-[var(--border-subtle)] hover:border-[var(--brand-action)]/60 bg-[var(--bg-surface-2)] hover:bg-[var(--brand-tint)]/40 p-6 flex flex-col items-center justify-center text-center gap-2 transition-colors min-h-[140px]"
                             >
-                              <Columns2 className="w-5 h-5 text-slate-300" />
+                              <Columns2 className="w-5 h-5 text-[var(--border-strong)]" />
                               <p className="text-xs font-semibold text-[var(--text-ink-3)]">
                                 2nd Column Slot
                               </p>
@@ -1685,7 +1685,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                         <p className="text-xs font-medium">
                           {bottomDropActive
                             ? 'Release to add block here'
-                            : 'Drag a widget from the left palette — drop on edges for 2-column rows'}
+                            : 'Drag a widget from the left palette - drop on edges for 2-column rows'}
                         </p>
                       </div>
                     )}
@@ -1733,7 +1733,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                         type="button"
                         onClick={() => removeElement(selectedElement.id)}
                         title="Delete block"
-                        className="w-7 h-7 rounded-lg text-[var(--text-ink-3)] hover:text-[#EF4444] hover:bg-[var(--semantic-danger-tint)] flex items-center justify-center"
+                        className="w-7 h-7 rounded-lg text-[var(--text-ink-3)] hover:text-[var(--semantic-danger)] hover:bg-[var(--semantic-danger-tint)] flex items-center justify-center"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
@@ -2034,7 +2034,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                                         true
                                       );
                                     }}
-                                    className="text-[var(--text-ink-3)] hover:text-[#EF4444]"
+                                    className="text-[var(--text-ink-3)] hover:text-[var(--semantic-danger)]"
                                   >
                                     <X className="w-3.5 h-3.5" />
                                   </button>
@@ -2559,7 +2559,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
           PRE-PUBLISH CHECK MODAL
          ============================================================ */}
       {showPrePublish && (
-        <div className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-[var(--scrim)] backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-[var(--bg-surface)] rounded-[24px] shadow-2xl max-w-lg w-full overflow-hidden">
             <div className="px-5 py-4 border-b border-[var(--border-subtle)] flex items-center justify-between">
               <h3 className="text-sm font-bold text-[var(--text-ink)]">Pre-Publish Check</h3>
@@ -2578,8 +2578,8 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                 </p>
                 {prePublishReport.mustFix.length === 0 ? (
                   <p className="text-[var(--semantic-success)] flex items-center gap-1.5 font-medium">
-                    <CheckCircle2 className="w-4 h-4 text-[#22C55E]" />
-                    Zero blockers — ready for students!
+                    <CheckCircle2 className="w-4 h-4 text-[var(--semantic-success)]" />
+                    Zero blockers - ready for students!
                   </p>
                 ) : (
                   prePublishReport.mustFix.map((m, idx) => (
@@ -2635,7 +2635,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
           VERSION HISTORY MODAL
          ============================================================ */}
       {showVersions && (
-        <div className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-[var(--scrim)] backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-[var(--bg-surface)] rounded-[24px] shadow-2xl max-w-md w-full overflow-hidden">
             <div className="px-5 py-4 border-b border-[var(--border-subtle)] flex items-center justify-between">
               <h3 className="text-sm font-bold text-[var(--text-ink)]">Version History</h3>
@@ -2683,7 +2683,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
           IMPORT DOCUMENT / NOTES MODAL
          ============================================================ */}
       {showImport && (
-        <div className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-[var(--scrim)] backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-[var(--bg-surface)] rounded-[24px] shadow-2xl max-w-lg w-full overflow-hidden">
             <div className="px-5 py-4 border-b border-[var(--border-subtle)] flex items-center justify-between">
               <h3 className="text-sm font-bold text-[var(--text-ink)]">Import from Notes</h3>

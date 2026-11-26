@@ -554,17 +554,17 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialResetToken }) => {
           role="dialog"
           aria-label="Guest Support Chat"
         >
-          <div className="px-4 py-3.5 bg-[#14181f] dark:bg-[#20252e] text-[#eef2f7] flex items-center justify-between border-b border-white/10">
+          <div className="px-4 py-3.5 bg-[var(--control-dark)] dark:bg-[var(--bg-surface-2)] text-[var(--on-control-dark)] flex items-center justify-between border-b border-[var(--border-subtle)]/20">
             <div>
               <p className="text-sm font-semibold flex items-center gap-2">
                 <span>LARAS Live Support</span>
               </p>
-              <p className="text-[11px] text-[#c3ccd8]">Send a message to contact support</p>
+              <p className="text-[11px] text-[var(--on-control-dark)]/80">Send a message to contact support</p>
             </div>
             <button
               onClick={() => setSupportOpen(false)}
               aria-label="Close support chat"
-              className="p-1 text-[#c3ccd8] hover:text-white rounded"
+              className="p-1 text-[var(--on-control-dark)]/80 hover:text-[var(--on-control-dark)] rounded"
             >
               <X className="w-4 h-4" />
             </button>
