@@ -11,13 +11,13 @@ import { resolveAiRoute } from '../ai/routingResolver.ts';
 import { fetchModelCatalog, clearModelCatalogCache } from '../ai/modelCatalog.ts';
 import { assertStartupConfig } from '../config.ts';
 
-test('production startup requires the AI provider encryption secret', () => {
-  const keys = ['NODE_ENV', 'DATABASE_URL', 'SUPABASE_URL', 'SUPABASE_SERVICE_ROLE_KEY', 'AI_KEY_ENCRYPTION_SECRET'];
+test('production startup requires all configured secrets', () => {
+  const keys = ['NODE_ENV', 'DATABASE_URL', 'SUPABASE_URL', 'SUPABASE_SERVICE_ROLE_KEY', 'AI_KEY_ENCRYPTION_SECRET', 'SUPPORT_HASH_KEY', 'SESSION_SECRET'];
   const previous = new Map(keys.map((key) => [key, process.env[key]]));
   try {
     process.env.NODE_ENV = 'production';
     for (const key of keys.slice(1)) delete process.env[key];
-    assert.throws(() => assertStartupConfig(), /AI_KEY_ENCRYPTION_SECRET/);
+    assert.throws(() => assertStartupConfig(), /AI_KEY_ENCRYPTION_SECRET, SUPPORT_HASH_KEY, SESSION_SECRET/);
   } finally {
     for (const key of keys) {
       const value = previous.get(key);
