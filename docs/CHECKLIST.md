@@ -53,11 +53,11 @@ Legend: `[x]` present, `[~]` partial, `[ ]` not done. Update this file in the sa
 - [x] Check-in, answer, submit, grade routes validate inputs and forward async errors to Express JSON handling
 
 ### 6. Builder rules
-- [~] Alt text and issue checker (client only)
-- [ ] Server refuses publish with must-fix issues
+- [x] Alt text and issue checker (shared client and server)
+- [x] Server refuses publish with must-fix issues
 - [x] German main text plus optional Indonesian subtitle, per element and per activity switch
-- [ ] Draft merge on conflict
-- [~] Version restore routes
+- [x] Draft merge on conflict
+- [x] Version restore routes
 - [ ] Document import
 
 ### 7. Assignments and grading

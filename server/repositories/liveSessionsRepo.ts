@@ -225,7 +225,7 @@ export async function restoreLiveSessionVersionRecord(sessionId: string, version
   const restoredElements = JSON.parse(JSON.stringify(ver.elements));
   const nowLabel = new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
   const nextVersions: ActivityVersion[] = [
-    { id: `ver-${Date.now()}`, savedAt: `Today, ${nowLabel}`, label: `Restored: ${ver.label}`, elements: JSON.parse(JSON.stringify(restoredElements)) },
+    { id: `ver-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, savedAt: `Today, ${nowLabel}`, label: `Restored: ${ver.label}`, elements: JSON.parse(JSON.stringify(restoredElements)) },
     ...versions,
   ];
 

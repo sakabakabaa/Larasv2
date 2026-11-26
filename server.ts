@@ -1442,6 +1442,21 @@ app.patch('/api/live-sessions/:sessionId/elements', requireAuth, requireDosen, a
   }
 });
 
+app.get('/api/live-sessions/:sessionId/versions', requireAuth, requireDosen, async (req: AuthedRequest, res, next) => {
+  try {
+    const sessionId = String(req.params.sessionId);
+    const sess = await liveSessionsRepo.findLiveSessionById(sessionId);
+    if (!sess) return res.status(404).json({ error: 'Live session not found.' });
+
+    const check = await assertLecturerOwnsCourse(req.authUser!, sess.courseId);
+    if (!check.ok) return res.status(check.status).json({ error: check.error });
+
+    res.json({ sessionId, versions: sess.versions ?? [] });
+  } catch (err) {
+    next(err);
+  }
+});
+
 app.post('/api/live-sessions/:sessionId/restore-version', requireAuth, requireDosen, async (req: AuthedRequest, res, next) => {
   try {
     const sessionId = String(req.params.sessionId);
@@ -1455,7 +1470,35 @@ app.post('/api/live-sessions/:sessionId/restore-version', requireAuth, requireDo
     if (!versionId) return res.status(400).json({ error: 'versionId is required.' });
     const updated = await liveSessionsRepo.restoreLiveSessionVersionRecord(sessionId, versionId);
     if (!updated) return res.status(404).json({ error: 'Version not found.' });
-    res.json({ sessionId, elements: updated.elements });
+    res.json({
+      sessionId,
+      elements: updated.elements,
+      versions: updated.versions,
+      revision: updated.updatedAt ? new Date(updated.updatedAt).getTime() : Date.now(),
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.post('/api/live-sessions/:sessionId/versions/:versionId/restore', requireAuth, requireDosen, async (req: AuthedRequest, res, next) => {
+  try {
+    const sessionId = String(req.params.sessionId);
+    const versionId = String(req.params.versionId);
+    const sess = await liveSessionsRepo.findLiveSessionById(sessionId);
+    if (!sess) return res.status(404).json({ error: 'Live session not found.' });
+
+    const check = await assertLecturerOwnsCourse(req.authUser!, sess.courseId);
+    if (!check.ok) return res.status(check.status).json({ error: check.error });
+
+    const updated = await liveSessionsRepo.restoreLiveSessionVersionRecord(sessionId, versionId);
+    if (!updated) return res.status(404).json({ error: 'Version not found.' });
+    res.json({
+      sessionId,
+      elements: updated.elements,
+      versions: updated.versions,
+      revision: updated.updatedAt ? new Date(updated.updatedAt).getTime() : Date.now(),
+    });
   } catch (err) {
     next(err);
   }

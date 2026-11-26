@@ -2,6 +2,7 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useR
 import {
   ActiveRoute,
   ActivityElement,
+  ActivityVersion,
   AgentTask,
   AIDraftEvaluation,
   AIRecommendation,
@@ -1217,7 +1218,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     async (sessionId: string, versionId: string) => {
       const prevSnapshot = liveSessions;
       try {
-        const data = await apiRequest<{ sessionId: string; elements: ActivityElement[] }>(
+        const data = await apiRequest<{ sessionId: string; elements: ActivityElement[]; versions?: ActivityVersion[] }>(
           `/api/live-sessions/${encodeURIComponent(sessionId)}/restore-version`,
           {
             method: 'POST',
@@ -1226,7 +1227,9 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         );
         setLiveSessions((prev) =>
           prev.map((sess) =>
-            sess.id === sessionId ? { ...sess, elements: data.elements } : sess
+            sess.id === sessionId
+              ? { ...sess, elements: data.elements, ...(data.versions ? { versions: data.versions } : {}) }
+              : sess
           )
         );
         pushToast('Restored selected activity version', 'success');
