@@ -362,9 +362,9 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
         centerLabel: `${graded} of ${total}`,
         centerSub: 'graded',
         segments: [
-          { label: 'Graded', count: graded, color: '#22C55E' },
-          { label: 'To Grade', count: submitted, color: '#8B5CF6' },
-          { label: 'Pending', count: upcoming, color: '#F59E0B' },
+          { label: 'Graded', count: graded, color: 'var(--semantic-success)' },
+          { label: 'To Grade', count: submitted, color: 'var(--semantic-accent)' },
+          { label: 'Pending', count: upcoming, color: 'var(--semantic-warning)' },
         ],
       };
     }
@@ -385,9 +385,9 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
       centerLabel: `${done} of ${total}`,
       centerSub: 'done',
       segments: [
-        { label: 'Graded', count: graded, color: '#22C55E' },
-        { label: 'Submitted', count: submitted, color: '#8B5CF6' },
-        { label: 'Upcoming', count: upcoming, color: '#F59E0B' },
+        { label: 'Graded', count: graded, color: 'var(--semantic-success)' },
+        { label: 'Submitted', count: submitted, color: 'var(--semantic-accent)' },
+        { label: 'Upcoming', count: upcoming, color: 'var(--semantic-warning)' },
       ],
     };
   }, [role, submissions, assignments, getStudentSubmission]);
@@ -754,7 +754,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                 onClick={() => setCourseFilterId(c.id)}
                 className={`inline-flex items-center gap-2 px-4 py-2 rounded-full text-xs font-semibold transition-all whitespace-nowrap shrink-0 ${
                   active
-                    ? 'bg-[#14181f] dark:bg-[#272e38] dark:border dark:border-[var(--border-strong)] text-white shadow-[0_6px_16px_rgba(15,23,42,0.2)]'
+                    ? 'bg-[var(--control-dark)] dark:border dark:border-[var(--border-strong)] text-[var(--on-control-dark)] shadow-[0_6px_16px_rgba(15,23,42,0.2)]'
                     : 'bg-[var(--bg-surface)] text-[var(--text-ink-2)] shadow-[0_6px_18px_rgba(15,23,42,0.05)]'
                 }`}
               >
@@ -770,21 +770,21 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
 
         {/* Full-Bleed Featured Hero Card with Floating White CTA Pill */}
         {featuredMobileCourse && (
-          <div className="relative h-72 rounded-[28px] overflow-hidden shadow-[0_18px_40px_rgba(15,23,42,0.16)] bg-[#14181f] dark:bg-[#272e38] dark:border dark:border-[var(--border-strong)]">
+          <div className="relative h-72 rounded-[28px] overflow-hidden shadow-[0_18px_40px_rgba(15,23,42,0.16)] bg-[var(--control-dark)] dark:border dark:border-[var(--border-strong)]">
             <img
               src={featuredMobileCourse.coverImage}
               alt={featuredMobileCourse.title}
               referrerPolicy="no-referrer"
               className="w-full h-full object-cover"
             />
-            <div className="absolute inset-0 bg-gradient-to-t from-slate-950/85 via-slate-950/25 to-slate-950/10" />
+            <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/25 to-black/10" />
 
             {/* Top-Right Status Pill */}
             <div className="absolute top-4 right-4 bg-[var(--bg-surface)]/95 backdrop-blur-xs rounded-full px-3.5 py-1.5 shadow-sm flex items-center gap-1.5">
               <span className="font-mono-tabular text-xs font-bold text-[var(--text-ink)]">
                 {nextLiveClass ? `${heroTime.hhmm}` : `${getCourseProgress(featuredMobileCourse.id).percent}%`}
               </span>
-              <span className="text-[11px] font-semibold text-[#22C55E]">
+              <span className="text-[11px] font-semibold text-[var(--semantic-success)]">
                 {nextLiveClass ? 'LIVE' : 'DONE'}
               </span>
             </div>
@@ -875,7 +875,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                 <span
                   className={`w-5 h-5 rounded-md flex items-center justify-center shrink-0 transition-colors ${
                     task.done
-                      ? 'bg-[#22C55E] text-white'
+                      ? 'bg-[var(--semantic-success-solid)] text-[var(--on-success-solid)]'
                       : 'border-2 border-[var(--border-strong)] bg-[var(--bg-surface)]'
                   }`}
                 >
@@ -901,8 +901,8 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
         <div className="grid grid-cols-12 gap-5 items-stretch">
           {/* ==================== COLUMN 1: HERO + 2x4 TILES + TASKS ==================== */}
           <div className="col-span-12 lg:col-span-4 flex flex-col gap-5 lg:h-[748px]">
-            {/* 1. Cobalt-Blue Live Hero Card (static height: 184px) */}
-            <section className="relative h-[184px] shrink-0 overflow-hidden rounded-[24px] bg-gradient-to-br from-[#7f1d16] via-[#9b2118] to-[#b3261e] dark:from-[#641611] dark:via-[#8a1e16] dark:to-[#b3261e] text-white p-5 shadow-[0_16px_38px_rgba(127,29,22,0.28)] flex flex-col justify-between">
+            {/* 1. Brand Live Hero Card (static height: 184px) */}
+            <section className="relative h-[184px] shrink-0 overflow-hidden rounded-[24px] bg-gradient-to-br from-[var(--brand-900)] via-[var(--brand-700)] to-[var(--brand-action)] text-white p-5 shadow-[0_16px_38px_rgba(127,29,22,0.28)] flex flex-col justify-between">
               {/* Subtle oversized translucent clock watermark on right */}
               <svg
                 aria-hidden="true"
@@ -935,7 +935,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                   <button
                     type="button"
                     onClick={handleHeroCta}
-                    className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-slate-900/25 hover:bg-slate-900/35 backdrop-blur-xs text-xs font-semibold text-white transition-colors whitespace-nowrap"
+                    className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-black/25 hover:bg-black/35 backdrop-blur-xs text-xs font-semibold text-white transition-colors whitespace-nowrap"
                   >
                     <Radio className="w-3.5 h-3.5 shrink-0" />
                     <span>{heroCtaLabel}</span>
@@ -969,7 +969,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                     onClick={tile.onClick}
                     className={`group rounded-[18px] h-full px-1.5 flex flex-col items-center justify-center gap-1.5 transition-all duration-200 hover:-translate-y-0.5 ${
                       tile.featured
-                        ? 'bg-gradient-to-br from-[#b3261e] to-[#7f1d16] dark:from-[#c9342b] dark:to-[#9b2118] text-white shadow-[0_12px_26px_rgba(179,38,30,0.28)]'
+                        ? 'bg-gradient-to-br from-[var(--brand-action)] to-[var(--brand-900)] text-white shadow-[0_12px_26px_rgba(179,38,30,0.28)]'
                         : 'bg-[var(--bg-surface)] text-[var(--text-ink-2)] shadow-[0_8px_22px_rgba(15,23,42,0.05)] hover:shadow-[0_12px_28px_rgba(15,23,42,0.09)]'
                     }`}
                   >
@@ -1036,7 +1036,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                         <span
                           className={`w-4 h-4 rounded-[5px] flex items-center justify-center shrink-0 transition-colors ${
                             task.done
-                              ? 'bg-[#22C55E] text-white'
+                              ? 'bg-[var(--semantic-success-solid)] text-[var(--on-success-solid)]'
                               : 'border-[1.5px] border-[var(--border-strong)] group-hover:border-[var(--brand-action)] bg-[var(--bg-surface)]'
                           }`}
                         >
@@ -1252,29 +1252,29 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
               </div>
 
               {/* Bottom: Interactive 3-Card Overlapping Stacked Deck (static height) */}
-              <div className="shrink-0 pt-1 bg-[#F8FAFC]">
+              <div className="shrink-0 pt-1 bg-[var(--bg-canvas)]">
                 {(
                   [
                     {
                       id: 'announcements' as const,
                       label: 'ANNOUNCEMENTS',
                       count: announcements.length,
-                      cardBg: 'bg-[#ECFDF5]',
-                      borderCls: 'border-[var(--semantic-success)]/30/80',
-                      titleCls: 'text-[#15803D]',
-                      countCls: 'text-[var(--semantic-success)]/75',
-                      dividerCls: 'divide-emerald-200/50',
+                      cardBg: 'bg-[var(--semantic-success-tint)]',
+                      borderCls: 'border-[var(--semantic-success)]/30',
+                      titleCls: 'text-[var(--semantic-success)]',
+                      countCls: 'text-[var(--semantic-success)]/80',
+                      dividerCls: 'divide-[var(--semantic-success)]/20',
                       zCls: 'z-10',
                     },
                     {
                       id: 'materials' as const,
                       label: 'NEW MATERIALS',
                       count: recentFiles.length,
-                      cardBg: 'bg-[#EFF6FF]',
-                      borderCls: 'border-[var(--semantic-info)]/30/80',
-                      titleCls: 'text-[var(--brand-text)]',
-                      countCls: 'text-[var(--brand-text)]/75',
-                      dividerCls: 'divide-sky-200/60',
+                      cardBg: 'bg-[var(--semantic-info-tint)]',
+                      borderCls: 'border-[var(--semantic-info)]/30',
+                      titleCls: 'text-[var(--semantic-info)]',
+                      countCls: 'text-[var(--semantic-info)]/80',
+                      dividerCls: 'divide-[var(--semantic-info)]/20',
                       zCls: 'z-20',
                     },
                     {
@@ -1283,7 +1283,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                       count: qaPosts.length,
                       cardBg: 'bg-[var(--bg-surface)]',
                       borderCls: 'border-[var(--brand-action)]/25',
-                      titleCls: 'text-[#1E3A8A]',
+                      titleCls: 'text-[var(--brand-text)]',
                       countCls: 'text-[var(--text-ink-3)]',
                       dividerCls: 'divide-[var(--border-subtle)]',
                       zCls: 'z-30',
@@ -1361,7 +1361,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                                     }
                                     className="w-full py-2.5 text-left group"
                                   >
-                                    <p className="text-xs font-semibold text-[var(--text-ink-2)] group-hover:text-[#15803D] truncate">
+                                    <p className="text-xs font-semibold text-[var(--text-ink-2)] group-hover:text-[var(--semantic-success)] truncate">
                                       {ann.title}
                                     </p>
                                     <p className="text-[11px] text-[var(--text-ink-3)] truncate mt-0.5">
@@ -1476,7 +1476,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                       cy="68"
                       r={ringRadius}
                       fill="none"
-                      stroke="#22C55E"
+                      stroke="var(--semantic-success-solid)"
                       strokeWidth="10"
                       strokeLinecap="round"
                       strokeDasharray={`${attendanceDash} ${ringCircumference}`}
@@ -1491,7 +1491,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
 
                 <div className="mt-2.5 w-full flex items-center justify-center gap-6 text-xs font-medium text-[var(--text-ink-2)]">
                   <span className="inline-flex items-center gap-1.5">
-                    <span className="w-3 h-3 rounded-full border-[3px] border-[#22C55E] bg-[var(--bg-surface)]" />
+                    <span className="w-3 h-3 rounded-full border-[3px] border-[var(--semantic-success-solid)] bg-[var(--bg-surface)]" />
                     <span>Present</span>
                     <span className="font-mono-tabular text-[var(--text-ink-3)]">
                       ({attendanceStats.present})
@@ -1686,7 +1686,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                     onClick={() => setCourseFilterId(course.id)}
                     className={`inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full text-xs font-semibold transition-all whitespace-nowrap ${
                       active
-                        ? 'bg-[#14181f] dark:bg-[#272e38] dark:border dark:border-[var(--border-strong)] text-white shadow-[0_6px_16px_rgba(15,23,42,0.22)]'
+                        ? 'bg-[var(--control-dark)] dark:bg-[var(--bg-surface-3)] dark:border dark:border-[var(--border-strong)] text-[var(--on-control-dark)] shadow-[0_6px_16px_rgba(15,23,42,0.22)]'
                         : 'bg-[var(--bg-surface)] text-[var(--text-ink-2)] shadow-[0_6px_18px_rgba(15,23,42,0.05)] hover:text-[var(--text-ink)]'
                     }`}
                   >

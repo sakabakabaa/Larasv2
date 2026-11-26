@@ -269,8 +269,8 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
     if (type === 'slides') {
       return {
         label: 'Slides',
-        icon: <Presentation className="w-4 h-4 text-[#8B5CF6]" />,
-        bg: 'bg-[var(--brand-tint-soft)] text-[#8B5CF6]',
+        icon: <Presentation className="w-4 h-4 text-[var(--semantic-accent)]" />,
+        bg: 'bg-[var(--semantic-accent-tint)] text-[var(--semantic-accent)]',
       };
     }
     return {
@@ -335,7 +335,7 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
 
         {courseLessons.length === 0 ? (
           <div className="bento-card p-10 text-center space-y-3">
-            <BookOpen className="w-7 h-7 text-slate-300 mx-auto" />
+            <BookOpen className="w-7 h-7 text-[var(--text-ink-3)] opacity-50 mx-auto" />
             <p className="text-sm font-semibold text-[var(--text-ink-2)]">No lessons yet</p>
             {role === 'dosen' && (
               <button
@@ -379,7 +379,7 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
                       </div>
 
                       {lesson.completed ? (
-                        <span className="px-3 py-1 rounded-full text-[11px] font-semibold bg-[var(--semantic-success-tint)] text-[#15803D] whitespace-nowrap">
+                        <span className="px-3 py-1 rounded-full text-[11px] font-semibold bg-[var(--semantic-success-tint)] text-[var(--semantic-success)] whitespace-nowrap">
                           Done
                         </span>
                       ) : isCurrent ? (
@@ -415,12 +415,12 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
                         }}
                         className={`inline-flex items-center gap-1.5 text-xs font-semibold transition-colors ${
                           lesson.completed
-                            ? 'text-[#22C55E]'
-                            : 'text-[var(--text-ink-3)] hover:text-[#22C55E]'
+                            ? 'text-[var(--semantic-success)]'
+                            : 'text-[var(--text-ink-3)] hover:text-[var(--semantic-success)]'
                         }`}
                       >
                         {lesson.completed ? (
-                          <CheckCircle2 className="w-4 h-4 text-[#22C55E]" />
+                          <CheckCircle2 className="w-4 h-4 text-[var(--semantic-success)]" />
                         ) : (
                           <Circle className="w-4 h-4" />
                         )}
@@ -551,7 +551,7 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
             className="w-full px-6 py-4 flex items-center justify-between gap-4 hover:bg-[var(--bg-surface-2)]/70 transition-colors text-left"
           >
             <div className="flex items-center gap-3 min-w-0">
-              <span className="w-9 h-9 rounded-2xl bg-[var(--brand-tint-soft)] text-[#8B5CF6] flex items-center justify-center shrink-0">
+              <span className="w-9 h-9 rounded-2xl bg-[var(--semantic-accent-tint)] text-[var(--semantic-accent)] flex items-center justify-center shrink-0">
                 <SlidersHorizontal className="w-4 h-4" />
               </span>
               <div className="min-w-0">
@@ -591,7 +591,7 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
                   type="button"
                   disabled={aiSyllabusBusy}
                   onClick={handleAiEditSyllabus}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold bg-[var(--brand-tint-soft)] text-[#8B5CF6] hover:bg-violet-100 disabled:opacity-50 whitespace-nowrap"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold bg-[var(--semantic-accent-tint)] text-[var(--semantic-accent)] hover:opacity-90 disabled:opacity-50 whitespace-nowrap"
                 >
                   <Sparkles className="w-3.5 h-3.5" />
                   <span>{aiSyllabusBusy ? 'Drafting...' : 'AI Suggestions'}</span>
@@ -814,13 +814,13 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
               {aiSyllabusDraft && (
                 <div className="p-4 rounded-2xl bg-[var(--brand-tint-soft)] space-y-2">
                   <div className="flex items-center justify-between">
-                    <span className="text-xs font-bold text-violet-900">
+                    <span className="text-xs font-bold text-[var(--brand-900)]">
                       AI Syllabus Suggestions
                     </span>
                     <button
                       type="button"
                       onClick={() => setAiSyllabusDraft(null)}
-                      className="text-xs font-semibold text-[#8B5CF6]"
+                      className="text-xs font-semibold text-[var(--brand-text)]"
                     >
                       Close
                     </button>
@@ -938,7 +938,7 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
 
       {/* Lesson Reader Modal */}
       {selectedLesson && (
-        <div className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-[var(--scrim)] backdrop-blur-xs flex items-center justify-center p-4">
           <div
             className={`bg-[var(--bg-surface)] rounded-[28px] shadow-2xl w-full max-h-[86vh] flex flex-col overflow-hidden ${
               selectedLesson.elements && selectedLesson.elements.length > 0
@@ -1047,8 +1047,8 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
                   }}
                   className={`inline-flex items-center gap-2 px-4 py-2 rounded-full text-xs font-semibold transition-colors ${
                     selectedLesson.completed
-                      ? 'bg-[var(--semantic-success-tint)] text-[#15803D]'
-                      : 'bg-[#22C55E] text-white hover:bg-emerald-600'
+                      ? 'bg-[var(--semantic-success-tint)] text-[var(--semantic-success)]'
+                      : 'bg-[var(--semantic-success-solid)] text-[var(--on-success-solid)] hover:bg-[var(--semantic-success-solid-hover)]'
                   }`}
                 >
                   <CheckCircle2 className="w-4 h-4" />
@@ -1073,7 +1073,7 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
 
       {/* Add Lesson Modal */}
       {addLessonOpen && (
-        <div className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-[var(--scrim)] backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-[var(--bg-surface)] rounded-[28px] shadow-2xl max-w-lg w-full overflow-hidden">
             <div className="px-6 py-5 border-b border-[var(--border-subtle)] flex items-center justify-between">
               <h3 className="text-base font-bold text-[var(--text-ink)]">Add Lesson</h3>

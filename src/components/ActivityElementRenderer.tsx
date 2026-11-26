@@ -81,7 +81,7 @@ export const ActivityElementRenderer: React.FC<ActivityElementRendererProps> = (
         onBuilderSelect ? 'cursor-pointer' : ''
       } ${
         builderSelected
-          ? 'border-[var(--brand-action)] ring-2 ring-indigo-100'
+          ? 'border-[var(--brand-action)] ring-2 ring-[var(--brand-action)]/20'
           : 'border-[var(--border-subtle)] hover:border-[var(--border-strong)]'
       }`}
     >
@@ -220,7 +220,7 @@ export const ActivityElementRenderer: React.FC<ActivityElementRendererProps> = (
       )}
 
       {element.type === 'video' && (
-        <div className="rounded-lg overflow-hidden border border-[var(--border-subtle)] bg-[#14181f] dark:bg-[#272e38] dark:border dark:border-[var(--border-strong)] text-white p-6 flex flex-col items-center justify-center gap-2.5 text-center">
+        <div className="rounded-lg overflow-hidden border border-[var(--border-subtle)] bg-[var(--control-dark)] dark:border dark:border-[var(--border-strong)] text-[var(--on-control-dark)] p-6 flex flex-col items-center justify-center gap-2.5 text-center">
           <button
             type="button"
             onClick={(e) => {
@@ -278,9 +278,9 @@ export const ActivityElementRenderer: React.FC<ActivityElementRendererProps> = (
             const isCorrect = optIdx === element.correctOptionIndex;
             let boxStyle = 'bg-[var(--bg-canvas)] border-[var(--border-subtle)] text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-3)]';
             if (showResults && isCorrect) {
-              boxStyle = 'bg-[var(--semantic-success-tint)] border-emerald-400 text-emerald-950';
+              boxStyle = 'bg-[var(--semantic-success-tint)] border-[var(--semantic-success)]/50 text-[var(--text-ink)]';
             } else if (showResults && picked && !isCorrect) {
-              boxStyle = 'bg-[var(--semantic-danger-tint)] border-[var(--semantic-danger)]/30 text-rose-950';
+              boxStyle = 'bg-[var(--semantic-danger-tint)] border-[var(--semantic-danger)]/40 text-[var(--text-ink)]';
             } else if (picked) {
               boxStyle = 'bg-[var(--brand-tint)] border-[var(--brand-action)] text-[var(--text-ink)]';
             }
@@ -336,7 +336,7 @@ export const ActivityElementRenderer: React.FC<ActivityElementRendererProps> = (
                     }}
                     disabled={idx === 0}
                     aria-label="Move item up"
-                    className="p-1 text-[var(--text-ink-3)] hover:text-[var(--text-ink)] disabled:text-gray-300"
+                    className="p-1 text-[var(--text-ink-3)] hover:text-[var(--text-ink)] disabled:opacity-35"
                   >
                     <ArrowUp className="w-3.5 h-3.5" />
                   </button>
@@ -348,7 +348,7 @@ export const ActivityElementRenderer: React.FC<ActivityElementRendererProps> = (
                     }}
                     disabled={idx === sortOrder.length - 1}
                     aria-label="Move item down"
-                    className="p-1 text-[var(--text-ink-3)] hover:text-[var(--text-ink)] disabled:text-gray-300"
+                    className="p-1 text-[var(--text-ink-3)] hover:text-[var(--text-ink)] disabled:opacity-35"
                   >
                     <ArrowDown className="w-3.5 h-3.5" />
                   </button>
@@ -474,7 +474,7 @@ export const ActivityElementRenderer: React.FC<ActivityElementRendererProps> = (
 
       {/* Results & Answer Key Footer */}
       {showResults && (element.explanation || element.answerKeyText || element.gapAnswers) && (
-        <div className="p-3.5 bg-[var(--semantic-success-tint)] border border-[var(--semantic-success)]/30 rounded-lg text-xs text-emerald-950 space-y-1">
+        <div className="p-3.5 bg-[var(--semantic-success-tint)] border border-[var(--semantic-success)]/30 rounded-lg text-xs text-[var(--text-ink)] space-y-1">
           <p className="font-semibold flex items-center gap-1.5">
             <CheckCircle2 className="w-3.5 h-3.5 text-[var(--semantic-success)]" />
             Answer Key & Explanation

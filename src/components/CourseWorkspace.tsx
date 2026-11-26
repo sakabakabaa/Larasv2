@@ -187,15 +187,15 @@ export const CourseWorkspace: React.FC<CourseWorkspaceProps> = ({
 
             <div className="flex items-center gap-4 text-[11px] font-medium text-[var(--text-ink-3)]">
               <span className="inline-flex items-center gap-1.5">
-                <span className="w-2.5 h-2.5 rounded-full bg-[#22C55E]" />
+                <span className="w-2.5 h-2.5 rounded-full bg-[var(--semantic-success)]" />
                 Done
               </span>
               <span className="inline-flex items-center gap-1.5">
-                <span className="w-2.5 h-2.5 rounded-full bg-[#F59E0B]" />
+                <span className="w-2.5 h-2.5 rounded-full bg-[var(--semantic-warning)]" />
                 Current
               </span>
               <span className="inline-flex items-center gap-1.5">
-                <span className="w-2.5 h-2.5 rounded-full bg-slate-300" />
+                <span className="w-2.5 h-2.5 rounded-full bg-[var(--border-strong)]" />
                 Up Next
               </span>
             </div>
@@ -211,9 +211,9 @@ export const CourseWorkspace: React.FC<CourseWorkspaceProps> = ({
             >
               <defs>
                 <linearGradient id="alderPathGrad" x1="0%" y1="0%" x2="100%" y2="0%">
-                  <stop offset="0%" stopColor="#22C55E" />
-                  <stop offset="55%" stopColor="#F59E0B" />
-                  <stop offset="100%" stopColor="#CBD5E1" />
+                  <stop offset="0%" stopColor="var(--semantic-success)" />
+                  <stop offset="55%" stopColor="var(--semantic-warning)" />
+                  <stop offset="100%" stopColor="var(--border-strong)" />
                 </linearGradient>
                 <filter id="nodeGlow" x="-40%" y="-40%" width="180%" height="180%">
                   <feGaussianBlur stdDeviation="4" result="blur" />
@@ -229,7 +229,8 @@ export const CourseWorkspace: React.FC<CourseWorkspaceProps> = ({
                   <path
                     d={svgCurvePath}
                     fill="none"
-                    stroke="rgba(255,255,255,0.85)"
+                    stroke="var(--bg-surface)"
+                    strokeOpacity="0.85"
                     strokeWidth="8"
                     strokeLinecap="round"
                   />
@@ -248,12 +249,12 @@ export const CourseWorkspace: React.FC<CourseWorkspaceProps> = ({
                 const isDone = lesson.completed;
                 const isCurrent =
                   !isDone && (idx === currentLessonIdx || (currentLessonIdx === -1 && idx === nodePositions.length - 1));
-                const fill = isDone ? '#22C55E' : isCurrent ? '#F59E0B' : '#94A3B8';
+                const fill = isDone ? 'var(--semantic-success)' : isCurrent ? 'var(--semantic-warning)' : 'var(--text-ink-3)';
                 const halo = isDone
-                  ? 'rgba(34,197,94,0.22)'
+                  ? 'var(--semantic-success-tint)'
                   : isCurrent
-                  ? 'rgba(245,158,11,0.28)'
-                  : 'rgba(148,163,184,0.18)';
+                  ? 'var(--semantic-warning-tint)'
+                  : 'var(--bg-surface-3)';
 
                 return (
                   <g
@@ -285,10 +286,10 @@ export const CourseWorkspace: React.FC<CourseWorkspaceProps> = ({
                   >
                     {/* Soft glow halo */}
                     <circle r={isCurrent ? 22 : 18} fill={halo} />
-                    {/* Crisp white outer node disc */}
+                    {/* Crisp surface outer node disc */}
                     <circle
                       r="14"
-                      fill="#FFFFFF"
+                      fill="var(--bg-surface)"
                       filter="url(#nodeGlow)"
                     />
                     {/* Status core dot */}
@@ -298,14 +299,14 @@ export const CourseWorkspace: React.FC<CourseWorkspaceProps> = ({
                     <text
                       y={y < 85 ? -24 : 32}
                       textAnchor="middle"
-                      className="fill-slate-800 text-[11px] font-semibold"
+                      className="fill-[var(--text-ink)] text-[11px] font-semibold"
                     >
                       Week {lesson.week}
                     </text>
                     <text
                       y={y < 85 ? -10 : 46}
                       textAnchor="middle"
-                      className="fill-slate-500 text-[10px] font-medium"
+                      className="fill-[var(--text-ink-3)] text-[10px] font-medium"
                     >
                       {lesson.title.length > 20
                         ? `${lesson.title.slice(0, 19)}…`
@@ -342,11 +343,11 @@ export const CourseWorkspace: React.FC<CourseWorkspaceProps> = ({
                   }`}
                 >
                   {lesson.completed ? (
-                    <Check className="w-3.5 h-3.5 text-[#22C55E]" />
+                    <Check className="w-3.5 h-3.5 text-[var(--semantic-success)]" />
                   ) : (
                     <span
                       className={`w-2 h-2 rounded-full ${
-                        isCurrent ? 'bg-[#F59E0B]' : 'bg-slate-300'
+                        isCurrent ? 'bg-[var(--semantic-warning)]' : 'bg-[var(--border-strong)]'
                       }`}
                     />
                   )}
@@ -420,7 +421,7 @@ export const CourseWorkspace: React.FC<CourseWorkspaceProps> = ({
                   className={`px-1.5 py-0.5 rounded-full text-[10px] font-mono-tabular font-bold ${
                     isActive
                       ? 'bg-white/20 text-white'
-                      : 'bg-[var(--semantic-success-tint)] text-[#22C55E]'
+                      : 'bg-[var(--semantic-success-tint)] text-[var(--semantic-success)]'
                   }`}
                 >
                   LIVE
