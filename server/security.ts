@@ -210,6 +210,33 @@ export class SlidingWindowRateLimiter {
     return { allowed: true, remaining: minRemaining, retryAfterSeconds: 0 };
   }
 
+  /**
+   * Checks whether any of the keys is already at capacity without consuming a slot.
+   */
+  peekAll(keys: string[], maxAttempts: number, windowMs: number): RateLimitResult {
+    const now = this.nowFn();
+    const uniqueKeys = Array.from(new Set(keys.filter(Boolean)));
+    let maxRetry = 0;
+    let minRemaining = maxAttempts;
+
+    for (const key of uniqueKeys) {
+      const active = (this.store.get(key) ?? []).filter((ts) => now - ts < windowMs);
+      this.store.set(key, active);
+      if (active.length >= maxAttempts) {
+        const oldest = active[0];
+        const retry = Math.max(1, Math.ceil((windowMs - (now - oldest)) / 1000));
+        if (retry > maxRetry) maxRetry = retry;
+      }
+      const rem = Math.max(0, maxAttempts - active.length);
+      if (rem < minRemaining) minRemaining = rem;
+    }
+
+    if (maxRetry > 0) {
+      return { allowed: false, remaining: 0, retryAfterSeconds: maxRetry };
+    }
+    return { allowed: true, remaining: minRemaining, retryAfterSeconds: 0 };
+  }
+
   clear(key: string): void {
     this.store.delete(key);
   }
@@ -221,6 +248,8 @@ export class SlidingWindowRateLimiter {
 
 export const LOGIN_RATE_LIMIT_MAX = 300;
 export const LOGIN_RATE_LIMIT_WINDOW_MS = 5 * 60 * 1000;
+export const STEP_UP_RATE_LIMIT_MAX = 10;
+export const STEP_UP_RATE_LIMIT_WINDOW_MS = 15 * 60 * 1000;
 
 const defaultLimiter = new SlidingWindowRateLimiter();
 
@@ -238,8 +267,62 @@ export function checkLoginRateLimit(clientIp: string, identifier: string): RateL
   return defaultLimiter.consumeAll([ipKey, idKey], LOGIN_RATE_LIMIT_MAX, LOGIN_RATE_LIMIT_WINDOW_MS);
 }
 
+export function peekStepUpRateLimit(actorId: string, clientIp: string): RateLimitResult {
+  const actorKey = `stepup:actor:${actorId}`;
+  const ipKey = `stepup:ip:${normalizeIp(clientIp)}`;
+  return defaultLimiter.peekAll([actorKey, ipKey], STEP_UP_RATE_LIMIT_MAX, STEP_UP_RATE_LIMIT_WINDOW_MS);
+}
+
+export function recordStepUpFailure(actorId: string, clientIp: string): RateLimitResult {
+  const actorKey = `stepup:actor:${actorId}`;
+  const ipKey = `stepup:ip:${normalizeIp(clientIp)}`;
+  return defaultLimiter.consumeAll([actorKey, ipKey], STEP_UP_RATE_LIMIT_MAX, STEP_UP_RATE_LIMIT_WINDOW_MS);
+}
+
+export function clearStepUpRateLimit(actorId: string): void {
+  defaultLimiter.clear(`stepup:actor:${actorId}`);
+}
+
 export function clearRateLimit(key: string): void {
   defaultLimiter.clear(key);
+}
+
+export function maskEmail(email: string): string {
+  const clean = email.trim();
+  const atIdx = clean.indexOf('@');
+  if (atIdx <= 0) return '***';
+  const local = clean.slice(0, atIdx);
+  const domain = clean.slice(atIdx + 1);
+  const prefix = local.length <= 2 ? local.slice(0, 1) : local.slice(0, 2);
+  return `${prefix}***@${domain}`;
+}
+
+export function generateTemporaryPassword(): string {
+  // 16-char high-entropy password with mixed upper/lower/digits/symbols
+  const upper = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
+  const lower = 'abcdefghijkmnopqrstuvwxyz';
+  const digits = '23456789';
+  const symbols = '!@#$%^&*-_';
+  const all = upper + lower + digits + symbols;
+  const bytes = crypto.randomBytes(16);
+  const chars = [
+    upper[bytes[0] % upper.length],
+    lower[bytes[1] % lower.length],
+    digits[bytes[2] % digits.length],
+    symbols[bytes[3] % symbols.length],
+  ];
+  for (let i = 4; i < 16; i++) {
+    chars.push(all[bytes[i] % all.length]);
+  }
+  // Fisher-Yates shuffle with additional random bytes
+  const shuffleBytes = crypto.randomBytes(chars.length);
+  for (let i = chars.length - 1; i > 0; i--) {
+    const j = shuffleBytes[i] % (i + 1);
+    const tmp = chars[i];
+    chars[i] = chars[j];
+    chars[j] = tmp;
+  }
+  return chars.join('');
 }
 
 // ==========================================

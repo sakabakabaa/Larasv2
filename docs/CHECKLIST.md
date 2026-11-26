@@ -247,7 +247,7 @@ Spec: [ADMIN-ROLE-PLAN.md](ADMIN-ROLE-PLAN.md)
 
 ### P2: Two-mode impersonation, step-up auth, and credential revert
 - [x] Migration `0010` (`sessions` impersonation + `step_up_verified_at` columns, `credential_change_notices` 24h revert table, `acted_by_admin` stamps on `submissions`/`chat_messages`/`guest_support_messages`) and `req.authActor` vs `req.authUser` split
-- [~] Server impersonation engine (`Lihat` read-only guard blocking mutations with `403 IMPERSONATION_READ_ONLY`, `Kendali penuh` internal state transitions with step-up + reason + 15m default timer, 5m step-up TTL checks, per-request expiry `409 IMPERSONATION_EXPIRED` / auto-exit, idempotency actor scoping, WebSocket read-only/expiry enforcement, `IMPERSONATION_ENABLED` flag, and `AsyncLocalStorage` `acted_by_admin` stamping; P2.3 HTTP routes + email notices/24h revert endpoint pending)
+- [x] Server impersonation engine & P2.3 HTTP endpoints (`Lihat` read-only guard blocking mutations with `403 IMPERSONATION_READ_ONLY`, `/api/admin/step-up` with 5m TTL & 10/15m rate limit, `/api/admin/impersonation/{start,upgrade,stop}`, `/api/admin/users/:userId/{email,password,deactivate,reactivate,recovery-reset}`, Bahasa Indonesia credential notices with `<APP_BASE_URL>/?revertCredential=<token>`, public 24h single-use `/api/auth/revert-credential-change` + `/preview`, `GET /api/auth/admin-access`, `AsyncLocalStorage` `acted_by_admin` stamping, and `IMPERSONATION_ENABLED` kill switch)
 - [ ] Client fixed `ImpersonationBar` (`z-[80]`, `--impersonation-bar-h`, countdown, upgrade/exit) above all modals/drawers + `BroadcastChannel` sync + `swrCache` reset
 
 ### P3: CRM dashboard, User 360, and ticket pipeline

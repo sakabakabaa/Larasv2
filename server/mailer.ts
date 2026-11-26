@@ -79,3 +79,123 @@ export async function sendEmailVerificationEmail(params: {
     ].join('\n'),
   });
 }
+
+export type CredentialChangeKind =
+  | 'email'
+  | 'password'
+  | 'recovery_email'
+  | 'recovery_reset'
+  | 'deactivate';
+
+function describeChangeKindId(kind: CredentialChangeKind): string {
+  switch (kind) {
+    case 'email':
+      return 'perubahan alamat email utama';
+    case 'password':
+      return 'perubahan kata sandi';
+    case 'recovery_email':
+      return 'perubahan email pemulihan';
+    case 'recovery_reset':
+      return 'penghapusan email pemulihan';
+    case 'deactivate':
+      return 'penonaktifan akun';
+  }
+}
+
+function subjectForChangeKindId(kind: CredentialChangeKind): string {
+  switch (kind) {
+    case 'email':
+      return 'LARAS — Pemberitahuan Perubahan Alamat Email Akun';
+    case 'password':
+      return 'LARAS — Pemberitahuan Perubahan Kata Sandi Akun';
+    case 'recovery_email':
+      return 'LARAS — Pemberitahuan Perubahan Email Pemulihan Akun';
+    case 'recovery_reset':
+      return 'LARAS — Pemberitahuan Penghapusan Email Pemulihan Akun';
+    case 'deactivate':
+      return 'LARAS — Pemberitahuan Penonaktifan Akun';
+  }
+}
+
+export async function sendCredentialChangeNoticeEmail(params: {
+  to: string;
+  recipientName: string;
+  changeKind: CredentialChangeKind;
+  adminDisplayName: string;
+  changedAtIso: string;
+  reason?: string | null;
+  revertUrl: string;
+  validHours?: number;
+}): Promise<void> {
+  const validHours = params.validHours ?? 24;
+  const actionLabel = describeChangeKindId(params.changeKind);
+  const lines = [
+    `Halo ${params.recipientName},`,
+    '',
+    `Administrator (${params.adminDisplayName}) telah melakukan ${actionLabel} pada akun LARAS (laraslernen.com) Anda pada ${params.changedAtIso}.`,
+  ];
+  if (params.reason) {
+    lines.push(`Alasan: ${params.reason}`);
+  }
+  lines.push(
+    '',
+    'Untuk menjaga keamanan akun Anda, seluruh sesi masuk aktif telah dihentikan.',
+    '',
+    `Jika ini bukan tindakan yang Anda harapkan atau tidak Anda setujui, segera pulihkan akun Anda melalui tautan sekali pakai berikut dalam waktu ${validHours} jam:`,
+    params.revertUrl,
+    '',
+    `Tautan pemulihan ini hanya berlaku satu kali dan kedaluwarsa setelah ${validHours} jam.`
+  );
+
+  await getMailer().sendMail({
+    to: params.to,
+    subject: subjectForChangeKindId(params.changeKind),
+    text: lines.join('\n'),
+  });
+}
+
+export async function sendEmailChangedInfoToNewAddress(params: {
+  to: string;
+  recipientName: string;
+  adminDisplayName: string;
+  changedAtIso: string;
+}): Promise<void> {
+  await getMailer().sendMail({
+    to: params.to,
+    subject: 'LARAS — Alamat Email Akun Anda Telah Diperbarui',
+    text: [
+      `Halo ${params.recipientName},`,
+      '',
+      `Administrator (${params.adminDisplayName}) telah memperbarui alamat email utama akun LARAS (laraslernen.com) Anda ke alamat ini pada ${params.changedAtIso}.`,
+      '',
+      'Jika Anda tidak mengenali atau tidak meminta perubahan ini, segera hubungi administrator platform. Tautan pemulihan terpisah telah dikirimkan ke alamat email sebelumnya.',
+    ].join('\n'),
+  });
+}
+
+export async function sendAccountReactivatedEmail(params: {
+  to: string;
+  recipientName: string;
+  adminDisplayName: string;
+  changedAtIso: string;
+  reason?: string | null;
+}): Promise<void> {
+  const lines = [
+    `Halo ${params.recipientName},`,
+    '',
+    `Administrator (${params.adminDisplayName}) telah mengaktifkan kembali akun LARAS (laraslernen.com) Anda pada ${params.changedAtIso}.`,
+  ];
+  if (params.reason) {
+    lines.push(`Alasan: ${params.reason}`);
+  }
+  lines.push(
+    '',
+    'Anda sekarang dapat masuk kembali ke akun LARAS Anda. Jika Anda tidak mengenali aktivitas ini, segera hubungi administrator platform.'
+  );
+
+  await getMailer().sendMail({
+    to: params.to,
+    subject: 'LARAS — Akun Anda Telah Diaktifkan Kembali',
+    text: lines.join('\n'),
+  });
+}

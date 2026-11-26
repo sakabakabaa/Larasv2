@@ -26,6 +26,7 @@ function isSecretBearingRoute(url: string): boolean {
   if (pathOnly === '/api/roster/reissue-passwords') return true;
   if (/^\/api\/roster\/student\/[^/]+\/(reset-link|reissue-password)$/.test(pathOnly)) return true;
   if (/^\/api\/chat\/threads\/[^/]+\/reset-link$/.test(pathOnly)) return true;
+  if (/^\/api\/admin\/users\/[^/]+\/password$/.test(pathOnly)) return true;
   return false;
 }
 

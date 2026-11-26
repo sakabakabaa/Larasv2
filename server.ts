@@ -8,14 +8,26 @@ import { WebSocketServer, WebSocket } from 'ws';
 import { assertStartupConfig, getServerConfig } from './server/config.ts';
 import { checkDatabaseHealth, runMigrations } from './server/db/client.ts';
 import { runOneTimeSeedIfEnabled } from './server/db/seed.ts';
-import { sendEmailVerificationEmail, sendPasswordResetEmail } from './server/mailer.ts';
+import {
+  sendAccountReactivatedEmail,
+  sendCredentialChangeNoticeEmail,
+  sendEmailChangedInfoToNewAddress,
+  sendEmailVerificationEmail,
+  sendPasswordResetEmail,
+} from './server/mailer.ts';
 import {
   checkLoginRateLimit,
   checkRateLimit,
   clearRateLimit,
+  clearStepUpRateLimit,
   extractTrustedClientIp,
+  maskEmail,
   parseCookies,
+  peekStepUpRateLimit,
+  recordStepUpFailure,
+  sha256Hex,
   verifyPassword,
+  verifyPasswordWithUpgrade,
 } from './server/security.ts';
 import { validateProviderEndpointUrl, validateProviderHost } from './server/ai/hostGuard.ts';
 import { fetchModelCatalog } from './server/ai/modelCatalog.ts';
@@ -37,11 +49,17 @@ import { idempotencyMiddleware } from './server/middleware/idempotency.ts';
 import { runWithRequestActorContext } from './server/requestContext.ts';
 import {
   ImpersonationError,
+  STEP_UP_MAX_AGE_MS,
   isReadOnlyImpersonationAllowed,
+  recordStepUp,
   requireRecentStepUp,
+  startImpersonation,
+  stopImpersonation,
+  upgradeToFull,
 } from './server/impersonation.ts';
 import * as usersRepo from './server/repositories/usersRepo.ts';
 import * as sessionsRepo from './server/repositories/sessionsRepo.ts';
+import * as credentialNoticesRepo from './server/repositories/credentialNoticesRepo.ts';
 import * as coursesRepo from './server/repositories/coursesRepo.ts';
 import * as enrollmentsRepo from './server/repositories/enrollmentsRepo.ts';
 import * as assignmentsRepo from './server/repositories/assignmentsRepo.ts';
@@ -160,7 +178,8 @@ function getTrustedClientIp(req: Request): string {
 }
 
 function getPublicBaseUrl(req: Request): string {
-  if (serverConfig.appBaseUrl) return serverConfig.appBaseUrl.replace(/\/+$/, '');
+  const configuredBaseUrl = getServerConfig().appBaseUrl;
+  if (configuredBaseUrl) return configuredBaseUrl.replace(/\/+$/, '');
   const host = (req.headers['x-forwarded-host'] as string) || req.headers.host || 'localhost:3000';
   const proto = (req.headers['x-forwarded-proto'] as string) || req.protocol || 'https';
   return `${proto}://${host}`;
@@ -264,6 +283,7 @@ const IMPERSONATION_EXPIRY_BYPASS_PATHS = new Set([
   '/health',
   '/auth/session',
   '/auth/logout',
+  '/admin/impersonation/stop',
 ]);
 
 function impersonationGuard(req: AuthedRequest, res: Response, next: NextFunction) {
@@ -307,6 +327,8 @@ const MUST_CHANGE_PW_ALLOWED_PATHS = new Set([
   '/auth/logout',
   '/auth/reset-password',
   '/auth/verify-email',
+  '/auth/revert-credential-change',
+  '/auth/revert-credential-change/preview',
   '/admin/impersonation/stop',
   '/admin/impersonation/upgrade',
   '/admin/step-up',
@@ -491,6 +513,7 @@ app.get('/api/auth/session', async (req: AuthedRequest, res, next) => {
         user: null,
         actor: null,
         impersonation: null,
+        stepUpActiveUntil: null,
       });
     }
     const impersonationPayload =
@@ -504,6 +527,12 @@ app.get('/api/auth/session', async (req: AuthedRequest, res, next) => {
             actor: { id: req.authActor.id, name: req.authActor.name },
           }
         : null;
+    const stepUpActiveUntil =
+      req.authActor?.role === 'admin' &&
+      req.stepUpVerifiedAt &&
+      Date.now() - req.stepUpVerifiedAt.getTime() <= STEP_UP_MAX_AGE_MS
+        ? new Date(req.stepUpVerifiedAt.getTime() + STEP_UP_MAX_AGE_MS).toISOString()
+        : null;
     return res.json({
       authenticated: true,
       workspaceClaimed: claimed,
@@ -512,6 +541,7 @@ app.get('/api/auth/session', async (req: AuthedRequest, res, next) => {
       user: usersRepo.sanitizeUser(req.authUser),
       actor: req.impersonation?.active && req.authActor ? usersRepo.sanitizeUser(req.authActor) : null,
       impersonation: impersonationPayload,
+      stepUpActiveUntil,
       ...(req.impersonationExpired ? { impersonationExpired: true } : {}),
       ...(req.impersonationEnded ? { impersonationEnded: true } : {}),
     });
@@ -746,6 +776,8 @@ app.post('/api/auth/recovery-email', requireAuth, async (req: AuthedRequest, res
       return res.status(400).json({ error: 'Enter a valid email address.' });
     }
 
+    const prevRecoveryEmail = user.recoveryEmail ?? null;
+    const prevRecoveryEmailVerified = user.recoveryEmailVerified ?? false;
     const updated = await usersRepo.setPendingRecoveryEmail(user.id, clean);
     if (!updated) return res.status(404).json({ error: 'Account not found.' });
 
@@ -759,13 +791,35 @@ app.post('/api/auth/recovery-email', requireAuth, async (req: AuthedRequest, res
       purpose: 'recovery_email',
     });
 
+    if (req.impersonation?.active && req.authActor) {
+      const { rawRevertToken } = await credentialNoticesRepo.recordImpersonatedCredentialNotice({
+        targetUserId: updated.id,
+        admin: req.authActor,
+        changeKind: 'recovery_email',
+        previousRecoveryEmail: prevRecoveryEmail,
+        previousRecoveryEmailVerified: prevRecoveryEmailVerified,
+        reason: req.impersonation.reason,
+        revokeTargetSessions: true,
+      });
+      const revertUrl = `${getPublicBaseUrl(req)}/?revertCredential=${encodeURIComponent(rawRevertToken)}`;
+      await sendCredentialChangeNoticeEmail({
+        to: updated.email,
+        recipientName: updated.name,
+        changeKind: 'recovery_email',
+        adminDisplayName: req.authActor.name,
+        changedAtIso: new Date().toISOString(),
+        reason: req.impersonation.reason,
+        revertUrl,
+      });
+    }
+
     await auditRepo.appendAudit({
       category: 'auth',
       actorId: updated.id,
       actorName: updated.name,
       actorRole: updated.role,
       action: 'Recovery Email Verification Sent',
-      target: clean,
+      target: maskEmail(clean),
       targetId: updated.id,
       details: 'Dispatched single-use verification link for recovery email.',
     });
@@ -853,14 +907,17 @@ app.post('/api/auth/change-password', requireAuth, async (req: AuthedRequest, re
       await requireRecentStepUp(req.authSession.id);
     }
     const user = req.authUser!;
-    const { currentPassword, newPassword } = req.body as {
+    const { currentPassword, newPassword } = (req.body ?? {}) as {
       currentPassword?: string;
       newPassword?: string;
     };
+    const isFullImpersonation = Boolean(
+      req.impersonation?.active && req.impersonation.mode === 'full' && req.authActor
+    );
     if (!newPassword || newPassword.length < 8) {
       return res.status(400).json({ error: 'New password must be at least 8 characters.' });
     }
-    if (!user.mustChangePassword) {
+    if (!user.mustChangePassword && !isFullImpersonation) {
       if (
         !currentPassword ||
         !user.passwordHash ||
@@ -870,8 +927,35 @@ app.post('/api/auth/change-password', requireAuth, async (req: AuthedRequest, re
       }
     }
 
+    const prevHash = user.passwordHash ?? null;
+    const prevAlgo = user.passwordHashAlgo ?? null;
+    const noticeEmail =
+      user.recoveryEmail && user.recoveryEmailVerified ? user.recoveryEmail : user.email;
+
     const updated = await usersRepo.updateUserPassword(user.id, newPassword, false);
     if (!updated) return res.status(404).json({ error: 'Account not found.' });
+
+    if (isFullImpersonation && req.authActor) {
+      const { rawRevertToken } = await credentialNoticesRepo.recordImpersonatedCredentialNotice({
+        targetUserId: updated.id,
+        admin: req.authActor,
+        changeKind: 'password',
+        previousPasswordHash: prevHash,
+        previousPasswordHashAlgo: prevAlgo,
+        reason: req.impersonation?.reason ?? null,
+        revokeTargetSessions: true,
+      });
+      const revertUrl = `${getPublicBaseUrl(req)}/?revertCredential=${encodeURIComponent(rawRevertToken)}`;
+      await sendCredentialChangeNoticeEmail({
+        to: noticeEmail,
+        recipientName: updated.name,
+        changeKind: 'password',
+        adminDisplayName: req.authActor.name,
+        changedAtIso: new Date().toISOString(),
+        reason: req.impersonation?.reason ?? null,
+        revertUrl,
+      });
+    }
 
     await auditRepo.appendAudit({
       category: 'auth',
@@ -894,7 +978,7 @@ app.patch('/api/auth/settings', requireAuth, async (req: AuthedRequest, res, nex
   try {
     const user = req.authUser!;
     const { name, language, recoveryEmail, recoveryPromptDismissed, welcomeTourSeen } =
-      req.body as {
+      (req.body ?? {}) as {
         name?: string;
         language?: 'id' | 'en' | 'de';
         recoveryEmail?: string;
@@ -917,6 +1001,9 @@ app.patch('/api/auth/settings', requireAuth, async (req: AuthedRequest, res, nex
     ) {
       return res.status(400).json({ error: 'Enter a valid recovery email address.' });
     }
+
+    const prevRecoveryEmail = user.recoveryEmail ?? null;
+    const prevRecoveryEmailVerified = user.recoveryEmailVerified ?? false;
 
     const result = await usersRepo.updateUserSettings(user.id, {
       name,
@@ -945,7 +1032,127 @@ app.patch('/api/auth/settings', requireAuth, async (req: AuthedRequest, res, nex
       verificationSent = true;
     }
 
+    if (
+      typeof recoveryEmail === 'string' &&
+      result.recoveryEmailChanged &&
+      req.impersonation?.active &&
+      req.authActor
+    ) {
+      const { rawRevertToken } = await credentialNoticesRepo.recordImpersonatedCredentialNotice({
+        targetUserId: result.user.id,
+        admin: req.authActor,
+        changeKind: 'recovery_email',
+        previousRecoveryEmail: prevRecoveryEmail,
+        previousRecoveryEmailVerified: prevRecoveryEmailVerified,
+        reason: req.impersonation.reason,
+        revokeTargetSessions: true,
+      });
+      const revertUrl = `${getPublicBaseUrl(req)}/?revertCredential=${encodeURIComponent(rawRevertToken)}`;
+      await sendCredentialChangeNoticeEmail({
+        to: result.user.email,
+        recipientName: result.user.name,
+        changeKind: 'recovery_email',
+        adminDisplayName: req.authActor.name,
+        changedAtIso: new Date().toISOString(),
+        reason: req.impersonation.reason,
+        revertUrl,
+      });
+    }
+
     return res.json({ user: usersRepo.sanitizeUser(result.user), verificationSent });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.get('/api/auth/admin-access', requireAuth, async (req: AuthedRequest, res, next) => {
+  try {
+    const entries = await credentialNoticesRepo.listUserAdminAccessHistory(req.authUser!.id);
+    return res.json({ entries });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.post('/api/auth/revert-credential-change/preview', async (req, res, next) => {
+  try {
+    const clientIp = getTrustedClientIp(req);
+    const rlIp = checkRateLimit(`revert-preview:ip:${clientIp}`, 30, 15 * 60 * 1000);
+    if (!rlIp.allowed) {
+      res.setHeader('Retry-After', String(rlIp.retryAfterSeconds));
+      return res.status(429).json({
+        error: `Terlalu banyak percobaan. Coba lagi dalam ${rlIp.retryAfterSeconds} detik.`,
+        code: 'REVERT_RATE_LIMITED',
+        retryAfterSeconds: rlIp.retryAfterSeconds,
+      });
+    }
+    if (!isPlainObject(req.body)) {
+      return res.status(400).json({ error: 'Isi permintaan tidak valid.', code: 'INVALID_BODY' });
+    }
+    const token = credentialNoticesRepo.validateRevertTokenFormat(req.body.token);
+    const preview = await credentialNoticesRepo.previewCredentialRevertToken(token);
+    if (!preview.ok) {
+      return res.status(preview.status).json({
+        valid: false,
+        code: preview.code,
+        error: preview.error,
+      });
+    }
+    return res.json({
+      valid: true,
+      changeKind: preview.changeKind,
+      maskedEmail: preview.maskedEmail,
+      createdAt: preview.createdAt,
+      expiresAt: preview.expiresAt,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.post('/api/auth/revert-credential-change', async (req, res, next) => {
+  try {
+    const clientIp = getTrustedClientIp(req);
+    const rlIp = checkRateLimit(`revert:ip:${clientIp}`, 20, 15 * 60 * 1000);
+    if (!rlIp.allowed) {
+      res.setHeader('Retry-After', String(rlIp.retryAfterSeconds));
+      return res.status(429).json({
+        error: `Terlalu banyak percobaan pemulihan. Coba lagi dalam ${rlIp.retryAfterSeconds} detik.`,
+        code: 'REVERT_RATE_LIMITED',
+        retryAfterSeconds: rlIp.retryAfterSeconds,
+      });
+    }
+    if (!isPlainObject(req.body)) {
+      return res.status(400).json({ error: 'Isi permintaan tidak valid.', code: 'INVALID_BODY' });
+    }
+    const token = credentialNoticesRepo.validateRevertTokenFormat(req.body.token);
+    const rlTok = checkRateLimit(`revert:tok:${sha256Hex(token)}`, 10, 15 * 60 * 1000);
+    if (!rlTok.allowed) {
+      res.setHeader('Retry-After', String(rlTok.retryAfterSeconds));
+      return res.status(429).json({
+        error: `Terlalu banyak percobaan untuk tautan ini. Coba lagi dalam ${rlTok.retryAfterSeconds} detik.`,
+        code: 'REVERT_TOKEN_RATE_LIMITED',
+        retryAfterSeconds: rlTok.retryAfterSeconds,
+      });
+    }
+
+    const outcome = await credentialNoticesRepo.consumeCredentialRevertToken(token);
+    if (!outcome.ok) {
+      return res.status(outcome.status).json({
+        ok: false,
+        code: outcome.code,
+        error: outcome.error,
+      });
+    }
+
+    clearSessionCookie(res);
+    return res.json({
+      ok: true,
+      changeKind: outcome.changeKind,
+      maskedEmail: outcome.maskedEmail,
+      sessionsRevoked: outcome.sessionsRevoked,
+      impersonationsCleared: outcome.impersonationsCleared,
+    });
   } catch (err) {
     next(err);
   }
@@ -5334,12 +5541,548 @@ app.post('/api/audit', requireAuth, requireAdmin, async (req: AuthedRequest, res
   }
 });
 
+// ==========================================
+// 12. ADMIN STEP-UP, IMPERSONATION & ACCOUNT CONTROL
+// ==========================================
+async function verifyActorStepUpPassword(
+  req: AuthedRequest,
+  res: Response,
+  password: string
+): Promise<Date | null> {
+  const actor = req.authActor!;
+  const session = req.authSession!;
+  const clientIp = getTrustedClientIp(req);
+
+  const rl = peekStepUpRateLimit(actor.id, clientIp);
+  if (!rl.allowed) {
+    res.setHeader('Retry-After', String(rl.retryAfterSeconds));
+    res.status(429).json({
+      error: `Terlalu banyak percobaan verifikasi ulang. Coba lagi dalam ${rl.retryAfterSeconds} detik.`,
+      code: 'STEP_UP_RATE_LIMITED',
+      retryAfterSeconds: rl.retryAfterSeconds,
+    });
+    return null;
+  }
+
+  if (!actor.passwordHash) {
+    recordStepUpFailure(actor.id, clientIp);
+    res.status(401).json({
+      error: 'Kata sandi administrator tidak sesuai.',
+      code: 'INVALID_PASSWORD',
+    });
+    return null;
+  }
+
+  const check = verifyPasswordWithUpgrade(password, actor.passwordHash, actor.passwordHashAlgo);
+  if (!check.valid) {
+    recordStepUpFailure(actor.id, clientIp);
+    res.status(401).json({
+      error: 'Kata sandi administrator tidak sesuai.',
+      code: 'INVALID_PASSWORD',
+    });
+    return null;
+  }
+
+  if (check.needsRehash) {
+    await usersRepo.updateUserPassword(actor.id, password, actor.mustChangePassword);
+  }
+
+  clearStepUpRateLimit(actor.id);
+  return await recordStepUp(session.id);
+}
+
+app.post('/api/admin/step-up', requireAuth, requireActorAdmin, async (req: AuthedRequest, res, next) => {
+  try {
+    if (!isPlainObject(req.body) || typeof req.body.password !== 'string' || !req.body.password) {
+      return res.status(400).json({
+        error: 'Kata sandi administrator wajib diisi.',
+        code: 'PASSWORD_REQUIRED',
+      });
+    }
+    const verifiedAt = await verifyActorStepUpPassword(req, res, req.body.password);
+    if (!verifiedAt) return;
+
+    return res.json({
+      ok: true,
+      stepUpVerifiedAt: verifiedAt.toISOString(),
+      stepUpExpiresAt: new Date(verifiedAt.getTime() + STEP_UP_MAX_AGE_MS).toISOString(),
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.post(
+  '/api/admin/impersonation/start',
+  requireAuth,
+  requireAdmin,
+  requireActorAdmin,
+  async (req: AuthedRequest, res, next) => {
+    try {
+      const actor = req.authActor!;
+      const rl = checkRateLimit(`imp-start:${actor.id}`, 30, 15 * 60 * 1000);
+      if (!rl.allowed) {
+        res.setHeader('Retry-After', String(rl.retryAfterSeconds));
+        return res.status(429).json({
+          error: `Terlalu banyak permintaan penyamaran. Coba lagi dalam ${rl.retryAfterSeconds} detik.`,
+          code: 'IMPERSONATION_RATE_LIMITED',
+          retryAfterSeconds: rl.retryAfterSeconds,
+        });
+      }
+
+      if (!isPlainObject(req.body)) {
+        return res.status(400).json({ error: 'Isi permintaan tidak valid.', code: 'INVALID_BODY' });
+      }
+      const targetUserId = typeof req.body.userId === 'string' ? req.body.userId.trim() : '';
+      if (!targetUserId) {
+        return res.status(400).json({ error: 'ID pengguna target wajib diisi.', code: 'INVALID_TARGET' });
+      }
+
+      const rawMode = req.body.mode;
+      if (rawMode !== undefined && rawMode !== 'view' && rawMode !== 'full') {
+        return res.status(400).json({ error: 'Mode penyamaran harus "view" atau "full".', code: 'INVALID_MODE' });
+      }
+      const mode: 'view' | 'full' = rawMode === 'full' ? 'full' : 'view';
+
+      const inlinePassword =
+        typeof req.body.adminPassword === 'string'
+          ? req.body.adminPassword
+          : typeof req.body.password === 'string'
+          ? req.body.password
+          : undefined;
+      if (mode === 'full' && inlinePassword !== undefined) {
+        if (!inlinePassword) {
+          return res.status(400).json({
+            error: 'Kata sandi administrator wajib diisi.',
+            code: 'PASSWORD_REQUIRED',
+          });
+        }
+        const verifiedAt = await verifyActorStepUpPassword(req, res, inlinePassword);
+        if (!verifiedAt) return;
+      }
+
+      const ttlMinutes =
+        typeof req.body.ttlMinutes === 'number'
+          ? req.body.ttlMinutes
+          : typeof req.body.durationMinutes === 'number'
+          ? req.body.durationMinutes
+          : undefined;
+
+      const result = await startImpersonation({
+        sessionId: req.authSession!.id,
+        adminId: actor.id,
+        targetUserId,
+        mode,
+        reason: typeof req.body.reason === 'string' ? req.body.reason : '',
+        ticketRef: typeof req.body.ticketRef === 'string' ? req.body.ticketRef : null,
+        ttlMinutes,
+        confirmDeactivated: Boolean(req.body.confirmDeactivated),
+      });
+
+      const targetUser = await usersRepo.findUserById(result.targetUserId);
+      if (!targetUser) {
+        return res.status(404).json({ error: 'Akun pengguna target tidak ditemukan.', code: 'TARGET_NOT_FOUND' });
+      }
+
+      return res.json({
+        ok: true,
+        user: usersRepo.sanitizeUser(targetUser),
+        actor: usersRepo.sanitizeUser(actor),
+        impersonation: {
+          active: true,
+          mode: result.mode,
+          expiresAt: result.expiresAt.toISOString(),
+          reason: result.reason,
+          ticketRef: result.ticketRef,
+          actor: { id: actor.id, name: actor.name },
+        },
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+app.post(
+  '/api/admin/impersonation/upgrade',
+  requireAuth,
+  requireActorAdmin,
+  async (req: AuthedRequest, res, next) => {
+    try {
+      const actor = req.authActor!;
+      const rl = checkRateLimit(`imp-upgrade:${actor.id}`, 30, 15 * 60 * 1000);
+      if (!rl.allowed) {
+        res.setHeader('Retry-After', String(rl.retryAfterSeconds));
+        return res.status(429).json({
+          error: `Terlalu banyak permintaan peningkatan mode. Coba lagi dalam ${rl.retryAfterSeconds} detik.`,
+          code: 'IMPERSONATION_RATE_LIMITED',
+          retryAfterSeconds: rl.retryAfterSeconds,
+        });
+      }
+
+      if (!isPlainObject(req.body)) {
+        return res.status(400).json({ error: 'Isi permintaan tidak valid.', code: 'INVALID_BODY' });
+      }
+
+      const inlinePassword =
+        typeof req.body.adminPassword === 'string'
+          ? req.body.adminPassword
+          : typeof req.body.password === 'string'
+          ? req.body.password
+          : undefined;
+      if (inlinePassword !== undefined) {
+        if (!inlinePassword) {
+          return res.status(400).json({
+            error: 'Kata sandi administrator wajib diisi.',
+            code: 'PASSWORD_REQUIRED',
+          });
+        }
+        const verifiedAt = await verifyActorStepUpPassword(req, res, inlinePassword);
+        if (!verifiedAt) return;
+      }
+
+      const ttlMinutes =
+        typeof req.body.ttlMinutes === 'number'
+          ? req.body.ttlMinutes
+          : typeof req.body.durationMinutes === 'number'
+          ? req.body.durationMinutes
+          : undefined;
+
+      const result = await upgradeToFull({
+        sessionId: req.authSession!.id,
+        adminId: actor.id,
+        reason: typeof req.body.reason === 'string' ? req.body.reason : '',
+        ticketRef:
+          req.body.ticketRef === undefined
+            ? undefined
+            : typeof req.body.ticketRef === 'string'
+            ? req.body.ticketRef
+            : null,
+        ttlMinutes,
+      });
+
+      const targetUser = await usersRepo.findUserById(result.targetUserId);
+      if (!targetUser) {
+        return res.status(404).json({ error: 'Akun pengguna target tidak ditemukan.', code: 'TARGET_NOT_FOUND' });
+      }
+
+      return res.json({
+        ok: true,
+        user: usersRepo.sanitizeUser(targetUser),
+        actor: usersRepo.sanitizeUser(actor),
+        impersonation: {
+          active: true,
+          mode: result.mode,
+          expiresAt: result.expiresAt.toISOString(),
+          reason: result.reason,
+          ticketRef: result.ticketRef,
+          actor: { id: actor.id, name: actor.name },
+        },
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+app.post(
+  '/api/admin/impersonation/stop',
+  requireAuth,
+  requireActorAdmin,
+  async (req: AuthedRequest, res, next) => {
+    try {
+      const actor = req.authActor!;
+      const reason =
+        isPlainObject(req.body) && typeof req.body.reason === 'string'
+          ? req.body.reason.trim().slice(0, 500)
+          : undefined;
+
+      const result = await stopImpersonation(req.authSession!.id, { reason });
+
+      return res.json({
+        ok: true,
+        stopped: result.stopped,
+        previousTargetUserId: result.previousTargetUserId ?? null,
+        previousMode: result.previousMode ?? null,
+        user: usersRepo.sanitizeUser(actor),
+        actor: null,
+        impersonation: null,
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+app.patch(
+  '/api/admin/users/:userId/email',
+  requireAuth,
+  requireAdmin,
+  requireActorAdmin,
+  async (req: AuthedRequest, res, next) => {
+    try {
+      const actor = req.authActor!;
+      const rl = checkRateLimit(`admin-acct:${actor.id}`, 20, 15 * 60 * 1000);
+      if (!rl.allowed) {
+        res.setHeader('Retry-After', String(rl.retryAfterSeconds));
+        return res.status(429).json({
+          error: `Terlalu banyak perubahan akun. Coba lagi dalam ${rl.retryAfterSeconds} detik.`,
+          code: 'ADMIN_RATE_LIMITED',
+          retryAfterSeconds: rl.retryAfterSeconds,
+        });
+      }
+      await requireRecentStepUp(req.authSession!.id);
+      if (!isPlainObject(req.body)) {
+        return res.status(400).json({ error: 'Isi permintaan tidak valid.', code: 'INVALID_BODY' });
+      }
+
+      const outcome = await credentialNoticesRepo.adminChangeUserEmail({
+        admin: actor,
+        targetUserId: req.params.userId,
+        newEmail: req.body.email,
+        reason: req.body.reason,
+      });
+
+      const revertUrl = `${getPublicBaseUrl(req)}/?revertCredential=${encodeURIComponent(outcome.rawRevertToken)}`;
+      const changedAtIso = outcome.changedAt.toISOString();
+
+      await sendCredentialChangeNoticeEmail({
+        to: outcome.oldEmail,
+        recipientName: outcome.user.name,
+        changeKind: 'email',
+        adminDisplayName: actor.name,
+        changedAtIso,
+        reason: outcome.cleanReason,
+        revertUrl,
+      });
+
+      await sendEmailChangedInfoToNewAddress({
+        to: outcome.newEmail,
+        recipientName: outcome.user.name,
+        adminDisplayName: actor.name,
+        changedAtIso,
+      });
+
+      return res.json({
+        ok: true,
+        user: usersRepo.sanitizeUser(outcome.user),
+        sessionsRevoked: outcome.sessionsRevoked,
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+app.post(
+  '/api/admin/users/:userId/password',
+  requireAuth,
+  requireAdmin,
+  requireActorAdmin,
+  async (req: AuthedRequest, res, next) => {
+    try {
+      const actor = req.authActor!;
+      const rl = checkRateLimit(`admin-acct:${actor.id}`, 20, 15 * 60 * 1000);
+      if (!rl.allowed) {
+        res.setHeader('Retry-After', String(rl.retryAfterSeconds));
+        return res.status(429).json({
+          error: `Terlalu banyak perubahan akun. Coba lagi dalam ${rl.retryAfterSeconds} detik.`,
+          code: 'ADMIN_RATE_LIMITED',
+          retryAfterSeconds: rl.retryAfterSeconds,
+        });
+      }
+      await requireRecentStepUp(req.authSession!.id);
+      if (!isPlainObject(req.body)) {
+        return res.status(400).json({ error: 'Isi permintaan tidak valid.', code: 'INVALID_BODY' });
+      }
+
+      const outcome = await credentialNoticesRepo.adminChangeUserPassword({
+        admin: actor,
+        targetUserId: req.params.userId,
+        mode: req.body.mode,
+        password: req.body.password,
+        mustChangePassword: req.body.mustChangePassword,
+        reason: req.body.reason,
+      });
+
+      const revertUrl = `${getPublicBaseUrl(req)}/?revertCredential=${encodeURIComponent(outcome.rawRevertToken)}`;
+      await sendCredentialChangeNoticeEmail({
+        to: outcome.noticeEmail,
+        recipientName: outcome.user.name,
+        changeKind: 'password',
+        adminDisplayName: actor.name,
+        changedAtIso: outcome.changedAt.toISOString(),
+        reason: outcome.cleanReason,
+        revertUrl,
+      });
+
+      res.setHeader('Cache-Control', 'private, no-store');
+      return res.json({
+        ok: true,
+        mode: outcome.mode,
+        ...(outcome.temporaryPassword ? { temporaryPassword: outcome.temporaryPassword } : {}),
+        mustChangePassword: outcome.mustChangePassword,
+        sessionsRevoked: outcome.sessionsRevoked,
+        user: usersRepo.sanitizeUser(outcome.user),
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+app.post(
+  '/api/admin/users/:userId/deactivate',
+  requireAuth,
+  requireAdmin,
+  requireActorAdmin,
+  async (req: AuthedRequest, res, next) => {
+    try {
+      const actor = req.authActor!;
+      const rl = checkRateLimit(`admin-acct:${actor.id}`, 20, 15 * 60 * 1000);
+      if (!rl.allowed) {
+        res.setHeader('Retry-After', String(rl.retryAfterSeconds));
+        return res.status(429).json({
+          error: `Terlalu banyak perubahan akun. Coba lagi dalam ${rl.retryAfterSeconds} detik.`,
+          code: 'ADMIN_RATE_LIMITED',
+          retryAfterSeconds: rl.retryAfterSeconds,
+        });
+      }
+      await requireRecentStepUp(req.authSession!.id);
+      if (!isPlainObject(req.body)) {
+        return res.status(400).json({ error: 'Isi permintaan tidak valid.', code: 'INVALID_BODY' });
+      }
+
+      const outcome = await credentialNoticesRepo.adminDeactivateUser({
+        admin: actor,
+        targetUserId: req.params.userId,
+        reason: req.body.reason,
+      });
+
+      const revertUrl = `${getPublicBaseUrl(req)}/?revertCredential=${encodeURIComponent(outcome.rawRevertToken)}`;
+      await sendCredentialChangeNoticeEmail({
+        to: outcome.noticeEmail,
+        recipientName: outcome.user.name,
+        changeKind: 'deactivate',
+        adminDisplayName: actor.name,
+        changedAtIso: outcome.changedAt.toISOString(),
+        reason: outcome.cleanReason,
+        revertUrl,
+      });
+
+      return res.json({
+        ok: true,
+        user: usersRepo.sanitizeUser(outcome.user),
+        sessionsRevoked: outcome.sessionsRevoked,
+        impersonationsCleared: outcome.impersonationsCleared,
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+app.post(
+  '/api/admin/users/:userId/reactivate',
+  requireAuth,
+  requireAdmin,
+  requireActorAdmin,
+  async (req: AuthedRequest, res, next) => {
+    try {
+      const actor = req.authActor!;
+      const rl = checkRateLimit(`admin-acct:${actor.id}`, 20, 15 * 60 * 1000);
+      if (!rl.allowed) {
+        res.setHeader('Retry-After', String(rl.retryAfterSeconds));
+        return res.status(429).json({
+          error: `Terlalu banyak perubahan akun. Coba lagi dalam ${rl.retryAfterSeconds} detik.`,
+          code: 'ADMIN_RATE_LIMITED',
+          retryAfterSeconds: rl.retryAfterSeconds,
+        });
+      }
+      await requireRecentStepUp(req.authSession!.id);
+      if (!isPlainObject(req.body)) {
+        return res.status(400).json({ error: 'Isi permintaan tidak valid.', code: 'INVALID_BODY' });
+      }
+
+      const outcome = await credentialNoticesRepo.adminReactivateUser({
+        admin: actor,
+        targetUserId: req.params.userId,
+        reason: req.body.reason,
+      });
+
+      await sendAccountReactivatedEmail({
+        to: outcome.noticeEmail,
+        recipientName: outcome.user.name,
+        adminDisplayName: actor.name,
+        changedAtIso: outcome.changedAt.toISOString(),
+        reason: outcome.cleanReason,
+      });
+
+      return res.json({
+        ok: true,
+        user: usersRepo.sanitizeUser(outcome.user),
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+app.post(
+  '/api/admin/users/:userId/recovery-reset',
+  requireAuth,
+  requireAdmin,
+  requireActorAdmin,
+  async (req: AuthedRequest, res, next) => {
+    try {
+      const actor = req.authActor!;
+      const rl = checkRateLimit(`admin-acct:${actor.id}`, 20, 15 * 60 * 1000);
+      if (!rl.allowed) {
+        res.setHeader('Retry-After', String(rl.retryAfterSeconds));
+        return res.status(429).json({
+          error: `Terlalu banyak perubahan akun. Coba lagi dalam ${rl.retryAfterSeconds} detik.`,
+          code: 'ADMIN_RATE_LIMITED',
+          retryAfterSeconds: rl.retryAfterSeconds,
+        });
+      }
+      await requireRecentStepUp(req.authSession!.id);
+      if (!isPlainObject(req.body)) {
+        return res.status(400).json({ error: 'Isi permintaan tidak valid.', code: 'INVALID_BODY' });
+      }
+
+      const outcome = await credentialNoticesRepo.adminResetRecoveryEmail({
+        admin: actor,
+        targetUserId: req.params.userId,
+        reason: req.body.reason,
+      });
+
+      const revertUrl = `${getPublicBaseUrl(req)}/?revertCredential=${encodeURIComponent(outcome.rawRevertToken)}`;
+      await sendCredentialChangeNoticeEmail({
+        to: outcome.noticeEmail,
+        recipientName: outcome.user.name,
+        changeKind: 'recovery_reset',
+        adminDisplayName: actor.name,
+        changedAtIso: outcome.changedAt.toISOString(),
+        reason: outcome.cleanReason,
+        revertUrl,
+      });
+
+      return res.json({
+        ok: true,
+        user: usersRepo.sanitizeUser(outcome.user),
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
 // Centralized error handler (sanitizes unexpected DB errors so internals never leak)
 app.use('/api', (err: unknown, _req: Request, res: Response, _next: NextFunction) => {
   if (err && typeof err === 'object' && 'type' in err && err.type === 'entity.too.large') {
     return res.status(413).json({ error: 'Request body is too large.' });
   }
-  if (err instanceof ImpersonationError) {
+  if (err instanceof ImpersonationError || err instanceof credentialNoticesRepo.AdminAccountError) {
     return res.status(err.status).json({ error: err.message, code: err.code });
   }
   if (
