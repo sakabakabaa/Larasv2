@@ -77,12 +77,35 @@ export type LegacyRoute =
     };
 
 export type PrimaryNavId = 'beranda' | 'kelas' | 'tugas' | 'berkas' | 'latihan';
-export type UserMenuItemId = 'wawasan' | 'settings' | 'help' | 'audit';
+export type SidebarItemId =
+  | PrimaryNavId
+  | 'jadwal'
+  | 'penilaian'
+  | 'asisten'
+  | 'inbox'
+  | 'analitik'
+  | 'riset';
+export type UserMenuItemId = 'settings' | 'help' | 'audit';
 
 export interface NavItemSpec {
   id: PrimaryNavId;
   label: string;
   route: ActiveRoute;
+}
+
+export interface SidebarItemSpec {
+  id: SidebarItemId;
+  label: string;
+  route?: ActiveRoute;
+  action?: 'open_assistant_panel';
+  badgeKey?: 'tugas' | 'penilaian' | 'inbox' | 'kelas';
+}
+
+export interface SidebarSectionSpec {
+  id: string;
+  label?: string;
+  collapsible?: boolean;
+  items: SidebarItemSpec[];
 }
 
 export interface UserMenuItemSpec {
@@ -100,6 +123,8 @@ export interface CourseTabSpec {
 export interface HeaderUtilitySpec {
   showInbox: boolean;
   showAssistantPanel: boolean;
+  showSearch: boolean;
+  showThemeToggle: boolean;
 }
 
 export interface RouteResolution {
@@ -143,6 +168,89 @@ export const TERM_EXPLANATIONS: Record<'RPS' | 'CPL' | 'CPMK', string> = {
   CPMK: 'Capaian Pembelajaran Mata Kuliah: target kemampuan spesifik mahasiswa di kelas ini.',
 };
 
+export function getSidebarSections(
+  role: NavUserRole,
+  options?: { studentAssistantEnabled?: boolean }
+): SidebarSectionSpec[] {
+  if (role === 'dosen') {
+    return [
+      {
+        id: 'top',
+        items: [{ id: 'beranda', label: 'Beranda', route: { view: 'beranda' } }],
+      },
+      {
+        id: 'mengajar',
+        label: 'Mengajar',
+        collapsible: true,
+        items: [
+          { id: 'kelas', label: 'Kelas', route: { view: 'kelas', showCalendar: false } },
+          { id: 'jadwal', label: 'Jadwal', route: { view: 'kelas', showCalendar: true } },
+          { id: 'tugas', label: 'Tugas', route: { view: 'tugas', tab: 'semua' }, badgeKey: 'tugas' },
+          {
+            id: 'penilaian',
+            label: 'Penilaian',
+            route: { view: 'tugas', tab: 'perlu_dinilai' },
+            badgeKey: 'penilaian',
+          },
+        ],
+      },
+      {
+        id: 'sumber',
+        label: 'Sumber',
+        collapsible: true,
+        items: [
+          { id: 'berkas', label: 'Berkas', route: { view: 'berkas' } },
+          { id: 'asisten', label: 'Asisten', action: 'open_assistant_panel' },
+        ],
+      },
+      {
+        id: 'komunikasi',
+        label: 'Komunikasi',
+        collapsible: true,
+        items: [
+          { id: 'inbox', label: 'Inbox', route: { view: 'inbox' }, badgeKey: 'inbox' },
+        ],
+      },
+      {
+        id: 'wawasan',
+        label: 'Wawasan',
+        collapsible: true,
+        items: [
+          { id: 'analitik', label: 'Analitik', route: { view: 'wawasan', tab: 'analitik' } },
+          { id: 'riset', label: 'Research', route: { view: 'wawasan', tab: 'riset' } },
+        ],
+      },
+    ];
+  }
+
+  const sections: SidebarSectionSpec[] = [
+    {
+      id: 'top',
+      items: [{ id: 'beranda', label: 'Beranda', route: { view: 'beranda' } }],
+    },
+    {
+      id: 'belajar',
+      label: 'Belajar',
+      collapsible: true,
+      items: [
+        { id: 'kelas', label: 'Kelas', route: { view: 'kelas', showCalendar: false }, badgeKey: 'kelas' },
+        { id: 'tugas', label: 'Tugas', route: { view: 'tugas', tab: 'semua' } },
+        { id: 'latihan', label: 'Latihan', route: { view: 'latihan' } },
+        { id: 'berkas', label: 'Berkas', route: { view: 'berkas' } },
+      ],
+    },
+  ];
+
+  if (options?.studentAssistantEnabled) {
+    sections.push({
+      id: 'asisten-section',
+      items: [{ id: 'asisten', label: 'Asisten', action: 'open_assistant_panel' }],
+    });
+  }
+
+  return sections;
+}
+
 export function getPrimaryNavItems(role: NavUserRole): NavItemSpec[] {
   if (role === 'dosen') {
     return [
@@ -164,21 +272,18 @@ export function getMobileNavItems(role: NavUserRole): NavItemSpec[] {
   return getPrimaryNavItems(role);
 }
 
-export function getHeaderUtilities(role: NavUserRole): HeaderUtilitySpec {
-  return role === 'dosen'
-    ? { showInbox: true, showAssistantPanel: true }
-    : { showInbox: false, showAssistantPanel: false };
+export function getHeaderUtilities(_role: NavUserRole): HeaderUtilitySpec {
+  return {
+    showInbox: false,
+    showAssistantPanel: false,
+    showSearch: true,
+    showThemeToggle: true,
+  };
 }
 
 export function getUserMenuItems(role: NavUserRole): UserMenuItemSpec[] {
   if (role === 'dosen') {
     return [
-      {
-        id: 'wawasan',
-        label: 'Wawasan',
-        description: 'Analitik kelas dan ekspor riset',
-        route: { view: 'wawasan' },
-      },
       {
         id: 'settings',
         label: 'Pengaturan',

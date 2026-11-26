@@ -8,40 +8,82 @@ import {
   getHeaderUtilities,
   getMobileNavItems,
   getPrimaryNavItems,
+  getSidebarSections,
   getUserMenuItems,
   resolveCourseTab,
   resolvePathDeepLink,
   resolveRouteRedirect,
 } from '../../src/shared/navigation.ts';
 
-test('dosen primary and mobile nav items match simplified navigation order', () => {
-  const desktop = getPrimaryNavItems('dosen');
-  const mobile = getMobileNavItems('dosen');
+test('dosen sidebar sections, mobile nav, header utilities, and user menu match grouped sidebar spec', () => {
+  const sections = getSidebarSections('dosen');
   assert.deepEqual(
-    desktop.map((item) => item.label),
-    ['Beranda', 'Kelas', 'Tugas', 'Berkas']
+    sections.map((s) => ({
+      label: s.label ?? null,
+      items: s.items.map((i) => i.label),
+    })),
+    [
+      { label: null, items: ['Beranda'] },
+      { label: 'Mengajar', items: ['Kelas', 'Jadwal', 'Tugas', 'Penilaian'] },
+      { label: 'Sumber', items: ['Berkas', 'Asisten'] },
+      { label: 'Komunikasi', items: ['Inbox'] },
+      { label: 'Wawasan', items: ['Analitik', 'Research'] },
+    ]
   );
+
+  const mobile = getMobileNavItems('dosen');
   assert.deepEqual(
     mobile.map((item) => item.label),
     ['Beranda', 'Kelas', 'Tugas', 'Berkas']
   );
+  assert.deepEqual(
+    getPrimaryNavItems('dosen').map((item) => item.label),
+    ['Beranda', 'Kelas', 'Tugas', 'Berkas']
+  );
   assert.deepEqual(getHeaderUtilities('dosen'), {
-    showInbox: true,
-    showAssistantPanel: true,
+    showInbox: false,
+    showAssistantPanel: false,
+    showSearch: true,
+    showThemeToggle: true,
   });
   assert.deepEqual(
     getUserMenuItems('dosen').map((item) => item.label),
-    ['Wawasan', 'Pengaturan', 'Bantuan', 'Log Aktivitas']
+    ['Pengaturan', 'Bantuan', 'Log Aktivitas']
   );
 });
 
-test('mahasiswa primary and mobile nav items match spec and hide Inbox and Asisten', () => {
-  const desktop = getPrimaryNavItems('mahasiswa');
-  const mobile = getMobileNavItems('mahasiswa');
+test('mahasiswa sidebar sections respect student assistant flag and hide lecturer-only entries', () => {
+  const withAssistant = getSidebarSections('mahasiswa', { studentAssistantEnabled: true });
   assert.deepEqual(
-    desktop.map((item) => item.label),
-    ['Beranda', 'Kelas', 'Tugas', 'Latihan']
+    withAssistant.map((s) => ({
+      label: s.label ?? null,
+      items: s.items.map((i) => i.label),
+    })),
+    [
+      { label: null, items: ['Beranda'] },
+      { label: 'Belajar', items: ['Kelas', 'Tugas', 'Latihan', 'Berkas'] },
+      { label: null, items: ['Asisten'] },
+    ]
   );
+
+  const withoutAssistant = getSidebarSections('mahasiswa', { studentAssistantEnabled: false });
+  assert.deepEqual(
+    withoutAssistant.map((s) => ({
+      label: s.label ?? null,
+      items: s.items.map((i) => i.label),
+    })),
+    [
+      { label: null, items: ['Beranda'] },
+      { label: 'Belajar', items: ['Kelas', 'Tugas', 'Latihan', 'Berkas'] },
+    ]
+  );
+
+  const allLabels = withAssistant.flatMap((s) => s.items.map((i) => i.label));
+  assert.equal(allLabels.includes('Inbox'), false);
+  assert.equal(allLabels.includes('Analitik'), false);
+  assert.equal(allLabels.includes('Research'), false);
+
+  const mobile = getMobileNavItems('mahasiswa');
   assert.deepEqual(
     mobile.map((item) => item.label),
     ['Beranda', 'Kelas', 'Tugas', 'Latihan']
@@ -49,6 +91,8 @@ test('mahasiswa primary and mobile nav items match spec and hide Inbox and Asist
   assert.deepEqual(getHeaderUtilities('mahasiswa'), {
     showInbox: false,
     showAssistantPanel: false,
+    showSearch: true,
+    showThemeToggle: true,
   });
   assert.deepEqual(
     getUserMenuItems('mahasiswa').map((item) => item.label),
