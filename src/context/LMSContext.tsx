@@ -33,12 +33,13 @@ import {
   UserRole,
 } from '../types/lms';
 import {
-  apiRequest,
+  api,
   broadcastAuthChange,
   generateRequestId,
   setMemoryToken,
   subscribeAuthSync,
-} from '../utils/apiClient';
+  unwrapResult,
+} from '../data/api';
 
 function clearGuestSupportSessionStorage() {
   try {
@@ -456,7 +457,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const refreshWorkspace = useCallback(async () => {
     setWorkspaceLoading(true);
     try {
-      const data = await apiRequest<WorkspacePayload>('/api/workspace');
+      const data = unwrapResult(await api.courses.getWorkspace());
       setCourses(data.courses ?? []);
       setLessons(data.lessons ?? []);
       setAssignments(data.assignments ?? []);
@@ -487,19 +488,14 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       target: string,
       details: string
     ) => {
-      apiRequest('/api/audit', {
-        method: 'POST',
-        body: { category, action, target, details },
-      }).catch(() => {});
+      void api.audit.log({ category, action, target, details }, generateRequestId()).catch(() => {});
     },
     []
   );
 
   const refreshSupportUnread = useCallback(async () => {
     try {
-      const data = await apiRequest<{
-        conversations: { unreadByLecturer: number; status: string }[];
-      }>('/api/support/inbox');
+      const data = unwrapResult(await api.support.listInbox());
       const total = data.conversations
         .filter((c) => c.status !== 'resolved')
         .reduce((acc, c) => acc + c.unreadByLecturer, 0);
@@ -511,13 +507,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const refreshSession = useCallback(async () => {
     try {
-      const data = await apiRequest<{
-        authenticated: boolean;
-        workspaceClaimed: boolean;
-        token?: string;
-        sessionExpiresAt?: string;
-        user: AuthUser | null;
-      }>('/api/auth/session');
+      const data = unwrapResult(await api.auth.getSession());
 
       setWorkspaceClaimed(Boolean(data.workspaceClaimed));
       if (data.authenticated && data.user) {
@@ -565,12 +555,8 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const init = async () => {
       if (verifyEmailTok) {
         try {
-          const res = await apiRequest<{ message: string; purpose: string; email: string }>(
-            '/api/auth/verify-email',
-            {
-              method: 'POST',
-              body: { token: verifyEmailTok },
-            }
+          const res = unwrapResult(
+            await api.auth.verifyEmail(verifyEmailTok, generateRequestId())
           );
           pushToast(res.message || 'Email address verified.', 'success');
         } catch (err) {
@@ -592,9 +578,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setRoute({ view: 'login', resetToken: resetTok });
       } else if (tugasTok) {
         try {
-          const pub = await apiRequest<{ assignment: Assignment; course: Course | null }>(
-            `/api/public/assignments/${encodeURIComponent(tugasTok)}`
-          );
+          const pub = unwrapResult(await api.assignments.getPublicByToken(tugasTok));
           if (pub.course) {
             setCourses((prev) =>
               prev.some((c) => c.id === pub.course!.id) ? prev : [...prev, pub.course!]
@@ -660,14 +644,9 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const login = useCallback(
     async (identifier: string, password: string) => {
       const prevUserId = authUserIdRef.current;
-      const data = await apiRequest<{
-        token: string;
-        sessionExpiresAt: string;
-        user: AuthUser;
-      }>('/api/auth/login', {
-        method: 'POST',
-        body: { identifier, password },
-      });
+      const data = unwrapResult(
+        await api.auth.login(identifier, password, generateRequestId())
+      );
       clearGuestSupportSessionStorage();
       if (prevUserId && prevUserId !== data.user.id) {
         clearDomainState();
@@ -698,14 +677,9 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const bootstrapWorkspace = useCallback(
     async (password: string, initialRole: UserRole) => {
-      const data = await apiRequest<{
-        token: string;
-        sessionExpiresAt: string;
-        user: AuthUser;
-      }>('/api/auth/bootstrap', {
-        method: 'POST',
-        body: { password, role: initialRole },
-      });
+      const data = unwrapResult(
+        await api.auth.bootstrap(password, initialRole, generateRequestId())
+      );
       clearGuestSupportSessionStorage();
       authUserIdRef.current = data.user.id;
       setMemoryToken(data.token);
@@ -726,7 +700,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   );
 
   const logout = useCallback(async () => {
-    await apiRequest('/api/auth/logout', { method: 'POST' }).catch(() => {});
+    await api.auth.logout(generateRequestId()).catch(() => {});
     clearGuestSupportSessionStorage();
     authUserIdRef.current = null;
     setMemoryToken(null);
@@ -744,10 +718,9 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const changePassword = useCallback(
     async (currentPassword: string, newPassword: string) => {
       const wasForced = Boolean(authUser?.mustChangePassword);
-      const data = await apiRequest<{ user: AuthUser }>('/api/auth/change-password', {
-        method: 'POST',
-        body: { currentPassword, newPassword },
-      });
+      const data = unwrapResult(
+        await api.auth.changePassword(currentPassword, newPassword, generateRequestId())
+      );
       authUserIdRef.current = data.user.id;
       setAuthUser(data.user);
       pushToast('Password updated', 'success');
@@ -762,12 +735,8 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const submitRecoveryEmail = useCallback(
     async (email: string) => {
-      const data = await apiRequest<{ user: AuthUser; message: string }>(
-        '/api/auth/recovery-email',
-        {
-          method: 'POST',
-          body: { recoveryEmail: email },
-        }
+      const data = unwrapResult(
+        await api.auth.submitRecoveryEmail(email, generateRequestId())
       );
       setAuthUser(data.user);
       clearRecoverySnooze(data.user.id);
@@ -781,10 +750,9 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const resendEmailVerification = useCallback(
     async (purpose: 'recovery_email' | 'primary_email') => {
-      const data = await apiRequest<{ message: string }>('/api/auth/send-email-verification', {
-        method: 'POST',
-        body: { purpose },
-      });
+      const data = unwrapResult(
+        await api.auth.sendEmailVerification(purpose, generateRequestId())
+      );
       pushToast(data.message || 'Verification link sent.', 'success');
     },
     [pushToast]
@@ -798,12 +766,8 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       recoveryPromptDismissed?: boolean;
       welcomeTourSeen?: boolean;
     }) => {
-      const data = await apiRequest<{ user: AuthUser; verificationSent?: boolean }>(
-        '/api/auth/settings',
-        {
-          method: 'PATCH',
-          body: patch,
-        }
+      const data = unwrapResult(
+        await api.auth.updateSettings(patch, generateRequestId())
       );
       setAuthUser(data.user);
       if (patch.language && data.user.role === 'mahasiswa') {
@@ -825,9 +789,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     async (courseId: string) => {
       const prevSnapshot = announcements;
       try {
-        await apiRequest(`/api/courses/${encodeURIComponent(courseId)}/announcements/read`, {
-          method: 'POST',
-        });
+        unwrapResult(await api.courses.markAnnouncementsRead(courseId, generateRequestId()));
         setAnnouncements((prev) =>
           prev.map((a) => (a.courseId === courseId && a.unread ? { ...a, unread: false } : a))
         );
@@ -961,19 +923,20 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const prevSnapshot = courses;
       const requestId = generateRequestId();
       try {
-        const data = await apiRequest<{ course: Course }>('/api/courses', {
-          method: 'POST',
-          requestId,
-          body: {
-            code: input.code.trim().toUpperCase(),
-            title: input.title.trim(),
-            semester: input.semester.trim() || 'Ganjil 2026/2027',
-            scheduleLabel: input.scheduleLabel,
-            room: input.room,
-            accentColor: input.accentColor,
-            coverImage: input.coverImage,
-          },
-        });
+        const data = unwrapResult(
+          await api.courses.create(
+            {
+              code: input.code.trim().toUpperCase(),
+              title: input.title.trim(),
+              semester: input.semester.trim() || 'Ganjil 2026/2027',
+              scheduleLabel: input.scheduleLabel,
+              room: input.room,
+              accentColor: input.accentColor,
+              coverImage: input.coverImage,
+            },
+            requestId
+          )
+        );
         setCourses((prev) => [data.course, ...prev.filter((c) => c.id !== data.course.id)]);
         pushToast(`Created course ${data.course.code}`, 'success');
         return data.course;
@@ -990,12 +953,8 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     async (courseId: string, sections: CourseSection[]) => {
       const prevSnapshot = courses;
       try {
-        const data = await apiRequest<{ courseId: string; sections: CourseSection[] }>(
-          `/api/courses/${encodeURIComponent(courseId)}/rps`,
-          {
-            method: 'PATCH',
-            body: { sections },
-          }
+        const data = unwrapResult(
+          await api.courses.updateRps(courseId, sections, generateRequestId())
         );
         setCourses((prev) =>
           prev.map((c) => (c.id === courseId ? { ...c, sections: data.sections } : c))
@@ -1017,12 +976,8 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     ): Promise<CourseSection[] | null> => {
       const prevSnapshot = courses;
       try {
-        const data = await apiRequest<{ courseId: string; sections: CourseSection[] }>(
-          `/api/courses/${encodeURIComponent(courseId)}/rps/diff/resolve`,
-          {
-            method: 'POST',
-            body: { proposed, decisions },
-          }
+        const data = unwrapResult(
+          await api.courses.resolveRpsDiff(courseId, proposed, decisions, generateRequestId())
         );
         setCourses((prev) =>
           prev.map((c) => (c.id === courseId ? { ...c, sections: data.sections } : c))
@@ -1042,12 +997,8 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     async (courseId: string, limits: StudentAILimits) => {
       const prevSnapshot = courses;
       try {
-        const data = await apiRequest<{ courseId: string; limits: StudentAILimits }>(
-          `/api/courses/${encodeURIComponent(courseId)}/ai-limits`,
-          {
-            method: 'PATCH',
-            body: { limits },
-          }
+        const data = unwrapResult(
+          await api.courses.updateAiLimits(courseId, limits, generateRequestId())
         );
         setCourses((prev) =>
           prev.map((c) => (c.id === courseId ? { ...c, studentAILimits: data.limits } : c))
@@ -1106,14 +1057,13 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     async (sessionId: string, studentId: string, status: AttendanceStatus) => {
       const prevSnapshot = attendance;
       try {
-        const data = await apiRequest<{
-          sessionId: string;
-          studentId: string;
-          status: AttendanceStatus;
-        }>(`/api/attendance/${encodeURIComponent(sessionId)}/status`, {
-          method: 'PATCH',
-          body: { studentId, status },
-        });
+        const data = unwrapResult(
+          await api.roster.updateAttendanceStatus(
+            sessionId,
+            { studentId, status },
+            generateRequestId()
+          )
+        );
         setAttendance((prev) =>
           prev.map((sess) =>
             sess.id === data.sessionId
@@ -1133,12 +1083,12 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     async (courseId: string, title: string, date: string) => {
       const prevSnapshot = attendance;
       try {
-        const data = await apiRequest<{ session: AttendanceSession }>(
-          `/api/courses/${encodeURIComponent(courseId)}/attendance`,
-          {
-            method: 'POST',
-            body: { title, date },
-          }
+        const data = unwrapResult(
+          await api.roster.createAttendanceSession(
+            courseId,
+            { title, date },
+            generateRequestId()
+          )
         );
         setAttendance((prev) => [data.session, ...prev.filter((a) => a.id !== data.session.id)]);
         pushToast(`Attendance sheet created for "${data.session.title}"`, 'success');
@@ -1165,12 +1115,12 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     ): Promise<LiveClassSession | null> => {
       const prevSnapshot = liveSessions;
       try {
-        const data = await apiRequest<{ session: LiveClassSession }>(
-          `/api/courses/${encodeURIComponent(courseId)}/live-sessions`,
-          {
-            method: 'POST',
-            body: { title, scheduledDate, startTime },
-          }
+        const data = unwrapResult(
+          await api.liveClass.create(
+            courseId,
+            { title, scheduledDate, startTime },
+            generateRequestId()
+          )
         );
         setLiveSessions((prev) => [data.session, ...prev.filter((s) => s.id !== data.session.id)]);
         pushToast(`Created draft live class "${data.session.title}"`, 'success');
@@ -1188,12 +1138,8 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     async (sessionId: string, patch: { title?: string }) => {
       const prevSnapshot = liveSessions;
       try {
-        const data = await apiRequest<{ sessionId: string; title?: string }>(
-          `/api/live-sessions/${encodeURIComponent(sessionId)}/meta`,
-          {
-            method: 'PATCH',
-            body: patch,
-          }
+        const data = unwrapResult(
+          await api.liveClass.updateMeta(sessionId, patch, generateRequestId())
         );
         setLiveSessions((prev) =>
           prev.map((sess) =>
@@ -1214,14 +1160,13 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     async (sessionId: string, elements: ActivityElement[], saveVersionLabel?: string) => {
       const prevSnapshot = liveSessions;
       try {
-        const data = await apiRequest<{
-          sessionId: string;
-          elements?: ActivityElement[];
-          versions?: LiveClassSession['versions'];
-        }>(`/api/live-sessions/${encodeURIComponent(sessionId)}/elements`, {
-          method: 'PATCH',
-          body: { elements, saveVersionLabel },
-        });
+        const data = unwrapResult(
+          await api.builder.updateLiveSessionElements(
+            sessionId,
+            { elements, saveVersionLabel },
+            generateRequestId()
+          )
+        );
         setLiveSessions((prev) =>
           prev.map((sess) =>
             sess.id === sessionId
@@ -1248,12 +1193,8 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     async (sessionId: string, versionId: string) => {
       const prevSnapshot = liveSessions;
       try {
-        const data = await apiRequest<{ sessionId: string; elements: ActivityElement[]; versions?: ActivityVersion[] }>(
-          `/api/live-sessions/${encodeURIComponent(sessionId)}/restore-version`,
-          {
-            method: 'POST',
-            body: { versionId },
-          }
+        const data = unwrapResult(
+          await api.builder.restoreLiveSessionVersion(sessionId, versionId, generateRequestId())
         );
         setLiveSessions((prev) =>
           prev.map((sess) =>
@@ -1275,14 +1216,9 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     async (sessionId: string, status: LiveClassSession['status']) => {
       const prevSnapshot = liveSessions;
       try {
-        const data = await apiRequest<{
-          sessionId: string;
-          status: LiveClassSession['status'];
-          joinWindowOpen: boolean;
-        }>(`/api/live-sessions/${encodeURIComponent(sessionId)}/publish`, {
-          method: 'POST',
-          body: { status },
-        });
+        const data = unwrapResult(
+          await api.liveClass.publish(sessionId, status, generateRequestId())
+        );
         setLiveSessions((prev) =>
           prev.map((s) =>
             s.id === sessionId
@@ -1311,12 +1247,8 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     async (sessionId: string) => {
       const prevSnapshot = liveSessions;
       try {
-        const data = await apiRequest<{
-          sessionId: string;
-          attempt: LiveClassSession['attempts'][string];
-        }>(
-          `/api/live-sessions/${encodeURIComponent(sessionId)}/check-in`,
-          { method: 'POST' }
+        const data = unwrapResult(
+          await api.liveClass.checkIn(sessionId, generateRequestId())
         );
         setLiveSessions((prev) =>
           prev.map((sess) =>
@@ -1339,16 +1271,8 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const saveLiveAnswer = useCallback(
     async (sessionId: string, answers: Record<string, unknown>, baseRevision: number, requestId: string) => {
-        const data = await apiRequest<{
-          sessionId: string;
-          attempt: LiveClassSession['attempts'][string];
-        }>(
-          `/api/live-sessions/${encodeURIComponent(sessionId)}/answer`,
-          {
-            method: 'POST',
-            body: { answers, baseRevision, requestId },
-            requestId,
-          }
+        const data = unwrapResult(
+          await api.liveClass.saveAnswer(sessionId, { answers, baseRevision }, requestId)
         );
         setLiveSessions((prev) =>
           prev.map((sess) =>
@@ -1369,12 +1293,8 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     async (sessionId: string): Promise<boolean> => {
       const prevSnapshot = liveSessions;
       try {
-        const data = await apiRequest<{
-          sessionId: string;
-          attempt: LiveClassSession['attempts'][string];
-        }>(
-          `/api/live-sessions/${encodeURIComponent(sessionId)}/submit`,
-          { method: 'POST' }
+        const data = unwrapResult(
+          await api.liveClass.submit(sessionId, generateRequestId())
         );
         setLiveSessions((prev) =>
           prev.map((sess) =>
@@ -1404,15 +1324,12 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     async (sessionId: string, studentId: string, score: number, feedback: string) => {
       const prevSnapshot = liveSessions;
       try {
-        const data = await apiRequest<{
-          sessionId: string;
-          attempt: LiveClassSession['attempts'][string];
-        }>(
-          `/api/live-sessions/${encodeURIComponent(sessionId)}/grade`,
-          {
-            method: 'POST',
-            body: { studentId, score, feedback },
-          }
+        const data = unwrapResult(
+          await api.liveClass.gradeAttempt(
+            sessionId,
+            { studentId, score, feedback },
+            generateRequestId()
+          )
         );
         setLiveSessions((prev) =>
           prev.map((sess) =>
@@ -1443,9 +1360,8 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     async (lessonId: string) => {
       const prevSnapshot = lessons;
       try {
-        const data = await apiRequest<{ lessonId: string; completed: boolean }>(
-          `/api/lessons/${encodeURIComponent(lessonId)}/toggle-complete`,
-          { method: 'POST' }
+        const data = unwrapResult(
+          await api.courses.toggleLessonComplete(lessonId, generateRequestId())
         );
         setLessons((prev) =>
           prev.map((l) => {
@@ -1472,12 +1388,8 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     async (courseId: string, input: NewLessonInput): Promise<Lesson | null> => {
       const prevSnapshot = lessons;
       try {
-        const data = await apiRequest<{ lesson: Lesson }>(
-          `/api/courses/${encodeURIComponent(courseId)}/lessons`,
-          {
-            method: 'POST',
-            body: input,
-          }
+        const data = unwrapResult(
+          await api.courses.addLesson(courseId, input, generateRequestId())
         );
         setLessons((prev) => [...prev.filter((l) => l.id !== data.lesson.id), data.lesson]);
         pushToast(`Published lesson "${data.lesson.title}"`, 'success');
@@ -1505,19 +1417,9 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     ) => {
       const prevSnapshot = lessons;
       try {
-        const data = await apiRequest<{
-          lessonId: string;
-          title?: string;
-          topic?: string;
-          duration?: string;
-          week?: number;
-          summary?: string;
-          elements?: ActivityElement[];
-          versions?: Lesson['versions'];
-        }>(`/api/lessons/${encodeURIComponent(lessonId)}/elements`, {
-          method: 'PATCH',
-          body: { elements, meta },
-        });
+        const data = unwrapResult(
+          await api.builder.updateLessonElements(lessonId, { elements, meta }, generateRequestId())
+        );
         setLessons((prev) =>
           prev.map((les) =>
             les.id === lessonId
@@ -1546,12 +1448,8 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     async (lessonId: string, versionId: string) => {
       const prevSnapshot = lessons;
       try {
-        const data = await apiRequest<{ lessonId: string; elements: ActivityElement[] }>(
-          `/api/lessons/${encodeURIComponent(lessonId)}/restore-version`,
-          {
-            method: 'POST',
-            body: { versionId },
-          }
+        const data = unwrapResult(
+          await api.builder.restoreLessonVersion(lessonId, versionId, generateRequestId())
         );
         setLessons((prev) =>
           prev.map((les) => (les.id === lessonId ? { ...les, elements: data.elements } : les))
@@ -1569,12 +1467,8 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     async (courseId: string, input: NewAssignmentInput): Promise<Assignment | null> => {
       const prevSnapshot = assignments;
       try {
-        const data = await apiRequest<{ assignment: Assignment }>(
-          `/api/courses/${encodeURIComponent(courseId)}/assignments`,
-          {
-            method: 'POST',
-            body: input,
-          }
+        const data = unwrapResult(
+          await api.assignments.create(courseId, input, generateRequestId())
         );
         setAssignments((prev) => [
           data.assignment,
@@ -1605,12 +1499,12 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     ) => {
       const prevSnapshot = assignments;
       try {
-        const data = await apiRequest<{ assignment: Assignment }>(
-          `/api/assignments/${encodeURIComponent(assignmentId)}/elements`,
-          {
-            method: 'PATCH',
-            body: { elements, meta },
-          }
+        const data = unwrapResult(
+          await api.builder.updateAssignmentElements(
+            assignmentId,
+            { elements, meta },
+            generateRequestId()
+          )
         );
         if (data.assignment) {
           setAssignments((prev) =>
@@ -1632,12 +1526,8 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     async (assignmentId: string, versionId: string) => {
       const prevSnapshot = assignments;
       try {
-        const data = await apiRequest<{ assignment: Assignment }>(
-          `/api/assignments/${encodeURIComponent(assignmentId)}/restore-version`,
-          {
-            method: 'POST',
-            body: { versionId },
-          }
+        const data = unwrapResult(
+          await api.builder.restoreAssignmentVersion(assignmentId, versionId, generateRequestId())
         );
         if (data.assignment) {
           setAssignments((prev) =>
@@ -1670,12 +1560,8 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const prevSnapshot = submissions;
       const asg = assignments.find((a) => a.id === assignmentId);
       try {
-        const data = await apiRequest<{ submission: Submission }>(
-          `/api/assignments/${encodeURIComponent(assignmentId)}/submit`,
-          {
-            method: 'POST',
-            body: payload,
-          }
+        const data = unwrapResult(
+          await api.assignments.submit(assignmentId, payload, generateRequestId())
         );
         setSubmissions((prev) => {
           const idx = prev.findIndex((s) => s.id === data.submission.id);
@@ -1711,13 +1597,13 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const prevSubmissions = submissions;
       const prevHistory = releaseHistory;
       try {
-        const data = await apiRequest<{
-          submission: Submission;
-          releaseRecord?: GradeReleaseRecord;
-        }>(`/api/submissions/${encodeURIComponent(submissionId)}/grade`, {
-          method: 'POST',
-          body: { score, rubricScores, feedback, releaseNow },
-        });
+        const data = unwrapResult(
+          await api.grading.gradeSubmission(
+            submissionId,
+            { score, rubricScores, feedback, releaseNow },
+            generateRequestId()
+          )
+        );
         setSubmissions((prev) =>
           prev.map((s) => (s.id === submissionId ? data.submission : s))
         );
@@ -1745,13 +1631,9 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const prevSubmissions = submissions;
       const prevHistory = releaseHistory;
       try {
-        const data = await apiRequest<{
-          submission: Submission;
-          releaseRecord?: GradeReleaseRecord;
-          alreadyReleased: boolean;
-        }>(`/api/submissions/${encodeURIComponent(submissionId)}/release`, {
-          method: 'POST',
-        });
+        const data = unwrapResult(
+          await api.grading.releaseSubmission(submissionId, generateRequestId())
+        );
         setSubmissions((prev) =>
           prev.map((s) => (s.id === submissionId ? data.submission : s))
         );
@@ -1779,15 +1661,9 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const prevSubmissions = submissions;
       const prevHistory = releaseHistory;
       try {
-        const data = await apiRequest<{
-          count: number;
-          releasedIds: string[];
-          releasedAt?: string;
-          releaseRecord?: GradeReleaseRecord;
-        }>('/api/grades/release-batch', {
-          method: 'POST',
-          body: { courseId, assignmentId },
-        });
+        const data = unwrapResult(
+          await api.grading.releaseBatch({ courseId, assignmentId }, generateRequestId())
+        );
         if (data.count === 0) return 0;
         const ids = new Set(data.releasedIds);
         setSubmissions((prev) =>
@@ -1817,12 +1693,12 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     async (submissionId: string, overrideScore: number, reason: string) => {
       const prevSnapshot = submissions;
       try {
-        const data = await apiRequest<{ submission: Submission }>(
-          `/api/submissions/${encodeURIComponent(submissionId)}/override`,
-          {
-            method: 'POST',
-            body: { overrideScore, reason },
-          }
+        const data = unwrapResult(
+          await api.grading.overrideGrade(
+            submissionId,
+            { overrideScore, reason },
+            generateRequestId()
+          )
         );
         setSubmissions((prev) =>
           prev.map((s) => (s.id === submissionId ? data.submission : s))
@@ -1840,12 +1716,8 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     async (submissionId: string, quote: string, comment: string) => {
       const prevSnapshot = submissions;
       try {
-        const data = await apiRequest<{ submission: Submission }>(
-          `/api/submissions/${encodeURIComponent(submissionId)}/annotations`,
-          {
-            method: 'POST',
-            body: { quote, comment },
-          }
+        const data = unwrapResult(
+          await api.grading.addAnnotation(submissionId, { quote, comment }, generateRequestId())
         );
         setSubmissions((prev) =>
           prev.map((s) => (s.id === submissionId ? data.submission : s))
@@ -1863,12 +1735,8 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     async (submissionId: string, draft: AIDraftEvaluation) => {
       const prevSnapshot = submissions;
       try {
-        const data = await apiRequest<{ submission: Submission }>(
-          `/api/submissions/${encodeURIComponent(submissionId)}/ai-draft`,
-          {
-            method: 'POST',
-            body: { draft },
-          }
+        const data = unwrapResult(
+          await api.grading.setAiDraft(submissionId, draft, generateRequestId())
         );
         setSubmissions((prev) =>
           prev.map((s) => (s.id === submissionId ? data.submission : s))
@@ -1885,12 +1753,8 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     async (submissionId: string, errorNote: string) => {
       const prevSnapshot = submissions;
       try {
-        const data = await apiRequest<{ submission: Submission }>(
-          `/api/submissions/${encodeURIComponent(submissionId)}/ai-missed-error`,
-          {
-            method: 'POST',
-            body: { errorNote },
-          }
+        const data = unwrapResult(
+          await api.grading.flagAiMissedError(submissionId, errorNote, generateRequestId())
         );
         setSubmissions((prev) =>
           prev.map((s) => (s.id === submissionId ? data.submission : s))
@@ -1908,12 +1772,8 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     async (submissionId: string, actedOn?: boolean) => {
       const prevSnapshot = submissions;
       try {
-        const data = await apiRequest<{ submission: Submission }>(
-          `/api/submissions/${encodeURIComponent(submissionId)}/feedback-read`,
-          {
-            method: 'POST',
-            body: { actedOn },
-          }
+        const data = unwrapResult(
+          await api.grading.markFeedbackRead(submissionId, actedOn, generateRequestId())
         );
         setSubmissions((prev) =>
           prev.map((s) => (s.id === submissionId ? data.submission : s))
@@ -1945,11 +1805,10 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     ): Promise<CourseFile | null> => {
       const prevSnapshot = files;
       try {
-        const data = await apiRequest<{ file: CourseFile }>(
-          `/api/courses/${encodeURIComponent(courseId)}/files`,
-          {
-            method: 'POST',
-            body: {
+        const data = unwrapResult(
+          await api.files.upload(
+            courseId,
+            {
               name,
               kind,
               size,
@@ -1958,7 +1817,8 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               mimeType: fileOptions?.mimeType,
               contentBase64: fileOptions?.contentBase64,
             },
-          }
+            generateRequestId()
+          )
         );
         setFiles((prev) => [data.file, ...prev.filter((f) => f.id !== data.file.id)]);
         pushToast(`Uploaded "${data.file.name}"`, 'success');
@@ -1975,11 +1835,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const downloadCourseFile = useCallback(
     async (fileId: string) => {
       try {
-        const data = await apiRequest<{
-          signedUrl: string;
-          expiresAt: string;
-          fileName: string;
-        }>(`/api/files/${encodeURIComponent(fileId)}/download-url`);
+        const data = unwrapResult(await api.files.getDownloadUrl(fileId));
         const a = document.createElement('a');
         a.href = data.signedUrl;
         a.download = data.fileName;
@@ -2002,12 +1858,8 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     ): Promise<CourseFolder | null> => {
       const prevSnapshot = folders;
       try {
-        const data = await apiRequest<{ folder: CourseFolder }>(
-          `/api/courses/${encodeURIComponent(courseId)}/folders`,
-          {
-            method: 'POST',
-            body: { parentId, name },
-          }
+        const data = unwrapResult(
+          await api.files.createFolder(courseId, { parentId, name }, generateRequestId())
         );
         setFolders((prev) => [...prev.filter((f) => f.id !== data.folder.id), data.folder]);
         pushToast(`Created folder "${data.folder.name}"`, 'success');
@@ -2027,12 +1879,8 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (!clean) return;
       const prevSnapshot = folders;
       try {
-        const data = await apiRequest<{ folder: CourseFolder }>(
-          `/api/folders/${encodeURIComponent(folderId)}`,
-          {
-            method: 'PATCH',
-            body: { name: clean },
-          }
+        const data = unwrapResult(
+          await api.files.renameFolder(folderId, clean, generateRequestId())
         );
         setFolders((prev) => prev.map((f) => (f.id === folderId ? data.folder : f)));
         pushToast(`Renamed folder to "${data.folder.name}"`, 'info');
@@ -2049,9 +1897,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const prevFolders = folders;
       const prevFiles = files;
       try {
-        await apiRequest(`/api/folders/${encodeURIComponent(folderId)}`, {
-          method: 'DELETE',
-        });
+        unwrapResult(await api.files.deleteFolder(folderId, generateRequestId()));
         const toRemove = new Set<string>([folderId]);
         let changed = true;
         while (changed) {
@@ -2085,12 +1931,8 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     async (fileId: string, body: Record<string, unknown>, successToast?: { msg: string; tone?: 'success' | 'info' }) => {
       const prevSnapshot = files;
       try {
-        const data = await apiRequest<{ file: CourseFile }>(
-          `/api/files/${encodeURIComponent(fileId)}`,
-          {
-            method: 'PATCH',
-            body,
-          }
+        const data = unwrapResult(
+          await api.files.patchFile(fileId, body, generateRequestId())
         );
         setFiles((prev) => prev.map((f) => (f.id === fileId ? data.file : f)));
         if (successToast) pushToast(successToast.msg, successToast.tone ?? 'info');
@@ -2147,10 +1989,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     async (fileId: string) => {
       const prevSnapshot = files;
       try {
-        const data = await apiRequest<{ file: CourseFile }>(
-          `/api/files/${encodeURIComponent(fileId)}/restore`,
-          { method: 'POST' }
-        );
+        const data = unwrapResult(await api.files.restoreFile(fileId, generateRequestId()));
         if (data.file) {
           setFiles((prev) => prev.map((f) => (f.id === fileId ? data.file : f)));
         }
@@ -2167,7 +2006,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     async (fileId: string) => {
       const prevSnapshot = files;
       try {
-        await apiRequest(`/api/files/${encodeURIComponent(fileId)}`, { method: 'DELETE' });
+        unwrapResult(await api.files.deleteFilePermanently(fileId, generateRequestId()));
         setFiles((prev) => prev.filter((f) => f.id !== fileId));
         pushToast('Permanently deleted file', 'info');
       } catch (err) {
@@ -2182,10 +2021,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     async (courseId?: string) => {
       const prevSnapshot = files;
       try {
-        const data = await apiRequest<{ deletedIds: string[] }>('/api/files/empty-trash', {
-          method: 'POST',
-          body: { courseId },
-        });
+        const data = unwrapResult(await api.files.emptyTrash(courseId, generateRequestId()));
         const removed = new Set(data.deletedIds);
         setFiles((prev) => prev.filter((f) => !removed.has(f.id)));
         pushToast('Trash emptied', 'info');
@@ -2240,12 +2076,8 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     async (recId: string, status: AIRecommendation['status']) => {
       const prevSnapshot = recommendations;
       try {
-        const data = await apiRequest<{ id: string; status: AIRecommendation['status'] }>(
-          `/api/recommendations/${encodeURIComponent(recId)}`,
-          {
-            method: 'PATCH',
-            body: { status },
-          }
+        const data = unwrapResult(
+          await api.ai.updateRecommendationStatus(recId, status, generateRequestId())
         );
         setRecommendations((prev) =>
           prev.map((r) => (r.id === recId ? { ...r, status: data.status } : r))
@@ -2269,12 +2101,8 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     async (courseId: string, title: string, summary: string) => {
       const prevSnapshot = agentTasks;
       try {
-        const data = await apiRequest<{ task: AgentTask }>(
-          `/api/courses/${encodeURIComponent(courseId)}/agent-tasks`,
-          {
-            method: 'POST',
-            body: { title, summary },
-          }
+        const data = unwrapResult(
+          await api.ai.launchAgentTask(courseId, { title, summary }, generateRequestId())
         );
         setAgentTasks((prev) => [data.task, ...prev.filter((t) => t.id !== data.task.id)]);
         pushToast(`Agent draft ready for review: ${data.task.title}`, 'info');
@@ -2290,12 +2118,8 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     async (taskId: string, status: AgentTask['status']) => {
       const prevSnapshot = agentTasks;
       try {
-        const data = await apiRequest<{ id: string; status: AgentTask['status'] }>(
-          `/api/agent-tasks/${encodeURIComponent(taskId)}`,
-          {
-            method: 'PATCH',
-            body: { status },
-          }
+        const data = unwrapResult(
+          await api.ai.updateAgentTaskStatus(taskId, status, generateRequestId())
         );
         setAgentTasks((prev) =>
           prev.map((t) => (t.id === taskId ? { ...t, status: data.status } : t))
@@ -2316,12 +2140,8 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     async (courseId: string, title: string, body: string) => {
       const prevSnapshot = announcements;
       try {
-        const data = await apiRequest<{ announcement: Announcement }>(
-          `/api/courses/${encodeURIComponent(courseId)}/announcements`,
-          {
-            method: 'POST',
-            body: { title, body },
-          }
+        const data = unwrapResult(
+          await api.courses.postAnnouncement(courseId, { title, body }, generateRequestId())
         );
         setAnnouncements((prev) => [
           data.announcement,
@@ -2340,12 +2160,8 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     async (courseId: string, title: string, body: string, lessonId?: string) => {
       const prevSnapshot = qaPosts;
       try {
-        const data = await apiRequest<{ post: QAPost }>(
-          `/api/courses/${encodeURIComponent(courseId)}/qa`,
-          {
-            method: 'POST',
-            body: { title, body, lessonId },
-          }
+        const data = unwrapResult(
+          await api.courses.addQuestion(courseId, { title, body, lessonId }, generateRequestId())
         );
         setQaPosts((prev) => [data.post, ...prev.filter((q) => q.id !== data.post.id)]);
         pushToast('Question posted', 'success');
@@ -2361,12 +2177,8 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     async (questionId: string, body: string) => {
       const prevSnapshot = qaPosts;
       try {
-        const data = await apiRequest<{ postId: string; reply: QAReply }>(
-          `/api/qa/${encodeURIComponent(questionId)}/replies`,
-          {
-            method: 'POST',
-            body: { body },
-          }
+        const data = unwrapResult(
+          await api.courses.addReply(questionId, body, generateRequestId())
         );
         setQaPosts((prev) =>
           prev.map((q) =>
@@ -2386,13 +2198,9 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     async (questionId: string, replyId: string) => {
       const prevSnapshot = qaPosts;
       try {
-        const data = await apiRequest<{
-          postId: string;
-          replyId: string;
-          verifiedByInstructor: boolean;
-        }>(`/api/qa/${encodeURIComponent(questionId)}/replies/${encodeURIComponent(replyId)}/verify`, {
-          method: 'POST',
-        });
+        const data = unwrapResult(
+          await api.courses.toggleVerifyReply(questionId, replyId, generateRequestId())
+        );
         setQaPosts((prev) =>
           prev.map((q) =>
             q.id === questionId
@@ -2420,12 +2228,8 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const prevSnapshot = remindedKeys;
       const stu = students.find((s) => s.id === studentId);
       try {
-        const data = await apiRequest<{ key: string }>(
-          `/api/assignments/${encodeURIComponent(assignmentId)}/remind`,
-          {
-            method: 'POST',
-            body: { studentId },
-          }
+        const data = unwrapResult(
+          await api.assignments.sendReminder(assignmentId, studentId, generateRequestId())
         );
         setRemindedKeys((prev) => ({ ...prev, [data.key]: true }));
         pushToast(`Reminder sent to ${stu?.name ?? 'student'}`, 'success');
