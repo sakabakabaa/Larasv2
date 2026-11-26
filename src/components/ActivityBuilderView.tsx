@@ -65,7 +65,7 @@ import {
   hydrateLessonToElements,
   makeElementId,
 } from '../data/builderCatalog';
-import { checkPublishIssues, type BuilderElementLike } from '../shared/publishIssues';
+import { checkPublishIssues, type BuilderElementLike, type MergeConflict } from '../shared/publishIssues';
 import { ActivityElementRenderer } from './ActivityElementRenderer';
 import { isSafeHttpUrl } from '../utils/formatters';
 import { ApiError, Result, api, generateRequestId, getActiveMockMode, unwrapResult } from '../data/api';
@@ -153,6 +153,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
     getCourseById,
     updateLiveSessionMeta,
     updateLiveSessionElements,
+    acceptLiveSessionServerVersion,
     restoreLiveSessionVersion,
     publishLiveSession,
     updateLessonElements,
@@ -191,6 +192,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
   const draftStorageKey = `alder:builder-draft:${targetType}:${resolvedId}`;
   const [localElements, setLocalElements] = useState<ActivityElement[] | null>(null);
   const baseElementsRef = useRef<ActivityElement[]>(hydratedInitial);
+  const serverRevisionRef = useRef<number | undefined>(liveSession?.revision);
   const pendingRequestIdRef = useRef<string | null>(null);
   const [saveStatus, setSaveStatus] = useState<SaveStatusKind>(() =>
     getActiveMockMode() === 'offline' ? 'offline' : 'saved'
@@ -201,6 +203,9 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
     base: ActivityElement[];
     yours: ActivityElement[];
     theirs: ActivityElement[];
+    serverRevision?: number;
+    merged?: ActivityElement[] | null;
+    conflicts?: MergeConflict[];
   } | null>(null);
   const [uploadProgress, setUploadProgress] = useState<number | null>(null);
   const [uploadFileName, setUploadFileName] = useState<string | null>(null);
@@ -208,10 +213,22 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
 
   useEffect(() => {
     baseElementsRef.current = hydratedInitial;
+    serverRevisionRef.current = liveSession?.revision;
     try {
       const raw = localStorage.getItem(draftStorageKey);
       if (raw) {
-        const parsed = JSON.parse(raw) as { elements?: ActivityElement[]; queued?: number };
+        const parsed = JSON.parse(raw) as {
+          elements?: ActivityElement[];
+          queued?: number;
+          baseRevision?: number;
+          baseElements?: ActivityElement[];
+        };
+        if (typeof parsed.baseRevision === 'number') {
+          serverRevisionRef.current = parsed.baseRevision;
+        }
+        if (Array.isArray(parsed.baseElements)) {
+          baseElementsRef.current = parsed.baseElements;
+        }
         if (Array.isArray(parsed.elements)) {
           setLocalElements(parsed.elements);
           if (parsed.queued && parsed.queued > 0) {
@@ -226,6 +243,13 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
     }
     setLocalElements(null);
   }, [draftStorageKey, targetType, resolvedId]);
+
+  useEffect(() => {
+    if (targetType === 'live_class' && liveSession && !localElements && !conflictInfo) {
+      baseElementsRef.current = liveSession.elements;
+      serverRevisionRef.current = liveSession.revision;
+    }
+  }, [targetType, liveSession, localElements, conflictInfo]);
 
   // Persist initial hydration once for existing lessons/assignments without visual blocks
   const didHydrateRef = useRef<string | null>(null);
@@ -310,7 +334,13 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
       try {
         localStorage.setItem(
           draftStorageKey,
-          JSON.stringify({ elements, queued, updatedAt: Date.now() })
+          JSON.stringify({
+            elements,
+            queued,
+            baseRevision: serverRevisionRef.current,
+            baseElements: baseElementsRef.current,
+            updatedAt: Date.now(),
+          })
         );
       } catch {
         // ignore quota errors
@@ -329,7 +359,12 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
 
   // Unified save helper with offline queue, autosave error handling, and conflict detection
   const saveElements = useCallback(
-    async (next: ActivityElement[], saveVersionLabel?: string, reuseRequestId?: string) => {
+    async (
+      next: ActivityElement[],
+      saveVersionLabel?: string,
+      reuseRequestId?: string,
+      overrideBase?: { revision?: number; elements?: ActivityElement[] }
+    ) => {
       setLocalElements(next);
       const reqId = reuseRequestId ?? generateRequestId();
       pendingRequestIdRef.current = reqId;
@@ -346,9 +381,15 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
       setSaveStatus('saving');
       setAutosaveError(null);
 
-      let result: Result<void> = { ok: true, data: undefined };
+      let result: Result<{ revision?: number; elements?: ActivityElement[] } | void> = {
+        ok: true,
+        data: undefined,
+      };
       if (targetType === 'live_class' && liveSession) {
-        result = await updateLiveSessionElements(liveSession.id, next, saveVersionLabel, reqId);
+        result = await updateLiveSessionElements(liveSession.id, next, saveVersionLabel, reqId, {
+          baseRevision: overrideBase?.revision ?? serverRevisionRef.current ?? liveSession.revision,
+          baseElements: overrideBase?.elements ?? baseElementsRef.current,
+        });
       } else if (targetType === 'lesson' && lesson) {
         result = await updateLessonElements(lesson.id, next, { saveVersionLabel }, reqId);
       } else if (targetType === 'assignment' && assignment) {
@@ -357,7 +398,11 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
 
       if (result.ok) {
         pendingRequestIdRef.current = null;
-        baseElementsRef.current = next;
+        const savedData = result.data;
+        baseElementsRef.current = savedData?.elements ?? next;
+        if (savedData?.revision !== undefined) {
+          serverRevisionRef.current = savedData.revision;
+        }
         setQueuedChanges(0);
         setSaveStatus('saved');
         setAutosaveError(null);
@@ -373,11 +418,23 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
         } else if (apiErr.code === 'CONFLICT') {
           setSaveStatus('error');
           setAutosaveError(apiErr);
-          const theirs = hydratedInitial.length > 0 ? hydratedInitial : baseElementsRef.current;
+          const payload = apiErr.payload as
+            | {
+                serverVersion?: { revision?: number; elements?: ActivityElement[] };
+                merged?: ActivityElement[] | null;
+                conflicts?: MergeConflict[];
+              }
+            | undefined;
+          const theirs =
+            payload?.serverVersion?.elements ??
+            (hydratedInitial.length > 0 ? hydratedInitial : baseElementsRef.current);
           setConflictInfo({
             base: baseElementsRef.current,
             yours: next,
             theirs,
+            serverRevision: payload?.serverVersion?.revision,
+            merged: payload?.merged ?? null,
+            conflicts: payload?.conflicts ?? [],
           });
         } else {
           setSaveStatus('error');
@@ -3139,56 +3196,210 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
         </div>
       )}
 
-      {conflictInfo && (
-        <ConflictDialog
-          open={Boolean(conflictInfo)}
-          title="Aktivitas diubah di sesi atau tab lain"
-          description="Terdapat perubahan berbeda antara draf Anda dan versi terbaru di server. Pilih perubahan yang ingin dipertahankan."
-          fields={(() => {
-            const ids = Array.from(
-              new Set([
-                ...conflictInfo.yours.map((e) => e.id),
-                ...conflictInfo.theirs.map((e) => e.id),
-              ])
-            );
-            const result: ConflictField[] = [];
-            ids.forEach((id, idx) => {
-              const baseEl = conflictInfo.base.find((e) => e.id === id);
-              const yoursEl = conflictInfo.yours.find((e) => e.id === id);
-              const theirsEl = conflictInfo.theirs.find((e) => e.id === id);
-              const blockName = yoursEl?.title ?? theirsEl?.title ?? `Blok ${idx + 1}`;
-              result.push({
-                id: `${id}::instruction`,
-                label: `${blockName} (Instruksi)`,
-                base: baseEl?.instruction ?? '',
-                yours: yoursEl?.instruction ?? '',
-                theirs: theirsEl?.instruction ?? '',
-              });
-              if ((yoursEl?.title ?? '') !== (theirsEl?.title ?? '')) {
+      {conflictInfo &&
+        (conflictInfo.serverRevision !== undefined ||
+        conflictInfo.merged !== undefined ||
+        conflictInfo.conflicts !== undefined ? (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[var(--scrim-strong)]"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="builder-conflict-title"
+          >
+            <div className="bento-card w-full max-w-2xl max-h-[90vh] flex flex-col overflow-hidden bg-[var(--bg-surface)]">
+              <div className="px-5 py-4 border-b border-[var(--border-subtle)] flex items-start justify-between gap-3">
+                <div>
+                  <h2
+                    id="builder-conflict-title"
+                    className="text-base font-semibold text-[var(--text-ink)]"
+                  >
+                    Activity Conflict (409)
+                  </h2>
+                  <p className="text-xs text-[var(--text-ink-2)] mt-0.5">
+                    This session changed on the server while you were editing. Choose how to resolve it.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setConflictInfo(null)}
+                  className="px-2 py-1 rounded-lg text-xs text-[var(--text-ink-3)] hover:bg-[var(--bg-surface-2)]"
+                >
+                  Close
+                </button>
+              </div>
+
+              <div className="p-5 overflow-y-auto space-y-4">
+                {conflictInfo.merged && (!conflictInfo.conflicts || conflictInfo.conflicts.length === 0) ? (
+                  <div className="rounded-xl border border-[var(--semantic-success)]/35 bg-[var(--semantic-success-tint)] p-3.5 space-y-2">
+                    <p className="text-xs font-semibold text-[var(--text-ink)]">
+                      Clean merge available ({conflictInfo.merged.length} blocks)
+                    </p>
+                    <ul className="text-xs text-[var(--text-ink-2)] space-y-1 max-h-48 overflow-y-auto">
+                      {conflictInfo.merged.map((el, idx) => (
+                        <li key={el.id || idx} className="font-mono">
+                          {idx + 1}. {el.title || el.type} ({el.id})
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                ) : (
+                  <div className="space-y-2.5">
+                    <p className="text-xs font-semibold text-[var(--text-ink)]">
+                      Conflicts ({conflictInfo.conflicts?.length ?? 0})
+                    </p>
+                    {(conflictInfo.conflicts ?? []).map((c, idx) => {
+                      const formatVal = (val: unknown) => {
+                        if (val === undefined) return '(deleted)';
+                        if (typeof val === 'string') return val || '(empty)';
+                        return JSON.stringify(val);
+                      };
+                      return (
+                        <div
+                          key={`${c.elementId}:${c.field}:${idx}`}
+                          className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-2)]/60 p-3 space-y-1.5 text-xs"
+                        >
+                          <div className="font-semibold text-[var(--text-ink)]">
+                            Block <span className="font-mono">{c.elementId}</span> · field{' '}
+                            <span className="font-mono">{c.field}</span>
+                          </div>
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                            <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-2">
+                              <div className="text-[11px] font-semibold text-[var(--brand-text)] mb-0.5">
+                                Yours
+                              </div>
+                              <div className="text-[var(--text-ink-2)] break-words whitespace-pre-wrap">
+                                {formatVal(c.incoming)}
+                              </div>
+                            </div>
+                            <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-2">
+                              <div className="text-[11px] font-semibold text-[var(--semantic-info)] mb-0.5">
+                                Server
+                              </div>
+                              <div className="text-[var(--text-ink-2)] break-words whitespace-pre-wrap">
+                                {formatVal(c.current)}
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              <div className="px-5 py-3.5 border-t border-[var(--border-subtle)] flex flex-wrap items-center justify-end gap-2 bg-[var(--bg-surface)]">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const serverElements = conflictInfo.theirs;
+                    const serverRev = conflictInfo.serverRevision;
+                    setConflictInfo(null);
+                    setLocalElements(null);
+                    baseElementsRef.current = serverElements;
+                    serverRevisionRef.current = serverRev;
+                    if (targetType === 'live_class' && liveSession) {
+                      acceptLiveSessionServerVersion(liveSession.id, serverRev, serverElements);
+                    }
+                    pendingRequestIdRef.current = null;
+                    setQueuedChanges(0);
+                    setSaveStatus('saved');
+                    setAutosaveError(null);
+                    clearLocalDraft();
+                    pushToast('Loaded latest server version.', 'info');
+                  }}
+                  className="px-3.5 py-2 rounded-xl text-xs font-semibold border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-[var(--text-ink)] hover:bg-[var(--bg-surface-3)]"
+                >
+                  Take server
+                </button>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const yours = conflictInfo.yours;
+                    const serverRev = conflictInfo.serverRevision;
+                    const serverElements = conflictInfo.theirs;
+                    setConflictInfo(null);
+                    await saveElements(yours, undefined, undefined, {
+                      revision: serverRev,
+                      elements: serverElements,
+                    });
+                    pushToast('Kept your version and saved.', 'success');
+                  }}
+                  className="px-3.5 py-2 rounded-xl text-xs font-semibold border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)]"
+                >
+                  Keep mine
+                </button>
+                {conflictInfo.merged && (
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const merged = conflictInfo.merged!;
+                      const serverRev = conflictInfo.serverRevision;
+                      const serverElements = conflictInfo.theirs;
+                      setConflictInfo(null);
+                      await saveElements(merged, 'Merged conflict result', undefined, {
+                        revision: serverRev,
+                        elements: serverElements,
+                      });
+                      pushToast('Accepted merged result and saved.', 'success');
+                    }}
+                    className="btn-brand px-3.5 py-2 rounded-xl text-xs font-semibold"
+                  >
+                    Accept merged
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+        ) : (
+          <ConflictDialog
+            open={Boolean(conflictInfo)}
+            title="Aktivitas diubah di sesi atau tab lain"
+            description="Terdapat perubahan berbeda antara draf Anda dan versi terbaru di server. Pilih perubahan yang ingin dipertahankan."
+            fields={(() => {
+              const ids = Array.from(
+                new Set([
+                  ...conflictInfo.yours.map((e) => e.id),
+                  ...conflictInfo.theirs.map((e) => e.id),
+                ])
+              );
+              const result: ConflictField[] = [];
+              ids.forEach((id, idx) => {
+                const baseEl = conflictInfo.base.find((e) => e.id === id);
+                const yoursEl = conflictInfo.yours.find((e) => e.id === id);
+                const theirsEl = conflictInfo.theirs.find((e) => e.id === id);
+                const blockName = yoursEl?.title ?? theirsEl?.title ?? `Blok ${idx + 1}`;
                 result.push({
-                  id: `${id}::title`,
-                  label: `${blockName} (Judul)`,
-                  base: baseEl?.title ?? '',
-                  yours: yoursEl?.title ?? '',
-                  theirs: theirsEl?.title ?? '',
+                  id: `${id}::instruction`,
+                  label: `${blockName} (Instruksi)`,
+                  base: baseEl?.instruction ?? '',
+                  yours: yoursEl?.instruction ?? '',
+                  theirs: theirsEl?.instruction ?? '',
                 });
-              }
-            });
-            return result;
-          })()}
-          onCancel={() => setConflictInfo(null)}
-          onMergeAndSave={async (resolved) => {
-            const merged = conflictInfo.yours.map((el) => ({
-              ...el,
-              instruction: resolved[`${el.id}::instruction`] ?? el.instruction,
-              title: resolved[`${el.id}::title`] ?? el.title,
-            }));
-            setConflictInfo(null);
-            await saveElements(merged, 'Hasil penggabungan konflik');
-            pushToast('Perubahan berhasil digabungkan dan disimpan.', 'success');
-          }}
-        />
-      )}
+                if ((yoursEl?.title ?? '') !== (theirsEl?.title ?? '')) {
+                  result.push({
+                    id: `${id}::title`,
+                    label: `${blockName} (Judul)`,
+                    base: baseEl?.title ?? '',
+                    yours: yoursEl?.title ?? '',
+                    theirs: theirsEl?.title ?? '',
+                  });
+                }
+              });
+              return result;
+            })()}
+            onCancel={() => setConflictInfo(null)}
+            onMergeAndSave={async (resolved) => {
+              const merged = conflictInfo.yours.map((el) => ({
+                ...el,
+                instruction: resolved[`${el.id}::instruction`] ?? el.instruction,
+                title: resolved[`${el.id}::title`] ?? el.title,
+              }));
+              setConflictInfo(null);
+              await saveElements(merged, 'Hasil penggabungan konflik');
+              pushToast('Perubahan berhasil digabungkan dan disimpan.', 'success');
+            }}
+          />
+        ))}
     </div>
   );
 };

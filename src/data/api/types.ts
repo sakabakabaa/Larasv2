@@ -664,12 +664,12 @@ export interface LiveClassApi {
     sessionId: string,
     patch: { title?: string },
     requestId: string
-  ): Promise<Result<{ sessionId: string; title?: string }>>;
+  ): Promise<Result<{ sessionId: string; title?: string; revision?: number }>>;
   publish(
     sessionId: string,
     status: LiveClassSession['status'],
     requestId: string
-  ): Promise<Result<{ sessionId: string; status: LiveClassSession['status']; joinWindowOpen: boolean }>>;
+  ): Promise<Result<{ sessionId: string; status: LiveClassSession['status']; joinWindowOpen: boolean; revision?: number }>>;
   checkIn(
     sessionId: string,
     requestId: string
@@ -694,14 +694,19 @@ export interface LiveClassApi {
 export interface BuilderApi {
   updateLiveSessionElements(
     sessionId: string,
-    payload: { elements: ActivityElement[]; saveVersionLabel?: string },
+    payload: {
+      elements: ActivityElement[];
+      saveVersionLabel?: string;
+      baseRevision?: number;
+      baseElements?: ActivityElement[];
+    },
     requestId: string
-  ): Promise<Result<{ sessionId: string; elements?: ActivityElement[]; versions?: ActivityVersion[] }>>;
+  ): Promise<Result<{ sessionId: string; elements?: ActivityElement[]; versions?: ActivityVersion[]; revision?: number }>>;
   restoreLiveSessionVersion(
     sessionId: string,
     versionId: string,
     requestId: string
-  ): Promise<Result<{ sessionId: string; elements: ActivityElement[]; versions?: ActivityVersion[] }>>;
+  ): Promise<Result<{ sessionId: string; elements: ActivityElement[]; versions?: ActivityVersion[]; revision?: number }>>;
   updateLessonElements(
     lessonId: string,
     payload: {

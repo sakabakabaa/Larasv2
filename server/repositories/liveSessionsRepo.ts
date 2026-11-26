@@ -70,6 +70,7 @@ export async function listLiveSessionsForCourses(
     status: s.status as LiveClassSession['status'],
     elements: (s.elements as ActivityElement[]) ?? [],
     versions: (s.versions as ActivityVersion[]) ?? [],
+    revision: s.updatedAt.getTime(),
     attempts: attBySession[s.id] ?? {},
     };
   });
@@ -158,6 +159,7 @@ export async function createLiveSessionRecord(params: {
     status: row.status as LiveClassSession['status'],
     elements: initialElements,
     versions: [],
+    revision: row.updatedAt.getTime(),
     attempts: {},
   };
 }

@@ -148,7 +148,13 @@ export function mergeDraftElements<T extends { id: string }>(base: T[], current:
     const before = b.get(id), ours = c.get(id), theirs = i.get(id);
     if (!before) { if (ours && theirs && JSON.stringify(ours) !== JSON.stringify(theirs)) conflicts.push({ elementId:id, field:'$element', base:undefined, current:ours, incoming:theirs }); else if (ours ?? theirs) result.push((ours ?? theirs)!); continue; }
     if (!ours && !theirs) continue;
-    if (!ours || !theirs) { const surviving = ours ?? theirs; if (JSON.stringify(surviving) !== JSON.stringify(before)) conflicts.push({ elementId:id, field:'$element', base:before, current:ours, incoming:theirs }); else if (surviving) result.push(surviving); continue; }
+    if (!ours || !theirs) {
+      const surviving = ours ?? theirs;
+      if (surviving && JSON.stringify(surviving) !== JSON.stringify(before)) {
+        conflicts.push({ elementId: id, field: '$element', base: before, current: ours, incoming: theirs });
+      }
+      continue;
+    }
     const merged = { ...before } as T;
     for (const field of new Set([...Object.keys(before), ...Object.keys(ours), ...Object.keys(theirs)])) {
       const bv = (before as Record<string, unknown>)[field], cv = (ours as Record<string, unknown>)[field], iv = (theirs as Record<string, unknown>)[field];

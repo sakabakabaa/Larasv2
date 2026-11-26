@@ -1,4 +1,5 @@
-import { ActivityVersion } from '../../../types/lms';
+import { mergeDraftElements } from '../../../shared/publishIssues';
+import { ActivityElement, ActivityVersion } from '../../../types/lms';
 import { ApiError, BuilderApi } from '../types';
 import { MockStore } from './state';
 
@@ -8,7 +9,28 @@ export function createMockBuilderApi(store: MockStore): BuilderApi {
       return store.runMutation('builder.updateLiveSessionElements', requestId, () => {
         const sess = store.workspace.liveSessions.find((s) => s.id === sessionId);
         if (!sess) throw new ApiError({ code: 'NOT_FOUND', status: 404, message: 'Live session not found.' });
+        const currentRevision = sess.revision ?? 0;
+        if (payload.baseRevision !== undefined && payload.baseRevision !== currentRevision) {
+          const baseElements = Array.isArray(payload.baseElements) ? payload.baseElements : [];
+          const merge = mergeDraftElements(
+            baseElements as (ActivityElement & { id: string })[],
+            (sess.elements ?? []) as (ActivityElement & { id: string })[],
+            payload.elements as (ActivityElement & { id: string })[]
+          );
+          throw new ApiError({
+            code: 'CONFLICT',
+            status: 409,
+            message: 'Session elements modified elsewhere.',
+            payload: {
+              serverVersion: { revision: currentRevision, elements: sess.elements ?? [] },
+              clientVersion: { revision: payload.baseRevision, elements: payload.elements },
+              merged: merge.conflicts.length ? null : merge.elements,
+              conflicts: merge.conflicts,
+            },
+          });
+        }
         sess.elements = payload.elements;
+        sess.revision = currentRevision + 1;
         if (payload.saveVersionLabel) {
           const ver: ActivityVersion = {
             id: `ver-${Date.now().toString(36)}`,
@@ -18,7 +40,7 @@ export function createMockBuilderApi(store: MockStore): BuilderApi {
           };
           sess.versions = [ver, ...sess.versions];
         }
-        return { sessionId, elements: sess.elements, versions: sess.versions };
+        return { sessionId, elements: sess.elements, versions: sess.versions, revision: sess.revision };
       });
     },
     restoreLiveSessionVersion(sessionId, versionId, requestId) {
@@ -27,7 +49,8 @@ export function createMockBuilderApi(store: MockStore): BuilderApi {
         const ver = sess?.versions.find((v) => v.id === versionId);
         if (!sess || !ver) throw new ApiError({ code: 'NOT_FOUND', status: 404, message: 'Version not found.' });
         sess.elements = JSON.parse(JSON.stringify(ver.elements));
-        return { sessionId, elements: sess.elements, versions: sess.versions };
+        sess.revision = (sess.revision ?? 0) + 1;
+        return { sessionId, elements: sess.elements, versions: sess.versions, revision: sess.revision };
       });
     },
     updateLessonElements(lessonId, payload, requestId) {

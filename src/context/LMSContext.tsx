@@ -228,8 +228,14 @@ interface LMSContextValue {
     sessionId: string,
     elements: ActivityElement[],
     saveVersionLabel?: string,
-    requestId?: string
-  ) => Promise<Result<void>>;
+    requestId?: string,
+    options?: { baseRevision?: number; baseElements?: ActivityElement[] }
+  ) => Promise<Result<{ revision?: number; elements?: ActivityElement[] }>>;
+  acceptLiveSessionServerVersion: (
+    sessionId: string,
+    revision: number | undefined,
+    elements: ActivityElement[]
+  ) => void;
   restoreLiveSessionVersion: (sessionId: string, versionId: string) => Promise<void>;
   publishLiveSession: (sessionId: string, status: LiveClassSession['status']) => Promise<void>;
   checkInLiveSession: (sessionId: string) => Promise<void>;
@@ -437,6 +443,9 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [submissions, setSubmissions] = useState<Submission[]>([]);
   const [releaseHistory, setReleaseHistory] = useState<GradeReleaseRecord[]>([]);
   const [liveSessions, setLiveSessions] = useState<LiveClassSession[]>([]);
+  const liveSessionSyncRef = useRef<
+    Record<string, { revision?: number; elements: ActivityElement[] }>
+  >({});
   const [attendance, setAttendance] = useState<AttendanceSession[]>([]);
   const [files, setFiles] = useState<CourseFile[]>([]);
   const [folders, setFolders] = useState<CourseFolder[]>([]);
@@ -486,6 +495,16 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }, 3600);
   }, []);
 
+  const recordLiveSessionSync = useCallback(
+    (sessionId: string, revision: number | undefined, elements: ActivityElement[]) => {
+      liveSessionSyncRef.current[sessionId] = {
+        revision,
+        elements: JSON.parse(JSON.stringify(elements)) as ActivityElement[],
+      };
+    },
+    []
+  );
+
   const clearDomainState = useCallback(() => {
     setCourses([]);
     setLessons([]);
@@ -493,6 +512,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setSubmissions([]);
     setReleaseHistory([]);
     setLiveSessions([]);
+    liveSessionSyncRef.current = {};
     setAttendance([]);
     setFiles([]);
     setFolders([]);
@@ -516,7 +536,16 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setAssignments(data.assignments ?? []);
       setSubmissions(data.submissions ?? []);
       setReleaseHistory(data.releaseHistory ?? []);
-      setLiveSessions(data.liveSessions ?? []);
+      const nextSessions = data.liveSessions ?? [];
+      setLiveSessions(nextSessions);
+      const synced: Record<string, { revision?: number; elements: ActivityElement[] }> = {};
+      for (const sess of nextSessions) {
+        synced[sess.id] = {
+          revision: sess.revision,
+          elements: JSON.parse(JSON.stringify(sess.elements ?? [])) as ActivityElement[],
+        };
+      }
+      liveSessionSyncRef.current = synced;
       setAttendance(data.attendance ?? []);
       setFiles(data.files ?? []);
       setFolders(data.folders ?? []);
@@ -1211,6 +1240,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           )
         );
         setLiveSessions((prev) => [data.session, ...prev.filter((s) => s.id !== data.session.id)]);
+        recordLiveSessionSync(data.session.id, data.session.revision, data.session.elements ?? []);
         pushToast(`Created draft live class "${data.session.title}"`, 'success');
         return data.session;
       } catch (err) {
@@ -1219,7 +1249,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return null;
       }
     },
-    [liveSessions, pushToast]
+    [liveSessions, pushToast, recordLiveSessionSync]
   );
 
   const updateLiveSessionMeta = useCallback(
@@ -1230,18 +1260,23 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           await api.liveClass.updateMeta(sessionId, patch, generateRequestId())
         );
         setLiveSessions((prev) =>
-          prev.map((sess) =>
-            sess.id === sessionId
-              ? { ...sess, title: data.title !== undefined ? data.title : sess.title }
-              : sess
-          )
+          prev.map((sess) => {
+            if (sess.id !== sessionId) return sess;
+            const nextRevision = data.revision ?? sess.revision;
+            recordLiveSessionSync(sessionId, nextRevision, sess.elements);
+            return {
+              ...sess,
+              title: data.title !== undefined ? data.title : sess.title,
+              revision: nextRevision,
+            };
+          })
         );
       } catch (err) {
         setLiveSessions(prevSnapshot);
         pushToast(err instanceof Error ? err.message : 'Failed to update session title.', 'error');
       }
     },
-    [liveSessions, pushToast]
+    [liveSessions, pushToast, recordLiveSessionSync]
   );
 
   const updateLiveSessionElements = useCallback(
@@ -1249,36 +1284,70 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       sessionId: string,
       elements: ActivityElement[],
       saveVersionLabel?: string,
-      requestId?: string
-    ): Promise<Result<void>> => {
+      requestId?: string,
+      options?: { baseRevision?: number; baseElements?: ActivityElement[] }
+    ): Promise<Result<{ revision?: number; elements?: ActivityElement[] }>> => {
       const prevSnapshot = liveSessions;
+      const tracked = liveSessionSyncRef.current[sessionId];
+      const currentSess = liveSessions.find((s) => s.id === sessionId);
+      const baseRevision = options?.baseRevision ?? tracked?.revision ?? currentSess?.revision;
+      const baseElements = options?.baseElements ?? tracked?.elements ?? currentSess?.elements;
       try {
         const data = unwrapResult(
           await api.builder.updateLiveSessionElements(
             sessionId,
-            { elements, saveVersionLabel },
+            {
+              elements,
+              saveVersionLabel,
+              ...(baseRevision !== undefined
+                ? { baseRevision, baseElements: baseElements ?? [] }
+                : {}),
+            },
             requestId ?? generateRequestId()
           )
         );
+        const nextElements = data.elements ?? elements;
+        const nextRevision = data.revision ?? baseRevision;
+        recordLiveSessionSync(sessionId, nextRevision, nextElements);
         setLiveSessions((prev) =>
           prev.map((sess) =>
             sess.id === sessionId
               ? {
                   ...sess,
-                  elements: data.elements ?? elements,
+                  elements: nextElements,
                   versions: data.versions ?? sess.versions,
+                  revision: nextRevision,
                 }
               : sess
           )
         );
-        return ok(undefined);
+        return ok({ revision: nextRevision, elements: nextElements });
       } catch (e) {
         setLiveSessions(prevSnapshot);
         const apiErr = reportApiError(e);
         return err(apiErr);
       }
     },
-    [liveSessions, reportApiError]
+    [liveSessions, recordLiveSessionSync, reportApiError]
+  );
+
+  const acceptLiveSessionServerVersion = useCallback(
+    (sessionId: string, revision: number | undefined, elements: ActivityElement[]) => {
+      const cloned = JSON.parse(JSON.stringify(elements)) as ActivityElement[];
+      recordLiveSessionSync(sessionId, revision, cloned);
+      setLiveSessions((prev) =>
+        prev.map((sess) =>
+          sess.id === sessionId
+            ? {
+                ...sess,
+                elements: cloned,
+                ...(revision !== undefined ? { revision } : {}),
+              }
+            : sess
+        )
+      );
+    },
+    [recordLiveSessionSync]
   );
 
   const restoreLiveSessionVersion = useCallback(
@@ -1288,10 +1357,17 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         const data = unwrapResult(
           await api.builder.restoreLiveSessionVersion(sessionId, versionId, generateRequestId())
         );
+        const nextRevision = data.revision;
+        recordLiveSessionSync(sessionId, nextRevision, data.elements);
         setLiveSessions((prev) =>
           prev.map((sess) =>
             sess.id === sessionId
-              ? { ...sess, elements: data.elements, ...(data.versions ? { versions: data.versions } : {}) }
+              ? {
+                  ...sess,
+                  elements: data.elements,
+                  ...(data.versions ? { versions: data.versions } : {}),
+                  ...(nextRevision !== undefined ? { revision: nextRevision } : {}),
+                }
               : sess
           )
         );
@@ -1301,7 +1377,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         pushToast(err instanceof Error ? err.message : 'Failed to restore version.', 'error');
       }
     },
-    [liveSessions, pushToast]
+    [liveSessions, pushToast, recordLiveSessionSync]
   );
 
   const publishLiveSession = useCallback(
@@ -1312,11 +1388,17 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           await api.liveClass.publish(sessionId, status, generateRequestId())
         );
         setLiveSessions((prev) =>
-          prev.map((s) =>
-            s.id === sessionId
-              ? { ...s, status: data.status, joinWindowOpen: data.joinWindowOpen }
-              : s
-          )
+          prev.map((s) => {
+            if (s.id !== sessionId) return s;
+            const nextRevision = data.revision ?? s.revision;
+            recordLiveSessionSync(sessionId, nextRevision, s.elements);
+            return {
+              ...s,
+              status: data.status,
+              joinWindowOpen: data.joinWindowOpen,
+              revision: nextRevision,
+            };
+          })
         );
         pushToast(
           data.status === 'live'
@@ -2421,6 +2503,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     createLiveSession,
     updateLiveSessionMeta,
     updateLiveSessionElements,
+    acceptLiveSessionServerVersion,
     restoreLiveSessionVersion,
     publishLiveSession,
     checkInLiveSession,

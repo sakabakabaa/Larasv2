@@ -15,6 +15,42 @@ test('draft merge combines separate field edits and reports overlapping edits', 
   assert.equal(overlap.conflicts[0].field, 'title');
 });
 
+test('draft merge keeps unmodified block deleted when deleted on one side, and conflicts when modified on the other', () => {
+  const base = [
+    { id: 'a', title: 'Keep', instruction: 'Stay' },
+    { id: 'b', title: 'Drop', instruction: 'Original' },
+  ];
+  // Deleted on current (server) side, untouched on incoming (client) side -> stays deleted
+  const deletedOnCurrent = mergeDraftElements(base, [{ id: 'a', title: 'Keep', instruction: 'Stay' }], base);
+  assert.deepEqual(deletedOnCurrent.conflicts, []);
+  assert.deepEqual(deletedOnCurrent.elements, [{ id: 'a', title: 'Keep', instruction: 'Stay' }]);
+
+  // Deleted on incoming (client) side, untouched on current (server) side -> stays deleted
+  const deletedOnIncoming = mergeDraftElements(base, base, [{ id: 'a', title: 'Keep', instruction: 'Stay' }]);
+  assert.deepEqual(deletedOnIncoming.conflicts, []);
+  assert.deepEqual(deletedOnIncoming.elements, [{ id: 'a', title: 'Keep', instruction: 'Stay' }]);
+
+  // Deleted on incoming side, modified on current side -> reports $element conflict
+  const deleteVsModifyCurrent = mergeDraftElements(
+    base,
+    [{ id: 'a', title: 'Keep', instruction: 'Stay' }, { id: 'b', title: 'Edited', instruction: 'Original' }],
+    [{ id: 'a', title: 'Keep', instruction: 'Stay' }]
+  );
+  assert.equal(deleteVsModifyCurrent.conflicts.length, 1);
+  assert.equal(deleteVsModifyCurrent.conflicts[0].elementId, 'b');
+  assert.equal(deleteVsModifyCurrent.conflicts[0].field, '$element');
+
+  // Deleted on current side, modified on incoming side -> reports $element conflict
+  const deleteVsModifyIncoming = mergeDraftElements(
+    base,
+    [{ id: 'a', title: 'Keep', instruction: 'Stay' }],
+    [{ id: 'a', title: 'Keep', instruction: 'Stay' }, { id: 'b', title: 'Drop', instruction: 'Client edited' }]
+  );
+  assert.equal(deleteVsModifyIncoming.conflicts.length, 1);
+  assert.equal(deleteVsModifyIncoming.conflicts[0].elementId, 'b');
+  assert.equal(deleteVsModifyIncoming.conflicts[0].field, '$element');
+});
+
 test('document importer turns headings and paragraphs into draft elements', () => {
   const elements = importDocumentText('# Topic\nA paragraph.');
   assert.equal(elements[0].title, 'Topic');

@@ -29,15 +29,27 @@ test('builder draft conflicts return versions and shared merge output through Ex
     const headers = { 'X-Requested-With': 'LarasApp', Authorization: `Bearer ${session.token}`, 'Content-Type': 'application/json' };
     const otherHeaders = { 'X-Requested-With': 'LarasApp', Authorization: `Bearer ${otherSession.token}`, 'Content-Type': 'application/json' };
     const studentHeaders = { 'X-Requested-With': 'LarasApp', Authorization: `Bearer ${studentSession.token}`, 'Content-Type': 'application/json' };
+    const workspaceRes = await fetch(`http://127.0.0.1:${addr.port}/api/workspace`, { headers });
+    assert.equal(workspaceRes.status, 200);
+    const workspaceData = await workspaceRes.json() as { liveSessions: Array<{ id: string; revision?: number }> };
+    const wsSession = workspaceData.liveSessions.find((s) => s.id === 'builder-session');
+    assert.equal(typeof wsSession?.revision, 'number');
+
     const initial = await db.select().from(schema.liveSessions).where(eq(schema.liveSessions.id, 'builder-session'));
     const stale = await fetch(`http://127.0.0.1:${addr.port}/api/live-sessions/builder-session/elements`, { method: 'PATCH', headers, body: JSON.stringify({ baseRevision: 0, baseElements: [{ id: 'a', title: 'Base', instruction: 'Base' }], elements: [{ id: 'a', title: 'Base', instruction: 'Client' }] }) });
     assert.equal(stale.status, 409);
-    const conflict = await stale.json() as { serverVersion: { elements: unknown[] }; clientVersion: { elements: unknown[] }; merged: unknown[] | null; conflicts: unknown[] };
+    const conflict = await stale.json() as { serverVersion: { revision: number; elements: unknown[] }; clientVersion: { elements: unknown[] }; merged: unknown[] | null; conflicts: unknown[] };
     assert.deepEqual(conflict.serverVersion.elements, initial[0].elements);
+    assert.equal(conflict.serverVersion.revision, wsSession?.revision);
     assert.equal(conflict.clientVersion.elements[0] && conflict.merged?.length, 1);
     assert.deepEqual(conflict.conflicts, []);
     const invalid = await fetch(`http://127.0.0.1:${addr.port}/api/live-sessions/builder-session/elements`, { method: 'PATCH', headers, body: JSON.stringify({ elements: [{ id: 'a', instructionId: 5 }] }) });
     assert.equal(invalid.status, 400);
+
+    const savedOk = await fetch(`http://127.0.0.1:${addr.port}/api/live-sessions/builder-session/elements`, { method: 'PATCH', headers, body: JSON.stringify({ baseRevision: wsSession!.revision, baseElements: initial[0].elements, elements: conflict.merged }) });
+    assert.equal(savedOk.status, 200);
+    const savedPayload = await savedOk.json() as { revision?: number };
+    assert.equal(typeof savedPayload.revision, 'number');
 
     await db.update(schema.liveSessions).set({ versions: [{ id: 'old-version', label: 'Earlier', savedAt: 'Today', elements: [{ id: 'a', instruction: 'Earlier' }] }] }).where(eq(schema.liveSessions.id, 'builder-session'));
     const missingSession = await fetch(`http://127.0.0.1:${addr.port}/api/live-sessions/unknown-session/restore-version`, { method: 'POST', headers, body: JSON.stringify({ versionId: 'old-version' }) });

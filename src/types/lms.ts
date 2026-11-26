@@ -188,6 +188,7 @@ export interface LiveClassSession {
   status: 'draft' | 'scheduled' | 'live' | 'completed';
   elements: ActivityElement[];
   versions: ActivityVersion[];
+  revision?: number;
   attempts: Record<string, LiveStudentAttempt>; // studentId -> attempt
 }
 

@@ -1417,7 +1417,7 @@ app.patch('/api/live-sessions/:sessionId/meta', requireAuth, requireDosen, async
 
     const { title } = req.body as { title?: string };
     const updated = await liveSessionsRepo.updateLiveSessionMetaRecord(sessionId, { title });
-    res.json({ sessionId, title: updated?.title });
+    res.json({ sessionId, title: updated?.title, revision: updated?.updatedAt ? new Date(updated.updatedAt).getTime() : undefined });
   } catch (err) {
     next(err);
   }
@@ -1536,7 +1536,7 @@ app.post('/api/live-sessions/:sessionId/publish', requireAuth, requireDosen, asy
     const issues = checkPublishIssues((sess.elements ?? []) as unknown as BuilderElementLike[]);
     if (status !== 'draft' && issues.mustFix.length) return res.status(422).json({ error: 'Activity has issues that must be fixed before publishing.', issues: issues.mustFix });
     const updated = await liveSessionsRepo.publishLiveSessionRecord(sessionId, status);
-    res.json({ sessionId, status: updated?.status, joinWindowOpen: updated?.joinWindowOpen });
+    res.json({ sessionId, status: updated?.status, joinWindowOpen: updated?.joinWindowOpen, revision: updated?.updatedAt ? new Date(updated.updatedAt).getTime() : undefined });
   } catch (err) {
     next(err);
   }
