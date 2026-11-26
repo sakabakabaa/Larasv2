@@ -6,6 +6,20 @@ export function createMockRosterApi(store: MockStore): RosterApi {
   return {
     listStatus(params) {
       return store.runQuery(() => {
+        if (store.isEmptyMode()) {
+          return {
+            items: [],
+            pagination: {
+              page: 1,
+              pageSize: Math.max(1, params.pageSize ?? params.limit ?? 25),
+              total: 0,
+              totalPages: 1,
+              hasPrev: false,
+              hasNext: false,
+            },
+            nextCursor: null,
+          };
+        }
         const search = params.search?.trim().toLowerCase() ?? '';
         const filtered = store.workspace.students.filter(
           (s) =>
@@ -56,17 +70,36 @@ export function createMockRosterApi(store: MockStore): RosterApi {
         let created = 0;
         let alreadyActive = 0;
         let invalid = 0;
+        let failed = 0;
 
         for (const row of payload.rows) {
-          if (!row.nim.trim() || !row.name.trim()) {
+          const nimTrim = row.nim.trim();
+          const nameTrim = row.name.trim();
+          if (!nimTrim || !nameTrim || !/^[A-Za-z0-9_-]{4,20}$/.test(nimTrim)) {
             invalid += 1;
             results.push({
               rowIndex: row.rowIndex,
               nim: row.nim,
               name: row.name,
+              email: row.email,
               language: row.language,
               status: 'invalid',
-              reason: 'NIM and Name are required.',
+              reason: !nimTrim || !nameTrim
+                ? 'NIM dan nama lengkap wajib diisi.'
+                : 'Format NIM minimal 4 karakter alfanumerik.',
+            });
+            continue;
+          }
+          if (nimTrim.toLowerCase().includes('fail')) {
+            failed += 1;
+            results.push({
+              rowIndex: row.rowIndex,
+              nim: row.nim,
+              name: row.name,
+              email: row.email,
+              language: row.language,
+              status: 'failed',
+              reason: 'Gagal memproses aktivasi baris ini sementara waktu.',
             });
             continue;
           }
@@ -131,7 +164,7 @@ export function createMockRosterApi(store: MockStore): RosterApi {
             created,
             alreadyActive,
             invalid,
-            failed: 0,
+            failed,
           },
           cursor: payload.cursor,
           nextCursor: null,
