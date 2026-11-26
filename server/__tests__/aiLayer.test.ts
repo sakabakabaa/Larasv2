@@ -9,6 +9,23 @@ import {
 import { encryptSecret, decryptSecret, maskSecret } from '../ai/secretCrypto.ts';
 import { resolveAiRoute } from '../ai/routingResolver.ts';
 import { fetchModelCatalog, clearModelCatalogCache } from '../ai/modelCatalog.ts';
+import { assertStartupConfig } from '../config.ts';
+
+test('production startup requires the AI provider encryption secret', () => {
+  const keys = ['NODE_ENV', 'DATABASE_URL', 'SUPABASE_URL', 'SUPABASE_SERVICE_ROLE_KEY', 'AI_KEY_ENCRYPTION_SECRET'];
+  const previous = new Map(keys.map((key) => [key, process.env[key]]));
+  try {
+    process.env.NODE_ENV = 'production';
+    for (const key of keys.slice(1)) delete process.env[key];
+    assert.throws(() => assertStartupConfig(), /AI_KEY_ENCRYPTION_SECRET/);
+  } finally {
+    for (const key of keys) {
+      const value = previous.get(key);
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+});
 
 test('host guard rejects private IPv4, IPv6, mapped and public IP literals', async () => {
   for (const ip of ['127.0.0.1', '10.1.2.3', '169.254.1.1', '::1', 'fc00::1', 'fe80::2', '::ffff:127.0.0.1', '::ffff:0:0:0', '2002:0a00:0001::1', '64:ff9b:1::1']) {
