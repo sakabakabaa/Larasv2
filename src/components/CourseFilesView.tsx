@@ -494,8 +494,8 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
       const data = await apiRequest<{ output: string }>('/api/ai/file-suggestions', {
         method: 'POST',
         body: {
-          fileName: file.name,
-          extractedText: file.extractedText,
+          courseId: file.courseId,
+          fileId: file.id,
           mode: 'file',
         },
       });

@@ -64,8 +64,8 @@ Legend: `[x]` present, `[~]` partial, `[ ]` not done. Update this file in the sa
 - [x] AI draft, missed-error log, release, override, annotations, feedback-read
 - [x] Paper submissions (`receivedVia`)
 - [x] Gradebook weights
-- [ ] Server blocks publishing a stale AI draft
-- [ ] Release history and change sets
+- [x] Server blocks publishing a stale AI draft
+- [x] Release history and change sets
 
 ### 8. AI layer
 - [x] Providers, per-feature routing, usage endpoints
@@ -78,9 +78,9 @@ Legend: `[x]` present, `[~]` partial, `[ ]` not done. Update this file in the sa
 
 ### 9. Files and RPS
 - [~] Files repo, extraction fields, versions in UI, `rps` route
-- [ ] Soft delete and restore
-- [ ] AI retrieval limited to course context files, with sources shown
-- [ ] RPS diff accept or reject, CPL/CPMK coverage view
+- [x] Soft delete and restore
+- [x] AI retrieval limited to course context files, with sources shown
+- [x] RPS diff accept or reject, CPL/CPMK coverage view
 
 ### 10. Analytics, export, QA
 - [ ] Server analytics with 5 min cache

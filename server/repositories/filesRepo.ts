@@ -42,6 +42,7 @@ export function mapFileRow(row: typeof courseFiles.$inferSelect): StoredFileReco
     starred: row.starred,
     tags: (row.tags as FileTagColor[]) ?? [],
     trashed: row.trashed,
+    deletedAt: row.deletedAt?.toISOString() ?? null,
     versions: (row.versions as FileVersion[]) ?? [],
     storagePath: row.storagePath,
     sizeBytes: row.sizeBytes,
@@ -67,8 +68,14 @@ export async function listFilesForCourses(courseIds: string[]): Promise<CourseFi
   const rows = await db
     .select()
     .from(courseFiles)
-    .where(inArray(courseFiles.courseId, courseIds))
+    .where(and(inArray(courseFiles.courseId, courseIds), eq(courseFiles.trashed, false)))
     .orderBy(desc(courseFiles.createdAt));
+  return rows.map(mapFileRow);
+}
+
+export async function listCourseContextFiles(courseId: string): Promise<StoredFileRecord[]> {
+  const db = getDb();
+  const rows = await db.select().from(courseFiles).where(and(eq(courseFiles.courseId, courseId), eq(courseFiles.attachedToAI, true), eq(courseFiles.trashed, false))).orderBy(desc(courseFiles.createdAt));
   return rows.map(mapFileRow);
 }
 
@@ -190,6 +197,7 @@ export async function createFileRecord(params: {
       starred: false,
       tags: [],
       trashed: false,
+      deletedAt: null,
       versions,
       createdAt: now,
       updatedAt: now,
@@ -208,6 +216,7 @@ export async function updateFileRecord(
     starred: boolean;
     tags: FileTagColor[];
     trashed: boolean;
+    deletedAt: Date | null;
     attachedToAI: boolean;
     aiSuggestions: string | null;
     extractedText: string;
@@ -223,9 +232,16 @@ export async function updateFileRecord(
   return row ? mapFileRow(row) : null;
 }
 
-export async function deleteFileRecordPermanently(fileId: string): Promise<StoredFileRecord | null> {
+export async function softDeleteFileRecord(fileId: string): Promise<StoredFileRecord | null> {
   const db = getDb();
-  const [row] = await db.delete(courseFiles).where(eq(courseFiles.id, fileId)).returning();
+  const now = new Date();
+  const [row] = await db.update(courseFiles).set({ trashed: true, deletedAt: now, updatedAt: now }).where(eq(courseFiles.id, fileId)).returning();
+  return row ? mapFileRow(row) : null;
+}
+
+export async function restoreFileRecord(fileId: string): Promise<StoredFileRecord | null> {
+  const db = getDb();
+  const [row] = await db.update(courseFiles).set({ trashed: false, deletedAt: null, updatedAt: new Date() }).where(eq(courseFiles.id, fileId)).returning();
   return row ? mapFileRow(row) : null;
 }
 
