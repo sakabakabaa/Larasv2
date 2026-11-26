@@ -153,10 +153,10 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
   const [calMonth, setCalMonth] = useState(10); // 0-indexed: 10 = November
   const [selectedDay, setSelectedDay] = useState<number | null>(null);
 
-  // Stacked folder cards state (defaults to front card 'feed' expanded)
+  // Stacked folder cards state (defaults to back card 'events' expanded)
   const [activeFolderTab, setActiveFolderTab] = useState<
-    'announcements' | 'materials' | 'feed'
-  >('feed');
+    'events' | 'announcements' | 'materials' | 'feed'
+  >('events');
 
   // Performance card period selector
   const [perfPeriod, setPerfPeriod] = useState<'term' | 'courses'>('term');
@@ -1312,8 +1312,8 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
           {/* ==================== COLUMN 2: CALENDAR + STACKED FOLDER TABS ==================== */}
           <div className="col-span-12 lg:col-span-4 lg:h-[748px]">
             <section className="bento-card h-full overflow-hidden flex flex-col">
-              {/* Top: Inline Monthly Mini-Calendar & Upcoming List */}
-              <div className="p-5 pb-3 flex-1 min-h-0 flex flex-col gap-3.5">
+              {/* Top: Compact Monthly Mini-Calendar */}
+              <div className="px-4 pt-3.5 pb-2.5 shrink-0 flex flex-col gap-2">
                 <div className="flex items-center justify-between shrink-0">
                   <h2 className="text-[15px] font-bold text-[var(--text-ink)] tracking-tight">
                     Events & Deadlines
@@ -1328,41 +1328,41 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                 </div>
 
                 {/* Month Selector */}
-                <div className="flex items-center justify-center gap-5">
+                <div className="flex items-center justify-center gap-4">
                   <button
                     type="button"
                     onClick={() => shiftMonth(-1)}
                     aria-label="Previous month"
-                    className="p-1 rounded-lg text-[var(--text-ink-3)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-3)]"
+                    className="p-0.5 rounded-lg text-[var(--text-ink-3)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-3)]"
                   >
                     <ChevronLeft className="w-4 h-4" />
                   </button>
-                  <span className="text-xs font-semibold text-[var(--text-ink-2)] min-w-[110px] text-center">
+                  <span className="text-xs font-semibold text-[var(--text-ink-2)] min-w-[106px] text-center">
                     {MONTH_NAMES[calMonth]} {calYear}
                   </span>
                   <button
                     type="button"
                     onClick={() => shiftMonth(1)}
                     aria-label="Next month"
-                    className="p-1 rounded-lg text-[var(--text-ink-3)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-3)]"
+                    className="p-0.5 rounded-lg text-[var(--text-ink-3)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-3)]"
                   >
                     <ChevronRight className="w-4 h-4" />
                   </button>
                 </div>
 
-                {/* Day Grid */}
+                {/* Compact Day Grid */}
                 <div>
-                  <div className="grid grid-cols-7 text-center mb-2">
+                  <div className="grid grid-cols-7 text-center mb-1">
                     {WEEKDAYS.map((d) => (
                       <span
                         key={d}
-                        className="text-[11px] font-medium text-[var(--text-ink-3)] lowercase"
+                        className="text-[10.5px] font-medium text-[var(--text-ink-3)] lowercase"
                       >
                         {d}
                       </span>
                     ))}
                   </div>
-                  <div className="grid grid-cols-7 gap-y-1.5 text-center">
+                  <div className="grid grid-cols-7 gap-y-0.5 text-center">
                     {calendarCells.map((day, idx) => {
                       if (day === null) return <span key={`empty-${idx}`} />;
                       const hasEvent = eventDaysSet.has(day);
@@ -1375,7 +1375,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                             onClick={() =>
                               setSelectedDay((prev) => (prev === day ? null : day))
                             }
-                            className={`w-8 h-8 rounded-full text-xs font-medium font-mono-tabular flex items-center justify-center transition-all ${
+                            className={`w-7 h-7 rounded-full text-[11px] font-medium font-mono-tabular flex items-center justify-center transition-all ${
                               selected
                                 ? 'bg-[var(--brand-action)] text-white font-semibold shadow-[0_4px_12px_rgba(37,99,235,0.35)]'
                                 : hasEvent
@@ -1392,68 +1392,23 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                     })}
                   </div>
                 </div>
-
-                {/* Upcoming Dated Items (internal scroll keeps calendar card static) */}
-                <div className="flex-1 min-h-0 overflow-y-auto space-y-1.5 pr-1">
-                  {selectedDay !== null && (
-                    <div className="flex items-center justify-between text-[11px] text-[var(--text-ink-3)] px-1">
-                      <span>
-                        Showing {MONTH_NAMES[calMonth]} {selectedDay}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => setSelectedDay(null)}
-                        className="text-[var(--brand-text)] font-semibold hover:underline"
-                      >
-                        Show all
-                      </button>
-                    </div>
-                  )}
-                  {visibleEvents.length === 0 ? (
-                    <p className="py-3 text-center text-xs text-[var(--text-ink-3)]">
-                      No scheduled items on this day.
-                    </p>
-                  ) : (
-                    visibleEvents.map((ev, idx) => (
-                      <button
-                        key={ev.id}
-                        type="button"
-                        onClick={ev.onClick}
-                        className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-2xl text-left transition-colors ${
-                          idx === 0
-                            ? 'bg-[var(--brand-tint-soft)] text-[var(--text-ink)] hover:bg-[var(--brand-tint)]/70'
-                            : 'hover:bg-[var(--bg-surface-2)] text-[var(--text-ink-2)]'
-                        }`}
-                      >
-                        <span
-                          className={`w-7 h-7 rounded-full text-[11px] font-bold font-mono-tabular flex items-center justify-center shrink-0 ${
-                            idx === 0
-                              ? 'bg-[var(--bg-surface)] text-[var(--brand-text)] shadow-xs'
-                              : 'border border-[var(--border-strong)] text-[var(--text-ink-2)]'
-                          }`}
-                        >
-                          {ev.day}
-                        </span>
-                        <div className="min-w-0 flex-1">
-                          <p
-                            className={`text-xs font-semibold truncate ${
-                              idx === 0 ? 'text-[var(--brand-text)]' : 'text-[var(--text-ink-2)]'
-                            }`}
-                          >
-                            {ev.title}
-                          </p>
-                          <p className="text-[11px] text-[var(--text-ink-3)] truncate">{ev.meta}</p>
-                        </div>
-                      </button>
-                    ))
-                  )}
-                </div>
               </div>
 
-              {/* Bottom: Interactive 3-Card Overlapping Stacked Deck (static height) */}
-              <div className="shrink-0 pt-1 bg-[var(--bg-canvas)]">
+              {/* Bottom: Interactive 4-Card Overlapping Stacked Deck (flex-fills remaining column height) */}
+              <div className="flex-1 min-h-0 flex flex-col pt-1 bg-[var(--bg-canvas)]">
                 {(
                   [
+                    {
+                      id: 'events' as const,
+                      label: 'EVENTS',
+                      count: visibleEvents.length,
+                      cardBg: 'bg-[var(--semantic-warning-tint)]',
+                      borderCls: 'border-[var(--semantic-warning)]/30',
+                      titleCls: 'text-[var(--semantic-warning)]',
+                      countCls: 'text-[var(--semantic-warning)]/80',
+                      dividerCls: 'divide-[var(--semantic-warning)]/20',
+                      zCls: 'z-10',
+                    },
                     {
                       id: 'announcements' as const,
                       label: 'ANNOUNCEMENTS',
@@ -1463,7 +1418,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                       titleCls: 'text-[var(--semantic-success)]',
                       countCls: 'text-[var(--semantic-success)]/80',
                       dividerCls: 'divide-[var(--semantic-success)]/20',
-                      zCls: 'z-10',
+                      zCls: 'z-20',
                     },
                     {
                       id: 'materials' as const,
@@ -1474,7 +1429,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                       titleCls: 'text-[var(--semantic-info)]',
                       countCls: 'text-[var(--semantic-info)]/80',
                       dividerCls: 'divide-[var(--semantic-info)]/20',
-                      zCls: 'z-20',
+                      zCls: 'z-30',
                     },
                     {
                       id: 'feed' as const,
@@ -1485,19 +1440,21 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                       titleCls: 'text-[var(--brand-text)]',
                       countCls: 'text-[var(--text-ink-3)]',
                       dividerCls: 'divide-[var(--border-subtle)]',
-                      zCls: 'z-30',
+                      zCls: 'z-40',
                     },
                   ] as const
                 ).map((card, cardIdx) => {
                   const isOpen = activeFolderTab === card.id;
-                  const isLast = cardIdx === 2;
+                  const isLast = cardIdx === 3;
 
                   return (
                     <div
                       key={card.id}
-                      className={`relative ${card.zCls} ${card.cardBg} border-t ${
+                      className={`relative flex flex-col ${card.zCls} ${card.cardBg} border-t ${
                         card.borderCls
                       } rounded-t-[20px] transition-shadow duration-300 ${
+                        isOpen ? 'lg:flex-1 lg:min-h-0' : 'shrink-0'
+                      } ${
                         cardIdx > 0
                           ? '-mt-3 shadow-[0_-6px_18px_rgba(15,23,42,0.06)]'
                           : ''
@@ -1507,7 +1464,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                         type="button"
                         onClick={() => setActiveFolderTab(card.id)}
                         aria-expanded={isOpen}
-                        className={`w-full text-left px-5 flex items-center justify-between transition-colors cursor-pointer ${
+                        className={`w-full shrink-0 text-left px-5 flex items-center justify-between transition-colors cursor-pointer rounded-t-[20px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--brand-action)] ${
                           isOpen
                             ? 'pt-3 pb-1.5'
                             : isLast
@@ -1527,20 +1484,77 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                         </span>
                       </button>
 
-                      {/* Smooth expanding/collapsing card body with static 152px content viewport */}
+                      {/* Smooth expanding/collapsing card body; flex-fills remaining height on lg+ */}
                       <div
                         className={`grid transition-[grid-template-rows,opacity] duration-300 ease-out ${
                           isOpen
-                            ? 'grid-rows-[1fr] opacity-100'
+                            ? 'grid-rows-[1fr] opacity-100 lg:flex-1 lg:min-h-0'
                             : 'grid-rows-[0fr] opacity-0 pointer-events-none'
                         }`}
                       >
-                        <div className="overflow-hidden">
+                        <div className="overflow-hidden min-h-0">
                           <div
-                            className={`px-5 h-[152px] overflow-y-auto ${
+                            className={`px-5 h-[220px] lg:h-full overflow-y-auto ${
                               isLast ? 'pb-3' : 'pb-5'
                             } divide-y ${card.dividerCls}`}
                           >
+                            {card.id === 'events' && (
+                              <div className="space-y-1.5 pt-1">
+                                {selectedDay !== null && (
+                                  <div className="flex items-center justify-between text-[11px] text-[var(--text-ink-3)] px-1 pb-0.5">
+                                    <span>
+                                      Showing {MONTH_NAMES[calMonth]} {selectedDay}
+                                    </span>
+                                    <button
+                                      type="button"
+                                      onClick={() => setSelectedDay(null)}
+                                      className="text-[var(--brand-text)] font-semibold hover:underline"
+                                    >
+                                      Show all
+                                    </button>
+                                  </div>
+                                )}
+                                {visibleEvents.length === 0 ? (
+                                  <p className="py-3 text-center text-xs text-[var(--semantic-warning)]/80">
+                                    No scheduled items on this day.
+                                  </p>
+                                ) : (
+                                  visibleEvents.map((ev, idx) => (
+                                    <button
+                                      key={ev.id}
+                                      type="button"
+                                      onClick={ev.onClick}
+                                      className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-2xl text-left transition-colors ${
+                                        idx === 0
+                                          ? 'bg-[var(--bg-surface)] text-[var(--text-ink)] hover:bg-[var(--bg-surface)]/80 shadow-2xs'
+                                          : 'hover:bg-[var(--bg-surface)]/60 text-[var(--text-ink-2)]'
+                                      }`}
+                                    >
+                                      <span
+                                        className={`w-7 h-7 rounded-full text-[11px] font-bold font-mono-tabular flex items-center justify-center shrink-0 ${
+                                          idx === 0
+                                            ? 'bg-[var(--brand-tint)] text-[var(--brand-text)]'
+                                            : 'border border-[var(--semantic-warning)]/35 bg-[var(--bg-surface)]/60 text-[var(--text-ink-2)]'
+                                        }`}
+                                      >
+                                        {ev.day}
+                                      </span>
+                                      <div className="min-w-0 flex-1">
+                                        <p
+                                          className={`text-xs font-semibold truncate ${
+                                            idx === 0 ? 'text-[var(--brand-text)]' : 'text-[var(--text-ink-2)]'
+                                          }`}
+                                        >
+                                          {ev.title}
+                                        </p>
+                                        <p className="text-[11px] text-[var(--text-ink-3)] truncate">{ev.meta}</p>
+                                      </div>
+                                    </button>
+                                  ))
+                                )}
+                              </div>
+                            )}
+
                             {card.id === 'announcements' &&
                               (recentAnnouncements.length === 0 ? (
                                 <p className="py-3 text-xs text-[var(--semantic-success)]/70">
