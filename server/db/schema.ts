@@ -35,12 +35,13 @@ export const idempotencyKeys = pgTable(
     requestId: text('request_id').notNull(),
     method: text('method').notNull(),
     path: text('path').notNull(),
+    requestHash: text('request_hash').notNull().default(''),
     statusCode: integer('status_code').notNull(),
     responseBody: jsonb('response_body').notNull(),
     ...timestamps,
   },
   (table) => [
-    uniqueIndex('idempotency_actor_request_uq').on(table.actorScope, table.requestId),
+    uniqueIndex('idempotency_actor_request_method_path_uq').on(table.actorScope, table.requestId, table.method, table.path),
   ]
 );
 
@@ -321,6 +322,7 @@ export const liveSessions = pgTable(
     joinWindowLabel: text('join_window_label').notNull(),
     joinWindowOpen: boolean('join_window_open').notNull().default(false),
     joinUntil: timestamp('join_until', { withTimezone: true }).notNull().defaultNow(),
+    endsAt: timestamp('ends_at', { withTimezone: true }).notNull().defaultNow(),
     status: text('status').notNull().default('draft'),
     elements: jsonb('elements').notNull(),
     versions: jsonb('versions').notNull(),

@@ -171,6 +171,9 @@ export interface LiveClassSession {
   joinWindowLabel: string;
   joinWindowOpen: boolean;
   joinUntil?: string;
+  endsAt?: string;
+  serverNow?: string;
+  classWindowOpen?: boolean;
   status: 'draft' | 'scheduled' | 'live' | 'completed';
   elements: ActivityElement[];
   versions: ActivityVersion[];

@@ -9,6 +9,7 @@ import type {
 } from '../../src/types/lms.ts';
 import { scoreLiveAnswers } from '../../src/shared/liveScoring.ts';
 import { liveAnswerIssue } from '../../src/utils/answerCompleteness.ts';
+import { parseLiveStart } from '../liveClassTime.ts';
 
 export async function listLiveSessionsForCourses(
   courseIds: string[],
@@ -37,6 +38,7 @@ export async function listLiveSessionsForCourses(
     : await db.select().from(liveAttempts).where(inArray(liveAttempts.sessionId, sessIds));
 
   const attBySession: Record<string, Record<string, LiveStudentAttempt>> = {};
+  const now = new Date();
   for (const a of attRows) {
     if (!attBySession[a.sessionId]) attBySession[a.sessionId] = {};
     attBySession[a.sessionId][a.studentId] = {
@@ -51,20 +53,26 @@ export async function listLiveSessionsForCourses(
     };
   }
 
-  return sessRows.map((s) => ({
+  return sessRows.map((s) => {
+    const startsAt = parseLiveStart(s.scheduledDate, s.startTime) ?? s.createdAt;
+    return {
     id: s.id,
     courseId: s.courseId,
     title: s.title,
     scheduledDate: s.scheduledDate,
     startTime: s.startTime,
     joinWindowLabel: s.joinWindowLabel,
-    joinWindowOpen: s.joinWindowOpen,
     joinUntil: s.joinUntil.toISOString(),
+    endsAt: s.endsAt.toISOString(),
+    serverNow: now.toISOString(),
+    classWindowOpen: now >= startsAt && now < s.endsAt,
+    joinWindowOpen: s.status === 'live' && now >= new Date(startsAt.getTime() - 15 * 60_000) && now <= s.joinUntil && now < s.endsAt,
     status: s.status as LiveClassSession['status'],
     elements: (s.elements as ActivityElement[]) ?? [],
     versions: (s.versions as ActivityVersion[]) ?? [],
     attempts: attBySession[s.id] ?? {},
-  }));
+    };
+  });
 }
 
 export async function findLiveSessionById(sessionId: string) {
@@ -83,17 +91,13 @@ export async function findLiveAttemptRecord(sessionId: string, studentId: string
   return row ? mapAttempt(row) : null;
 }
 
-export function liveSessionEnded(session: { scheduledDate: string; startTime: string; elements: unknown }, now = new Date()): boolean {
-  const start = new Date(`${session.scheduledDate} ${session.startTime}`);
-  if (Number.isNaN(start.getTime())) return false;
-  const elements = Array.isArray(session.elements) ? session.elements as ActivityElement[] : [];
-  const minutes = elements.reduce((sum, element) => sum + (Number(element.plannedMinutes) || 0), 0) || 60;
-  return now.getTime() >= start.getTime() + Math.max(minutes, 1) * 60_000;
+export function liveSessionEnded(session: { endsAt: Date }, now = new Date()): boolean {
+  return now >= session.endsAt;
 }
 
-export function liveCheckInClosed(session: { joinUntil: Date; status: string; scheduledDate: string; startTime: string; elements: unknown }, now = new Date()): boolean {
-  const start = new Date(`${session.scheduledDate} ${session.startTime}`);
-  return session.status !== 'live' || (!Number.isNaN(start.getTime()) && now.getTime() < start.getTime() - 15 * 60_000) || now > session.joinUntil || liveSessionEnded(session, now);
+export function liveCheckInClosed(session: { joinUntil: Date; endsAt: Date; status: string; scheduledDate: string; startTime: string; createdAt: Date }, now = new Date()): boolean {
+  const start = parseLiveStart(session.scheduledDate, session.startTime) ?? session.createdAt;
+  return session.status !== 'live' || now < new Date(start.getTime() - 15 * 60_000) || now > session.joinUntil || liveSessionEnded(session, now);
 }
 
 export async function createLiveSessionRecord(params: {
@@ -104,7 +108,7 @@ export async function createLiveSessionRecord(params: {
 }): Promise<LiveClassSession> {
   const db = getDb();
   const now = new Date();
-  const start = new Date(`${params.scheduledDate} ${params.startTime}`);
+  const start = parseLiveStart(params.scheduledDate, params.startTime) ?? now;
   const joinUntil = new Date((Number.isNaN(start.getTime()) ? now.getTime() : start.getTime()) + 15 * 60 * 1000);
   const id = `live-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`;
   const initialElements: ActivityElement[] = [
@@ -132,6 +136,7 @@ export async function createLiveSessionRecord(params: {
       joinWindowLabel: `Check-in until 15 min after ${params.startTime}`,
       joinWindowOpen: true,
       joinUntil,
+      endsAt: new Date(start.getTime() + 60 * 60 * 1000),
       status: 'draft',
       elements: initialElements,
       versions: [],
@@ -149,6 +154,7 @@ export async function createLiveSessionRecord(params: {
     joinWindowLabel: row.joinWindowLabel,
     joinWindowOpen: row.joinWindowOpen,
     joinUntil: row.joinUntil.toISOString(),
+    endsAt: row.endsAt.toISOString(),
     status: row.status as LiveClassSession['status'],
     elements: initialElements,
     versions: [],
@@ -229,9 +235,13 @@ export async function publishLiveSessionRecord(
   status: LiveClassSession['status']
 ) {
   const db = getDb();
+  const [existing] = await db.select().from(liveSessions).where(eq(liveSessions.id, sessionId)).limit(1);
+  if (!existing) return null;
+  const startsAt = parseLiveStart(existing.scheduledDate, existing.startTime) ?? existing.createdAt;
+  const joinUntil = status === 'live' ? new Date(startsAt.getTime() + 15 * 60_000) : existing.joinUntil;
   const [row] = await db
     .update(liveSessions)
-    .set({ status, joinWindowOpen: status === 'live', updatedAt: new Date() })
+    .set({ status, joinWindowOpen: status === 'live', ...(status === 'live' ? { joinUntil } : {}), updatedAt: new Date() })
     .where(eq(liveSessions.id, sessionId))
     .returning();
   return row ?? null;
@@ -293,7 +303,7 @@ export async function saveLiveAnswerRecord(
   studentId: string,
   answersPatch: Record<string, unknown>,
   baseRevision: number
-): Promise<{ attempt: LiveStudentAttempt; conflict?: { current: Record<string, unknown>; revision: number } }> {
+): Promise<{ attempt: LiveStudentAttempt; conflict?: { current: Record<string, unknown>; revision: number }; final?: true }> {
   const db = getDb();
   const now = new Date();
   const nowLabel = now.toLocaleTimeString('en-US', {
@@ -310,6 +320,7 @@ export async function saveLiveAnswerRecord(
       .for('update');
 
     if (existing) {
+      if (existing.submittedAt) return { attempt: mapAttempt(existing), final: true };
       const current = (existing.answers as Record<string, unknown>) ?? {};
       if (existing.revision !== baseRevision) return { attempt: mapAttempt(existing), conflict: { current, revision: existing.revision } };
       const nextAnswers = { ...current, ...answersPatch };
@@ -375,6 +386,10 @@ export async function submitLiveAttemptRecord(
       .for('update');
     if (!att) return null;
 
+    // A concurrent submit that already won returns its stored result without
+    // validating or scoring the same answers again.
+    if (att.submittedAt) return mapAttempt(att);
+
     const elements = (sess.elements as ActivityElement[]) ?? [];
     const answers = (att.answers as Record<string, unknown>) ?? {};
     const issue = liveAnswerIssue(elements, answers);
@@ -388,6 +403,7 @@ export async function submitLiveAttemptRecord(
         submittedAt: nowLabel,
         lastSavedAt: nowLabel,
         score: autoScore,
+        revision: att.revision + 1,
         updatedAt: now,
       })
       .where(eq(liveAttempts.id, att.id))

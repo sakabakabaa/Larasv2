@@ -10,7 +10,7 @@ test('guest tokens and phantom tokens are verified without exposing the secret',
   const token = createPhantomToken();
   assert.match(token, /^[a-f0-9]{64}$/);
   assert.equal(verifyPhantomToken(token), true);
-  assert.equal(verifyPhantomToken(`${token.slice(0, -1)}0`), false);
+  assert.equal(verifyPhantomToken(`${token.slice(0, -1)}${token.endsWith('0') ? '1' : '0'}`), false);
   assert.equal(safeHashEqual(hashGuestToken('secret'), hashGuestToken('secret')), true);
   assert.equal(normalizeNim(' 123@STUDENT.UPI.EDU '), '123');
   assert.equal(hashNim(' 123 '), hashNim('123'));

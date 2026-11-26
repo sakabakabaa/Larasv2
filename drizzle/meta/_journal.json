@@ -43,6 +43,13 @@
       "when": 1795625378009,
       "tag": "0005_classy_gravity",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1795654890948,
+      "tag": "0006_blue_vin_gonzales",
+      "breakpoints": true
     }
   ]
 }

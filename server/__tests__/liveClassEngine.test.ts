@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import type { ActivityElement } from '../../src/types/lms.ts';
 import { scoreLiveAnswers } from '../../src/shared/liveScoring.ts';
+import { INITIAL_LIVE_SESSIONS } from '../../src/data/seedData.ts';
 import { createAutosaver, type AutosaveOptions } from '../../src/utils/autosave.ts';
 import { liveAnswerIssue } from '../../src/utils/answerCompleteness.ts';
 import { classifySaveError } from '../../src/utils/saveError.ts';
@@ -20,6 +21,31 @@ test('client and server share matching scoring, including floored partial credit
   assert.equal(scoreLiveAnswers(elements, { match: { a: 'A', b: 'B', c: 'wrong' } }), 6);
   const source = await readFile(new URL('../repositories/liveSessionsRepo.ts', import.meta.url), 'utf8');
   assert.match(source, /import \{ scoreLiveAnswers \} from .*liveScoring/);
+});
+
+test('seeded live-data-w4 interactive explainer is read-only and does not block submit', () => {
+  const session = INITIAL_LIVE_SESSIONS.find((entry) => entry.id === 'live-data-w4');
+  assert.ok(session);
+  const explainer = session.elements.find((element) => element.type === 'explainer');
+  assert.ok(explainer);
+  assert.equal(liveAnswerIssue(session.elements, {}), 'incomplete');
+  const answers = Object.fromEntries(session.elements.filter((element) => element.type !== 'explainer').map((element) => [element.id, element.type === 'read_confirm' ? true : element.type === 'mcq' ? 0 : element.type === 'sort_list' ? element.sortItems : element.type === 'pair_match' ? Object.fromEntries((element.pairs ?? []).map((pair) => [pair.left, pair.right])) : element.type === 'gap_fill' ? element.gapAnswers : 'answer']));
+  assert.equal(liveAnswerIssue(session.elements, answers), null);
+});
+
+test('closed-choice scoring never awards open-ended credit for wrong structured answers', () => {
+  const base = { instruction: '', instructionDe: '', showGerman: true } as const;
+  const elements: ActivityElement[] = [
+    { ...base, id: 'mcq', type: 'mcq', title: 'Q', points: 10, options: ['a', 'b'], correctOptionIndex: 0 },
+    { ...base, id: 'short', type: 'short_answer', title: 'Q', points: 10, answerKeyText: 'right' },
+    { ...base, id: 'pair', type: 'pair_match', title: 'Q', points: 10, pairs: [{ left: 'a', right: 'A' }] },
+    { ...base, id: 'sort', type: 'sort_list', title: 'Q', points: 10, sortItems: ['a', 'b'] },
+    { ...base, id: 'write', type: 'writing', title: 'Q', points: 10 },
+  ];
+  assert.equal(scoreLiveAnswers(elements, { mcq: 1, short: 'wrong', pair: { a: 'wrong' }, sort: ['b', 'a'], write: '   ' }), 0);
+  assert.equal(scoreLiveAnswers(elements, { mcq: 0, short: 'right', pair: { a: 'A' }, sort: ['a', 'b'], write: 'written' }), 49);
+  assert.equal(scoreLiveAnswers([{ ...base, id: 'w', type: 'writing', title: 'Q', points: 10 }], { w: [] }), 0);
+  assert.equal(scoreLiveAnswers([{ ...base, id: 'w', type: 'writing', title: 'Q', points: 10 }], { w: {} }), 0);
 });
 
 test('autosaver debounces, retries with the same request id and flushes pending work', async () => {
@@ -40,6 +66,49 @@ test('autosaver debounces, retries with the same request id and flushes pending 
   assert.equal(await autosaver.flush(), true);
   assert.deepEqual(requests, [{ requestId: 'stable-request', baseRevision: 0 }, { requestId: 'stable-request', baseRevision: 0 }, { requestId: 'stable-request', baseRevision: 0 }]);
   assert.equal(autosaver.getRevision(), 1);
+  autosaver.dispose();
+});
+
+test('submit flush waits for in-flight autosave and saves the newest draft', async () => {
+  let releaseFirst!: (value: { revision: number }) => void;
+  let calls = 0;
+  const saved: string[] = [];
+  const autosaver = createAutosaver({ requestId: (() => { let id = 0; return () => `flush-${++id}`; })(), save: async (payload) => {
+    calls++;
+    saved.push(String(payload.answers.q));
+    if (calls === 1) return await new Promise<{ revision: number }>((resolve) => { releaseFirst = resolve; });
+    return { revision: calls };
+  } });
+  autosaver.edit({ q: 'first' });
+  const firstFlush = autosaver.flush();
+  await Promise.resolve();
+  autosaver.edit({ q: 'latest' });
+  const submitFlush = autosaver.flush();
+  releaseFirst({ revision: 1 });
+  assert.equal(await firstFlush, true);
+  assert.equal(await submitFlush, true);
+  assert.deepEqual(saved, ['first', 'latest']);
+  autosaver.dispose();
+});
+
+test('edit after a lost autosave response replays old payload then sends new edit with fresh request id', async () => {
+  let id = 0;
+  let calls = 0;
+  const seen: Array<{ requestId: string; answers: Record<string, unknown>; baseRevision: number }> = [];
+  const autosaver = createAutosaver({ delayMs: 1, requestId: () => `request-${++id}`, save: async (payload) => {
+    calls++;
+    seen.push({ requestId: payload.requestId, answers: payload.answers, baseRevision: payload.baseRevision });
+    if (calls === 1) throw new TypeError('response lost');
+    return { revision: calls };
+  } });
+  autosaver.edit({ q: 'first' });
+  assert.equal(await autosaver.flush(), false);
+  autosaver.edit({ q: 'second' });
+  assert.equal(await autosaver.flush(), true);
+  assert.equal(await autosaver.flush(), true);
+  assert.deepEqual(seen.map((entry) => [entry.requestId, entry.answers.q, entry.baseRevision]), [
+    ['request-1', 'first', 0], ['request-1', 'first', 0], ['request-2', 'second', 2],
+  ]);
   autosaver.dispose();
 });
 
@@ -75,7 +144,7 @@ test('required answer validation permits partial drafts and blocks incomplete or
 
 test('check-in closes after joinUntil but checked-in attempts remain usable until session end', () => {
   const now = new Date('2026-11-25T10:20:00Z');
-  const session = { status: 'live', scheduledDate: '2026-11-25', startTime: '10:00 AM', joinUntil: new Date('2026-11-25T10:15:00Z'), elements: [{ plannedMinutes: 60 }] };
+  const session = { status: 'live', scheduledDate: '2026-11-25', startTime: '10:00 AM', joinUntil: new Date('2026-11-25T10:15:00Z'), endsAt: new Date('2026-11-25T11:00:00Z'), createdAt: new Date('2026-11-25T10:00:00Z'), elements: [{ plannedMinutes: 60 }] };
   assert.equal(liveCheckInClosed(session, now), true);
 });
 
@@ -93,24 +162,30 @@ test('live answer writes reject stale revisions and preserve both server and cli
   const today = new Date();
   const date = today.toISOString().slice(0, 10);
   const time = `${String(today.getHours()).padStart(2, '0')}:${String(today.getMinutes()).padStart(2, '0')}`;
-  await db.insert(liveSessions).values({ id: 'live-session', courseId: 'live-course', title: 'Live', scheduledDate: date, startTime: time, joinWindowLabel: 'Open', joinWindowOpen: true, joinUntil: new Date(Date.now() + 30 * 60_000), status: 'live', elements: [{ id: 'q', type: 'writing', title: 'Q', points: 1 }], versions: [] });
+  await db.insert(liveSessions).values({ id: 'live-session', courseId: 'live-course', title: 'Live', scheduledDate: date, startTime: time, joinWindowLabel: 'Open', joinWindowOpen: true, joinUntil: new Date(Date.now() + 30 * 60_000), endsAt: new Date(Date.now() + 60 * 60_000), status: 'live', elements: [{ id: 'q', type: 'writing', title: 'Q', points: 1 }], versions: [] });
   await liveRepo.checkInLiveAttemptRecord('live-session', 'live-student');
   const first = await liveRepo.saveLiveAnswerRecord('live-session', 'live-student', { q: 'server version' }, 0);
   assert.equal(first.attempt.revision, 1);
   const stale = await liveRepo.saveLiveAnswerRecord('live-session', 'live-student', { q: 'client version' }, 0);
   assert.deepEqual(stale.conflict, { current: { q: 'server version' }, revision: 1 });
   assert.equal((await db.select().from(liveAttempts))[0].revision, 1);
-  await saveIdempotencyResult({ actorScope: 'user:live-student', requestId: 'live-request', method: 'POST', path: '/api/live-sessions/live-session/answer', statusCode: 200, responseBody: { revision: 1 } });
-  assert.deepEqual(await findIdempotencyResult('user:live-student', 'live-request'), { statusCode: 200, responseBody: { revision: 1 } });
+  await saveIdempotencyResult({ actorScope: 'user:live-student', requestId: 'live-request', method: 'POST', path: '/api/live-sessions/live-session/answer', requestHash: 'fixture-hash', statusCode: 200, responseBody: { revision: 1 } });
+  assert.deepEqual(await findIdempotencyResult('user:live-student', 'live-request', 'POST', '/api/live-sessions/live-session/answer', 'fixture-hash'), { statusCode: 200, responseBody: { revision: 1 }, requestHash: 'fixture-hash' });
   let mutations = 0;
-  const invoke = () => new Promise<{ replay: string | undefined; body: unknown }>((resolve, reject) => {
+  const invoke = (path = '/api/live-sessions/live-session/answer', body: unknown = { q: 'one' }, requestId = 'middleware-replay') => new Promise<{ replay: string | undefined; body: unknown; status: number }>((resolve, reject) => {
     let replay: string | undefined;
-    const response = { statusCode: 200, setHeader: (name: string, value: string) => { if (name === 'X-Idempotent-Replay') replay = value; }, status: (code: number) => { response.statusCode = code; return response; }, json: (body: unknown) => { resolve({ replay, body }); return response; } } as unknown as Response;
-    const request = { method: 'POST', originalUrl: '/api/live-sessions/live-session/answer', headers: { 'x-request-id': 'middleware-replay' }, body: {}, ip: '127.0.0.1', authUser: { id: 'live-student' } } as unknown as Parameters<typeof idempotencyMiddleware>[0];
+    const response = { statusCode: 200, setHeader: (name: string, value: string) => { if (name === 'X-Idempotent-Replay') replay = value; }, status: (code: number) => { response.statusCode = code; return response; }, json: (body: unknown) => { resolve({ replay, body, status: response.statusCode }); return response; } } as unknown as Response;
+    const request = { method: 'POST', originalUrl: path, headers: { 'x-request-id': requestId }, body, ip: '127.0.0.1', authUser: { id: 'live-student' } } as unknown as Parameters<typeof idempotencyMiddleware>[0];
     idempotencyMiddleware(request, response, (error?: unknown) => { if (error) { reject(error); return; } mutations++; response.statusCode = 200; response.json({ mutation: mutations }); });
   });
-  assert.deepEqual(await invoke(), { replay: undefined, body: { mutation: 1 } });
+  assert.deepEqual(await invoke(), { replay: undefined, body: { mutation: 1 }, status: 200 });
   await new Promise((resolve) => setTimeout(resolve, 10));
-  assert.deepEqual(await invoke(), { replay: 'true', body: { mutation: 1 } });
-  assert.equal(mutations, 1);
+  assert.deepEqual(await invoke(), { replay: 'true', body: { mutation: 1 }, status: 200 });
+  assert.deepEqual(await invoke('/api/live-sessions/live-session/answer', { q: 'different' }), { replay: undefined, body: { code: 'idempotency_conflict', error: 'Request ID was already used with different request data.' }, status: 409 });
+  assert.deepEqual(await invoke('/api/live-sessions/other-session/answer', { q: 'one' }), { replay: undefined, body: { mutation: 2 }, status: 200 });
+  assert.equal(mutations, 2);
+  const racing = await Promise.all([invoke('/api/live-sessions/race/answer', { q: 'race' }, 'race-id'), invoke('/api/live-sessions/race/answer', { q: 'race' }, 'race-id')]);
+  assert.deepEqual(racing.map((result) => result.body).sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b))), [{ mutation: 3 }, { mutation: 3 }]);
+  assert.equal(racing.filter((result) => result.replay === 'true').length, 1);
+  assert.equal(mutations, 3);
 });

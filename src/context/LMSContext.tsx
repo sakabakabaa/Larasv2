@@ -215,7 +215,7 @@ interface LMSContextValue {
   publishLiveSession: (sessionId: string, status: LiveClassSession['status']) => Promise<void>;
   checkInLiveSession: (sessionId: string) => Promise<void>;
   saveLiveAnswer: (sessionId: string, answers: Record<string, unknown>, baseRevision: number, requestId: string) => Promise<{ revision?: number }>;
-  submitLiveSession: (sessionId: string) => Promise<void>;
+  submitLiveSession: (sessionId: string) => Promise<boolean>;
   gradeLiveAttempt: (
     sessionId: string,
     studentId: string,
@@ -684,7 +684,10 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       } else {
         await refreshWorkspace();
         if (!data.user.welcomeTourSeen) setTourOpen(true);
-        setRoute({ view: 'home' });
+        const next = new URLSearchParams(window.location.search).get('next');
+        const liveMatch = next?.match(/^\/app\/kelas-terjadwal\/([^/?#]+)\/([^/?#]+)/);
+        if (liveMatch) setRoute({ view: 'live_class', courseId: decodeURIComponent(liveMatch[1]), sessionId: decodeURIComponent(liveMatch[2]) });
+        else setRoute({ view: 'home' });
       }
       pushToast(`Welcome back, ${data.user.name}`, 'success');
     },
@@ -1330,7 +1333,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   );
 
   const submitLiveSession = useCallback(
-    async (sessionId: string) => {
+    async (sessionId: string): Promise<boolean> => {
       const prevSnapshot = liveSessions;
       try {
         const data = await apiRequest<{
@@ -1351,12 +1354,14 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           )
         );
         pushToast('Live class answers submitted · Results unlocked', 'success');
+        return true;
       } catch (err) {
         setLiveSessions(prevSnapshot);
         pushToast(
           err instanceof Error ? err.message : 'Failed to submit live class answers.',
           'error'
         );
+        return false;
       }
     },
     [liveSessions, pushToast]

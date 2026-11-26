@@ -1434,6 +1434,7 @@ app.post('/api/live-sessions/:sessionId/answer', requireAuth, async (req: Authed
       patch,
       body.baseRevision!
     );
+    if (result.final) return res.status(409).json({ code: 'final', error: 'Jawaban sudah dikumpulkan.' });
     if (result.conflict) return res.status(409).json({ code: 'conflict', error: 'Jawaban berubah di tab lain. Periksa kedua versi.', currentAnswers: result.conflict.current, currentRevision: result.conflict.revision, submittedAnswers: patch, submittedRevision: body.baseRevision });
     res.json({ sessionId, attempt: result.attempt });
   } catch (err) {
@@ -1452,7 +1453,6 @@ app.post('/api/live-sessions/:sessionId/submit', requireAuth, async (req: Authed
 
     const currentAttempt = await liveSessionsRepo.findLiveAttemptRecord(sessionId, req.authUser!.id);
     if (!currentAttempt) return res.status(400).json({ code: 'not_joined', error: 'Check in before submitting.' });
-    if (currentAttempt.submittedAt) return res.status(409).json({ code: 'final', error: 'Jawaban sudah dikumpulkan.' });
     if (liveSessionsRepo.liveSessionEnded(sess)) return res.status(403).json({ code: 'closed', error: 'Kelas sudah berakhir.' });
     const issue = liveAnswerIssue((sess.elements as ActivityElement[]) ?? [], currentAttempt.answers);
     if (issue === 'too_long') return res.status(400).json({ code: 'too_long', error: 'Jawaban terlalu panjang. Maksimal 20.000 karakter.' });

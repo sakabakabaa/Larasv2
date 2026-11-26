@@ -3,7 +3,7 @@ import type { ActivityElement } from '../types/lms';
 export function liveAnswerIssue(elements: ActivityElement[], answers: Record<string, unknown>): 'incomplete' | 'too_long' | null {
   const tooLong = (value: unknown): boolean => typeof value === 'string' ? value.length > 20000 : Array.isArray(value) ? value.some(tooLong) : Boolean(value && typeof value === 'object' && Object.values(value).some(tooLong));
   for (const element of elements) if (tooLong(answers[element.id])) return 'too_long';
-  const required = elements.filter((element) => !['text', 'link_file', 'image', 'audio', 'video'].includes(element.type));
+  const required = elements.filter((element) => !['text', 'link_file', 'image', 'audio', 'video', 'explainer'].includes(element.type));
   for (const element of required) {
     const answer = answers[element.id];
     if (element.type === 'mcq') { if (typeof answer !== 'number' || !Number.isInteger(answer) || answer < 0 || answer >= (element.options?.length ?? 0)) return 'incomplete'; }
