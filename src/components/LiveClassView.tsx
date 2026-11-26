@@ -277,7 +277,7 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({ courseId, sessionI
               onClick={() => setLecturerTab('monitor')}
               className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md ${
                 lecturerTab === 'monitor'
-                  ? 'bg-[#14181f] dark:bg-[#272e38] dark:border dark:border-[var(--border-strong)] text-white'
+                  ? 'bg-[var(--control-dark)] dark:border dark:border-[var(--border-strong)] text-[var(--on-control-dark)]'
                   : 'text-[var(--text-ink-2)] hover:text-[var(--text-ink)]'
               }`}
             >
@@ -288,7 +288,7 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({ courseId, sessionI
               onClick={() => setLecturerTab('student_mirror')}
               className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md ${
                 lecturerTab === 'student_mirror'
-                  ? 'bg-[#14181f] dark:bg-[#272e38] dark:border dark:border-[var(--border-strong)] text-white'
+                  ? 'bg-[var(--control-dark)] dark:border dark:border-[var(--border-strong)] text-[var(--on-control-dark)]'
                   : 'text-[var(--text-ink-2)] hover:text-[var(--text-ink)]'
               }`}
             >
@@ -408,7 +408,7 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({ courseId, sessionI
                   />
                   <button
                     type="submit"
-                    className="px-3 py-1.5 text-xs font-medium bg-[#14181f] dark:bg-[#272e38] dark:border dark:border-[var(--border-strong)] text-white rounded-lg"
+                    className="px-3 py-1.5 text-xs font-medium bg-[var(--control-dark)] dark:border dark:border-[var(--border-strong)] text-[var(--on-control-dark)] hover:bg-[var(--control-dark-hover)] rounded-lg"
                   >
                     Save Feedback
                   </button>
@@ -566,7 +566,7 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({ courseId, sessionI
 
       {/* Post-class Lecturer Feedback */}
       {isSubmitted && myAttempt?.feedback && (
-        <div className="p-4 bg-[var(--semantic-success-tint)] border border-[var(--semantic-success)]/30 rounded-xl text-sm text-emerald-950">
+        <div className="p-4 bg-[var(--semantic-success-tint)] border border-[var(--semantic-success)]/30 rounded-xl text-sm text-[var(--text-ink)]">
           <p className="text-xs font-semibold text-[var(--semantic-success)]">Lecturer Feedback</p>
           <p className="mt-1">{myAttempt.feedback}</p>
         </div>

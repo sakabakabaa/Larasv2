@@ -142,7 +142,7 @@ export const CalendarView: React.FC = () => {
               <div
                 key={day.iso}
                 className={`bg-[var(--bg-surface)] rounded-xl border p-4 space-y-3 ${
-                  isToday ? 'border-[var(--brand-action)]/25 ring-1 ring-indigo-100' : 'border-[var(--border-subtle)]'
+                  isToday ? 'border-[var(--brand-action)]/40 ring-1 ring-[var(--brand-action)]/25' : 'border-[var(--border-subtle)]'
                 }`}
               >
                 <div className="flex items-center justify-between">

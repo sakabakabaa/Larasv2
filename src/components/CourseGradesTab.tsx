@@ -170,7 +170,7 @@ export const CourseGradesTab: React.FC<{ course: Course }> = ({ course }) => {
           <button
             type="button"
             onClick={() => releaseBatchForCourseOrAssignment(course.id)}
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-medium bg-emerald-700 text-white hover:bg-emerald-800 whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-medium bg-[var(--semantic-success-solid)] text-[var(--on-success-solid)] hover:bg-[var(--semantic-success-solid-hover)] whitespace-nowrap shrink-0"
           >
             <Send className="w-3.5 h-3.5" />
             Release All Graded ({unreleasedInCourse})
@@ -294,7 +294,7 @@ export const CourseGradesTab: React.FC<{ course: Course }> = ({ course }) => {
 
       {/* Manual Override Modal */}
       {overrideTarget && (
-        <div className="fixed inset-0 z-50 bg-gray-900/40 backdrop-blur-xs flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-[var(--scrim)] backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl shadow-xl max-w-md w-full p-5 space-y-4">
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-semibold text-[var(--text-ink)]">Manual Grade Override</h3>

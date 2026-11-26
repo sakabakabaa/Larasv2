@@ -367,7 +367,7 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
                       <button
                         type="button"
                         onClick={() => markFeedbackRead(submission.id, true)}
-                        className="px-2.5 py-1 rounded-md text-xs font-medium bg-emerald-700 text-white hover:bg-emerald-800"
+                        className="px-2.5 py-1 rounded-md text-xs font-medium bg-[var(--semantic-success-solid)] text-[var(--on-success-solid)] hover:bg-[var(--semantic-success-solid-hover)]"
                       >
                         Apply & Act On
                       </button>
@@ -475,7 +475,7 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
                       onClick={toggleRecording}
                       className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-medium transition-colors ${
                         recording
-                          ? 'bg-rose-600 text-white hover:bg-rose-700'
+                          ? 'bg-[var(--semantic-danger-solid)] text-[var(--on-danger-solid)] hover:bg-[var(--semantic-danger-solid-hover)]'
                           : 'bg-[var(--brand-action)] text-white hover:bg-[var(--brand-action-hover)]'
                       }`}
                     >

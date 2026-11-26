@@ -70,15 +70,15 @@ export function isAiDraftStale(submission: Submission): boolean {
 export function getStatusPillClasses(tone: StatusDisplay['tone']): string {
   switch (tone) {
     case 'emerald':
-      return 'bg-emerald-50 text-emerald-800 border border-emerald-200/80';
+      return 'bg-[var(--semantic-success-tint)] text-[var(--semantic-success)] border border-[var(--semantic-success)]/30';
     case 'amber':
-      return 'bg-amber-50 text-amber-800 border border-amber-200/80';
+      return 'bg-[var(--semantic-warning-tint)] text-[var(--semantic-warning)] border border-[var(--semantic-warning)]/30';
     case 'rose':
-      return 'bg-rose-50 text-rose-800 border border-rose-200/80';
+      return 'bg-[var(--semantic-danger-tint)] text-[var(--semantic-danger)] border border-[var(--semantic-danger)]/30';
     case 'indigo':
-      return 'bg-indigo-50 text-indigo-800 border border-indigo-200/80';
+      return 'bg-[var(--brand-tint)] text-[var(--brand-text)] border border-[var(--brand-action)]/25';
     default:
-      return 'bg-gray-100 text-gray-700 border border-gray-200/80';
+      return 'bg-[var(--bg-surface-2)] text-[var(--text-ink-2)] border border-[var(--border-subtle)]';
   }
 }
 

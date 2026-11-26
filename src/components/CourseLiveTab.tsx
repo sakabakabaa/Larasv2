@@ -144,7 +144,7 @@ export const CourseLiveTab: React.FC<{ course: Course }> = ({ course }) => {
                           : 'bg-[var(--semantic-warning-tint)] text-[var(--semantic-warning)] border border-[var(--semantic-warning)]/30/80'
                       }`}
                     >
-                      {session.status === 'live' && <span className="w-1.5 h-1.5 rounded-full bg-emerald-600" />}
+                      {session.status === 'live' && <span className="w-1.5 h-1.5 rounded-full bg-[var(--semantic-success)]" />}
                       {session.status === 'live'
                         ? 'Live · Join Window Open'
                         : session.status.charAt(0).toUpperCase() + session.status.slice(1)}

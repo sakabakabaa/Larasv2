@@ -483,7 +483,7 @@ export const AIStudioView: React.FC = () => {
                       <button
                         type="button"
                         onClick={() => updateRecommendationStatus(rec.id, 'approved')}
-                        className="px-3 py-1 rounded-md text-xs font-medium bg-[#14181f] dark:bg-[#272e38] dark:border dark:border-[var(--border-strong)] text-white hover:bg-[#20252e] dark:hover:bg-[#323b48]"
+                        className="px-3 py-1 rounded-md text-xs font-medium bg-[var(--control-dark)] dark:border dark:border-[var(--border-strong)] text-[var(--on-control-dark)] hover:bg-[var(--control-dark-hover)]"
                       >
                         Approve & Apply
                       </button>
