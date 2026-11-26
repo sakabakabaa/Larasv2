@@ -1,3 +1,5 @@
+import { toApiError } from './types';
+
 export interface CacheEntry<T> {
   value: T;
   updatedAt: number;
@@ -6,15 +8,49 @@ export interface CacheEntry<T> {
 export interface SwrOptions<T> {
   ttlMs?: number;
   onRevalidate?: (freshValue: T) => void;
+  onRevalidateError?: (error: unknown) => void;
+}
+
+export type SwrAuthErrorListener = (error: unknown, key: string) => void;
+
+function isAuthOrForbiddenError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') {
+    return false;
+  }
+  const candidate = error as { status?: unknown; code?: unknown };
+  if (candidate.status === 401 || candidate.status === 403) {
+    return true;
+  }
+  if (candidate.code === 'UNAUTHORIZED' || candidate.code === 'FORBIDDEN') {
+    return true;
+  }
+  if (error instanceof Error) {
+    const normalized = toApiError(error);
+    return (
+      normalized.status === 401 ||
+      normalized.status === 403 ||
+      normalized.code === 'UNAUTHORIZED' ||
+      normalized.code === 'FORBIDDEN'
+    );
+  }
+  return false;
 }
 
 export class SwrCache {
   private readonly store = new Map<string, CacheEntry<unknown>>();
   private readonly inflight = new Map<string, Promise<unknown>>();
+  private readonly authErrorListeners = new Set<SwrAuthErrorListener>();
   private readonly defaultTtlMs: number;
 
   constructor(defaultTtlMs = 30_000) {
     this.defaultTtlMs = defaultTtlMs;
+  }
+
+  onAuthError(listener: SwrAuthErrorListener): () => void {
+    this.authErrorListeners.add(listener);
+    return () => {
+      this.authErrorListeners.delete(listener);
+    };
   }
 
   get<T>(key: string): CacheEntry<T> | undefined {
@@ -62,7 +98,16 @@ export class SwrCache {
             options.onRevalidate?.(fresh);
             return fresh;
           })
-          .catch(() => cached.value)
+          .catch((error) => {
+            if (isAuthOrForbiddenError(error)) {
+              this.store.delete(key);
+              options.onRevalidateError?.(error);
+              for (const listener of this.authErrorListeners) {
+                listener(error, key);
+              }
+            }
+            return cached.value;
+          })
           .finally(() => {
             this.inflight.delete(key);
           });

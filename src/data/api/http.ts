@@ -26,10 +26,10 @@ export interface HttpRequestOptions {
   headers?: Record<string, string>;
 }
 
-export async function rawApiRequest<T = unknown>(
+async function performHttpRequest(
   path: string,
   options: HttpRequestOptions = {}
-): Promise<T> {
+): Promise<Response> {
   const method = options.method ?? 'GET';
   const headers: Record<string, string> = {
     'X-Requested-With': 'LarasApp',
@@ -69,8 +69,8 @@ export async function rawApiRequest<T = unknown>(
     setMemoryToken(rotatedToken);
   }
 
-  const data = await res.json().catch(() => ({}));
   if (!res.ok) {
+    const data = await res.json().catch(() => ({}));
     const payload = data as {
       error?: string;
       code?: string;
@@ -93,6 +93,16 @@ export async function rawApiRequest<T = unknown>(
       payload: data,
     });
   }
+
+  return res;
+}
+
+export async function rawApiRequest<T = unknown>(
+  path: string,
+  options: HttpRequestOptions = {}
+): Promise<T> {
+  const res = await performHttpRequest(path, options);
+  const data = await res.json().catch(() => ({}));
   return data as T;
 }
 
@@ -100,28 +110,7 @@ export async function rawTextRequest(
   path: string,
   options: HttpRequestOptions = {}
 ): Promise<string> {
-  const method = options.method ?? 'GET';
-  const headers: Record<string, string> = {
-    'X-Requested-With': 'LarasApp',
-    ...options.headers,
-  };
-  if (memoryBearerToken) {
-    headers['Authorization'] = `Bearer ${memoryBearerToken}`;
-  }
-  const res = await fetch(path, {
-    method,
-    headers,
-    credentials: 'include',
-  });
-  if (!res.ok) {
-    const data = await res.json().catch(() => ({}));
-    throw new ApiError({
-      code: statusToErrorCode(res.status),
-      message: (data as { error?: string }).error || `Request failed (${res.status})`,
-      status: res.status,
-      payload: data,
-    });
-  }
+  const res = await performHttpRequest(path, options);
   return res.text();
 }
 

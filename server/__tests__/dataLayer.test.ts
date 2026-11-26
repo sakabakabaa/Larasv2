@@ -6,6 +6,7 @@ import {
   parseMockQueryParam,
   setMockConfigOverride,
 } from '../../src/data/api/config';
+import { getMemoryToken, rawTextRequest, setMemoryToken } from '../../src/data/api/http';
 import { createMockApi } from '../../src/data/api/mock';
 import {
   ApiError,
@@ -231,3 +232,106 @@ test('mock failure switches produce matching ApiError codes and statuses', async
   const guestRes = await expiredMock.support.guestStart('230610042', 'Help me', 'req-guest-1');
   assert.equal(guestRes.ok, true);
 });
+
+test('SwrCache surfaces 401 and 403 errors during background revalidation instead of swallowing them', async () => {
+  const cache = new SwrCache(15);
+  const authEvents: Array<{ key: string; status: number }> = [];
+  const unsubscribe = cache.onAuthError((error, key) => {
+    const errObj = error as { status?: number };
+    authEvents.push({ key, status: Number(errObj.status ?? 0) });
+  });
+
+  try {
+    await cache.getOrFetch('analytics:c1', async () => ({ ok: 1 }));
+    await new Promise((r) => setTimeout(r, 25));
+
+    // Transient 500 does not evict cached value or fire auth error
+    const staleBefore500 = await cache.getOrFetch(
+      'analytics:c1',
+      async () => {
+        throw new ApiError({ code: 'SERVER_ERROR', status: 500, message: 'Temporary error' });
+      }
+    );
+    assert.deepEqual(staleBefore500, { ok: 1 });
+    await new Promise((r) => setTimeout(r, 15));
+    assert.equal(authEvents.length, 0);
+    assert.deepEqual(cache.get('analytics:c1')?.value, { ok: 1 });
+
+    // Background 401 surfaces to listeners + onRevalidateError and evicts stale entry
+    await new Promise((r) => setTimeout(r, 25));
+    let onRevalidateErrCode: string | undefined;
+    await cache.getOrFetch(
+      'analytics:c1',
+      async () => {
+        throw new ApiError({ code: 'UNAUTHORIZED', status: 401, message: 'Session expired' });
+      },
+      {
+        onRevalidateError: (err) => {
+          onRevalidateErrCode = (err as ApiError).code;
+        },
+      }
+    );
+    await new Promise((r) => setTimeout(r, 15));
+    assert.equal(onRevalidateErrCode, 'UNAUTHORIZED');
+    assert.deepEqual(authEvents, [{ key: 'analytics:c1', status: 401 }]);
+    assert.equal(cache.get('analytics:c1'), undefined);
+
+    // Background 403 also surfaces and evicts stale entry
+    await cache.getOrFetch('analytics:c2', async () => ({ ok: 2 }));
+    await new Promise((r) => setTimeout(r, 25));
+    await cache.getOrFetch('analytics:c2', async () => {
+      throw new ApiError({ code: 'FORBIDDEN', status: 403, message: 'Forbidden' });
+    });
+    await new Promise((r) => setTimeout(r, 15));
+    assert.deepEqual(authEvents[1], { key: 'analytics:c2', status: 403 });
+    assert.equal(cache.get('analytics:c2'), undefined);
+  } finally {
+    unsubscribe();
+  }
+});
+
+test('rawTextRequest shares token rotation, offline error mapping, and API error parsing with rawApiRequest', async () => {
+  const originalFetch = globalThis.fetch;
+  try {
+    setMemoryToken('initial-token');
+    globalThis.fetch = (async (_input, init) => {
+      const hdrs = init?.headers as Record<string, string>;
+      assert.equal(hdrs.Authorization, 'Bearer initial-token');
+      assert.equal(hdrs['X-Requested-With'], 'LarasApp');
+      return new Response('col1,col2\na,b\n', {
+        status: 200,
+        headers: { 'X-Session-Token': 'rotated-token' },
+      });
+    }) as typeof fetch;
+
+    const csv = await rawTextRequest('/api/courses/c1/research-export.csv');
+    assert.equal(csv, 'col1,col2\na,b\n');
+    assert.equal(getMemoryToken(), 'rotated-token');
+
+    globalThis.fetch = (async () => {
+      throw new TypeError('Failed to fetch');
+    }) as typeof fetch;
+    await assert.rejects(
+      () => rawTextRequest('/api/courses/c1/research-export.csv'),
+      (err: unknown) => err instanceof ApiError && (err.code === 'NETWORK_ERROR' || err.code === 'OFFLINE') && err.status === 0
+    );
+
+    globalThis.fetch = (async () =>
+      new Response(JSON.stringify({ error: 'Rate limit', code: 'RATE_LIMITED' }), {
+        status: 429,
+        headers: { 'Content-Type': 'application/json', 'Retry-After': '3' },
+      })) as typeof fetch;
+    await assert.rejects(
+      () => rawTextRequest('/api/courses/c1/research-export.csv'),
+      (err: unknown) =>
+        err instanceof ApiError &&
+        err.code === 'RATE_LIMITED' &&
+        err.status === 429 &&
+        err.retryAfterMs === 3000
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+    setMemoryToken(null);
+  }
+});
+

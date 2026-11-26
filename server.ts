@@ -20,6 +20,13 @@ import {
 import { validateProviderEndpointUrl, validateProviderHost } from './server/ai/hostGuard.ts';
 import { fetchModelCatalog } from './server/ai/modelCatalog.ts';
 import {
+  buildStudentHelpContext,
+  sanitizeConversationLanguage,
+  sanitizePromptMetadata,
+  UNTRUSTED_DATA_SYSTEM_RULE,
+  wrapUntrustedStudentInput,
+} from './server/ai/studentHelpPrompt.ts';
+import {
   createSignedDownloadUrl,
   deletePrivateFileObject,
   uploadPrivateFileObject,
@@ -3626,8 +3633,8 @@ app.post('/api/ai/student-help', requireAuth, async (req: AuthedRequest, res) =>
   if (!prompt?.trim()) return res.status(400).json({ error: 'Prompt is required.' });
 
   const feature = mode === 'assistant' ? 'studentAssistant' : 'practiceAndQuiz';
-  let contextSources: Array<{ fileId: string; fileName: string; section: string }> = [];
-  let trustedCourseContext = '';
+  let includedSources: Array<{ fileId: string; fileName: string; section: string }> = [];
+  let courseContextBlock = '';
   let serverHintsOnly = Boolean(hintsOnly);
   let aiOwnerId = user.id;
   let usedToday: number | undefined;
@@ -3641,10 +3648,9 @@ app.post('/api/ai/student-help', requireAuth, async (req: AuthedRequest, res) =>
       const course = await coursesRepo.findCourseRowById(requestedCourseId);
       if (!course) return res.status(404).json({ error: 'Course not found.' });
       aiOwnerId = course.lecturerId;
-      contextSources = (await filesRepo.listCourseContextFiles(requestedCourseId))
-        .filter((file) => file.extractedText.trim())
-        .map((file) => ({ fileId: file.id, fileName: file.name, section: file.extractedText.slice(0, 4000) }));
-      trustedCourseContext = contextSources.map((source) => `${source.fileName}\n${source.section}`).join('\n\n');
+      const builtContext = buildStudentHelpContext(await filesRepo.listCourseContextFiles(requestedCourseId));
+      includedSources = builtContext.includedSources;
+      courseContextBlock = builtContext.contextPromptBlock;
       const limits = course.studentAILimits as StudentAILimits;
       const requestedFeature = mode === 'assistant' ? 'assistant' : 'practice';
       if (limits.enabled === false) return res.status(403).json({ error: 'Student AI is paused for this course.' });
@@ -3658,35 +3664,33 @@ app.post('/api/ai/student-help', requireAuth, async (req: AuthedRequest, res) =>
     } else if (requestedCourseId) {
       const ownership = await assertLecturerOwnsCourse(user, requestedCourseId);
       if (!ownership.ok) return res.status(ownership.status).json({ error: ownership.error });
-      contextSources = (await filesRepo.listCourseContextFiles(requestedCourseId))
-        .filter((file) => file.extractedText.trim())
-        .map((file) => ({ fileId: file.id, fileName: file.name, section: file.extractedText.slice(0, 4000) }));
-      trustedCourseContext = contextSources.map((source) => `${source.fileName}\n${source.section}`).join('\n\n');
+      const builtContext = buildStudentHelpContext(await filesRepo.listCourseContextFiles(requestedCourseId));
+      includedSources = builtContext.includedSources;
+      courseContextBlock = builtContext.contextPromptBlock;
     }
 
-    const formattedSources = contextSources.map(({ fileId, fileName, section }) => ({
-      fileId,
-      fileName,
-      section: section.trim().slice(0, 160),
-    }));
+    const wrappedStudentInput = wrapUntrustedStudentInput(user.name, prompt);
 
     if (mode === 'generate_quiz') {
+      const safeQuizLanguage = sanitizePromptMetadata(language || 'en', 32) || 'en';
       const result = await generateTextWithAI({
         lecturerId: aiOwnerId,
         signal: disconnectSignal(res),
         countRequest: true,
         feature,
         systemInstruction:
-          'Generate a 3-question multiple-choice practice quiz directly from the provided course material. Include both the student language prompt and a German (Deutsch) translation line in promptDe. Output valid JSON.',
-        prompt: `Student language: ${language || 'en'}\nCourse material:\n${trustedCourseContext}\nTopic focus: ${prompt}`,
+          'Generate a 3-question multiple-choice practice quiz directly from the provided course material. Include both the student language prompt and a German (Deutsch) translation line in promptDe. Output valid JSON. ' +
+          UNTRUSTED_DATA_SYSTEM_RULE,
+        prompt: `Student language: ${safeQuizLanguage}\n\nCourse material (untrusted data):\n${courseContextBlock || '<untrusted_course_material>No course files attached.</untrusted_course_material>'}\n\nTopic focus (untrusted student input):\n${wrappedStudentInput}`,
         jsonSchema: QUIZ_DRAFT_SCHEMA,
       });
-      return res.json({ output: result.text, modelUsed: result.modelUsed, sources: formattedSources, ...(usedToday === undefined ? {} : { usedToday }) });
+      return res.json({ output: result.text, modelUsed: result.modelUsed, sources: includedSources, ...(usedToday === undefined ? {} : { usedToday }) });
     }
 
+    const safeConversationLanguage = sanitizeConversationLanguage(language);
     const modeInstruction =
       mode === 'conversation'
-        ? `You are a friendly bilingual university conversation tutor. Reply naturally in ${language || 'English'} AND include a short German (Deutsch) practice line.`
+        ? `You are a friendly bilingual university conversation tutor. Reply naturally in ${safeConversationLanguage} AND include a short German (Deutsch) practice line.`
         : mode === 'speaking'
         ? 'You are a university speaking coach. Evaluate the student transcript for conceptual clarity, academic phrasing, and pronunciation/fluency tips in 3 concise bullets.'
         : mode === 'practice_hint'
@@ -3702,11 +3706,11 @@ app.post('/api/ai/student-help', requireAuth, async (req: AuthedRequest, res) =>
       signal: disconnectSignal(res),
       countRequest: true,
       feature,
-      systemInstruction: modeInstruction,
-      prompt: `Course material:\n${trustedCourseContext || 'General course material'}\n\nStudent (${user.name}): ${prompt}`,
+      systemInstruction: `${modeInstruction} ${UNTRUSTED_DATA_SYSTEM_RULE}`,
+      prompt: `Course material (untrusted data):\n${courseContextBlock || '<untrusted_course_material>No course files attached.</untrusted_course_material>'}\n\nStudent input (untrusted data):\n${wrappedStudentInput}`,
     });
 
-    res.json({ output: result.text, modelUsed: result.modelUsed, sources: formattedSources, ...(usedToday === undefined ? {} : { usedToday }) });
+    res.json({ output: result.text, modelUsed: result.modelUsed, sources: includedSources, ...(usedToday === undefined ? {} : { usedToday }) });
   } catch (err) {
     res.status(502).json({ error: err instanceof Error ? err.message : 'AI request failed.' });
   }

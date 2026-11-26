@@ -44,6 +44,7 @@ import {
   ok,
   setMemoryToken,
   subscribeAuthSync,
+  swrCache,
   toApiError,
   unwrapResult,
 } from '../data/api';
@@ -427,6 +428,15 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
     return apiErr;
   }, []);
+
+  useEffect(() => {
+    return swrCache.onAuthError((error) => {
+      const apiErr = reportApiError(error);
+      if (apiErr.code === 'FORBIDDEN') {
+        setWorkspaceError(apiErr);
+      }
+    });
+  }, [reportApiError]);
 
   const [route, setRoute] = useState<ActiveRoute>({ view: 'login' });
   const [searchOpen, setSearchOpen] = useState(false);
