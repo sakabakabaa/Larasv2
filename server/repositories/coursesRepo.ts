@@ -645,6 +645,16 @@ export async function listRecommendationsForCourses(courseIds: string[]): Promis
   }));
 }
 
+export async function findRecommendationById(recId: string) {
+  const db = getDb();
+  const [row] = await db
+    .select()
+    .from(aiRecommendations)
+    .where(eq(aiRecommendations.id, recId))
+    .limit(1);
+  return row ?? null;
+}
+
 export async function updateRecommendationStatusRecord(
   recId: string,
   status: AIRecommendation['status']
@@ -705,6 +715,16 @@ export async function createAgentTaskRecord(params: {
     summary: params.summary,
     createdAt: 'Just now',
   };
+}
+
+export async function findAgentTaskById(taskId: string) {
+  const db = getDb();
+  const [row] = await db
+    .select()
+    .from(agentTasks)
+    .where(eq(agentTasks.id, taskId))
+    .limit(1);
+  return row ?? null;
 }
 
 export async function updateAgentTaskStatusRecord(taskId: string, status: AgentTask['status']) {

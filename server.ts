@@ -1130,11 +1130,15 @@ app.patch('/api/recommendations/:recId', requireAuth, requireDosen, async (req: 
     if (status !== 'pending' && status !== 'approved' && status !== 'dismissed') {
       return res.status(400).json({ error: 'Invalid status.' });
     }
-    const updated = await coursesRepo.updateRecommendationStatusRecord(String(req.params.recId), status);
-    if (!updated) return res.status(404).json({ error: 'Recommendation not found.' });
+    const recId = String(req.params.recId);
+    const existing = await coursesRepo.findRecommendationById(recId);
+    if (!existing) return res.status(404).json({ error: 'Recommendation not found.' });
 
-    const check = await assertLecturerOwnsCourse(req.authUser!, updated.courseId);
+    const check = await assertLecturerOwnsCourse(req.authUser!, existing.courseId);
     if (!check.ok) return res.status(check.status).json({ error: check.error });
+
+    const updated = await coursesRepo.updateRecommendationStatusRecord(recId, status);
+    if (!updated) return res.status(404).json({ error: 'Recommendation not found.' });
 
     await auditRepo.appendAudit({
       category: 'ai',
@@ -1184,8 +1188,22 @@ app.post('/api/courses/:courseId/agent-tasks', requireAuth, requireDosen, async 
 app.patch('/api/agent-tasks/:taskId', requireAuth, requireDosen, async (req: AuthedRequest, res, next) => {
   try {
     const { status } = req.body as { status?: AgentTask['status'] };
-    if (!status) return res.status(400).json({ error: 'Status is required.' });
-    const updated = await coursesRepo.updateAgentTaskStatusRecord(String(req.params.taskId), status);
+    if (
+      status !== 'running' &&
+      status !== 'awaiting_approval' &&
+      status !== 'approved' &&
+      status !== 'discarded'
+    ) {
+      return res.status(400).json({ error: 'Invalid status.' });
+    }
+    const taskId = String(req.params.taskId);
+    const existing = await coursesRepo.findAgentTaskById(taskId);
+    if (!existing) return res.status(404).json({ error: 'Task not found.' });
+
+    const check = await assertLecturerOwnsCourse(req.authUser!, existing.courseId);
+    if (!check.ok) return res.status(check.status).json({ error: check.error });
+
+    const updated = await coursesRepo.updateAgentTaskStatusRecord(taskId, status);
     if (!updated) return res.status(404).json({ error: 'Task not found.' });
 
     await auditRepo.appendAudit({
