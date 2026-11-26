@@ -91,7 +91,7 @@ Legend: `[x]` present, `[~]` partial, `[ ]` not done. Update this file in the sa
 
 ## UI-first prompts
 
-- [ ] A. Simplified navigation (Beranda, Kelas, Tugas, Berkas, Inbox icon, Asisten panel, Wawasan in user menu), old routes redirect
+- [x] A. Simplified navigation (Beranda, Kelas, Tugas, Berkas, Inbox icon, Asisten panel, Wawasan in user menu), old routes redirect
 - [x] B. Typed data layer `src/data/api/` with mock and `?mock=` switches, no direct `seedData` imports or raw `fetch(` outside `src/data/api/`
 - [ ] C. Shared state components and the unhappy states for six flows
 
