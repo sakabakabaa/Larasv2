@@ -3386,6 +3386,9 @@ app.use('/api', (err: unknown, _req: Request, res: Response, _next: NextFunction
   if (err && typeof err === 'object' && 'type' in err && err.type === 'entity.too.large') {
     return res.status(413).json({ error: 'Request body is too large.' });
   }
+  if (err && typeof err === 'object' && 'status' in err && err.status === 409 && 'message' in err) {
+    return res.status(409).json({ error: String(err.message) });
+  }
   console.error('API error:', err);
   res.status(500).json({ error: 'An unexpected server error occurred. Please try again.' });
 });

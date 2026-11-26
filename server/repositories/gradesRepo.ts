@@ -4,6 +4,10 @@ import { assignments, gradeReleases, submissions } from '../db/schema.ts';
 import type { AIDraftEvaluation, GradeReleaseRecord, Submission } from '../../src/types/lms.ts';
 import { mapSubmissionRow } from './submissionsRepo.ts';
 
+export function isAiDraftStale(draft: AIDraftEvaluation, submissionRevisionCount: number, rubricUpdatedAt: Date, now = new Date()): boolean {
+  return draft.generatedForRevision !== submissionRevisionCount || new Date(draft.generatedAt).getTime() < rubricUpdatedAt.getTime() || new Date(draft.generatedAt).getTime() > now.getTime();
+}
+
 export async function listGradeReleasesForCourses(
   courseIds: string[]
 ): Promise<GradeReleaseRecord[]> {
@@ -50,6 +54,12 @@ export async function gradeSubmissionRecord(params: {
     if (!existing) return null;
 
     const existingDraft = existing.aiDraft as AIDraftEvaluation | null;
+    if (params.releaseNow && existingDraft) {
+      const [assignment] = await tx.select({ updatedAt: assignments.updatedAt }).from(assignments).where(eq(assignments.id, existing.assignmentId)).limit(1);
+      if (assignment && isAiDraftStale(existingDraft, ((existing.revisions as unknown[]) ?? []).length, assignment.updatedAt, now)) {
+        throw Object.assign(new Error('AI draft is stale because the submission or rubric changed. Regenerate it before releasing.'), { status: 409 });
+      }
+    }
     const nextDraft = existingDraft ? { ...existingDraft, approved: true } : null;
 
     const shouldRelease = params.releaseNow || existing.released;
