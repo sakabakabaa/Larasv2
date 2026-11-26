@@ -60,7 +60,7 @@ export function idempotencyMiddleware(
 
   const actorScope = req.authUser?.id ? `user:${req.authUser.id}` : `anon:${req.ip || 'unknown'}`;
 
-  findIdempotencyResult(actorScope, requestId)
+  findIdempotencyResult(actorScope, requestId, req.method, req.originalUrl)
     .then((cached) => {
       if (cached) {
         res.setHeader('X-Idempotent-Replay', 'true');
