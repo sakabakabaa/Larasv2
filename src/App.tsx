@@ -448,7 +448,7 @@ const AppShell: React.FC = () => {
       {/* Mobile Floating Bottom Pill Nav (< lg) */}
       <nav
         aria-label="Navigasi seluler"
-        className="lg:hidden fixed bottom-4 left-3 right-3 z-40 mx-auto max-w-md bg-[var(--bg-surface)]/95 backdrop-blur-md border border-[var(--border-subtle)] rounded-full px-2 py-1.5 shadow-[var(--pill-shadow)] flex items-center justify-between gap-1"
+        className="lg:hidden fixed bottom-4 left-3 right-3 z-40 mx-auto max-w-xs bg-[var(--bg-surface)]/95 backdrop-blur-md border border-[var(--border-subtle)] rounded-full px-2 py-1.5 shadow-[var(--pill-shadow)] flex items-center justify-around gap-1"
       >
         {mobileNavSpecs.map((tab) => {
           const Icon = MOBILE_ICONS[tab.id];
@@ -459,14 +459,15 @@ const AppShell: React.FC = () => {
               type="button"
               onClick={() => navigate(tab.route)}
               aria-current={active ? 'page' : undefined}
-              className={`shrink-0 flex items-center justify-center gap-1 px-2.5 py-2 rounded-full text-[11px] font-semibold transition-all whitespace-nowrap ${
+              aria-label={tab.label}
+              title={tab.label}
+              className={`shrink-0 flex items-center justify-center w-11 h-11 rounded-full transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-action)] ${
                 active
                   ? 'btn-brand shadow-sm'
                   : 'text-[var(--text-ink-3)] hover:text-[var(--text-ink)]'
               }`}
             >
-              <Icon className="w-3.5 h-3.5 shrink-0" />
-              <span>{tab.label}</span>
+              <Icon className="w-5 h-5 shrink-0" aria-hidden="true" />
             </button>
           );
         })}
