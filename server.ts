@@ -66,7 +66,7 @@ import type {
   StudentAILimits,
 } from './src/types/lms.ts';
 import { randomUUID } from 'node:crypto';
-import { checkPublishIssues } from './src/shared/publishIssues.ts';
+import { checkPublishIssues, validateBuilderText } from './src/shared/publishIssues.ts';
 
 const guestLimiter = new MemoryLimiter();
 
@@ -1205,6 +1205,8 @@ app.patch('/api/lessons/:lessonId/elements', requireAuth, requireDosen, async (r
     if (!Array.isArray(elements)) {
       return res.status(400).json({ error: 'Elements array is required.' });
     }
+    const textError = validateBuilderText(elements);
+    if (textError) return res.status(400).json({ error: textError });
     const updated = await coursesRepo.updateLessonBuilderElements(lessonId, elements, meta);
     res.json({
       lessonId,
@@ -1341,6 +1343,8 @@ app.patch('/api/live-sessions/:sessionId/elements', requireAuth, requireDosen, a
     if (!Array.isArray(elements)) {
       return res.status(400).json({ error: 'Elements array is required.' });
     }
+    const textError = validateBuilderText(elements);
+    if (textError) return res.status(400).json({ error: textError });
     const updated = await liveSessionsRepo.updateLiveSessionElementsRecord(
       sessionId,
       elements,
@@ -1597,6 +1601,8 @@ app.patch('/api/assignments/:assignmentId/elements', requireAuth, requireDosen, 
     if (!Array.isArray(elements)) {
       return res.status(400).json({ error: 'Elements array is required.' });
     }
+    const textError = validateBuilderText(elements);
+    if (textError) return res.status(400).json({ error: textError });
     const updated = await assignmentsRepo.updateAssignmentBuilderElements(
       assignmentId,
       elements,

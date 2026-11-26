@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { checkPublishIssues, importDocumentText, mergeDraftElements } from '../../src/shared/publishIssues.ts';
+import { checkPublishIssues, importDocumentText, mergeDraftElements, validateBuilderText } from '../../src/shared/publishIssues.ts';
 
 test('publish checker blocks missing alt text and answer keys', () => {
   const report = checkPublishIssues([{ id:'im', type:'image', altText:'' }, { id:'q', type:'mcq', options:['A'] }]);
@@ -19,4 +19,10 @@ test('document importer turns headings and paragraphs into draft elements', () =
   const elements = importDocumentText('# Topic\nA paragraph.');
   assert.equal(elements[0].title, 'Topic');
   assert.equal(elements[1].type, 'passage');
+});
+
+test('builder subtitle fields accept strings and reject invalid or oversized values', () => {
+  assert.equal(validateBuilderText([{ id: 'a', instructionDe: 'Hallo', instructionId: 'Halo', showIndonesianSubtitle: false }]), null);
+  assert.match(validateBuilderText([{ id: 'a', instructionId: 3 }]) ?? '', /must be text/);
+  assert.match(validateBuilderText([{ id: 'a', instructionId: 'x'.repeat(10001) }]) ?? '', /too long/);
 });

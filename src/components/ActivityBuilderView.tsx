@@ -1794,7 +1794,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                               }
                               className="rounded text-[var(--brand-text)]"
                             />
-                            Show German translation line
+                            Show German main text
                           </label>
                           {selectedElement.showGerman && (
                             <input
@@ -1804,10 +1804,24 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                                   instructionDe: e.target.value,
                                 })
                               }
-                              placeholder="Deutsch Anweisung..."
+                              placeholder="German main text..."
                               className="w-full px-2.5 py-1.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs"
                             />
                           )}
+                          <input
+                            value={selectedElement.instructionId ?? ''}
+                            onChange={(e) => updateSelectedElement({ instructionId: e.target.value })}
+                            placeholder="Indonesian subtitle (optional)"
+                            aria-label="Indonesian subtitle"
+                            className="w-full px-2.5 py-1.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs"
+                          />
+                          <label className="inline-flex items-center gap-2 font-semibold text-[var(--text-ink-2)] cursor-pointer">
+                            <input type="checkbox" checked={selectedElement.showIndonesianSubtitle !== false} onChange={(e) => {
+                              const enabled = e.target.checked;
+                              commitElements(currentElements.map((element) => ({ ...element, showIndonesianSubtitle: enabled })));
+                            }} />
+                            Show subtitles for this activity
+                          </label>
                         </div>
 
                         {/* Type-Specific Content Editors */}

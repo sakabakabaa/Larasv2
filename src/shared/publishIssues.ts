@@ -13,6 +13,19 @@ export interface BuilderElementLike {
 }
 
 export interface PublishIssue { elementId: string; title: string; issue: string }
+export function validateBuilderText(elements: unknown): string | null {
+  if (!Array.isArray(elements)) return 'Elements must be an array.';
+  for (const [index, value] of elements.entries()) {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return `Element ${index} must be an object.`;
+    const el = value as Record<string, unknown>;
+    for (const field of ['instructionDe', 'instructionId', 'subtitleId'] as const) {
+      if (el[field] !== undefined && typeof el[field] !== 'string') return `${field} must be text.`;
+      if (typeof el[field] === 'string' && el[field].length > 10000) return `${field} is too long.`;
+    }
+    if (el.showIndonesianSubtitle !== undefined && typeof el.showIndonesianSubtitle !== 'boolean') return 'showIndonesianSubtitle must be a boolean.';
+  }
+  return null;
+}
 export function checkPublishIssues(elements: BuilderElementLike[]) {
   const mustFix: PublishIssue[] = [];
   const warnings: PublishIssue[] = [];
