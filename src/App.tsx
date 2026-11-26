@@ -42,6 +42,7 @@ import { FloatingChatWidget } from './components/FloatingChatWidget';
 import { SupportInboxView } from './components/SupportInboxView';
 import { CommandPalette } from './components/CommandPalette';
 import { ToastContainer } from './components/Toast';
+import { DevThemePage } from './components/DevThemePage';
 
 function getGreeting(date: Date): string {
   const hour = date.getHours();
@@ -345,11 +346,20 @@ const AppShell: React.FC = () => {
 };
 
 export default function App() {
+  const isDevThemeRoute =
+    typeof window !== 'undefined' &&
+    window.location.pathname === '/dev/theme' &&
+    (import.meta.env.DEV || new URLSearchParams(window.location.search).has('dev'));
+
   return (
     <ThemeProvider>
-      <LMSProvider>
-        <AppShell />
-      </LMSProvider>
+      {isDevThemeRoute ? (
+        <DevThemePage />
+      ) : (
+        <LMSProvider>
+          <AppShell />
+        </LMSProvider>
+      )}
     </ThemeProvider>
   );
 }
