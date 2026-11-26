@@ -19,6 +19,7 @@ import {
 } from '../utils/formatters';
 import { GradingQueueView } from './GradingQueueView';
 import { GlobalGradesView } from './GlobalGradesView';
+import { EmptyState, ErrorState, ForbiddenState, LoadingSkeleton } from './states';
 
 interface TugasViewProps {
   initialTab?: 'semua' | 'perlu_dinilai' | 'nilai';
@@ -43,6 +44,9 @@ export const TugasView: React.FC<TugasViewProps> = ({
     getNeedsGradingQueue,
     addAssignment,
     navigate,
+    workspaceLoading,
+    workspaceError,
+    refreshWorkspace,
   } = useLMS();
 
   const [activeTab, setActiveTab] = useState<'semua' | 'perlu_dinilai' | 'nilai'>(
@@ -246,20 +250,56 @@ export const TugasView: React.FC<TugasViewProps> = ({
       )}
 
       {activeTab === 'perlu_dinilai' && role === 'dosen' ? (
-        <GradingQueueView
-          initialCourseId={courseFilter === 'all' ? undefined : courseFilter}
-          initialAssignmentId={initialAssignmentId}
-          initialSubmissionId={initialSubmissionId}
-        />
+        workspaceLoading && assignments.length === 0 ? (
+          <LoadingSkeleton variant="list" count={3} label="Memuat antrean penilaian..." />
+        ) : workspaceError && assignments.length === 0 ? (
+          workspaceError.code === 'FORBIDDEN' ? (
+            <ForbiddenState onBack={() => navigate({ view: 'beranda' })} />
+          ) : (
+            <ErrorState
+              error={workspaceError}
+              contextLabel="antrean penilaian"
+              onRetry={refreshWorkspace}
+            />
+          )
+        ) : (
+          <GradingQueueView
+            initialCourseId={courseFilter === 'all' ? undefined : courseFilter}
+            initialAssignmentId={initialAssignmentId}
+            initialSubmissionId={initialSubmissionId}
+          />
+        )
       ) : activeTab === 'nilai' && role === 'mahasiswa' ? (
         <GlobalGradesView />
+      ) : workspaceLoading && assignments.length === 0 ? (
+        <LoadingSkeleton variant="card-grid" count={4} label="Memuat daftar tugas..." />
+      ) : workspaceError && assignments.length === 0 ? (
+        workspaceError.code === 'FORBIDDEN' ? (
+          <ForbiddenState onBack={() => navigate({ view: 'beranda' })} />
+        ) : (
+          <ErrorState
+            error={workspaceError}
+            contextLabel="daftar tugas"
+            onRetry={refreshWorkspace}
+          />
+        )
       ) : filteredAssignments.length === 0 ? (
-        <div className="bento-card p-10 text-center space-y-2">
-          <p className="text-sm font-semibold text-[var(--text-ink)]">Belum ada tugas pada filter ini.</p>
-          <p className="text-xs text-[var(--text-ink-3)]">
-            Pilih kelas lain atau buat tugas baru untuk mulai menerima pengumpulan.
-          </p>
-        </div>
+        <EmptyState
+          title="Belum ada tugas pada filter ini"
+          description={
+            role === 'dosen'
+              ? 'Pilih kelas lain atau buat tugas baru untuk mulai menerima pengumpulan mahasiswa.'
+              : 'Belum ada tugas yang tersedia untuk kelas yang dipilih.'
+          }
+          icon={FileText}
+          action={
+            role === 'dosen'
+              ? { label: 'Buat Tugas Baru', onClick: () => setCreateOpen(true) }
+              : courseFilter !== 'all'
+              ? { label: 'Tampilkan Semua Kelas', onClick: () => setCourseFilter('all') }
+              : undefined
+          }
+        />
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           {filteredAssignments.map((asg) => {
@@ -278,6 +318,7 @@ export const TugasView: React.FC<TugasViewProps> = ({
                   ).length
                 : 0;
             const effectiveScore = sub?.released ? getEffectiveScore(sub) : undefined;
+            const isHiddenGraded = Boolean(sub?.status === 'graded' && !sub.released);
 
             return (
               <div
@@ -353,6 +394,8 @@ export const TugasView: React.FC<TugasViewProps> = ({
                     <span className="font-mono-tabular font-semibold text-[var(--text-ink)]">
                       {effectiveScore !== undefined
                         ? `${effectiveScore}/${asg.points}`
+                        : isHiddenGraded
+                        ? 'Menunggu rilis nilai'
                         : `${asg.points} poin`}
                     </span>
                   )}

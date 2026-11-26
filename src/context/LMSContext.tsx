@@ -287,10 +287,15 @@ interface LMSContextValue {
     score: number,
     rubricScores: Record<string, number>,
     feedback: string,
-    releaseNow: boolean
-  ) => Promise<void>;
-  releaseSubmission: (submissionId: string) => Promise<void>;
-  releaseBatchForCourseOrAssignment: (courseId?: string, assignmentId?: string) => Promise<number>;
+    releaseNow: boolean,
+    requestId?: string
+  ) => Promise<Result<void>>;
+  releaseSubmission: (submissionId: string, requestId?: string) => Promise<Result<void>>;
+  releaseBatchForCourseOrAssignment: (
+    courseId?: string,
+    assignmentId?: string,
+    requestId?: string
+  ) => Promise<Result<number>>;
   overrideSubmissionGrade: (
     submissionId: string,
     overrideScore: number,
@@ -1682,8 +1687,9 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       score: number,
       rubricScores: Record<string, number>,
       feedback: string,
-      releaseNow: boolean
-    ) => {
+      releaseNow: boolean,
+      requestId?: string
+    ): Promise<Result<void>> => {
       const prevSubmissions = submissions;
       const prevHistory = releaseHistory;
       try {
@@ -1691,7 +1697,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           await api.grading.gradeSubmission(
             submissionId,
             { score, rubricScores, feedback, releaseNow },
-            generateRequestId()
+            requestId ?? generateRequestId()
           )
         );
         setSubmissions((prev) =>
@@ -1704,25 +1710,28 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           ]);
         }
         pushToast(
-          releaseNow ? 'Grade published to student' : 'Grade saved as draft (not yet released)',
+          releaseNow ? 'Nilai berhasil diterbitkan ke mahasiswa' : 'Draf nilai tersimpan (belum diterbitkan)',
           'success'
         );
+        return { ok: true, data: undefined };
       } catch (err) {
         setSubmissions(prevSubmissions);
         setReleaseHistory(prevHistory);
-        pushToast(err instanceof Error ? err.message : 'Failed to save grade.', 'error');
+        const apiErr = reportApiError(err);
+        pushToast(apiErr.message || 'Gagal menyimpan penilaian.', 'error');
+        return { ok: false, error: apiErr };
       }
     },
-    [pushToast, releaseHistory, submissions]
+    [pushToast, releaseHistory, reportApiError, submissions]
   );
 
   const releaseSubmission = useCallback(
-    async (submissionId: string) => {
+    async (submissionId: string, requestId?: string): Promise<Result<void>> => {
       const prevSubmissions = submissions;
       const prevHistory = releaseHistory;
       try {
         const data = unwrapResult(
-          await api.grading.releaseSubmission(submissionId, generateRequestId())
+          await api.grading.releaseSubmission(submissionId, requestId ?? generateRequestId())
         );
         setSubmissions((prev) =>
           prev.map((s) => (s.id === submissionId ? data.submission : s))
@@ -1734,27 +1743,30 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           ]);
         }
         pushToast(
-          data.alreadyReleased ? 'Grade was already released' : 'Grade released to student',
+          data.alreadyReleased ? 'Nilai sudah diterbitkan sebelumnya' : 'Nilai berhasil diterbitkan ke mahasiswa',
           'success'
         );
+        return { ok: true, data: undefined };
       } catch (err) {
         setSubmissions(prevSubmissions);
         setReleaseHistory(prevHistory);
-        pushToast(err instanceof Error ? err.message : 'Failed to release grade.', 'error');
+        const apiErr = reportApiError(err);
+        pushToast(apiErr.message || 'Gagal menerbitkan nilai.', 'error');
+        return { ok: false, error: apiErr };
       }
     },
-    [pushToast, releaseHistory, submissions]
+    [pushToast, releaseHistory, reportApiError, submissions]
   );
 
   const releaseBatchForCourseOrAssignment = useCallback(
-    async (courseId?: string, assignmentId?: string): Promise<number> => {
+    async (courseId?: string, assignmentId?: string, requestId?: string): Promise<Result<number>> => {
       const prevSubmissions = submissions;
       const prevHistory = releaseHistory;
       try {
         const data = unwrapResult(
-          await api.grading.releaseBatch({ courseId, assignmentId }, generateRequestId())
+          await api.grading.releaseBatch({ courseId, assignmentId }, requestId ?? generateRequestId())
         );
-        if (data.count === 0) return 0;
+        if (data.count === 0) return { ok: true, data: 0 };
         const ids = new Set(data.releasedIds);
         setSubmissions((prev) =>
           prev.map((s) =>
@@ -1767,16 +1779,17 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             ...prev.filter((r) => r.id !== data.releaseRecord!.id),
           ]);
         }
-        pushToast(`Released ${data.count} grade(s) to students`, 'success');
-        return data.count;
+        pushToast(`${data.count} nilai berhasil diterbitkan ke mahasiswa`, 'success');
+        return { ok: true, data: data.count };
       } catch (err) {
         setSubmissions(prevSubmissions);
         setReleaseHistory(prevHistory);
-        pushToast(err instanceof Error ? err.message : 'Failed to release grades.', 'error');
-        return 0;
+        const apiErr = reportApiError(err);
+        pushToast(apiErr.message || 'Gagal menerbitkan kumpulan nilai.', 'error');
+        return { ok: false, error: apiErr };
       }
     },
-    [pushToast, releaseHistory, submissions]
+    [pushToast, releaseHistory, reportApiError, submissions]
   );
 
   const overrideSubmissionGrade = useCallback(

@@ -380,8 +380,17 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
 
           {/* Unreleased Grade Notice (Never reveals unpublished score!) */}
           {role === 'mahasiswa' && submission?.status === 'graded' && !submission.released && (
-            <div className="p-4 rounded-xl bg-[var(--brand-tint-soft)] border border-[var(--brand-action)]/25/80 text-xs text-[var(--text-ink)]">
-              Your work has been received and is currently being reviewed. Your grade and feedback will appear here once released by your lecturer.
+            <div
+              role="status"
+              className="p-4 rounded-xl bg-[var(--semantic-info-tint)] border border-[var(--semantic-info)]/30 text-xs text-[var(--text-ink)] flex items-start gap-2.5"
+            >
+              <Clock className="w-4 h-4 text-[var(--semantic-info)] shrink-0 mt-0.5" aria-hidden="true" />
+              <div>
+                <p className="font-semibold text-[var(--text-ink)]">Nilai masih tersembunyi</p>
+                <p className="text-[var(--text-ink-2)] mt-0.5">
+                  Tugas Anda sudah diterima dan sedang ditinjau dosen. Nilai dan umpan balik akan muncul di sini setelah dosen menerbitkannya.
+                </p>
+              </div>
             </div>
           )}
 
