@@ -39,12 +39,17 @@ Legend: `[x]` present, `[~]` partial, `[ ]` not done. Update this file in the sa
 
 ### 5. Live class
 - [x] `joinUntil` window and closed state
-- [x] Autosave with requestId and base revision, conflict result
+- [x] Explicit `endsAt` in `LIVE_CLASS_TZ`, enforced for check-in, answer, and submit
+- [x] Autosave with requestId and base revision, conflict result; submit drains pending saves first
+- [x] Successful submit clears the local draft
 - [x] Local draft scoped by user and session, backoff, single replay, second-tab detection
+- [x] RequestId replay is scoped to actor, method, route, and body; mismatched bodies return JSON 409, concurrent duplicates replay once
+- [x] Live answer and submit transactions lock attempts with `FOR UPDATE`; stale saves and concurrent submits are covered
+- [x] Explainer elements do not count as required answers; structured matching and ordering use their own scoring rules
 - [x] Over-length answer kept but blocked
 - [x] Session expiry banner keeps draft
 - [x] Same scoring function for matching on server and client
-- [x] Check-in, answer, submit, grade routes exist
+- [x] Check-in, answer, submit, grade routes validate inputs and forward async errors to Express JSON handling
 
 ### 6. Builder rules
 - [~] Alt text and issue checker (client only)
