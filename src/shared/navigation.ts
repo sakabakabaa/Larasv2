@@ -80,7 +80,6 @@ export type PrimaryNavId = 'beranda' | 'kelas' | 'tugas' | 'berkas' | 'latihan';
 export type SidebarItemId =
   | PrimaryNavId
   | 'jadwal'
-  | 'penilaian'
   | 'asisten'
   | 'inbox'
   | 'analitik'
@@ -98,7 +97,7 @@ export interface SidebarItemSpec {
   label: string;
   route?: ActiveRoute;
   action?: 'open_assistant_panel';
-  badgeKey?: 'tugas' | 'penilaian' | 'inbox' | 'kelas';
+  badgeKey?: 'tugas' | 'inbox' | 'kelas';
 }
 
 export interface SidebarSectionSpec {
@@ -186,12 +185,6 @@ export function getSidebarSections(
           { id: 'kelas', label: 'Kelas', route: { view: 'kelas', showCalendar: false } },
           { id: 'jadwal', label: 'Jadwal', route: { view: 'kelas', showCalendar: true } },
           { id: 'tugas', label: 'Tugas', route: { view: 'tugas', tab: 'semua' }, badgeKey: 'tugas' },
-          {
-            id: 'penilaian',
-            label: 'Penilaian',
-            route: { view: 'tugas', tab: 'perlu_dinilai' },
-            badgeKey: 'penilaian',
-          },
         ],
       },
       {

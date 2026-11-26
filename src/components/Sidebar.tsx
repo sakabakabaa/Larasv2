@@ -4,7 +4,6 @@ import {
   BookOpen,
   Calendar,
   ChevronDown,
-  ClipboardCheck,
   FileText,
   FlaskConical,
   FolderOpen,
@@ -44,7 +43,6 @@ const SIDEBAR_ICONS: Record<SidebarItemId, React.FC<{ className?: string }>> = {
   kelas: BookOpen,
   jadwal: Calendar,
   tugas: FileText,
-  penilaian: ClipboardCheck,
   berkas: FolderOpen,
   asisten: Sparkles,
   inbox: Inbox,
@@ -128,10 +126,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
         route.view === 'builder'
       );
     }
-    if (id === 'penilaian') return route.view === 'tugas' && route.tab === 'perlu_dinilai';
     if (id === 'tugas') {
       return (
-        (route.view === 'tugas' && route.tab !== 'perlu_dinilai') ||
+        route.view === 'tugas' ||
         route.view === 'assignment'
       );
     }
@@ -146,9 +143,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   const badgeFor = (badgeKey?: SidebarItemSpec['badgeKey']): number | undefined => {
     if (badgeKey === 'tugas' && role === 'dosen' && needsGradingCount > 0) {
-      return needsGradingCount;
-    }
-    if (badgeKey === 'penilaian' && role === 'dosen' && needsGradingCount > 0) {
       return needsGradingCount;
     }
     if (badgeKey === 'inbox' && role === 'dosen' && supportUnreadCount > 0) {
