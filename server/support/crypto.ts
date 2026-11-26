@@ -5,13 +5,17 @@ export function normalizeNim(value: string): string {
 }
 
 function supportKey(): string {
-  const key = process.env.SUPPORT_HASH_KEY;
+  const key = process.env.SUPPORT_HASH_KEY?.trim();
   if (!key) throw new Error('Guest support is unavailable.');
   return key;
 }
 
 export function hashNim(value: string): string {
   return createHmac('sha256', supportKey()).update(normalizeNim(value)).digest('hex');
+}
+
+export function hashSupportIp(value: string): string {
+  return createHmac('sha256', supportKey()).update('guest-ip:').update(value).digest('hex');
 }
 
 export function createGuestToken(): string {

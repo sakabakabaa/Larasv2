@@ -24,7 +24,27 @@ test('guest support fails closed without hash key', () => {
 test('guest redaction removes credentials and caps messages', () => {
   assert.match(redactSecrets('password saya: abc123'), /\[dihapus\]/);
   assert.match(redactSecrets('OTP 123456'), /\[dihapus\]/);
-  assert.ok([...redactSecrets('x'.repeat(1100))].length <= 1000);
+  for (const secret of [
+    'Bearer abcdefghijklmnopqrstuvwxyz0123456789',
+    'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.signaturetoken123456789',
+    'sk-proj-abcdefghijklmnopqrstuvwxyz0123456789',
+    'MixedToken0123456789LongValue',
+    'a'.repeat(48),
+    'b'.repeat(64),
+    'password: P@ss!word#42',
+    'password myP@ssword42',
+    'p a s s w o r d: abc123',
+    'p.a.s.s.w.o.r.d = abc123',
+  ]) {
+    const redacted = redactSecrets(secret);
+    assert.match(redacted, /\[dihapus\]/, `redacts ${secret.slice(0, 18)}`);
+    assert.ok(!redacted.includes(secret));
+  }
+  assert.ok([...redactSecrets(`${'x'.repeat(990)} ${'y'.repeat(200)} password: secret`)].length <= 1000);
+  assert.ok([...redactSecrets('😀'.repeat(1001))].length <= 1000);
+  const boundary = redactSecrets(`${'x'.repeat(991)} password: secret`);
+  assert.ok(boundary.endsWith('[dihapus]'));
+  assert.equal(boundary.slice(-9), '[dihapus]', 'truncation does not split the redaction marker');
 });
 
 test('guest limiter enforces sliding-window limits', () => {
@@ -35,6 +55,13 @@ test('guest limiter enforces sliding-window limits', () => {
   assert.equal(limiter.consume('ip', 2, 1000), false);
   now = 1001;
   assert.equal(limiter.consume('ip', 2, 1000), true);
+});
+
+test('guest limiter consumes multiple buckets only when all have capacity', () => {
+  const limiter = new MemoryLimiter();
+  assert.equal(limiter.consumeAll([{ key: 'ip', max: 1, windowMs: 1000 }, { key: 'token', max: 1, windowMs: 1000 }]), true);
+  assert.equal(limiter.consumeAll([{ key: 'ip', max: 1, windowMs: 1000 }, { key: 'token-2', max: 1, windowMs: 1000 }]), false);
+  assert.equal(limiter.consume('token-2', 1, 1000), true, 'rejection does not consume the other bucket');
 });
 
 test('known and phantom session response contracts have matching shape and size', () => {

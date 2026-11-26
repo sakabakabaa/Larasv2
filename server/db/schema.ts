@@ -730,6 +730,7 @@ export const guestSupportThreads = pgTable('guest_support_threads', {
   ref: text('ref').notNull().unique(),
   tokenHash: text('token_hash').notNull(),
   nimHash: text('nim_hash').notNull(),
+    ipHash: text('ip_hash'),
   studentId: text('student_id').references(() => users.id, { onDelete: 'set null' }),
   status: text('status').notNull().default('open'),
   verifiedBy: text('verified_by'),

@@ -40,7 +40,7 @@ import * as supportRepo from './server/repositories/supportRepo.ts';
 import * as guestSupportRepo from './server/repositories/guestSupportRepo.ts';
 import * as auditRepo from './server/repositories/auditRepo.ts';
 import * as aiSettingsRepo from './server/repositories/aiSettingsRepo.ts';
-import { createGuestToken, createPhantomToken, hashGuestToken, hashNim, normalizeNim, verifyPhantomToken } from './server/support/crypto.ts';
+import { createGuestToken, createPhantomToken, hashGuestToken, hashNim, hashSupportIp, normalizeNim, verifyPhantomToken } from './server/support/crypto.ts';
 import { redactSecrets } from './server/support/redaction.ts';
 import { MemoryLimiter } from './server/support/limits.ts';
 import { padUnknownLatency, recordKnownLatency, type LatencyRoute } from './server/support/latency.ts';
@@ -68,7 +68,6 @@ import type {
 import { randomUUID } from 'node:crypto';
 
 const guestLimiter = new MemoryLimiter();
-const guestGlobalLimiter = new MemoryLimiter();
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -76,6 +75,7 @@ const __dirname = path.dirname(__filename);
 const serverConfig = getServerConfig();
 const app = express();
 app.set('trust proxy', serverConfig.trustedProxyCount);
+app.use('/api/support/guest', express.json({ limit: '32kb' }));
 app.use(express.json({ limit: '15mb' }));
 
 const SESSION_COOKIE = 'alder_session';
@@ -2642,7 +2642,7 @@ app.get('/api/chat/threads', requireAuth, async (req: AuthedRequest, res, next) 
       }));
 
     res.json({
-      threads: threads.map((t) => supportRepo.serializeThreadForUser(t, user, usersById)),
+      threads: threads.filter((t) => t.kind !== 'guest').map((t) => supportRepo.serializeThreadForUser(t, user, usersById)),
       contacts,
       onlineUserIds: getOnlineUserIds(),
     });
@@ -2824,15 +2824,17 @@ async function padGuestUnknown(route: LatencyRoute, started: number) { await pad
 app.post('/api/support/guest/start', async (req, res, next) => {
   const started = performance.now();
   try {
-    if (!process.env.SUPPORT_HASH_KEY) return res.status(503).json({ error: 'Guest support is unavailable.' });
+    if (!process.env.SUPPORT_HASH_KEY?.trim()) return res.status(503).json({ error: 'Guest support is unavailable.' });
     const nimInput = typeof req.body?.nim === 'string' ? req.body.nim : '';
-    const firstMessage = typeof req.body?.message === 'string' ? req.body.message.trim() : '';
+    const rawFirstMessage = typeof req.body?.message === 'string' ? req.body.message : '';
+    if ([...rawFirstMessage].length > 4000) return res.status(400).json({ error: 'Message must be 4000 characters or fewer.' });
+    const firstMessage = rawFirstMessage.trim();
     const nim = normalizeNim(nimInput);
     if (!nim || nim.length > 80 || !firstMessage) return res.status(400).json({ error: 'NIM and message are required.' });
+    const ip = guestIp(req);
+    if (!guestLimiter.consumeAll([{ key: `start:${ip}`, max: 60, windowMs: 60 * 60_000 }, { key: 'start:global', max: 500, windowMs: 60 * 60_000 }])) return res.status(429).json({ error: 'Too many requests. Please wait and try again.' });
     const cleanBody = redactSecrets(firstMessage);
     if (!cleanBody) return res.status(400).json({ error: 'Message is required.' });
-    const ip = guestIp(req);
-    if (!guestLimiter.consume(`start:${ip}`, 60, 60 * 60_000) || !guestGlobalLimiter.consume('start:global', 500, 60 * 60_000)) return res.status(429).json({ error: 'Too many requests. Please wait and try again.' });
     const nimHash = hashNim(nim);
     const student = await usersRepo.findStudentByNim(nim);
     if (!student) {
@@ -2844,14 +2846,11 @@ app.post('/api/support/guest/start', async (req, res, next) => {
     }
     const token = createGuestToken();
     const live = await guestSupportRepo.countOpenThreads(nimHash);
-    const existing = live.length < 3 ? await guestSupportRepo.findReusableOpenThread(nimHash) : null;
-    const ref = existing?.ref ?? `gs-${randomUUID()}`;
-    let thread: Awaited<ReturnType<typeof guestSupportRepo.createThread>>;
-    if (existing) thread = await guestSupportRepo.rotateToken(existing.id, token);
-    else {
-      const status = statusForNewThread(live.length);
-      thread = await guestSupportRepo.createThread({ ref, token, nimHash, studentId: student.id, status });
-    }
+    const ipHash = hashSupportIp(ip);
+    const recentIpThreads = await guestSupportRepo.countRecentIpThreads(ipHash, new Date(Date.now() - 24 * 60 * 60_000));
+    const status = live.length >= 3 || recentIpThreads >= 20 ? 'held' : statusForNewThread(live.length);
+    const ref = `gs-${randomUUID()}`;
+    const thread = await guestSupportRepo.createThread({ ref, token, nimHash, ipHash, studentId: student.id, status });
     await guestSupportRepo.appendMessage(thread.id, { senderId: null, senderName: 'Guest', senderRole: 'guest', body: cleanBody });
     recordKnownLatency('start', performance.now() - started);
     guestResponse(res);
@@ -2865,12 +2864,12 @@ app.post('/api/support/guest/start', async (req, res, next) => {
 app.get('/api/support/guest/poll', async (req, res, next) => {
   const started = performance.now();
   try {
-    if (!process.env.SUPPORT_HASH_KEY) return res.status(503).json({ error: 'Guest support is unavailable.' });
-    const ref = typeof req.query.ref === 'string' ? req.query.ref : '';
-    const token = typeof req.headers['x-support-token'] === 'string' ? req.headers['x-support-token'] : '';
-    if (typeof ref !== 'string' || typeof token !== 'string') return res.status(400).json({ error: 'Invalid support session.' });
+    if (!process.env.SUPPORT_HASH_KEY?.trim()) return res.status(503).json({ error: 'Guest support is unavailable.' });
+    const ref = req.query.ref;
+    const token = req.headers['x-support-token'];
+    if (typeof ref !== 'string' || !ref.trim() || typeof token !== 'string' || !token.trim()) return res.status(400).json({ error: 'Invalid support session.' });
     const ip = guestIp(req);
-    if (!guestLimiter.consume(`poll-ip:${ip}`, 60, 5 * 60_000) || !guestLimiter.consume(`poll-token:${hashGuestToken(token)}`, 60, 5 * 60_000)) return res.status(429).json({ error: 'Too many requests. Please wait and try again.' });
+    if (!guestLimiter.consumeAll([{ key: `poll-ip:${ip}`, max: 60, windowMs: 5 * 60_000 }, { key: `poll-token:${hashGuestToken(token)}`, max: 60, windowMs: 5 * 60_000 }])) return res.status(429).json({ error: 'Too many requests. Please wait and try again.' });
     const thread = await guestSupportRepo.authenticateThread(ref, token);
     if (!thread) {
       const validPhantom = verifyPhantomToken(token);
@@ -2880,7 +2879,7 @@ app.get('/api/support/guest/poll', async (req, res, next) => {
       return res.json({ status: 'open', messages: [] });
     }
     const rows = await guestSupportRepo.listMessages(thread.id);
-    const messages = rows.filter((m) => m.senderRole === 'lecturer').map((m) => ({ id: m.id, sender: 'lecturer', senderName: m.senderName, body: m.body, createdAt: m.createdAtLabel }));
+    const messages = rows.filter((m) => m.senderRole === 'lecturer').map((m) => ({ id: m.id, sender: 'lecturer', senderName: m.senderName, body: m.body, createdAt: m.createdAt.toISOString() }));
     recordKnownLatency('poll', performance.now() - started);
     guestResponse(res);
     return res.json({ status: guestVisibleStatus(thread.status as 'open' | 'held' | 'resolved'), messages });
@@ -2890,11 +2889,12 @@ app.get('/api/support/guest/poll', async (req, res, next) => {
 app.post('/api/support/guest/message', async (req, res, next) => {
   const started = performance.now();
   try {
-    if (!process.env.SUPPORT_HASH_KEY) return res.status(503).json({ error: 'Guest support is unavailable.' });
+    if (!process.env.SUPPORT_HASH_KEY?.trim()) return res.status(503).json({ error: 'Guest support is unavailable.' });
     const { ref, token, message } = req.body ?? {};
     if (typeof ref !== 'string' || typeof token !== 'string' || typeof message !== 'string' || !message.trim()) return res.status(400).json({ error: 'Support session and message are required.' });
+    if ([...message].length > 4000) return res.status(400).json({ error: 'Message must be 4000 characters or fewer.' });
     const ip = guestIp(req);
-    if (!guestLimiter.consume(`message-ip:${ip}`, 20, 60 * 60_000) || !guestLimiter.consume(`message-token:${hashGuestToken(token)}`, 20, 60 * 60_000)) return res.status(429).json({ error: 'Too many requests. Please wait and try again.' });
+    if (!guestLimiter.consumeAll([{ key: `message-ip:${ip}`, max: 60, windowMs: 5 * 60_000 }, { key: `message-token:${hashGuestToken(token)}`, max: 60, windowMs: 5 * 60_000 }])) return res.status(429).json({ error: 'Too many requests. Please wait and try again.' });
     const body = redactSecrets(message.trim());
     const thread = await guestSupportRepo.authenticateThread(ref, token);
     if (!thread) {
@@ -2902,13 +2902,13 @@ app.post('/api/support/guest/message', async (req, res, next) => {
       await padGuestUnknown('message', started);
       guestResponse(res);
       if (!validPhantom) return res.status(404).json({ error: 'Support session not found.' });
-      return res.json({ message: { id: `gsm-${randomUUID()}`, sender: 'guest', senderName: 'Guest', body, createdAt: supportRepo.formatChatTimeNow() }, statusNotice: 'Message received. A lecturer will reply here if the account is registered.' });
+      return res.json({ message: { id: `gsm-${randomUUID()}`, sender: 'guest', senderName: 'Guest', body, createdAt: new Date().toISOString() }, statusNotice: 'Message received. A lecturer will reply here if the account is registered.' });
     }
     if (thread.status === 'resolved') return res.status(409).json({ error: 'This conversation is resolved.' });
     const messageRow = await guestSupportRepo.appendMessage(thread.id, { senderName: 'Guest', senderRole: 'guest', body });
     recordKnownLatency('message', performance.now() - started);
     guestResponse(res);
-    return res.json({ message: { id: messageRow.id, sender: 'guest', senderName: 'Guest', body: messageRow.body, createdAt: messageRow.createdAtLabel }, statusNotice: 'Message received. A lecturer will reply here if the account is registered.' });
+    return res.json({ message: { id: messageRow.id, sender: 'guest', senderName: 'Guest', body: messageRow.body, createdAt: messageRow.createdAt.toISOString() }, statusNotice: 'Message received. A lecturer will reply here if the account is registered.' });
   } catch (err) { next(err); }
 });
 
@@ -2942,7 +2942,8 @@ app.post('/api/support/inbox/:ref/action', requireAuth, requireDosen, async (req
     const action = req.body?.action;
     if (action === 'mark_read') await guestSupportRepo.markRead(thread.id, lecturer.id);
     else if (action === 'resolve') await guestSupportRepo.updateStatus(thread.id, 'resolved');
-    else if (action === 'release' || action === 'claim') await guestSupportRepo.updateStatus(thread.id, 'open');
+    else if (action === 'release') await guestSupportRepo.updateStatus(thread.id, 'held');
+    else if (action === 'claim') await guestSupportRepo.updateStatus(thread.id, 'open');
     else if (action === 'verify') await guestSupportRepo.updateStatus(thread.id, thread.status as 'open' | 'held' | 'resolved', lecturer.id);
     else return res.status(400).json({ error: 'Invalid action.' });
     return res.json({ ok: true });
@@ -3382,6 +3383,9 @@ app.post('/api/audit', requireAuth, async (req: AuthedRequest, res, next) => {
 
 // Centralized error handler (sanitizes unexpected DB errors so internals never leak)
 app.use('/api', (err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+  if (err && typeof err === 'object' && 'type' in err && err.type === 'entity.too.large') {
+    return res.status(413).json({ error: 'Request body is too large.' });
+  }
   console.error('API error:', err);
   res.status(500).json({ error: 'An unexpected server error occurred. Please try again.' });
 });

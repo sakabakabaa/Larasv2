@@ -14,4 +14,15 @@ export class MemoryLimiter {
     while (this.buckets.size > this.maxKeys) this.buckets.delete(this.buckets.keys().next().value as string);
     return true;
   }
+  consumeAll(limits: Array<{ key: string; max: number; windowMs: number }>): boolean {
+    const now = this.now();
+    for (const { key, max, windowMs } of limits) {
+      const bucket = this.buckets.get(key);
+      if (bucket && bucket.hits.filter((time) => time > now - windowMs).length >= max) return false;
+    }
+    for (const { key, max, windowMs } of limits) {
+      if (!this.consume(key, max, windowMs)) return false;
+    }
+    return true;
+  }
 }
