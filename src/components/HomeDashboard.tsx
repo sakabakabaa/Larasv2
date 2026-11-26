@@ -1029,7 +1029,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                       }`}
                     />
                     <span
-                      className={`text-[11px] font-semibold tracking-tight truncate max-w-full ${
+                      className={`text-[10.5px] font-semibold tracking-tight leading-[1.15] text-center line-clamp-2 max-w-full ${
                         tile.featured ? 'text-white' : 'text-[var(--text-ink-2)]'
                       }`}
                     >

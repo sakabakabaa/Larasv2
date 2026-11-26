@@ -236,15 +236,15 @@ const AppShell: React.FC = () => {
           </div>
 
           {/* Desktop Left: Greeting + Clock + Focus Timer */}
-          <div className="hidden lg:flex items-center gap-6 min-w-0">
+          <div className="hidden lg:flex items-center gap-4 2xl:gap-6 min-w-0">
             <p className="text-[15px] font-semibold text-[var(--text-ink)] tracking-tight whitespace-nowrap">
               {getGreeting(now)}, {firstName}
             </p>
-            <div className="flex items-center gap-4 text-[13px] text-[var(--text-ink-3)] font-medium whitespace-nowrap">
+            <div className="flex items-center gap-3 text-[13px] text-[var(--text-ink-3)] font-medium whitespace-nowrap shrink-0">
               <span className="font-mono-tabular text-[var(--text-ink-2)]">
                 {formatLiveClock(now)}
               </span>
-              <span>{formatFullDate(now)}</span>
+              <span className="hidden 2xl:inline">{formatFullDate(now)}</span>
             </div>
             {focusActive && (
               <button
@@ -273,7 +273,7 @@ const AppShell: React.FC = () => {
             <button
               type="button"
               onClick={() => setSearchOpen(true)}
-              className="hidden lg:inline-flex items-center justify-between gap-4 w-64 px-3.5 py-2 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] hover:border-[var(--border-strong)] text-xs text-[var(--text-ink-3)] transition-colors whitespace-nowrap shrink-0"
+              className="hidden lg:inline-flex items-center justify-between gap-3 w-56 xl:w-64 px-3.5 py-2 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] hover:border-[var(--border-strong)] text-xs text-[var(--text-ink-3)] transition-colors whitespace-nowrap shrink-0"
             >
               <span className="inline-flex items-center gap-2 truncate">
                 <Search className="w-3.5 h-3.5 text-[var(--brand-text)] shrink-0" />
@@ -401,7 +401,7 @@ const AppShell: React.FC = () => {
       {/* Mobile Floating Bottom Pill Nav (< lg) */}
       <nav
         aria-label="Navigasi seluler"
-        className="lg:hidden fixed bottom-4 left-4 right-4 z-40 mx-auto max-w-md bg-[var(--bg-surface)]/95 backdrop-blur-md border border-[var(--border-subtle)] rounded-full px-2 py-1.5 shadow-[var(--pill-shadow)] flex items-center justify-around"
+        className="lg:hidden fixed bottom-4 left-3 right-3 z-40 mx-auto max-w-md bg-[var(--bg-surface)]/95 backdrop-blur-md border border-[var(--border-subtle)] rounded-full px-2 py-1.5 shadow-[var(--pill-shadow)] flex items-center justify-between gap-1"
       >
         {mobileNavSpecs.map((tab) => {
           const Icon = MOBILE_ICONS[tab.id];
@@ -412,13 +412,13 @@ const AppShell: React.FC = () => {
               type="button"
               onClick={() => navigate(tab.route)}
               aria-current={active ? 'page' : undefined}
-              className={`flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold transition-all whitespace-nowrap ${
+              className={`shrink-0 flex items-center justify-center gap-1 px-2.5 py-2 rounded-full text-[11px] font-semibold transition-all whitespace-nowrap ${
                 active
                   ? 'btn-brand shadow-sm'
                   : 'text-[var(--text-ink-3)] hover:text-[var(--text-ink)]'
               }`}
             >
-              <Icon className="w-4 h-4 shrink-0" />
+              <Icon className="w-3.5 h-3.5 shrink-0" />
               <span>{tab.label}</span>
             </button>
           );
