@@ -236,3 +236,26 @@ Source: read-through of /home/t3/laras (grading, gradebook, evaluation, schedule
 - [x] 9 Client mock grading/assignment API (`src/data/api/mock/grading.ts`, `assignments.ts`) mirrors server rubric/score/readiness, override, annotation, and resubmit-clearing rules
 - [x] 11 `getCourseTimeZone()` validates `LIVE_CLASS_TZ` via `Intl.DateTimeFormat`, falling back to `Asia/Jakarta` with a one-time warning per invalid timezone, and `server/liveClassTime.ts` shares `zonedDateTimeToUtc`
 
+## Admin role, CRM dashboard, impersonation
+
+Spec: [ADMIN-ROLE-PLAN.md](ADMIN-ROLE-PLAN.md)
+
+### P1: Admin role, route re-scoping, and binary-role cleanup
+- [ ] Add `admin` role, user status (`active` / `deactivated`), `last_login_at`, and `acted_by_admin_*` columns via Drizzle migration `0009` + first-admin bootstrap (`ADMIN_BOOTSTRAP_*` / `scripts/create-admin.ts`)
+- [ ] Move `/api/roster/*`, `/api/chat/threads/:id/reset-link`, `/api/support/inbox*`, `/api/ai/settings`, `/api/ai/providers*`, `/api/ai/routing`, `GET /api/audit`, and `POST /api/audit` to `requireAdmin` and refactor `aiSettingsRepo` / `aiService` to global platform config
+- [ ] Eliminate binary `!== 'dosen'` fallbacks on server and client (35 files), isolate un-impersonated `admin` from grades/submissions (403), and wire Admin sidebar (`Beranda`, `Dukungan`, `Pengguna`, `AI & Penyedia`, `Audit`, `Galat`, `Pengaturan`)
+
+### P2: Two-mode impersonation, step-up auth, and credential revert
+- [ ] Migration `0010` (`sessions` impersonation + `step_up_verified_at` columns, `credential_change_notices` 24h revert table) and `req.authActor` vs `req.authUser` split
+- [ ] Server impersonation engine (`Lihat` read-only default blocking mutations with 403, `Kendali penuh` with step-up password + reason + 15m default timer, 5m step-up TTL for credential/status edits, `acted_by_admin` stamping, email notices + 24h revert link)
+- [ ] Client fixed `ImpersonationBar` (`z-[80]`, `--impersonation-bar-h`, countdown, upgrade/exit) above all modals/drawers + `BroadcastChannel` sync + `swrCache` reset
+
+### P3: CRM dashboard, User 360, and ticket pipeline
+- [ ] Migration `0011` and backend for `GET /api/admin/overview`, `GET /api/admin/users`, `GET /api/admin/users/:userId` (User 360 without grades), `POST /api/support/report`, and Kanban ticket pipeline (`Baru`, `Ditangani`, `Menunggu pengguna`, `Selesai`) with admin-only internal notes and NIM/email linking
+- [ ] Admin CRM UI views (`Beranda`, `Pengguna` + User 360, `Dukungan` Kanban, `AI & Penyedia`, `Audit`, `Pengaturan`) plus mock API parity
+
+### P4: Error and health log + client telemetry
+- [ ] Migration `0012` (`error_events`), central Express error capture with `X-Request-Id` and PII/secret scrubbing, and rate-limited `POST /api/telemetry/client-error`
+- [ ] `Galat` CRM view, error-to-ticket/user linking, and dashboard 24h error / AI failure KPIs
+
+

@@ -73,3 +73,8 @@ Spec: the "Grading parity with original Laras" section in CHECKLIST.md (G1 to G1
 6. **Later:** G6 grade-change review, G10, research rater access.
 
 Each item: failing test first, screenshots at 390 and 1280 px for any UI, tick the box in CHECKLIST.md.
+
+## Wave 5: admin role, CRM dashboard and impersonation
+
+Spec: [ADMIN-ROLE-PLAN.md](ADMIN-ROLE-PLAN.md) (4 sequential phases: P1 role/routes/schema/binary-role cleanup, P2 two-mode impersonation + step-up + 24h revert, P3 CRM dashboard + User 360 + ticket pipeline, P4 error/health log + client telemetry; 14 agent-tasks total).
+
