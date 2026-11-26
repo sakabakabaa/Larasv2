@@ -1,5 +1,5 @@
 import { Assignment, Submission } from '../types/lms';
-import { TODAY_ISO } from '../data/seedData';
+import { api } from '../data/api';
 
 export function daysBetween(isoA: string, isoB: string): number {
   const a = new Date(isoA + 'T00:00:00');
@@ -8,7 +8,7 @@ export function daysBetween(isoA: string, isoB: string): number {
 }
 
 export function formatDueLabel(dueDate: string, dueTime?: string): string {
-  const diff = daysBetween(TODAY_ISO, dueDate);
+  const diff = daysBetween(api.schedule.getTodayIso(), dueDate);
   if (diff === 0) return dueTime ? `Today, ${dueTime}` : 'Due Today';
   if (diff === 1) return dueTime ? `Tomorrow, ${dueTime}` : 'Due Tomorrow';
   if (diff === -1) return 'Yesterday';
@@ -45,7 +45,7 @@ export function getStudentAssignmentStatus(
   if (submission?.status === 'submitted' || (submission?.status === 'graded' && !submission.released)) {
     return { label: 'Submitted', tone: 'emerald' };
   }
-  const diff = daysBetween(TODAY_ISO, assignment.dueDate);
+  const diff = daysBetween(api.schedule.getTodayIso(), assignment.dueDate);
   if (submission?.status === 'missing' || diff < 0) {
     return { label: 'Missing', tone: 'rose' };
   }

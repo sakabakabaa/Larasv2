@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { Calendar as CalendarIcon, Clock, Radio } from 'lucide-react';
 import { useLMS } from '../context/LMSContext';
-import { TODAY_ISO } from '../data/seedData';
+import { api } from '../data/api';
 
 interface CalItem {
   id: string;
@@ -137,7 +137,7 @@ export const CalendarView: React.FC = () => {
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
           {weekDays.map((day) => {
             const dayItems = items.filter((it) => it.date === day.iso);
-            const isToday = day.iso === TODAY_ISO;
+            const isToday = day.iso === api.schedule.getTodayIso();
             return (
               <div
                 key={day.iso}

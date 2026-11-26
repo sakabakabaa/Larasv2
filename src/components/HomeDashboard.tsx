@@ -21,7 +21,7 @@ import {
   Wrench,
 } from 'lucide-react';
 import { useLMS } from '../context/LMSContext';
-import { TODAY_ISO } from '../data/seedData';
+import { api } from '../data/api';
 import { LECTURER_AVATAR, STUDENT_AVATAR } from './Sidebar';
 import { ThemeToggle } from './ThemeToggle';
 
@@ -313,7 +313,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
     return cells;
   }, [calYear, calMonth]);
 
-  const todayParts = TODAY_ISO.split('-').map(Number);
+  const todayParts = api.schedule.getTodayIso().split('-').map(Number);
   const isTodayCell = (day: number) =>
     todayParts[0] === calYear && todayParts[1] === calMonth + 1 && todayParts[2] === day;
 

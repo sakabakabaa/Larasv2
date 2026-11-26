@@ -19,7 +19,7 @@ import {
   getStatusPillClasses,
   getStudentAssignmentStatus,
 } from '../utils/formatters';
-import { TODAY_ISO } from '../data/seedData';
+import { api } from '../data/api';
 
 export const CourseAssignmentsTab: React.FC<{ course: Course }> = ({ course }) => {
   const {
@@ -42,7 +42,7 @@ export const CourseAssignmentsTab: React.FC<{ course: Course }> = ({ course }) =
   const [createOpen, setCreateOpen] = useState(false);
   const [title, setTitle] = useState('');
   const [category, setCategory] = useState<AssignmentCategory>('Assignments');
-  const [dueDate, setDueDate] = useState(TODAY_ISO);
+  const [dueDate, setDueDate] = useState(() => api.schedule.getTodayIso());
   const [dueTime, setDueTime] = useState('11:59 PM');
   const [points, setPoints] = useState(100);
   const [allowedAttempts, setAllowedAttempts] = useState(2);
@@ -184,7 +184,7 @@ export const CourseAssignmentsTab: React.FC<{ course: Course }> = ({ course }) =
                 const created = await addAssignment(course.id, {
                   title: `Interactive Assignment ${courseAssignments.length + 1}`,
                   category: 'Assignments',
-                  dueDate: TODAY_ISO,
+                  dueDate: api.schedule.getTodayIso(),
                   dueTime: '11:59 PM',
                   points: 40,
                   allowedAttempts: 2,

@@ -29,7 +29,7 @@ import {
   formatRosterRowLine,
   parseRosterInputText,
 } from '../utils/rosterClient';
-import { TODAY_ISO } from '../data/seedData';
+import { api } from '../data/api';
 
 type RosterRowStatus = 'created' | 'already_active' | 'invalid' | 'failed';
 type ActivationState = 'pending_first_login' | 'active';
@@ -163,7 +163,7 @@ export const CourseRosterTab: React.FC<{ course: Course }> = ({ course }) => {
 
   // Attendance creation
   const [newAttTitle, setNewAttTitle] = useState('');
-  const [newAttDate, setNewAttDate] = useState(TODAY_ISO);
+  const [newAttDate, setNewAttDate] = useState(() => api.schedule.getTodayIso());
   const [addingAtt, setAddingAtt] = useState(false);
 
   const courseAttendance = attendance.filter((a) => a.courseId === course.id);
