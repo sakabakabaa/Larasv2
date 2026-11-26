@@ -1,0 +1,146 @@
+import { LiveClassSession, LiveStudentAttempt } from '../../../types/lms';
+import { ApiError, LiveClassApi, paginateArray } from '../types';
+import { MockStore } from './state';
+
+export function createMockLiveClassApi(store: MockStore): LiveClassApi {
+  return {
+    list(params) {
+      return store.runQuery(() => {
+        const sessions = store.workspace.liveSessions.filter(
+          (s) => !params?.courseId || s.courseId === params.courseId
+        );
+        return paginateArray(sessions, params);
+      });
+    },
+    create(courseId, input, requestId) {
+      return store.runMutation('liveClass.create', requestId, () => {
+        const session: LiveClassSession = {
+          id: `live-${Date.now().toString(36)}`,
+          courseId,
+          title: input.title,
+          scheduledDate: input.scheduledDate,
+          startTime: input.startTime,
+          joinWindowLabel: 'Open 15 min before start',
+          joinWindowOpen: false,
+          status: 'draft',
+          elements: [],
+          versions: [],
+          attempts: {},
+        };
+        store.workspace.liveSessions = [session, ...store.workspace.liveSessions];
+        return { session };
+      });
+    },
+    updateMeta(sessionId, patch, requestId) {
+      return store.runMutation('liveClass.updateMeta', requestId, () => {
+        const sess = store.workspace.liveSessions.find((s) => s.id === sessionId);
+        if (!sess) throw new ApiError({ code: 'NOT_FOUND', status: 404, message: 'Live session not found.' });
+        if (patch.title !== undefined) sess.title = patch.title;
+        return { sessionId, title: sess.title };
+      });
+    },
+    publish(sessionId, status, requestId) {
+      return store.runMutation('liveClass.publish', requestId, () => {
+        const sess = store.workspace.liveSessions.find((s) => s.id === sessionId);
+        if (!sess) throw new ApiError({ code: 'NOT_FOUND', status: 404, message: 'Live session not found.' });
+        sess.status = status;
+        sess.joinWindowOpen = status === 'live';
+        return { sessionId, status: sess.status, joinWindowOpen: sess.joinWindowOpen };
+      });
+    },
+    checkIn(sessionId, requestId) {
+      return store.runMutation('liveClass.checkIn', requestId, () => {
+        const sess = store.workspace.liveSessions.find((s) => s.id === sessionId);
+        if (!sess) throw new ApiError({ code: 'NOT_FOUND', status: 404, message: 'Live session not found.' });
+        const studentId = store.currentUser?.id ?? 'stu-maya';
+        const attempt: LiveStudentAttempt = sess.attempts[studentId] ?? {
+          studentId,
+          checkedInAt: new Date().toISOString(),
+          lastSavedAt: new Date().toISOString(),
+          answers: {},
+          revision: 0,
+        };
+        sess.attempts[studentId] = attempt;
+        return { sessionId, attempt };
+      });
+    },
+    saveAnswer(sessionId, payload, requestId) {
+      const sess = store.workspace.liveSessions.find((s) => s.id === sessionId);
+      const studentId = store.currentUser?.id ?? 'stu-maya';
+      const existing = sess?.attempts[studentId];
+      return store.runMutation(
+        'liveClass.saveAnswer',
+        requestId,
+        () => {
+          if (!sess) throw new ApiError({ code: 'NOT_FOUND', status: 404, message: 'Live session not found.' });
+          const current = sess.attempts[studentId] ?? {
+            studentId,
+            checkedInAt: new Date().toISOString(),
+            lastSavedAt: new Date().toISOString(),
+            answers: {},
+            revision: 0,
+          };
+          const currentRev = current.revision ?? 0;
+          if (payload.baseRevision !== currentRev) {
+            throw new ApiError({
+              code: 'CONFLICT',
+              status: 409,
+              message: 'Answer revision conflict.',
+              payload: {
+                currentAnswers: current.answers,
+                submittedAnswers: payload.answers,
+                currentRevision: currentRev,
+              },
+            });
+          }
+          const updated: LiveStudentAttempt = {
+            ...current,
+            answers: payload.answers,
+            lastSavedAt: new Date().toISOString(),
+            revision: currentRev + 1,
+          };
+          sess.attempts[studentId] = updated;
+          return { sessionId, attempt: updated };
+        },
+        {
+          conflictPayload: {
+            currentAnswers: existing?.answers ?? {},
+            submittedAnswers: payload.answers,
+            currentRevision: (existing?.revision ?? 0) + 1,
+          },
+        }
+      );
+    },
+    submit(sessionId, requestId) {
+      return store.runMutation('liveClass.submit', requestId, () => {
+        const sess = store.workspace.liveSessions.find((s) => s.id === sessionId);
+        if (!sess) throw new ApiError({ code: 'NOT_FOUND', status: 404, message: 'Live session not found.' });
+        const studentId = store.currentUser?.id ?? 'stu-maya';
+        const attempt = sess.attempts[studentId] ?? {
+          studentId,
+          checkedInAt: new Date().toISOString(),
+          lastSavedAt: new Date().toISOString(),
+          answers: {},
+          revision: 0,
+        };
+        attempt.submittedAt = new Date().toISOString();
+        sess.attempts[studentId] = attempt;
+        return { sessionId, attempt };
+      });
+    },
+    gradeAttempt(sessionId, payload, requestId) {
+      return store.runMutation('liveClass.gradeAttempt', requestId, () => {
+        const sess = store.workspace.liveSessions.find((s) => s.id === sessionId);
+        if (!sess) throw new ApiError({ code: 'NOT_FOUND', status: 404, message: 'Live session not found.' });
+        const attempt = sess.attempts[payload.studentId];
+        if (!attempt) throw new ApiError({ code: 'NOT_FOUND', status: 404, message: 'Attempt not found.' });
+        attempt.score = payload.score;
+        attempt.feedback = payload.feedback;
+        return { sessionId, attempt };
+      });
+    },
+    viewAs(_sessionId, _studentId, requestId) {
+      return store.runMutation('liveClass.viewAs', requestId, () => ({ ok: true }));
+    },
+  };
+}

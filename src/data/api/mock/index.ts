@@ -1,0 +1,37 @@
+import { LarasApi } from '../types';
+import { createMockAiApi } from './ai';
+import { createMockAnalyticsApi } from './analytics';
+import { createMockAssignmentsApi } from './assignments';
+import { createMockAuditApi } from './audit';
+import { createMockAuthApi } from './auth';
+import { createMockBuilderApi } from './builder';
+import { createMockCoursesApi } from './courses';
+import { createMockFilesApi } from './files';
+import { createMockGradebookApi } from './gradebook';
+import { createMockGradingApi } from './grading';
+import { createMockLiveClassApi } from './liveClass';
+import { createMockRosterApi } from './roster';
+import { createMockScheduleApi } from './schedule';
+import { MockOptions, MockStore } from './state';
+import { createMockSupportApi } from './support';
+
+export function createMockApi(options: MockOptions = {}): LarasApi & { store: MockStore } {
+  const store = new MockStore(options);
+  return {
+    store,
+    auth: createMockAuthApi(store),
+    courses: createMockCoursesApi(store),
+    roster: createMockRosterApi(store),
+    schedule: createMockScheduleApi(store),
+    liveClass: createMockLiveClassApi(store),
+    builder: createMockBuilderApi(store),
+    assignments: createMockAssignmentsApi(store),
+    grading: createMockGradingApi(store),
+    gradebook: createMockGradebookApi(store),
+    files: createMockFilesApi(store),
+    support: createMockSupportApi(store),
+    ai: createMockAiApi(store),
+    analytics: createMockAnalyticsApi(store),
+    audit: createMockAuditApi(store),
+  };
+}
