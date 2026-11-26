@@ -1,5 +1,5 @@
 import { and, eq } from 'drizzle-orm';
-import { createHash } from 'node:crypto';
+import { createHmac } from 'node:crypto';
 import { getDb } from './db/client.ts';
 import { assignments, attendanceRecords, attendanceSessions, enrollments, liveAttempts, liveSessions, submissions } from './db/schema.ts';
 
@@ -52,7 +52,13 @@ export async function courseAnalytics(courseId: string, role: string) {
 
 export function clearAnalyticsCache() { cache.clear(); }
 
-export function pseudonymizeStudentId(id: string) { return createHash('sha256').update(`laras-research-v1:${id}`).digest('hex'); }
+function researchKey(): string {
+  const key = process.env.RESEARCH_EXPORT_KEY || process.env.AI_KEY_ENCRYPTION_SECRET;
+  if (key) return key;
+  if (process.env.NODE_ENV === 'production') throw new Error('RESEARCH_EXPORT_KEY is required for research exports.');
+  return 'dev-research-key';
+}
+export function pseudonymizeStudentId(id: string) { return createHmac('sha256', researchKey()).update(`research-v1:${id}`).digest('hex'); }
 
 export function csvCell(value: unknown): string {
   let text = String(value ?? '');
