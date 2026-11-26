@@ -66,6 +66,10 @@ import type {
   StudentAILimits,
 } from './src/types/lms.ts';
 import { randomUUID } from 'node:crypto';
+import { eq } from 'drizzle-orm';
+import { getDb } from './server/db/client.ts';
+import { submissions as submissionRows } from './server/db/schema.ts';
+import { courseAnalytics, researchCsv } from './server/analytics.ts';
 
 const guestLimiter = new MemoryLimiter();
 
@@ -262,7 +266,7 @@ app.get('/api/health', async (_req, res) => {
       aiConfigured: Boolean(process.env.GEMINI_API_KEY),
     });
   } catch (err) {
-    console.error('Health check failed:', err);
+    console.error('Health check failed.');
     res.status(503).json({
       status: 'degraded',
       db: 'error',
@@ -270,6 +274,25 @@ app.get('/api/health', async (_req, res) => {
       timestamp: new Date().toISOString(),
     });
   }
+});
+
+app.get('/api/courses/:courseId/analytics', requireAuth, requireDosen, async (req: AuthedRequest, res, next) => {
+  try {
+    const access = await assertLecturerOwnsCourse(req.authUser!, req.params.courseId);
+    if (!access.ok) return res.status(access.status).json({ error: access.error });
+    res.json(await courseAnalytics(req.params.courseId, req.authUser!.role));
+  } catch (err) { next(err); }
+});
+
+app.get('/api/courses/:courseId/research-export.csv', requireAuth, requireDosen, async (req: AuthedRequest, res, next) => {
+  try {
+    const access = await assertLecturerOwnsCourse(req.authUser!, req.params.courseId);
+    if (!access.ok) return res.status(access.status).json({ error: access.error });
+    const rows = await getDb().select({ studentId: submissionRows.studentId, assignmentId: submissionRows.assignmentId, status: submissionRows.status, score: submissionRows.score, isLate: submissionRows.isLate, feedbackActedOn: submissionRows.feedbackActedOn }).from(submissionRows).where(eq(submissionRows.courseId, req.params.courseId));
+    const csv = researchCsv(rows);
+    await auditRepo.appendAudit({ category: 'grades', actorId: req.authUser!.id, actorName: req.authUser!.name, actorRole: req.authUser!.role, action: 'research_export', target: 'course', targetId: req.params.courseId, details: `Exported ${rows.length} pseudonymous research rows.` });
+    res.type('text/csv').attachment(`research-${req.params.courseId}.csv`).send(csv);
+  } catch (err) { next(err); }
 });
 
 app.get('/robots.txt', (_req, res) => {
@@ -3386,7 +3409,7 @@ app.use('/api', (err: unknown, _req: Request, res: Response, _next: NextFunction
   if (err && typeof err === 'object' && 'type' in err && err.type === 'entity.too.large') {
     return res.status(413).json({ error: 'Request body is too large.' });
   }
-  console.error('API error:', err);
+  console.error('API request failed.');
   res.status(500).json({ error: 'An unexpected server error occurred. Please try again.' });
 });
 
@@ -3502,7 +3525,7 @@ export { app };
 
 if (process.env.NODE_ENV !== 'test') {
   startServer().catch((err) => {
-    console.error('Fatal server startup error:', err);
+    console.error('Fatal server startup error.');
     process.exit(1);
   });
 }

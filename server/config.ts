@@ -63,6 +63,8 @@ export function assertStartupConfig(): ServerConfig {
     if (!cfg.supabaseServiceRoleKey) missing.push('SUPABASE_SERVICE_ROLE_KEY');
     if (!cfg.supabaseStorageBucket) missing.push('SUPABASE_STORAGE_BUCKET');
     if (!cfg.aiKeyEncryptionSecret) missing.push('AI_KEY_ENCRYPTION_SECRET');
+    if (!process.env.SUPPORT_HASH_KEY?.trim()) missing.push('SUPPORT_HASH_KEY');
+    if (!process.env.SESSION_SECRET?.trim()) missing.push('SESSION_SECRET');
 
     if (missing.length > 0) {
       throw new Error(
