@@ -97,7 +97,7 @@ Legend: `[x]` present, `[~]` partial, `[ ]` not done. Update this file in the sa
 
 ## Theme prompt
 
-- [~] D. Token layer exists, `ThemeContext`, `ThemeToggle`, `LarasLogo`
-- [ ] No raw gray, slate, red, emerald, amber, rose utilities left (about 113)
-- [ ] `/dev/theme` page
-- [ ] AA contrast list
+- [x] D. Token layer exists, `ThemeContext` (system, light, dark), `ThemeToggle`, `LarasLogo`
+- [x] No raw gray, slate, red, emerald, amber, rose utilities left (0 remaining)
+- [x] `/dev/theme` page
+- [x] AA contrast list and automated contrast test (`server/__tests__/themeContrast.test.ts`)
