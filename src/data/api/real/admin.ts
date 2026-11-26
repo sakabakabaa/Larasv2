@@ -1,6 +1,16 @@
+import { buildAdminTicketsQuery, buildAdminUsersQuery } from '../../../shared/adminCrm';
 import { swrCache } from '../cache';
 import { rawApiRequest, safeApiCall, setImpersonationHeaderActive } from '../http';
-import { AdminApi } from '../types';
+import {
+  AdminApi,
+  AdminOverviewDTO,
+  AdminSupportSummaryDTO,
+  AdminTicketDetailDTO,
+  AdminTicketsListResponse,
+  AdminUsersDirectoryResponse,
+  InternalNoteDTO,
+  User360DTO,
+} from '../types';
 
 export function createRealAdminApi(): AdminApi {
   return {
@@ -60,6 +70,7 @@ export function createRealAdminApi(): AdminApi {
           }
         );
         swrCache.invalidate('roster:');
+        swrCache.invalidate('admin:');
         return res;
       });
     },
@@ -74,6 +85,7 @@ export function createRealAdminApi(): AdminApi {
           }
         );
         swrCache.invalidate('roster:');
+        swrCache.invalidate('admin:');
         return res;
       });
     },
@@ -88,6 +100,7 @@ export function createRealAdminApi(): AdminApi {
           }
         );
         swrCache.invalidate('roster:');
+        swrCache.invalidate('admin:');
         return res;
       });
     },
@@ -102,6 +115,7 @@ export function createRealAdminApi(): AdminApi {
           }
         );
         swrCache.invalidate('roster:');
+        swrCache.invalidate('admin:');
         return res;
       });
     },
@@ -116,6 +130,96 @@ export function createRealAdminApi(): AdminApi {
           }
         );
         swrCache.invalidate('roster:');
+        swrCache.invalidate('admin:');
+        return res;
+      });
+    },
+    getOverview() {
+      return safeApiCall(() => rawApiRequest<AdminOverviewDTO>('/api/admin/overview'));
+    },
+    getSupportSummary() {
+      return safeApiCall(() =>
+        rawApiRequest<AdminSupportSummaryDTO>('/api/admin/support/summary')
+      );
+    },
+    listUsersDirectory(params = {}) {
+      const qs = buildAdminUsersQuery(params);
+      const url = qs ? `/api/admin/users?${qs}` : '/api/admin/users';
+      return safeApiCall(() => rawApiRequest<AdminUsersDirectoryResponse>(url));
+    },
+    getUser360(userId) {
+      return safeApiCall(() =>
+        rawApiRequest<User360DTO>(`/api/admin/users/${encodeURIComponent(userId)}`)
+      );
+    },
+    listTickets(params = {}) {
+      const qs = buildAdminTicketsQuery(params);
+      const url = qs ? `/api/admin/tickets?${qs}` : '/api/admin/tickets';
+      return safeApiCall(() => rawApiRequest<AdminTicketsListResponse>(url));
+    },
+    getTicketDetail(ref) {
+      return safeApiCall(() =>
+        rawApiRequest<{ ticket: AdminTicketDetailDTO }>(
+          `/api/admin/tickets/${encodeURIComponent(ref)}`
+        )
+      );
+    },
+    updateTicket(ref, patch, requestId) {
+      return safeApiCall(async () => {
+        const res = await rawApiRequest<{ ticket: AdminTicketDetailDTO }>(
+          `/api/admin/tickets/${encodeURIComponent(ref)}`,
+          {
+            method: 'PATCH',
+            body: patch,
+            requestId,
+          }
+        );
+        swrCache.invalidate('admin:');
+        swrCache.invalidate('support:');
+        return res;
+      });
+    },
+    replyToTicket(ref, body, requestId) {
+      return safeApiCall(async () => {
+        const res = await rawApiRequest<{ ticket: AdminTicketDetailDTO }>(
+          `/api/admin/tickets/${encodeURIComponent(ref)}/reply`,
+          {
+            method: 'POST',
+            body: { body },
+            requestId,
+          }
+        );
+        swrCache.invalidate('admin:');
+        swrCache.invalidate('support:');
+        return res;
+      });
+    },
+    addTicketInternalNote(ref, body, requestId) {
+      return safeApiCall(async () => {
+        const res = await rawApiRequest<{ note: InternalNoteDTO }>(
+          `/api/admin/tickets/${encodeURIComponent(ref)}/notes`,
+          {
+            method: 'POST',
+            body: { body },
+            requestId,
+          }
+        );
+        swrCache.invalidate('admin:');
+        return res;
+      });
+    },
+    linkTicketUser(ref, input, requestId) {
+      return safeApiCall(async () => {
+        const res = await rawApiRequest<{ ticket: AdminTicketDetailDTO }>(
+          `/api/admin/tickets/${encodeURIComponent(ref)}/link-user`,
+          {
+            method: 'POST',
+            body: input,
+            requestId,
+          }
+        );
+        swrCache.invalidate('admin:');
+        swrCache.invalidate('support:');
         return res;
       });
     },

@@ -1,9 +1,13 @@
 import React from 'react';
 import { useLMS } from '../../context/LMSContext';
-import { SupportInboxView } from '../SupportInboxView';
+import { AdminSupportBoardView } from './AdminSupportBoardView';
 import { ForbiddenState } from '../states';
 
-export const AdminSupportView: React.FC = () => {
+interface AdminSupportViewProps {
+  initialTicketRef?: string;
+}
+
+export const AdminSupportView: React.FC<AdminSupportViewProps> = ({ initialTicketRef }) => {
   const { role, navigate } = useLMS();
   if (role !== 'admin') {
     return (
@@ -12,5 +16,6 @@ export const AdminSupportView: React.FC = () => {
       </div>
     );
   }
-  return <SupportInboxView />;
+  return <AdminSupportBoardView initialTicketRef={initialTicketRef} />;
 };
+

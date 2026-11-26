@@ -32,6 +32,27 @@ import {
   UserRole,
 } from '../../types/lms';
 import { IssuedOtpEntry, ParsedRosterRow } from '../../utils/rosterClient';
+import type {
+  DirectoryRoleFilter,
+  DirectoryStatusFilter,
+  InAppReportCategory,
+  LastLoginFilter,
+  PipelineStatus,
+  SlaState,
+  TicketPriority,
+  TicketSource,
+} from '../../shared/adminCrm';
+
+export type {
+  DirectoryRoleFilter,
+  DirectoryStatusFilter,
+  InAppReportCategory,
+  LastLoginFilter,
+  PipelineStatus,
+  SlaState,
+  TicketPriority,
+  TicketSource,
+};
 
 export type ApiErrorCode =
   | 'OFFLINE'
@@ -627,6 +648,260 @@ export interface AdminUserRecoveryResetResult {
   user: AuthUser;
 }
 
+export interface AdminOverviewAuditEntryDTO {
+  id: string;
+  category: string;
+  actorId: string | null;
+  actorName: string;
+  actorRole: string;
+  action: string;
+  target: string;
+  targetId: string | null;
+  details: string;
+  actedByAdminId: string | null;
+  actedByAdminName: string | null;
+  timestamp: string;
+}
+
+export interface AdminOverviewDTO {
+  openTickets: number;
+  oldestWaitingTicket: {
+    ref: string;
+    ageMinutes: number;
+    subject: string;
+  } | null;
+  unreadMessages: number;
+  usersTotal: number;
+  studentsTotal: number;
+  lecturersTotal: number;
+  adminsTotal: number;
+  notActivated: number;
+  deactivated: number;
+  aiStatus: {
+    configured: boolean;
+    defaultProvider?: string;
+  };
+  errors24h: number;
+  failedAiCalls24h: number;
+  recentAudit: AdminOverviewAuditEntryDTO[];
+}
+
+export interface AdminSupportSummaryDTO {
+  openTickets: number;
+  unreadMessages: number;
+  countsByStatus: Record<PipelineStatus, number>;
+  breachedSlaCount: number;
+  warningSlaCount: number;
+}
+
+export interface AdminUserDirectoryRowDTO {
+  id: string;
+  name: string;
+  email: string;
+  role: string;
+  nim: string | null;
+  program: string | null;
+  status: string;
+  emailVerified: boolean;
+  lastLoginAt: string | null;
+  courseCodes: string[];
+  openTicketCount: number;
+  activated: boolean;
+}
+
+export interface AdminUsersDirectoryParams {
+  query?: string;
+  role?: DirectoryRoleFilter;
+  status?: DirectoryStatusFilter;
+  courseId?: string;
+  lastLogin?: LastLoginFilter;
+  page?: number;
+  pageSize?: number;
+}
+
+export interface AdminUsersDirectoryResponse {
+  users: AdminUserDirectoryRowDTO[];
+  total: number;
+  page: number;
+  pageSize: number;
+}
+
+export interface User360DTO {
+  profile: {
+    id: string;
+    name: string;
+    email: string;
+    initials: string;
+    role: string;
+    nim: string | null;
+    program: string | null;
+    language: string;
+    status: string;
+    createdAt: string;
+    lastLoginAt: string | null;
+    emailVerified: boolean;
+    recoveryEmailVerified: boolean;
+    mustChangePassword: boolean;
+    activated: boolean;
+    activatedBy: string | null;
+    activatedAt: string | null;
+    deactivatedBy: string | null;
+    deactivatedAt: string | null;
+  };
+  enrolments: Array<{
+    courseId: string;
+    code: string;
+    name: string;
+    status: string;
+  }>;
+  accountHealth: {
+    status: string;
+    activated: boolean;
+    mustChangePassword: boolean;
+    emailVerified: boolean;
+    recoveryEmailVerified: boolean;
+    activeSessionCount: number;
+    lastLoginAt: string | null;
+  };
+  openTickets: Array<{
+    id: string;
+    ref: string;
+    source: TicketSource;
+    pipelineStatus: PipelineStatus;
+    priority: TicketPriority;
+    category: string | null;
+    subject: string | null;
+    slaDueAt: string | null;
+    slaState: SlaState;
+    createdAt: string;
+    updatedAt: string;
+  }>;
+  timeline: AdminOverviewAuditEntryDTO[];
+  recentErrors: never[];
+}
+
+export interface LinkedTicketUserSummary {
+  id: string;
+  name: string;
+  email: string;
+  role: string;
+  nim: string | null;
+  program: string | null;
+}
+
+export interface TicketAssigneeSummary {
+  id: string;
+  name: string;
+  email: string;
+}
+
+export interface AdminTicketMessageDTO {
+  id: string;
+  senderId: string | null;
+  senderName: string;
+  senderRole: string;
+  body: string;
+  createdAtLabel: string;
+  createdAt: string;
+  actedByAdminId: string | null;
+  actedByAdminName: string | null;
+}
+
+export interface InternalNoteDTO {
+  id: string;
+  ticketId: string;
+  authorId: string | null;
+  authorName: string;
+  body: string;
+  createdAt: string;
+}
+
+export interface AdminTicketSummaryDTO {
+  id: string;
+  ref: string;
+  source: TicketSource;
+  status: 'open' | 'held' | 'resolved';
+  pipelineStatus: PipelineStatus;
+  priority: TicketPriority;
+  category: string | null;
+  subject: string | null;
+  assigneeId: string | null;
+  assignee: TicketAssigneeSummary | null;
+  linkedUserId: string | null;
+  linkedUser: LinkedTicketUserSummary | null;
+  linkedByAdminId: string | null;
+  slaDueAt: string | null;
+  slaState: SlaState;
+  firstResponseAt: string | null;
+  resolvedAt: string | null;
+  unreadCount: number;
+  messageCount: number;
+  noteCount: number;
+  lastMessagePreview: string | null;
+  lastMessageAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AdminTicketDetailDTO extends AdminTicketSummaryDTO {
+  verifiedBy: string | null;
+  messages: AdminTicketMessageDTO[];
+  internalNotes: InternalNoteDTO[];
+}
+
+export interface AdminTicketsListParams {
+  status?: PipelineStatus;
+  assignee?: string;
+  source?: TicketSource;
+  query?: string;
+  page?: number;
+  pageSize?: number;
+}
+
+export interface AdminTicketsListResponse {
+  tickets: AdminTicketSummaryDTO[];
+  total: number;
+  page: number;
+  pageSize: number;
+  countsByStatus: Record<PipelineStatus, number>;
+}
+
+export interface AdminTicketPatchInput {
+  pipelineStatus?: PipelineStatus;
+  assigneeId?: string | null;
+  category?: string | null;
+  subject?: string | null;
+  priority?: TicketPriority;
+}
+
+export interface LinkTicketUserInput {
+  unlink?: boolean;
+  userId?: string;
+  nim?: string;
+  email?: string;
+}
+
+export interface ReporterMessageDTO {
+  id: string;
+  sender: 'user' | 'support';
+  senderName: string;
+  body: string;
+  createdAt: string;
+}
+
+export interface ReporterTicketDTO {
+  id: string;
+  ref: string;
+  source: 'in_app';
+  status: 'open' | 'resolved';
+  pipelineStatus: PipelineStatus;
+  category: string | null;
+  subject: string | null;
+  createdAt: string;
+  updatedAt: string;
+  messages?: ReporterMessageDTO[];
+}
+
 export interface AdminApi {
   stepUp(password: string, requestId: string): Promise<Result<StepUpResponse>>;
   startImpersonation(
@@ -666,6 +941,34 @@ export interface AdminApi {
     reason: string,
     requestId: string
   ): Promise<Result<AdminUserRecoveryResetResult>>;
+  getOverview(): Promise<Result<AdminOverviewDTO>>;
+  getSupportSummary(): Promise<Result<AdminSupportSummaryDTO>>;
+  listUsersDirectory(
+    params?: AdminUsersDirectoryParams
+  ): Promise<Result<AdminUsersDirectoryResponse>>;
+  getUser360(userId: string): Promise<Result<User360DTO>>;
+  listTickets(params?: AdminTicketsListParams): Promise<Result<AdminTicketsListResponse>>;
+  getTicketDetail(ref: string): Promise<Result<{ ticket: AdminTicketDetailDTO }>>;
+  updateTicket(
+    ref: string,
+    patch: AdminTicketPatchInput,
+    requestId: string
+  ): Promise<Result<{ ticket: AdminTicketDetailDTO }>>;
+  replyToTicket(
+    ref: string,
+    body: string,
+    requestId: string
+  ): Promise<Result<{ ticket: AdminTicketDetailDTO }>>;
+  addTicketInternalNote(
+    ref: string,
+    body: string,
+    requestId: string
+  ): Promise<Result<{ note: InternalNoteDTO }>>;
+  linkTicketUser(
+    ref: string,
+    input: LinkTicketUserInput,
+    requestId: string
+  ): Promise<Result<{ ticket: AdminTicketDetailDTO }>>;
 }
 
 export interface CourseAnalyticsPayload {
@@ -1224,6 +1527,17 @@ export interface SupportApi {
     payload: { category: string; summary: string; details: string },
     requestId: string
   ): Promise<Result<{ ok: boolean }>>;
+  submitReport(
+    payload: { category: InAppReportCategory; subject: string; message: string },
+    requestId: string
+  ): Promise<Result<{ ticket: ReporterTicketDTO }>>;
+  listMyTickets(): Promise<Result<{ tickets: ReporterTicketDTO[] }>>;
+  getMyTicket(ref: string): Promise<Result<{ ticket: ReporterTicketDTO }>>;
+  replyMyTicket(
+    ref: string,
+    message: string,
+    requestId: string
+  ): Promise<Result<{ ticket: ReporterTicketDTO }>>;
   listChatThreads(
     params?: PageParams
   ): Promise<

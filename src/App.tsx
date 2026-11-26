@@ -42,6 +42,7 @@ import { FloatingChatWidget } from './components/FloatingChatWidget';
 import { AdminOverviewView } from './components/admin/AdminOverviewView';
 import { AdminSupportView } from './components/admin/AdminSupportView';
 import { AdminUsersView } from './components/admin/AdminUsersView';
+import { AdminUser360View } from './components/admin/AdminUser360View';
 import { AdminAiProvidersView } from './components/admin/AdminAiProvidersView';
 import { AdminAuditView } from './components/admin/AdminAuditView';
 import { AdminPlaceholderView } from './components/admin/AdminPlaceholderView';
@@ -235,7 +236,7 @@ const AppShell: React.FC = () => {
     if (id === 'berkas') return route.view === 'berkas';
     if (id === 'latihan') return route.view === 'latihan';
     if (id === 'dukungan') return route.view === 'dukungan';
-    if (id === 'pengguna') return route.view === 'pengguna';
+    if (id === 'pengguna') return route.view === 'pengguna' || route.view === 'admin_user';
     if (id === 'audit') return route.view === 'audit';
     return false;
   };
@@ -443,7 +444,7 @@ const AppShell: React.FC = () => {
             ))}
           {route.view === 'dukungan' &&
             (role === 'admin' ? (
-              <AdminSupportView />
+              <AdminSupportView initialTicketRef={route.ticketRef} />
             ) : (
               <div className="max-w-3xl mx-auto px-5 sm:px-8 pt-6">
                 <ForbiddenState onBack={() => navigate({ view: 'beranda' })} />
@@ -452,6 +453,14 @@ const AppShell: React.FC = () => {
           {route.view === 'pengguna' &&
             (role === 'admin' ? (
               <AdminUsersView />
+            ) : (
+              <div className="max-w-3xl mx-auto px-5 sm:px-8 pt-6">
+                <ForbiddenState onBack={() => navigate({ view: 'beranda' })} />
+              </div>
+            ))}
+          {route.view === 'admin_user' &&
+            (role === 'admin' ? (
+              <AdminUser360View userId={route.userId} />
             ) : (
               <div className="max-w-3xl mx-auto px-5 sm:px-8 pt-6">
                 <ForbiddenState onBack={() => navigate({ view: 'beranda' })} />

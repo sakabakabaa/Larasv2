@@ -7,6 +7,7 @@ import {
   HelpCircle,
   KeyRound,
   MailCheck,
+  MessageSquare,
   Monitor,
   Moon,
   RefreshCw,
@@ -14,6 +15,7 @@ import {
   Shield,
   ShieldAlert,
   Sun,
+  Ticket,
 } from 'lucide-react';
 import { useLMS } from '../context/LMSContext';
 import { useTheme } from '../context/ThemeContext';
@@ -22,11 +24,17 @@ import {
   AdminAccessEntry,
   ApiError,
   AuditEntry,
+  InAppReportCategory,
+  ReporterTicketDTO,
   api,
   generateRequestId,
   toApiError,
   unwrapResult,
 } from '../data/api';
+import {
+  PIPELINE_LABEL_MAP,
+  REPORT_CATEGORY_OPTIONS,
+} from '../shared/adminCrm';
 import { formatAdminAccessEntryTitle } from '../shared/impersonation';
 import { downloadTextFile } from '../utils/formatters';
 import { EmptyState, ErrorState, ForbiddenState, LoadingSkeleton } from './states';
@@ -501,39 +509,113 @@ export const UserSettingsView: React.FC<{
 // 2. HELP & PROBLEM REPORT VIEW
 // ==========================================
 export const HelpReportView: React.FC = () => {
-  const { role, setTourOpen, pushToast } = useLMS();
-  const [category, setCategory] = useState('Live Class');
-  const [summary, setSummary] = useState('');
-  const [details, setDetails] = useState('');
+  const { role, navigate, setTourOpen, pushToast } = useLMS();
+  const availableCategories = REPORT_CATEGORY_OPTIONS.filter(
+    (opt) => !opt.lecturerOnly || role === 'dosen'
+  );
+  const [category, setCategory] = useState<InAppReportCategory>('masalah_teknis');
+  const [subject, setSubject] = useState('');
+  const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
+
+  const [tickets, setTickets] = useState<ReporterTicketDTO[]>([]);
+  const [ticketsLoading, setTicketsLoading] = useState(role !== 'admin');
+  const [ticketsError, setTicketsError] = useState<ApiError | null>(null);
+  const [selectedRef, setSelectedRef] = useState<string | null>(null);
+  const [selectedTicket, setSelectedTicket] = useState<ReporterTicketDTO | null>(null);
+  const [detailLoading, setDetailLoading] = useState(false);
+  const [replyText, setReplyText] = useState('');
+  const [replyBusy, setReplyBusy] = useState(false);
+
+  const loadMyTickets = useCallback(async () => {
+    if (role === 'admin') return;
+    setTicketsLoading(true);
+    setTicketsError(null);
+    try {
+      const res = unwrapResult(await api.support.listMyTickets());
+      setTickets(res.tickets);
+    } catch (err) {
+      setTicketsError(toApiError(err));
+    } finally {
+      setTicketsLoading(false);
+    }
+  }, [role]);
+
+  useEffect(() => {
+    if (role !== 'admin') {
+      void loadMyTickets();
+    }
+  }, [loadMyTickets, role]);
+
+  const loadTicketDetail = useCallback(async (ref: string) => {
+    setSelectedRef(ref);
+    setDetailLoading(true);
+    try {
+      const res = unwrapResult(await api.support.getMyTicket(ref));
+      setSelectedTicket(res.ticket);
+    } catch (err) {
+      pushToast(toApiError(err).message || 'Gagal memuat detail tiket.', 'error');
+    } finally {
+      setDetailLoading(false);
+    }
+  }, [pushToast]);
 
   const handleReport = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!summary.trim()) return;
+    if (!subject.trim() || !message.trim()) return;
     setBusy(true);
     try {
-      unwrapResult(
-        await api.support.reportProblem({ category, summary, details }, generateRequestId())
+      const res = unwrapResult(
+        await api.support.submitReport(
+          { category, subject: subject.trim(), message: message.trim() },
+          generateRequestId()
+        )
       );
-      setSummary('');
-      setDetails('');
-      pushToast('Problem report submitted to course support', 'success');
+      setSubject('');
+      setMessage('');
+      pushToast(`Laporan dikirim (${res.ticket.ref})`, 'success');
+      await loadMyTickets();
+      setSelectedRef(res.ticket.ref);
+      setSelectedTicket(res.ticket);
     } catch (err) {
-      pushToast(err instanceof Error ? err.message : 'Could not submit report.', 'error');
+      pushToast(toApiError(err).message || 'Gagal mengirim laporan.', 'error');
     } finally {
       setBusy(false);
     }
   };
 
+  const handleReplyTicket = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedTicket || !replyText.trim()) return;
+    setReplyBusy(true);
+    try {
+      const res = unwrapResult(
+        await api.support.replyMyTicket(
+          selectedTicket.ref,
+          replyText.trim(),
+          generateRequestId()
+        )
+      );
+      setSelectedTicket(res.ticket);
+      setReplyText('');
+      pushToast('Balasan ditambahkan ke tiket Anda', 'success');
+      await loadMyTickets();
+    } catch (err) {
+      pushToast(toApiError(err).message || 'Gagal mengirim balasan.', 'error');
+    } finally {
+      setReplyBusy(false);
+    }
+  };
+
   return (
-    <div className="max-w-3xl mx-auto px-5 sm:px-8 py-8 space-y-6">
+    <div className="max-w-4xl mx-auto px-5 sm:px-8 py-8 space-y-6">
       <header className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <p className="text-xs font-medium uppercase tracking-wider text-[var(--text-ink-3)]">
-            Support & Guidance
+            Bantuan & Tiket Dukungan
           </p>
           <h1 className="text-2xl font-semibold text-[var(--text-ink)] tracking-tight mt-1">
-            Help & Problem Report
+            Bantuan & Laporkan Masalah
           </h1>
         </div>
         {role !== 'admin' && (
@@ -543,7 +625,7 @@ export const HelpReportView: React.FC = () => {
             className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-medium border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)]"
           >
             <Compass className="w-3.5 h-3.5 text-[var(--brand-text)]" />
-            Replay Welcome Tour
+            Putar Ulang Tur Pengenalan
           </button>
         )}
       </header>
@@ -552,72 +634,273 @@ export const HelpReportView: React.FC = () => {
         <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl p-4 space-y-1.5">
           <p className="font-semibold text-[var(--text-ink)] flex items-center gap-1.5">
             <HelpCircle className="w-4 h-4 text-[var(--brand-text)]" />
-            Lost connection during a Live Class?
+            Koneksi terputus saat Kelas Langsung?
           </p>
           <p className="text-[var(--text-ink-2)] leading-relaxed">
-            Every answer autosaves locally and recovers automatically when you reopen the tab or reconnect.
+            Setiap jawaban tersimpan otomatis di perangkat dan dipulihkan saat Anda membuka ulang tab atau tersambung kembali.
           </p>
         </div>
         <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl p-4 space-y-1.5">
           <p className="font-semibold text-[var(--text-ink)] flex items-center gap-1.5">
             <HelpCircle className="w-4 h-4 text-[var(--brand-text)]" />
-            Need a password reset?
+            Perlu reset kata sandi?
           </p>
           <p className="text-[var(--text-ink-2)] leading-relaxed">
-            Use &ldquo;Forgot password&rdquo; on the sign-in screen for a 30-minute link, or contact an administrator via Bantuan Tamu for a one-time NIM reset link.
+            Gunakan &ldquo;Lupa kata sandi&rdquo; di halaman masuk, atau hubungi administrator melalui Bantuan Tamu untuk tautan reset berbasis NIM.
           </p>
         </div>
       </div>
 
-      <form onSubmit={handleReport} className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl p-6 space-y-4">
-        <h2 className="text-sm font-semibold text-[var(--text-ink)]">Report a Problem</h2>
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-          <div>
-            <label className="block text-xs font-medium text-[var(--text-ink-2)] mb-1">Area</label>
-            <select
-              value={category}
-              onChange={(e) => setCategory(e.target.value)}
-              className="w-full px-3 py-2 rounded-lg border border-[var(--border-strong)] text-sm bg-[var(--bg-surface)]"
-            >
-              <option value="Live Class">Live Class</option>
-              <option value="Assignments (Tugas)">Assignments (Tugas)</option>
-              <option value="Grades & Feedback">Grades & Feedback</option>
-              <option value="Account & Access">Account & Access</option>
-              <option value="AI Assistant">AI Assistant</option>
-            </select>
+      {role === 'admin' ? (
+        <section className="bento-card p-6 flex flex-wrap items-center justify-between gap-4">
+          <div className="space-y-1">
+            <h2 className="text-sm font-semibold text-[var(--text-ink)]">
+              Kelola tiket pengguna di Papan Dukungan Admin
+            </h2>
+            <p className="text-xs text-[var(--text-ink-2)]">
+              Anda masuk sebagai administrator. Gunakan Papan Dukungan untuk menanggapi laporan dosen dan mahasiswa.
+            </p>
           </div>
-          <div className="sm:col-span-2">
-            <label className="block text-xs font-medium text-[var(--text-ink-2)] mb-1">Short summary</label>
-            <input
-              required
-              value={summary}
-              onChange={(e) => setSummary(e.target.value)}
-              placeholder="Briefly describe what went wrong"
-              className="w-full px-3 py-2 rounded-lg border border-[var(--border-strong)] text-sm"
-            />
-          </div>
-        </div>
-        <div>
-          <label className="block text-xs font-medium text-[var(--text-ink-2)] mb-1">Details</label>
-          <textarea
-            rows={4}
-            value={details}
-            onChange={(e) => setDetails(e.target.value)}
-            placeholder="Include course code, activity name, or steps to reproduce..."
-            className="w-full px-3 py-2 rounded-lg border border-[var(--border-strong)] text-sm"
-          />
-        </div>
-        <div className="flex justify-end">
           <button
-            type="submit"
-            disabled={busy}
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-medium bg-[var(--brand-action)] text-white hover:bg-[var(--brand-action-hover)] disabled:opacity-50"
+            type="button"
+            onClick={() => navigate({ view: 'dukungan' })}
+            className="btn-brand px-4 py-2 rounded-xl text-xs font-semibold"
           >
-            <Send className="w-3.5 h-3.5" />
-            {busy ? 'Submitting...' : 'Submit Report'}
+            Buka Papan Dukungan
           </button>
-        </div>
-      </form>
+        </section>
+      ) : (
+        <>
+          <form
+            onSubmit={handleReport}
+            className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl p-6 space-y-4"
+          >
+            <h2 className="text-sm font-semibold text-[var(--text-ink)]">Laporkan masalah</h2>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div>
+                <label className="block text-xs font-medium text-[var(--text-ink-2)] mb-1">
+                  Kategori
+                </label>
+                <select
+                  aria-label="Kategori laporan"
+                  value={category}
+                  onChange={(e) => setCategory(e.target.value as InAppReportCategory)}
+                  className="w-full px-3 py-2 rounded-lg border border-[var(--border-strong)] text-sm bg-[var(--bg-surface)] text-[var(--text-ink)]"
+                >
+                  {availableCategories.map((opt) => (
+                    <option key={opt.id} value={opt.id}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="sm:col-span-2">
+                <label className="block text-xs font-medium text-[var(--text-ink-2)] mb-1">
+                  Subjek
+                </label>
+                <input
+                  required
+                  value={subject}
+                  onChange={(e) => setSubject(e.target.value)}
+                  placeholder="Ringkas kendala yang dialami"
+                  className="w-full px-3 py-2 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] text-sm text-[var(--text-ink)]"
+                />
+              </div>
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-[var(--text-ink-2)] mb-1">
+                Detail masalah
+              </label>
+              <textarea
+                rows={4}
+                required
+                value={message}
+                onChange={(e) => setMessage(e.target.value)}
+                placeholder="Sertakan kode kelas, aktivitas, atau langkah untuk mereproduksi kendala..."
+                className="w-full px-3 py-2 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] text-sm text-[var(--text-ink)]"
+              />
+            </div>
+            <div className="flex justify-end">
+              <button
+                type="submit"
+                disabled={busy}
+                className="btn-brand inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold disabled:opacity-50"
+              >
+                <Send className="w-3.5 h-3.5" />
+                {busy ? 'Mengirim...' : 'Kirim laporan'}
+              </button>
+            </div>
+          </form>
+
+          <section className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl p-6 space-y-4">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-sm font-semibold text-[var(--text-ink)] flex items-center gap-2">
+                <Ticket className="w-4 h-4 text-[var(--brand-text)]" aria-hidden="true" />
+                Tiket saya
+              </h2>
+              <button
+                type="button"
+                onClick={() => void loadMyTickets()}
+                disabled={ticketsLoading}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[var(--border-subtle)] text-xs font-medium text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)]"
+              >
+                <RefreshCw
+                  className={`w-3.5 h-3.5 ${ticketsLoading ? 'animate-spin' : ''}`}
+                  aria-hidden="true"
+                />
+                Muat ulang
+              </button>
+            </div>
+
+            {ticketsLoading && tickets.length === 0 ? (
+              <LoadingSkeleton variant="list" count={3} label="Memuat daftar tiket Anda..." />
+            ) : ticketsError && tickets.length === 0 ? (
+              <ErrorState
+                error={ticketsError}
+                contextLabel="tiket saya"
+                onRetry={() => void loadMyTickets()}
+              />
+            ) : tickets.length === 0 ? (
+              <EmptyState
+                compact
+                icon={Ticket}
+                title="Belum ada tiket laporan"
+                description="Laporan yang Anda kirimkan melalui formulir di atas akan muncul beserta status penanganannya di sini."
+              />
+            ) : (
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-start">
+                <div className="divide-y divide-[var(--border-subtle)] border border-[var(--border-subtle)] rounded-xl overflow-hidden">
+                  {tickets.map((t) => {
+                    const active = selectedRef === t.ref;
+                    return (
+                      <button
+                        key={t.id}
+                        type="button"
+                        onClick={() => void loadTicketDetail(t.ref)}
+                        className={`w-full p-3.5 text-left transition-colors space-y-1 ${
+                          active
+                            ? 'bg-[var(--brand-tint-soft)]'
+                            : 'bg-[var(--bg-surface)] hover:bg-[var(--bg-surface-2)]/70'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-mono text-xs font-bold text-[var(--brand-text)]">
+                            {t.ref}
+                          </span>
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${
+                              t.pipelineStatus === 'selesai'
+                                ? 'bg-[var(--semantic-success-tint)] text-[var(--semantic-success)]'
+                                : 'bg-[var(--semantic-info-tint)] text-[var(--semantic-info)]'
+                            }`}
+                          >
+                            {PIPELINE_LABEL_MAP[t.pipelineStatus]}
+                          </span>
+                        </div>
+                        <p className="text-xs font-semibold text-[var(--text-ink)] truncate">
+                          {t.subject || 'Laporan masalah'}
+                        </p>
+                        <p className="text-[11px] text-[var(--text-ink-3)] font-mono">
+                          Diperbarui{' '}
+                          {new Date(t.updatedAt).toLocaleString('id-ID', {
+                            day: 'numeric',
+                            month: 'short',
+                            hour: '2-digit',
+                            minute: '2-digit',
+                          })}
+                        </p>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="border border-[var(--border-subtle)] rounded-xl p-4 space-y-3 bg-[var(--bg-surface-2)]/40">
+                  {!selectedRef ? (
+                    <p className="text-xs text-[var(--text-ink-3)] py-6 text-center">
+                      Pilih tiket di sebelah kiri untuk membaca balasan tim dukungan.
+                    </p>
+                  ) : detailLoading && !selectedTicket ? (
+                    <LoadingSkeleton variant="list" count={2} label="Memuat percakapan tiket..." />
+                  ) : selectedTicket ? (
+                    <>
+                      <div className="flex items-start justify-between gap-2 border-b border-[var(--border-subtle)] pb-2.5">
+                        <div className="min-w-0">
+                          <p className="font-mono text-[11px] font-bold text-[var(--brand-text)]">
+                            {selectedTicket.ref}
+                          </p>
+                          <h3 className="text-sm font-semibold text-[var(--text-ink)]">
+                            {selectedTicket.subject || 'Laporan masalah'}
+                          </h3>
+                        </div>
+                        <span className="px-2 py-0.5 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[10px] font-semibold text-[var(--text-ink-2)] shrink-0">
+                          {PIPELINE_LABEL_MAP[selectedTicket.pipelineStatus]}
+                        </span>
+                      </div>
+
+                      <div className="space-y-2 max-h-72 overflow-y-auto pr-1">
+                        {(selectedTicket.messages ?? []).map((msg) => (
+                          <div
+                            key={msg.id}
+                            className={`rounded-xl p-3 text-xs space-y-1 border ${
+                              msg.sender === 'support'
+                                ? 'bg-[var(--brand-tint-soft)] border-[var(--brand-action)]/25'
+                                : 'bg-[var(--bg-surface)] border-[var(--border-subtle)]'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-2 text-[11px]">
+                              <span className="font-semibold text-[var(--text-ink)] flex items-center gap-1">
+                                <MessageSquare className="w-3 h-3 text-[var(--brand-text)]" aria-hidden="true" />
+                                {msg.sender === 'support' ? `${msg.senderName} (Dukungan)` : msg.senderName}
+                              </span>
+                              <span className="font-mono text-[10px] text-[var(--text-ink-3)]">
+                                {new Date(msg.createdAt).toLocaleString('id-ID', {
+                                  day: 'numeric',
+                                  month: 'short',
+                                  hour: '2-digit',
+                                  minute: '2-digit',
+                                })}
+                              </span>
+                            </div>
+                            <p className="text-[var(--text-ink-2)] whitespace-pre-wrap leading-relaxed">
+                              {msg.body}
+                            </p>
+                          </div>
+                        ))}
+                      </div>
+
+                      {selectedTicket.pipelineStatus === 'selesai' ? (
+                        <p className="text-[11px] text-[var(--text-ink-3)] bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-lg px-3 py-2">
+                          Tiket ini telah diselesaikan dan ditutup. Buat laporan baru jika membutuhkan bantuan tambahan.
+                        </p>
+                      ) : (
+                        <form onSubmit={handleReplyTicket} className="space-y-2">
+                          <textarea
+                            rows={2}
+                            value={replyText}
+                            onChange={(e) => setReplyText(e.target.value)}
+                            placeholder="Tulis balasan tambahan untuk admin..."
+                            className="w-full px-3 py-2 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] text-xs text-[var(--text-ink)]"
+                          />
+                          <div className="flex justify-end">
+                            <button
+                              type="submit"
+                              disabled={replyBusy || !replyText.trim()}
+                              className="btn-brand inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold disabled:opacity-50"
+                            >
+                              <Send className="w-3 h-3" aria-hidden="true" />
+                              {replyBusy ? 'Mengirim...' : 'Kirim balasan'}
+                            </button>
+                          </div>
+                        </form>
+                      )}
+                    </>
+                  ) : null}
+                </div>
+              </div>
+            )}
+          </section>
+        </>
+      )}
     </div>
   );
 };
@@ -641,7 +924,7 @@ export const AuditLogsView: React.FC = () => {
       setLogs(data.logs);
     } catch (err) {
       setLoadError(err);
-      pushToast(err instanceof Error ? err.message : 'Could not load audit logs.', 'error');
+      pushToast(err instanceof Error ? err.message : 'Gagal memuat log audit.', 'error');
     } finally {
       setLoading(false);
     }
@@ -667,7 +950,7 @@ export const AuditLogsView: React.FC = () => {
 
   const handleExport = () => {
     downloadTextFile('larasv2_audit_logs.json', JSON.stringify(visibleLogs, null, 2), 'application/json');
-    pushToast('Exported audit logs JSON', 'success');
+    pushToast('Log audit diekspor ke JSON', 'success');
   };
 
   return (
@@ -675,7 +958,7 @@ export const AuditLogsView: React.FC = () => {
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <p className="text-xs font-medium uppercase tracking-wider text-[var(--text-ink-3)]">
-            Accountability & Compliance
+            Akuntabilitas & Kepatuhan
           </p>
           <h1 className="text-2xl font-semibold text-[var(--text-ink)] tracking-tight mt-1 flex items-center gap-2">
             <Shield className="w-6 h-6 text-[var(--brand-text)]" />
@@ -689,14 +972,15 @@ export const AuditLogsView: React.FC = () => {
             aria-label="Filter kategori log audit"
             className="px-3 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-medium text-[var(--text-ink-2)]"
           >
-            <option value="all">All categories</option>
-            <option value="auth">Accounts & Auth</option>
-            <option value="roster">Roster & Resets</option>
-            <option value="grades">Grades & Overrides</option>
-            <option value="ai">AI Tools & Settings</option>
-            <option value="support">Support & Reports</option>
-            <option value="live_class">Live Classes</option>
-            <option value="admin">Admin Operations</option>
+            <option value="all">Semua kategori</option>
+            <option value="auth">Akun & Autentikasi</option>
+            <option value="roster">Roster & Reset</option>
+            <option value="grades">Nilai & Penyesuaian</option>
+            <option value="ai">AI & Pengaturan</option>
+            <option value="support">Dukungan & Laporan</option>
+            <option value="live_class">Kelas Langsung</option>
+            <option value="admin">Operasi Admin</option>
+            <option value="impersonation">Penyamaran (Impersonation)</option>
           </select>
           <button
             type="button"
@@ -704,12 +988,12 @@ export const AuditLogsView: React.FC = () => {
             className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)]"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
-            Refresh
+            Muat ulang
           </button>
           <button
             type="button"
             onClick={handleExport}
-            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[var(--brand-action)] text-white text-xs font-medium hover:bg-[var(--brand-action-hover)]"
+            className="btn-brand inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-medium"
           >
             <Download className="w-3.5 h-3.5" />
             Export JSON
@@ -720,7 +1004,7 @@ export const AuditLogsView: React.FC = () => {
       <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl overflow-hidden">
         {loading ? (
           <div className="p-4">
-            <LoadingSkeleton variant="list" count={5} label="Loading audit events..." />
+            <LoadingSkeleton variant="list" count={5} label="Memuat catatan audit..." />
           </div>
         ) : loadError && logs.length === 0 ? (
           <div className="p-4">
@@ -741,34 +1025,39 @@ export const AuditLogsView: React.FC = () => {
           </div>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
+            <table className="w-full text-left text-xs min-w-[720px]">
               <thead className="bg-[var(--bg-surface-2)] border-b border-[var(--border-subtle)] text-[var(--text-ink-3)] uppercase tracking-wider text-[11px]">
                 <tr>
-                  <th className="py-3 px-4 font-medium">Time</th>
-                  <th className="py-3 px-4 font-medium">Category</th>
-                  <th className="py-3 px-4 font-medium">Actor</th>
-                  <th className="py-3 px-4 font-medium">Action & Target</th>
-                  <th className="py-3 px-4 font-medium">Details</th>
+                  <th className="py-3 px-4 font-medium">Waktu</th>
+                  <th className="py-3 px-4 font-medium">Kategori</th>
+                  <th className="py-3 px-4 font-medium">Aktor</th>
+                  <th className="py-3 px-4 font-medium">Aksi & Target</th>
+                  <th className="py-3 px-4 font-medium">Detail</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[var(--border-subtle)]">
                 {visibleLogs.map((log) => (
                   <tr key={log.id} className="hover:bg-[var(--bg-surface-2)]/70">
                     <td className="py-3 px-4 font-mono text-[11px] text-[var(--text-ink-3)] whitespace-nowrap">
-                      {new Date(log.timestamp).toLocaleString('en-US', {
+                      {new Date(log.timestamp).toLocaleString('id-ID', {
                         month: 'short',
                         day: 'numeric',
                         hour: '2-digit',
                         minute: '2-digit',
                       })}
                     </td>
-                    <td className="py-3 px-4">
+                    <td className="py-3 px-4 whitespace-nowrap">
                       <span className="px-2 py-0.5 rounded bg-[var(--bg-surface-3)] text-[var(--text-ink-2)] font-mono text-[10px] uppercase">
                         {log.category}
                       </span>
                     </td>
-                    <td className="py-3 px-4 whitespace-nowrap font-medium text-[var(--text-ink)]">
-                      {log.actorName}
+                    <td className="py-3 px-4 whitespace-nowrap">
+                      <p className="font-medium text-[var(--text-ink)]">{log.actorName}</p>
+                      {log.actedByAdminName && (
+                        <span className="mt-0.5 inline-block px-1.5 py-0.5 rounded bg-[var(--semantic-warning-tint)] text-[var(--semantic-warning)] text-[10px] font-medium">
+                          oleh admin: {log.actedByAdminName}
+                        </span>
+                      )}
                     </td>
                     <td className="py-3 px-4">
                       <p className="font-medium text-[var(--text-ink)]">{log.action}</p>

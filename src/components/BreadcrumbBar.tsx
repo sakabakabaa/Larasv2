@@ -115,6 +115,14 @@ export const BreadcrumbBar: React.FC = () => {
         list.push({ label: 'Pengguna' });
         break;
 
+      case 'admin_user':
+        list.push({
+          label: 'Pengguna',
+          onClick: () => navigate({ view: 'pengguna' }),
+        });
+        list.push({ label: 'Profil 360°' });
+        break;
+
       case 'ai_providers':
         list.push({ label: 'AI & Penyedia' });
         break;

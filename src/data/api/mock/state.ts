@@ -24,18 +24,60 @@ import {
   AIProviderConfig,
   AIFeatureRouting,
   AdminAccessEntry,
+  AdminTicketMessageDTO,
   ApiError,
   AuditEntry,
   ChatContact,
   ChatThreadView,
   GuestMessage,
   ImpersonationSessionInfo,
+  InternalNoteDTO,
+  PipelineStatus,
   Result,
+  SlaState,
   SupportConversation,
+  TicketPriority,
+  TicketSource,
   WorkspacePayload,
   err,
   ok,
 } from '../types';
+
+export interface MockCrmTicketRecord {
+  id: string;
+  ref: string;
+  source: TicketSource;
+  status: 'open' | 'held' | 'resolved';
+  pipelineStatus: PipelineStatus;
+  priority: TicketPriority;
+  category: string | null;
+  subject: string | null;
+  assigneeId: string | null;
+  linkedUserId: string | null;
+  linkedByAdminId: string | null;
+  verifiedBy: string | null;
+  slaDueAt: string | null;
+  firstResponseAt: string | null;
+  resolvedAt: string | null;
+  unreadCount: number;
+  messages: AdminTicketMessageDTO[];
+  internalNotes: InternalNoteDTO[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export function computeMockSlaState(
+  slaDueAt: string | null,
+  pipelineStatus: PipelineStatus
+): SlaState {
+  if (pipelineStatus === 'selesai') return 'ok';
+  if (!slaDueAt) return 'ok';
+  const remainingMs = Date.parse(slaDueAt) - Date.now();
+  if (!Number.isFinite(remainingMs)) return 'ok';
+  if (remainingMs <= 0) return 'breached';
+  if (remainingMs <= 6 * 3600_000) return 'warning';
+  return 'ok';
+}
 
 export interface MockOptions {
   mode?: MockFailureMode;
@@ -154,6 +196,7 @@ export class MockStore {
   readonly workspace: WorkspacePayload;
   readonly idempotencyCache = new Map<string, Result<unknown>>();
   readonly supportInbox: SupportConversation[] = [];
+  readonly crmTickets: MockCrmTicketRecord[] = [];
   readonly guestThreads = new Map<string, { status: string; messages: GuestMessage[] }>();
   readonly chatThreads: ChatThreadView[] = [];
   readonly chatContacts: ChatContact[] = [];
@@ -336,11 +379,201 @@ export class MockStore {
       });
     }
 
+    const nowMs = Date.now();
+    if (firstStu) {
+      this.studentAccountOverrides.set(firstStu.id, {
+        lastLoginAt: new Date(nowMs - 2 * 24 * 3600_000).toISOString(),
+      });
+    }
+    const thirdStu = this.workspace.students[2];
+    if (thirdStu) {
+      this.studentAccountOverrides.set(thirdStu.id, {
+        lastLoginAt: new Date(nowMs - 14 * 24 * 3600_000).toISOString(),
+      });
+    }
+    const fourthStu = this.workspace.students[3];
+    if (fourthStu) {
+      this.studentAccountOverrides.set(fourthStu.id, {
+        lastLoginAt: new Date(nowMs - 45 * 24 * 3600_000).toISOString(),
+      });
+    }
+    this.lecturers[0].lastLoginAt = new Date(nowMs - 1 * 24 * 3600_000).toISOString();
+    this.admins[0].lastLoginAt = new Date(nowMs - 30 * 60_000).toISOString();
+
+    this.crmTickets.push(
+      {
+        id: 'sup-mock-1',
+        ref: 'sup-mock-1',
+        source: 'guest',
+        status: 'open',
+        pipelineStatus: 'baru',
+        priority: 'high',
+        category: 'akun',
+        subject: 'Kendala masuk ke sesi live',
+        assigneeId: null,
+        linkedUserId: firstStu?.id ?? null,
+        linkedByAdminId: null,
+        verifiedBy: MOCK_ADMIN_USER.id,
+        slaDueAt: new Date(nowMs + 2 * 3600_000).toISOString(),
+        firstResponseAt: null,
+        resolvedAt: null,
+        unreadCount: 1,
+        messages: [
+          {
+            id: 'sup-msg-1',
+            senderId: firstStu?.id ?? null,
+            senderName: firstStu?.name ?? 'Tamu',
+            senderRole: 'guest',
+            body: 'Halo Admin, saya mengalami kendala saat masuk ke sesi live dan perlu verifikasi akun.',
+            createdAtLabel: 'Baru saja',
+            createdAt: new Date(nowMs - 5 * 3600_000).toISOString(),
+            actedByAdminId: null,
+            actedByAdminName: null,
+          },
+        ],
+        internalNotes: [],
+        createdAt: new Date(nowMs - 5 * 3600_000).toISOString(),
+        updatedAt: new Date(nowMs - 5 * 3600_000).toISOString(),
+      },
+      {
+        id: 'tik-mock-2',
+        ref: 'TIK-102',
+        source: 'guest',
+        status: 'open',
+        pipelineStatus: 'ditangani',
+        priority: 'urgent',
+        category: 'akun',
+        subject: 'Tamu belum terhubung — lupa kata sandi NIM 230610048',
+        assigneeId: MOCK_ADMIN_USER.id,
+        linkedUserId: null,
+        linkedByAdminId: null,
+        verifiedBy: null,
+        slaDueAt: new Date(nowMs - 90 * 60_000).toISOString(),
+        firstResponseAt: new Date(nowMs - 20 * 3600_000).toISOString(),
+        resolvedAt: null,
+        unreadCount: 1,
+        messages: [
+          {
+            id: 'tik-msg-2a',
+            senderId: null,
+            senderName: 'Tamu (NIM 230610048)',
+            senderRole: 'guest',
+            body: 'Saya belum pernah login dan OTP sementara saya kedaluwarsa.',
+            createdAtLabel: 'Kemarin',
+            createdAt: new Date(nowMs - 26 * 3600_000).toISOString(),
+            actedByAdminId: null,
+            actedByAdminName: null,
+          },
+        ],
+        internalNotes: [
+          {
+            id: 'note-mock-1',
+            ticketId: 'tik-mock-2',
+            authorId: MOCK_ADMIN_USER.id,
+            authorName: MOCK_ADMIN_USER.name,
+            body: 'Catatan internal admin: cek NIM 230610048 sebelum menerbitkan tautan reset.',
+            createdAt: new Date(nowMs - 18 * 3600_000).toISOString(),
+          },
+        ],
+        createdAt: new Date(nowMs - 26 * 3600_000).toISOString(),
+        updatedAt: new Date(nowMs - 18 * 3600_000).toISOString(),
+      },
+      {
+        id: 'tik-mock-3',
+        ref: 'TIK-103',
+        source: 'in_app',
+        status: 'open',
+        pipelineStatus: 'menunggu_pengguna',
+        priority: 'normal',
+        category: 'permintaan_roster',
+        subject: 'Permintaan aktivasi mahasiswa pindahan DATA-101',
+        assigneeId: MOCK_ADMIN_USER.id,
+        linkedUserId: MOCK_LECTURER_USER.id,
+        linkedByAdminId: null,
+        verifiedBy: null,
+        slaDueAt: new Date(nowMs + 16 * 3600_000).toISOString(),
+        firstResponseAt: new Date(nowMs - 2 * 3600_000).toISOString(),
+        resolvedAt: null,
+        unreadCount: 0,
+        messages: [
+          {
+            id: 'tik-msg-3a',
+            senderId: MOCK_LECTURER_USER.id,
+            senderName: MOCK_LECTURER_USER.name,
+            senderRole: 'dosen',
+            body: 'Mohon bantu aktivasi 2 NIM baru untuk kelas DATA-101.',
+            createdAtLabel: '4 jam lalu',
+            createdAt: new Date(nowMs - 4 * 3600_000).toISOString(),
+            actedByAdminId: null,
+            actedByAdminName: null,
+          },
+          {
+            id: 'tik-msg-3b',
+            senderId: MOCK_ADMIN_USER.id,
+            senderName: MOCK_ADMIN_USER.name,
+            senderRole: 'admin',
+            body: 'Silakan kirimkan daftar NIM beserta alamat email kampus mahasiswa terkait.',
+            createdAtLabel: '2 jam lalu',
+            createdAt: new Date(nowMs - 2 * 3600_000).toISOString(),
+            actedByAdminId: null,
+            actedByAdminName: null,
+          },
+        ],
+        internalNotes: [
+          {
+            id: 'note-mock-2',
+            ticketId: 'tik-mock-3',
+            authorId: MOCK_ADMIN_USER.id,
+            authorName: MOCK_ADMIN_USER.name,
+            body: 'Siap diproses via panel Aktivasi & Roster NIM setelah daftar diterima.',
+            createdAt: new Date(nowMs - 2 * 3600_000).toISOString(),
+          },
+        ],
+        createdAt: new Date(nowMs - 4 * 3600_000).toISOString(),
+        updatedAt: new Date(nowMs - 2 * 3600_000).toISOString(),
+      },
+      {
+        id: 'tik-mock-4',
+        ref: 'TIK-104',
+        source: 'in_app',
+        status: 'resolved',
+        pipelineStatus: 'selesai',
+        priority: 'low',
+        category: 'masalah_teknis',
+        subject: 'Tampilan timer sesi live di browser seluler',
+        assigneeId: MOCK_ADMIN_USER.id,
+        linkedUserId: firstStu?.id ?? null,
+        linkedByAdminId: null,
+        verifiedBy: null,
+        slaDueAt: new Date(nowMs - 48 * 3600_000).toISOString(),
+        firstResponseAt: new Date(nowMs - 70 * 3600_000).toISOString(),
+        resolvedAt: new Date(nowMs - 48 * 3600_000).toISOString(),
+        unreadCount: 0,
+        messages: [
+          {
+            id: 'tik-msg-4a',
+            senderId: firstStu?.id ?? null,
+            senderName: firstStu?.name ?? 'Mahasiswa',
+            senderRole: 'mahasiswa',
+            body: 'Sudah terbaca dengan jelas setelah muat ulang halaman.',
+            createdAtLabel: '2 hari lalu',
+            createdAt: new Date(nowMs - 72 * 3600_000).toISOString(),
+            actedByAdminId: null,
+            actedByAdminName: null,
+          },
+        ],
+        internalNotes: [],
+        createdAt: new Date(nowMs - 72 * 3600_000).toISOString(),
+        updatedAt: new Date(nowMs - 48 * 3600_000).toISOString(),
+      }
+    );
+
     this.auditLogs.push(
       {
         id: 'aud-mock-1',
-        timestamp: new Date().toISOString(),
+        timestamp: new Date(nowMs - 3600_000).toISOString(),
         category: 'auth',
+        actorId: MOCK_LECTURER_USER.id,
         actorName: MOCK_LECTURER_USER.name,
         actorRole: 'dosen',
         action: 'mock_session_init',
@@ -349,8 +582,9 @@ export class MockStore {
       },
       {
         id: 'aud-mock-2',
-        timestamp: new Date().toISOString(),
+        timestamp: new Date(nowMs - 1800_000).toISOString(),
         category: 'grades',
+        actorId: MOCK_LECTURER_USER.id,
         actorName: MOCK_LECTURER_USER.name,
         actorRole: 'dosen',
         action: 'Published Assignment Grades',
@@ -360,16 +594,65 @@ export class MockStore {
       },
       {
         id: 'aud-mock-3',
-        timestamp: new Date().toISOString(),
+        timestamp: new Date(nowMs - 900_000).toISOString(),
         category: 'admin',
+        actorId: MOCK_ADMIN_USER.id,
         actorName: MOCK_ADMIN_USER.name,
         actorRole: 'admin',
         action: 'Updated AI Model Routing',
         target: 'Global Platform Settings',
         courseId: 'data-101',
         details: 'Configured default AI provider (admin-only visibility).',
+      },
+      {
+        id: 'aud-mock-4',
+        timestamp: new Date(nowMs - 600_000).toISOString(),
+        category: 'impersonation',
+        actorId: MOCK_ADMIN_USER.id,
+        actorName: MOCK_ADMIN_USER.name,
+        actorRole: 'admin',
+        action: 'Started View Impersonation',
+        target: firstStu?.name ?? 'Maya Chen',
+        targetId: firstStu?.id,
+        details: 'Verifikasi tampilan kelas dan status dukungan (TIKET-101).',
+        actedByAdminId: MOCK_ADMIN_USER.id,
+        actedByAdminName: MOCK_ADMIN_USER.name,
       }
     );
+  }
+
+  getMockUserCourses(userId: string): Array<{ courseId: string; code: string; name: string; status: string }> {
+    const out: Array<{ courseId: string; code: string; name: string; status: string }> = [];
+    const user = this.findAnyUserById(userId);
+    if (!user) return out;
+    if (user.role === 'dosen') {
+      for (const c of this.workspace.courses) {
+        if (c.instructor === user.name || user.id === MOCK_LECTURER_USER.id) {
+          if (user.id === MOCK_LECTURER_USER.id && c.instructor !== user.name) continue;
+          out.push({ courseId: c.id, code: c.code, name: c.title, status: 'instructor' });
+        }
+      }
+      return out;
+    }
+    if (user.role === 'mahasiswa') {
+      for (const c of this.workspace.courses) {
+        out.push({ courseId: c.id, code: c.code, name: c.title, status: 'active' });
+      }
+    }
+    return out;
+  }
+
+  findUsersForTicketLink(input: { userId?: string; nim?: string; email?: string }): AuthUser[] {
+    const cleanId = input.userId?.trim();
+    const cleanNim = input.nim?.trim().toLowerCase();
+    const cleanEmail = input.email?.trim().toLowerCase();
+    if (!cleanId && !cleanNim && !cleanEmail) return [];
+    return this.getAllDirectoryUsers().filter((u) => {
+      if (cleanId && u.id === cleanId) return true;
+      if (cleanNim && u.nim?.toLowerCase() === cleanNim) return true;
+      if (cleanEmail && u.email.toLowerCase() === cleanEmail) return true;
+      return false;
+    });
   }
 
   getAllDirectoryUsers(): AuthUser[] {

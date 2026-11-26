@@ -679,11 +679,8 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const refreshSupportUnread = useCallback(async () => {
     try {
-      const data = unwrapResult(await api.support.listInbox());
-      const total = data.conversations
-        .filter((c) => c.status !== 'resolved')
-        .reduce((acc, c) => acc + c.unreadByLecturer, 0);
-      setSupportUnreadCount(total);
+      const data = unwrapResult(await api.admin.getSupportSummary());
+      setSupportUnreadCount(data.openTickets ?? 0);
     } catch {
       // ignore if not admin
     }
@@ -738,7 +735,8 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           const deep = resolvePathDeepLink(
             window.location.pathname,
             window.location.search,
-            data.user.role
+            data.user.role,
+            window.location.hash
           );
           if (deep) {
             setRoute(deep.route);
@@ -942,6 +940,24 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   }, [authUser, refreshSupportUnread]);
 
+  useEffect(() => {
+    if (typeof window === 'undefined' || !authUser || authUser.mustChangePassword) return;
+    const onHashChange = () => {
+      if (!window.location.hash.startsWith('#/')) return;
+      const deep = resolvePathDeepLink(
+        window.location.pathname,
+        window.location.search,
+        authUser.role,
+        window.location.hash
+      );
+      if (deep && deep.route.view !== 'login') {
+        setRoute({ ...deep.route });
+      }
+    };
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
+  }, [authUser]);
+
   const login = useCallback(
     async (identifier: string, password: string) => {
       const prevUserId = authUserIdRef.current;
@@ -985,7 +1001,8 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           const deep = resolvePathDeepLink(
             window.location.pathname,
             window.location.search,
-            data.user.role
+            data.user.role,
+            window.location.hash
           );
           if (deep && deep.route.view !== 'login') {
             setRoute(deep.route);
@@ -1280,6 +1297,21 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       // Fresh object on every navigation: nav specs reuse constant route objects, and
       // views that re-sync local state on navigation need to see a new identity.
       setRoute({ ...resolved.route });
+      if (typeof window !== 'undefined') {
+        if (resolved.route.view === 'admin_user') {
+          const targetHash = `#/admin/pengguna/${encodeURIComponent(resolved.route.userId)}`;
+          if (window.location.hash !== targetHash) {
+            window.history.replaceState({}, '', `${window.location.pathname}${window.location.search}${targetHash}`);
+          }
+        } else if (resolved.route.view === 'dukungan' && resolved.route.ticketRef) {
+          const targetHash = `#/admin/dukungan/${encodeURIComponent(resolved.route.ticketRef)}`;
+          if (window.location.hash !== targetHash) {
+            window.history.replaceState({}, '', `${window.location.pathname}${window.location.search}${targetHash}`);
+          }
+        } else if (window.location.hash.startsWith('#/admin/')) {
+          window.history.replaceState({}, '', `${window.location.pathname}${window.location.search}`);
+        }
+      }
       if (resolved.openAssistantPanel) {
         setAssistantOpen(true);
       }

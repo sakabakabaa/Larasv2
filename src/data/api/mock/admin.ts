@@ -1,7 +1,86 @@
+import { getInitialsFromName, PipelineStatus, SlaState } from '../../../shared/adminCrm';
+import { AuthUser } from '../../../types/lms';
 import { swrCache } from '../cache';
 import { setImpersonationHeaderActive } from '../http';
-import { AdminApi, ApiError } from '../types';
-import { MOCK_STEP_UP_TTL_MS, MockStore } from './state';
+import {
+  AdminApi,
+  AdminOverviewAuditEntryDTO,
+  AdminTicketDetailDTO,
+  AdminTicketSummaryDTO,
+  ApiError,
+} from '../types';
+import { computeMockSlaState, MOCK_STEP_UP_TTL_MS, MockCrmTicketRecord, MockStore } from './state';
+
+const NON_CONTENT_AUDIT_CATEGORIES = new Set(['auth', 'roster', 'support', 'admin', 'impersonation']);
+
+function toTicketSummaryDTO(store: MockStore, t: MockCrmTicketRecord): AdminTicketSummaryDTO {
+  const assigneeUser = t.assigneeId ? store.findAnyUserById(t.assigneeId) : null;
+  const linked = t.linkedUserId ? store.findAnyUserById(t.linkedUserId) : null;
+  const lastMsg = t.messages[t.messages.length - 1] ?? null;
+  return {
+    id: t.id,
+    ref: t.ref,
+    source: t.source,
+    status: t.status,
+    pipelineStatus: t.pipelineStatus,
+    priority: t.priority,
+    category: t.category,
+    subject: t.subject,
+    assigneeId: t.assigneeId,
+    assignee: assigneeUser
+      ? { id: assigneeUser.id, name: assigneeUser.name, email: assigneeUser.email }
+      : null,
+    linkedUserId: t.linkedUserId,
+    linkedUser: linked
+      ? {
+          id: linked.id,
+          name: linked.name,
+          email: linked.email,
+          role: linked.role,
+          nim: linked.nim ?? null,
+          program: linked.major ?? null,
+        }
+      : null,
+    linkedByAdminId: t.linkedByAdminId,
+    slaDueAt: t.slaDueAt,
+    slaState: computeMockSlaState(t.slaDueAt, t.pipelineStatus),
+    firstResponseAt: t.firstResponseAt,
+    resolvedAt: t.resolvedAt,
+    unreadCount: t.unreadCount,
+    messageCount: t.messages.length,
+    noteCount: t.internalNotes.length,
+    lastMessagePreview: lastMsg ? lastMsg.body.slice(0, 140) : null,
+    lastMessageAt: lastMsg ? lastMsg.createdAt : null,
+    createdAt: t.createdAt,
+    updatedAt: t.updatedAt,
+  };
+}
+
+function toTicketDetailDTO(store: MockStore, t: MockCrmTicketRecord): AdminTicketDetailDTO {
+  return {
+    ...toTicketSummaryDTO(store, t),
+    verifiedBy: t.verifiedBy,
+    messages: JSON.parse(JSON.stringify(t.messages)),
+    internalNotes: JSON.parse(JSON.stringify(t.internalNotes)),
+  };
+}
+
+function toOverviewAuditEntry(a: import('../types').AuditEntry): AdminOverviewAuditEntryDTO {
+  return {
+    id: a.id,
+    category: a.category,
+    actorId: a.actorId ?? null,
+    actorName: a.actorName,
+    actorRole: a.actorRole,
+    action: a.action,
+    target: a.target,
+    targetId: a.targetId ?? null,
+    details: a.details,
+    actedByAdminId: a.actedByAdminId ?? null,
+    actedByAdminName: a.actedByAdminName ?? null,
+    timestamp: a.timestamp,
+  };
+}
 
 function validateReason(reason: unknown): string {
   const clean = typeof reason === 'string' ? reason.trim() : '';
@@ -545,6 +624,548 @@ export function createMockAdminApi(store: MockStore): AdminApi {
           revertedAt: null,
         });
         return { ok: true as const, user: updated };
+      });
+    },
+
+    getOverview() {
+      return store.runQuery(() => {
+        store.assertAdmin();
+        const empty = store.isEmptyMode();
+        const allUsers = store.getAllDirectoryUsers();
+        let usersTotal = 0;
+        let studentsTotal = 0;
+        let lecturersTotal = 0;
+        let adminsTotal = 0;
+        let notActivated = 0;
+        let deactivated = 0;
+        for (const u of allUsers) {
+          usersTotal += 1;
+          if (u.role === 'mahasiswa') studentsTotal += 1;
+          else if (u.role === 'dosen') lecturersTotal += 1;
+          else if (u.role === 'admin') adminsTotal += 1;
+          if (u.status === 'deactivated') deactivated += 1;
+          else if (u.mustChangePassword) notActivated += 1;
+        }
+        const activeTickets = empty
+          ? []
+          : store.crmTickets.filter((t) => t.pipelineStatus !== 'selesai');
+        const waitingCandidates = activeTickets
+          .filter((t) => t.pipelineStatus === 'baru' || t.pipelineStatus === 'ditangani')
+          .sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
+        const fallbackCandidates = [...activeTickets].sort(
+          (a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt)
+        );
+        const oldest = waitingCandidates[0] ?? fallbackCandidates[0] ?? null;
+        const defaultProvider = store.aiProviders.find(
+          (p) => p.active && (p.id === store.aiDefaultProviderId || p.isDefault)
+        );
+        const recentAudit = empty
+          ? []
+          : store.auditLogs
+              .filter((a) => NON_CONTENT_AUDIT_CATEGORIES.has(a.category))
+              .sort((a, b) => Date.parse(b.timestamp) - Date.parse(a.timestamp))
+              .slice(0, 12)
+              .map(toOverviewAuditEntry);
+
+        return {
+          openTickets: activeTickets.length,
+          oldestWaitingTicket: oldest
+            ? {
+                ref: oldest.ref,
+                ageMinutes: Math.max(
+                  0,
+                  Math.floor((Date.now() - Date.parse(oldest.createdAt)) / 60_000)
+                ),
+                subject:
+                  oldest.subject ||
+                  (oldest.source === 'guest' ? 'Permintaan Bantuan Tamu' : 'Tiket Dukungan'),
+              }
+            : null,
+          unreadMessages: activeTickets.reduce((sum, t) => sum + t.unreadCount, 0),
+          usersTotal,
+          studentsTotal,
+          lecturersTotal,
+          adminsTotal,
+          notActivated,
+          deactivated,
+          aiStatus: {
+            configured: Boolean(defaultProvider),
+            ...(defaultProvider ? { defaultProvider: defaultProvider.name } : {}),
+          },
+          errors24h: 0,
+          failedAiCalls24h: 0,
+          recentAudit,
+        };
+      });
+    },
+
+    getSupportSummary() {
+      return store.runQuery(() => {
+        store.assertAdmin();
+        const tickets = store.isEmptyMode() ? [] : store.crmTickets;
+        const countsByStatus: Record<PipelineStatus, number> = {
+          baru: 0,
+          ditangani: 0,
+          menunggu_pengguna: 0,
+          selesai: 0,
+        };
+        let breachedSlaCount = 0;
+        let warningSlaCount = 0;
+        let unreadMessages = 0;
+        for (const t of tickets) {
+          countsByStatus[t.pipelineStatus] += 1;
+          if (t.pipelineStatus !== 'selesai') {
+            unreadMessages += t.unreadCount;
+            const sla: SlaState = computeMockSlaState(t.slaDueAt, t.pipelineStatus);
+            if (sla === 'breached') breachedSlaCount += 1;
+            else if (sla === 'warning') warningSlaCount += 1;
+          }
+        }
+        const openTickets =
+          countsByStatus.baru + countsByStatus.ditangani + countsByStatus.menunggu_pengguna;
+        return {
+          openTickets,
+          unreadMessages,
+          countsByStatus,
+          breachedSlaCount,
+          warningSlaCount,
+        };
+      });
+    },
+
+    listUsersDirectory(params = {}) {
+      return store.runQuery(() => {
+        store.assertAdmin();
+        if (store.isEmptyMode()) {
+          return {
+            users: [],
+            total: 0,
+            page: Math.max(1, params.page ?? 1),
+            pageSize: Math.min(100, Math.max(1, params.pageSize ?? 25)),
+          };
+        }
+        const now = Date.now();
+        const sevenDaysAgo = now - 7 * 24 * 3600_000;
+        const thirtyDaysAgo = now - 30 * 24 * 3600_000;
+        const cleanQuery = params.query?.trim().toLowerCase() ?? '';
+        const filtered = store
+          .getAllDirectoryUsers()
+          .filter((u: AuthUser) => {
+            if (params.role && u.role !== params.role) return false;
+            if (params.status && (u.status ?? 'active') !== params.status) return false;
+            if (params.lastLogin) {
+              const lastMs = u.lastLoginAt ? Date.parse(u.lastLoginAt) : null;
+              if (params.lastLogin === 'never' && lastMs !== null) return false;
+              if (params.lastLogin === '7d' && (!lastMs || lastMs <= sevenDaysAgo)) return false;
+              if (params.lastLogin === '30d' && (!lastMs || lastMs <= thirtyDaysAgo)) return false;
+              if (params.lastLogin === 'older' && (!lastMs || lastMs >= thirtyDaysAgo)) return false;
+            }
+            if (cleanQuery) {
+              const hay = `${u.name} ${u.email} ${u.nim ?? ''} ${u.major ?? ''}`.toLowerCase();
+              if (!hay.includes(cleanQuery)) return false;
+            }
+            if (params.courseId) {
+              const courses = store.getMockUserCourses(u.id);
+              if (!courses.some((c) => c.courseId === params.courseId)) return false;
+            }
+            return true;
+          })
+          .sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+
+        const page = Math.max(1, Math.floor(params.page ?? 1));
+        const pageSize = Math.min(100, Math.max(1, Math.floor(params.pageSize ?? 25)));
+        const start = (page - 1) * pageSize;
+        const slice = filtered.slice(start, start + pageSize);
+
+        return {
+          users: slice.map((u) => {
+            const courses = store.getMockUserCourses(u.id);
+            const openTicketCount = store.crmTickets.filter(
+              (t) => t.linkedUserId === u.id && t.pipelineStatus !== 'selesai'
+            ).length;
+            return {
+              id: u.id,
+              name: u.name,
+              email: u.email,
+              role: u.role,
+              nim: u.nim ?? null,
+              program: u.major ?? null,
+              status: u.status ?? 'active',
+              emailVerified: Boolean(u.emailVerified),
+              lastLoginAt: u.lastLoginAt ?? null,
+              courseCodes: courses.map((c) => c.code).sort(),
+              openTicketCount,
+              activated: !u.mustChangePassword,
+            };
+          }),
+          total: filtered.length,
+          page,
+          pageSize,
+        };
+      });
+    },
+
+    getUser360(userId) {
+      return store.runQuery(() => {
+        store.assertAdmin();
+        const u = store.findAnyUserById(userId);
+        if (!u) {
+          throw new ApiError({
+            code: 'NOT_FOUND',
+            status: 404,
+            message: 'Pengguna tidak ditemukan.',
+          });
+        }
+        const stuMeta = store.workspace.students.find((s) => s.id === u.id);
+        const enrolments = store.getMockUserCourses(u.id);
+        const openTickets = store.crmTickets
+          .filter((t) => t.linkedUserId === u.id && t.pipelineStatus !== 'selesai')
+          .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))
+          .map((t) => ({
+            id: t.id,
+            ref: t.ref,
+            source: t.source,
+            pipelineStatus: t.pipelineStatus,
+            priority: t.priority,
+            category: t.category,
+            subject: t.subject,
+            slaDueAt: t.slaDueAt,
+            slaState: computeMockSlaState(t.slaDueAt, t.pipelineStatus),
+            createdAt: t.createdAt,
+            updatedAt: t.updatedAt,
+          }));
+
+        const auditTimeline = store.auditLogs
+          .filter(
+            (a) =>
+              NON_CONTENT_AUDIT_CATEGORIES.has(a.category) &&
+              (a.actorId === u.id ||
+                a.targetId === u.id ||
+                a.actedByAdminId === u.id ||
+                a.target === u.name)
+          )
+          .map(toOverviewAuditEntry);
+
+        const accessTimeline = (store.adminAccessHistory.get(u.id) ?? []).map((entry) => ({
+          id: entry.id,
+          category: entry.kind === 'impersonation' ? 'impersonation' : 'admin',
+          actorId: null,
+          actorName: entry.adminName,
+          actorRole: 'admin',
+          action: entry.action,
+          target: u.name,
+          targetId: u.id,
+          details: entry.reason ?? '',
+          actedByAdminId: null,
+          actedByAdminName: entry.adminName,
+          timestamp: entry.timestamp,
+        }));
+
+        const timeline = [...auditTimeline, ...accessTimeline]
+          .sort((a, b) => Date.parse(b.timestamp) - Date.parse(a.timestamp))
+          .slice(0, 50);
+
+        return {
+          profile: {
+            id: u.id,
+            name: u.name,
+            email: u.email,
+            initials: u.initials || getInitialsFromName(u.name),
+            role: u.role,
+            nim: u.nim ?? null,
+            program: u.major ?? null,
+            language: u.language,
+            status: u.status ?? 'active',
+            createdAt: stuMeta?.activatedAt
+              ? new Date(stuMeta.activatedAt).toISOString()
+              : new Date(Date.now() - 60 * 24 * 3600_000).toISOString(),
+            lastLoginAt: u.lastLoginAt ?? null,
+            emailVerified: Boolean(u.emailVerified),
+            recoveryEmailVerified: Boolean(u.recoveryEmailVerified),
+            mustChangePassword: Boolean(u.mustChangePassword),
+            activated: !u.mustChangePassword,
+            activatedBy: stuMeta?.activatedBy ?? null,
+            activatedAt: stuMeta?.activatedAt ?? null,
+            deactivatedBy: null,
+            deactivatedAt: null,
+          },
+          enrolments,
+          accountHealth: {
+            status: u.status ?? 'active',
+            activated: !u.mustChangePassword,
+            mustChangePassword: Boolean(u.mustChangePassword),
+            emailVerified: Boolean(u.emailVerified),
+            recoveryEmailVerified: Boolean(u.recoveryEmailVerified),
+            activeSessionCount: u.status === 'deactivated' ? 0 : 1,
+            lastLoginAt: u.lastLoginAt ?? null,
+          },
+          openTickets,
+          timeline,
+          recentErrors: [],
+        };
+      });
+    },
+
+    listTickets(params = {}) {
+      return store.runQuery(() => {
+        store.assertAdmin();
+        if (store.isEmptyMode()) {
+          return {
+            tickets: [],
+            total: 0,
+            page: Math.max(1, params.page ?? 1),
+            pageSize: Math.min(100, Math.max(1, params.pageSize ?? 25)),
+            countsByStatus: {
+              baru: 0,
+              ditangani: 0,
+              menunggu_pengguna: 0,
+              selesai: 0,
+            },
+          };
+        }
+        const cleanQuery = params.query?.trim().toLowerCase() ?? '';
+        const baseFiltered = store.crmTickets.filter((t) => {
+          if (params.source && t.source !== params.source) return false;
+          if (params.assignee === 'unassigned' && t.assigneeId !== null) return false;
+          if (params.assignee && params.assignee !== 'unassigned' && t.assigneeId !== params.assignee) {
+            return false;
+          }
+          if (cleanQuery) {
+            const linked = t.linkedUserId ? store.findAnyUserById(t.linkedUserId) : null;
+            const hay = `${t.ref} ${t.subject ?? ''} ${t.category ?? ''} ${linked?.name ?? ''} ${linked?.nim ?? ''} ${linked?.email ?? ''}`.toLowerCase();
+            if (!hay.includes(cleanQuery)) return false;
+          }
+          return true;
+        });
+
+        const countsByStatus: Record<PipelineStatus, number> = {
+          baru: 0,
+          ditangani: 0,
+          menunggu_pengguna: 0,
+          selesai: 0,
+        };
+        for (const t of baseFiltered) {
+          countsByStatus[t.pipelineStatus] += 1;
+        }
+
+        const statusFiltered = params.status
+          ? baseFiltered.filter((t) => t.pipelineStatus === params.status)
+          : baseFiltered;
+
+        const sorted = [...statusFiltered].sort(
+          (a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt)
+        );
+        const page = Math.max(1, Math.floor(params.page ?? 1));
+        const pageSize = Math.min(100, Math.max(1, Math.floor(params.pageSize ?? 25)));
+        const start = (page - 1) * pageSize;
+        const slice = sorted.slice(start, start + pageSize);
+
+        return {
+          tickets: slice.map((t) => toTicketSummaryDTO(store, t)),
+          total: sorted.length,
+          page,
+          pageSize,
+          countsByStatus,
+        };
+      });
+    },
+
+    getTicketDetail(ref) {
+      return store.runQuery(() => {
+        store.assertAdmin();
+        const t = store.crmTickets.find((item) => item.ref === ref || item.id === ref);
+        if (!t) {
+          throw new ApiError({
+            code: 'NOT_FOUND',
+            status: 404,
+            message: 'Tiket tidak ditemukan.',
+          });
+        }
+        t.unreadCount = 0;
+        return { ticket: toTicketDetailDTO(store, t) };
+      });
+    },
+
+    updateTicket(ref, patch, requestId) {
+      return store.runMutation('admin.updateTicket', requestId, () => {
+        store.assertAdmin();
+        const actor = store.assertActorAdmin();
+        const t = store.crmTickets.find((item) => item.ref === ref || item.id === ref);
+        if (!t) {
+          throw new ApiError({
+            code: 'NOT_FOUND',
+            status: 404,
+            message: 'Tiket tidak ditemukan.',
+          });
+        }
+        if (patch.assigneeId !== undefined) {
+          if (patch.assigneeId === null || patch.assigneeId === '') {
+            t.assigneeId = null;
+          } else {
+            const assignee = store.findAnyUserById(patch.assigneeId);
+            if (!assignee || assignee.role !== 'admin') {
+              throw new ApiError({
+                code: 'VALIDATION_ERROR',
+                status: 400,
+                message: 'Penanggung jawab tiket harus merupakan admin aktif.',
+              });
+            }
+            t.assigneeId = assignee.id;
+          }
+        }
+        if (patch.pipelineStatus !== undefined) {
+          t.pipelineStatus = patch.pipelineStatus;
+          if (patch.pipelineStatus === 'selesai') {
+            t.status = 'resolved';
+            t.resolvedAt = t.resolvedAt ?? new Date().toISOString();
+          } else {
+            t.status = 'open';
+            t.resolvedAt = null;
+          }
+          if (patch.pipelineStatus !== 'baru' && !t.firstResponseAt) {
+            t.firstResponseAt = new Date().toISOString();
+          }
+        }
+        if (patch.priority !== undefined) t.priority = patch.priority;
+        if (patch.subject !== undefined) t.subject = patch.subject;
+        if (patch.category !== undefined) t.category = patch.category;
+        t.updatedAt = new Date().toISOString();
+
+        store.auditLogs.unshift({
+          id: `aud-${Date.now().toString(36)}`,
+          timestamp: t.updatedAt,
+          category: 'support',
+          actorId: actor.id,
+          actorName: actor.name,
+          actorRole: 'admin',
+          action: 'Updated Support Ticket',
+          target: t.ref,
+          targetId: t.id,
+          details: `Updated ticket (${t.pipelineStatus}).`,
+        });
+
+        return { ticket: toTicketDetailDTO(store, t) };
+      });
+    },
+
+    replyToTicket(ref, body, requestId) {
+      return store.runMutation('admin.replyToTicket', requestId, () => {
+        store.assertAdmin();
+        const actor = store.assertActorAdmin();
+        const cleanBody = body.trim();
+        if (!cleanBody) {
+          throw new ApiError({
+            code: 'VALIDATION_ERROR',
+            status: 400,
+            message: 'Isi balasan wajib diisi.',
+          });
+        }
+        const t = store.crmTickets.find((item) => item.ref === ref || item.id === ref);
+        if (!t) {
+          throw new ApiError({
+            code: 'NOT_FOUND',
+            status: 404,
+            message: 'Tiket tidak ditemukan.',
+          });
+        }
+        const nowIso = new Date().toISOString();
+        t.messages.push({
+          id: `tmsg-${Date.now().toString(36)}`,
+          senderId: actor.id,
+          senderName: actor.name,
+          senderRole: 'admin',
+          body: cleanBody,
+          createdAtLabel: 'Baru saja',
+          createdAt: nowIso,
+          actedByAdminId: null,
+          actedByAdminName: null,
+        });
+        if (t.pipelineStatus === 'baru' || t.pipelineStatus === 'ditangani') {
+          t.pipelineStatus = 'menunggu_pengguna';
+        }
+        t.firstResponseAt = t.firstResponseAt ?? nowIso;
+        t.unreadCount = 0;
+        t.updatedAt = nowIso;
+
+        return { ticket: toTicketDetailDTO(store, t) };
+      });
+    },
+
+    addTicketInternalNote(ref, body, requestId) {
+      return store.runMutation('admin.addTicketInternalNote', requestId, () => {
+        store.assertAdmin();
+        const actor = store.assertActorAdmin();
+        const cleanBody = body.trim();
+        if (!cleanBody) {
+          throw new ApiError({
+            code: 'VALIDATION_ERROR',
+            status: 400,
+            message: 'Catatan internal wajib diisi.',
+          });
+        }
+        const t = store.crmTickets.find((item) => item.ref === ref || item.id === ref);
+        if (!t) {
+          throw new ApiError({
+            code: 'NOT_FOUND',
+            status: 404,
+            message: 'Tiket tidak ditemukan.',
+          });
+        }
+        const note = {
+          id: `note-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+          ticketId: t.id,
+          authorId: actor.id,
+          authorName: actor.name,
+          body: cleanBody,
+          createdAt: new Date().toISOString(),
+        };
+        t.internalNotes.push(note);
+        t.updatedAt = note.createdAt;
+        return { note: { ...note } };
+      });
+    },
+
+    linkTicketUser(ref, input, requestId) {
+      return store.runMutation('admin.linkTicketUser', requestId, () => {
+        store.assertAdmin();
+        const actor = store.assertActorAdmin();
+        const t = store.crmTickets.find((item) => item.ref === ref || item.id === ref);
+        if (!t) {
+          throw new ApiError({
+            code: 'NOT_FOUND',
+            status: 404,
+            message: 'Tiket tidak ditemukan.',
+          });
+        }
+        if (input.unlink) {
+          t.linkedUserId = null;
+          t.linkedByAdminId = null;
+          t.updatedAt = new Date().toISOString();
+          return { ticket: toTicketDetailDTO(store, t) };
+        }
+        const matches = store.findUsersForTicketLink({
+          userId: input.userId,
+          nim: input.nim,
+          email: input.email,
+        });
+        if (matches.length === 0) {
+          throw new ApiError({
+            code: 'NOT_FOUND',
+            status: 404,
+            message: 'Akun pengguna tidak ditemukan.',
+          });
+        }
+        if (matches.length > 1) {
+          throw new ApiError({
+            code: 'AMBIGUOUS_USER_MATCH',
+            status: 409,
+            message: 'Pencarian cocok dengan lebih dari satu akun pengguna (ambigu).',
+          });
+        }
+        t.linkedUserId = matches[0].id;
+        t.linkedByAdminId = actor.id;
+        t.updatedAt = new Date().toISOString();
+        return { ticket: toTicketDetailDTO(store, t) };
       });
     },
   };

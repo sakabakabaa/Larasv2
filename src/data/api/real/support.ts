@@ -77,11 +77,48 @@ export function createRealSupportApi(): SupportApi {
       return safeApiCall(async () => {
         await rawApiRequest('/api/support/report', {
           method: 'POST',
-          body: payload,
+          body: {
+            category: 'masalah_teknis',
+            subject: `[${payload.category}] ${payload.summary}`,
+            message: payload.details || payload.summary,
+          },
           requestId,
         });
         return { ok: true };
       });
+    },
+    submitReport(payload, requestId) {
+      return safeApiCall(() =>
+        rawApiRequest<{ ticket: import('../types').ReporterTicketDTO }>('/api/support/report', {
+          method: 'POST',
+          body: payload,
+          requestId,
+        })
+      );
+    },
+    listMyTickets() {
+      return safeApiCall(() =>
+        rawApiRequest<{ tickets: import('../types').ReporterTicketDTO[] }>('/api/support/my-tickets')
+      );
+    },
+    getMyTicket(ref) {
+      return safeApiCall(() =>
+        rawApiRequest<{ ticket: import('../types').ReporterTicketDTO }>(
+          `/api/support/my-tickets/${encodeURIComponent(ref)}`
+        )
+      );
+    },
+    replyMyTicket(ref, message, requestId) {
+      return safeApiCall(() =>
+        rawApiRequest<{ ticket: import('../types').ReporterTicketDTO }>(
+          `/api/support/my-tickets/${encodeURIComponent(ref)}/messages`,
+          {
+            method: 'POST',
+            body: { message },
+            requestId,
+          }
+        )
+      );
     },
     listChatThreads(params) {
       return safeApiCall(async () => {

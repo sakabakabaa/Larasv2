@@ -2,69 +2,51 @@ import React, { useCallback, useEffect, useState } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
+  Clock,
   Cpu,
   Inbox,
   RefreshCw,
   Shield,
+  Sparkles,
+  UserCheck,
   Users,
 } from 'lucide-react';
 import { useLMS } from '../../context/LMSContext';
-import {
-  AuditEntry,
-  RedactedAiStatus,
-  SupportConversation,
-  api,
-  unwrapResult,
-} from '../../data/api';
-import { ForbiddenState, LoadingSkeleton } from '../states';
+import { AdminOverviewDTO, ApiError, api, toApiError, unwrapResult } from '../../data/api';
+import { formatAgeMinutesIndonesian } from '../../shared/adminCrm';
+import { EmptyState, ErrorState, ForbiddenState, LoadingSkeleton } from '../states';
 
 export const AdminOverviewView: React.FC = () => {
-  const { authUser, role, navigate, supportUnreadCount } = useLMS();
+  const { authUser, role, navigate, refreshSupportUnread } = useLMS();
   const [loading, setLoading] = useState(true);
-  const [openTickets, setOpenTickets] = useState<SupportConversation[]>([]);
-  const [studentCount, setStudentCount] = useState(0);
-  const [lecturerCount, setLecturerCount] = useState(0);
-  const [aiStatus, setAiStatus] = useState<RedactedAiStatus | null>(null);
-  const [recentLogs, setRecentLogs] = useState<AuditEntry[]>([]);
+  const [error, setError] = useState<ApiError | null>(null);
+  const [overview, setOverview] = useState<AdminOverviewDTO | null>(null);
 
   const loadSummary = useCallback(async () => {
     if (role !== 'admin') return;
     setLoading(true);
+    setError(null);
     try {
-      const [inboxRes, usersRes, aiRes, auditRes] = await Promise.allSettled([
-        api.support.listInbox(),
-        api.roster.listUsers(),
-        api.ai.status(),
-        api.audit.list(),
-      ]);
-
-      if (inboxRes.status === 'fulfilled') {
-        const data = unwrapResult(inboxRes.value);
-        setOpenTickets(data.conversations.filter((c) => c.status !== 'resolved'));
-      }
-      if (usersRes.status === 'fulfilled') {
-        const data = unwrapResult(usersRes.value);
-        setStudentCount(data.students.length);
-        setLecturerCount(data.lecturers.length);
-      }
-      if (aiRes.status === 'fulfilled') {
-        setAiStatus(unwrapResult(aiRes.value));
-      }
-      if (auditRes.status === 'fulfilled') {
-        const data = unwrapResult(auditRes.value);
-        setRecentLogs(data.logs.slice(0, 5));
-      }
+      const data = unwrapResult(await api.admin.getOverview());
+      setOverview(data);
+      void refreshSupportUnread();
+    } catch (err) {
+      setError(toApiError(err));
     } finally {
       setLoading(false);
     }
-  }, [role]);
+  }, [refreshSupportUnread, role]);
 
   useEffect(() => {
     void loadSummary();
   }, [loadSummary]);
 
   if (role !== 'admin') {
-    return <ForbiddenState onBack={() => navigate({ view: 'beranda' })} />;
+    return (
+      <div className="max-w-3xl mx-auto px-5 sm:px-8 pt-6">
+        <ForbiddenState onBack={() => navigate({ view: 'beranda' })} />
+      </div>
+    );
   }
 
   return (
@@ -78,138 +60,213 @@ export const AdminOverviewView: React.FC = () => {
             Selamat datang, {authUser?.name ?? 'Administrator'}
           </h1>
           <p className="text-xs sm:text-sm text-[var(--text-ink-2)] mt-1">
-            Ringkasan operasional platform: antrean dukungan, aktivasi pengguna, konfigurasi AI global, dan audit.
+            Ringkasan operasional platform: antrean tiket dukungan, aktivasi akun, status AI global, dan audit.
           </p>
         </div>
         <button
           type="button"
           onClick={() => void loadSummary()}
-          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-semibold text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)]"
+          disabled={loading}
+          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-semibold text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)] disabled:opacity-60"
         >
           <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} aria-hidden="true" />
           Muat Ulang Ringkasan
         </button>
       </header>
 
-      {loading && recentLogs.length === 0 && studentCount === 0 ? (
+      {loading && !overview ? (
         <LoadingSkeleton variant="dashboard" label="Memuat ringkasan admin..." />
+      ) : error && !overview ? (
+        <ErrorState error={error} contextLabel="ringkasan admin" onRetry={() => void loadSummary()} />
+      ) : !overview ? (
+        <EmptyState
+          icon={Shield}
+          title="Ringkasan tidak tersedia"
+          description="Tidak ada data operasional yang dapat dimuat saat ini."
+        />
       ) : (
         <>
-          <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          <section
+            aria-label="Indikator utama operasional"
+            className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3.5"
+          >
             <button
               type="button"
               onClick={() => navigate({ view: 'dukungan' })}
-              className="bento-card p-5 text-left hover:border-[var(--brand-action)]/40 transition-colors"
+              className="bento-card p-4 text-left hover:border-[var(--brand-action)]/40 transition-colors"
             >
               <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-medium text-[var(--text-ink-3)]">Dukungan Aktif</span>
-                <Inbox className="w-4 h-4 text-[var(--brand-text)]" aria-hidden="true" />
+                <span className="text-xs font-medium text-[var(--text-ink-3)]">Tiket terbuka</span>
+                <Inbox className="w-4 h-4 text-[var(--brand-text)] shrink-0" aria-hidden="true" />
               </div>
               <p className="mt-2 text-2xl font-mono font-bold text-[var(--text-ink)] tabular-nums">
-                {openTickets.length}
+                {overview.openTickets}
               </p>
-              <p className="mt-1 text-[11px] text-[var(--text-ink-3)]">
-                {supportUnreadCount} pesan belum dibaca
+              <p className="mt-1 text-[11px] text-[var(--text-ink-3)] truncate">
+                {overview.unreadMessages} pesan belum dibaca
+              </p>
+            </button>
+
+            <button
+              type="button"
+              onClick={() =>
+                navigate(
+                  overview.oldestWaitingTicket
+                    ? { view: 'dukungan', ticketRef: overview.oldestWaitingTicket.ref }
+                    : { view: 'dukungan' }
+                )
+              }
+              className="bento-card p-4 text-left hover:border-[var(--brand-action)]/40 transition-colors"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-medium text-[var(--text-ink-3)]">
+                  Tiket tertua menunggu
+                </span>
+                <Clock className="w-4 h-4 text-[var(--semantic-warning)] shrink-0" aria-hidden="true" />
+              </div>
+              <p className="mt-2 text-xl font-mono font-bold text-[var(--text-ink)] tabular-nums truncate">
+                {overview.oldestWaitingTicket
+                  ? formatAgeMinutesIndonesian(overview.oldestWaitingTicket.ageMinutes)
+                  : 'Tidak ada'}
+              </p>
+              <p className="mt-1 text-[11px] text-[var(--text-ink-3)] truncate">
+                {overview.oldestWaitingTicket
+                  ? `${overview.oldestWaitingTicket.ref} · ${overview.oldestWaitingTicket.subject}`
+                  : 'Semua tiket telah direspons'}
               </p>
             </button>
 
             <button
               type="button"
               onClick={() => navigate({ view: 'pengguna' })}
-              className="bento-card p-5 text-left hover:border-[var(--brand-action)]/40 transition-colors"
+              className="bento-card p-4 text-left hover:border-[var(--brand-action)]/40 transition-colors"
             >
               <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-medium text-[var(--text-ink-3)]">Pengguna Terdaftar</span>
-                <Users className="w-4 h-4 text-[var(--brand-text)]" aria-hidden="true" />
+                <span className="text-xs font-medium text-[var(--text-ink-3)]">
+                  Pengguna belum aktivasi
+                </span>
+                <UserCheck className="w-4 h-4 text-[var(--brand-text)] shrink-0" aria-hidden="true" />
               </div>
               <p className="mt-2 text-2xl font-mono font-bold text-[var(--text-ink)] tabular-nums">
-                {studentCount + lecturerCount}
+                {overview.notActivated}
               </p>
-              <p className="mt-1 text-[11px] text-[var(--text-ink-3)]">
-                {studentCount} mahasiswa · {lecturerCount} dosen
+              <p className="mt-1 text-[11px] text-[var(--text-ink-3)] truncate">
+                {overview.usersTotal} total · {overview.studentsTotal} mhs · {overview.lecturersTotal} dsn
               </p>
             </button>
 
             <button
               type="button"
-              onClick={() => navigate({ view: 'ai_providers' })}
-              className="bento-card p-5 text-left hover:border-[var(--brand-action)]/40 transition-colors"
+              onClick={() => navigate({ view: 'galat' })}
+              className="bento-card p-4 text-left hover:border-[var(--brand-action)]/40 transition-colors"
             >
               <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-medium text-[var(--text-ink-3)]">Status AI Global</span>
-                <Cpu className="w-4 h-4 text-[var(--brand-text)]" aria-hidden="true" />
+                <span className="text-xs font-medium text-[var(--text-ink-3)]">Galat 24 jam</span>
+                <span className="px-1.5 py-0.5 rounded bg-[var(--bg-surface-2)] text-[10px] font-medium text-[var(--text-ink-3)]">
+                  segera
+                </span>
               </div>
-              <p className="mt-2 text-sm font-semibold text-[var(--text-ink)] truncate">
-                {aiStatus?.configured
-                  ? `${aiStatus.defaultProviderName} (${aiStatus.defaultModel})`
-                  : 'Belum dikonfigurasi'}
-              </p>
-              <p className="mt-1 text-[11px] text-[var(--text-ink-3)]">
-                {aiStatus?.configured ? 'Aktif untuk seluruh kelas' : 'Perlu pengaturan penyedia'}
+              <div className="mt-2 flex items-baseline gap-2">
+                <p className="text-2xl font-mono font-bold text-[var(--text-ink)] tabular-nums">
+                  {overview.errors24h}
+                </p>
+                <AlertTriangle className="w-3.5 h-3.5 text-[var(--text-ink-3)]" aria-hidden="true" />
+              </div>
+              <p className="mt-1 text-[11px] text-[var(--text-ink-3)] truncate">
+                Telemetri klien hadir di Fase P4
               </p>
             </button>
 
             <button
               type="button"
-              onClick={() => navigate({ view: 'audit' })}
-              className="bento-card p-5 text-left hover:border-[var(--brand-action)]/40 transition-colors"
+              onClick={() => navigate({ view: 'galat' })}
+              className="bento-card p-4 text-left hover:border-[var(--brand-action)]/40 transition-colors"
             >
               <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-medium text-[var(--text-ink-3)]">Audit & Galat</span>
-                <Shield className="w-4 h-4 text-[var(--brand-text)]" aria-hidden="true" />
+                <span className="text-xs font-medium text-[var(--text-ink-3)]">
+                  Panggilan AI gagal
+                </span>
+                <span className="px-1.5 py-0.5 rounded bg-[var(--bg-surface-2)] text-[10px] font-medium text-[var(--text-ink-3)]">
+                  segera
+                </span>
               </div>
-              <p className="mt-2 text-2xl font-mono font-bold text-[var(--text-ink)] tabular-nums">
-                {recentLogs.length > 0 ? `${recentLogs.length}+` : '0'}
-              </p>
-              <p className="mt-1 text-[11px] text-[var(--text-ink-3)]">
-                Catatan audit global terbaru
+              <div className="mt-2 flex items-baseline gap-2">
+                <p className="text-2xl font-mono font-bold text-[var(--text-ink)] tabular-nums">
+                  {overview.failedAiCalls24h}
+                </p>
+                <Sparkles className="w-3.5 h-3.5 text-[var(--text-ink-3)]" aria-hidden="true" />
+              </div>
+              <p className="mt-1 text-[11px] text-[var(--text-ink-3)] truncate">
+                Pemantauan 24 jam hadir di Fase P4
               </p>
             </button>
           </section>
 
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
             <section className="bento-card p-5 space-y-4">
               <div className="flex items-center justify-between gap-2">
-                <h2 className="text-sm font-semibold text-[var(--text-ink)]">
-                  Tiket Dukungan Terbuka
+                <h2 className="text-sm font-semibold text-[var(--text-ink)] flex items-center gap-2">
+                  <Cpu className="w-4 h-4 text-[var(--brand-text)]" aria-hidden="true" />
+                  Status AI & Tautan Cepat
                 </h2>
-                <button
-                  type="button"
-                  onClick={() => navigate({ view: 'dukungan' })}
-                  className="inline-flex items-center gap-1 text-xs font-semibold text-[var(--brand-text)] hover:underline"
+                <span
+                  className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${
+                    overview.aiStatus.configured
+                      ? 'bg-[var(--semantic-success-tint)] text-[var(--semantic-success)]'
+                      : 'bg-[var(--semantic-warning-tint)] text-[var(--semantic-warning)]'
+                  }`}
                 >
-                  Buka Dukungan
-                  <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
-                </button>
+                  {overview.aiStatus.configured ? 'Aktif' : 'Belum aktif'}
+                </span>
               </div>
-              {openTickets.length === 0 ? (
-                <p className="text-xs text-[var(--text-ink-3)] py-4">
-                  Tidak ada percakapan dukungan tamu yang menunggu balasan.
+
+              <div className="p-3 rounded-xl bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] space-y-1">
+                <p className="text-[11px] uppercase tracking-wider text-[var(--text-ink-3)] font-medium">
+                  Penyedia Bawaan
                 </p>
-              ) : (
-                <div className="divide-y divide-[var(--border-subtle)]">
-                  {openTickets.slice(0, 4).map((t) => (
-                    <div key={t.id} className="py-2.5 flex items-center justify-between gap-3">
-                      <div className="min-w-0">
-                        <p className="text-xs font-semibold text-[var(--text-ink)] truncate">
-                          {t.studentName} <span className="font-mono text-[var(--text-ink-3)]">({t.nim})</span>
-                        </p>
-                        <p className="text-[11px] text-[var(--text-ink-3)] truncate">
-                          {t.messages[t.messages.length - 1]?.body ?? 'Belum ada pesan'}
-                        </p>
-                      </div>
-                      {t.unreadByLecturer > 0 && (
-                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[var(--brand-tint)] text-[var(--brand-text)]">
-                          {t.unreadByLecturer} baru
+                <p className="text-sm font-semibold text-[var(--text-ink)] truncate">
+                  {overview.aiStatus.configured
+                    ? overview.aiStatus.defaultProvider || 'Penyedia default aktif'
+                    : 'Belum ada penyedia AI default'}
+                </p>
+                <p className="text-[11px] text-[var(--text-ink-2)]">
+                  Akun dinonaktifkan: <span className="font-mono font-semibold">{overview.deactivated}</span> · Admin:{' '}
+                  <span className="font-mono font-semibold">{overview.adminsTotal}</span>
+                </p>
+              </div>
+
+              <div className="space-y-1.5">
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-ink-3)]">
+                  Tautan Cepat
+                </p>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 gap-2">
+                  {[
+                    { label: 'Kelola tiket dukungan', route: { view: 'dukungan' as const }, icon: Inbox },
+                    { label: 'Direktori pengguna & 360°', route: { view: 'pengguna' as const }, icon: Users },
+                    { label: 'Pengaturan AI & penyedia', route: { view: 'ai_providers' as const }, icon: Cpu },
+                    { label: 'Log audit global', route: { view: 'audit' as const }, icon: Shield },
+                  ].map((item) => {
+                    const Icon = item.icon;
+                    return (
+                      <button
+                        key={item.label}
+                        type="button"
+                        onClick={() => navigate(item.route)}
+                        className="w-full px-3 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:bg-[var(--bg-surface-2)] flex items-center justify-between gap-2 text-xs font-medium text-[var(--text-ink)] transition-colors"
+                      >
+                        <span className="inline-flex items-center gap-2 truncate">
+                          <Icon className="w-3.5 h-3.5 text-[var(--brand-text)] shrink-0" aria-hidden="true" />
+                          <span className="truncate">{item.label}</span>
                         </span>
-                      )}
-                    </div>
-                  ))}
+                        <ArrowRight className="w-3.5 h-3.5 text-[var(--text-ink-3)] shrink-0" aria-hidden="true" />
+                      </button>
+                    );
+                  })}
                 </div>
-              )}
+              </div>
             </section>
 
-            <section className="bento-card p-5 space-y-4">
+            <section className="bento-card p-5 space-y-4 lg:col-span-2">
               <div className="flex items-center justify-between gap-2">
                 <h2 className="text-sm font-semibold text-[var(--text-ink)]">
                   Aktivitas Audit Terbaru
@@ -223,47 +280,51 @@ export const AdminOverviewView: React.FC = () => {
                   <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
                 </button>
               </div>
-              {recentLogs.length === 0 ? (
-                <p className="text-xs text-[var(--text-ink-3)] py-4">
-                  Belum ada catatan audit terbaru.
-                </p>
+              {overview.recentAudit.length === 0 ? (
+                <EmptyState
+                  compact
+                  icon={Shield}
+                  title="Belum ada aktivitas audit"
+                  description="Perubahan konfigurasi, penyamaran, dan moderasi akan tampil di sini."
+                />
               ) : (
                 <div className="divide-y divide-[var(--border-subtle)]">
-                  {recentLogs.map((log) => (
+                  {overview.recentAudit.map((log) => (
                     <div key={log.id} className="py-2.5 flex items-start justify-between gap-3">
-                      <div className="min-w-0">
-                        <p className="text-xs font-semibold text-[var(--text-ink)] truncate">
-                          {log.action} · {log.target}
-                        </p>
+                      <div className="min-w-0 space-y-0.5">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <p className="text-xs font-semibold text-[var(--text-ink)] truncate">
+                            {log.action} · {log.target}
+                          </p>
+                          {log.actedByAdminName && (
+                            <span className="px-1.5 py-0.5 rounded bg-[var(--semantic-warning-tint)] text-[var(--semantic-warning)] text-[10px] font-medium">
+                              oleh admin: {log.actedByAdminName}
+                            </span>
+                          )}
+                        </div>
                         <p className="text-[11px] text-[var(--text-ink-3)] truncate">
                           {log.actorName} — {log.details}
                         </p>
                       </div>
-                      <span className="px-2 py-0.5 rounded bg-[var(--bg-surface-2)] font-mono text-[10px] uppercase text-[var(--text-ink-2)] shrink-0">
-                        {log.category}
-                      </span>
+                      <div className="flex flex-col items-end gap-1 shrink-0">
+                        <span className="px-2 py-0.5 rounded bg-[var(--bg-surface-2)] font-mono text-[10px] uppercase text-[var(--text-ink-2)]">
+                          {log.category}
+                        </span>
+                        <span className="font-mono text-[10px] text-[var(--text-ink-3)]">
+                          {new Date(log.timestamp).toLocaleString('id-ID', {
+                            day: 'numeric',
+                            month: 'short',
+                            hour: '2-digit',
+                            minute: '2-digit',
+                          })}
+                        </span>
+                      </div>
                     </div>
                   ))}
                 </div>
               )}
             </section>
           </div>
-
-          <section className="bento-card p-4 flex flex-wrap items-center justify-between gap-3 border border-[var(--border-subtle)]">
-            <div className="flex items-center gap-2.5 text-xs text-[var(--text-ink-2)]">
-              <AlertTriangle className="w-4 h-4 text-[var(--semantic-warning)] shrink-0" aria-hidden="true" />
-              <span>
-                Modul lanjutan (CRM User 360, Papan Tiket Kanban, Impersonasi Baca-Saja, dan Telemetri Galat) dijadwalkan pada Fase P2–P4.
-              </span>
-            </div>
-            <button
-              type="button"
-              onClick={() => navigate({ view: 'galat' })}
-              className="px-3 py-1.5 rounded-lg border border-[var(--border-subtle)] text-xs font-semibold text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)]"
-            >
-              Lihat Status Galat
-            </button>
-          </section>
         </>
       )}
     </div>

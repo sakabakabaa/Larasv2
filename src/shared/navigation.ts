@@ -52,8 +52,9 @@ export type ActiveRoute =
       targetId?: string;
     }
   | { view: 'wawasan'; tab?: 'analitik' | 'riset' }
-  | { view: 'dukungan' }
+  | { view: 'dukungan'; ticketRef?: string }
   | { view: 'pengguna' }
+  | { view: 'admin_user'; userId: string }
   | { view: 'ai_providers' }
   | { view: 'galat' }
   | { view: 'settings'; section?: SettingsSection }
@@ -422,7 +423,20 @@ export function resolveRouteRedirect(
       };
 
     case 'dukungan':
+      if (role === 'admin') {
+        return {
+          route: input.ticketRef ? { view: 'dukungan', ticketRef: input.ticketRef } : { view: 'dukungan' },
+          openAssistantPanel: false,
+        };
+      }
+      return {
+        route: { view: 'beranda' },
+        openAssistantPanel: false,
+        redirectedFrom: input.view,
+      };
+
     case 'pengguna':
+    case 'admin_user':
     case 'ai_providers':
     case 'galat':
     case 'audit':
@@ -627,9 +641,11 @@ export function resolveRouteRedirect(
 export function resolvePathDeepLink(
   pathname: string,
   search: string,
-  role: NavUserRole
+  role: NavUserRole,
+  hash = ''
 ): RouteResolution | null {
   const cleanPath = pathname.replace(/\/+$/, '') || '/';
+  const cleanHash = hash.replace(/^#/, '').split('?')[0].replace(/\/+$/, '');
   const params = new URLSearchParams(search);
   const viewParam = params.get('view');
 
@@ -637,7 +653,7 @@ export function resolvePathDeepLink(
     return { route: { view: 'login', resetToken: params.get('reset') ?? undefined }, openAssistantPanel: false };
   }
 
-  const target = viewParam ? `/${viewParam}` : cleanPath;
+  const target = cleanHash.startsWith('/') ? cleanHash : viewParam ? `/${viewParam}` : cleanPath;
   const segments = target.split('/').filter(Boolean);
   if (segments.length === 0) return null;
 
@@ -645,6 +661,32 @@ export function resolvePathDeepLink(
   const second = segments[1] ? decodeURIComponent(segments[1]) : undefined;
   const third = segments[2] ? decodeURIComponent(segments[2]) : undefined;
 
+  if (head === 'admin') {
+    const sub = second?.toLowerCase();
+    if (!sub || sub === 'beranda') {
+      return resolveRouteRedirect({ view: 'beranda' }, role);
+    }
+    if (sub === 'pengguna') {
+      return third
+        ? resolveRouteRedirect({ view: 'admin_user', userId: third }, role)
+        : resolveRouteRedirect({ view: 'pengguna' }, role);
+    }
+    if (sub === 'dukungan') {
+      return third
+        ? resolveRouteRedirect({ view: 'dukungan', ticketRef: third }, role)
+        : resolveRouteRedirect({ view: 'dukungan' }, role);
+    }
+    if (sub === 'ai-providers' || sub === 'ai_providers') {
+      return resolveRouteRedirect({ view: 'ai_providers' }, role);
+    }
+    if (sub === 'galat') {
+      return resolveRouteRedirect({ view: 'galat' }, role);
+    }
+    if (sub === 'audit') {
+      return resolveRouteRedirect({ view: 'audit' }, role);
+    }
+    return resolveRouteRedirect({ view: 'beranda' }, role);
+  }
   if (head === 'home' || head === 'dashboard') {
     return resolveRouteRedirect({ view: 'home' }, role);
   }
@@ -689,10 +731,14 @@ export function resolvePathDeepLink(
     return resolveRouteRedirect({ view: 'files', courseId: second }, role);
   }
   if (head === 'dukungan') {
-    return resolveRouteRedirect({ view: 'dukungan' }, role);
+    return second
+      ? resolveRouteRedirect({ view: 'dukungan', ticketRef: second }, role)
+      : resolveRouteRedirect({ view: 'dukungan' }, role);
   }
   if (head === 'pengguna') {
-    return resolveRouteRedirect({ view: 'pengguna' }, role);
+    return second
+      ? resolveRouteRedirect({ view: 'admin_user', userId: second }, role)
+      : resolveRouteRedirect({ view: 'pengguna' }, role);
   }
   if (head === 'ai-providers' || head === 'ai_providers') {
     return resolveRouteRedirect({ view: 'ai_providers' }, role);

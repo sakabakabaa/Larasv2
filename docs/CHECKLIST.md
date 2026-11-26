@@ -252,7 +252,7 @@ Spec: [ADMIN-ROLE-PLAN.md](ADMIN-ROLE-PLAN.md)
 
 ### P3: CRM dashboard, User 360, and ticket pipeline
 - [x] Migration `0011` and backend for `GET /api/admin/overview`, `GET /api/admin/users`, `GET /api/admin/users/:userId` (User 360 without grades), `POST /api/support/report`, and Kanban ticket pipeline (`Baru`, `Ditangani`, `Menunggu pengguna`, `Selesai`) with admin-only internal notes and NIM/email linking
-- [ ] Admin CRM UI views (`Beranda`, `Pengguna` + User 360, `Dukungan` Kanban, `AI & Penyedia`, `Audit`, `Pengaturan`) plus mock API parity
+- [x] Admin CRM UI views (`Beranda`, `Pengguna` + User 360, `Dukungan` Kanban, `AI & Penyedia`, `Audit`, `Pengaturan`) plus mock API parity
 
 ### P4: Error and health log + client telemetry
 - [ ] Migration `0012` (`error_events`), central Express error capture with `X-Request-Id` and PII/secret scrubbing, and rate-limited `POST /api/telemetry/client-error`

@@ -145,7 +145,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     if (id === 'berkas') return route.view === 'berkas';
     if (id === 'asisten') return assistantOpen;
     if (id === 'dukungan') return route.view === 'dukungan';
-    if (id === 'pengguna') return route.view === 'pengguna';
+    if (id === 'pengguna') return route.view === 'pengguna' || route.view === 'admin_user';
     if (id === 'ai_providers') return route.view === 'ai_providers';
     if (id === 'audit') return route.view === 'audit';
     if (id === 'galat') return route.view === 'galat';
