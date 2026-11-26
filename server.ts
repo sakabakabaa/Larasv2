@@ -1727,7 +1727,7 @@ app.post('/api/submissions/:submissionId/grade', requireAuth, requireDosen, asyn
       action: releaseNow ? 'Graded & Released Submission' : 'Saved Draft Grade',
       target: `${existing.studentId} · ${existing.assignmentId}`,
       targetId: submissionId,
-      details: `Score: ${score}. Released: ${Boolean(releaseNow)}.`,
+      details: `Before: ${JSON.stringify({ score: existing.score, overrideScore: existing.overrideScore })}. After: ${JSON.stringify({ score, overrideScore: existing.overrideScore })}. Reason: lecturer grading.`,
     });
 
     res.json(result);
@@ -1762,7 +1762,7 @@ app.post('/api/submissions/:submissionId/release', requireAuth, requireDosen, as
         action: 'Released Submission Grade',
         target: `${existing.studentId} · ${existing.assignmentId}`,
         targetId: submissionId,
-        details: 'Published grade and feedback to student.',
+        details: `Before: {"released":false,"score":${existing.overrideScore ?? existing.score ?? 'null'}}. After: {"released":true,"score":${existing.overrideScore ?? existing.score ?? 'null'}}.`,
       });
     }
 
@@ -1837,12 +1837,23 @@ app.post('/api/submissions/:submissionId/override', requireAuth, requireDosen, a
       action: 'Manual Grade Override',
       target: `${existing.studentId} · ${existing.assignmentId}`,
       targetId: submissionId,
-      details: `Override score: ${overrideScore}. Reason: ${reason.trim()}`,
+      details: `Before: ${JSON.stringify({ overrideScore: existing.overrideScore ?? null })}. After: ${JSON.stringify({ overrideScore })}. Reason: ${reason.trim()}`,
     });
     res.json({ submission });
   } catch (err) {
     next(err);
   }
+});
+
+app.get('/api/submissions/:submissionId/grade-history', requireAuth, requireDosen, async (req: AuthedRequest, res, next) => {
+  try {
+    const submissionId = String(req.params.submissionId);
+    const submission = await submissionsRepo.findSubmissionById(submissionId);
+    if (!submission) return res.status(404).json({ error: 'Submission not found.' });
+    const check = await assertLecturerOwnsCourse(req.authUser!, submission.courseId);
+    if (!check.ok) return res.status(check.status).json({ error: check.error });
+    res.json({ history: await auditRepo.listAuditLogsForTarget(submissionId) });
+  } catch (err) { next(err); }
 });
 
 app.post('/api/submissions/:submissionId/annotations', requireAuth, requireDosen, async (req: AuthedRequest, res, next) => {
