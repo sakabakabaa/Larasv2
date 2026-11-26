@@ -936,7 +936,9 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const navigate = useCallback(
     (next: LegacyRoute) => {
       const resolved = resolveRouteRedirect(next, role);
-      setRoute(resolved.route);
+      // Fresh object on every navigation: nav specs reuse constant route objects, and
+      // views that re-sync local state on navigation need to see a new identity.
+      setRoute({ ...resolved.route });
       if (resolved.openAssistantPanel) {
         setAssistantOpen(true);
       }

@@ -42,6 +42,7 @@ export const TugasView: React.FC<TugasViewProps> = ({
     getNeedsGradingQueue,
     addAssignment,
     navigate,
+    route,
     workspaceLoading,
     workspaceError,
     refreshWorkspace,
@@ -68,22 +69,22 @@ export const TugasView: React.FC<TugasViewProps> = ({
   const [points, setPoints] = useState(100);
   const [brief, setBrief] = useState('');
 
+  // Re-sync the tab and class filter on every navigation to this view, including
+  // clicking "Tugas" in the sidebar while a different tab is open. Depending on
+  // `route` (a new object per navigation) instead of the initial* props means the
+  // sidebar always lands on the default list, not the last tab the user left open.
   useEffect(() => {
-    if (role === 'dosen' && initialTab === 'perlu_dinilai') {
-      setActiveTab('perlu_dinilai');
-    } else if (role === 'mahasiswa' && initialTab === 'nilai') {
-      setActiveTab('nilai');
-    } else if (activeTab === 'perlu_dinilai' && role !== 'dosen') {
-      setActiveTab('semua');
-    }
-  }, [initialTab, role]);
-
-  useEffect(() => {
-    if (initialCourseId) {
-      setCourseFilter(initialCourseId);
-      setTargetCourseId(initialCourseId);
-    }
-  }, [initialCourseId]);
+    setActiveTab(
+      role === 'dosen' && initialTab === 'perlu_dinilai'
+        ? 'perlu_dinilai'
+        : role === 'mahasiswa' && initialTab === 'nilai'
+        ? 'nilai'
+        : 'semua'
+    );
+    setCourseFilter(initialCourseId ?? 'all');
+    if (initialCourseId) setTargetCourseId(initialCourseId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [route, role]);
 
   const queueTotal = getNeedsGradingQueue(
     courseFilter === 'all' ? undefined : courseFilter
