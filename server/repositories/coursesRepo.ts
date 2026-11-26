@@ -27,6 +27,7 @@ import type {
   StudentAILimits,
 } from '../../src/types/lms.ts';
 import { countActiveEnrollmentsByCourse, enrollAllExistingStudentsInCourse } from './enrollmentsRepo.ts';
+import { applyRpsDecisions, type RpsChange } from '../rpsDiff.ts';
 
 export async function findCourseRowById(courseId: string) {
   const db = getDb();
@@ -156,6 +157,41 @@ export async function updateCourseRpsSections(courseId: string, sections: Course
     .where(eq(courses.id, courseId))
     .returning();
   return row ?? null;
+}
+
+export async function resolveCourseRpsSectionsAtomic(params: {
+  courseId: string;
+  proposed: CourseSection[];
+  decisions: Record<string, 'accept' | 'reject' | string>;
+}): Promise<
+  | { status: 404; error: string }
+  | { status: 400; error: string }
+  | { status: 200; sections: CourseSection[]; changes: RpsChange[] }
+> {
+  const db = getDb();
+  return await db.transaction(async (tx) => {
+    const [course] = await tx
+      .select()
+      .from(courses)
+      .where(eq(courses.id, params.courseId))
+      .for('update');
+    if (!course) {
+      return { status: 404, error: 'Course not found.' };
+    }
+    const outcome = applyRpsDecisions(
+      course.sections as CourseSection[],
+      params.proposed,
+      params.decisions
+    );
+    if (!outcome.ok) {
+      return { status: 400, error: outcome.error };
+    }
+    await tx
+      .update(courses)
+      .set({ sections: outcome.sections, updatedAt: new Date() })
+      .where(eq(courses.id, params.courseId));
+    return { status: 200, sections: outcome.sections, changes: outcome.changes };
+  });
 }
 
 export async function updateCourseAiLimits(courseId: string, limits: StudentAILimits) {

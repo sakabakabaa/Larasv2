@@ -34,7 +34,7 @@ import * as assignmentsRepo from './server/repositories/assignmentsRepo.ts';
 import * as submissionsRepo from './server/repositories/submissionsRepo.ts';
 import * as gradesRepo from './server/repositories/gradesRepo.ts';
 import * as filesRepo from './server/repositories/filesRepo.ts';
-import { applyRpsDecisions, computeOutcomeCoverage, diffRpsSections } from './server/rpsDiff.ts';
+import { computeOutcomeCoverage, diffRpsSections } from './server/rpsDiff.ts';
 import * as liveSessionsRepo from './server/repositories/liveSessionsRepo.ts';
 import { liveAnswerIssue } from './src/utils/answerCompleteness.ts';
 import * as supportRepo from './server/repositories/supportRepo.ts';
@@ -959,12 +959,21 @@ app.post('/api/courses/:courseId/rps/diff/resolve', requireAuth, requireDosen, a
     const courseId = String(req.params.courseId);
     const check = await assertLecturerOwnsCourse(req.authUser!, courseId);
     if (!check.ok) return res.status(check.status).json({ error: check.error });
-    const course = await coursesRepo.findCourseRowById(courseId);
-    const { proposed, decisions } = req.body as { proposed?: CourseSection[]; decisions?: Record<string, 'accept' | 'reject'> };
-    if (!course || !Array.isArray(proposed) || !decisions || typeof decisions !== 'object') return res.status(400).json({ error: 'Proposed sections and decisions are required.' });
-    const outcome = applyRpsDecisions(course.sections as CourseSection[], proposed, decisions);
-    if (!outcome.ok) return res.status(400).json({ error: outcome.error });
-    await coursesRepo.updateCourseRpsSections(courseId, outcome.sections);
+    const { proposed, decisions } = req.body as {
+      proposed?: CourseSection[];
+      decisions?: Record<string, 'accept' | 'reject'>;
+    };
+    if (!Array.isArray(proposed) || !decisions || typeof decisions !== 'object' || Array.isArray(decisions)) {
+      return res.status(400).json({ error: 'Proposed sections and decisions are required.' });
+    }
+    const outcome = await coursesRepo.resolveCourseRpsSectionsAtomic({
+      courseId,
+      proposed,
+      decisions,
+    });
+    if (outcome.status !== 200) {
+      return res.status(outcome.status).json({ error: outcome.error });
+    }
     res.json({ courseId, sections: outcome.sections, changes: outcome.changes });
   } catch (err) { next(err); }
 });

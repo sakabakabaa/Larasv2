@@ -13,13 +13,102 @@ export function diffRpsSections(before: CourseSection[], after: CourseSection[])
   });
 }
 
+export function validateRpsSections(
+  sections: unknown
+): { ok: true; sections: CourseSection[] } | { ok: false; error: string } {
+  if (!Array.isArray(sections)) {
+    return { ok: false, error: 'Proposed sections must be an array.' };
+  }
+  if (sections.length > 100) {
+    return { ok: false, error: 'Too many RPS sections.' };
+  }
+  const seenIds = new Set<string>();
+  const normalized: CourseSection[] = [];
+  for (const [index, raw] of sections.entries()) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+      return { ok: false, error: `Section ${index} must be an object.` };
+    }
+    const item = raw as Record<string, unknown>;
+    if (typeof item.id !== 'string' || !item.id.trim()) {
+      return { ok: false, error: `Section ${index} id is required.` };
+    }
+    if (item.id.length > 200) {
+      return { ok: false, error: `Section ${item.id} id is too long.` };
+    }
+    if (seenIds.has(item.id)) {
+      return { ok: false, error: `Duplicate section id: ${item.id}.` };
+    }
+    seenIds.add(item.id);
+
+    if (
+      typeof item.week !== 'number' ||
+      !Number.isInteger(item.week) ||
+      item.week < 1 ||
+      item.week > 100
+    ) {
+      return { ok: false, error: `Section ${item.id} week must be an integer between 1 and 100.` };
+    }
+    if (typeof item.title !== 'string' || !item.title.trim()) {
+      return { ok: false, error: `Section ${item.id} title is required.` };
+    }
+    if (item.title.length > 500) {
+      return { ok: false, error: `Section ${item.id} title is too long.` };
+    }
+    if (typeof item.topic !== 'string' || item.topic.length > 2000) {
+      return { ok: false, error: `Section ${item.id} topic must be text up to 2000 characters.` };
+    }
+    if (typeof item.learningActivity !== 'string' || item.learningActivity.length > 2000) {
+      return {
+        ok: false,
+        error: `Section ${item.id} learningActivity must be text up to 2000 characters.`,
+      };
+    }
+    if (typeof item.assessmentNote !== 'string' || item.assessmentNote.length > 2000) {
+      return {
+        ok: false,
+        error: `Section ${item.id} assessmentNote must be text up to 2000 characters.`,
+      };
+    }
+    if (!Array.isArray(item.cpmkCodes) || item.cpmkCodes.length > 50) {
+      return { ok: false, error: `Section ${item.id} cpmkCodes must be an array.` };
+    }
+    for (const code of item.cpmkCodes) {
+      if (typeof code !== 'string' || !code.trim() || code.length > 100) {
+        return {
+          ok: false,
+          error: `Section ${item.id} cpmkCodes entries must be non-empty text up to 100 characters.`,
+        };
+      }
+    }
+
+    normalized.push({
+      id: item.id,
+      week: item.week,
+      title: item.title,
+      topic: item.topic,
+      cpmkCodes: item.cpmkCodes as string[],
+      learningActivity: item.learningActivity,
+      assessmentNote: item.assessmentNote,
+    });
+  }
+  return { ok: true, sections: normalized };
+}
+
 export function applyRpsDecisions(
   before: CourseSection[],
   proposed: CourseSection[],
   decisions: Record<string, 'accept' | 'reject' | string>
 ): { ok: true; sections: CourseSection[]; changes: RpsChange[] } | { ok: false; error: string } {
-  const changes = diffRpsSections(before, proposed);
-  const proposedById = new Map(proposed.map((section) => [section.id, section]));
+  if (!decisions || typeof decisions !== 'object' || Array.isArray(decisions)) {
+    return { ok: false, error: 'Decisions object is required.' };
+  }
+  const validated = validateRpsSections(proposed);
+  if (!validated.ok) {
+    return validated;
+  }
+  const validProposed = validated.sections;
+  const changes = diffRpsSections(before, validProposed);
+  const proposedById = new Map(validProposed.map((section) => [section.id, section]));
   const resolved = [...before];
   for (const change of changes) {
     const decision = decisions[change.id];
