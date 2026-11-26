@@ -11,6 +11,7 @@ interface IdempotentRequest extends Request {
 }
 
 const MUTATING_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
+const inFlightRequests = new Map<string, { requestHash: string; response: Promise<{ statusCode: number; responseBody: unknown }>; resolve: (result: { statusCode: number; responseBody: unknown }) => void }>();
 
 /**
  * Routes whose responses contain one-time secrets, passwords, or session/reset tokens
@@ -62,8 +63,9 @@ export function idempotencyMiddleware(
   const requestHash = createHash('sha256').update(JSON.stringify(req.body ?? null)).digest('hex');
   const actorScope = req.authUser?.id ? `user:${req.authUser.id}` : `anon:${req.ip || 'unknown'}`;
 
+  const flightKey = `${actorScope}:${requestId}:${req.method}:${req.originalUrl}`;
   findIdempotencyResult(actorScope, requestId, req.method, req.originalUrl, requestHash)
-    .then((cached) => {
+    .then(async (cached) => {
       if (cached && cached.requestHash !== requestHash) {
         res.status(409).json({ code: 'idempotency_conflict', error: 'Request ID was already used with different request data.' });
         return;
@@ -74,11 +76,32 @@ export function idempotencyMiddleware(
         return;
       }
 
+      const pending = inFlightRequests.get(flightKey);
+      if (pending) {
+        if (pending.requestHash !== requestHash) {
+          res.status(409).json({ code: 'idempotency_conflict', error: 'Request ID was already used with different request data.' });
+          return;
+        }
+        const result = await pending.response;
+        res.setHeader('X-Idempotent-Replay', 'true');
+        res.status(result.statusCode).json(result.responseBody);
+        return;
+      }
+
+      let resolveResponse!: (result: { statusCode: number; responseBody: unknown }) => void;
+      const response = new Promise<{ statusCode: number; responseBody: unknown }>((resolve) => { resolveResponse = resolve; });
+      const flight = { requestHash, response, resolve: resolveResponse };
+      inFlightRequests.set(flightKey, flight);
       const origJson = res.json.bind(res);
       let recorded = false;
       res.json = ((body: unknown) => {
-        if (!recorded && res.statusCode < 500) {
+        if (!recorded) {
           recorded = true;
+          flight.resolve({ statusCode: res.statusCode, responseBody: body });
+          if (res.statusCode >= 500) {
+            if (inFlightRequests.get(flightKey) === flight) inFlightRequests.delete(flightKey);
+            return origJson(body);
+          }
           // Persist idempotency key before completing (best effort, conflict-safe)
           saveIdempotencyResult({
             actorScope,
@@ -90,6 +113,8 @@ export function idempotencyMiddleware(
             responseBody: body,
           }).catch((err) => {
             console.error('Failed to persist idempotency record:', err);
+          }).finally(() => {
+            if (inFlightRequests.get(flightKey) === flight) inFlightRequests.delete(flightKey);
           });
         }
         return origJson(body);

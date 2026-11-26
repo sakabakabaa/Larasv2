@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { closeDatabase, getDb, runMigrations } from '../db/client.ts';
 import { courses, liveAttempts, liveSessions, users } from '../db/schema.ts';
 import * as liveRepo from '../repositories/liveSessionsRepo.ts';
+import { parseLiveStart } from '../liveClassTime.ts';
 
 test('submit is idempotent under concurrent calls and late autosave is rejected', async (t) => {
   process.env.PGLITE_DATA_DIR = 'memory://';
@@ -38,4 +39,14 @@ test('submit is idempotent under concurrent calls and late autosave is rejected'
   const lateSave = await liveRepo.saveLiveAnswerRecord('transaction-session', 'transaction-student', { q: 'late' }, 2);
   assert.equal(lateSave.final, true);
   assert.deepEqual(lateSave.attempt.answers, { q: 'answer' });
+});
+
+
+test('live class window uses configured timezone and explicit end instant', () => {
+  const start = parseLiveStart('2026-11-26', '10:30 AM', 'Asia/Jakarta');
+  assert.equal(start?.toISOString(), '2026-11-26T03:30:00.000Z');
+  assert.equal(parseLiveStart('2026-02-30', '10:30 AM', 'Asia/Jakarta'), null);
+  const session = { endsAt: new Date('2026-11-26T04:30:00.000Z') };
+  assert.equal(liveRepo.liveSessionEnded(session, new Date('2026-11-26T04:29:59.999Z')), false);
+  assert.equal(liveRepo.liveSessionEnded(session, new Date('2026-11-26T04:30:00.000Z')), true);
 });
