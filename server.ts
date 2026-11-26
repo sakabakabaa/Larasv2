@@ -2125,7 +2125,7 @@ app.post('/api/submissions/:submissionId/ai-draft', requireAuth, requireDosen, a
     const serverDraft: AIDraftEvaluation = {
       ...draft,
       generatedAt: new Date().toISOString(),
-      generatedForRevision: existing.revisions.length,
+      generatedForRevision: Array.isArray(existing.revisions) ? existing.revisions.length : 0,
     };
     const submission = await submissionsRepo.setAiDraftOnSubmission(submissionId, serverDraft);
     res.json({ submission });
@@ -2543,10 +2543,7 @@ app.get('/api/roster/users', requireAuth, requireDosen, async (req: AuthedReques
     const courseIds = callerCourses.map((c) => c.id);
     const enrolledStudents = await enrollmentsRepo.listStudentsForCourses(courseIds);
     const students = enrolledStudents.filter((u) => u.role === 'mahasiswa');
-    const lecturerIds = Array.from(new Set([lecturer.id, ...callerCourses.map((c) => c.lecturerId)]));
-    const lecturers = (
-      await Promise.all(lecturerIds.map((id) => usersRepo.findUserById(id)))
-    ).filter((u): u is usersRepo.ServerUser => Boolean(u && u.role === 'dosen'));
+    const lecturers = [lecturer];
     res.json({
       students: students.map(usersRepo.sanitizeUser),
       lecturers: lecturers.map(usersRepo.sanitizeUser),
