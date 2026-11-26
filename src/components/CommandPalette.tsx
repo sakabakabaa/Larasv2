@@ -68,6 +68,7 @@ export const CommandPalette: React.FC = () => {
           ]
         : [
             { id: 'nav-latihan', label: 'Latihan', meta: 'Latihan mandiri mahasiswa', onSelect: () => navigate({ view: 'latihan' }) },
+            { id: 'nav-berkas', label: 'Berkas', meta: 'Pustaka materi & dokumen', onSelect: () => navigate({ view: 'berkas' }) },
             { id: 'nav-nilaisaya', label: 'Ringkasan Nilai', meta: 'Nilai tugas semua kelas', onSelect: () => navigate({ view: 'tugas', tab: 'nilai' }) },
           ]),
     ];

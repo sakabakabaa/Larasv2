@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
-  BarChart3,
   ChevronDown,
+  ChevronsUpDown,
   HelpCircle,
   LogOut,
   Settings,
@@ -12,13 +12,24 @@ import { getUserMenuItems, UserMenuItemId } from '../shared/navigation';
 import { LECTURER_AVATAR, STUDENT_AVATAR } from './Sidebar';
 
 const MENU_ICONS: Record<UserMenuItemId, React.FC<{ className?: string }>> = {
-  wawasan: BarChart3,
   settings: Settings,
   help: HelpCircle,
   audit: ShieldCheck,
 };
 
-export const UserMenu: React.FC<{ compact?: boolean }> = ({ compact = false }) => {
+interface UserMenuProps {
+  compact?: boolean;
+  placement?: 'header' | 'sidebar';
+  collapsed?: boolean;
+  onAction?: () => void;
+}
+
+export const UserMenu: React.FC<UserMenuProps> = ({
+  compact = false,
+  placement = 'header',
+  collapsed = false,
+  onAction,
+}) => {
   const { authUser, role, route, currentStudent, navigate, logout } = useLMS();
   const [open, setOpen] = useState(false);
   const [avatarFailed, setAvatarFailed] = useState(false);
@@ -52,57 +63,107 @@ export const UserMenu: React.FC<{ compact?: boolean }> = ({ compact = false }) =
       : currentStudent.year || currentStudent.major.split('&')[0].trim();
 
   const isItemActive = (id: UserMenuItemId) => {
-    if (id === 'wawasan') return route.view === 'wawasan';
     if (id === 'settings') return route.view === 'settings';
     if (id === 'help') return route.view === 'help';
     if (id === 'audit') return route.view === 'audit';
     return false;
   };
 
+  const isSidebar = placement === 'sidebar';
+
   return (
     <div ref={containerRef} className="relative">
-      <button
-        type="button"
-        onClick={() => setOpen((v) => !v)}
-        aria-expanded={open}
-        aria-haspopup="menu"
-        aria-label="Menu pengguna"
-        className={`inline-flex items-center gap-2 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] hover:border-[var(--border-strong)] transition-colors ${
-          compact ? 'p-1' : 'pl-1.5 pr-3 py-1'
-        }`}
-      >
-        <span className="w-7 h-7 rounded-full overflow-hidden bg-[var(--brand-tint)] text-[var(--brand-text)] font-semibold text-xs flex items-center justify-center shrink-0">
-          {!avatarFailed ? (
-            <img
-              src={avatarSrc}
-              alt={authUser.name}
-              referrerPolicy="no-referrer"
-              onError={() => setAvatarFailed(true)}
-              className="w-full h-full object-cover"
-            />
-          ) : (
-            authUser.initials
+      {isSidebar ? (
+        <button
+          type="button"
+          onClick={() => setOpen((v) => !v)}
+          aria-expanded={open}
+          aria-haspopup="menu"
+          aria-label="Menu pengguna"
+          title={collapsed ? `${authUser.name} (${roleLabel})` : undefined}
+          className={`w-full flex items-center rounded-xl transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-action)] ${
+            collapsed
+              ? 'justify-center p-1.5 hover:bg-[var(--bg-surface-2)]'
+              : 'gap-2.5 p-2 text-left hover:bg-[var(--bg-surface-2)]'
+          } ${open ? 'bg-[var(--bg-surface-2)]' : ''}`}
+        >
+          <span className="w-8 h-8 rounded-[10px] overflow-hidden bg-[var(--brand-tint)] text-[var(--brand-text)] font-semibold text-xs flex items-center justify-center shrink-0">
+            {!avatarFailed ? (
+              <img
+                src={avatarSrc}
+                alt={authUser.name}
+                referrerPolicy="no-referrer"
+                onError={() => setAvatarFailed(true)}
+                className="w-full h-full object-cover"
+              />
+            ) : (
+              authUser.initials
+            )}
+          </span>
+          {!collapsed && (
+            <>
+              <span className="min-w-0 flex-1">
+                <span className="block text-[12.5px] font-semibold text-[var(--text-ink)] truncate leading-tight">
+                  {authUser.name}
+                </span>
+                <span className="block text-[11px] text-[var(--text-ink-3)] font-medium truncate leading-tight mt-0.5">
+                  {roleLabel}
+                </span>
+              </span>
+              <ChevronsUpDown className="w-3.5 h-3.5 text-[var(--text-ink-3)] shrink-0" />
+            </>
           )}
-        </span>
-        {!compact && (
-          <>
-            <span className="text-xs font-semibold text-[var(--text-ink)] max-w-[128px] truncate">
-              {authUser.name}
-            </span>
-            <ChevronDown
-              className={`w-3.5 h-3.5 text-[var(--text-ink-3)] transition-transform ${
-                open ? 'rotate-180' : ''
-              }`}
-            />
-          </>
-        )}
-      </button>
+        </button>
+      ) : (
+        <button
+          type="button"
+          onClick={() => setOpen((v) => !v)}
+          aria-expanded={open}
+          aria-haspopup="menu"
+          aria-label="Menu pengguna"
+          className={`inline-flex items-center gap-2 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] hover:border-[var(--border-strong)] transition-colors ${
+            compact ? 'p-1' : 'pl-1.5 pr-3 py-1'
+          }`}
+        >
+          <span className="w-7 h-7 rounded-full overflow-hidden bg-[var(--brand-tint)] text-[var(--brand-text)] font-semibold text-xs flex items-center justify-center shrink-0">
+            {!avatarFailed ? (
+              <img
+                src={avatarSrc}
+                alt={authUser.name}
+                referrerPolicy="no-referrer"
+                onError={() => setAvatarFailed(true)}
+                className="w-full h-full object-cover"
+              />
+            ) : (
+              authUser.initials
+            )}
+          </span>
+          {!compact && (
+            <>
+              <span className="text-xs font-semibold text-[var(--text-ink)] max-w-[128px] truncate">
+                {authUser.name}
+              </span>
+              <ChevronDown
+                className={`w-3.5 h-3.5 text-[var(--text-ink-3)] transition-transform ${
+                  open ? 'rotate-180' : ''
+                }`}
+              />
+            </>
+          )}
+        </button>
+      )}
 
       {open && (
         <div
           role="menu"
           aria-label="Menu pengguna"
-          className="absolute right-0 mt-2 w-64 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] shadow-xl py-2 z-50"
+          className={`absolute z-50 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] shadow-xl py-2 ${
+            isSidebar
+              ? collapsed
+                ? 'left-0 bottom-full mb-2 w-60'
+                : 'left-0 right-0 bottom-full mb-2 min-w-[212px]'
+              : 'right-0 mt-2 w-64'
+          }`}
         >
           <div className="px-4 py-2.5 border-b border-[var(--border-subtle)]">
             <p className="text-xs font-bold text-[var(--text-ink)] truncate">{authUser.name}</p>
@@ -123,6 +184,7 @@ export const UserMenu: React.FC<{ compact?: boolean }> = ({ compact = false }) =
                   onClick={() => {
                     navigate(item.route);
                     setOpen(false);
+                    onAction?.();
                   }}
                   className={`w-full flex items-start gap-2.5 px-3 py-2 rounded-xl text-left transition-colors ${
                     active
@@ -154,6 +216,7 @@ export const UserMenu: React.FC<{ compact?: boolean }> = ({ compact = false }) =
               role="menuitem"
               onClick={() => {
                 setOpen(false);
+                onAction?.();
                 void logout();
               }}
               className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-semibold text-[var(--semantic-danger)] hover:bg-[var(--semantic-danger-tint)] transition-colors"

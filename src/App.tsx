@@ -9,12 +9,9 @@ import {
   FileText,
   FolderOpen,
   Home,
-  Inbox,
   Menu,
   Search,
   Sparkles,
-  Square,
-  Timer,
 } from 'lucide-react';
 import { LMSProvider, useLMS } from './context/LMSContext';
 import { ThemeProvider } from './context/ThemeContext';
@@ -56,37 +53,7 @@ import {
   getMobileNavItems,
   PrimaryNavId,
 } from './shared/navigation';
-
-function getGreeting(date: Date): string {
-  const hour = date.getHours();
-  if (hour < 12) return 'Selamat pagi';
-  if (hour < 17) return 'Selamat siang';
-  return 'Selamat malam';
-}
-
-function formatLiveClock(date: Date): string {
-  return date.toLocaleTimeString('en-US', {
-    hour: 'numeric',
-    minute: '2-digit',
-    hour12: true,
-  });
-}
-
-function formatFullDate(date: Date): string {
-  return date.toLocaleDateString('en-GB', {
-    weekday: 'long',
-    day: 'numeric',
-    month: 'short',
-    year: 'numeric',
-  });
-}
-
-function formatHMS(sec: number): string {
-  const h = Math.floor(sec / 3600);
-  const m = Math.floor((sec % 3600) / 60);
-  const s = sec % 60;
-  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
-}
+import { formatFocusHMS } from './utils/formatters';
 
 const MOBILE_ICONS: Record<PrimaryNavId, React.FC<{ className?: string }>> = {
   beranda: Home,
@@ -104,9 +71,6 @@ const AppShell: React.FC = () => {
     route,
     navigate,
     setSearchOpen,
-    assistantOpen,
-    setAssistantOpen,
-    supportUnreadCount,
     pushToast,
     isOffline,
     sessionExpired,
@@ -121,13 +85,6 @@ const AppShell: React.FC = () => {
   const [reauthPassword, setReauthPassword] = useState('');
   const [reauthBusy, setReauthBusy] = useState(false);
   const [reauthError, setReauthError] = useState<string | null>(null);
-
-  // Live clock for top bar
-  const [now, setNow] = useState<Date>(() => new Date());
-  useEffect(() => {
-    const id = window.setInterval(() => setNow(new Date()), 1000);
-    return () => window.clearInterval(id);
-  }, []);
 
   // Study Focus Timer
   const [focusActive, setFocusActive] = useState(false);
@@ -145,7 +102,7 @@ const AppShell: React.FC = () => {
       if (next) {
         pushToast('Timer belajar dimulai', 'info');
       } else {
-        pushToast(`Sesi fokus dijeda di ${formatHMS(focusSeconds)}`, 'info');
+        pushToast(`Sesi fokus dijeda di ${formatFocusHMS(focusSeconds)}`, 'info');
       }
       return next;
     });
@@ -203,7 +160,6 @@ const AppShell: React.FC = () => {
     );
   }
 
-  const firstName = (authUser.name || 'Pengguna').split(' ')[0];
   const headerUtils = getHeaderUtilities(role);
   const mobileNavSpecs = getMobileNavItems(role);
 
@@ -228,7 +184,7 @@ const AppShell: React.FC = () => {
       />
 
       <div className="flex-1 min-w-0 flex flex-col">
-        {/* Sticky Top Header (Desktop + Mobile) */}
+        {/* Sticky Top Header (Desktop: search + theme toggle; Mobile: menu + logo + search + theme + avatar) */}
         <header className="sticky top-0 z-30 h-16 bg-[var(--bg-canvas)]/92 backdrop-blur-md border-b border-[var(--border-subtle)]/70 px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-3">
           {/* Mobile Left: Drawer Trigger + Logo */}
           <div className="flex lg:hidden items-center gap-2.5 min-w-0">
@@ -250,102 +206,41 @@ const AppShell: React.FC = () => {
             </button>
           </div>
 
-          {/* Desktop Left: Greeting + Clock + Focus Timer */}
-          <div className="hidden lg:flex items-center gap-4 2xl:gap-6 min-w-0">
-            <p className="text-[15px] font-semibold text-[var(--text-ink)] tracking-tight whitespace-nowrap">
-              {getGreeting(now)}, {firstName}
-            </p>
-            <div className="flex items-center gap-3 text-[13px] text-[var(--text-ink-3)] font-medium whitespace-nowrap shrink-0">
-              <span className="font-mono-tabular text-[var(--text-ink-2)]">
-                {formatLiveClock(now)}
-              </span>
-              <span className="hidden 2xl:inline">{formatFullDate(now)}</span>
-            </div>
-            {focusActive && (
-              <button
-                type="button"
-                onClick={handleToggleFocus}
-                className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[var(--brand-tint)] text-[var(--brand-text)] text-xs font-semibold font-mono-tabular hover:opacity-90 transition-opacity whitespace-nowrap shrink-0"
-              >
-                <Timer className="w-3.5 h-3.5" />
-                <span>{formatHMS(focusSeconds)}</span>
-                <Square className="w-2.5 h-2.5 fill-current ml-0.5" />
-              </button>
-            )}
-          </div>
+          {/* Desktop Left Spacer */}
+          <div className="hidden lg:block" />
 
-          {/* Right Utilities: Search + Inbox (dosen) + Asisten (dosen) + Theme + User Menu */}
+          {/* Right Utilities: Search + Theme Toggle (+ Mobile Avatar) */}
           <div className="flex items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={() => setSearchOpen(true)}
-              aria-label="Cari kelas, materi, atau mahasiswa"
-              className="lg:hidden w-9 h-9 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] flex items-center justify-center text-[var(--text-ink-2)] hover:text-[var(--text-ink)] shrink-0"
-            >
-              <Search className="w-4 h-4" />
-            </button>
+            {headerUtils.showSearch && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setSearchOpen(true)}
+                  aria-label="Cari kelas, materi, atau mahasiswa"
+                  className="lg:hidden w-9 h-9 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] flex items-center justify-center text-[var(--text-ink-2)] hover:text-[var(--text-ink)] shrink-0"
+                >
+                  <Search className="w-4 h-4" />
+                </button>
 
-            <button
-              type="button"
-              onClick={() => setSearchOpen(true)}
-              className="hidden lg:inline-flex items-center justify-between gap-3 w-56 xl:w-64 px-3.5 py-2 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] hover:border-[var(--border-strong)] text-xs text-[var(--text-ink-3)] transition-colors whitespace-nowrap shrink-0"
-            >
-              <span className="inline-flex items-center gap-2 truncate">
-                <Search className="w-3.5 h-3.5 text-[var(--brand-text)] shrink-0" />
-                <span className="truncate">Cari kelas, tugas, materi...</span>
-              </span>
-              <kbd className="font-mono-tabular text-[10px] font-medium text-[var(--text-ink-3)] bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] rounded-md px-1.5 py-0.5 shrink-0">
-                ⌘K
-              </kbd>
-            </button>
-
-            {headerUtils.showInbox && (
-              <button
-                type="button"
-                onClick={() => navigate({ view: 'inbox' })}
-                aria-label={
-                  supportUnreadCount > 0
-                    ? `Inbox dukungan (${supportUnreadCount} belum dibaca)`
-                    : 'Inbox dukungan'
-                }
-                title="Inbox dukungan"
-                className={`relative w-9 h-9 rounded-xl border flex items-center justify-center transition-colors shrink-0 ${
-                  route.view === 'inbox'
-                    ? 'bg-[var(--brand-tint)] border-[var(--brand-action)]/40 text-[var(--brand-text)]'
-                    : 'bg-[var(--bg-surface)] border-[var(--border-subtle)] text-[var(--text-ink-2)] hover:text-[var(--text-ink)] hover:border-[var(--border-strong)]'
-                }`}
-              >
-                <Inbox className="w-4 h-4" />
-                {supportUnreadCount > 0 && (
-                  <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-[var(--semantic-danger-solid)] text-[var(--on-danger-solid)] text-[10px] font-bold font-mono-tabular flex items-center justify-center leading-none">
-                    {supportUnreadCount > 9 ? '9+' : supportUnreadCount}
+                <button
+                  type="button"
+                  onClick={() => setSearchOpen(true)}
+                  className="hidden lg:inline-flex items-center justify-between gap-3 w-56 xl:w-64 px-3.5 py-2 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] hover:border-[var(--border-strong)] text-xs text-[var(--text-ink-3)] transition-colors whitespace-nowrap shrink-0"
+                >
+                  <span className="inline-flex items-center gap-2 truncate">
+                    <Search className="w-3.5 h-3.5 text-[var(--brand-text)] shrink-0" />
+                    <span className="truncate">Cari kelas, tugas, materi...</span>
                   </span>
-                )}
-              </button>
+                  <kbd className="font-mono-tabular text-[10px] font-medium text-[var(--text-ink-3)] bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] rounded-md px-1.5 py-0.5 shrink-0">
+                    ⌘K
+                  </kbd>
+                </button>
+              </>
             )}
 
-            {headerUtils.showAssistantPanel && (
-              <button
-                type="button"
-                onClick={() => setAssistantOpen(!assistantOpen)}
-                aria-expanded={assistantOpen}
-                aria-label="Buka panel Asisten"
-                className={`inline-flex items-center gap-1.5 h-9 px-3 rounded-xl border text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
-                  assistantOpen
-                    ? 'bg-[var(--brand-action)] border-[var(--brand-action)] text-white'
-                    : 'bg-[var(--bg-surface)] border-[var(--border-subtle)] text-[var(--text-ink-2)] hover:text-[var(--brand-text)] hover:border-[var(--border-strong)]'
-                }`}
-              >
-                <Sparkles className="w-3.5 h-3.5 shrink-0" />
-                <span className="hidden sm:inline">Asisten</span>
-              </button>
-            )}
+            {headerUtils.showThemeToggle && <ThemeToggle variant="icon" />}
 
-            <ThemeToggle variant="icon" />
-            <div className="hidden sm:block">
-              <UserMenu />
-            </div>
-            <div className="sm:hidden">
+            <div className="lg:hidden">
               <UserMenu compact />
             </div>
           </div>

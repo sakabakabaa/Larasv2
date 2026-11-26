@@ -17,9 +17,17 @@ import {
   Radio,
   Search,
   Sparkles,
+  Square,
+  Timer,
 } from 'lucide-react';
 import { useLMS } from '../context/LMSContext';
 import { api } from '../data/api';
+import {
+  formatFocusHMS,
+  formatFullDate,
+  formatLiveClock,
+  getGreeting,
+} from '../utils/formatters';
 import {
   EmptyState,
   ErrorState,
@@ -72,6 +80,7 @@ const WEEKDAYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
 export const HomeDashboard: React.FC<HomeDashboardProps> = ({
   focusActive = false,
   focusSeconds = 0,
+  onToggleFocus,
 }) => {
   const {
     authUser,
@@ -107,6 +116,12 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
   } = useLMS();
 
   const firstName = (authUser?.name ?? 'User').split(' ')[0];
+
+  const [now, setNow] = useState<Date>(() => new Date());
+  useEffect(() => {
+    const id = window.setInterval(() => setNow(new Date()), 1000);
+    return () => window.clearInterval(id);
+  }, []);
 
   // Live countdown seconds for the Cobalt Hero Card (starts at 38m 03s left in live class)
   const [countdownSec, setCountdownSec] = useState(38 * 60 + 3);
@@ -701,14 +716,34 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
   if (courses.length === 0) {
     return (
       <div className="max-w-4xl mx-auto px-5 sm:px-8 pt-6 pb-12 space-y-4">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-[var(--text-ink)]">
-            Halo, {firstName}
-          </h1>
-          <p className="text-sm text-[var(--text-ink-2)] mt-1">
-            {role === 'dosen' ? 'Belum ada kelas aktif atau jadwal hari ini.' : 'Belum ada kelas yang diikuti semester ini.'}
-          </p>
+        <div className="flex flex-col sm:flex-row sm:items-baseline sm:justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2.5 min-w-0">
+            <h1 className="text-2xl font-bold tracking-tight text-[var(--text-ink)]">
+              {getGreeting(now)}, {firstName}
+            </h1>
+            {focusActive && (
+              <button
+                type="button"
+                onClick={onToggleFocus}
+                className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[var(--brand-tint)] text-[var(--brand-text)] text-xs font-semibold font-mono-tabular hover:opacity-90 transition-opacity whitespace-nowrap shrink-0"
+              >
+                <Timer className="w-3.5 h-3.5" />
+                <span>{formatFocusHMS(focusSeconds)}</span>
+                <Square className="w-2.5 h-2.5 fill-current ml-0.5" />
+              </button>
+            )}
+          </div>
+          <div className="flex items-center gap-2 text-xs sm:text-[13px] font-medium text-[var(--text-ink-3)] whitespace-nowrap shrink-0">
+            <span className="font-mono-tabular font-semibold text-[var(--text-ink-2)]">
+              {formatLiveClock(now)}
+            </span>
+            <span aria-hidden="true">·</span>
+            <span>{formatFullDate(now)}</span>
+          </div>
         </div>
+        <p className="text-sm text-[var(--text-ink-2)]">
+          {role === 'dosen' ? 'Belum ada kelas aktif atau jadwal hari ini.' : 'Belum ada kelas yang diikuti semester ini.'}
+        </p>
         <EmptyState
           title="Belum ada kelas yang terdaftar"
           description={
@@ -732,17 +767,36 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
           MOBILE AIRY CARD STACK (< lg) - Photo-Forward Reference Layout
       ================================================================ */}
       <div className="lg:hidden px-5 pt-4 pb-8 space-y-5">
-        {/* Warm 2-Line Greeting */}
-        <div>
-          <h1 className="text-[24px] font-bold tracking-tight text-[var(--text-ink)] leading-[1.2]">
-            Halo, {firstName}
-            <br />
-            <span className="font-semibold text-[var(--text-ink-2)]">
-              {role === 'dosen' ? 'Siap mengajar hari ini?' : 'Siap belajar hari ini?'}
+        {/* Calm Greeting + Clock/Date Heading */}
+        <div className="space-y-1.5">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <h1 className="text-[22px] font-bold tracking-tight text-[var(--text-ink)] leading-[1.2]">
+              {getGreeting(now)}, {firstName}
+            </h1>
+            {focusActive && (
+              <button
+                type="button"
+                onClick={onToggleFocus}
+                className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[var(--brand-tint)] text-[var(--brand-text)] text-xs font-semibold font-mono-tabular hover:opacity-90 transition-opacity whitespace-nowrap shrink-0"
+              >
+                <Timer className="w-3.5 h-3.5" />
+                <span>{formatFocusHMS(focusSeconds)}</span>
+                <Square className="w-2.5 h-2.5 fill-current ml-0.5" />
+              </button>
+            )}
+          </div>
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs font-medium text-[var(--text-ink-3)]">
+            <span className="font-mono-tabular font-semibold text-[var(--text-ink-2)]">
+              {formatLiveClock(now)}
             </span>
-          </h1>
+            <span aria-hidden="true">·</span>
+            <span>{formatFullDate(now)}</span>
+          </div>
+          <p className="text-sm font-medium text-[var(--text-ink-2)]">
+            {role === 'dosen' ? 'Siap mengajar hari ini?' : 'Siap belajar hari ini?'}
+          </p>
           {role === 'dosen' && (
-            <div className="mt-3 flex flex-wrap items-center gap-2">
+            <div className="pt-1.5 flex flex-wrap items-center gap-2">
               <button
                 type="button"
                 onClick={() => navigate({ view: 'tugas', tab: 'perlu_dinilai' })}
@@ -948,7 +1002,33 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
       {/* ================================================================
           DESKTOP 3-COLUMN FLOATING BENTO DASHBOARD (lg+)
       ================================================================ */}
-      <div className="hidden lg:block w-full max-w-[1600px] mx-auto px-6 xl:px-8 pt-2 pb-8 space-y-5">
+      <div className="hidden lg:block w-full max-w-[1600px] mx-auto px-6 xl:px-8 pt-4 pb-8 space-y-5">
+        <div className="flex flex-wrap items-baseline justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-3 min-w-0">
+            <h1 className="text-xl xl:text-2xl font-bold tracking-tight text-[var(--text-ink)]">
+              {getGreeting(now)}, {firstName}
+            </h1>
+            {focusActive && (
+              <button
+                type="button"
+                onClick={onToggleFocus}
+                className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[var(--brand-tint)] text-[var(--brand-text)] text-xs font-semibold font-mono-tabular hover:opacity-90 transition-opacity whitespace-nowrap shrink-0"
+              >
+                <Timer className="w-3.5 h-3.5" />
+                <span>{formatFocusHMS(focusSeconds)}</span>
+                <Square className="w-2.5 h-2.5 fill-current ml-0.5" />
+              </button>
+            )}
+          </div>
+          <div className="flex items-center gap-2.5 text-[13px] font-medium text-[var(--text-ink-3)] whitespace-nowrap shrink-0">
+            <span className="font-mono-tabular font-semibold text-[var(--text-ink-2)]">
+              {formatLiveClock(now)}
+            </span>
+            <span aria-hidden="true">·</span>
+            <span>{formatFullDate(now)}</span>
+          </div>
+        </div>
+
         {role === 'dosen' && (
           <div className="grid grid-cols-3 gap-4">
             <button

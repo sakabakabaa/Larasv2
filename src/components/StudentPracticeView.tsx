@@ -22,8 +22,12 @@ interface GeneratedQuizQuestion {
   explanation: string;
 }
 
-export const StudentPracticeView: React.FC<{ initialCourseId?: string }> = ({
+export const StudentPracticeView: React.FC<{
+  initialCourseId?: string;
+  embedded?: boolean;
+}> = ({
   initialCourseId,
+  embedded = false,
 }) => {
   const {
     authUser,
@@ -115,7 +119,7 @@ export const StudentPracticeView: React.FC<{ initialCourseId?: string }> = ({
         .SpeechRecognition ||
       (window as unknown as { webkitSpeechRecognition?: new () => unknown }).webkitSpeechRecognition;
     if (!SpeechRec) {
-      pushToast('Browser speech recognition unavailable here — type or paste your spoken response below.', 'info');
+      pushToast('Browser speech recognition unavailable here; type or paste your spoken response below.', 'info');
       return;
     }
     const rec = new SpeechRec() as {
@@ -135,20 +139,23 @@ export const StudentPracticeView: React.FC<{ initialCourseId?: string }> = ({
   };
 
   return (
-    <div className="max-w-5xl mx-auto px-5 sm:px-8 py-8 space-y-6">
+    <div className={embedded ? 'p-5 space-y-4' : 'max-w-5xl mx-auto px-5 sm:px-8 py-8 space-y-6'}>
       <header className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-        <div>
-          <p className="text-xs font-medium uppercase tracking-wider text-[var(--text-ink-3)]">
-            Guided Study & Self-Practice
-          </p>
-          <h1 className="text-2xl font-semibold text-[var(--text-ink)] tracking-tight mt-1">
-            Practice & Course AI
-          </h1>
-        </div>
+        {!embedded && (
+          <div>
+            <p className="text-xs font-medium uppercase tracking-wider text-[var(--text-ink-3)]">
+              Guided Study & Self-Practice
+            </p>
+            <h1 className="text-2xl font-semibold text-[var(--text-ink)] tracking-tight mt-1">
+              Practice & Course AI
+            </h1>
+          </div>
+        )}
 
         <select
           value={courseId}
           onChange={(e) => setCourseId(e.target.value)}
+          aria-label="Pilih mata kuliah"
           className="px-3 py-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-medium text-[var(--text-ink-2)]"
         >
           {courses.map((c) => (
