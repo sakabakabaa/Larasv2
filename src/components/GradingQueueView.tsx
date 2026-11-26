@@ -1,21 +1,43 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
   Flag,
+  Lock,
   MessageSquarePlus,
   Send,
   Sparkles,
 } from 'lucide-react';
 import { useLMS } from '../context/LMSContext';
-import { apiRequest } from '../utils/apiClient';
+import { ApiError, api, generateRequestId, unwrapResult } from '../data/api';
 import { isAiDraftStale } from '../utils/formatters';
+import { EmptyState, ErrorState } from './states';
 
 interface GradingQueueViewProps {
   initialCourseId?: string;
   initialAssignmentId?: string;
   initialSubmissionId?: string;
 }
+
+type PendingPublishAction =
+  | {
+      kind: 'grade_release';
+      submissionId: string;
+      score: number;
+      rubricScores: Record<string, number>;
+      feedback: string;
+      requestId: string;
+    }
+  | {
+      kind: 'release';
+      submissionId: string;
+      requestId: string;
+    }
+  | {
+      kind: 'batch';
+      courseId?: string;
+      requestId: string;
+    };
 
 export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
   initialCourseId,
@@ -72,6 +94,9 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
   const [annComment, setAnnComment] = useState('');
   const [missedErrorInput, setMissedErrorInput] = useState('');
   const [aiBusy, setAiBusy] = useState(false);
+  const [publishing, setPublishing] = useState(false);
+  const [publishError, setPublishError] = useState<ApiError | null>(null);
+  const pendingPublishRef = useRef<PendingPublishAction | null>(null);
 
   useEffect(() => {
     if (!selectedSub || !selectedAsg) return;
@@ -83,17 +108,25 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
     const sum = Object.values(initRubric).reduce((a, b) => a + b, 0);
     setScore(selectedSub.score ?? sum);
     setFeedback(selectedSub.feedback ?? selectedSub.aiDraft?.summaryFeedback ?? '');
+    setPublishError(null);
   }, [selectedSub?.id]);
 
-  const unreleasedCount = useMemo(
+  const selectedIsStale = selectedSub ? isAiDraftStale(selectedSub) : false;
+
+  const unreleasedDrafts = useMemo(
     () =>
       submissions.filter(
         (s) =>
           s.status === 'graded' &&
           !s.released &&
           (courseFilter === 'all' || s.courseId === courseFilter)
-      ).length,
+      ),
     [submissions, courseFilter]
+  );
+  const unreleasedCount = unreleasedDrafts.length;
+  const staleInBatchCount = useMemo(
+    () => unreleasedDrafts.filter((s) => isAiDraftStale(s)).length,
+    [unreleasedDrafts]
   );
 
   const groupedQueue = useMemo(() => {
@@ -123,18 +156,20 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
       const rubricSummary = selectedAsg.rubric
         .map((r) => `${r.title} (${r.maxPoints} pts)`)
         .join(', ');
-      const data = await apiRequest<{ output: string }>('/api/ai/draft-evaluation', {
-        method: 'POST',
-        body: {
-          assignmentTitle: selectedAsg.title,
-          maxPoints: selectedAsg.points,
-          rubricSummary,
-          studentName: selectedStudent?.name,
-          submissionText:
-            selectedSub.textResponse ||
-            `Attachment submitted: ${selectedSub.attachmentName || 'file'}`,
-        },
-      });
+      const data = unwrapResult(
+        await api.ai.draftEvaluation(
+          {
+            assignmentTitle: selectedAsg.title,
+            maxPoints: selectedAsg.points,
+            rubricSummary,
+            studentName: selectedStudent?.name,
+            submissionText:
+              selectedSub.textResponse ||
+              `Attachment submitted: ${selectedSub.attachmentName || 'file'}`,
+          },
+          generateRequestId()
+        )
+      );
       const parsed = JSON.parse(data.output) as {
         suggestedScore: number;
         summaryFeedback: string;
@@ -143,8 +178,8 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
         annotations: { quote: string; comment: string }[];
       };
       setSubmissionAIDraft(selectedSub.id, {
-        generatedAt: 'Just now',
-        generatedForRevision: selectedSub.revisions.length || 1,
+        generatedAt: new Date().toISOString(),
+        generatedForRevision: selectedSub.revisions.length,
         suggestedScore: Math.min(selectedAsg.points, Math.max(0, parsed.suggestedScore)),
         summaryFeedback: parsed.summaryFeedback,
         strengths: parsed.strengths ?? [],
@@ -156,19 +191,126 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
       setScore(Math.min(selectedAsg.points, Math.max(0, parsed.suggestedScore)));
       setFeedback(parsed.summaryFeedback);
     } catch (err) {
-      pushToast(err instanceof Error ? err.message : 'AI draft evaluation failed.', 'error');
+      pushToast(err instanceof Error ? err.message : 'Gagal membuat draf evaluasi AI.', 'error');
     } finally {
       setAiBusy(false);
     }
   };
 
-  const handleSave = (releaseNow: boolean) => {
-    if (!selectedSub) return;
-    gradeSubmission(selectedSub.id, score, rubricScores, feedback, releaseNow);
-    const nextItem = queue.find((q) => q.id !== selectedSub.id);
-    if (releaseNow && nextItem) {
-      setSelectedId(nextItem.id);
+  const executePublishAction = async (action: PendingPublishAction) => {
+    setPublishing(true);
+    setPublishError(null);
+    pendingPublishRef.current = action;
+
+    if (action.kind === 'grade_release') {
+      const res = await gradeSubmission(
+        action.submissionId,
+        action.score,
+        action.rubricScores,
+        action.feedback,
+        true,
+        action.requestId
+      );
+      setPublishing(false);
+      if (res.ok) {
+        pendingPublishRef.current = null;
+        const nextItem = queue.find((q) => q.id !== action.submissionId);
+        if (nextItem) setSelectedId(nextItem.id);
+      } else {
+        setPublishError(res.error);
+      }
+      return;
     }
+
+    if (action.kind === 'release') {
+      const res = await releaseSubmission(action.submissionId, action.requestId);
+      setPublishing(false);
+      if (res.ok) {
+        pendingPublishRef.current = null;
+        const nextItem = queue.find((q) => q.id !== action.submissionId);
+        if (nextItem) setSelectedId(nextItem.id);
+      } else {
+        setPublishError(res.error);
+      }
+      return;
+    }
+
+    const res = await releaseBatchForCourseOrAssignment(action.courseId, undefined, action.requestId);
+    setPublishing(false);
+    if (res.ok) {
+      pendingPublishRef.current = null;
+    } else {
+      setPublishError(res.error);
+    }
+  };
+
+  const handleSave = async (releaseNow: boolean) => {
+    if (!selectedSub || publishing) return;
+    if (releaseNow && selectedIsStale) {
+      pushToast('Perbarui draf AI sebelum menerbitkan nilai.', 'error');
+      return;
+    }
+    if (!releaseNow) {
+      setPublishing(true);
+      setPublishError(null);
+      const res = await gradeSubmission(selectedSub.id, score, rubricScores, feedback, false);
+      setPublishing(false);
+      if (!res.ok) {
+        setPublishError(res.error);
+      }
+      return;
+    }
+    const action: PendingPublishAction = {
+      kind: 'grade_release',
+      submissionId: selectedSub.id,
+      score,
+      rubricScores,
+      feedback,
+      requestId:
+        pendingPublishRef.current?.kind === 'grade_release' &&
+        pendingPublishRef.current.submissionId === selectedSub.id
+          ? pendingPublishRef.current.requestId
+          : generateRequestId(),
+    };
+    await executePublishAction(action);
+  };
+
+  const handleReleaseExisting = async () => {
+    if (!selectedSub || publishing) return;
+    if (selectedIsStale) {
+      pushToast('Perbarui draf AI sebelum menerbitkan nilai.', 'error');
+      return;
+    }
+    const action: PendingPublishAction = {
+      kind: 'release',
+      submissionId: selectedSub.id,
+      requestId:
+        pendingPublishRef.current?.kind === 'release' &&
+        pendingPublishRef.current.submissionId === selectedSub.id
+          ? pendingPublishRef.current.requestId
+          : generateRequestId(),
+    };
+    await executePublishAction(action);
+  };
+
+  const handleBatchPublish = async () => {
+    if (publishing || staleInBatchCount > 0) return;
+    const cFilter = courseFilter === 'all' ? undefined : courseFilter;
+    const action: PendingPublishAction = {
+      kind: 'batch',
+      courseId: cFilter,
+      requestId:
+        pendingPublishRef.current?.kind === 'batch' &&
+        pendingPublishRef.current.courseId === cFilter
+          ? pendingPublishRef.current.requestId
+          : generateRequestId(),
+    };
+    await executePublishAction(action);
+  };
+
+  const handleRetryPublish = async () => {
+    if (!pendingPublishRef.current || publishing) return;
+    await executePublishAction(pendingPublishRef.current);
   };
 
   const handleAddAnnotation = (e: React.FormEvent) => {
@@ -218,7 +360,7 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
               type="button"
               onClick={() => setGroupBy('assignment')}
               className={`px-2.5 py-1 rounded-md font-medium ${
-                groupBy === 'assignment' ? 'bg-[#14181f] dark:bg-[#272e38] dark:border dark:border-[var(--border-strong)] text-white' : 'text-[var(--text-ink-2)]'
+                groupBy === 'assignment' ? 'bg-[var(--control-dark)] dark:border dark:border-[var(--border-strong)] text-[var(--on-control-dark)]' : 'text-[var(--text-ink-2)]'
               }`}
             >
               By Assignment
@@ -227,7 +369,7 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
               type="button"
               onClick={() => setGroupBy('course')}
               className={`px-2.5 py-1 rounded-md font-medium ${
-                groupBy === 'course' ? 'bg-[#14181f] dark:bg-[#272e38] dark:border dark:border-[var(--border-strong)] text-white' : 'text-[var(--text-ink-2)]'
+                groupBy === 'course' ? 'bg-[var(--control-dark)] dark:border dark:border-[var(--border-strong)] text-[var(--on-control-dark)]' : 'text-[var(--text-ink-2)]'
               }`}
             >
               By Course
@@ -237,28 +379,45 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
           {unreleasedCount > 0 && (
             <button
               type="button"
-              onClick={() =>
-                releaseBatchForCourseOrAssignment(
-                  courseFilter === 'all' ? undefined : courseFilter
-                )
+              disabled={publishing || staleInBatchCount > 0}
+              title={
+                staleInBatchCount > 0
+                  ? `${staleInBatchCount} draf AI kedaluwarsa harus diperbarui sebelum terbit massal.`
+                  : 'Terbitkan semua nilai yang sudah dinilai'
               }
-              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-medium bg-emerald-700 text-white hover:bg-emerald-800 whitespace-nowrap"
+              onClick={handleBatchPublish}
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-medium bg-[var(--semantic-success-solid)] text-[var(--on-success-solid)] hover:bg-[var(--semantic-success-solid-hover)] disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap"
             >
-              <Send className="w-3.5 h-3.5" />
-              Batch Publish ({unreleasedCount})
+              {staleInBatchCount > 0 ? (
+                <Lock className="w-3.5 h-3.5" aria-hidden="true" />
+              ) : (
+                <Send className="w-3.5 h-3.5" aria-hidden="true" />
+              )}
+              Terbitkan Massal ({unreleasedCount})
             </button>
           )}
         </div>
       </header>
 
+      {publishError && (
+        <ErrorState
+          error={publishError}
+          title="Gagal menerbitkan nilai ke mahasiswa"
+          onRetry={handleRetryPublish}
+        />
+      )}
+
       {queue.length === 0 ? (
-        <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl p-12 text-center">
-          <CheckCircle2 className="w-8 h-8 text-[var(--semantic-success)] mx-auto" />
-          <p className="text-base font-semibold text-[var(--text-ink)] mt-3">Grading queue is clear</p>
-          <p className="text-xs text-[var(--text-ink-3)] mt-1">
-            All submitted work has been graded and released.
-          </p>
-        </div>
+        <EmptyState
+          title="Antrean penilaian kosong"
+          description="Semua pengumpulan tugas pada filter ini sudah selesai dinilai dan diterbitkan ke mahasiswa."
+          icon={CheckCircle2}
+          action={
+            courseFilter !== 'all'
+              ? { label: 'Tampilkan semua kelas', onClick: () => setCourseFilter('all') }
+              : undefined
+          }
+        />
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
           {/* Left Queue Rail */}
@@ -291,20 +450,20 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
                             className={`px-2 py-0.5 rounded-full text-[10px] font-medium whitespace-nowrap ${
                               sub.status === 'graded'
                                 ? 'bg-[var(--brand-tint)] text-[var(--brand-text)]'
-                                : 'bg-amber-100 text-[var(--semantic-warning)]'
+                                : 'bg-[var(--semantic-warning-tint)] text-[var(--semantic-warning)]'
                             }`}
                           >
-                            {sub.status === 'graded' ? 'Draft Grade' : 'Submitted'}
+                            {sub.status === 'graded' ? 'Draf Nilai' : 'Dikumpulkan'}
                           </span>
                         </div>
                         <p className="text-xs text-[var(--text-ink-3)] truncate mt-0.5">
                           {asg?.title} · NIM {stu?.nim}
                         </p>
                         {stale && (
-                          <p className="text-[11px] text-[var(--semantic-warning)] font-medium mt-1 flex items-center gap-1">
-                            <AlertTriangle className="w-3 h-3" />
-                            Stale AI draft (student revised work)
-                          </p>
+                          <span className="mt-1.5 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[var(--semantic-warning-tint)] border border-[var(--semantic-warning)]/35 text-[11px] text-[var(--semantic-warning)] font-semibold">
+                            <AlertTriangle className="w-3 h-3 shrink-0" aria-hidden="true" />
+                            Draf AI kedaluwarsa (penerbitan diblokir)
+                          </span>
                         )}
                       </button>
                     );
@@ -318,14 +477,17 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
           {selectedSub && selectedAsg && selectedStudent && (
             <section className="lg:col-span-8 space-y-5">
               {/* Stale AI Draft Warning */}
-              {isAiDraftStale(selectedSub) && (
-                <div className="p-4 rounded-xl bg-[var(--semantic-warning-tint)] border border-[var(--semantic-warning)]/30 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              {selectedIsStale && (
+                <div
+                  role="alert"
+                  className="p-4 rounded-xl bg-[var(--semantic-warning-tint)] border border-[var(--semantic-warning)]/35 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                >
                   <div className="flex items-start gap-2.5 text-xs text-[var(--semantic-warning)]">
-                    <AlertTriangle className="w-4 h-4 text-[var(--semantic-warning)] shrink-0 mt-0.5" />
+                    <AlertTriangle className="w-4 h-4 text-[var(--semantic-warning)] shrink-0 mt-0.5" aria-hidden="true" />
                     <div>
-                      <p className="font-semibold">Stale AI Draft Detected</p>
-                      <p className="mt-0.5">
-                        This AI draft was generated for revision #{selectedSub.aiDraft?.generatedForRevision}, but the student uploaded revision #{selectedSub.revisions.length}. Regenerate before approving.
+                      <p className="font-semibold">Draf AI Kedaluwarsa · Penerbitan Nilai Diblokir</p>
+                      <p className="mt-0.5 text-[var(--text-ink-2)]">
+                        Draf AI ini dibuat untuk revisi #{selectedSub.aiDraft?.generatedForRevision}, tetapi mahasiswa mengunggah revisi #{selectedSub.revisions.length}. Perbarui draf AI terlebih dahulu sebelum menerbitkan nilai.
                       </p>
                     </div>
                   </div>
@@ -333,9 +495,9 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
                     type="button"
                     disabled={aiBusy}
                     onClick={handleGenerateAiDraft}
-                    className="px-3 py-1.5 rounded-lg text-xs font-medium bg-amber-700 text-white hover:bg-amber-800 whitespace-nowrap shrink-0"
+                    className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-[var(--semantic-warning-solid)] text-[var(--on-warning-solid)] hover:bg-[var(--semantic-warning-solid-hover)] whitespace-nowrap shrink-0 disabled:opacity-50"
                   >
-                    Re-Run AI Draft
+                    {aiBusy ? 'Memperbarui draf...' : 'Perbarui Draf AI'}
                   </button>
                 </div>
               )}
@@ -406,7 +568,7 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
                 <div className="bg-[var(--bg-surface)] border border-[var(--brand-action)]/25 rounded-xl p-5 space-y-3">
                   <div className="flex items-center justify-between">
                     <span className="text-xs font-semibold text-[var(--text-ink)]">
-                      AI Draft Evaluation (Editable — lecturer decides final score)
+                      Draf Evaluasi AI (Dapat diubah, dosen menentukan skor akhir)
                     </span>
                     <span className="text-xs font-mono text-[var(--brand-text)] tabular-nums">
                       Suggested: {selectedSub.aiDraft.suggestedScore}/{selectedAsg.points}
@@ -531,33 +693,56 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
 
                 <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-[var(--border-subtle)]">
                   <p className="text-xs text-[var(--text-ink-3)]">
-                    Students cannot see draft grades until you publish them.
+                    {selectedIsStale
+                      ? 'Penerbitan dikunci sampai draf AI diperbarui untuk revisi terbaru mahasiswa.'
+                      : 'Mahasiswa tidak dapat melihat nilai draf sebelum Anda menerbitkannya.'}
                   </p>
                   <div className="flex items-center gap-2">
                     <button
                       type="button"
-                      onClick={() => handleSave(false)}
-                      className="px-3.5 py-2 rounded-lg text-xs font-medium border border-[var(--border-subtle)] text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)] whitespace-nowrap"
+                      disabled={publishing}
+                      onClick={() => void handleSave(false)}
+                      className="px-3.5 py-2 rounded-lg text-xs font-medium border border-[var(--border-subtle)] text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)] disabled:opacity-50 whitespace-nowrap"
                     >
-                      Save as Draft (Hold)
+                      Simpan sebagai Draf
                     </button>
                     {selectedSub.status === 'graded' && !selectedSub.released ? (
                       <button
                         type="button"
-                        onClick={() => releaseSubmission(selectedSub.id)}
-                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-medium bg-emerald-700 text-white hover:bg-emerald-800 whitespace-nowrap"
+                        disabled={publishing || selectedIsStale}
+                        title={
+                          selectedIsStale
+                            ? 'Perbarui draf AI terlebih dahulu agar sesuai revisi terbaru mahasiswa.'
+                            : 'Terbitkan nilai ke mahasiswa'
+                        }
+                        onClick={() => void handleReleaseExisting()}
+                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-medium bg-[var(--semantic-success-solid)] text-[var(--on-success-solid)] hover:bg-[var(--semantic-success-solid-hover)] disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap"
                       >
-                        <Send className="w-3.5 h-3.5" />
-                        Release Now
+                        {selectedIsStale ? (
+                          <Lock className="w-3.5 h-3.5" aria-hidden="true" />
+                        ) : (
+                          <Send className="w-3.5 h-3.5" aria-hidden="true" />
+                        )}
+                        {publishing ? 'Menerbitkan...' : 'Terbitkan Sekarang'}
                       </button>
                     ) : (
                       <button
                         type="button"
-                        onClick={() => handleSave(true)}
-                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-medium bg-[var(--brand-action)] text-white hover:bg-[var(--brand-action-hover)] whitespace-nowrap"
+                        disabled={publishing || selectedIsStale}
+                        title={
+                          selectedIsStale
+                            ? 'Perbarui draf AI terlebih dahulu agar sesuai revisi terbaru mahasiswa.'
+                            : 'Simpan dan terbitkan nilai ke mahasiswa'
+                        }
+                        onClick={() => void handleSave(true)}
+                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-medium bg-[var(--brand-action)] text-white hover:bg-[var(--brand-action-hover)] disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap"
                       >
-                        <Send className="w-3.5 h-3.5" />
-                        Save & Publish Now
+                        {selectedIsStale ? (
+                          <Lock className="w-3.5 h-3.5" aria-hidden="true" />
+                        ) : (
+                          <Send className="w-3.5 h-3.5" aria-hidden="true" />
+                        )}
+                        {publishing ? 'Menerbitkan...' : 'Simpan & Terbitkan'}
                       </button>
                     )}
                   </div>

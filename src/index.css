@@ -8,24 +8,35 @@
   --color-surface-3: var(--bg-surface-3);
   --color-border-subtle: var(--border-subtle);
   --color-border-strong: var(--border-strong);
+  --color-line: var(--border-subtle);
+  --color-line-strong: var(--border-strong);
   --color-ink: var(--text-ink);
   --color-ink-2: var(--text-ink-2);
   --color-ink-3: var(--text-ink-3);
+  --color-muted: var(--text-ink-3);
   --color-brand-900: var(--brand-900);
   --color-brand-700: var(--brand-700);
+  --color-brand-600: var(--brand-600);
+  --color-brand-500: var(--brand-500);
   --color-brand: var(--brand-action);
   --color-brand-hover: var(--brand-action-hover);
   --color-brand-text: var(--brand-text);
   --color-brand-tint: var(--brand-tint);
   --color-brand-tint-soft: var(--brand-tint-soft);
+  --color-on-brand: var(--on-brand);
   --color-success: var(--semantic-success);
   --color-success-tint: var(--semantic-success-tint);
+  --color-success-solid: var(--semantic-success-solid);
   --color-warning: var(--semantic-warning);
   --color-warning-tint: var(--semantic-warning-tint);
+  --color-warning-solid: var(--semantic-warning-solid);
   --color-danger: var(--semantic-danger);
   --color-danger-tint: var(--semantic-danger-tint);
+  --color-danger-solid: var(--semantic-danger-solid);
   --color-info: var(--semantic-info);
   --color-info-tint: var(--semantic-info-tint);
+  --color-accent: var(--semantic-accent);
+  --color-accent-tint: var(--semantic-accent-tint);
 }
 
 @layer base {
@@ -41,29 +52,53 @@
     --bg-surface-3: #e9ecf1;
     --border-subtle: #e3e6eb;
     --border-strong: #cfd5de;
+    --line: var(--border-subtle);
+    --line-strong: var(--border-strong);
     --text-ink: #14181f;
     --text-ink-2: #4b5565;
     --text-ink-3: #626c7a;
+    --muted: var(--text-ink-3);
 
     /* LARAS Crimson Brand Tokens */
     --brand-900: #7f1d16;
     --brand-700: #9b2118;
+    --brand-600: #b3261e;
     --brand-action: #b3261e;
     --brand-action-hover: #9b2118;
     --brand-500: #c9342b;
     --brand-text: #b3261e;
     --brand-tint: #fbe9e7;
     --brand-tint-soft: #fff5f4;
+    --on-brand: #ffffff;
+    --focus-ring: 0 0 0 3px rgba(179, 38, 30, 0.3);
 
-    /* Semantic Tokens (danger separated from brand crimson) */
+    /* Semantic Tokens (danger #b42318 passes AA on #fef2f2) */
     --semantic-success: #067647;
     --semantic-success-tint: #ecfdf3;
+    --semantic-success-solid: #047857;
+    --semantic-success-solid-hover: #065f46;
+    --on-success-solid: #ffffff;
     --semantic-warning: #b54708;
     --semantic-warning-tint: #fff6e5;
-    --semantic-danger: #dc2626;
+    --semantic-warning-solid: #b45309;
+    --semantic-warning-solid-hover: #92400e;
+    --on-warning-solid: #ffffff;
+    --semantic-danger: #b42318;
     --semantic-danger-tint: #fef2f2;
+    --semantic-danger-solid: #be123c;
+    --semantic-danger-solid-hover: #9f1239;
+    --on-danger-solid: #ffffff;
     --semantic-info: #175cd3;
     --semantic-info-tint: #eff6ff;
+    --semantic-accent: #6d28d9;
+    --semantic-accent-tint: #f5f3ff;
+
+    /* Surface & control helpers */
+    --scrim: rgba(15, 23, 42, 0.4);
+    --scrim-strong: rgba(15, 23, 42, 0.75);
+    --control-dark: #14181f;
+    --control-dark-hover: #20252e;
+    --on-control-dark: #ffffff;
 
     /* Legacy compatibility aliases */
     --canvas-bg: var(--bg-canvas);
@@ -79,7 +114,8 @@
     --pill-shadow: 0 4px 14px rgba(20, 24, 31, 0.04);
   }
 
-  .dark {
+  .dark,
+  [data-theme="dark"] {
     /* LARAS Dark Palette */
     --bg-canvas: #0f1216;
     --bg-surface: #171b22;
@@ -87,29 +123,53 @@
     --bg-surface-3: #272e38;
     --border-subtle: #2a313b;
     --border-strong: #3a4351;
+    --line: var(--border-subtle);
+    --line-strong: var(--border-strong);
     --text-ink: #eef2f7;
     --text-ink-2: #c3ccd8;
     --text-ink-3: #98a4b3;
+    --muted: var(--text-ink-3);
 
-    /* Refined Dark Primary Pop (#c9342b -> hover #d9433a) */
+    /* Refined Dark Primary Pop (AA >= 4.5:1 with white text on both default and hover) */
     --brand-900: #7f1d16;
     --brand-700: #a53830;
+    --brand-600: #c9342b;
     --brand-action: #c9342b;
-    --brand-action-hover: #d9433a;
+    --brand-action-hover: #ba3a32;
     --brand-500: #f07168;
     --brand-text: #f07168;
     --brand-tint: rgba(240, 113, 104, 0.16);
     --brand-tint-soft: rgba(240, 113, 104, 0.08);
+    --on-brand: #ffffff;
+    --focus-ring: 0 0 0 3px rgba(240, 113, 104, 0.34);
 
     /* Dark Semantic Tokens + Translucent Tints */
     --semantic-success: #3dd68c;
     --semantic-success-tint: rgba(61, 214, 140, 0.14);
+    --semantic-success-solid: #047857;
+    --semantic-success-solid-hover: #067647;
+    --on-success-solid: #ffffff;
     --semantic-warning: #f5a524;
     --semantic-warning-tint: rgba(245, 165, 36, 0.14);
+    --semantic-warning-solid: #b45309;
+    --semantic-warning-solid-hover: #92400e;
+    --on-warning-solid: #ffffff;
     --semantic-danger: #fda29b;
     --semantic-danger-tint: rgba(253, 162, 155, 0.14);
+    --semantic-danger-solid: #be123c;
+    --semantic-danger-solid-hover: #e11d48;
+    --on-danger-solid: #ffffff;
     --semantic-info: #84adff;
     --semantic-info-tint: rgba(132, 173, 255, 0.14);
+    --semantic-accent: #c4b5fd;
+    --semantic-accent-tint: rgba(167, 139, 250, 0.16);
+
+    /* Dark Surface & control helpers */
+    --scrim: rgba(0, 0, 0, 0.6);
+    --scrim-strong: rgba(0, 0, 0, 0.78);
+    --control-dark: #272e38;
+    --control-dark-hover: #323b48;
+    --on-control-dark: #ffffff;
 
     --card-shadow: 0 1px 0 rgba(255, 255, 255, 0.03);
     --tile-shadow: 0 1px 0 rgba(255, 255, 255, 0.02);
@@ -123,7 +183,9 @@
   }
 
   .dark body,
-  .dark {
+  .dark,
+  [data-theme="dark"] body,
+  [data-theme="dark"] {
     -webkit-font-smoothing: antialiased;
     letter-spacing: 0.005em;
   }

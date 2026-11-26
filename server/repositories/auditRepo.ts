@@ -1,8 +1,14 @@
-import { desc } from 'drizzle-orm';
+import { desc, eq } from 'drizzle-orm';
 import { getDb } from '../db/client.ts';
 import { auditLogs } from '../db/schema.ts';
 
-export type AuditCategory = 'auth' | 'roster' | 'grades' | 'ai' | 'support';
+export async function listAuditLogsForTarget(targetId: string): Promise<AuditLogEntry[]> {
+  const db = getDb();
+  const rows = await db.select().from(auditLogs).where(eq(auditLogs.targetId, targetId)).orderBy(desc(auditLogs.createdAt));
+  return rows.map((row) => ({ id: row.id, category: row.category as AuditCategory, actorId: row.actorId, actorName: row.actorName, actorRole: row.actorRole, action: row.action, target: row.target, targetId: row.targetId, details: row.details, timestamp: row.createdAt.toISOString() }));
+}
+
+export type AuditCategory = 'auth' | 'roster' | 'grades' | 'ai' | 'support' | 'live_class';
 
 export interface AuditLogEntry {
   id: string;

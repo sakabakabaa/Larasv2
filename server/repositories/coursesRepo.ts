@@ -27,6 +27,7 @@ import type {
   StudentAILimits,
 } from '../../src/types/lms.ts';
 import { countActiveEnrollmentsByCourse, enrollAllExistingStudentsInCourse } from './enrollmentsRepo.ts';
+import { applyRpsDecisions, type RpsChange } from '../rpsDiff.ts';
 
 export async function findCourseRowById(courseId: string) {
   const db = getDb();
@@ -156,6 +157,41 @@ export async function updateCourseRpsSections(courseId: string, sections: Course
     .where(eq(courses.id, courseId))
     .returning();
   return row ?? null;
+}
+
+export async function resolveCourseRpsSectionsAtomic(params: {
+  courseId: string;
+  proposed: CourseSection[];
+  decisions: Record<string, 'accept' | 'reject' | string>;
+}): Promise<
+  | { status: 404; error: string }
+  | { status: 400; error: string }
+  | { status: 200; sections: CourseSection[]; changes: RpsChange[] }
+> {
+  const db = getDb();
+  return await db.transaction(async (tx) => {
+    const [course] = await tx
+      .select()
+      .from(courses)
+      .where(eq(courses.id, params.courseId))
+      .for('update');
+    if (!course) {
+      return { status: 404, error: 'Course not found.' };
+    }
+    const outcome = applyRpsDecisions(
+      course.sections as CourseSection[],
+      params.proposed,
+      params.decisions
+    );
+    if (!outcome.ok) {
+      return { status: 400, error: outcome.error };
+    }
+    await tx
+      .update(courses)
+      .set({ sections: outcome.sections, updatedAt: new Date() })
+      .where(eq(courses.id, params.courseId));
+    return { status: 200, sections: outcome.sections, changes: outcome.changes };
+  });
 }
 
 export async function updateCourseAiLimits(courseId: string, limits: StudentAILimits) {
@@ -616,16 +652,20 @@ export async function createQaReplyRecord(params: {
   };
 }
 
-export async function toggleQaReplyVerified(replyId: string) {
+export async function toggleQaReplyVerified(replyId: string, postId: string) {
   const db = getDb();
-  const [existing] = await db.select().from(qaReplies).where(eq(qaReplies.id, replyId)).limit(1);
+  const [existing] = await db
+    .select()
+    .from(qaReplies)
+    .where(and(eq(qaReplies.id, replyId), eq(qaReplies.postId, postId)))
+    .limit(1);
   if (!existing) return null;
   const [updated] = await db
     .update(qaReplies)
     .set({ verifiedByInstructor: !existing.verifiedByInstructor, updatedAt: new Date() })
-    .where(eq(qaReplies.id, replyId))
+    .where(and(eq(qaReplies.id, replyId), eq(qaReplies.postId, postId)))
     .returning();
-  return updated;
+  return updated ?? null;
 }
 
 export async function listRecommendationsForCourses(courseIds: string[]): Promise<AIRecommendation[]> {
@@ -643,6 +683,16 @@ export async function listRecommendationsForCourses(courseIds: string[]): Promis
     detail: r.detail,
     status: r.status as AIRecommendation['status'],
   }));
+}
+
+export async function findRecommendationById(recId: string) {
+  const db = getDb();
+  const [row] = await db
+    .select()
+    .from(aiRecommendations)
+    .where(eq(aiRecommendations.id, recId))
+    .limit(1);
+  return row ?? null;
 }
 
 export async function updateRecommendationStatusRecord(
@@ -705,6 +755,16 @@ export async function createAgentTaskRecord(params: {
     summary: params.summary,
     createdAt: 'Just now',
   };
+}
+
+export async function findAgentTaskById(taskId: string) {
+  const db = getDb();
+  const [row] = await db
+    .select()
+    .from(agentTasks)
+    .where(eq(agentTasks.id, taskId))
+    .limit(1);
+  return row ?? null;
 }
 
 export async function updateAgentTaskStatusRecord(taskId: string, status: AgentTask['status']) {

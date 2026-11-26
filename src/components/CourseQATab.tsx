@@ -162,7 +162,7 @@ export const CourseQATab: React.FC<{ course: Course }> = ({ course }) => {
                 />
                 <button
                   type="submit"
-                  className="inline-flex items-center gap-1 px-3.5 py-2 rounded-lg text-xs font-medium bg-[#14181f] dark:bg-[#272e38] dark:border dark:border-[var(--border-strong)] text-white hover:bg-[#20252e] dark:hover:bg-[#323b48] whitespace-nowrap"
+                  className="inline-flex items-center gap-1 px-3.5 py-2 rounded-lg text-xs font-medium bg-[var(--control-dark)] dark:border dark:border-[var(--border-strong)] text-[var(--on-control-dark)] hover:bg-[var(--control-dark-hover)] whitespace-nowrap"
                 >
                   <Send className="w-3.5 h-3.5" />
                   Reply

@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { ArrowRight, Calendar, Plus, Radio, Users, Wrench } from 'lucide-react';
 import { useLMS } from '../context/LMSContext';
 import { Course } from '../types/lms';
-import { TODAY_ISO } from '../data/seedData';
+import { api } from '../data/api';
 
 export const CourseLiveTab: React.FC<{ course: Course }> = ({ course }) => {
   const {
@@ -17,7 +17,7 @@ export const CourseLiveTab: React.FC<{ course: Course }> = ({ course }) => {
 
   const [creating, setCreating] = useState(false);
   const [title, setTitle] = useState('');
-  const [date, setDate] = useState(TODAY_ISO);
+  const [date, setDate] = useState(() => api.schedule.getTodayIso());
   const [startTime, setStartTime] = useState('10:00');
 
   const courseSessions = liveSessions.filter((s) => s.courseId === course.id);
@@ -144,7 +144,7 @@ export const CourseLiveTab: React.FC<{ course: Course }> = ({ course }) => {
                           : 'bg-[var(--semantic-warning-tint)] text-[var(--semantic-warning)] border border-[var(--semantic-warning)]/30/80'
                       }`}
                     >
-                      {session.status === 'live' && <span className="w-1.5 h-1.5 rounded-full bg-emerald-600" />}
+                      {session.status === 'live' && <span className="w-1.5 h-1.5 rounded-full bg-[var(--semantic-success)]" />}
                       {session.status === 'live'
                         ? 'Live · Join Window Open'
                         : session.status.charAt(0).toUpperCase() + session.status.slice(1)}
@@ -204,7 +204,7 @@ export const CourseLiveTab: React.FC<{ course: Course }> = ({ course }) => {
                       type="button"
                       disabled={session.status === 'draft'}
                       onClick={() => {
-                        if (!myAttempt && session.joinWindowOpen) {
+                        if (!myAttempt && session.status === 'live' && session.joinWindowOpen) {
                           checkInLiveSession(session.id);
                         }
                         navigate({ view: 'live_class', courseId: course.id, sessionId: session.id });
@@ -215,7 +215,7 @@ export const CourseLiveTab: React.FC<{ course: Course }> = ({ course }) => {
                         ? 'View Results'
                         : myAttempt
                         ? 'Continue Activity'
-                        : session.joinWindowOpen
+                        : session.status === 'live' && session.joinWindowOpen
                         ? 'Check In & Start'
                         : 'Open Preview'}
                       <ArrowRight className="w-3.5 h-3.5" />

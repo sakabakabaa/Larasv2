@@ -35,12 +35,13 @@ export const idempotencyKeys = pgTable(
     requestId: text('request_id').notNull(),
     method: text('method').notNull(),
     path: text('path').notNull(),
+    requestHash: text('request_hash').notNull().default(''),
     statusCode: integer('status_code').notNull(),
     responseBody: jsonb('response_body').notNull(),
     ...timestamps,
   },
   (table) => [
-    uniqueIndex('idempotency_actor_request_uq').on(table.actorScope, table.requestId),
+    uniqueIndex('idempotency_actor_request_method_path_uq').on(table.actorScope, table.requestId, table.method, table.path),
   ]
 );
 
@@ -320,6 +321,8 @@ export const liveSessions = pgTable(
     startTime: text('start_time').notNull(),
     joinWindowLabel: text('join_window_label').notNull(),
     joinWindowOpen: boolean('join_window_open').notNull().default(false),
+    joinUntil: timestamp('join_until', { withTimezone: true }).notNull().defaultNow(),
+    endsAt: timestamp('ends_at', { withTimezone: true }).notNull().defaultNow(),
     status: text('status').notNull().default('draft'),
     elements: jsonb('elements').notNull(),
     versions: jsonb('versions').notNull(),
@@ -348,6 +351,7 @@ export const liveAttempts = pgTable(
     submittedAt: text('submitted_at'),
     lastSavedAt: text('last_saved_at').notNull(),
     answers: jsonb('answers').notNull(),
+    revision: integer('revision').notNull().default(0),
     feedback: text('feedback'),
     score: integer('score'),
     ...timestamps,
@@ -522,6 +526,7 @@ export const courseFiles = pgTable(
     starred: boolean('starred').notNull().default(false),
     tags: jsonb('tags').notNull(),
     trashed: boolean('trashed').notNull().default(false),
+    deletedAt: timestamp('deleted_at', { withTimezone: true }),
     versions: jsonb('versions').notNull(),
     ...timestamps,
   },
@@ -723,6 +728,44 @@ export const chatThreadReads = pgTable(
   (table) => [uniqueIndex('chat_thread_reads_thread_user_uq').on(table.threadId, table.userId)]
 );
 
+export const guestSupportThreads = pgTable('guest_support_threads', {
+  id: text('id').primaryKey(),
+  ref: text('ref').notNull().unique(),
+  tokenHash: text('token_hash').notNull(),
+  nimHash: text('nim_hash').notNull(),
+    ipHash: text('ip_hash'),
+  studentId: text('student_id').references(() => users.id, { onDelete: 'set null' }),
+  status: text('status').notNull().default('open'),
+  verifiedBy: text('verified_by'),
+  ...timestamps,
+}, (table) => [index('guest_support_threads_student_id_idx').on(table.studentId), index('guest_support_threads_nim_hash_idx').on(table.nimHash), check('guest_support_threads_status_check', sql`${table.status} IN ('open', 'held', 'resolved')`)]);
+
+export const guestSupportMessages = pgTable('guest_support_messages', {
+  id: text('id').primaryKey(),
+  threadId: text('thread_id').notNull().references(() => guestSupportThreads.id, { onDelete: 'cascade' }),
+  senderId: text('sender_id'),
+  senderName: text('sender_name').notNull(),
+  senderRole: text('sender_role').notNull(),
+  body: text('body').notNull(),
+  createdAtLabel: text('created_at_label').notNull(),
+  ...timestamps,
+}, (table) => [index('guest_support_messages_thread_id_idx').on(table.threadId), check('guest_support_messages_sender_role_check', sql`${table.senderRole} IN ('guest', 'lecturer')`)]);
+
+export const guestSupportReads = pgTable('guest_support_reads', {
+  id: text('id').primaryKey(),
+  threadId: text('thread_id').notNull().references(() => guestSupportThreads.id, { onDelete: 'cascade' }),
+  lecturerId: text('lecturer_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  lastReadAt: timestamp('last_read_at', { withTimezone: true }).notNull().defaultNow(),
+  ...timestamps,
+}, (table) => [uniqueIndex('guest_support_reads_thread_lecturer_uq').on(table.threadId, table.lecturerId)]);
+
+export const supportEvents = pgTable('support_events', {
+  id: text('id').primaryKey(),
+  kind: text('kind').notNull(),
+  nimHash: text('nim_hash'),
+  ...timestamps,
+}, (table) => [check('support_events_kind_check', sql`${table.kind} IN ('chat_unknown_nim')`)]);
+
 // ==========================================
 // 8. AUDIT LOGS & AI SETTINGS
 // ==========================================
@@ -744,7 +787,7 @@ export const auditLogs = pgTable(
     index('audit_logs_created_at_idx').on(table.createdAt),
     check(
       'audit_logs_category_check',
-      sql`${table.category} IN ('auth', 'roster', 'grades', 'ai', 'support')`
+      sql`${table.category} IN ('auth', 'roster', 'grades', 'ai', 'support', 'live_class')`
     ),
   ]
 );
@@ -753,10 +796,13 @@ export const aiProviders = pgTable(
   'ai_providers',
   {
     id: text('id').primaryKey(),
+    ownerId: text('owner_id'),
     name: text('name').notNull(),
     kind: text('kind').notNull(),
     baseUrl: text('base_url'),
     model: text('model').notNull(),
+    encryptedApiKey: text('encrypted_api_key'),
+    apiKeyHint: text('api_key_hint'),
     ...timestamps,
   },
   (table) => [
@@ -769,7 +815,18 @@ export const aiProviders = pgTable(
 
 export const aiSettings = pgTable('ai_settings', {
   id: text('id').primaryKey(),
+  defaultProviderId: text('default_provider_id'),
   routing: jsonb('routing').notNull(),
   usage: jsonb('usage').notNull(),
   ...timestamps,
 });
+
+export const aiUsageDaily = pgTable('ai_usage_daily', {
+  id: text('id').primaryKey(),
+  lecturerId: text('lecturer_id').notNull(),
+  feature: text('feature').notNull(),
+  day: text('day').notNull(),
+  requests: integer('requests').notNull().default(0),
+  estimatedTokens: integer('estimated_tokens').notNull().default(0),
+  ...timestamps,
+}, (table) => [uniqueIndex('ai_usage_daily_lecturer_feature_day_uq').on(table.lecturerId, table.feature, table.day)]);

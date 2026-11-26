@@ -1,8 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowLeft,
   BookOpen,
   Check,
+  Clock,
   Copy,
   Download,
   FileText,
@@ -19,53 +21,27 @@ import {
   X,
 } from 'lucide-react';
 import { useLMS } from '../context/LMSContext';
-import { apiRequest, getMemoryToken } from '../utils/apiClient';
+import {
+  api,
+  generateRequestId,
+  getMemoryToken,
+  isMockActive,
+  unwrapResult,
+  type ChatAttachment,
+  type ChatContact,
+  type ChatMessage,
+  type ChatThreadKind,
+  type ChatThreadView,
+} from '../data/api';
+import {
+  EmptyState,
+  ErrorState,
+  LoadingSkeleton,
+  formatRetryAfterIndonesian,
+  getErrorCopy,
+} from './states';
 
-export type ChatThreadKind = 'course' | 'dm' | 'guest';
-
-export interface ChatAttachment {
-  name: string;
-  mimeType: string;
-  sizeLabel: string;
-  dataUrl: string;
-}
-
-export interface ChatMessage {
-  id: string;
-  threadId: string;
-  senderId: string;
-  senderName: string;
-  senderRole: 'dosen' | 'mahasiswa' | 'guest';
-  body: string;
-  attachment?: ChatAttachment;
-  createdAt: string;
-}
-
-export interface ChatThreadView {
-  id: string;
-  kind: ChatThreadKind;
-  title: string;
-  subtitle: string;
-  courseId?: string;
-  courseCode?: string;
-  studentId?: string;
-  studentNim?: string;
-  participantIds: string[];
-  updatedAt: string;
-  updatedAtMs: number;
-  messages: ChatMessage[];
-  unreadCount: number;
-}
-
-interface ChatContact {
-  id: string;
-  name: string;
-  role: 'dosen' | 'mahasiswa';
-  nim?: string;
-  initials: string;
-  major?: string;
-  year?: string;
-}
+export type { ChatThreadKind, ChatAttachment, ChatMessage, ChatThreadView };
 
 interface ResetBannerState {
   threadId: string;
@@ -150,12 +126,15 @@ export const FloatingChatWidget: React.FC = () => {
     setChatOpen,
     openChatThreadId,
     setOpenChatThreadId,
+    supportUnreadCount,
   } = useLMS();
 
   const [threads, setThreads] = useState<ChatThreadView[]>([]);
   const [contacts, setContacts] = useState<ChatContact[]>([]);
   const [onlineUserIds, setOnlineUserIds] = useState<string[]>([]);
   const [wsConnected, setWsConnected] = useState(false);
+  const [loadingThreads, setLoadingThreads] = useState(false);
+  const [threadsError, setThreadsError] = useState<unknown | null>(null);
 
   const [activeThreadId, setActiveThreadId] = useState<string | null>(null);
   const [expanded, setExpanded] = useState(false);
@@ -166,6 +145,8 @@ export const FloatingChatWidget: React.FC = () => {
   const [draftBody, setDraftBody] = useState('');
   const [pendingAttachment, setPendingAttachment] = useState<ChatAttachment | null>(null);
   const [sending, setSending] = useState(false);
+  const [sendError, setSendError] = useState<unknown | null>(null);
+  const [sendCooldownMs, setSendCooldownMs] = useState(0);
   const [issuingReset, setIssuingReset] = useState(false);
   const [resetBanner, setResetBanner] = useState<ResetBannerState | null>(null);
   const [lightboxImage, setLightboxImage] = useState<ChatAttachment | null>(null);
@@ -183,19 +164,27 @@ export const FloatingChatWidget: React.FC = () => {
     activeThreadIdRef.current = activeThreadId;
   }, [activeThreadId]);
 
+  useEffect(() => {
+    if (sendCooldownMs <= 0) return;
+    const id = window.setInterval(() => {
+      setSendCooldownMs((prev) => Math.max(0, prev - 1000));
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [sendCooldownMs]);
+
   const fetchThreads = useCallback(async () => {
     if (!authUser) return;
+    setLoadingThreads(true);
     try {
-      const data = await apiRequest<{
-        threads: ChatThreadView[];
-        contacts: ChatContact[];
-        onlineUserIds: string[];
-      }>('/api/chat/threads');
+      const data = unwrapResult(await api.support.listChatThreads());
       setThreads(data.threads);
       setContacts(data.contacts);
       setOnlineUserIds(data.onlineUserIds);
-    } catch {
-      // ignore if session expired
+      setThreadsError(null);
+    } catch (err) {
+      setThreadsError(err);
+    } finally {
+      setLoadingThreads(false);
     }
   }, [authUser]);
 
@@ -204,9 +193,7 @@ export const FloatingChatWidget: React.FC = () => {
       prev.map((t) => (t.id === threadId && t.unreadCount > 0 ? { ...t, unreadCount: 0 } : t))
     );
     try {
-      await apiRequest(`/api/chat/threads/${encodeURIComponent(threadId)}/read`, {
-        method: 'POST',
-      });
+      unwrapResult(await api.support.markChatRead(threadId, generateRequestId()));
     } catch {
       // ignore network blips
     }
@@ -230,12 +217,15 @@ export const FloatingChatWidget: React.FC = () => {
       setContacts([]);
       setOnlineUserIds([]);
       setActiveThreadId(null);
+      setThreadsError(null);
+      setSendError(null);
+      setSendCooldownMs(0);
     }
   }, [authUser, fetchThreads]);
 
   // Real-time WebSocket connection with exponential backoff + re-hydration
   useEffect(() => {
-    if (!authUser) return;
+    if (!authUser || isMockActive()) return;
 
     let cancelled = false;
     let ws: WebSocket | null = null;
@@ -388,8 +378,8 @@ export const FloatingChatWidget: React.FC = () => {
   );
 
   const guestUnread = useMemo(
-    () => threads.filter((t) => t.kind === 'guest').reduce((sum, t) => sum + t.unreadCount, 0),
-    [threads]
+    () => supportUnreadCount,
+    [supportUnreadCount]
   );
 
   const filteredThreads = useMemo(() => {
@@ -432,10 +422,9 @@ export const FloatingChatWidget: React.FC = () => {
 
   const handleStartDm = async (contact: ChatContact) => {
     try {
-      const data = await apiRequest<{ thread: ChatThreadView }>('/api/chat/dm', {
-        method: 'POST',
-        body: { targetUserId: contact.id },
-      });
+      const data = unwrapResult(
+        await api.support.startDm(contact.id, generateRequestId())
+      );
       setThreads((prev) => mergeThreadList(prev, data.thread));
       setActiveThreadId(data.thread.id);
       setNewDmOpen(false);
@@ -475,27 +464,33 @@ export const FloatingChatWidget: React.FC = () => {
 
   const handleSendMessage = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
-    if (!activeThread || sending) return;
+    if (!activeThread || sending || sendCooldownMs > 0) return;
     const text = draftBody.trim();
     if (!text && !pendingAttachment) return;
 
     setSending(true);
+    setSendError(null);
     try {
-      const data = await apiRequest<{ message: ChatMessage; thread: ChatThreadView }>(
-        `/api/chat/threads/${encodeURIComponent(activeThread.id)}/messages`,
-        {
-          method: 'POST',
-          body: {
+      const data = unwrapResult(
+        await api.support.sendChatMessage(
+          activeThread.id,
+          {
             body: text,
             attachment: pendingAttachment ?? undefined,
           },
-        }
+          generateRequestId()
+        )
       );
       setThreads((prev) => mergeThreadList(prev, { ...data.thread, unreadCount: 0 }));
       setDraftBody('');
       setPendingAttachment(null);
     } catch (err) {
-      pushToast(err instanceof Error ? err.message : 'Could not send message.', 'error');
+      setSendError(err);
+      const copy = getErrorCopy(err, 'mengirim pesan');
+      if (copy.kind === 'rate_limited') {
+        setSendCooldownMs(copy.retryAfterMs ?? 5000);
+      }
+      pushToast(copy.description, 'error');
     } finally {
       setSending(false);
     }
@@ -505,16 +500,9 @@ export const FloatingChatWidget: React.FC = () => {
     if (!activeThread || role !== 'dosen' || issuingReset) return;
     setIssuingReset(true);
     try {
-      const data = await apiRequest<{
-        token: string;
-        expiresInMinutes: number;
-        studentName: string;
-        studentNim: string;
-        thread: ChatThreadView;
-      }>(`/api/chat/threads/${encodeURIComponent(activeThread.id)}/reset-link`, {
-        method: 'POST',
-        body: { postInChat },
-      });
+      const data = unwrapResult(
+        await api.support.sendChatResetLink(activeThread.id, postInChat, generateRequestId())
+      );
       setThreads((prev) => mergeThreadList(prev, { ...data.thread, unreadCount: 0 }));
       setResetBanner({
         threadId: activeThread.id,
@@ -546,7 +534,7 @@ export const FloatingChatWidget: React.FC = () => {
       setResetBanner((prev) => (prev ? { ...prev, copied: true } : prev));
       pushToast('Reset link copied to clipboard', 'success');
     } catch {
-      pushToast('Copy failed — select token manually', 'info');
+      pushToast('Copy failed. Select the token manually.', 'info');
     }
   };
 
@@ -554,14 +542,14 @@ export const FloatingChatWidget: React.FC = () => {
     if (!activeThread || !resetBanner || resetBanner.sentInChat) return;
     try {
       const url = `${window.location.origin}/?reset=${encodeURIComponent(resetBanner.token)}`;
-      const data = await apiRequest<{ message: ChatMessage; thread: ChatThreadView }>(
-        `/api/chat/threads/${encodeURIComponent(activeThread.id)}/messages`,
-        {
-          method: 'POST',
-          body: {
+      const data = unwrapResult(
+        await api.support.sendChatMessage(
+          activeThread.id,
+          {
             body: `Here is your one-time 30-minute password reset link for NIM ${resetBanner.studentNim}: ${url} (Token: ${resetBanner.token})`,
           },
-        }
+          generateRequestId()
+        )
       );
       setThreads((prev) => mergeThreadList(prev, { ...data.thread, unreadCount: 0 }));
       setResetBanner((prev) => (prev ? { ...prev, sentInChat: true } : prev));
@@ -588,7 +576,7 @@ export const FloatingChatWidget: React.FC = () => {
             <h2 className="text-[14px] font-semibold text-[var(--text-ink)] tracking-tight">Live Chat</h2>
             <span
               className={`w-2 h-2 rounded-full shrink-0 ${
-                wsConnected ? 'bg-emerald-500' : 'bg-amber-400'
+                wsConnected ? 'bg-[var(--semantic-success-solid)]' : 'bg-[var(--semantic-warning-solid)]'
               }`}
               title={wsConnected ? 'Connected live' : 'Reconnecting'}
             />
@@ -666,7 +654,7 @@ export const FloatingChatWidget: React.FC = () => {
                   <span className="relative w-7 h-7 rounded-lg bg-[var(--brand-tint)] text-[var(--brand-text)] text-[11px] font-semibold flex items-center justify-center shrink-0">
                     {c.initials}
                     {isOnline && (
-                      <span className="absolute -bottom-0.5 -right-0.5 w-2 h-2 rounded-full bg-emerald-500 ring-2 ring-[var(--bg-surface)]" />
+                      <span className="absolute -bottom-0.5 -right-0.5 w-2 h-2 rounded-full bg-[var(--semantic-success-solid)] ring-2 ring-[var(--bg-surface)]" />
                     )}
                   </span>
                   <span className="min-w-0 flex-1">
@@ -703,7 +691,7 @@ export const FloatingChatWidget: React.FC = () => {
               { id: 'all', label: 'All' },
               { id: 'course', label: 'Courses' },
               { id: 'dm', label: 'Direct' },
-              ...(role === 'dosen' ? [{ id: 'guest' as const, label: 'Guest' }] : []),
+              ...(role === 'dosen' ? [{ id: 'guest' as const, label: 'Support' }] : []),
             ] as const
           ).map((tab) => {
             const active = filterTab === tab.id;
@@ -711,10 +699,10 @@ export const FloatingChatWidget: React.FC = () => {
               <button
                 key={tab.id}
                 type="button"
-                onClick={() => setFilterTab(tab.id)}
+                onClick={() => tab.id === 'guest' ? navigate({ view: 'inbox' }) : setFilterTab(tab.id)}
                 className={`flex-1 py-1 px-2 rounded-lg text-[11px] font-medium transition-colors flex items-center justify-center gap-1 whitespace-nowrap ${
                   active
-                    ? 'bg-[#14181f] dark:bg-[#272e38] dark:border dark:border-[var(--border-strong)] text-white'
+                    ? 'bg-[var(--control-dark)] dark:bg-[var(--bg-surface-3)] dark:border dark:border-[var(--border-strong)] text-[var(--on-control-dark)]'
                     : 'text-[var(--text-ink-3)] hover:bg-[var(--bg-surface-3)] hover:text-[var(--text-ink)]'
                 }`}
               >
@@ -722,7 +710,7 @@ export const FloatingChatWidget: React.FC = () => {
                 {tab.id === 'guest' && guestUnread > 0 && (
                   <span
                     className={`font-mono-tabular text-[10px] font-semibold ${
-                      active ? 'text-amber-300' : 'text-[var(--semantic-danger)]'
+                      active ? 'text-[var(--semantic-warning)]' : 'text-[var(--semantic-danger)]'
                     }`}
                   >
                     {guestUnread}
@@ -736,16 +724,35 @@ export const FloatingChatWidget: React.FC = () => {
 
       {/* Thread Rows */}
       <div className="flex-1 overflow-y-auto divide-y divide-[var(--border-subtle)]">
-        {filteredThreads.length === 0 ? (
-          <div className="px-4 py-10 text-center space-y-2">
-            <p className="text-xs font-medium text-[var(--text-ink-2)]">No conversations match.</p>
-            <button
-              type="button"
-              onClick={() => setNewDmOpen(true)}
-              className="text-xs font-medium text-[var(--brand-text)] hover:underline"
-            >
-              Start a direct message
-            </button>
+        {loadingThreads && threads.length === 0 ? (
+          <div className="p-3">
+            <LoadingSkeleton variant="list" count={3} label="Memuat percakapan..." />
+          </div>
+        ) : threadsError && threads.length === 0 ? (
+          <div className="p-3">
+            <ErrorState
+              compact
+              error={threadsError}
+              contextLabel="daftar percakapan"
+              onRetry={fetchThreads}
+            />
+          </div>
+        ) : filteredThreads.length === 0 ? (
+          <div className="p-3">
+            <EmptyState
+              compact
+              icon={MessageCircle}
+              title={searchQuery ? 'Tidak ada percakapan cocok' : 'Belum ada percakapan'}
+              description={
+                searchQuery
+                  ? 'Coba kata kunci atau filter lain.'
+                  : 'Mulai pesan langsung dengan dosen atau mahasiswa.'
+              }
+              action={{
+                label: 'Mulai Pesan Baru',
+                onClick: () => setNewDmOpen(true),
+              }}
+            />
           </div>
         ) : (
           filteredThreads.map((thread) => {
@@ -754,7 +761,7 @@ export const FloatingChatWidget: React.FC = () => {
             const previewText = lastMsg
               ? lastMsg.body ||
                 (lastMsg.attachment ? `Attachment: ${lastMsg.attachment.name}` : '')
-              : 'No messages yet — say hello';
+              : 'No messages yet. Say hello.';
             const online = isThreadCounterpartOnline(thread);
 
             return (
@@ -783,7 +790,7 @@ export const FloatingChatWidget: React.FC = () => {
                     getInitials(thread.title)
                   )}
                   {online && (
-                    <span className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-emerald-500 ring-2 ring-[var(--bg-surface)]" />
+                    <span className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-[var(--semantic-success-solid)] ring-2 ring-[var(--bg-surface)]" />
                   )}
                 </span>
 
@@ -828,7 +835,7 @@ export const FloatingChatWidget: React.FC = () => {
   const renderConversationPane = () => {
     if (!activeThread) {
       return (
-        <div className="flex-1 flex flex-col bg-[#F8FAFC]">
+        <div className="flex-1 flex flex-col bg-[var(--bg-canvas)]">
           <div className="px-4 py-3 bg-[var(--bg-surface)] border-b border-[var(--border-subtle)] flex items-center justify-end">
             <button
               type="button"
@@ -840,7 +847,7 @@ export const FloatingChatWidget: React.FC = () => {
             </button>
           </div>
           <div className="flex-1 flex flex-col items-center justify-center p-6 text-center space-y-2">
-            <MessageCircle className="w-7 h-7 text-slate-300" />
+            <MessageCircle className="w-7 h-7 text-[var(--border-strong)]" />
             <p className="text-sm font-medium text-[var(--text-ink-2)]">Select a conversation</p>
             <p className="text-xs text-[var(--text-ink-3)] max-w-[240px]">
               Choose a course group chat or direct message on the left to chat live.
@@ -851,11 +858,10 @@ export const FloatingChatWidget: React.FC = () => {
     }
 
     const counterpartOnline = isThreadCounterpartOnline(activeThread);
-    const showLecturerActions =
-      role === 'dosen' && (activeThread.kind === 'dm' || activeThread.kind === 'guest');
+    const showLecturerActions = role === 'dosen' && activeThread.kind === 'dm';
 
     return (
-      <div className="flex-1 min-w-0 flex flex-col h-full bg-[#F8FAFC]">
+      <div className="flex-1 min-w-0 flex flex-col h-full bg-[var(--bg-canvas)]">
         {/* Conversation Header */}
         <div className="px-3.5 py-2.5 bg-[var(--bg-surface)] border-b border-[var(--border-subtle)] flex items-center justify-between gap-2 shrink-0">
           <div className="flex items-center gap-2 min-w-0">
@@ -876,7 +882,7 @@ export const FloatingChatWidget: React.FC = () => {
                 </p>
                 {counterpartOnline && (
                   <span
-                    className="w-2 h-2 rounded-full bg-emerald-500 shrink-0"
+                    className="w-2 h-2 rounded-full bg-[var(--semantic-success-solid)] shrink-0"
                     title="Online now"
                   />
                 )}
@@ -927,7 +933,7 @@ export const FloatingChatWidget: React.FC = () => {
                   navigate({
                     view: 'course',
                     courseId: activeThread.courseId!,
-                    tab: 'overview',
+                    tab: 'ringkasan',
                   });
                 }}
                 className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11.5px] font-medium text-[var(--text-ink-2)] bg-[var(--bg-surface-3)] hover:bg-[var(--border-strong)]/80 transition-colors"
@@ -955,7 +961,7 @@ export const FloatingChatWidget: React.FC = () => {
                 type="button"
                 onClick={() => setResetBanner(null)}
                 aria-label="Dismiss reset link"
-                className="text-[var(--semantic-success)]/70 hover:text-emerald-900"
+                className="text-[var(--semantic-success)]/70 hover:text-[var(--semantic-success)]"
               >
                 <X className="w-3.5 h-3.5" />
               </button>
@@ -977,7 +983,7 @@ export const FloatingChatWidget: React.FC = () => {
                 type="button"
                 disabled={resetBanner.sentInChat}
                 onClick={handleSendResetInChat}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-700 hover:bg-emerald-800 disabled:bg-emerald-400 text-white text-[11px] font-medium"
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[var(--semantic-success-solid)] hover:bg-[var(--semantic-success-solid-hover)] disabled:opacity-50 text-[var(--on-success-solid)] text-[11px] font-medium"
               >
                 <Send className="w-3 h-3" />
                 <span>{resetBanner.sentInChat ? 'Sent in Chat' : 'Send in Chat'}</span>
@@ -1123,6 +1129,31 @@ export const FloatingChatWidget: React.FC = () => {
           </div>
         )}
 
+        {(sendError || sendCooldownMs > 0) && (() => {
+          const errCopy = getErrorCopy(sendError, 'mengirim pesan');
+          return (
+            <div
+              role="alert"
+              aria-live="assertive"
+              className="mx-3 mb-2 p-2.5 rounded-xl border border-[var(--semantic-danger)]/35 bg-[var(--semantic-danger-tint)]/75 text-[11px] flex items-start gap-2 shrink-0"
+            >
+              {sendCooldownMs > 0 ? (
+                <Clock className="w-3.5 h-3.5 text-[var(--semantic-warning)] shrink-0 mt-0.5" aria-hidden="true" />
+              ) : (
+                <AlertTriangle className="w-3.5 h-3.5 text-[var(--semantic-danger)] shrink-0 mt-0.5" aria-hidden="true" />
+              )}
+              <div className="min-w-0 flex-1">
+                <p className="font-semibold text-[var(--semantic-danger)]">{errCopy.title}</p>
+                <p className="text-[var(--text-ink-2)] mt-0.5">
+                  {sendCooldownMs > 0
+                    ? `Tunggu ${formatRetryAfterIndonesian(sendCooldownMs)} sebelum mengirim pesan lagi. Pesan Anda tetap tersimpan.`
+                    : errCopy.description}
+                </p>
+              </div>
+            </div>
+          );
+        })()}
+
         {/* Composer */}
         <form
           onSubmit={handleSendMessage}
@@ -1165,11 +1196,12 @@ export const FloatingChatWidget: React.FC = () => {
 
           <button
             type="submit"
-            disabled={sending || (!draftBody.trim() && !pendingAttachment)}
+            disabled={sending || sendCooldownMs > 0 || (!draftBody.trim() && !pendingAttachment)}
             aria-label="Send message"
-            className="w-8 h-8 rounded-xl bg-[var(--brand-action)] hover:bg-[var(--brand-action-hover)] disabled:opacity-45 text-white flex items-center justify-center transition-colors shrink-0"
+            className="h-8 px-2.5 rounded-xl bg-[var(--brand-action)] hover:bg-[var(--brand-action-hover)] disabled:opacity-45 text-white flex items-center justify-center gap-1 text-[11px] font-semibold transition-colors shrink-0"
           >
-            <Send className="w-3.5 h-3.5" />
+            <Send className="w-3.5 h-3.5" aria-hidden="true" />
+            {sendCooldownMs > 0 && <span>{formatRetryAfterIndonesian(sendCooldownMs)}</span>}
           </button>
         </form>
       </div>
@@ -1178,16 +1210,16 @@ export const FloatingChatWidget: React.FC = () => {
 
   return (
     <>
-      {/* Floating Chat Anchor Container */}
-      <div className="fixed bottom-20 right-4 lg:bottom-6 lg:right-6 z-40 flex flex-col items-end gap-3">
-        {chatOpen && (
+      {chatOpen && (
+        <div className="fixed inset-0 z-50 bg-[var(--scrim)] backdrop-blur-xs flex items-center justify-center p-4" onClick={() => setChatOpen(false)}>
           <section
             role="dialog"
             aria-label="LARAS Live Chat"
+            onClick={(e) => e.stopPropagation()}
             className={`bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl shadow-[0_22px_54px_rgba(15,23,42,0.18)] overflow-hidden flex transition-[width,height] duration-200 ${
               expanded
-                ? 'w-[680px] max-w-[calc(100vw-2.5rem)] h-[580px] max-h-[calc(100vh-6rem)]'
-                : 'w-[380px] sm:w-[412px] max-w-[calc(100vw-2rem)] h-[548px] max-h-[calc(100vh-7.5rem)]'
+                ? 'w-[760px] max-w-[calc(100vw-2rem)] h-[600px] max-h-[calc(100vh-4rem)]'
+                : 'w-[420px] max-w-[calc(100vw-2rem)] h-[560px] max-h-[calc(100vh-4rem)]'
             }`}
           >
             {expanded ? (
@@ -1201,42 +1233,13 @@ export const FloatingChatWidget: React.FC = () => {
               renderThreadListPane()
             )}
           </section>
-        )}
-
-        {/* Bottom-Right Floating Chat Launcher Button */}
-        <button
-          type="button"
-          onClick={() => setChatOpen(!chatOpen)}
-          aria-label={chatOpen ? 'Minimize live chat' : 'Open live chat'}
-          aria-expanded={chatOpen}
-          className="relative w-[54px] h-[54px] rounded-full bg-[var(--brand-action)] hover:bg-[var(--brand-action-hover)] text-white shadow-[0_12px_28px_rgba(179,38,30,0.34)] hover:shadow-[0_14px_34px_rgba(179,38,30,0.42)] flex items-center justify-center transition-all active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-action)] focus-visible:ring-offset-2"
-        >
-          {chatOpen ? (
-            <X className="w-5 h-5" />
-          ) : (
-            <MessageCircle className="w-5 h-5" />
-          )}
-
-          {/* Subtle Live Connection Dot */}
-          <span
-            className={`absolute bottom-0.5 right-0.5 w-3 h-3 rounded-full ring-2 ring-[var(--bg-surface)] ${
-              wsConnected ? 'bg-emerald-400' : 'bg-amber-400'
-            }`}
-          />
-
-          {/* Unread Count Badge */}
-          {!chatOpen && totalUnread > 0 && (
-            <span className="absolute -top-1 -right-1 min-w-[20px] h-5 px-1.5 rounded-full bg-[#EF4444] text-white text-[10.5px] font-bold font-mono-tabular flex items-center justify-center ring-2 ring-[var(--bg-surface)]">
-              {totalUnread > 99 ? '99+' : totalUnread}
-            </span>
-          )}
-        </button>
-      </div>
+        </div>
+      )}
 
       {/* Image Attachment Lightbox Modal */}
       {lightboxImage && (
         <div
-          className="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-xs flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-[var(--scrim-strong)] backdrop-blur-xs flex items-center justify-center p-4"
           onClick={() => setLightboxImage(null)}
         >
           <div
@@ -1266,7 +1269,7 @@ export const FloatingChatWidget: React.FC = () => {
                 </button>
               </div>
             </div>
-            <div className="p-3 bg-[#14181f] dark:bg-[#272e38] dark:border dark:border-[var(--border-strong)] flex items-center justify-center overflow-auto">
+            <div className="p-3 bg-[var(--control-dark)] dark:bg-[var(--bg-surface-3)] dark:border dark:border-[var(--border-strong)] flex items-center justify-center overflow-auto">
               <img
                 src={lightboxImage.dataUrl}
                 alt={lightboxImage.name}

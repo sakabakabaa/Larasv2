@@ -21,14 +21,23 @@ export interface AuthUser {
   activatedAt?: string;
 }
 
-export type CourseTab =
-  | 'overview'
-  | 'live'
-  | 'assignments'
-  | 'grades'
-  | 'roster'
-  | 'files'
-  | 'qa';
+import type {
+  ActiveRoute,
+  BuilderTargetType,
+  CourseTab,
+  LegacyCourseTab,
+  LegacyRoute,
+  SettingsSection,
+} from '../shared/navigation';
+
+export type {
+  ActiveRoute,
+  BuilderTargetType,
+  CourseTab,
+  LegacyCourseTab,
+  LegacyRoute,
+  SettingsSection,
+};
 
 export type LessonType = 'reading' | 'slides' | 'video' | 'lab';
 
@@ -118,7 +127,9 @@ export interface ActivityElement {
   title: string;
   instruction: string;
   instructionDe: string;
+  instructionId?: string;
   showGerman: boolean;
+  showIndonesianSubtitle?: boolean;
   plannedMinutes?: number; // Informational only — never locks
   points: number;
   explanation?: string;
@@ -159,6 +170,7 @@ export interface LiveStudentAttempt {
   answers: Record<string, unknown>; // elementId -> answer value
   feedback?: string;
   score?: number;
+  revision?: number;
 }
 
 export interface LiveClassSession {
@@ -169,9 +181,14 @@ export interface LiveClassSession {
   startTime: string;
   joinWindowLabel: string;
   joinWindowOpen: boolean;
+  joinUntil?: string;
+  endsAt?: string;
+  serverNow?: string;
+  classWindowOpen?: boolean;
   status: 'draft' | 'scheduled' | 'live' | 'completed';
   elements: ActivityElement[];
   versions: ActivityVersion[];
+  revision?: number;
   attempts: Record<string, LiveStudentAttempt>; // studentId -> attempt
 }
 
@@ -324,6 +341,7 @@ export interface CourseFile {
   starred?: boolean;
   tags?: FileTagColor[];
   trashed?: boolean;
+  deletedAt?: string | null;
   versions: FileVersion[];
 }
 
@@ -335,6 +353,8 @@ export interface StudentAILimits {
   dailyMessageLimit: number;
   usedToday: number;
   hintsOnly: boolean;
+  allowedFeatures?: Array<'assistant' | 'practice'>;
+  usageDate?: string;
 }
 
 export interface AIRecommendation {
@@ -438,36 +458,6 @@ export interface Course {
   sections: CourseSection[];
   studentAILimits: StudentAILimits;
 }
-
-export type SettingsSection = 'profile' | 'security' | 'sessions';
-
-export type BuilderTargetType = 'live_class' | 'lesson' | 'assignment';
-
-export type ActiveRoute =
-  | { view: 'login'; resetToken?: string }
-  | { view: 'home' }
-  | { view: 'courses' }
-  | { view: 'calendar' }
-  | { view: 'grades' }
-  | { view: 'course'; courseId: string; tab: CourseTab; openLessonId?: string }
-  | { view: 'assignment'; courseId: string; assignmentId: string; viaToken?: boolean }
-  | { view: 'live_class'; courseId: string; sessionId: string }
-  | {
-      view: 'builder';
-      courseId: string;
-      sessionId?: string;
-      targetType?: BuilderTargetType;
-      targetId?: string;
-    }
-  | { view: 'grading'; courseId?: string; assignmentId?: string; submissionId?: string }
-  | { view: 'files' }
-  | { view: 'ai_hub' }
-  | { view: 'practice'; courseId?: string }
-  | { view: 'analytics' }
-  | { view: 'support' }
-  | { view: 'settings'; section?: SettingsSection }
-  | { view: 'help' }
-  | { view: 'audit' };
 
 export interface ToastMessage {
   id: string;

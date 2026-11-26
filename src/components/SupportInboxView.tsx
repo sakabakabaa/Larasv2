@@ -1,5 +1,6 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowRightLeft,
   CheckCircle2,
   Clock,
@@ -10,32 +11,25 @@ import {
   Send,
 } from 'lucide-react';
 import { useLMS } from '../context/LMSContext';
-import { apiRequest } from '../utils/apiClient';
-
-interface SupportMessage {
-  id: string;
-  sender: 'guest' | 'lecturer';
-  senderName: string;
-  body: string;
-  createdAt: string;
-}
-
-interface SupportConversation {
-  id: string;
-  nim: string;
-  studentId: string;
-  studentName: string;
-  status: 'active' | 'held' | 'resolved';
-  assignedLecturerId: string | null;
-  assignedLecturerName: string | null;
-  unreadByLecturer: number;
-  unreadByGuest: number;
-  updatedAt: string;
-  messages: SupportMessage[];
-}
+import {
+  api,
+  generateRequestId,
+  unwrapResult,
+  type SupportConversation,
+} from '../data/api';
+import {
+  EmptyState,
+  ErrorState,
+  LoadingSkeleton,
+  OfflineBanner,
+  SessionExpiredBanner,
+  computeRetryDelayMs,
+  formatRetryAfterIndonesian,
+  getErrorCopy,
+} from './states';
 
 export const SupportInboxView: React.FC = () => {
-  const { pushToast, refreshSupportUnread } = useLMS();
+  const { authUser, pushToast, refreshSupportUnread } = useLMS();
   const [conversations, setConversations] = useState<SupportConversation[]>([]);
   const [maxLimit, setMaxLimit] = useState(3);
   const [selectedId, setSelectedId] = useState<string>('');
@@ -45,29 +39,107 @@ export const SupportInboxView: React.FC = () => {
     token: string;
   } | null>(null);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<unknown | null>(null);
+  const [actionError, setActionError] = useState<unknown | null>(null);
+  const [rateLimitCooldownMs, setRateLimitCooldownMs] = useState(0);
+  const [sendingReply, setSendingReply] = useState(false);
+  const [pollFailures, setPollFailures] = useState(0);
+  const [pollBackoffMs, setPollBackoffMs] = useState(0);
+  const [pollCountdownMs, setPollCountdownMs] = useState(0);
+  const currentUserId = useRef(authUser?.id ?? null);
+  const selectedIdRef = useRef(selectedId);
+  selectedIdRef.current = selectedId;
 
-  const loadInbox = async () => {
+  const loadInbox = useCallback(async (showSkeleton = false) => {
+    const userId = authUser?.id;
+    if (!userId) return;
+    if (showSkeleton) setLoading(true);
     try {
-      const data = await apiRequest<{
-        conversations: SupportConversation[];
-        maxActiveLimit: number;
-      }>('/api/support/inbox');
+      const data = unwrapResult(await api.support.listInbox());
+      if (currentUserId.current !== userId) return;
       setConversations(data.conversations);
       setMaxLimit(data.maxActiveLimit);
-      if (!selectedId && data.conversations[0]) {
+      setLoadError(null);
+      setPollFailures(0);
+      setPollBackoffMs(0);
+      setPollCountdownMs(0);
+      if (!selectedIdRef.current && data.conversations[0]) {
         setSelectedId(data.conversations[0].id);
+        await api.support
+          .inboxAction(data.conversations[0].id, 'mark_read', generateRequestId())
+          .catch(() => undefined);
       }
       refreshSupportUnread();
     } catch (err) {
-      pushToast(err instanceof Error ? err.message : 'Failed to load support inbox.', 'error');
+      if (currentUserId.current !== userId) return;
+      setLoadError(err);
+      const copied = getErrorCopy(err, 'kotak masuk dukungan');
+      if (copied.kind === 'rate_limited') {
+        const waitMs = copied.retryAfterMs ?? 5000;
+        setRateLimitCooldownMs(waitMs);
+      }
+      setPollFailures((prev) => {
+        const nextFailures = prev + 1;
+        const nextDelay = computeRetryDelayMs(
+          nextFailures - 1,
+          copied.retryAfterMs,
+          5000,
+          60000
+        );
+        setPollBackoffMs(nextDelay);
+        setPollCountdownMs(nextDelay);
+        return nextFailures;
+      });
     } finally {
-      setLoading(false);
+      if (currentUserId.current === userId) setLoading(false);
     }
-  };
+  }, [authUser?.id, refreshSupportUnread]);
 
   useEffect(() => {
-    loadInbox();
-  }, []);
+    currentUserId.current = authUser?.id ?? null;
+    setConversations([]);
+    setSelectedId('');
+    setResetTokenBanner(null);
+    setReplyText('');
+    setLoadError(null);
+    setActionError(null);
+    setRateLimitCooldownMs(0);
+    setPollFailures(0);
+    setPollBackoffMs(0);
+    setPollCountdownMs(0);
+    setLoading(Boolean(authUser?.id));
+    if (!authUser?.id) return;
+    void loadInbox(true);
+  }, [authUser?.id, loadInbox]);
+
+  // Polling with exponential backoff when poll fails
+  useEffect(() => {
+    if (!authUser?.id) return;
+    const delayMs = pollFailures > 0 ? Math.max(5000, pollBackoffMs) : 15000;
+    const timer = window.setTimeout(() => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      void loadInbox(false);
+    }, delayMs);
+    return () => window.clearTimeout(timer);
+  }, [authUser?.id, pollFailures, pollBackoffMs, loadInbox]);
+
+  // Countdown tick for polling backoff display
+  useEffect(() => {
+    if (pollCountdownMs <= 0) return;
+    const id = window.setInterval(() => {
+      setPollCountdownMs((prev) => Math.max(0, prev - 1000));
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [pollCountdownMs]);
+
+  // Countdown tick for rate limit on reply/action
+  useEffect(() => {
+    if (rateLimitCooldownMs <= 0) return;
+    const id = window.setInterval(() => {
+      setRateLimitCooldownMs((prev) => Math.max(0, prev - 1000));
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [rateLimitCooldownMs]);
 
   const selected = conversations.find((c) => c.id === selectedId) ?? conversations[0] ?? null;
   const activeList = conversations.filter((c) => c.status === 'active');
@@ -76,98 +148,150 @@ export const SupportInboxView: React.FC = () => {
 
   const handleSelect = async (conv: SupportConversation) => {
     setSelectedId(conv.id);
-    if (conv.unreadByLecturer > 0) {
-      try {
-        await apiRequest(`/api/support/inbox/${conv.id}/action`, {
-          method: 'POST',
-          body: { action: 'mark_read' },
-        });
-        loadInbox();
-      } catch {
-        // ignore
-      }
+    setActionError(null);
+    try {
+      unwrapResult(
+        await api.support.inboxAction(conv.id, 'mark_read', generateRequestId())
+      );
+      void loadInbox(false);
+    } catch { /* ignore */ }
+  };
+
+  const applyActionFailure = (err: unknown, context: string) => {
+    setActionError(err);
+    const copy = getErrorCopy(err, context);
+    if (copy.kind === 'rate_limited') {
+      setRateLimitCooldownMs(copy.retryAfterMs ?? 5000);
     }
+    pushToast(copy.description, 'error');
   };
 
   const handleReply = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selected || !replyText.trim()) return;
+    if (!selected || !replyText.trim() || sendingReply || rateLimitCooldownMs > 0) return;
+    setSendingReply(true);
+    setActionError(null);
     try {
-      await apiRequest(`/api/support/inbox/${selected.id}/reply`, {
-        method: 'POST',
-        body: { body: replyText.trim() },
-      });
+      unwrapResult(
+        await api.support.inboxReply(selected.id, replyText.trim(), generateRequestId())
+      );
       setReplyText('');
-      loadInbox();
-      pushToast('Reply sent to student', 'success');
+      void loadInbox(false);
+      pushToast('Balasan terkirim ke mahasiswa', 'success');
     } catch (err) {
-      pushToast(err instanceof Error ? err.message : 'Reply failed.', 'error');
+      applyActionFailure(err, 'mengirim balasan');
+    } finally {
+      setSendingReply(false);
     }
   };
 
-  const handleAction = async (action: 'resolve' | 'claim' | 'release') => {
-    if (!selected) return;
+  const handleAction = async (action: 'resolve' | 'claim' | 'release' | 'verify') => {
+    if (!selected || rateLimitCooldownMs > 0) return;
+    setActionError(null);
     try {
-      await apiRequest(`/api/support/inbox/${selected.id}/action`, {
-        method: 'POST',
-        body: { action },
-      });
-      loadInbox();
+      unwrapResult(
+        await api.support.inboxAction(selected.id, action, generateRequestId())
+      );
+      void loadInbox(false);
       pushToast(
         action === 'resolve'
-          ? 'Conversation marked resolved'
+          ? 'Percakapan ditandai selesai'
+          : action === 'verify'
+          ? 'Tamu terverifikasi untuk percakapan ini'
           : action === 'claim'
-          ? 'Claimed conversation from held queue'
-          : 'Released conversation to another lecturer',
+          ? 'Percakapan diambil dari antrean tertahan'
+          : 'Percakapan dikembalikan ke antrean tertahan',
         'success'
       );
     } catch (err) {
-      pushToast(err instanceof Error ? err.message : 'Action failed.', 'error');
+      applyActionFailure(err, 'memperbarui status percakapan');
     }
   };
 
   const handleIssueReset = async () => {
-    if (!selected) return;
+    if (!selected || rateLimitCooldownMs > 0) return;
+    setActionError(null);
     try {
-      const data = await apiRequest<{ token: string; studentName: string }>(
-        `/api/roster/student/${selected.studentId}/reset-link`,
-        { method: 'POST' }
+      const data = unwrapResult(
+        await api.support.inboxResetLink(selected.id, generateRequestId())
       );
       setResetTokenBanner(data);
-      pushToast(`Issued one-time reset link for ${data.studentName}`, 'success');
+      pushToast(`Tautan atur ulang diterbitkan untuk ${data.studentName}`, 'success');
     } catch (err) {
-      pushToast(err instanceof Error ? err.message : 'Could not issue reset link.', 'error');
+      applyActionFailure(err, 'menerbitkan tautan atur ulang');
     }
   };
+
+  const loadErrorCopy = loadError ? getErrorCopy(loadError, 'kotak masuk dukungan') : null;
+  const actionErrorCopy = actionError ? getErrorCopy(actionError, 'aksi percakapan') : null;
 
   return (
     <div className="max-w-6xl mx-auto px-5 sm:px-8 py-8 space-y-5">
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <p className="text-xs font-medium uppercase tracking-wider text-[var(--text-ink-3)]">
-            Verified Student Support · Active Cap {activeList.length}/{maxLimit}
+            Dukungan Mahasiswa Terverifikasi · Batas Aktif {activeList.length}/{maxLimit}
           </p>
           <h1 className="text-2xl font-semibold text-[var(--text-ink)] tracking-tight mt-1">
-            Support Inbox
+            Kotak Masuk Dukungan
           </h1>
         </div>
         <button
           type="button"
-          onClick={loadInbox}
+          onClick={() => void loadInbox(true)}
           className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)]"
         >
-          <RefreshCw className="w-3.5 h-3.5" />
-          Refresh
+          <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+          Muat ulang
         </button>
       </header>
+
+      <OfflineBanner
+        visible={
+          (typeof navigator !== 'undefined' && !navigator.onLine) ||
+          loadErrorCopy?.kind === 'offline' ||
+          actionErrorCopy?.kind === 'offline'
+        }
+        onRetrySync={() => void loadInbox(false)}
+      />
+
+      {pollFailures > 0 && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="p-3.5 rounded-xl border border-[var(--semantic-warning)]/35 bg-[var(--semantic-warning-tint)]/60 flex flex-wrap items-center justify-between gap-3 text-xs"
+        >
+          <div className="flex items-start gap-2 text-[var(--semantic-warning)]">
+            <Clock className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+            <div>
+              <p className="font-semibold">
+                Pembaruan otomatis tertunda (jeda eksponensial percobaan ke-{pollFailures})
+              </p>
+              <p className="text-[var(--text-ink-2)] mt-0.5">
+                {pollCountdownMs > 0
+                  ? `Mencoba menyambungkan kembali dalam ${formatRetryAfterIndonesian(pollCountdownMs)}. Perubahan yang Anda ketik tetap aman.`
+                  : 'Menghubungkan kembali ke server dukungan...'}
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => void loadInbox(false)}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-[var(--bg-surface)] border border-[var(--semantic-warning)]/40 text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)]"
+          >
+            <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+            Coba sekarang
+          </button>
+        </div>
+      )}
 
       {resetTokenBanner && (
         <div className="p-4 rounded-xl bg-[var(--semantic-success-tint)] border border-[var(--semantic-success)]/30 flex flex-wrap items-center justify-between gap-3 text-xs">
           <div>
             <p className="font-semibold text-[var(--semantic-success)]">
-              One-Time Reset Link Issued for {resetTokenBanner.studentName}
+              Tautan Atur Ulang Sekali Pakai Diterbitkan untuk {resetTokenBanner.studentName}
             </p>
-            <p className="font-mono text-[var(--semantic-success)] mt-0.5">
+            <p className="font-mono text-[var(--semantic-success)] mt-0.5 break-all">
               {`${window.location.origin}/?reset=${resetTokenBanner.token}`}
             </p>
           </div>
@@ -176,30 +300,53 @@ export const SupportInboxView: React.FC = () => {
             onClick={() => {
               const link = `${window.location.origin}/?reset=${resetTokenBanner.token}`;
               navigator.clipboard?.writeText(link);
-              setReplyText(`Here is your one-time password reset link (valid 30 min): ${link}`);
-              pushToast('Copied link & pasted into reply draft', 'success');
+              setReplyText(`Berikut tautan atur ulang kata sandi sekali pakai Anda (berlaku 30 menit): ${link}`);
+              pushToast('Tautan disalin ke draf balasan', 'success');
             }}
             className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--semantic-success)]/30 text-[var(--semantic-success)] font-medium"
           >
             <Copy className="w-3.5 h-3.5" />
-            Insert in Reply
+            Sisipkan ke Balasan
           </button>
         </div>
       )}
 
       {loading ? (
-        <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl p-10 text-center text-xs text-[var(--text-ink-3)]">
-          Loading support inbox...
-        </div>
+        <LoadingSkeleton variant="chat" label="Memuat kotak masuk dukungan..." />
+      ) : loadError && conversations.length === 0 ? (
+        loadErrorCopy?.kind === 'expired' ? (
+          <SessionExpiredBanner
+            hasDraft={Boolean(replyText.trim())}
+            onSignInAgain={() => {
+              window.location.reload();
+            }}
+          />
+        ) : (
+          <ErrorState
+            error={loadError}
+            contextLabel="kotak masuk dukungan"
+            onRetry={() => loadInbox(true)}
+          />
+        )
+      ) : conversations.length === 0 ? (
+        <EmptyState
+          icon={LifeBuoy}
+          title="Kotak masuk dukungan masih kosong"
+          description="Belum ada pertanyaan atau permintaan bantuan dari mahasiswa maupun tamu saat ini."
+          action={{
+            label: 'Muat ulang kotak masuk',
+            onClick: () => void loadInbox(true),
+          }}
+        />
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
           {/* Left Rail: Active, Held Queue, Resolved */}
           <aside className="lg:col-span-4 bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl overflow-hidden divide-y divide-[var(--border-subtle)]">
             {(
               [
-                ['Active Chats', activeList],
-                ['Held Queue (Waiting)', heldList],
-                ['Resolved', resolvedList],
+                ['Percakapan Aktif', activeList],
+                ['Antrean Tertahan', heldList],
+                ['Selesai', resolvedList],
               ] as const
             ).map(([label, list]) => (
               <div key={label}>
@@ -208,13 +355,13 @@ export const SupportInboxView: React.FC = () => {
                   <span className="font-mono">{list.length}</span>
                 </div>
                 {list.length === 0 ? (
-                  <p className="px-4 py-3 text-xs text-[var(--text-ink-3)]">None</p>
+                  <p className="px-4 py-3 text-xs text-[var(--text-ink-3)]">Tidak ada percakapan</p>
                 ) : (
                   list.map((conv) => (
                     <button
                       key={conv.id}
                       type="button"
-                      onClick={() => handleSelect(conv)}
+                      onClick={() => void handleSelect(conv)}
                       className={`w-full text-left px-4 py-3 border-t border-[var(--border-subtle)] transition-colors ${
                         selected?.id === conv.id ? 'bg-[var(--brand-tint-soft)]' : 'hover:bg-[var(--bg-surface-2)]'
                       }`}
@@ -245,7 +392,7 @@ export const SupportInboxView: React.FC = () => {
             {!selected ? (
               <div className="flex-1 flex flex-col items-center justify-center p-10 text-center">
                 <LifeBuoy className="w-7 h-7 text-[var(--text-ink-3)]" />
-                <p className="text-sm font-medium text-[var(--text-ink)] mt-2">Select a verified student conversation</p>
+                <p className="text-sm font-medium text-[var(--text-ink)] mt-2">Pilih percakapan mahasiswa</p>
               </div>
             ) : (
               <>
@@ -273,14 +420,21 @@ export const SupportInboxView: React.FC = () => {
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2">
-                    <button
+                    {selected.verifiedBy ? <button
                       type="button"
                       onClick={handleIssueReset}
                       className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium border border-[var(--border-subtle)] text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)] whitespace-nowrap"
                     >
                       <KeyRound className="w-3.5 h-3.5 text-[var(--brand-text)]" />
                       Issue Reset Link
-                    </button>
+                    </button> : <button
+                      type="button"
+                      onClick={() => handleAction('verify')}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium border border-[var(--border-subtle)] text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)] whitespace-nowrap"
+                    >
+                      <CheckCircle2 className="w-3.5 h-3.5 text-[var(--brand-text)]" />
+                      Verify Guest
+                    </button>}
                     {selected.status === 'held' && (
                       <button
                         type="button"
@@ -298,14 +452,14 @@ export const SupportInboxView: React.FC = () => {
                         className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium border border-[var(--border-subtle)] text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)] whitespace-nowrap"
                       >
                         <ArrowRightLeft className="w-3.5 h-3.5" />
-                        Release to Lecturer
+                        Return to Held Queue
                       </button>
                     )}
                     {selected.status !== 'resolved' && (
                       <button
                         type="button"
                         onClick={() => handleAction('resolve')}
-                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-emerald-700 text-white hover:bg-emerald-800 whitespace-nowrap"
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-[var(--semantic-success-solid)] text-[var(--on-success-solid)] hover:bg-[var(--semantic-success-solid-hover)] whitespace-nowrap"
                       >
                         <CheckCircle2 className="w-3.5 h-3.5" />
                         Resolve
@@ -333,20 +487,44 @@ export const SupportInboxView: React.FC = () => {
                   ))}
                 </div>
 
+                {(actionErrorCopy || rateLimitCooldownMs > 0) && (
+                  <div
+                    role="alert"
+                    aria-live="assertive"
+                    className="mx-4 mb-2 p-3 rounded-lg border border-[var(--semantic-danger)]/35 bg-[var(--semantic-danger-tint)]/70 flex items-start gap-2 text-xs"
+                  >
+                    <AlertTriangle className="w-4 h-4 text-[var(--semantic-danger)] shrink-0 mt-0.5" aria-hidden="true" />
+                    <div className="min-w-0 flex-1">
+                      <p className="font-semibold text-[var(--semantic-danger)]">
+                        {actionErrorCopy?.title ?? 'Terlalu banyak permintaan dalam waktu singkat'}
+                      </p>
+                      <p className="text-[var(--text-ink-2)] mt-0.5">
+                        {rateLimitCooldownMs > 0
+                          ? `Batas pengiriman tercapai. Tunggu ${formatRetryAfterIndonesian(rateLimitCooldownMs)} sebelum mengirim balasan lagi. Teks balasan Anda tetap tersimpan.`
+                          : actionErrorCopy?.description}
+                      </p>
+                    </div>
+                  </div>
+                )}
+
                 <form onSubmit={handleReply} className="p-4 border-t border-[var(--border-subtle)] flex gap-2">
                   <input
                     value={replyText}
                     onChange={(e) => setReplyText(e.target.value)}
-                    placeholder="Reply to student..."
+                    placeholder="Tulis balasan untuk mahasiswa..."
                     className="flex-1 px-3.5 py-2 rounded-lg border border-[var(--border-strong)] text-sm"
                   />
                   <button
                     type="submit"
-                    disabled={!replyText.trim()}
+                    disabled={!replyText.trim() || sendingReply || rateLimitCooldownMs > 0}
                     className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-medium bg-[var(--brand-action)] text-white hover:bg-[var(--brand-action-hover)] disabled:opacity-50 whitespace-nowrap"
                   >
-                    <Send className="w-3.5 h-3.5" />
-                    Reply
+                    <Send className="w-3.5 h-3.5" aria-hidden="true" />
+                    {sendingReply
+                      ? 'Mengirim...'
+                      : rateLimitCooldownMs > 0
+                      ? `Tunggu ${formatRetryAfterIndonesian(rateLimitCooldownMs)}`
+                      : 'Kirim Balasan'}
                   </button>
                 </form>
               </>

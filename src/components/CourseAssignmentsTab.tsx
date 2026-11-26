@@ -13,13 +13,12 @@ import {
 } from 'lucide-react';
 import { useLMS } from '../context/LMSContext';
 import { Assignment, AssignmentCategory, Course } from '../types/lms';
-import { apiRequest } from '../utils/apiClient';
 import {
   formatDueLabel,
   getStatusPillClasses,
   getStudentAssignmentStatus,
 } from '../utils/formatters';
-import { TODAY_ISO } from '../data/seedData';
+import { api, generateRequestId, unwrapResult } from '../data/api';
 
 export const CourseAssignmentsTab: React.FC<{ course: Course }> = ({ course }) => {
   const {
@@ -42,7 +41,7 @@ export const CourseAssignmentsTab: React.FC<{ course: Course }> = ({ course }) =
   const [createOpen, setCreateOpen] = useState(false);
   const [title, setTitle] = useState('');
   const [category, setCategory] = useState<AssignmentCategory>('Assignments');
-  const [dueDate, setDueDate] = useState(TODAY_ISO);
+  const [dueDate, setDueDate] = useState(() => api.schedule.getTodayIso());
   const [dueTime, setDueTime] = useState('11:59 PM');
   const [points, setPoints] = useState(100);
   const [allowedAttempts, setAllowedAttempts] = useState(2);
@@ -56,6 +55,7 @@ export const CourseAssignmentsTab: React.FC<{ course: Course }> = ({ course }) =
   ]);
   const [aiTopicPrompt, setAiTopicPrompt] = useState('');
   const [aiDrafting, setAiDrafting] = useState(false);
+  const [aiDraftSources, setAiDraftSources] = useState<{ fileId: string; fileName: string }[]>([]);
 
   // Bulk Paper Submission drawer
   const [paperAsg, setPaperAsg] = useState<Assignment | null>(null);
@@ -71,15 +71,18 @@ export const CourseAssignmentsTab: React.FC<{ course: Course }> = ({ course }) =
   const handleAiDraftAssignment = async () => {
     const topic = aiTopicPrompt.trim() || title.trim() || `${course.title} applied assignment`;
     setAiDrafting(true);
+    setAiDraftSources([]);
     try {
-      const data = await apiRequest<{ output: string }>('/api/ai/lecturer-assistant', {
-        method: 'POST',
-        body: {
-          toolAction: 'draft_assignment',
-          message: `Draft a university assignment for topic: ${topic}. Total points: ${points}.`,
-          courseContext: getCourseAIContext(course.id),
-        },
-      });
+      const data = unwrapResult(
+        await api.ai.lecturerAssistant(
+          {
+            toolAction: 'draft_assignment',
+            message: `Draft a university assignment for topic: ${topic}. Total points: ${points}.`,
+            courseId: course.id,
+          },
+          generateRequestId()
+        )
+      );
       const parsed = JSON.parse(data.output) as {
         title?: string;
         brief?: string;
@@ -93,6 +96,7 @@ export const CourseAssignmentsTab: React.FC<{ course: Course }> = ({ course }) =
         setCriteria(parsed.rubric);
         setPoints(parsed.rubric.reduce((acc, r) => acc + (r.maxPoints || 0), 0) || points);
       }
+      setAiDraftSources(data.sources ?? []);
       pushToast('AI draft populated — review and edit before publishing', 'info');
     } catch (err) {
       pushToast(err instanceof Error ? err.message : 'AI assignment drafting failed.', 'error');
@@ -181,7 +185,7 @@ export const CourseAssignmentsTab: React.FC<{ course: Course }> = ({ course }) =
                 const created = await addAssignment(course.id, {
                   title: `Interactive Assignment ${courseAssignments.length + 1}`,
                   category: 'Assignments',
-                  dueDate: TODAY_ISO,
+                  dueDate: api.schedule.getTodayIso(),
                   dueTime: '11:59 PM',
                   points: 40,
                   allowedAttempts: 2,
@@ -331,7 +335,7 @@ export const CourseAssignmentsTab: React.FC<{ course: Course }> = ({ course }) =
                     <button
                       type="button"
                       onClick={() =>
-                        navigate({ view: 'grading', courseId: course.id, assignmentId: asg.id })
+                        navigate({ view: 'tugas', tab: 'perlu_dinilai', courseId: course.id, assignmentId: asg.id })
                       }
                       className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-md text-xs font-medium whitespace-nowrap ${
                         queueCount > 0
@@ -352,7 +356,7 @@ export const CourseAssignmentsTab: React.FC<{ course: Course }> = ({ course }) =
 
       {/* Create Assignment + AI Draft Modal */}
       {createOpen && role === 'dosen' && (
-        <div className="fixed inset-0 z-50 bg-gray-900/40 backdrop-blur-xs flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-[var(--scrim)] backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl shadow-xl max-w-2xl w-full max-h-[90vh] flex flex-col overflow-hidden">
             <div className="px-6 py-4 border-b border-[var(--border-subtle)] flex items-center justify-between">
               <h3 className="text-base font-semibold text-[var(--text-ink)]">New Assignment (Tugas)</h3>
@@ -388,6 +392,11 @@ export const CourseAssignmentsTab: React.FC<{ course: Course }> = ({ course }) =
                     {aiDrafting ? 'Drafting...' : 'AI Draft & Rubric'}
                   </button>
                 </div>
+                {aiDraftSources.length > 0 && (
+                  <p className="text-[11px] text-[var(--text-ink-3)]">
+                    Sources: {aiDraftSources.map((s) => s.fileName).join(', ')}
+                  </p>
+                )}
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -521,7 +530,7 @@ export const CourseAssignmentsTab: React.FC<{ course: Course }> = ({ course }) =
                     <button
                       type="button"
                       onClick={() => setCriteria((prev) => prev.filter((_, i) => i !== idx))}
-                      className="p-1 text-[var(--text-ink-3)] hover:text-rose-600"
+                      className="p-1 text-[var(--text-ink-3)] hover:text-[var(--semantic-danger)]"
                     >
                       <X className="w-3.5 h-3.5" />
                     </button>
@@ -551,7 +560,7 @@ export const CourseAssignmentsTab: React.FC<{ course: Course }> = ({ course }) =
 
       {/* Bulk Paper Submission Drawer */}
       {paperAsg && role === 'dosen' && (
-        <div className="fixed inset-0 z-50 bg-gray-900/40 backdrop-blur-xs flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-[var(--scrim)] backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl shadow-xl max-w-lg w-full overflow-hidden">
             <div className="px-5 py-4 border-b border-[var(--border-subtle)] flex items-center justify-between">
               <div>
@@ -641,7 +650,7 @@ export const CourseAssignmentsTab: React.FC<{ course: Course }> = ({ course }) =
         const rate = students.length ? Math.round((submitted.length / students.length) * 100) : 0;
 
         return (
-          <div className="fixed inset-0 z-50 bg-gray-900/40 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="fixed inset-0 z-50 bg-[var(--scrim)] backdrop-blur-xs flex items-center justify-center p-4">
             <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl shadow-xl max-w-md w-full p-6 space-y-4">
               <div className="flex items-start justify-between gap-2">
                 <div>

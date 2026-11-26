@@ -11,19 +11,31 @@ import {
   FileText,
   FolderOpen,
   GraduationCap,
-  Menu,
   MessageCircle,
   Play,
   Plus,
   Radio,
   Search,
   Sparkles,
-  Wrench,
+  Square,
+  Timer,
 } from 'lucide-react';
 import { useLMS } from '../context/LMSContext';
-import { TODAY_ISO } from '../data/seedData';
-import { LECTURER_AVATAR, STUDENT_AVATAR } from './Sidebar';
-import { ThemeToggle } from './ThemeToggle';
+import { api } from '../data/api';
+import {
+  formatFocusHMS,
+  formatFullDate,
+  formatLiveClock,
+  getGreeting,
+  greetingName,
+} from '../utils/formatters';
+import {
+  EmptyState,
+  ErrorState,
+  ForbiddenState,
+  LoadingSkeleton,
+  NotFoundState,
+} from './states';
 
 interface HomeDashboardProps {
   focusActive?: boolean;
@@ -69,7 +81,7 @@ const WEEKDAYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
 export const HomeDashboard: React.FC<HomeDashboardProps> = ({
   focusActive = false,
   focusSeconds = 0,
-  onOpenMobileMenu,
+  onToggleFocus,
 }) => {
   const {
     authUser,
@@ -85,10 +97,12 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
     qaPosts,
     exams,
     students,
+    recommendations,
     currentStudent,
     navigate,
     openChat,
     setSearchOpen,
+    setAssistantOpen,
     getCourseById,
     getStudentSubmission,
     getCourseProgress,
@@ -97,11 +111,18 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
     checkInLiveSession,
     toggleLessonComplete,
     pushToast,
+    workspaceLoading,
+    workspaceError,
+    refreshWorkspace,
   } = useLMS();
 
-  const firstName = (authUser?.name ?? 'User').split(' ')[0];
-  const avatarSrc = role === 'dosen' ? LECTURER_AVATAR : STUDENT_AVATAR;
-  const [avatarFailed, setAvatarFailed] = useState(false);
+  const firstName = greetingName(authUser?.name);
+
+  const [now, setNow] = useState<Date>(() => new Date());
+  useEffect(() => {
+    const id = window.setInterval(() => setNow(new Date()), 1000);
+    return () => window.clearInterval(id);
+  }, []);
 
   // Live countdown seconds for the Cobalt Hero Card (starts at 38m 03s left in live class)
   const [countdownSec, setCountdownSec] = useState(38 * 60 + 3);
@@ -132,10 +153,10 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
   const [calMonth, setCalMonth] = useState(10); // 0-indexed: 10 = November
   const [selectedDay, setSelectedDay] = useState<number | null>(null);
 
-  // Stacked folder cards state (defaults to front card 'feed' expanded)
+  // Stacked folder cards state (defaults to back card 'events' expanded)
   const [activeFolderTab, setActiveFolderTab] = useState<
-    'announcements' | 'materials' | 'feed'
-  >('feed');
+    'events' | 'announcements' | 'materials' | 'feed'
+  >('events');
 
   // Performance card period selector
   const [perfPeriod, setPerfPeriod] = useState<'term' | 'courses'>('term');
@@ -159,6 +180,10 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
   );
   const nextLiveClass = activeLiveSessions[0];
   const primaryCourse = courses[0];
+  const pendingDrafts = useMemo(
+    () => recommendations.filter((r) => r.status === 'pending'),
+    [recommendations]
+  );
 
   const gradingQueue = getNeedsGradingQueue();
 
@@ -270,7 +295,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
           title: ex.title,
           meta: `${c?.code ?? ''} · ${ex.time}`,
           kind: 'exam',
-          onClick: () => navigate({ view: 'course', courseId: ex.courseId, tab: 'overview' }),
+          onClick: () => navigate({ view: 'course', courseId: ex.courseId, tab: 'ringkasan' }),
         });
       }
     }
@@ -313,7 +338,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
     return cells;
   }, [calYear, calMonth]);
 
-  const todayParts = TODAY_ISO.split('-').map(Number);
+  const todayParts = api.schedule.getTodayIso().split('-').map(Number);
   const isTodayCell = (day: number) =>
     todayParts[0] === calYear && todayParts[1] === calMonth + 1 && todayParts[2] === day;
 
@@ -362,9 +387,9 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
         centerLabel: `${graded} of ${total}`,
         centerSub: 'graded',
         segments: [
-          { label: 'Graded', count: graded, color: '#22C55E' },
-          { label: 'To Grade', count: submitted, color: '#8B5CF6' },
-          { label: 'Pending', count: upcoming, color: '#F59E0B' },
+          { label: 'Graded', count: graded, color: 'var(--semantic-success)' },
+          { label: 'To Grade', count: submitted, color: 'var(--semantic-accent)' },
+          { label: 'Pending', count: upcoming, color: 'var(--semantic-warning)' },
         ],
       };
     }
@@ -385,9 +410,9 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
       centerLabel: `${done} of ${total}`,
       centerSub: 'done',
       segments: [
-        { label: 'Graded', count: graded, color: '#22C55E' },
-        { label: 'Submitted', count: submitted, color: '#8B5CF6' },
-        { label: 'Upcoming', count: upcoming, color: '#F59E0B' },
+        { label: 'Graded', count: graded, color: 'var(--semantic-success)' },
+        { label: 'Submitted', count: submitted, color: 'var(--semantic-accent)' },
+        { label: 'Upcoming', count: upcoming, color: 'var(--semantic-warning)' },
       ],
     };
   }, [role, submissions, assignments, getStudentSubmission]);
@@ -398,35 +423,10 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
     role === 'dosen'
       ? [
           {
-            id: 'grade',
-            label: 'Grade Now',
-            icon: ClipboardCheck,
-            featured: true,
-            onClick: () => navigate({ view: 'grading' }),
-          },
-          {
-            id: 'courses',
-            label: 'Courses',
-            icon: BookOpen,
-            onClick: () => navigate({ view: 'courses' }),
-          },
-          {
-            id: 'builder',
-            label: 'Builder',
-            icon: Wrench,
-            onClick: () =>
-              nextLiveClass
-                ? navigate({
-                    view: 'builder',
-                    courseId: nextLiveClass.courseId,
-                    sessionId: nextLiveClass.id,
-                  })
-                : navigate({ view: 'courses' }),
-          },
-          {
-            id: 'live',
-            label: 'Live Class',
+            id: 'start_class',
+            label: 'Mulai kelas',
             icon: Radio,
+            featured: true,
             onClick: () =>
               nextLiveClass
                 ? navigate({
@@ -434,25 +434,43 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                     courseId: nextLiveClass.courseId,
                     sessionId: nextLiveClass.id,
                   })
-                : navigate({ view: 'courses' }),
+                : navigate({ view: 'kelas' }),
           },
           {
-            id: 'files',
-            label: 'Files',
+            id: 'create_task',
+            label: 'Buat tugas',
+            icon: FileText,
+            onClick: () => navigate({ view: 'tugas' }),
+          },
+          {
+            id: 'grade',
+            label: gradingQueue.length > 0 ? `Nilai (${gradingQueue.length})` : 'Nilai jawaban',
+            icon: ClipboardCheck,
+            onClick: () => navigate({ view: 'tugas', tab: 'perlu_dinilai' }),
+          },
+          {
+            id: 'upload_files',
+            label: 'Unggah materi',
             icon: FolderOpen,
-            onClick: () => navigate({ view: 'files' }),
+            onClick: () => navigate({ view: 'berkas' }),
           },
           {
-            id: 'ai',
-            label: 'AI Studio',
+            id: 'review_drafts',
+            label: pendingDrafts.length > 0 ? `Draf (${pendingDrafts.length})` : 'Tinjau draf',
             icon: Sparkles,
-            onClick: () => navigate({ view: 'ai_hub' }),
+            onClick: () => setAssistantOpen(true),
           },
           {
-            id: 'analytics',
-            label: 'Analytics',
+            id: 'courses',
+            label: 'Kelas',
+            icon: BookOpen,
+            onClick: () => navigate({ view: 'kelas' }),
+          },
+          {
+            id: 'wawasan',
+            label: 'Wawasan',
             icon: BarChart3,
-            onClick: () => navigate({ view: 'analytics' }),
+            onClick: () => navigate({ view: 'wawasan' }),
           },
           {
             id: 'live_chat',
@@ -464,7 +482,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
       : [
           {
             id: 'continue',
-            label: 'Continue',
+            label: 'Lanjutkan',
             icon: Play,
             featured: true,
             onClick: () =>
@@ -472,20 +490,20 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                 ? navigate({
                     view: 'course',
                     courseId: nextIncompleteLesson.courseId,
-                    tab: 'overview',
+                    tab: 'ringkasan',
                     openLessonId: nextIncompleteLesson.id,
                   })
-                : navigate({ view: 'courses' }),
+                : navigate({ view: 'kelas' }),
           },
           {
             id: 'courses',
-            label: 'Courses',
+            label: 'Kelas',
             icon: BookOpen,
-            onClick: () => navigate({ view: 'courses' }),
+            onClick: () => navigate({ view: 'kelas' }),
           },
           {
             id: 'assignments',
-            label: 'Assignments',
+            label: 'Tugas',
             icon: FileText,
             onClick: () =>
               urgentAssignment
@@ -494,21 +512,17 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                     courseId: urgentAssignment.courseId,
                     assignmentId: urgentAssignment.id,
                   })
-                : navigate({
-                    view: 'course',
-                    courseId: primaryCourse?.id ?? 'data-101',
-                    tab: 'assignments',
-                  }),
+                : navigate({ view: 'tugas' }),
           },
           {
             id: 'grades',
-            label: 'Grades',
+            label: 'Nilai',
             icon: GraduationCap,
-            onClick: () => navigate({ view: 'grades' }),
+            onClick: () => navigate({ view: 'tugas', tab: 'nilai' }),
           },
           {
             id: 'live',
-            label: 'Live Class',
+            label: 'Jadwal',
             icon: Radio,
             onClick: () =>
               nextLiveClass
@@ -517,29 +531,35 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                     courseId: nextLiveClass.courseId,
                     sessionId: nextLiveClass.id,
                   })
-                : navigate({ view: 'calendar' }),
+                : navigate({ view: 'kelas', showCalendar: true }),
           },
           {
-            id: 'ai',
-            label: 'AI Helper',
+            id: 'practice',
+            label: 'Latihan',
             icon: Sparkles,
-            onClick: () => navigate({ view: 'practice' }),
+            onClick: () => navigate({ view: 'latihan' }),
           },
           {
-            id: 'files',
-            label: 'Files',
+            id: 'materials',
+            label: 'Berkas',
             icon: FolderOpen,
-            onClick: () => navigate({ view: 'files' }),
+            onClick: () =>
+              navigate({
+                view: 'course',
+                courseId: primaryCourse?.id ?? 'data-101',
+                tab: 'berkas',
+              }),
           },
           {
             id: 'questions',
-            label: 'Questions',
+            label: 'Tanya Jawab',
             icon: MessageCircle,
             onClick: () =>
               navigate({
                 view: 'course',
                 courseId: primaryCourse?.id ?? 'data-101',
-                tab: 'qa',
+                tab: 'ringkasan',
+                qaFocus: true,
               }),
           },
         ];
@@ -551,29 +571,29 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
     ? 'Study focus timer running'
     : role === 'dosen'
     ? nextLiveClass
-      ? `${nextLiveClass.title} · ${Object.keys(nextLiveClass.attempts).length}/${students.length} in class`
-      : `${gradingQueue.length} submissions waiting for review`
+      ? `Kelas berikutnya: ${nextLiveClass.title} · ${Object.keys(nextLiveClass.attempts).length}/${students.length} hadir`
+      : `${gradingQueue.length} perlu dinilai · ${pendingDrafts.length} draf AI`
     : nextLiveClass
-    ? `${Math.ceil(countdownSec / 60)} min left in ${heroCourse?.title ?? 'Live Class'}`
+    ? `${Math.ceil(countdownSec / 60)} menit lagi · ${heroCourse?.title ?? 'Kelas Langsung'}`
     : urgentAssignment
-    ? `Due soon: ${urgentAssignment.title}`
-    : 'All caught up for today';
+    ? `Segera dikumpulkan: ${urgentAssignment.title}`
+    : 'Semua tugas hari ini beres';
 
   const heroCtaLabel =
     role === 'dosen'
       ? gradingQueue.length > 0
-        ? `Start Grading (${gradingQueue.length})`
-        : 'Open Live Class'
+        ? `Perlu Dinilai (${gradingQueue.length})`
+        : 'Mulai Kelas'
       : nextLiveClass
-      ? 'Join Live Class'
+      ? 'Masuk Kelas'
       : urgentAssignment
-      ? 'Hand In Now'
-      : 'Browse Courses';
+      ? 'Kumpulkan Tugas'
+      : 'Lihat Kelas';
 
   const handleHeroCta = () => {
     if (role === 'dosen') {
       if (gradingQueue.length > 0) {
-        navigate({ view: 'grading' });
+        navigate({ view: 'tugas', tab: 'perlu_dinilai' });
       } else if (nextLiveClass) {
         navigate({
           view: 'live_class',
@@ -581,7 +601,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
           sessionId: nextLiveClass.id,
         });
       } else {
-        navigate({ view: 'courses' });
+        navigate({ view: 'kelas' });
       }
       return;
     }
@@ -602,7 +622,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
         assignmentId: urgentAssignment.id,
       });
     } else {
-      navigate({ view: 'courses' });
+      navigate({ view: 'kelas' });
     }
   };
 
@@ -668,54 +688,132 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
 
   const featuredMobileCourse = heroCourse ?? courses[0];
 
+  if (workspaceLoading && courses.length === 0) {
+    return (
+      <div className="max-w-6xl mx-auto px-5 sm:px-8 pt-5 pb-12">
+        <LoadingSkeleton variant="dashboard" label="Memuat beranda Anda..." />
+      </div>
+    );
+  }
+
+  if (workspaceError && courses.length === 0) {
+    return (
+      <div className="max-w-4xl mx-auto px-5 sm:px-8 pt-6 pb-12">
+        {workspaceError.code === 'FORBIDDEN' ? (
+          <ForbiddenState onBack={() => navigate({ view: 'kelas' })} />
+        ) : workspaceError.code === 'NOT_FOUND' ? (
+          <NotFoundState onBack={() => void refreshWorkspace()} actionLabel="Muat ulang beranda" />
+        ) : (
+          <ErrorState
+            error={workspaceError}
+            contextLabel="beranda"
+            onRetry={refreshWorkspace}
+          />
+        )}
+      </div>
+    );
+  }
+
+  if (courses.length === 0) {
+    return (
+      <div className="max-w-4xl mx-auto px-5 sm:px-8 pt-6 pb-12 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-baseline sm:justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2.5 min-w-0">
+            <h1 className="text-2xl font-bold tracking-tight text-[var(--text-ink)]">
+              {getGreeting(now)}, {firstName}
+            </h1>
+            {focusActive && (
+              <button
+                type="button"
+                onClick={onToggleFocus}
+                className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[var(--brand-tint)] text-[var(--brand-text)] text-xs font-semibold font-mono-tabular hover:opacity-90 transition-opacity whitespace-nowrap shrink-0"
+              >
+                <Timer className="w-3.5 h-3.5" />
+                <span>{formatFocusHMS(focusSeconds)}</span>
+                <Square className="w-2.5 h-2.5 fill-current ml-0.5" />
+              </button>
+            )}
+          </div>
+          <div className="flex items-center gap-2 text-xs sm:text-[13px] font-medium text-[var(--text-ink-3)] whitespace-nowrap shrink-0">
+            <span className="font-mono-tabular font-semibold text-[var(--text-ink-2)]">
+              {formatLiveClock(now)}
+            </span>
+            <span aria-hidden="true">·</span>
+            <span>{formatFullDate(now)}</span>
+          </div>
+        </div>
+        <p className="text-sm text-[var(--text-ink-2)]">
+          {role === 'dosen' ? 'Belum ada kelas aktif atau jadwal hari ini.' : 'Belum ada kelas yang diikuti semester ini.'}
+        </p>
+        <EmptyState
+          title="Belum ada kelas yang terdaftar"
+          description={
+            role === 'dosen'
+              ? 'Buat kelas pertama Anda di daftar kelas untuk mulai mengatur jadwal hari ini, tugas, dan materi.'
+              : 'Anda belum terdaftar di kelas mana pun, sehingga jadwal kelas hari ini masih kosong.'
+          }
+          icon={BookOpen}
+          action={{
+            label: role === 'dosen' ? 'Buat atau Lihat Kelas' : 'Lihat Daftar Kelas',
+            onClick: () => navigate({ view: 'kelas' }),
+          }}
+        />
+      </div>
+    );
+  }
+
   return (
     <>
       {/* ================================================================
-          MOBILE AIRY CARD STACK (< lg) — Photo-Forward Reference Layout
+          MOBILE AIRY CARD STACK (< lg) - Photo-Forward Reference Layout
       ================================================================ */}
-      <div className="lg:hidden px-5 pt-5 pb-8 space-y-6">
-        {/* Top Row: Circular Avatar + Drawer Trigger */}
-        <div className="flex items-center justify-between">
-          <button
-            type="button"
-            onClick={() => navigate({ view: 'settings' })}
-            className="w-11 h-11 rounded-full overflow-hidden bg-[var(--brand-tint)] text-[var(--brand-text)] font-bold text-sm flex items-center justify-center shadow-[0_6px_18px_rgba(15,23,42,0.1)]"
-          >
-            {!avatarFailed ? (
-              <img
-                src={avatarSrc}
-                alt={authUser?.name ?? 'User'}
-                referrerPolicy="no-referrer"
-                onError={() => setAvatarFailed(true)}
-                className="w-full h-full object-cover"
-              />
-            ) : (
-              authUser?.initials ?? 'LR'
+      <div className="lg:hidden px-5 pt-4 pb-8 space-y-5">
+        {/* Calm Greeting + Clock/Date Heading */}
+        <div className="space-y-1.5">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <h1 className="text-[22px] font-bold tracking-tight text-[var(--text-ink)] leading-[1.2]">
+              {getGreeting(now)}, {firstName}
+            </h1>
+            {focusActive && (
+              <button
+                type="button"
+                onClick={onToggleFocus}
+                className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[var(--brand-tint)] text-[var(--brand-text)] text-xs font-semibold font-mono-tabular hover:opacity-90 transition-opacity whitespace-nowrap shrink-0"
+              >
+                <Timer className="w-3.5 h-3.5" />
+                <span>{formatFocusHMS(focusSeconds)}</span>
+                <Square className="w-2.5 h-2.5 fill-current ml-0.5" />
+              </button>
             )}
-          </button>
-
-          <div className="flex items-center gap-2">
-            <ThemeToggle variant="icon" />
-            <button
-              type="button"
-              onClick={onOpenMobileMenu}
-              aria-label="Open menu"
-              className="w-9 h-9 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] flex items-center justify-center text-[var(--text-ink-2)] hover:text-[var(--text-ink)]"
-            >
-              <Menu className="w-5 h-5" />
-            </button>
           </div>
-        </div>
-
-        {/* Warm 2-Line Greeting */}
-        <div>
-          <h1 className="text-[26px] font-bold tracking-tight text-[var(--text-ink)] leading-[1.2]">
-            Hello {firstName}! <span aria-hidden="true">👋</span>
-            <br />
-            <span className="font-semibold text-[var(--text-ink-2)]">
-              {role === 'dosen' ? 'Ready for class?' : 'Ready to learn?'}
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs font-medium text-[var(--text-ink-3)]">
+            <span className="font-mono-tabular font-semibold text-[var(--text-ink-2)]">
+              {formatLiveClock(now)}
             </span>
-          </h1>
+            <span aria-hidden="true">·</span>
+            <span>{formatFullDate(now)}</span>
+          </div>
+          <p className="text-sm font-medium text-[var(--text-ink-2)]">
+            {role === 'dosen' ? 'Siap mengajar hari ini?' : 'Siap belajar hari ini?'}
+          </p>
+          {role === 'dosen' && (
+            <div className="pt-1.5 flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => navigate({ view: 'tugas', tab: 'perlu_dinilai' })}
+                className="px-3 py-1.5 rounded-full text-xs font-semibold bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-ink)]"
+              >
+                Perlu dinilai: {gradingQueue.length}
+              </button>
+              <button
+                type="button"
+                onClick={() => setAssistantOpen(true)}
+                className="px-3 py-1.5 rounded-full text-xs font-semibold bg-[var(--brand-tint)] text-[var(--brand-text)]"
+              >
+                Draf AI: {pendingDrafts.length}
+              </button>
+            </div>
+          )}
         </div>
 
         {/* Floating White Search Bar */}
@@ -754,7 +852,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                 onClick={() => setCourseFilterId(c.id)}
                 className={`inline-flex items-center gap-2 px-4 py-2 rounded-full text-xs font-semibold transition-all whitespace-nowrap shrink-0 ${
                   active
-                    ? 'bg-[#14181f] dark:bg-[#272e38] dark:border dark:border-[var(--border-strong)] text-white shadow-[0_6px_16px_rgba(15,23,42,0.2)]'
+                    ? 'bg-[var(--control-dark)] dark:border dark:border-[var(--border-strong)] text-[var(--on-control-dark)] shadow-[0_6px_16px_rgba(15,23,42,0.2)]'
                     : 'bg-[var(--bg-surface)] text-[var(--text-ink-2)] shadow-[0_6px_18px_rgba(15,23,42,0.05)]'
                 }`}
               >
@@ -770,21 +868,21 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
 
         {/* Full-Bleed Featured Hero Card with Floating White CTA Pill */}
         {featuredMobileCourse && (
-          <div className="relative h-72 rounded-[28px] overflow-hidden shadow-[0_18px_40px_rgba(15,23,42,0.16)] bg-[#14181f] dark:bg-[#272e38] dark:border dark:border-[var(--border-strong)]">
+          <div className="relative h-72 rounded-[28px] overflow-hidden shadow-[0_18px_40px_rgba(15,23,42,0.16)] bg-[var(--control-dark)] dark:border dark:border-[var(--border-strong)]">
             <img
               src={featuredMobileCourse.coverImage}
               alt={featuredMobileCourse.title}
               referrerPolicy="no-referrer"
               className="w-full h-full object-cover"
             />
-            <div className="absolute inset-0 bg-gradient-to-t from-slate-950/85 via-slate-950/25 to-slate-950/10" />
+            <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/25 to-black/10" />
 
             {/* Top-Right Status Pill */}
             <div className="absolute top-4 right-4 bg-[var(--bg-surface)]/95 backdrop-blur-xs rounded-full px-3.5 py-1.5 shadow-sm flex items-center gap-1.5">
               <span className="font-mono-tabular text-xs font-bold text-[var(--text-ink)]">
                 {nextLiveClass ? `${heroTime.hhmm}` : `${getCourseProgress(featuredMobileCourse.id).percent}%`}
               </span>
-              <span className="text-[11px] font-semibold text-[#22C55E]">
+              <span className="text-[11px] font-semibold text-[var(--semantic-success)]">
                 {nextLiveClass ? 'LIVE' : 'DONE'}
               </span>
             </div>
@@ -813,24 +911,25 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
         {/* 2-Column Visual Course Cards */}
         <section className="space-y-3">
           <div className="flex items-center justify-between">
-            <h2 className="text-base font-bold text-[var(--text-ink)] tracking-tight">Your Courses</h2>
+            <h2 className="text-base font-bold text-[var(--text-ink)] tracking-tight">Kelas Anda</h2>
             <button
               type="button"
-              onClick={() => navigate({ view: 'courses' })}
+              onClick={() => navigate({ view: 'kelas' })}
               className="text-xs font-semibold text-[var(--brand-text)]"
             >
-              See all
+              Semua kelas
             </button>
           </div>
           <div className="grid grid-cols-2 gap-3.5">
             {filteredCourses.map((course) => {
               const prog = getCourseProgress(course.id);
+              const queueCount = getNeedsGradingQueue(course.id).length;
               return (
                 <button
                   key={course.id}
                   type="button"
                   onClick={() =>
-                    navigate({ view: 'course', courseId: course.id, tab: 'overview' })
+                    navigate({ view: 'course', courseId: course.id, tab: 'ringkasan' })
                   }
                   className="bg-[var(--bg-surface)] rounded-[22px] p-2.5 shadow-[0_10px_26px_rgba(15,23,42,0.06)] text-left transition-transform active:scale-[0.98]"
                 >
@@ -842,13 +941,20 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                       className="w-full h-full object-cover"
                     />
                   </div>
-                  <div className="mt-2.5 px-1 flex items-center justify-between gap-2">
-                    <p className="text-xs font-bold text-[var(--text-ink)] truncate">
-                      {course.title}
+                  <div className="mt-2.5 px-1 space-y-0.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-xs font-bold text-[var(--text-ink)] truncate">
+                        {course.title}
+                      </p>
+                      <span className="font-mono-tabular text-[11px] font-semibold text-[var(--brand-text)] shrink-0">
+                        {prog.percent}%
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-[var(--text-ink-3)] truncate">
+                      {role === 'dosen' && queueCount > 0
+                        ? `${queueCount} perlu dinilai`
+                        : `${prog.completed}/${prog.total} modul selesai`}
                     </p>
-                    <span className="font-mono-tabular text-[11px] font-semibold text-[var(--brand-text)] shrink-0">
-                      {prog.percent}%
-                    </span>
                   </div>
                 </button>
               );
@@ -875,7 +981,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                 <span
                   className={`w-5 h-5 rounded-md flex items-center justify-center shrink-0 transition-colors ${
                     task.done
-                      ? 'bg-[#22C55E] text-white'
+                      ? 'bg-[var(--semantic-success-solid)] text-[var(--on-success-solid)]'
                       : 'border-2 border-[var(--border-strong)] bg-[var(--bg-surface)]'
                   }`}
                 >
@@ -897,12 +1003,105 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
       {/* ================================================================
           DESKTOP 3-COLUMN FLOATING BENTO DASHBOARD (lg+)
       ================================================================ */}
-      <div className="hidden lg:block w-full max-w-[1600px] mx-auto px-6 xl:px-8 pt-1 pb-8 space-y-6">
+      <div className="hidden lg:block w-full max-w-[1600px] mx-auto px-6 xl:px-8 pt-4 pb-8 space-y-5">
+        <div className="flex flex-wrap items-baseline justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-3 min-w-0">
+            <h1 className="text-xl xl:text-2xl font-bold tracking-tight text-[var(--text-ink)]">
+              {getGreeting(now)}, {firstName}
+            </h1>
+            {focusActive && (
+              <button
+                type="button"
+                onClick={onToggleFocus}
+                className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[var(--brand-tint)] text-[var(--brand-text)] text-xs font-semibold font-mono-tabular hover:opacity-90 transition-opacity whitespace-nowrap shrink-0"
+              >
+                <Timer className="w-3.5 h-3.5" />
+                <span>{formatFocusHMS(focusSeconds)}</span>
+                <Square className="w-2.5 h-2.5 fill-current ml-0.5" />
+              </button>
+            )}
+          </div>
+          <div className="flex items-center gap-2.5 text-[13px] font-medium text-[var(--text-ink-3)] whitespace-nowrap shrink-0">
+            <span className="font-mono-tabular font-semibold text-[var(--text-ink-2)]">
+              {formatLiveClock(now)}
+            </span>
+            <span aria-hidden="true">·</span>
+            <span>{formatFullDate(now)}</span>
+          </div>
+        </div>
+
+        {role === 'dosen' && (
+          <div className="grid grid-cols-3 gap-4">
+            <button
+              type="button"
+              onClick={() =>
+                nextLiveClass
+                  ? navigate({ view: 'live_class', courseId: nextLiveClass.courseId, sessionId: nextLiveClass.id })
+                  : navigate({ view: 'kelas', showCalendar: true })
+              }
+              className="bento-card px-4 py-3 flex items-center justify-between gap-3 text-left hover:border-[var(--brand-action)]/40 transition-colors"
+            >
+              <div className="min-w-0">
+                <p className="text-[11px] font-semibold uppercase tracking-wide text-[var(--text-ink-3)]">
+                  Kelas Hari Ini
+                </p>
+                <p className="text-sm font-bold text-[var(--text-ink)] truncate mt-0.5">
+                  {nextLiveClass
+                    ? nextLiveClass.title
+                    : activeLiveSessions.length > 0
+                    ? `${activeLiveSessions.length} sesi terjadwal`
+                    : 'Tidak ada kelas hari ini'}
+                </p>
+              </div>
+              <span className="px-2.5 py-1 rounded-full text-[11px] font-semibold bg-[var(--brand-tint)] text-[var(--brand-text)] shrink-0">
+                {nextLiveClass ? 'Berikutnya' : 'Jadwal'}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => navigate({ view: 'tugas', tab: 'perlu_dinilai' })}
+              className="bento-card px-4 py-3 flex items-center justify-between gap-3 text-left hover:border-[var(--brand-action)]/40 transition-colors"
+            >
+              <div className="min-w-0">
+                <p className="text-[11px] font-semibold uppercase tracking-wide text-[var(--text-ink-3)]">
+                  Perlu Dinilai
+                </p>
+                <p className="text-sm font-bold text-[var(--text-ink)] truncate mt-0.5">
+                  {gradingQueue.length} jawaban menunggu koreksi
+                </p>
+              </div>
+              <span className="px-2.5 py-1 rounded-full text-[11px] font-mono-tabular font-bold bg-[var(--semantic-warning-tint)] text-[var(--semantic-warning)] shrink-0">
+                {gradingQueue.length}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setAssistantOpen(true)}
+              className="bento-card px-4 py-3 flex items-center justify-between gap-3 text-left hover:border-[var(--brand-action)]/40 transition-colors"
+            >
+              <div className="min-w-0">
+                <p className="text-[11px] font-semibold uppercase tracking-wide text-[var(--text-ink-3)]">
+                  Draf AI Menunggu Persetujuan
+                </p>
+                <p className="text-sm font-bold text-[var(--text-ink)] truncate mt-0.5">
+                  {pendingDrafts.length > 0
+                    ? `${pendingDrafts.length} draf siap ditinjau`
+                    : 'Buka Asisten AI'}
+                </p>
+              </div>
+              <span className="px-2.5 py-1 rounded-full text-[11px] font-mono-tabular font-bold bg-[var(--brand-tint)] text-[var(--brand-text)] shrink-0">
+                {pendingDrafts.length}
+              </span>
+            </button>
+          </div>
+        )}
         <div className="grid grid-cols-12 gap-5 items-stretch">
           {/* ==================== COLUMN 1: HERO + 2x4 TILES + TASKS ==================== */}
           <div className="col-span-12 lg:col-span-4 flex flex-col gap-5 lg:h-[748px]">
-            {/* 1. Cobalt-Blue Live Hero Card (static height: 184px) */}
-            <section className="relative h-[184px] shrink-0 overflow-hidden rounded-[24px] bg-gradient-to-br from-[#7f1d16] via-[#9b2118] to-[#b3261e] dark:from-[#641611] dark:via-[#8a1e16] dark:to-[#b3261e] text-white p-5 shadow-[0_16px_38px_rgba(127,29,22,0.28)] flex flex-col justify-between">
+            {/* 1. Brand Live Hero Card (static height: 184px) */}
+            <section className="relative h-[184px] shrink-0 overflow-hidden rounded-[24px] bg-gradient-to-br from-[var(--brand-900)] via-[var(--brand-700)] to-[var(--brand-action)] text-white p-5 shadow-[0_16px_38px_rgba(127,29,22,0.28)] flex flex-col justify-between">
               {/* Subtle oversized translucent clock watermark on right */}
               <svg
                 aria-hidden="true"
@@ -935,7 +1134,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                   <button
                     type="button"
                     onClick={handleHeroCta}
-                    className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-slate-900/25 hover:bg-slate-900/35 backdrop-blur-xs text-xs font-semibold text-white transition-colors whitespace-nowrap"
+                    className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-black/25 hover:bg-black/35 backdrop-blur-xs text-xs font-semibold text-white transition-colors whitespace-nowrap"
                   >
                     <Radio className="w-3.5 h-3.5 shrink-0" />
                     <span>{heroCtaLabel}</span>
@@ -969,7 +1168,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                     onClick={tile.onClick}
                     className={`group rounded-[18px] h-full px-1.5 flex flex-col items-center justify-center gap-1.5 transition-all duration-200 hover:-translate-y-0.5 ${
                       tile.featured
-                        ? 'bg-gradient-to-br from-[#b3261e] to-[#7f1d16] dark:from-[#c9342b] dark:to-[#9b2118] text-white shadow-[0_12px_26px_rgba(179,38,30,0.28)]'
+                        ? 'bg-gradient-to-br from-[var(--brand-action)] to-[var(--brand-900)] text-white shadow-[0_12px_26px_rgba(179,38,30,0.28)]'
                         : 'bg-[var(--bg-surface)] text-[var(--text-ink-2)] shadow-[0_8px_22px_rgba(15,23,42,0.05)] hover:shadow-[0_12px_28px_rgba(15,23,42,0.09)]'
                     }`}
                   >
@@ -979,7 +1178,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                       }`}
                     />
                     <span
-                      className={`text-[11px] font-semibold tracking-tight truncate max-w-full ${
+                      className={`text-[10.5px] font-semibold tracking-tight leading-[1.15] text-center line-clamp-2 max-w-full ${
                         tile.featured ? 'text-white' : 'text-[var(--text-ink-2)]'
                       }`}
                     >
@@ -1036,7 +1235,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                         <span
                           className={`w-4 h-4 rounded-[5px] flex items-center justify-center shrink-0 transition-colors ${
                             task.done
-                              ? 'bg-[#22C55E] text-white'
+                              ? 'bg-[var(--semantic-success-solid)] text-[var(--on-success-solid)]'
                               : 'border-[1.5px] border-[var(--border-strong)] group-hover:border-[var(--brand-action)] bg-[var(--bg-surface)]'
                           }`}
                         >
@@ -1059,7 +1258,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                             navigate({
                               view: 'course',
                               courseId: task.courseId!,
-                              tab: 'overview',
+                              tab: 'ringkasan',
                               openLessonId: task.id,
                             })
                           }
@@ -1113,57 +1312,57 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
           {/* ==================== COLUMN 2: CALENDAR + STACKED FOLDER TABS ==================== */}
           <div className="col-span-12 lg:col-span-4 lg:h-[748px]">
             <section className="bento-card h-full overflow-hidden flex flex-col">
-              {/* Top: Inline Monthly Mini-Calendar & Upcoming List */}
-              <div className="p-5 pb-3 flex-1 min-h-0 flex flex-col gap-3.5">
+              {/* Top: Compact Monthly Mini-Calendar */}
+              <div className="px-4 pt-3.5 pb-2.5 shrink-0 flex flex-col gap-2">
                 <div className="flex items-center justify-between shrink-0">
                   <h2 className="text-[15px] font-bold text-[var(--text-ink)] tracking-tight">
                     Events & Deadlines
                   </h2>
                   <button
                     type="button"
-                    onClick={() => navigate({ view: 'calendar' })}
+                    onClick={() => navigate({ view: 'kelas', showCalendar: true })}
                     className="text-xs font-semibold text-[var(--brand-text)] hover:underline"
                   >
-                    Full calendar
+                    Kalender penuh
                   </button>
                 </div>
 
                 {/* Month Selector */}
-                <div className="flex items-center justify-center gap-5">
+                <div className="flex items-center justify-center gap-4">
                   <button
                     type="button"
                     onClick={() => shiftMonth(-1)}
                     aria-label="Previous month"
-                    className="p-1 rounded-lg text-[var(--text-ink-3)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-3)]"
+                    className="p-0.5 rounded-lg text-[var(--text-ink-3)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-3)]"
                   >
                     <ChevronLeft className="w-4 h-4" />
                   </button>
-                  <span className="text-xs font-semibold text-[var(--text-ink-2)] min-w-[110px] text-center">
+                  <span className="text-xs font-semibold text-[var(--text-ink-2)] min-w-[106px] text-center">
                     {MONTH_NAMES[calMonth]} {calYear}
                   </span>
                   <button
                     type="button"
                     onClick={() => shiftMonth(1)}
                     aria-label="Next month"
-                    className="p-1 rounded-lg text-[var(--text-ink-3)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-3)]"
+                    className="p-0.5 rounded-lg text-[var(--text-ink-3)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-3)]"
                   >
                     <ChevronRight className="w-4 h-4" />
                   </button>
                 </div>
 
-                {/* Day Grid */}
+                {/* Compact Day Grid */}
                 <div>
-                  <div className="grid grid-cols-7 text-center mb-2">
+                  <div className="grid grid-cols-7 text-center mb-1">
                     {WEEKDAYS.map((d) => (
                       <span
                         key={d}
-                        className="text-[11px] font-medium text-[var(--text-ink-3)] lowercase"
+                        className="text-[10.5px] font-medium text-[var(--text-ink-3)] lowercase"
                       >
                         {d}
                       </span>
                     ))}
                   </div>
-                  <div className="grid grid-cols-7 gap-y-1.5 text-center">
+                  <div className="grid grid-cols-7 gap-y-0.5 text-center">
                     {calendarCells.map((day, idx) => {
                       if (day === null) return <span key={`empty-${idx}`} />;
                       const hasEvent = eventDaysSet.has(day);
@@ -1176,7 +1375,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                             onClick={() =>
                               setSelectedDay((prev) => (prev === day ? null : day))
                             }
-                            className={`w-8 h-8 rounded-full text-xs font-medium font-mono-tabular flex items-center justify-center transition-all ${
+                            className={`w-7 h-7 rounded-full text-[11px] font-medium font-mono-tabular flex items-center justify-center transition-all ${
                               selected
                                 ? 'bg-[var(--brand-action)] text-white font-semibold shadow-[0_4px_12px_rgba(37,99,235,0.35)]'
                                 : hasEvent
@@ -1193,89 +1392,44 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                     })}
                   </div>
                 </div>
-
-                {/* Upcoming Dated Items (internal scroll keeps calendar card static) */}
-                <div className="flex-1 min-h-0 overflow-y-auto space-y-1.5 pr-1">
-                  {selectedDay !== null && (
-                    <div className="flex items-center justify-between text-[11px] text-[var(--text-ink-3)] px-1">
-                      <span>
-                        Showing {MONTH_NAMES[calMonth]} {selectedDay}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => setSelectedDay(null)}
-                        className="text-[var(--brand-text)] font-semibold hover:underline"
-                      >
-                        Show all
-                      </button>
-                    </div>
-                  )}
-                  {visibleEvents.length === 0 ? (
-                    <p className="py-3 text-center text-xs text-[var(--text-ink-3)]">
-                      No scheduled items on this day.
-                    </p>
-                  ) : (
-                    visibleEvents.map((ev, idx) => (
-                      <button
-                        key={ev.id}
-                        type="button"
-                        onClick={ev.onClick}
-                        className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-2xl text-left transition-colors ${
-                          idx === 0
-                            ? 'bg-[var(--brand-tint-soft)] text-[var(--text-ink)] hover:bg-[var(--brand-tint)]/70'
-                            : 'hover:bg-[var(--bg-surface-2)] text-[var(--text-ink-2)]'
-                        }`}
-                      >
-                        <span
-                          className={`w-7 h-7 rounded-full text-[11px] font-bold font-mono-tabular flex items-center justify-center shrink-0 ${
-                            idx === 0
-                              ? 'bg-[var(--bg-surface)] text-[var(--brand-text)] shadow-xs'
-                              : 'border border-[var(--border-strong)] text-[var(--text-ink-2)]'
-                          }`}
-                        >
-                          {ev.day}
-                        </span>
-                        <div className="min-w-0 flex-1">
-                          <p
-                            className={`text-xs font-semibold truncate ${
-                              idx === 0 ? 'text-[var(--brand-text)]' : 'text-[var(--text-ink-2)]'
-                            }`}
-                          >
-                            {ev.title}
-                          </p>
-                          <p className="text-[11px] text-[var(--text-ink-3)] truncate">{ev.meta}</p>
-                        </div>
-                      </button>
-                    ))
-                  )}
-                </div>
               </div>
 
-              {/* Bottom: Interactive 3-Card Overlapping Stacked Deck (static height) */}
-              <div className="shrink-0 pt-1 bg-[#F8FAFC]">
+              {/* Bottom: Interactive 4-Card Overlapping Stacked Deck (flex-fills remaining column height) */}
+              <div className="flex-1 min-h-0 flex flex-col pt-1 bg-[var(--bg-canvas)]">
                 {(
                   [
+                    {
+                      id: 'events' as const,
+                      label: 'EVENTS',
+                      count: visibleEvents.length,
+                      cardBg: 'bg-[var(--semantic-warning-tint)]',
+                      borderCls: 'border-[var(--semantic-warning)]/30',
+                      titleCls: 'text-[var(--semantic-warning)]',
+                      countCls: 'text-[var(--semantic-warning)]/80',
+                      dividerCls: 'divide-[var(--semantic-warning)]/20',
+                      zCls: 'z-10',
+                    },
                     {
                       id: 'announcements' as const,
                       label: 'ANNOUNCEMENTS',
                       count: announcements.length,
-                      cardBg: 'bg-[#ECFDF5]',
-                      borderCls: 'border-[var(--semantic-success)]/30/80',
-                      titleCls: 'text-[#15803D]',
-                      countCls: 'text-[var(--semantic-success)]/75',
-                      dividerCls: 'divide-emerald-200/50',
-                      zCls: 'z-10',
+                      cardBg: 'bg-[var(--semantic-success-tint)]',
+                      borderCls: 'border-[var(--semantic-success)]/30',
+                      titleCls: 'text-[var(--semantic-success)]',
+                      countCls: 'text-[var(--semantic-success)]/80',
+                      dividerCls: 'divide-[var(--semantic-success)]/20',
+                      zCls: 'z-20',
                     },
                     {
                       id: 'materials' as const,
                       label: 'NEW MATERIALS',
                       count: recentFiles.length,
-                      cardBg: 'bg-[#EFF6FF]',
-                      borderCls: 'border-[var(--semantic-info)]/30/80',
-                      titleCls: 'text-[var(--brand-text)]',
-                      countCls: 'text-[var(--brand-text)]/75',
-                      dividerCls: 'divide-sky-200/60',
-                      zCls: 'z-20',
+                      cardBg: 'bg-[var(--semantic-info-tint)]',
+                      borderCls: 'border-[var(--semantic-info)]/30',
+                      titleCls: 'text-[var(--semantic-info)]',
+                      countCls: 'text-[var(--semantic-info)]/80',
+                      dividerCls: 'divide-[var(--semantic-info)]/20',
+                      zCls: 'z-30',
                     },
                     {
                       id: 'feed' as const,
@@ -1283,22 +1437,24 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                       count: qaPosts.length,
                       cardBg: 'bg-[var(--bg-surface)]',
                       borderCls: 'border-[var(--brand-action)]/25',
-                      titleCls: 'text-[#1E3A8A]',
+                      titleCls: 'text-[var(--brand-text)]',
                       countCls: 'text-[var(--text-ink-3)]',
                       dividerCls: 'divide-[var(--border-subtle)]',
-                      zCls: 'z-30',
+                      zCls: 'z-40',
                     },
                   ] as const
                 ).map((card, cardIdx) => {
                   const isOpen = activeFolderTab === card.id;
-                  const isLast = cardIdx === 2;
+                  const isLast = cardIdx === 3;
 
                   return (
                     <div
                       key={card.id}
-                      className={`relative ${card.zCls} ${card.cardBg} border-t ${
+                      className={`relative flex flex-col ${card.zCls} ${card.cardBg} border-t ${
                         card.borderCls
                       } rounded-t-[20px] transition-shadow duration-300 ${
+                        isOpen ? 'lg:flex-1 lg:min-h-0' : 'shrink-0'
+                      } ${
                         cardIdx > 0
                           ? '-mt-3 shadow-[0_-6px_18px_rgba(15,23,42,0.06)]'
                           : ''
@@ -1308,7 +1464,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                         type="button"
                         onClick={() => setActiveFolderTab(card.id)}
                         aria-expanded={isOpen}
-                        className={`w-full text-left px-5 flex items-center justify-between transition-colors cursor-pointer ${
+                        className={`w-full shrink-0 text-left px-5 flex items-center justify-between transition-colors cursor-pointer rounded-t-[20px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--brand-action)] ${
                           isOpen
                             ? 'pt-3 pb-1.5'
                             : isLast
@@ -1328,20 +1484,77 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                         </span>
                       </button>
 
-                      {/* Smooth expanding/collapsing card body with static 152px content viewport */}
+                      {/* Smooth expanding/collapsing card body; flex-fills remaining height on lg+ */}
                       <div
                         className={`grid transition-[grid-template-rows,opacity] duration-300 ease-out ${
                           isOpen
-                            ? 'grid-rows-[1fr] opacity-100'
+                            ? 'grid-rows-[1fr] opacity-100 lg:flex-1 lg:min-h-0'
                             : 'grid-rows-[0fr] opacity-0 pointer-events-none'
                         }`}
                       >
-                        <div className="overflow-hidden">
+                        <div className="overflow-hidden min-h-0">
                           <div
-                            className={`px-5 h-[152px] overflow-y-auto ${
+                            className={`px-5 h-[220px] lg:h-full overflow-y-auto ${
                               isLast ? 'pb-3' : 'pb-5'
                             } divide-y ${card.dividerCls}`}
                           >
+                            {card.id === 'events' && (
+                              <div className="space-y-1.5 pt-1">
+                                {selectedDay !== null && (
+                                  <div className="flex items-center justify-between text-[11px] text-[var(--text-ink-3)] px-1 pb-0.5">
+                                    <span>
+                                      Showing {MONTH_NAMES[calMonth]} {selectedDay}
+                                    </span>
+                                    <button
+                                      type="button"
+                                      onClick={() => setSelectedDay(null)}
+                                      className="text-[var(--brand-text)] font-semibold hover:underline"
+                                    >
+                                      Show all
+                                    </button>
+                                  </div>
+                                )}
+                                {visibleEvents.length === 0 ? (
+                                  <p className="py-3 text-center text-xs text-[var(--semantic-warning)]/80">
+                                    No scheduled items on this day.
+                                  </p>
+                                ) : (
+                                  visibleEvents.map((ev, idx) => (
+                                    <button
+                                      key={ev.id}
+                                      type="button"
+                                      onClick={ev.onClick}
+                                      className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-2xl text-left transition-colors ${
+                                        idx === 0
+                                          ? 'bg-[var(--bg-surface)] text-[var(--text-ink)] hover:bg-[var(--bg-surface)]/80 shadow-2xs'
+                                          : 'hover:bg-[var(--bg-surface)]/60 text-[var(--text-ink-2)]'
+                                      }`}
+                                    >
+                                      <span
+                                        className={`w-7 h-7 rounded-full text-[11px] font-bold font-mono-tabular flex items-center justify-center shrink-0 ${
+                                          idx === 0
+                                            ? 'bg-[var(--brand-tint)] text-[var(--brand-text)]'
+                                            : 'border border-[var(--semantic-warning)]/35 bg-[var(--bg-surface)]/60 text-[var(--text-ink-2)]'
+                                        }`}
+                                      >
+                                        {ev.day}
+                                      </span>
+                                      <div className="min-w-0 flex-1">
+                                        <p
+                                          className={`text-xs font-semibold truncate ${
+                                            idx === 0 ? 'text-[var(--brand-text)]' : 'text-[var(--text-ink-2)]'
+                                          }`}
+                                        >
+                                          {ev.title}
+                                        </p>
+                                        <p className="text-[11px] text-[var(--text-ink-3)] truncate">{ev.meta}</p>
+                                      </div>
+                                    </button>
+                                  ))
+                                )}
+                              </div>
+                            )}
+
                             {card.id === 'announcements' &&
                               (recentAnnouncements.length === 0 ? (
                                 <p className="py-3 text-xs text-[var(--semantic-success)]/70">
@@ -1356,12 +1569,12 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                                       navigate({
                                         view: 'course',
                                         courseId: ann.courseId,
-                                        tab: 'overview',
+                                        tab: 'ringkasan',
                                       })
                                     }
                                     className="w-full py-2.5 text-left group"
                                   >
-                                    <p className="text-xs font-semibold text-[var(--text-ink-2)] group-hover:text-[#15803D] truncate">
+                                    <p className="text-xs font-semibold text-[var(--text-ink-2)] group-hover:text-[var(--semantic-success)] truncate">
                                       {ann.title}
                                     </p>
                                     <p className="text-[11px] text-[var(--text-ink-3)] truncate mt-0.5">
@@ -1381,7 +1594,11 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                                   <button
                                     key={f.id}
                                     type="button"
-                                    onClick={() => navigate({ view: 'files' })}
+                                    onClick={() =>
+                                      role === 'dosen'
+                                        ? navigate({ view: 'berkas' })
+                                        : navigate({ view: 'course', courseId: f.courseId, tab: 'berkas' })
+                                    }
                                     className="w-full py-2.5 text-left group flex items-center justify-between gap-2"
                                   >
                                     <div className="min-w-0">
@@ -1413,7 +1630,8 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                                       navigate({
                                         view: 'course',
                                         courseId: post.courseId,
-                                        tab: 'qa',
+                                        tab: 'ringkasan',
+                                        qaFocus: true,
                                       })
                                     }
                                     className="w-full py-2.5 text-left group"
@@ -1451,7 +1669,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                     navigate({
                       view: 'course',
                       courseId: primaryCourse?.id ?? 'data-101',
-                      tab: role === 'dosen' ? 'roster' : 'overview',
+                      tab: role === 'dosen' ? 'mahasiswa' : 'ringkasan',
                     })
                   }
                   className="text-[11px] font-semibold text-[var(--text-ink-3)] hover:text-[var(--brand-text)]"
@@ -1476,7 +1694,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                       cy="68"
                       r={ringRadius}
                       fill="none"
-                      stroke="#22C55E"
+                      stroke="var(--semantic-success-solid)"
                       strokeWidth="10"
                       strokeLinecap="round"
                       strokeDasharray={`${attendanceDash} ${ringCircumference}`}
@@ -1491,7 +1709,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
 
                 <div className="mt-2.5 w-full flex items-center justify-center gap-6 text-xs font-medium text-[var(--text-ink-2)]">
                   <span className="inline-flex items-center gap-1.5">
-                    <span className="w-3 h-3 rounded-full border-[3px] border-[#22C55E] bg-[var(--bg-surface)]" />
+                    <span className="w-3 h-3 rounded-full border-[3px] border-[var(--semantic-success-solid)] bg-[var(--bg-surface)]" />
                     <span>Present</span>
                     <span className="font-mono-tabular text-[var(--text-ink-3)]">
                       ({attendanceStats.present})
@@ -1519,12 +1737,8 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                   onClick={() =>
                     navigate(
                       role === 'dosen'
-                        ? { view: 'grading' }
-                        : {
-                            view: 'course',
-                            courseId: primaryCourse?.id ?? 'data-101',
-                            tab: 'assignments',
-                          }
+                        ? { view: 'tugas', tab: 'perlu_dinilai' }
+                        : { view: 'tugas' }
                     )
                   }
                   className="text-[11px] font-semibold text-[var(--text-ink-3)] hover:text-[var(--brand-text)]"
@@ -1614,7 +1828,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                       key={row.id}
                       type="button"
                       onClick={() =>
-                        navigate({ view: 'course', courseId: row.id, tab: 'grades' })
+                        navigate({ view: 'course', courseId: row.id, tab: 'nilai' })
                       }
                       className="w-full text-left group space-y-1"
                     >
@@ -1645,11 +1859,15 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                 <button
                   type="button"
                   onClick={() =>
-                    navigate({ view: role === 'dosen' ? 'analytics' : 'grades' })
+                    navigate(
+                      role === 'dosen'
+                        ? { view: 'wawasan' }
+                        : { view: 'tugas', tab: 'nilai' }
+                    )
                   }
                   className="inline-flex items-center gap-1 text-xs font-semibold text-[var(--brand-text)] hover:underline"
                 >
-                  <span>{role === 'dosen' ? 'Open Analytics' : 'Full Grades'}</span>
+                  <span>{role === 'dosen' ? 'Buka Wawasan' : 'Semua Nilai'}</span>
                   <ArrowRight className="w-3.5 h-3.5" />
                 </button>
               </div>
@@ -1664,7 +1882,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
           <div className="flex flex-wrap items-center justify-between gap-4">
             <div className="flex flex-wrap items-center gap-3">
               <h2 className="text-lg font-bold text-[var(--text-ink)] tracking-tight mr-2">
-                Your Courses
+                Kelas Anda
               </h2>
               <button
                 type="button"
@@ -1675,7 +1893,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                     : 'bg-[var(--bg-surface)] text-[var(--text-ink-2)] shadow-[0_6px_18px_rgba(15,23,42,0.05)] hover:text-[var(--text-ink)]'
                 }`}
               >
-                All
+                Semua
               </button>
               {courses.map((course) => {
                 const active = courseFilterId === course.id;
@@ -1686,7 +1904,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                     onClick={() => setCourseFilterId(course.id)}
                     className={`inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full text-xs font-semibold transition-all whitespace-nowrap ${
                       active
-                        ? 'bg-[#14181f] dark:bg-[#272e38] dark:border dark:border-[var(--border-strong)] text-white shadow-[0_6px_16px_rgba(15,23,42,0.22)]'
+                        ? 'bg-[var(--control-dark)] dark:bg-[var(--bg-surface-3)] dark:border dark:border-[var(--border-strong)] text-[var(--on-control-dark)] shadow-[0_6px_16px_rgba(15,23,42,0.22)]'
                         : 'bg-[var(--bg-surface)] text-[var(--text-ink-2)] shadow-[0_6px_18px_rgba(15,23,42,0.05)] hover:text-[var(--text-ink)]'
                     }`}
                   >
@@ -1702,10 +1920,10 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
 
             <button
               type="button"
-              onClick={() => navigate({ view: 'courses' })}
+              onClick={() => navigate({ view: 'kelas' })}
               className="inline-flex items-center gap-1 text-xs font-semibold text-[var(--brand-text)] hover:underline whitespace-nowrap"
             >
-              <span>All courses</span>
+              <span>Semua kelas</span>
               <ArrowRight className="w-3.5 h-3.5" />
             </button>
           </div>
@@ -1714,12 +1932,18 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
             {filteredCourses.map((course) => {
               const prog = getCourseProgress(course.id);
               const queueCount = getNeedsGradingQueue(course.id).length;
+              const healthText =
+                role === 'dosen'
+                  ? queueCount > 0
+                    ? `${course.code} · ${queueCount} perlu dinilai`
+                    : `${course.code} · ${prog.percent}% selesai`
+                  : `${course.code} · ${prog.completed}/${prog.total} modul`;
               return (
                 <button
                   key={course.id}
                   type="button"
                   onClick={() =>
-                    navigate({ view: 'course', courseId: course.id, tab: 'overview' })
+                    navigate({ view: 'course', courseId: course.id, tab: 'ringkasan' })
                   }
                   className="group bg-[var(--bg-surface)] rounded-[24px] p-3.5 h-[244px] shadow-[0_12px_32px_rgba(15,23,42,0.06)] hover:shadow-[0_16px_38px_rgba(15,23,42,0.1)] hover:-translate-y-0.5 transition-all text-left flex flex-col justify-between"
                 >
@@ -1737,7 +1961,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                         {course.title}
                       </h3>
                       <p className="text-[11px] text-[var(--text-ink-3)] font-medium truncate mt-0.5">
-                        {course.code} · {course.scheduleLabel}
+                        {healthText}
                       </p>
                     </div>
                     <span className="font-mono-tabular text-sm font-bold text-[var(--brand-text)] shrink-0">

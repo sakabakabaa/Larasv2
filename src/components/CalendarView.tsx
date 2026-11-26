@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { Calendar as CalendarIcon, Clock, Radio } from 'lucide-react';
 import { useLMS } from '../context/LMSContext';
-import { TODAY_ISO } from '../data/seedData';
+import { api } from '../data/api';
 
 interface CalItem {
   id: string;
@@ -14,10 +14,14 @@ interface CalItem {
   onClick: () => void;
 }
 
-export const CalendarView: React.FC = () => {
+export const CalendarView: React.FC<{
+  embedded?: boolean;
+  filterCourseId?: string;
+}> = ({ embedded = false, filterCourseId }) => {
   const { courses, assignments, exams, liveSessions, navigate } = useLMS();
   const [viewMode, setViewMode] = useState<'week' | 'month'>('week');
-  const [courseFilter, setCourseFilter] = useState<string>('all');
+  const [courseFilter, setCourseFilter] = useState<string>(filterCourseId ?? 'all');
+  const effectiveCourseFilter = filterCourseId ?? courseFilter;
 
   const items = useMemo<CalItem[]>(() => {
     const out: CalItem[] = [];
@@ -26,7 +30,7 @@ export const CalendarView: React.FC = () => {
     for (const ls of liveSessions) {
       const c = courseMap.get(ls.courseId);
       if (!c) continue;
-      if (courseFilter !== 'all' && c.id !== courseFilter) continue;
+      if (effectiveCourseFilter !== 'all' && c.id !== effectiveCourseFilter) continue;
       out.push({
         id: ls.id,
         date: ls.scheduledDate,
@@ -42,12 +46,12 @@ export const CalendarView: React.FC = () => {
     for (const asg of assignments) {
       const c = courseMap.get(asg.courseId);
       if (!c) continue;
-      if (courseFilter !== 'all' && c.id !== courseFilter) continue;
+      if (effectiveCourseFilter !== 'all' && c.id !== effectiveCourseFilter) continue;
       out.push({
         id: asg.id,
         date: asg.dueDate,
         time: asg.dueTime,
-        title: `Due: ${asg.title}`,
+        title: `Tenggat: ${asg.title}`,
         courseCode: c.code,
         accentColor: c.accentColor,
         kind: 'assignment',
@@ -58,57 +62,61 @@ export const CalendarView: React.FC = () => {
     for (const ex of exams) {
       const c = courseMap.get(ex.courseId);
       if (!c) continue;
-      if (courseFilter !== 'all' && c.id !== courseFilter) continue;
+      if (effectiveCourseFilter !== 'all' && c.id !== effectiveCourseFilter) continue;
       out.push({
         id: ex.id,
         date: ex.date,
         time: ex.time,
-        title: `Exam: ${ex.title} (${ex.room})`,
+        title: `Ujian: ${ex.title} (${ex.room})`,
         courseCode: c.code,
         accentColor: c.accentColor,
         kind: 'exam',
-        onClick: () => navigate({ view: 'course', courseId: c.id, tab: 'overview' }),
+        onClick: () => navigate({ view: 'course', courseId: c.id, tab: 'ringkasan' }),
       });
     }
 
     return out.sort((a, b) => a.date.localeCompare(b.date));
-  }, [courses, assignments, exams, liveSessions, courseFilter, navigate]);
+  }, [courses, assignments, exams, liveSessions, effectiveCourseFilter, navigate]);
 
   const weekDays = [
-    { iso: '2026-10-12', label: 'Mon, Oct 12' },
-    { iso: '2026-10-13', label: 'Tue, Oct 13 (Today)' },
-    { iso: '2026-10-14', label: 'Wed, Oct 14' },
-    { iso: '2026-10-15', label: 'Thu, Oct 15' },
-    { iso: '2026-10-16', label: 'Fri, Oct 16' },
-    { iso: '2026-10-17', label: 'Sat, Oct 17' },
-    { iso: '2026-10-18', label: 'Sun, Oct 18' },
+    { iso: '2026-10-12', label: 'Sen, 12 Okt' },
+    { iso: '2026-10-13', label: 'Sel, 13 Okt' },
+    { iso: '2026-10-14', label: 'Rab, 14 Okt' },
+    { iso: '2026-10-15', label: 'Kam, 15 Okt' },
+    { iso: '2026-10-16', label: 'Jum, 16 Okt' },
+    { iso: '2026-10-17', label: 'Sab, 17 Okt' },
+    { iso: '2026-10-18', label: 'Min, 18 Okt' },
   ];
 
   return (
-    <div className="max-w-6xl mx-auto px-5 sm:px-8 py-8 space-y-6">
+    <div className={embedded ? 'space-y-4' : 'max-w-6xl mx-auto px-5 sm:px-8 py-8 space-y-6'}>
       <header className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
-          <p className="text-xs font-medium uppercase tracking-wider text-[var(--text-ink-3)]">
-            October 2026 · Kalender
-          </p>
-          <h1 className="text-2xl font-semibold tracking-tight text-[var(--text-ink)] mt-1">
-            Scheduled classes & deadlines
-          </h1>
+          {!embedded && (
+            <p className="text-xs font-medium uppercase tracking-wider text-[var(--text-ink-3)]">
+              Kalender Akademik
+            </p>
+          )}
+          <h2 className={`${embedded ? 'text-base font-semibold' : 'text-2xl font-semibold mt-1'} tracking-tight text-[var(--text-ink)]`}>
+            Jadwal kelas & tenggat tugas
+          </h2>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <select
-            value={courseFilter}
-            onChange={(e) => setCourseFilter(e.target.value)}
-            className="px-3 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-medium text-[var(--text-ink-2)]"
-          >
-            <option value="all">All courses</option>
-            {courses.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.code}
-              </option>
-            ))}
-          </select>
+          {!filterCourseId && (
+            <select
+              value={courseFilter}
+              onChange={(e) => setCourseFilter(e.target.value)}
+              className="px-3 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-medium text-[var(--text-ink-2)]"
+            >
+              <option value="all">Semua kelas</option>
+              {courses.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.code}
+                </option>
+              ))}
+            </select>
+          )}
 
           <div className="inline-flex rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-0.5 text-xs">
             <button
@@ -118,7 +126,7 @@ export const CalendarView: React.FC = () => {
                 viewMode === 'week' ? 'bg-[var(--brand-action)] text-white' : 'text-[var(--text-ink-2)]'
               }`}
             >
-              This Week
+              Minggu Ini
             </button>
             <button
               type="button"
@@ -127,7 +135,7 @@ export const CalendarView: React.FC = () => {
                 viewMode === 'month' ? 'bg-[var(--brand-action)] text-white' : 'text-[var(--text-ink-2)]'
               }`}
             >
-              All Upcoming
+              Semua Mendatang
             </button>
           </div>
         </div>
@@ -137,12 +145,12 @@ export const CalendarView: React.FC = () => {
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
           {weekDays.map((day) => {
             const dayItems = items.filter((it) => it.date === day.iso);
-            const isToday = day.iso === TODAY_ISO;
+            const isToday = day.iso === api.schedule.getTodayIso();
             return (
               <div
                 key={day.iso}
                 className={`bg-[var(--bg-surface)] rounded-xl border p-4 space-y-3 ${
-                  isToday ? 'border-[var(--brand-action)]/25 ring-1 ring-indigo-100' : 'border-[var(--border-subtle)]'
+                  isToday ? 'border-[var(--brand-action)]/40 ring-1 ring-[var(--brand-action)]/25' : 'border-[var(--border-subtle)]'
                 }`}
               >
                 <div className="flex items-center justify-between">

@@ -129,14 +129,14 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
           onClick={() =>
             navigate(
               authUser
-                ? { view: 'course', courseId: course.id, tab: 'assignments' }
+                ? { view: 'tugas', courseId: course.id }
                 : { view: 'login' }
             )
           }
           className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--text-ink-2)] hover:text-[var(--text-ink)]"
         >
           <ArrowLeft className="w-4 h-4" />
-          {authUser ? `Back to ${course.code} Assignments` : 'Sign in to LARAS'}
+          {authUser ? `Back to ${course.code} Tugas` : 'Sign in to LARAS'}
         </button>
 
         {viaToken && (
@@ -197,7 +197,7 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
             <button
               type="button"
               onClick={() =>
-                navigate({ view: 'grading', courseId: course.id, assignmentId: assignment.id })
+                navigate({ view: 'tugas', tab: 'perlu_dinilai', courseId: course.id, assignmentId: assignment.id })
               }
               className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-medium bg-[var(--brand-action)] text-white hover:bg-[var(--brand-action-hover)] whitespace-nowrap"
             >
@@ -367,7 +367,7 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
                       <button
                         type="button"
                         onClick={() => markFeedbackRead(submission.id, true)}
-                        className="px-2.5 py-1 rounded-md text-xs font-medium bg-emerald-700 text-white hover:bg-emerald-800"
+                        className="px-2.5 py-1 rounded-md text-xs font-medium bg-[var(--semantic-success-solid)] text-[var(--on-success-solid)] hover:bg-[var(--semantic-success-solid-hover)]"
                       >
                         Apply & Act On
                       </button>
@@ -380,8 +380,17 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
 
           {/* Unreleased Grade Notice (Never reveals unpublished score!) */}
           {role === 'mahasiswa' && submission?.status === 'graded' && !submission.released && (
-            <div className="p-4 rounded-xl bg-[var(--brand-tint-soft)] border border-[var(--brand-action)]/25/80 text-xs text-[var(--text-ink)]">
-              Your work has been received and is currently being reviewed. Your grade and feedback will appear here once released by your lecturer.
+            <div
+              role="status"
+              className="p-4 rounded-xl bg-[var(--semantic-info-tint)] border border-[var(--semantic-info)]/30 text-xs text-[var(--text-ink)] flex items-start gap-2.5"
+            >
+              <Clock className="w-4 h-4 text-[var(--semantic-info)] shrink-0 mt-0.5" aria-hidden="true" />
+              <div>
+                <p className="font-semibold text-[var(--text-ink)]">Nilai masih tersembunyi</p>
+                <p className="text-[var(--text-ink-2)] mt-0.5">
+                  Tugas Anda sudah diterima dan sedang ditinjau dosen. Nilai dan umpan balik akan muncul di sini setelah dosen menerbitkannya.
+                </p>
+              </div>
             </div>
           )}
 
@@ -475,7 +484,7 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
                       onClick={toggleRecording}
                       className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-medium transition-colors ${
                         recording
-                          ? 'bg-rose-600 text-white hover:bg-rose-700'
+                          ? 'bg-[var(--semantic-danger-solid)] text-[var(--on-danger-solid)] hover:bg-[var(--semantic-danger-solid-hover)]'
                           : 'bg-[var(--brand-action)] text-white hover:bg-[var(--brand-action-hover)]'
                       }`}
                     >

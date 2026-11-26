@@ -10,7 +10,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { useLMS } from '../context/LMSContext';
-import { apiRequest } from '../utils/apiClient';
+import { api, generateRequestId, unwrapResult } from '../data/api';
 
 type PracticeMode = 'assistant' | 'practice' | 'conversation' | 'speaking' | 'quiz';
 
@@ -22,13 +22,16 @@ interface GeneratedQuizQuestion {
   explanation: string;
 }
 
-export const StudentPracticeView: React.FC<{ initialCourseId?: string }> = ({
+export const StudentPracticeView: React.FC<{
+  initialCourseId?: string;
+  embedded?: boolean;
+}> = ({
   initialCourseId,
+  embedded = false,
 }) => {
   const {
     authUser,
     courses,
-    getCourseAIContext,
     incrementStudentAIUsage,
     pushToast,
   } = useLMS();
@@ -38,11 +41,14 @@ export const StudentPracticeView: React.FC<{ initialCourseId?: string }> = ({
   const [input, setInput] = useState('');
   const [busy, setBusy] = useState(false);
   const [listening, setListening] = useState(false);
-  const [messages, setMessages] = useState<{ id: string; sender: 'student' | 'ai'; text: string }[]>([]);
+  const [messages, setMessages] = useState<
+    { id: string; sender: 'student' | 'ai'; text: string; sources?: { fileId: string; fileName: string; section?: string }[] }[]
+  >([]);
 
   // Quiz generator state
   const [quizTitle, setQuizTitle] = useState('');
   const [quizQuestions, setQuizQuestions] = useState<GeneratedQuizQuestion[]>([]);
+  const [quizSources, setQuizSources] = useState<{ fileId: string; fileName: string; section?: string }[]>([]);
   const [quizAnswers, setQuizAnswers] = useState<Record<number, number>>({});
   const [quizChecked, setQuizChecked] = useState(false);
 
@@ -54,11 +60,11 @@ export const StudentPracticeView: React.FC<{ initialCourseId?: string }> = ({
     apiMode: 'assistant' | 'practice_hint' | 'answer_check' | 'conversation' | 'speaking' | 'generate_quiz',
     promptText: string
   ) => {
-    if (!limits.enabled && apiMode === 'assistant') {
-      pushToast('Your lecturer has paused the Course AI Assistant for this course.', 'error');
+    if (!limits.enabled) {
+      pushToast('Your lecturer has paused student AI for this course.', 'error');
       return;
     }
-    if (limitReached && apiMode === 'assistant') {
+    if (limitReached) {
       pushToast(`Daily message limit (${limits.dailyMessageLimit}) reached for ${course.code}.`, 'error');
       return;
     }
@@ -70,18 +76,18 @@ export const StudentPracticeView: React.FC<{ initialCourseId?: string }> = ({
     }
 
     try {
-      const data = await apiRequest<{ output: string }>('/api/ai/student-help', {
-        method: 'POST',
-        body: {
-          mode: apiMode,
-          prompt: promptText,
-          courseContext: getCourseAIContext(course.id),
-          language: authUser?.language ?? 'id',
-          hintsOnly: limits.hintsOnly,
-        },
-      });
-
-      if (apiMode === 'assistant') incrementStudentAIUsage(course.id);
+      const data = unwrapResult(
+        await api.ai.studentHelp(
+          {
+            mode: apiMode,
+            courseId: course.id,
+            prompt: promptText,
+            language: authUser?.language ?? 'id',
+            hintsOnly: limits.hintsOnly,
+          },
+          generateRequestId()
+        )
+      );
 
       if (apiMode === 'generate_quiz') {
         const parsed = JSON.parse(data.output) as {
@@ -90,11 +96,16 @@ export const StudentPracticeView: React.FC<{ initialCourseId?: string }> = ({
         };
         setQuizTitle(parsed.title || `${course.code} Practice Quiz`);
         setQuizQuestions(parsed.questions ?? []);
+        setQuizSources(data.sources ?? []);
         setQuizAnswers({});
         setQuizChecked(false);
       } else {
-        setMessages((prev) => [...prev, { id: `a-${Date.now()}`, sender: 'ai', text: data.output }]);
+        setMessages((prev) => [
+          ...prev,
+          { id: `a-${Date.now()}`, sender: 'ai', text: data.output, sources: data.sources },
+        ]);
       }
+      incrementStudentAIUsage(course.id, data.usedToday);
     } catch (err) {
       pushToast(err instanceof Error ? err.message : 'AI practice request failed.', 'error');
     } finally {
@@ -108,7 +119,7 @@ export const StudentPracticeView: React.FC<{ initialCourseId?: string }> = ({
         .SpeechRecognition ||
       (window as unknown as { webkitSpeechRecognition?: new () => unknown }).webkitSpeechRecognition;
     if (!SpeechRec) {
-      pushToast('Browser speech recognition unavailable here — type or paste your spoken response below.', 'info');
+      pushToast('Browser speech recognition unavailable here; type or paste your spoken response below.', 'info');
       return;
     }
     const rec = new SpeechRec() as {
@@ -128,20 +139,23 @@ export const StudentPracticeView: React.FC<{ initialCourseId?: string }> = ({
   };
 
   return (
-    <div className="max-w-5xl mx-auto px-5 sm:px-8 py-8 space-y-6">
+    <div className={embedded ? 'p-5 space-y-4' : 'max-w-5xl mx-auto px-5 sm:px-8 py-8 space-y-6'}>
       <header className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-        <div>
-          <p className="text-xs font-medium uppercase tracking-wider text-[var(--text-ink-3)]">
-            Guided Study & Self-Practice
-          </p>
-          <h1 className="text-2xl font-semibold text-[var(--text-ink)] tracking-tight mt-1">
-            Practice & Course AI
-          </h1>
-        </div>
+        {!embedded && (
+          <div>
+            <p className="text-xs font-medium uppercase tracking-wider text-[var(--text-ink-3)]">
+              Guided Study & Self-Practice
+            </p>
+            <h1 className="text-2xl font-semibold text-[var(--text-ink)] tracking-tight mt-1">
+              Practice & Course AI
+            </h1>
+          </div>
+        )}
 
         <select
           value={courseId}
           onChange={(e) => setCourseId(e.target.value)}
+          aria-label="Pilih mata kuliah"
           className="px-3 py-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-medium text-[var(--text-ink-2)]"
         >
           {courses.map((c) => (
@@ -227,7 +241,14 @@ export const StudentPracticeView: React.FC<{ initialCourseId?: string }> = ({
 
           {quizQuestions.length > 0 && (
             <div className="space-y-4">
-              <h2 className="text-base font-semibold text-[var(--text-ink)]">{quizTitle}</h2>
+              <div>
+                <h2 className="text-base font-semibold text-[var(--text-ink)]">{quizTitle}</h2>
+                {quizSources.length > 0 && (
+                  <p className="text-[11px] text-[var(--text-ink-3)] mt-0.5">
+                    Sources: {quizSources.map((s) => s.fileName).join(', ')}
+                  </p>
+                )}
+              </div>
               {quizQuestions.map((q, qIdx) => (
                 <div key={qIdx} className="p-4 rounded-xl bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] space-y-2.5">
                   <p className="text-sm font-medium text-[var(--text-ink)]">
@@ -250,9 +271,9 @@ export const StudentPracticeView: React.FC<{ initialCourseId?: string }> = ({
                           onClick={() => !quizChecked && setQuizAnswers((prev) => ({ ...prev, [qIdx]: oIdx }))}
                           className={`w-full text-left px-3 py-2 rounded-lg border text-xs transition-colors ${
                             isCorrect
-                              ? 'bg-[var(--semantic-success-tint)] border-emerald-400 text-[var(--semantic-success)] font-medium'
+                              ? 'bg-[var(--semantic-success-tint)] border-[var(--semantic-success)]/50 text-[var(--semantic-success)] font-medium'
                               : isWrong
-                              ? 'bg-[var(--semantic-danger-tint)] border-rose-400 text-[var(--semantic-danger)]'
+                              ? 'bg-[var(--semantic-danger-tint)] border-[var(--semantic-danger)]/50 text-[var(--semantic-danger)]'
                               : chosen
                               ? 'bg-[var(--brand-tint)] border-[var(--brand-action)] text-[var(--text-ink)] font-medium'
                               : 'bg-[var(--bg-surface)] border-[var(--border-subtle)] text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)]'
@@ -275,7 +296,7 @@ export const StudentPracticeView: React.FC<{ initialCourseId?: string }> = ({
                 <button
                   type="button"
                   onClick={() => setQuizChecked(true)}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-medium bg-emerald-700 text-white hover:bg-emerald-800"
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-medium bg-[var(--semantic-success-solid)] text-[var(--on-success-solid)] hover:bg-[var(--semantic-success-solid-hover)]"
                 >
                   <CheckCircle2 className="w-4 h-4" />
                   Check Quiz Answers
@@ -311,7 +332,12 @@ export const StudentPracticeView: React.FC<{ initialCourseId?: string }> = ({
                       : 'bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] mr-10 text-[var(--text-ink-2)]'
                   }`}
                 >
-                  {m.text}
+                  <p>{m.text}</p>
+                  {m.sender === 'ai' && m.sources && m.sources.length > 0 && (
+                    <p className="mt-2 pt-1.5 border-t border-[var(--border-subtle)] text-[11px] text-[var(--text-ink-3)]">
+                      Sources: {m.sources.map((s) => s.fileName).join(', ')}
+                    </p>
+                  )}
                 </div>
               ))
             )}
@@ -325,7 +351,7 @@ export const StudentPracticeView: React.FC<{ initialCourseId?: string }> = ({
                   onClick={handleStartSpeechRecognition}
                   className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium ${
                     listening
-                      ? 'bg-rose-600 text-white'
+                      ? 'bg-[var(--semantic-danger-solid)] text-[var(--on-danger-solid)]'
                       : 'bg-[var(--brand-tint)] text-[var(--brand-text)] border border-[var(--brand-action)]/25 hover:bg-[var(--brand-tint)]'
                   }`}
                 >

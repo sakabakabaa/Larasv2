@@ -1,0 +1,246 @@
+import { Course, CourseSection, Lesson, QAPost, QAReply } from '../../../types/lms';
+import { ApiError, CoursesApi, RpsCoverageRow, paginateArray } from '../types';
+import { MockStore } from './state';
+
+export function createMockCoursesApi(store: MockStore): CoursesApi {
+  return {
+    getWorkspace() {
+      return store.runQuery(() => {
+        if (store.isEmptyMode()) {
+          return {
+            courses: [],
+            lessons: [],
+            assignments: [],
+            submissions: [],
+            releaseHistory: [],
+            liveSessions: [],
+            attendance: [],
+            files: [],
+            folders: [],
+            recommendations: [],
+            agentTasks: [],
+            announcements: [],
+            qaPosts: [],
+            exams: [],
+            students: [],
+            remindedKeys: {},
+          };
+        }
+        return JSON.parse(JSON.stringify(store.workspace));
+      });
+    },
+    list(params) {
+      return store.runQuery(() =>
+        paginateArray(store.isEmptyMode() ? [] : store.workspace.courses, params)
+      );
+    },
+    create(input, requestId) {
+      return store.runMutation('courses.create', requestId, () => {
+        const course: Course = {
+          id: `crs-${Date.now().toString(36)}`,
+          code: input.code,
+          title: input.title,
+          instructor: store.currentUser?.name ?? 'Dr. Elena Rostova',
+          semester: input.semester,
+          accentColor: input.accentColor || '#1e40af',
+          coverImage: input.coverImage ?? '',
+          scheduleLabel: input.scheduleLabel,
+          nextClassLabel: input.scheduleLabel,
+          meeting: { daysOfWeek: [1, 3], startTime: '09:00', endTime: '10:30', room: input.room },
+          enrolledCount: store.workspace.students.length,
+          weights: [
+            { category: 'Assignments', weight: 40, color: '#2563eb' },
+            { category: 'Quizzes', weight: 20, color: '#0ea5e9' },
+            { category: 'Midterm', weight: 20, color: '#8b5cf6' },
+            { category: 'Final', weight: 20, color: '#10b981' },
+          ],
+          cplOutcomes: [{ code: 'CPL-1', description: 'Core domain mastery' }],
+          cpmkOutcomes: [
+            { code: 'CPMK-1', cplCode: 'CPL-1', description: 'Foundational analysis', linkedSectionIds: [] },
+          ],
+          sections: [],
+          studentAILimits: {
+            enabled: true,
+            dailyMessageLimit: 20,
+            usedToday: 0,
+            hintsOnly: true,
+          },
+        };
+        store.workspace.courses = [course, ...store.workspace.courses];
+        return { course };
+      });
+    },
+    updateRps(courseId, sections, requestId) {
+      return store.runMutation('courses.updateRps', requestId, () => {
+        const idx = store.workspace.courses.findIndex((c) => c.id === courseId);
+        if (idx < 0) throw new ApiError({ code: 'NOT_FOUND', status: 404, message: 'Course not found.' });
+        store.workspace.courses[idx] = { ...store.workspace.courses[idx], sections };
+        return { courseId, sections };
+      });
+    },
+    diffRps(courseId, sections, requestId) {
+      return store.runMutation('courses.diffRps', requestId, () => {
+        const course = store.workspace.courses.find((c) => c.id === courseId);
+        if (!course) throw new ApiError({ code: 'NOT_FOUND', status: 404, message: 'Course not found.' });
+        const changes: { id: string; before?: CourseSection; after?: CourseSection }[] = [];
+        const maxLen = Math.max(course.sections.length, sections.length);
+        for (let i = 0; i < maxLen; i += 1) {
+          const before = course.sections[i];
+          const after = sections[i];
+          if (JSON.stringify(before) !== JSON.stringify(after)) {
+            changes.push({ id: after?.id ?? before?.id ?? `diff-${i}`, before, after });
+          }
+        }
+        return { changes };
+      });
+    },
+    resolveRpsDiff(courseId, proposed, decisions, requestId) {
+      return store.runMutation('courses.resolveRpsDiff', requestId, () => {
+        const idx = store.workspace.courses.findIndex((c) => c.id === courseId);
+        if (idx < 0) throw new ApiError({ code: 'NOT_FOUND', status: 404, message: 'Course not found.' });
+        const existing = store.workspace.courses[idx].sections;
+        const resolved = proposed.map((sec, i) =>
+          decisions[sec.id] === 'reject' && existing[i] ? existing[i] : sec
+        );
+        store.workspace.courses[idx] = { ...store.workspace.courses[idx], sections: resolved };
+        return { courseId, sections: resolved };
+      });
+    },
+    getRpsCoverage(courseId) {
+      return store.runQuery(() => {
+        const course = store.workspace.courses.find((c) => c.id === courseId);
+        if (!course) throw new ApiError({ code: 'NOT_FOUND', status: 404, message: 'Course not found.' });
+        const coverage: RpsCoverageRow[] = course.cpmkOutcomes.map((cpmk) => {
+          const matching = course.sections.filter((s) => s.cpmkCodes.includes(cpmk.code));
+          return {
+            code: cpmk.code,
+            cplCode: cpmk.cplCode,
+            description: cpmk.description,
+            assessed: matching.some((s) => Boolean(s.assessmentNote.trim())),
+            sections: matching.map((s) => ({
+              id: s.id,
+              week: s.week,
+              assessmentNote: s.assessmentNote,
+            })),
+          };
+        });
+        return { coverage };
+      });
+    },
+    updateAiLimits(courseId, limits, requestId) {
+      return store.runMutation('courses.updateAiLimits', requestId, () => {
+        const idx = store.workspace.courses.findIndex((c) => c.id === courseId);
+        if (idx < 0) throw new ApiError({ code: 'NOT_FOUND', status: 404, message: 'Course not found.' });
+        store.workspace.courses[idx] = { ...store.workspace.courses[idx], studentAILimits: limits };
+        return { courseId, limits };
+      });
+    },
+    postAnnouncement(courseId, input, requestId) {
+      return store.runMutation('courses.postAnnouncement', requestId, () => {
+        const announcement = {
+          id: `ann-${Date.now().toString(36)}`,
+          courseId,
+          author: store.currentUser?.name ?? 'Lecturer',
+          title: input.title,
+          body: input.body,
+          postedAt: 'Just now',
+          unread: true,
+        };
+        store.workspace.announcements = [announcement, ...store.workspace.announcements];
+        return { announcement };
+      });
+    },
+    markAnnouncementsRead(courseId, requestId) {
+      return store.runMutation('courses.markAnnouncementsRead', requestId, () => {
+        store.workspace.announcements = store.workspace.announcements.map((a) =>
+          a.courseId === courseId ? { ...a, unread: false } : a
+        );
+        return { ok: true };
+      });
+    },
+    addQuestion(courseId, input, requestId) {
+      return store.runMutation('courses.addQuestion', requestId, () => {
+        const post: QAPost = {
+          id: `qa-${Date.now().toString(36)}`,
+          courseId,
+          lessonId: input.lessonId,
+          authorId: store.currentUser?.id ?? 'lec-elena',
+          authorName: store.currentUser?.name ?? 'User',
+          title: input.title,
+          body: input.body,
+          postedAt: 'Just now',
+          replies: [],
+        };
+        store.workspace.qaPosts = [post, ...store.workspace.qaPosts];
+        return { post };
+      });
+    },
+    addReply(questionId, body, requestId) {
+      return store.runMutation('courses.addReply', requestId, () => {
+        const post = store.workspace.qaPosts.find((q) => q.id === questionId);
+        if (!post) throw new ApiError({ code: 'NOT_FOUND', status: 404, message: 'Question not found.' });
+        const reply: QAReply = {
+          id: `rep-${Date.now().toString(36)}`,
+          authorId: store.currentUser?.id ?? 'lec-elena',
+          authorName: store.currentUser?.name ?? 'User',
+          authorRole: store.currentUser?.role ?? 'dosen',
+          body,
+          postedAt: 'Just now',
+          verifiedByInstructor: store.currentUser?.role === 'dosen',
+        };
+        post.replies = [...post.replies, reply];
+        return { postId: questionId, reply };
+      });
+    },
+    toggleVerifyReply(questionId, replyId, requestId) {
+      return store.runMutation('courses.toggleVerifyReply', requestId, () => {
+        const post = store.workspace.qaPosts.find((q) => q.id === questionId);
+        const reply = post?.replies.find((r) => r.id === replyId);
+        if (!reply) throw new ApiError({ code: 'NOT_FOUND', status: 404, message: 'Reply not found.' });
+        reply.verifiedByInstructor = !reply.verifiedByInstructor;
+        return { postId: questionId, replyId, verifiedByInstructor: reply.verifiedByInstructor };
+      });
+    },
+    addLesson(courseId, input, requestId) {
+      return store.runMutation('courses.addLesson', requestId, () => {
+        const lesson: Lesson = {
+          id: `les-${Date.now().toString(36)}`,
+          courseId,
+          week: input.week,
+          topic: input.topic,
+          title: input.title,
+          type: input.type,
+          duration: input.duration,
+          completed: false,
+          summary: input.summary,
+          contentBlocks: [input.content],
+          attachments: input.attachmentName
+            ? [
+                {
+                  id: `att-${Date.now().toString(36)}`,
+                  name: input.attachmentName,
+                  size: '120 KB',
+                  type: 'notes',
+                  content: input.content,
+                },
+              ]
+            : [],
+          studentsCompletedCount: 0,
+        };
+        store.workspace.lessons = [...store.workspace.lessons, lesson];
+        return { lesson };
+      });
+    },
+    toggleLessonComplete(lessonId, requestId) {
+      return store.runMutation('courses.toggleLessonComplete', requestId, () => {
+        const lesson = store.workspace.lessons.find((l) => l.id === lessonId);
+        if (!lesson) throw new ApiError({ code: 'NOT_FOUND', status: 404, message: 'Lesson not found.' });
+        lesson.completed = !lesson.completed;
+        lesson.studentsCompletedCount = lesson.completed
+          ? lesson.studentsCompletedCount + 1
+          : Math.max(0, lesson.studentsCompletedCount - 1);
+        return { lessonId, completed: lesson.completed };
+      });
+    },
+  };
+}

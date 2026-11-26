@@ -15,9 +15,17 @@ import {
   clearRateLimit,
   extractTrustedClientIp,
   parseCookies,
-  validateProviderEndpointUrl,
   verifyPassword,
 } from './server/security.ts';
+import { validateProviderEndpointUrl, validateProviderHost } from './server/ai/hostGuard.ts';
+import { fetchModelCatalog } from './server/ai/modelCatalog.ts';
+import {
+  buildStudentHelpContext,
+  sanitizeConversationLanguage,
+  sanitizePromptMetadata,
+  UNTRUSTED_DATA_SYSTEM_RULE,
+  wrapUntrustedStudentInput,
+} from './server/ai/studentHelpPrompt.ts';
 import {
   createSignedDownloadUrl,
   deletePrivateFileObject,
@@ -33,10 +41,18 @@ import * as assignmentsRepo from './server/repositories/assignmentsRepo.ts';
 import * as submissionsRepo from './server/repositories/submissionsRepo.ts';
 import * as gradesRepo from './server/repositories/gradesRepo.ts';
 import * as filesRepo from './server/repositories/filesRepo.ts';
+import { computeOutcomeCoverage, diffRpsSections } from './server/rpsDiff.ts';
 import * as liveSessionsRepo from './server/repositories/liveSessionsRepo.ts';
+import { liveAnswerIssue } from './src/utils/answerCompleteness.ts';
 import * as supportRepo from './server/repositories/supportRepo.ts';
+import * as guestSupportRepo from './server/repositories/guestSupportRepo.ts';
 import * as auditRepo from './server/repositories/auditRepo.ts';
 import * as aiSettingsRepo from './server/repositories/aiSettingsRepo.ts';
+import { createGuestToken, createPhantomToken, hashGuestToken, hashNim, hashSupportIp, normalizeNim, verifyPhantomToken } from './server/support/crypto.ts';
+import { redactSecrets } from './server/support/redaction.ts';
+import { MemoryLimiter } from './server/support/limits.ts';
+import { padUnknownLatency, recordKnownLatency, type LatencyRoute } from './server/support/latency.ts';
+import { guestVisibleStatus, lecturerOwnsStudentThread, statusForNewThread } from './server/support/contracts.ts';
 import {
   DRAFT_ASSIGNMENT_SCHEMA,
   generateTextWithAI,
@@ -50,6 +66,8 @@ import type {
   AIRecommendation,
   AssignmentCategory,
   AttendanceStatus,
+  CPLOutcome,
+  CPMKOutcome,
   CourseFileKind,
   CourseSection,
   FileTagColor,
@@ -57,6 +75,14 @@ import type {
   LiveClassSession,
   StudentAILimits,
 } from './src/types/lms.ts';
+import { randomUUID } from 'node:crypto';
+import { eq } from 'drizzle-orm';
+import { getDb } from './server/db/client.ts';
+import { submissions as submissionRows } from './server/db/schema.ts';
+import { courseAnalytics, researchCsv } from './server/analytics.ts';
+import { checkPublishIssues, importDocumentText, mergeDraftElements, validateBuilderText, type BuilderElementLike } from './src/shared/publishIssues.ts';
+
+const guestLimiter = new MemoryLimiter();
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -64,6 +90,7 @@ const __dirname = path.dirname(__filename);
 const serverConfig = getServerConfig();
 const app = express();
 app.set('trust proxy', serverConfig.trustedProxyCount);
+app.use('/api/support/guest', express.json({ limit: '32kb' }));
 app.use(express.json({ limit: '15mb' }));
 
 const SESSION_COOKIE = 'alder_session';
@@ -73,6 +100,12 @@ interface AuthedRequest extends Request {
   authUser?: usersRepo.ServerUser;
   authToken?: string;
   authSession?: sessionsRepo.ServerSession;
+}
+
+function disconnectSignal(res: Response): AbortSignal {
+  const controller = new AbortController();
+  res.on('close', () => controller.abort());
+  return controller.signal;
 }
 
 function getTrustedClientIp(req: Request): string {
@@ -244,7 +277,7 @@ app.get('/api/health', async (_req, res) => {
       aiConfigured: Boolean(process.env.GEMINI_API_KEY),
     });
   } catch (err) {
-    console.error('Health check failed:', err);
+    console.error('Health check failed.');
     res.status(503).json({
       status: 'degraded',
       db: 'error',
@@ -252,6 +285,25 @@ app.get('/api/health', async (_req, res) => {
       timestamp: new Date().toISOString(),
     });
   }
+});
+
+app.get('/api/courses/:courseId/analytics', requireAuth, requireDosen, async (req: AuthedRequest, res, next) => {
+  try {
+    const access = await assertLecturerOwnsCourse(req.authUser!, req.params.courseId);
+    if (!access.ok) return res.status(access.status).json({ error: access.error });
+    res.json(await courseAnalytics(req.params.courseId, req.authUser!.role));
+  } catch (err) { next(err); }
+});
+
+app.get('/api/courses/:courseId/research-export.csv', requireAuth, requireDosen, async (req: AuthedRequest, res, next) => {
+  try {
+    const access = await assertLecturerOwnsCourse(req.authUser!, req.params.courseId);
+    if (!access.ok) return res.status(access.status).json({ error: access.error });
+    const rows = await getDb().select({ studentId: submissionRows.studentId, assignmentId: submissionRows.assignmentId, status: submissionRows.status, score: submissionRows.score, isLate: submissionRows.isLate, feedbackActedOn: submissionRows.feedbackActedOn }).from(submissionRows).where(eq(submissionRows.courseId, req.params.courseId));
+    const csv = researchCsv(rows);
+    await auditRepo.appendAudit({ category: 'grades', actorId: req.authUser!.id, actorName: req.authUser!.name, actorRole: req.authUser!.role, action: 'research_export', target: 'course', targetId: req.params.courseId, details: `Exported ${rows.length} pseudonymous research rows.` });
+    res.type('text/csv').attachment(`research-${req.params.courseId}.csv`).send(csv);
+  } catch (err) { next(err); }
 });
 
 app.get('/robots.txt', (_req, res) => {
@@ -495,8 +547,9 @@ app.post('/api/auth/reset-password', async (req, res, next) => {
 app.post('/api/auth/recovery-email', requireAuth, async (req: AuthedRequest, res, next) => {
   try {
     const user = req.authUser!;
-    const { email } = req.body as { email?: string };
-    const clean = (email ?? '').trim().toLowerCase();
+    const { email, recoveryEmail } = (req.body ?? {}) as { email?: unknown; recoveryEmail?: unknown };
+    const rawEmail = typeof email === 'string' ? email : typeof recoveryEmail === 'string' ? recoveryEmail : '';
+    const clean = rawEmail.trim().toLowerCase();
     if (!clean || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(clean)) {
       return res.status(400).json({ error: 'Enter a valid email address.' });
     }
@@ -702,12 +755,19 @@ app.get('/api/workspace', requireAuth, async (req: AuthedRequest, res, next) => 
   try {
     const user = req.authUser!;
 
-    const courses =
+    let courses =
       user.role === 'dosen'
         ? await coursesRepo.listCoursesForLecturer(user.id)
         : await coursesRepo.listCoursesByIds(
             await enrollmentsRepo.listEnrolledCourseIds(user.id)
           );
+
+    if (user.role === 'mahasiswa') {
+      courses = await Promise.all(courses.map(async (course) => ({
+        ...course,
+        studentAILimits: { ...course.studentAILimits, usedToday: await aiSettingsRepo.getStudentAiUsageToday(user.id, course.id) },
+      })));
+    }
 
     const courseIds = courses.map((c) => c.id);
 
@@ -739,7 +799,10 @@ app.get('/api/workspace', requireAuth, async (req: AuthedRequest, res, next) => 
         user.role === 'mahasiswa' ? { studentId: user.id } : undefined
       ),
       enrollmentsRepo.listAttendanceForCourses(courseIds),
-      filesRepo.listFilesForCourses(courseIds),
+      filesRepo.listFilesForCourses(
+        courseIds,
+        user.role === 'dosen' ? { includeTrashed: true } : undefined
+      ),
       filesRepo.listFoldersForCourses(courseIds),
       user.role === 'dosen'
         ? coursesRepo.listRecommendationsForCourses(courseIds)
@@ -890,6 +953,58 @@ app.patch('/api/courses/:courseId/rps', requireAuth, requireDosen, async (req: A
   }
 });
 
+app.post('/api/courses/:courseId/rps/diff', requireAuth, requireDosen, async (req: AuthedRequest, res, next) => {
+  try {
+    const courseId = String(req.params.courseId);
+    const check = await assertLecturerOwnsCourse(req.authUser!, courseId);
+    if (!check.ok) return res.status(check.status).json({ error: check.error });
+    const course = await coursesRepo.findCourseRowById(courseId);
+    const proposed = req.body?.sections ?? req.body?.proposed;
+    if (!course || !Array.isArray(proposed)) return res.status(400).json({ error: 'Sections array is required.' });
+    res.json({ changes: diffRpsSections(course.sections as CourseSection[], proposed as CourseSection[]) });
+  } catch (err) { next(err); }
+});
+
+app.post('/api/courses/:courseId/rps/diff/resolve', requireAuth, requireDosen, async (req: AuthedRequest, res, next) => {
+  try {
+    const courseId = String(req.params.courseId);
+    const check = await assertLecturerOwnsCourse(req.authUser!, courseId);
+    if (!check.ok) return res.status(check.status).json({ error: check.error });
+    const { proposed, decisions } = req.body as {
+      proposed?: CourseSection[];
+      decisions?: Record<string, 'accept' | 'reject'>;
+    };
+    if (!Array.isArray(proposed) || !decisions || typeof decisions !== 'object' || Array.isArray(decisions)) {
+      return res.status(400).json({ error: 'Proposed sections and decisions are required.' });
+    }
+    const outcome = await coursesRepo.resolveCourseRpsSectionsAtomic({
+      courseId,
+      proposed,
+      decisions,
+    });
+    if (outcome.status !== 200) {
+      return res.status(outcome.status).json({ error: outcome.error });
+    }
+    res.json({ courseId, sections: outcome.sections, changes: outcome.changes });
+  } catch (err) { next(err); }
+});
+
+app.get('/api/courses/:courseId/rps/coverage', requireAuth, requireDosen, async (req: AuthedRequest, res, next) => {
+  try {
+    const courseId = String(req.params.courseId);
+    const check = await assertLecturerOwnsCourse(req.authUser!, courseId);
+    if (!check.ok) return res.status(check.status).json({ error: check.error });
+    const course = await coursesRepo.findCourseRowById(courseId);
+    if (!course) return res.status(404).json({ error: 'Course not found.' });
+    const result = computeOutcomeCoverage(
+      course.cplOutcomes as CPLOutcome[],
+      course.cpmkOutcomes as CPMKOutcome[],
+      course.sections as CourseSection[]
+    );
+    res.json(result);
+  } catch (err) { next(err); }
+});
+
 app.patch('/api/courses/:courseId/ai-limits', requireAuth, requireDosen, async (req: AuthedRequest, res, next) => {
   try {
     const courseId = String(req.params.courseId);
@@ -898,7 +1013,16 @@ app.patch('/api/courses/:courseId/ai-limits', requireAuth, requireDosen, async (
 
     const { limits } = req.body as { limits?: StudentAILimits };
     if (!limits) return res.status(400).json({ error: 'AI limits are required.' });
-    await coursesRepo.updateCourseAiLimits(courseId, limits);
+    if (!Number.isInteger(limits.dailyMessageLimit) || limits.dailyMessageLimit < 1 || limits.dailyMessageLimit > 50) {
+      return res.status(400).json({ error: 'Daily message limit must be between 1 and 50.' });
+    }
+    if (limits.allowedFeatures && limits.allowedFeatures.some((feature) => !['assistant', 'practice'].includes(feature))) {
+      return res.status(400).json({ error: 'Allowed AI features are invalid.' });
+    }
+    const savedLimits = await coursesRepo.updateCourseAiLimits(courseId, {
+      ...limits,
+      allowedFeatures: limits.allowedFeatures ?? ['assistant', 'practice'],
+    });
     await auditRepo.appendAudit({
       category: 'ai',
       actorId: req.authUser!.id,
@@ -909,20 +1033,7 @@ app.patch('/api/courses/:courseId/ai-limits', requireAuth, requireDosen, async (
       targetId: courseId,
       details: `Enabled: ${limits.enabled}, Limit: ${limits.dailyMessageLimit}/day, Hints-only: ${limits.hintsOnly}.`,
     });
-    res.json({ courseId, limits });
-  } catch (err) {
-    next(err);
-  }
-});
-
-app.post('/api/courses/:courseId/ai-usage', requireAuth, async (req: AuthedRequest, res, next) => {
-  try {
-    const courseId = String(req.params.courseId);
-    const check = await assertUserCanAccessCourse(req.authUser!, courseId);
-    if (!check.ok) return res.status(check.status).json({ error: check.error });
-
-    const limits = await coursesRepo.incrementCourseStudentAiUsage(courseId);
-    res.json({ courseId, limits });
+    res.json({ courseId, limits: savedLimits?.studentAILimits ?? limits });
   } catch (err) {
     next(err);
   }
@@ -1025,7 +1136,7 @@ app.post('/api/qa/:postId/replies/:replyId/verify', requireAuth, requireDosen, a
     const check = await assertLecturerOwnsCourse(req.authUser!, post.courseId);
     if (!check.ok) return res.status(check.status).json({ error: check.error });
 
-    const updated = await coursesRepo.toggleQaReplyVerified(String(req.params.replyId));
+    const updated = await coursesRepo.toggleQaReplyVerified(String(req.params.replyId), post.id);
     if (!updated) return res.status(404).json({ error: 'Reply not found.' });
     res.json({ postId: post.id, replyId: updated.id, verifiedByInstructor: updated.verifiedByInstructor });
   } catch (err) {
@@ -1039,11 +1150,15 @@ app.patch('/api/recommendations/:recId', requireAuth, requireDosen, async (req: 
     if (status !== 'pending' && status !== 'approved' && status !== 'dismissed') {
       return res.status(400).json({ error: 'Invalid status.' });
     }
-    const updated = await coursesRepo.updateRecommendationStatusRecord(String(req.params.recId), status);
-    if (!updated) return res.status(404).json({ error: 'Recommendation not found.' });
+    const recId = String(req.params.recId);
+    const existing = await coursesRepo.findRecommendationById(recId);
+    if (!existing) return res.status(404).json({ error: 'Recommendation not found.' });
 
-    const check = await assertLecturerOwnsCourse(req.authUser!, updated.courseId);
+    const check = await assertLecturerOwnsCourse(req.authUser!, existing.courseId);
     if (!check.ok) return res.status(check.status).json({ error: check.error });
+
+    const updated = await coursesRepo.updateRecommendationStatusRecord(recId, status);
+    if (!updated) return res.status(404).json({ error: 'Recommendation not found.' });
 
     await auditRepo.appendAudit({
       category: 'ai',
@@ -1093,8 +1208,22 @@ app.post('/api/courses/:courseId/agent-tasks', requireAuth, requireDosen, async 
 app.patch('/api/agent-tasks/:taskId', requireAuth, requireDosen, async (req: AuthedRequest, res, next) => {
   try {
     const { status } = req.body as { status?: AgentTask['status'] };
-    if (!status) return res.status(400).json({ error: 'Status is required.' });
-    const updated = await coursesRepo.updateAgentTaskStatusRecord(String(req.params.taskId), status);
+    if (
+      status !== 'running' &&
+      status !== 'awaiting_approval' &&
+      status !== 'approved' &&
+      status !== 'discarded'
+    ) {
+      return res.status(400).json({ error: 'Invalid status.' });
+    }
+    const taskId = String(req.params.taskId);
+    const existing = await coursesRepo.findAgentTaskById(taskId);
+    if (!existing) return res.status(404).json({ error: 'Task not found.' });
+
+    const check = await assertLecturerOwnsCourse(req.authUser!, existing.courseId);
+    if (!check.ok) return res.status(check.status).json({ error: check.error });
+
+    const updated = await coursesRepo.updateAgentTaskStatusRecord(taskId, status);
     if (!updated) return res.status(404).json({ error: 'Task not found.' });
 
     await auditRepo.appendAudit({
@@ -1183,6 +1312,8 @@ app.patch('/api/lessons/:lessonId/elements', requireAuth, requireDosen, async (r
     if (!Array.isArray(elements)) {
       return res.status(400).json({ error: 'Elements array is required.' });
     }
+    const textError = validateBuilderText(elements);
+    if (textError) return res.status(400).json({ error: textError });
     const updated = await coursesRepo.updateLessonBuilderElements(lessonId, elements, meta);
     res.json({
       lessonId,
@@ -1297,7 +1428,7 @@ app.patch('/api/live-sessions/:sessionId/meta', requireAuth, requireDosen, async
 
     const { title } = req.body as { title?: string };
     const updated = await liveSessionsRepo.updateLiveSessionMetaRecord(sessionId, { title });
-    res.json({ sessionId, title: updated?.title });
+    res.json({ sessionId, title: updated?.title, revision: updated?.updatedAt ? new Date(updated.updatedAt).getTime() : undefined });
   } catch (err) {
     next(err);
   }
@@ -1312,19 +1443,44 @@ app.patch('/api/live-sessions/:sessionId/elements', requireAuth, requireDosen, a
     const check = await assertLecturerOwnsCourse(req.authUser!, sess.courseId);
     if (!check.ok) return res.status(check.status).json({ error: check.error });
 
-    const { elements, saveVersionLabel } = req.body as {
+    const { elements, saveVersionLabel, baseRevision, baseElements } = req.body as {
       elements?: ActivityElement[];
       saveVersionLabel?: string;
+      baseRevision?: number;
+      baseElements?: ActivityElement[];
     };
     if (!Array.isArray(elements)) {
       return res.status(400).json({ error: 'Elements array is required.' });
+    }
+    const textError = validateBuilderText(elements);
+    if (textError) return res.status(400).json({ error: textError });
+    const revision = new Date(sess.updatedAt).getTime();
+    if (baseRevision !== undefined && baseRevision !== revision) {
+      if (!Array.isArray(baseElements)) return res.status(400).json({ error: 'baseElements are required for conflict resolution.' });
+      const merge = mergeDraftElements(baseElements as (ActivityElement & { id: string })[], (sess.elements ?? []) as (ActivityElement & { id: string })[], elements as (ActivityElement & { id: string })[]);
+      return res.status(409).json({ serverVersion: { revision, elements: sess.elements ?? [] }, clientVersion: { revision: baseRevision, elements }, merged: merge.conflicts.length ? null : merge.elements, conflicts: merge.conflicts });
     }
     const updated = await liveSessionsRepo.updateLiveSessionElementsRecord(
       sessionId,
       elements,
       saveVersionLabel
     );
-    res.json({ sessionId, elements: updated?.elements, versions: updated?.versions });
+    res.json({ sessionId, elements: updated?.elements, versions: updated?.versions, revision: updated?.updatedAt ? new Date(updated.updatedAt).getTime() : Date.now() });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.get('/api/live-sessions/:sessionId/versions', requireAuth, requireDosen, async (req: AuthedRequest, res, next) => {
+  try {
+    const sessionId = String(req.params.sessionId);
+    const sess = await liveSessionsRepo.findLiveSessionById(sessionId);
+    if (!sess) return res.status(404).json({ error: 'Live session not found.' });
+
+    const check = await assertLecturerOwnsCourse(req.authUser!, sess.courseId);
+    if (!check.ok) return res.status(check.status).json({ error: check.error });
+
+    res.json({ sessionId, versions: sess.versions ?? [] });
   } catch (err) {
     next(err);
   }
@@ -1343,7 +1499,35 @@ app.post('/api/live-sessions/:sessionId/restore-version', requireAuth, requireDo
     if (!versionId) return res.status(400).json({ error: 'versionId is required.' });
     const updated = await liveSessionsRepo.restoreLiveSessionVersionRecord(sessionId, versionId);
     if (!updated) return res.status(404).json({ error: 'Version not found.' });
-    res.json({ sessionId, elements: updated.elements });
+    res.json({
+      sessionId,
+      elements: updated.elements,
+      versions: updated.versions,
+      revision: updated.updatedAt ? new Date(updated.updatedAt).getTime() : Date.now(),
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.post('/api/live-sessions/:sessionId/versions/:versionId/restore', requireAuth, requireDosen, async (req: AuthedRequest, res, next) => {
+  try {
+    const sessionId = String(req.params.sessionId);
+    const versionId = String(req.params.versionId);
+    const sess = await liveSessionsRepo.findLiveSessionById(sessionId);
+    if (!sess) return res.status(404).json({ error: 'Live session not found.' });
+
+    const check = await assertLecturerOwnsCourse(req.authUser!, sess.courseId);
+    if (!check.ok) return res.status(check.status).json({ error: check.error });
+
+    const updated = await liveSessionsRepo.restoreLiveSessionVersionRecord(sessionId, versionId);
+    if (!updated) return res.status(404).json({ error: 'Version not found.' });
+    res.json({
+      sessionId,
+      elements: updated.elements,
+      versions: updated.versions,
+      revision: updated.updatedAt ? new Date(updated.updatedAt).getTime() : Date.now(),
+    });
   } catch (err) {
     next(err);
   }
@@ -1360,8 +1544,83 @@ app.post('/api/live-sessions/:sessionId/publish', requireAuth, requireDosen, asy
 
     const { status } = req.body as { status?: LiveClassSession['status'] };
     if (!status) return res.status(400).json({ error: 'Status is required.' });
+    const issues = checkPublishIssues((sess.elements ?? []) as unknown as BuilderElementLike[]);
+    if (status !== 'draft' && issues.mustFix.length) return res.status(422).json({ error: 'Activity has issues that must be fixed before publishing.', issues: issues.mustFix });
     const updated = await liveSessionsRepo.publishLiveSessionRecord(sessionId, status);
-    res.json({ sessionId, status: updated?.status, joinWindowOpen: updated?.joinWindowOpen });
+    res.json({ sessionId, status: updated?.status, joinWindowOpen: updated?.joinWindowOpen, revision: updated?.updatedAt ? new Date(updated.updatedAt).getTime() : undefined });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.post('/api/builder/import-document', requireAuth, requireDosen, (req: AuthedRequest, res, next) => {
+  try {
+    const MAX_IMPORT_BYTES = 1024 * 1024;
+    const { text, fileName, mimeType, contentBase64 } = req.body as {
+      text?: unknown;
+      fileName?: unknown;
+      mimeType?: unknown;
+      contentBase64?: unknown;
+    };
+
+    let rawText = '';
+    if (text !== undefined) {
+      if (typeof text !== 'string') {
+        return res.status(400).json({ error: 'Document text must be a string.' });
+      }
+      if (Buffer.byteLength(text, 'utf8') > MAX_IMPORT_BYTES) {
+        return res.status(413).json({ error: 'Document exceeds the 1 MiB limit.' });
+      }
+      rawText = text;
+    } else if (contentBase64 !== undefined) {
+      if (typeof contentBase64 !== 'string') {
+        return res.status(400).json({ error: 'Document base64 content must be a string.' });
+      }
+      const maxRawBase64Length = Math.ceil((MAX_IMPORT_BYTES * 4) / 3) + 65536;
+      if (contentBase64.length > maxRawBase64Length) {
+        return res.status(413).json({ error: 'Document exceeds the 1 MiB limit.' });
+      }
+      const dataUrlMatch = /^data:([^;]+);base64,(.*)$/is.exec(contentBase64.trim());
+      const cleanBase64 = (dataUrlMatch ? dataUrlMatch[2] : contentBase64).replace(/\s+/g, '');
+      const effectiveMime = String(mimeType ?? (dataUrlMatch ? dataUrlMatch[1] : '')).toLowerCase().split(';')[0].trim();
+      const ext = typeof fileName === 'string' ? path.extname(fileName).toLowerCase() : '';
+
+      if (ext === '.docx' || effectiveMime === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document') {
+        return res.status(415).json({ error: 'DOCX import is not available; only plain text (.txt/.md) or pasted text is supported.' });
+      }
+      const allowedExts = new Set(['', '.txt', '.md', '.markdown']);
+      const allowedMimes = new Set(['', 'text/plain', 'text/markdown', 'text/x-markdown']);
+      if (!allowedExts.has(ext) || !allowedMimes.has(effectiveMime)) {
+        return res.status(415).json({ error: 'Unsupported document type. Only plain text (.txt/.md) or pasted text is supported.' });
+      }
+      if (cleanBase64.length > Math.ceil((MAX_IMPORT_BYTES * 4) / 3) + 4) {
+        return res.status(413).json({ error: 'Document exceeds the 1 MiB limit.' });
+      }
+      if (!cleanBase64 || cleanBase64.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(cleanBase64)) {
+        return res.status(400).json({ error: 'Invalid base64 document payload.' });
+      }
+      const buf = Buffer.from(cleanBase64, 'base64');
+      if (buf.byteLength > MAX_IMPORT_BYTES) {
+        return res.status(413).json({ error: 'Document exceeds the 1 MiB limit.' });
+      }
+      if (buf.includes(0)) {
+        return res.status(400).json({ error: 'Document must be valid plain text.' });
+      }
+      rawText = buf.toString('utf8');
+    } else {
+      return res.status(400).json({ error: 'Provide text or contentBase64 to import.' });
+    }
+
+    if (!rawText.trim()) {
+      return res.status(400).json({ error: 'Document text is empty.' });
+    }
+
+    const elements = importDocumentText(rawText);
+    if (elements.length === 0) {
+      return res.status(400).json({ error: 'No headings or paragraphs found to import.' });
+    }
+    const issues = checkPublishIssues(elements as BuilderElementLike[]);
+    res.json({ elements, issues });
   } catch (err) {
     next(err);
   }
@@ -1376,6 +1635,11 @@ app.post('/api/live-sessions/:sessionId/check-in', requireAuth, async (req: Auth
     const check = await assertUserCanAccessCourse(req.authUser!, sess.courseId);
     if (!check.ok) return res.status(check.status).json({ error: check.error });
 
+    const existingAttempt = await liveSessionsRepo.findLiveAttemptRecord(sessionId, req.authUser!.id);
+    if (!existingAttempt && liveSessionsRepo.liveCheckInClosed(sess)) {
+      return res.status(403).json({ code: 'closed', error: 'Waktu check-in sudah ditutup. Hubungi dosen jika Anda belum sempat masuk.' });
+    }
+    if (existingAttempt && liveSessionsRepo.liveSessionEnded(sess)) return res.status(403).json({ code: 'closed', error: 'Kelas sudah berakhir.' });
     const attempt = await liveSessionsRepo.checkInLiveAttemptRecord(sessionId, req.authUser!.id);
     res.json({ sessionId, attempt });
   } catch (err) {
@@ -1392,16 +1656,25 @@ app.post('/api/live-sessions/:sessionId/answer', requireAuth, async (req: Authed
     const check = await assertUserCanAccessCourse(req.authUser!, sess.courseId);
     if (!check.ok) return res.status(check.status).json({ error: check.error });
 
-    const { elementId, value } = req.body as { elementId?: string; value?: unknown };
-    if (!elementId) return res.status(400).json({ error: 'elementId is required.' });
+    const currentAttempt = await liveSessionsRepo.findLiveAttemptRecord(sessionId, req.authUser!.id);
+    if (!currentAttempt) return res.status(403).json({ code: 'not_joined', error: 'Check in before saving answers.' });
+    if (currentAttempt.submittedAt) return res.status(409).json({ code: 'final', error: 'Jawaban sudah dikumpulkan.' });
+    if (liveSessionsRepo.liveSessionEnded(sess)) return res.status(403).json({ code: 'closed', error: 'Kelas sudah berakhir.' });
+    const body = req.body as { elementId?: string; value?: unknown; answers?: Record<string, unknown>; baseRevision?: number };
+    const patch = body.answers && typeof body.answers === 'object' && !Array.isArray(body.answers) ? body.answers : body.elementId ? { [body.elementId]: body.value } : null;
+    if (!patch || !Object.keys(patch).length) return res.status(400).json({ error: 'An answer is required.' });
+    if (!Number.isInteger(body.baseRevision) || (body.baseRevision ?? -1) < 0) return res.status(400).json({ code: 'invalid_request', error: 'A valid baseRevision is required.' });
+    if (liveAnswerIssue((sess.elements as ActivityElement[]) ?? [], { ...currentAttempt.answers, ...patch }) === 'too_long') return res.status(400).json({ code: 'too_long', error: 'Jawaban terlalu panjang. Maksimal 20.000 karakter.' });
 
-    const attempt = await liveSessionsRepo.saveLiveAnswerRecord(
+    const result = await liveSessionsRepo.saveLiveAnswerRecord(
       sessionId,
       req.authUser!.id,
-      elementId,
-      value
+      patch,
+      body.baseRevision!
     );
-    res.json({ sessionId, attempt });
+    if (result.final) return res.status(409).json({ code: 'final', error: 'Jawaban sudah dikumpulkan.' });
+    if (result.conflict) return res.status(409).json({ code: 'conflict', error: 'Jawaban berubah di tab lain. Periksa kedua versi.', currentAnswers: result.conflict.current, currentRevision: result.conflict.revision, submittedAnswers: patch, submittedRevision: body.baseRevision });
+    res.json({ sessionId, attempt: result.attempt });
   } catch (err) {
     next(err);
   }
@@ -1416,12 +1689,34 @@ app.post('/api/live-sessions/:sessionId/submit', requireAuth, async (req: Authed
     const check = await assertUserCanAccessCourse(req.authUser!, sess.courseId);
     if (!check.ok) return res.status(check.status).json({ error: check.error });
 
+    const currentAttempt = await liveSessionsRepo.findLiveAttemptRecord(sessionId, req.authUser!.id);
+    if (!currentAttempt) return res.status(400).json({ code: 'not_joined', error: 'Check in before submitting.' });
+    if (liveSessionsRepo.liveSessionEnded(sess)) return res.status(403).json({ code: 'closed', error: 'Kelas sudah berakhir.' });
+    const issue = liveAnswerIssue((sess.elements as ActivityElement[]) ?? [], currentAttempt.answers);
+    if (issue === 'too_long') return res.status(400).json({ code: 'too_long', error: 'Jawaban terlalu panjang. Maksimal 20.000 karakter.' });
+    if (issue === 'incomplete') return res.status(400).json({ code: 'incomplete', error: 'Lengkapi semua jawaban wajib sebelum mengumpulkan.' });
     const attempt = await liveSessionsRepo.submitLiveAttemptRecord(sessionId, req.authUser!.id);
     if (!attempt) return res.status(400).json({ error: 'Check in before submitting.' });
+    if ('issue' in attempt) return res.status(400).json({ code: attempt.issue, error: attempt.issue === 'incomplete' ? 'Lengkapi semua jawaban wajib sebelum mengumpulkan.' : 'Jawaban terlalu panjang. Maksimal 20.000 karakter.' });
     res.json({ sessionId, attempt });
   } catch (err) {
     next(err);
   }
+});
+
+app.post('/api/live-sessions/:sessionId/view-as/:studentId', requireAuth, requireDosen, async (req: AuthedRequest, res, next) => {
+  try {
+    const sessionId = String(req.params.sessionId);
+    const session = await liveSessionsRepo.findLiveSessionById(sessionId);
+    if (!session) return res.status(404).json({ error: 'Live session not found.' });
+    const check = await assertLecturerOwnsCourse(req.authUser!, session.courseId);
+    if (!check.ok) return res.status(check.status).json({ error: check.error });
+    const studentId = String(req.params.studentId);
+    const attempt = await liveSessionsRepo.findLiveAttemptRecord(sessionId, studentId);
+    if (!attempt) return res.status(404).json({ error: 'Student has not checked in.' });
+    await auditRepo.appendAudit({ category: 'live_class', actorId: req.authUser!.id, actorName: req.authUser!.name, actorRole: req.authUser!.role, action: 'view_student_attempt', target: 'live_session', targetId: sessionId, details: `Read-only student view opened for ${studentId}.` });
+    res.json({ ok: true });
+  } catch (err) { next(err); }
 });
 
 app.post('/api/live-sessions/:sessionId/grade', requireAuth, requireDosen, async (req: AuthedRequest, res, next) => {
@@ -1537,6 +1832,8 @@ app.patch('/api/assignments/:assignmentId/elements', requireAuth, requireDosen, 
     if (!Array.isArray(elements)) {
       return res.status(400).json({ error: 'Elements array is required.' });
     }
+    const textError = validateBuilderText(elements);
+    if (textError) return res.status(400).json({ error: textError });
     const updated = await assignmentsRepo.updateAssignmentBuilderElements(
       assignmentId,
       elements,
@@ -1670,7 +1967,7 @@ app.post('/api/submissions/:submissionId/grade', requireAuth, requireDosen, asyn
       action: releaseNow ? 'Graded & Released Submission' : 'Saved Draft Grade',
       target: `${existing.studentId} · ${existing.assignmentId}`,
       targetId: submissionId,
-      details: `Score: ${score}. Released: ${Boolean(releaseNow)}.`,
+      details: `Before: ${JSON.stringify({ score: existing.score, overrideScore: existing.overrideScore })}. After: ${JSON.stringify({ score, overrideScore: existing.overrideScore })}. Reason: lecturer grading.`,
     });
 
     res.json(result);
@@ -1705,7 +2002,7 @@ app.post('/api/submissions/:submissionId/release', requireAuth, requireDosen, as
         action: 'Released Submission Grade',
         target: `${existing.studentId} · ${existing.assignmentId}`,
         targetId: submissionId,
-        details: 'Published grade and feedback to student.',
+        details: `Before: {"released":false,"score":${existing.overrideScore ?? existing.score ?? 'null'}}. After: {"released":true,"score":${existing.overrideScore ?? existing.score ?? 'null'}}.`,
       });
     }
 
@@ -1780,12 +2077,23 @@ app.post('/api/submissions/:submissionId/override', requireAuth, requireDosen, a
       action: 'Manual Grade Override',
       target: `${existing.studentId} · ${existing.assignmentId}`,
       targetId: submissionId,
-      details: `Override score: ${overrideScore}. Reason: ${reason.trim()}`,
+      details: `Before: ${JSON.stringify({ overrideScore: existing.overrideScore ?? null })}. After: ${JSON.stringify({ overrideScore })}. Reason: ${reason.trim()}`,
     });
     res.json({ submission });
   } catch (err) {
     next(err);
   }
+});
+
+app.get('/api/submissions/:submissionId/grade-history', requireAuth, requireDosen, async (req: AuthedRequest, res, next) => {
+  try {
+    const submissionId = String(req.params.submissionId);
+    const submission = await submissionsRepo.findSubmissionById(submissionId);
+    if (!submission) return res.status(404).json({ error: 'Submission not found.' });
+    const check = await assertLecturerOwnsCourse(req.authUser!, submission.courseId);
+    if (!check.ok) return res.status(check.status).json({ error: check.error });
+    res.json({ history: await auditRepo.listAuditLogsForTarget(submissionId) });
+  } catch (err) { next(err); }
 });
 
 app.post('/api/submissions/:submissionId/annotations', requireAuth, requireDosen, async (req: AuthedRequest, res, next) => {
@@ -1825,7 +2133,12 @@ app.post('/api/submissions/:submissionId/ai-draft', requireAuth, requireDosen, a
 
     const { draft } = req.body as { draft?: AIDraftEvaluation };
     if (!draft) return res.status(400).json({ error: 'AI draft payload is required.' });
-    const submission = await submissionsRepo.setAiDraftOnSubmission(submissionId, draft);
+    const serverDraft: AIDraftEvaluation = {
+      ...draft,
+      generatedAt: new Date().toISOString(),
+      generatedForRevision: Array.isArray(existing.revisions) ? existing.revisions.length : 0,
+    };
+    const submission = await submissionsRepo.setAiDraftOnSubmission(submissionId, serverDraft);
     res.json({ submission });
   } catch (err) {
     next(err);
@@ -2065,10 +2378,10 @@ app.patch('/api/files/:fileId', requireAuth, requireDosen, async (req: AuthedReq
         break;
       }
       case 'trash':
-        patch = { trashed: true };
+        patch = { trashed: true, deletedAt: new Date() };
         break;
       case 'restore':
-        patch = { trashed: false };
+        patch = { trashed: false, deletedAt: null };
         break;
       case 'toggle_ai_context':
         patch = { attachedToAI: !existing.attachedToAI };
@@ -2108,6 +2421,23 @@ app.patch('/api/files/:fileId', requireAuth, requireDosen, async (req: AuthedReq
   }
 });
 
+app.get('/api/courses/:courseId/files', requireAuth, async (req: AuthedRequest, res, next) => {
+  try {
+    const courseId = String(req.params.courseId);
+    const check = await assertUserCanAccessCourse(req.authUser!, courseId);
+    if (!check.ok) return res.status(check.status).json({ error: check.error });
+
+    const isOwnerLecturer = req.authUser!.role === 'dosen';
+    const files = await filesRepo.listFilesForCourses(
+      [courseId],
+      isOwnerLecturer ? { includeTrashed: true } : undefined
+    );
+    res.json({ files });
+  } catch (err) {
+    next(err);
+  }
+});
+
 app.delete('/api/files/:fileId', requireAuth, requireDosen, async (req: AuthedRequest, res, next) => {
   try {
     const fileId = String(req.params.fileId);
@@ -2117,9 +2447,60 @@ app.delete('/api/files/:fileId', requireAuth, requireDosen, async (req: AuthedRe
     const check = await assertLecturerOwnsCourse(req.authUser!, existing.courseId);
     if (!check.ok) return res.status(check.status).json({ error: check.error });
 
-    await filesRepo.deleteFileRecordPermanently(fileId);
-    await deletePrivateFileObject(existing.storagePath);
-    res.json({ ok: true, fileId });
+    const file = await filesRepo.softDeleteFileRecord(fileId);
+    res.json({ ok: true, file });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.delete('/api/files/:fileId/permanent', requireAuth, requireDosen, async (req: AuthedRequest, res, next) => {
+  try {
+    const fileId = String(req.params.fileId);
+    const existing = await filesRepo.findFileById(fileId);
+    if (!existing) return res.status(404).json({ error: 'File not found.' });
+
+    const check = await assertLecturerOwnsCourse(req.authUser!, existing.courseId);
+    if (!check.ok) return res.status(check.status).json({ error: check.error });
+
+    if (!existing.trashed) {
+      return res.status(409).json({ error: 'File must be in Trash before permanent deletion.' });
+    }
+
+    const deleted = await filesRepo.hardDeleteTrashedFileRecord(fileId);
+    if (!deleted) {
+      return res.status(409).json({ error: 'File must be in Trash before permanent deletion.' });
+    }
+
+    await deletePrivateFileObject(deleted.storagePath);
+    await auditRepo.appendAudit({
+      category: 'support',
+      actorId: req.authUser!.id,
+      actorName: req.authUser!.name,
+      actorRole: req.authUser!.role,
+      action: 'file_permanent_delete',
+      target: deleted.name,
+      targetId: deleted.id,
+      details: `Permanently deleted trashed file ${deleted.name} from course ${deleted.courseId}.`,
+    });
+
+    res.json({ ok: true });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.post('/api/files/:fileId/restore', requireAuth, requireDosen, async (req: AuthedRequest, res, next) => {
+  try {
+    const fileId = String(req.params.fileId);
+    const existing = await filesRepo.findFileById(fileId);
+    if (!existing) return res.status(404).json({ error: 'File not found.' });
+
+    const check = await assertLecturerOwnsCourse(req.authUser!, existing.courseId);
+    if (!check.ok) return res.status(check.status).json({ error: check.error });
+
+    const file = await filesRepo.restoreFileRecord(fileId);
+    res.json({ ok: true, file });
   } catch (err) {
     next(err);
   }
@@ -2152,6 +2533,7 @@ app.get('/api/files/:fileId/download-url', requireAuth, async (req: AuthedReques
     const fileId = String(req.params.fileId);
     const file = await filesRepo.findFileById(fileId);
     if (!file) return res.status(404).json({ error: 'File not found.' });
+    if (file.trashed || file.deletedAt) return res.status(404).json({ error: 'File not found.' });
 
     const check = await assertUserCanAccessCourse(req.authUser!, file.courseId);
     if (!check.ok) return res.status(check.status).json({ error: check.error });
@@ -2205,12 +2587,14 @@ app.get('/api/files/signed/:token', (req, res) => {
 // ==========================================
 // 8. ROSTER & NIM ACTIVATION (PER-NIM LOCKS, ONE-TIME PASSWORDS, PAGINATED STATUS)
 // ==========================================
-app.get('/api/roster/users', requireAuth, requireDosen, async (_req, res, next) => {
+app.get('/api/roster/users', requireAuth, requireDosen, async (req: AuthedRequest, res, next) => {
   try {
-    const [students, lecturers] = await Promise.all([
-      usersRepo.listUsersByRole('mahasiswa'),
-      usersRepo.listUsersByRole('dosen'),
-    ]);
+    const lecturer = req.authUser!;
+    const callerCourses = await coursesRepo.listCoursesForLecturer(lecturer.id);
+    const courseIds = callerCourses.map((c) => c.id);
+    const enrolledStudents = await enrollmentsRepo.listStudentsForCourses(courseIds);
+    const students = enrolledStudents.filter((u) => u.role === 'mahasiswa');
+    const lecturers = [lecturer];
     res.json({
       students: students.map(usersRepo.sanitizeUser),
       lecturers: lecturers.map(usersRepo.sanitizeUser),
@@ -2500,7 +2884,6 @@ app.patch('/api/roster/student/:studentId/language', requireAuth, requireDosen, 
 interface ChatSocketClient {
   ws: WebSocket;
   user?: usersRepo.ServerUser;
-  guestNim?: string;
 }
 
 const chatClients = new Set<ChatSocketClient>();
@@ -2546,23 +2929,6 @@ async function broadcastChatMessage(thread: supportRepo.ChatThread, message: sup
         message,
         thread: supportRepo.serializeThreadForUser(thread, c.user, usersById),
       });
-    } else if (
-      thread.kind === 'guest' &&
-      c.guestNim &&
-      thread.studentNim &&
-      c.guestNim === thread.studentNim
-    ) {
-      safeSendWs(c.ws, {
-        type: 'guest:message',
-        message: {
-          id: message.id,
-          sender: message.senderRole === 'dosen' ? 'lecturer' : 'guest',
-          senderName: message.senderName,
-          body: message.body,
-          attachment: message.attachment,
-          createdAt: message.createdAt,
-        },
-      });
     }
   }
 }
@@ -2603,7 +2969,7 @@ app.get('/api/chat/threads', requireAuth, async (req: AuthedRequest, res, next) 
       }));
 
     res.json({
-      threads: threads.map((t) => supportRepo.serializeThreadForUser(t, user, usersById)),
+      threads: threads.filter((t) => t.kind !== 'guest').map((t) => supportRepo.serializeThreadForUser(t, user, usersById)),
       contacts,
       onlineUserIds: getOnlineUserIds(),
     });
@@ -2710,7 +3076,7 @@ app.post('/api/chat/threads/:id/reset-link', requireAuth, requireDosen, async (r
   try {
     const lecturer = req.authUser!;
     const thread = await supportRepo.findChatThreadById(String(req.params.id));
-    if (!thread || !thread.studentId) {
+    if (!thread || !thread.studentId || thread.kind === 'guest') {
       return res
         .status(400)
         .json({ error: 'Password reset links can only be issued inside a student or guest chat.' });
@@ -2777,107 +3143,170 @@ app.post('/api/chat/threads/:id/reset-link', requireAuth, requireDosen, async (r
   }
 });
 
-// Privacy-preserving Guest Support (routed live into lecturer floating chat drawer)
-app.get('/api/support/guest', async (req, res, next) => {
-  try {
-    const nim = String(req.query.nim ?? '').trim();
-    if (!nim) return res.json({ messages: [], unreadCount: 0 });
+// Guest support uses opaque references and tokens. NIM is accepted only at start.
+function guestIp(req: Request) { return getTrustedClientIp(req); }
+function guestResponse(res: Response) { res.setHeader('Cache-Control', 'no-store'); }
+async function padGuestUnknown(route: LatencyRoute, started: number) { await padUnknownLatency(route, started); }
 
+app.post('/api/support/guest/start', async (req, res, next) => {
+  const started = performance.now();
+  try {
+    if (!process.env.SUPPORT_HASH_KEY?.trim()) return res.status(503).json({ error: 'Guest support is unavailable.' });
+    const nimInput = typeof req.body?.nim === 'string' ? req.body.nim : '';
+    const rawFirstMessage = typeof req.body?.message === 'string' ? req.body.message : '';
+    if ([...rawFirstMessage].length > 4000) return res.status(400).json({ error: 'Message must be 4000 characters or fewer.' });
+    const firstMessage = rawFirstMessage.trim();
+    const nim = normalizeNim(nimInput);
+    if (!nim || nim.length > 80 || !firstMessage) return res.status(400).json({ error: 'NIM and message are required.' });
+    const ip = guestIp(req);
+    if (!guestLimiter.consumeAll([{ key: `start:${ip}`, max: 60, windowMs: 60 * 60_000 }, { key: 'start:global', max: 500, windowMs: 60 * 60_000 }])) return res.status(429).json({ error: 'Too many requests. Please wait and try again.' });
+    const cleanBody = redactSecrets(firstMessage);
+    if (!cleanBody) return res.status(400).json({ error: 'Message is required.' });
+    const nimHash = hashNim(nim);
     const student = await usersRepo.findStudentByNim(nim);
-    if (!student) return res.json({ messages: [], unreadCount: 0 });
-
-    const thread = await supportRepo.findGuestThreadByStudentId(student.id);
-    if (!thread) return res.json({ messages: [], unreadCount: 0 });
-
-    return res.json({
-      conversationId: thread.id,
-      messages: thread.messages.map((m) => ({
-        id: m.id,
-        sender: m.senderRole === 'dosen' ? 'lecturer' : 'guest',
-        senderName: m.senderName,
-        body: m.body,
-        attachment: m.attachment,
-        createdAt: m.createdAt,
-      })),
-      unreadCount: thread.unreadByGuest,
-    });
-  } catch (err) {
-    next(err);
-  }
-});
-
-app.post('/api/support/guest/read', async (req, res, next) => {
-  try {
-    const nim = String(req.body?.nim ?? '').trim();
-    const student = await usersRepo.findStudentByNim(nim);
-    if (student) {
-      await supportRepo.markGuestThreadRead(student.id);
-    }
-    return res.json({ ok: true });
-  } catch (err) {
-    next(err);
-  }
-});
-
-app.post('/api/support/guest', async (req, res, next) => {
-  try {
-    const { nim, message } = req.body as { nim?: string; message?: string };
-    const cleanNim = (nim ?? '').trim();
-    const cleanMsg = (message ?? '').trim().slice(0, 2000);
-    if (!cleanNim || !cleanMsg) {
-      return res.status(400).json({ error: 'NIM and message are required.' });
-    }
-
-    const rl = checkRateLimit(`guest-support:${req.ip}`, 20, 15 * 60 * 1000);
-    if (!rl.allowed) {
-      return res.status(429).json({ error: 'Too many messages. Please wait a moment.' });
-    }
-
-    const student = await usersRepo.findStudentByNim(cleanNim);
     if (!student) {
-      return res.json({
-        message: {
-          id: `sm-ephemeral-${Date.now()}`,
-          sender: 'guest',
-          senderName: `NIM ${cleanNim}`,
-          body: cleanMsg,
-          createdAt: supportRepo.formatChatTimeNow(),
-        },
-        statusNotice: 'Message received. A lecturer will reply here shortly.',
-      });
+      await guestSupportRepo.logUnknown(nimHash);
+      const result = { ref: `gs-${randomUUID()}`, token: createPhantomToken() };
+      await padGuestUnknown('start', started);
+      guestResponse(res);
+      return res.json(result);
     }
-
-    const { thread, created } = await supportRepo.getOrCreateGuestThread(student);
-    const { message: msg, thread: updatedThread } = await supportRepo.appendChatMessage(thread, {
-      senderId: student.id,
-      senderName: `${student.name} (${student.nim})`,
-      senderRole: 'guest',
-      body: cleanMsg,
-    });
-    if (created) await broadcastThreadCreated(updatedThread);
-    await broadcastChatMessage(updatedThread, msg);
-
-    return res.json({
-      message: {
-        id: msg.id,
-        sender: 'guest',
-        senderName: msg.senderName,
-        body: msg.body,
-        createdAt: msg.createdAt,
-      },
-      statusNotice: 'Message received. A lecturer will reply here shortly.',
-    });
+    const token = createGuestToken();
+    const live = await guestSupportRepo.countOpenThreads(nimHash);
+    const ipHash = hashSupportIp(ip);
+    const recentIpThreads = await guestSupportRepo.countRecentIpThreads(ipHash, new Date(Date.now() - 24 * 60 * 60_000));
+    const status = live.length >= 3 || recentIpThreads >= 20 ? 'held' : statusForNewThread(live.length);
+    const ref = `gs-${randomUUID()}`;
+    const thread = await guestSupportRepo.createThread({ ref, token, nimHash, ipHash, studentId: student.id, status });
+    await guestSupportRepo.appendMessage(thread.id, { senderId: null, senderName: 'Guest', senderRole: 'guest', body: cleanBody });
+    recordKnownLatency('start', performance.now() - started);
+    guestResponse(res);
+    return res.json({ ref, token });
   } catch (err) {
+    if (err instanceof Error && err.message.includes('unavailable')) return res.status(503).json({ error: 'Guest support is unavailable.' });
     next(err);
   }
+});
+
+app.get('/api/support/guest/poll', async (req, res, next) => {
+  const started = performance.now();
+  try {
+    if (!process.env.SUPPORT_HASH_KEY?.trim()) return res.status(503).json({ error: 'Guest support is unavailable.' });
+    const ref = req.query.ref;
+    const token = req.headers['x-support-token'];
+    if (typeof ref !== 'string' || !ref.trim() || typeof token !== 'string' || !token.trim()) return res.status(400).json({ error: 'Invalid support session.' });
+    const ip = guestIp(req);
+    if (!guestLimiter.consumeAll([{ key: `poll-ip:${ip}`, max: 60, windowMs: 5 * 60_000 }, { key: `poll-token:${hashGuestToken(token)}`, max: 60, windowMs: 5 * 60_000 }])) return res.status(429).json({ error: 'Too many requests. Please wait and try again.' });
+    const thread = await guestSupportRepo.authenticateThread(ref, token);
+    if (!thread) {
+      const validPhantom = verifyPhantomToken(token);
+      await padGuestUnknown('poll', started);
+      guestResponse(res);
+      if (!validPhantom) return res.status(404).json({ error: 'Support session not found.' });
+      return res.json({ status: 'open', messages: [] });
+    }
+    const rows = await guestSupportRepo.listMessages(thread.id);
+    const messages = rows.filter((m) => m.senderRole === 'lecturer').map((m) => ({ id: m.id, sender: 'lecturer', senderName: m.senderName, body: m.body, createdAt: m.createdAt.toISOString() }));
+    recordKnownLatency('poll', performance.now() - started);
+    guestResponse(res);
+    return res.json({ status: guestVisibleStatus(thread.status as 'open' | 'held' | 'resolved'), messages });
+  } catch (err) { next(err); }
+});
+
+app.post('/api/support/guest/message', async (req, res, next) => {
+  const started = performance.now();
+  try {
+    if (!process.env.SUPPORT_HASH_KEY?.trim()) return res.status(503).json({ error: 'Guest support is unavailable.' });
+    const { ref, token, message } = req.body ?? {};
+    if (typeof ref !== 'string' || typeof token !== 'string' || typeof message !== 'string' || !message.trim()) return res.status(400).json({ error: 'Support session and message are required.' });
+    if ([...message].length > 4000) return res.status(400).json({ error: 'Message must be 4000 characters or fewer.' });
+    const ip = guestIp(req);
+    if (!guestLimiter.consumeAll([{ key: `message-ip:${ip}`, max: 60, windowMs: 5 * 60_000 }, { key: `message-token:${hashGuestToken(token)}`, max: 60, windowMs: 5 * 60_000 }])) return res.status(429).json({ error: 'Too many requests. Please wait and try again.' });
+    const body = redactSecrets(message.trim());
+    const thread = await guestSupportRepo.authenticateThread(ref, token);
+    if (!thread) {
+      const validPhantom = verifyPhantomToken(token);
+      await padGuestUnknown('message', started);
+      guestResponse(res);
+      if (!validPhantom) return res.status(404).json({ error: 'Support session not found.' });
+      return res.json({ message: { id: `gsm-${randomUUID()}`, sender: 'guest', senderName: 'Guest', body, createdAt: new Date().toISOString() }, statusNotice: 'Message received. A lecturer will reply here if the account is registered.' });
+    }
+    if (thread.status === 'resolved') return res.status(409).json({ error: 'This conversation is resolved.' });
+    const messageRow = await guestSupportRepo.appendMessage(thread.id, { senderName: 'Guest', senderRole: 'guest', body });
+    recordKnownLatency('message', performance.now() - started);
+    guestResponse(res);
+    return res.json({ message: { id: messageRow.id, sender: 'guest', senderName: 'Guest', body: messageRow.body, createdAt: messageRow.createdAt.toISOString() }, statusNotice: 'Message received. A lecturer will reply here if the account is registered.' });
+  } catch (err) { next(err); }
+});
+
+async function lecturerOwnsGuestThread(lecturerId: string, thread: Awaited<ReturnType<typeof guestSupportRepo.findThreadByRef>>) {
+  const courses = await coursesRepo.listCoursesForLecturer(lecturerId);
+  const students = await enrollmentsRepo.listStudentsForCourses(courses.map((course) => course.id));
+  return lecturerOwnsStudentThread(thread?.studentId ?? null, new Set(students.map((student) => student.id)));
+}
+app.get('/api/support/inbox', requireAuth, requireDosen, async (req: AuthedRequest, res, next) => {
+  try {
+    const lecturer = req.authUser!;
+    const courses = await coursesRepo.listCoursesForLecturer(lecturer.id);
+    const students = await enrollmentsRepo.listStudentsForCourses(courses.map((course) => course.id));
+    const studentById = new Map(students.map((student) => [student.id, student]));
+    const threads = await guestSupportRepo.listLecturerThreads([...studentById.keys()]);
+    const conversations = await Promise.all(threads.map(async (thread) => {
+      const readAt = await guestSupportRepo.getReadAt(thread.id, lecturer.id);
+      const messages = await guestSupportRepo.listMessages(thread.id);
+      const unread = messages.filter((message) => message.senderRole === 'guest' && message.createdAt > readAt).length;
+      return { id: thread.ref, nim: studentById.get(thread.studentId ?? '')?.nim ?? '', studentId: thread.studentId ?? '', studentName: studentById.get(thread.studentId ?? '')?.name ?? 'Student', status: thread.status === 'open' ? 'active' : thread.status, verifiedBy: thread.verifiedBy, assignedLecturerId: null, assignedLecturerName: null, unreadByLecturer: unread, unreadByGuest: 0, updatedAt: thread.updatedAt.toISOString(), messages: messages.map((m) => ({ id: m.id, sender: m.senderRole === 'lecturer' ? 'lecturer' : 'guest', senderName: m.senderName, body: m.body, createdAt: m.createdAtLabel })) };
+    }));
+    res.setHeader('Cache-Control', 'private, no-store');
+    return res.json({ conversations, maxActiveLimit: 3 });
+  } catch (err) { next(err); }
+});
+app.post('/api/support/inbox/:ref/action', requireAuth, requireDosen, async (req: AuthedRequest, res, next) => {
+  try {
+    const lecturer = req.authUser!;
+    const thread = await guestSupportRepo.findThreadByRef(String(req.params.ref));
+    if (!thread || !await lecturerOwnsGuestThread(lecturer.id, thread)) return res.status(404).json({ error: 'Conversation not found.' });
+    const action = req.body?.action;
+    if (action === 'mark_read') await guestSupportRepo.markRead(thread.id, lecturer.id);
+    else if (action === 'resolve') await guestSupportRepo.updateStatus(thread.id, 'resolved');
+    else if (action === 'release') await guestSupportRepo.updateStatus(thread.id, 'held');
+    else if (action === 'claim') await guestSupportRepo.updateStatus(thread.id, 'open');
+    else if (action === 'verify') await guestSupportRepo.updateStatus(thread.id, thread.status as 'open' | 'held' | 'resolved', lecturer.id);
+    else return res.status(400).json({ error: 'Invalid action.' });
+    return res.json({ ok: true });
+  } catch (err) { next(err); }
+});
+app.post('/api/support/inbox/:ref/reply', requireAuth, requireDosen, async (req: AuthedRequest, res, next) => {
+  try {
+    const lecturer = req.authUser!;
+    const thread = await guestSupportRepo.findThreadByRef(String(req.params.ref));
+    if (!thread || !await lecturerOwnsGuestThread(lecturer.id, thread)) return res.status(404).json({ error: 'Conversation not found.' });
+    const body = typeof req.body?.body === 'string' ? redactSecrets(req.body.body.trim()) : '';
+    if (!body) return res.status(400).json({ error: 'Reply text is required.' });
+    await guestSupportRepo.appendMessage(thread.id, { senderId: lecturer.id, senderName: lecturer.name, senderRole: 'lecturer', body });
+    return res.json({ ok: true });
+  } catch (err) { next(err); }
+});
+app.post('/api/support/inbox/:ref/reset-link', requireAuth, requireDosen, async (req: AuthedRequest, res, next) => {
+  try {
+    const lecturer = req.authUser!;
+    const thread = await guestSupportRepo.findThreadByRef(String(req.params.ref));
+    if (!thread || !thread.studentId || !await lecturerOwnsGuestThread(lecturer.id, thread) || thread.verifiedBy !== lecturer.id) return res.status(404).json({ error: 'Conversation not found.' });
+    const student = await usersRepo.findUserById(thread.studentId);
+    if (!student || student.role !== 'mahasiswa') return res.status(404).json({ error: 'Student not found.' });
+    const record = await sessionsRepo.createResetToken(student.id, { oneTimeByLecturer: true, issuedBy: lecturer.name });
+    await usersRepo.setMustChangePassword(student.id, true);
+    await auditRepo.appendAudit({ category: 'roster', actorId: lecturer.id, actorName: lecturer.name, actorRole: 'dosen', action: 'Issued Faculty Reset Link', target: student.id, targetId: student.id, details: 'Issued 30-minute single-use password reset link after guest verification.' });
+    return res.json({ token: record.token, expiresAt: record.expiresAt.toISOString(), studentName: student.name, nim: student.nim });
+  } catch (err) { next(err); }
 });
 
 // ==========================================
 // 10. AI SETTINGS & ENDPOINTS
 // ==========================================
-app.get('/api/ai/settings', requireAuth, requireDosen, async (_req, res, next) => {
+app.get('/api/ai/settings', requireAuth, requireDosen, async (req: AuthedRequest, res, next) => {
   try {
-    const state = await aiSettingsRepo.getAiSettingsState();
+    const state = await aiSettingsRepo.getAiSettingsState(req.authUser!.id);
     res.json({
       ...state,
       geminiConfigured: Boolean(process.env.GEMINI_API_KEY),
@@ -2890,20 +3319,24 @@ app.get('/api/ai/settings', requireAuth, requireDosen, async (_req, res, next) =
 app.post('/api/ai/providers', requireAuth, requireDosen, async (req: AuthedRequest, res, next) => {
   try {
     const lecturer = req.authUser!;
-    const { name, kind, baseUrl, model } = req.body as {
+    const { name, kind, baseUrl, model, apiKey } = req.body as {
       name?: string;
-      kind?: 'openai-compatible' | 'codex';
+      kind?: string;
       baseUrl?: string;
       model?: string;
+      apiKey?: string;
     };
     if (!name?.trim() || !model?.trim()) {
       return res.status(400).json({ error: 'Provider name and model are required.' });
     }
+    if (!['gemini-builtin', 'openai-compatible', 'codex'].includes(kind ?? '')) return res.status(400).json({ error: 'Provider kind is invalid.' });
+    if (kind !== 'openai-compatible') return res.status(400).json({ error: 'This provider kind cannot be added here.' });
+    if (!apiKey?.trim()) return res.status(400).json({ error: 'Provider API key is required.' });
 
     let normalizedUrl: string | undefined;
     if (kind === 'openai-compatible') {
       const check = validateProviderEndpointUrl(baseUrl ?? '');
-      if (!check.valid) {
+      if (!check.valid || !(await validateProviderHost(baseUrl ?? ''))) {
         await auditRepo.appendAudit({
           category: 'ai',
           actorId: lecturer.id,
@@ -2911,18 +3344,20 @@ app.post('/api/ai/providers', requireAuth, requireDosen, async (req: AuthedReque
           actorRole: 'dosen',
           action: 'Blocked Unsafe AI Provider Host',
           target: baseUrl ?? 'empty',
-          details: check.reason ?? 'Unsafe host rejected.',
+          details: check.reason ?? 'Unsafe or unresolved host rejected.',
         });
-        return res.status(400).json({ error: check.reason });
+        return res.status(400).json({ error: check.reason ?? 'Provider host is unsafe or could not be resolved.' });
       }
       normalizedUrl = check.normalized;
     }
 
     const newProvider = await aiSettingsRepo.addAiProviderRecord({
       name,
-      kind: kind === 'codex' ? 'codex' : 'openai-compatible',
+      kind: 'openai-compatible',
       baseUrl: normalizedUrl,
       model,
+      ownerId: lecturer.id,
+      apiKey,
     });
 
     await auditRepo.appendAudit({
@@ -2936,18 +3371,71 @@ app.post('/api/ai/providers', requireAuth, requireDosen, async (req: AuthedReque
       details: `Kind: ${newProvider.kind}, Model: ${newProvider.model}`,
     });
 
-    const state = await aiSettingsRepo.getAiSettingsState();
+    const state = await aiSettingsRepo.getAiSettingsState(lecturer.id);
     res.json({ provider: newProvider, providers: state.providers });
   } catch (err) {
     next(err);
   }
 });
 
+app.get('/api/ai/providers/:id/models', requireAuth, requireDosen, async (req: AuthedRequest, res) => {
+  const lecturerId = req.authUser!.id;
+  const limit = checkRateLimit(`ai-model-catalog:${lecturerId}`, 20, 5 * 60 * 1000);
+  if (!limit.allowed) return res.status(429).json({ error: 'Too many model catalog requests. Try again shortly.' });
+  try {
+    const providerId = String(req.params.id);
+    const state = await aiSettingsRepo.getAiSettingsState(lecturerId);
+    const provider = state.providers.find((item) => item.id === providerId);
+    if (!provider || provider.kind !== 'openai-compatible' || !provider.baseUrl) return res.status(404).json({ error: 'Provider not found.' });
+    const apiKey = await aiSettingsRepo.getAiProviderSecret(providerId, lecturerId);
+    if (!apiKey) return res.json({ models: [], manualEntry: true, error: 'Provider API key is not configured.' });
+      const result = await fetchModelCatalog({ baseUrl: provider.baseUrl, apiKey, ownerId: lecturerId, providerId });
+    res.json({ ...result, manualEntry: !result.ok });
+  } catch {
+    res.json({ ok: false, models: [], manualEntry: true });
+  }
+});
+
+app.post('/api/ai/providers/:id/test', requireAuth, requireDosen, async (req: AuthedRequest, res, next) => {
+  try {
+    const lecturerId = req.authUser!.id;
+    const limit = checkRateLimit(`ai-provider-test:${lecturerId}`, 10, 5 * 60 * 1000);
+    if (!limit.allowed) return res.status(429).json({ error: 'Too many provider tests. Try again shortly.' });
+    const state = await aiSettingsRepo.getAiSettingsState(lecturerId);
+    const provider = state.providers.find((item) => item.id === String(req.params.id));
+    if (!provider?.baseUrl) return res.status(404).json({ error: 'Provider not found.' });
+    const apiKey = await aiSettingsRepo.getAiProviderSecret(provider.id, lecturerId);
+    if (!apiKey) return res.status(400).json({ error: 'Provider API key is not configured.' });
+    const result = await fetchModelCatalog({ baseUrl: provider.baseUrl, apiKey, ownerId: lecturerId, providerId: provider.id });
+    return res.status(result.ok ? 200 : 502).json({ ok: result.ok, models: result.models, manualEntry: !result.ok });
+  } catch (err) { next(err); }
+});
+
 app.patch('/api/ai/routing', requireAuth, requireDosen, async (req: AuthedRequest, res, next) => {
   try {
-    const { routing } = req.body as { routing?: Partial<aiSettingsRepo.FeatureModelRouting> };
-    if (!routing) return res.status(400).json({ error: 'Routing configuration required.' });
-    const updated = await aiSettingsRepo.updateAiRoutingRecord(routing);
+    const { routing, defaultProviderId } = req.body as {
+      routing?: Partial<aiSettingsRepo.FeatureModelRouting>;
+      defaultProviderId?: string | null;
+    };
+    const validFeatures = ['lecturerAssistant', 'studentAssistant', 'gradingDraft', 'practiceAndQuiz', 'rpsAndActivity'];
+    if (!req.body || typeof req.body !== 'object' || Array.isArray(req.body)) return res.status(400).json({ error: 'Routing payload must be an object.' });
+    if (!routing && defaultProviderId === undefined) return res.status(400).json({ error: 'Routing configuration required.' });
+    if (defaultProviderId !== undefined && defaultProviderId !== null && typeof defaultProviderId !== 'string') return res.status(400).json({ error: 'Default provider id is invalid.' });
+    if (routing !== undefined) {
+      if (!routing || typeof routing !== 'object' || Array.isArray(routing) || Object.keys(routing).some((key) => !validFeatures.includes(key))) return res.status(400).json({ error: 'Routing object is invalid.' });
+      for (const value of Object.values(routing)) {
+        if (!value || typeof value !== 'object' || Array.isArray(value) || typeof value.providerId !== 'string' || typeof value.model !== 'string' || Object.keys(value).some((key) => !['providerId', 'model'].includes(key))) return res.status(400).json({ error: 'Routing feature choice is invalid.' });
+      }
+    }
+    if (defaultProviderId) {
+      const state = await aiSettingsRepo.getAiSettingsState(req.authUser!.id);
+      const provider = state.providers.find((item) => item.id === defaultProviderId);
+      if (!provider) {
+        return res.status(400).json({ error: 'Default provider is not available for this lecturer.' });
+      }
+      if (provider.kind === 'codex') return res.status(400).json({ error: 'Codex sign-in is not configured.' });
+    }
+    const updated = await aiSettingsRepo.updateAiRoutingRecord(routing ?? {}, req.authUser!.id, defaultProviderId);
     await auditRepo.appendAudit({
       category: 'ai',
       actorId: req.authUser!.id,
@@ -2966,18 +3454,27 @@ app.patch('/api/ai/routing', requireAuth, requireDosen, async (req: AuthedReques
 
 app.post('/api/ai/lecturer-assistant', requireAuth, requireDosen, async (req: AuthedRequest, res) => {
   const lecturer = req.authUser!;
-  const { message, toolAction, courseContext } = req.body as {
+  const { message, toolAction, courseId } = req.body as {
     message?: string;
     toolAction?: 'chat' | 'draft_rps' | 'draft_assignment' | 'summarize_results';
-    courseContext?: string;
+    courseId?: string;
   };
   if (!message?.trim()) return res.status(400).json({ error: 'Message is required.' });
 
   const actionType = toolAction ?? 'chat';
   try {
+    let sources: Array<{ fileId: string; fileName: string; section: string }> = [];
+    if (courseId) {
+      const ownership = await assertLecturerOwnsCourse(lecturer, courseId);
+      if (!ownership.ok) return res.status(ownership.status).json({ error: ownership.error });
+      sources = (await filesRepo.listCourseContextFiles(courseId)).filter((file) => file.extractedText.trim()).map((file) => ({ fileId: file.id, fileName: file.name, section: file.extractedText.slice(0, 4000) }));
+    }
+    const courseContext = sources.map((source) => `${source.fileName}\n${source.section}`).join('\n\n');
     let result;
     if (actionType === 'draft_assignment') {
       result = await generateTextWithAI({
+        lecturerId: lecturer.id,
+        signal: disconnectSignal(res),
         feature: 'lecturerAssistant',
         systemInstruction:
           'You are an experienced university teaching assistant helping a lecturer draft an assignment and rubric. Keep language clear, structured, and concise. Output valid JSON matching the schema.',
@@ -2993,6 +3490,8 @@ app.post('/api/ai/lecturer-assistant', requireAuth, requireDosen, async (req: Au
           : 'Answer concisely and practically as a university teaching co-pilot. Remind that any suggested change is a draft awaiting lecturer approval.';
 
       result = await generateTextWithAI({
+        lecturerId: lecturer.id,
+        signal: disconnectSignal(res),
         feature: 'lecturerAssistant',
         systemInstruction: `You are LARAS's Lecturer Assistant (laraslernen.com). ${toolHint}`,
         prompt: `Course context:\n${courseContext || 'General university context'}\n\nLecturer prompt: ${message}`,
@@ -3016,6 +3515,11 @@ app.post('/api/ai/lecturer-assistant', requireAuth, requireDosen, async (req: Au
       output: result.text,
       modelUsed: result.modelUsed,
       auditEntry: audit,
+      sources: sources.map(({ fileId, fileName, section }) => ({
+        fileId,
+        fileName,
+        section: section.trim().slice(0, 160),
+      })),
     });
   } catch (err) {
     res.status(502).json({ error: err instanceof Error ? err.message : 'AI generation failed.' });
@@ -3037,6 +3541,8 @@ app.post('/api/ai/draft-evaluation', requireAuth, requireDosen, async (req: Auth
 
   try {
     const result = await generateTextWithAI({
+      lecturerId: lecturer.id,
+      signal: disconnectSignal(res),
       feature: 'gradingDraft',
       systemInstruction:
         'You are drafting an objective, constructive grading evaluation for a university lecturer to review and edit. Never claim final authority. Output valid JSON.',
@@ -3062,13 +3568,26 @@ app.post('/api/ai/draft-evaluation', requireAuth, requireDosen, async (req: Auth
 
 app.post('/api/ai/file-suggestions', requireAuth, requireDosen, async (req: AuthedRequest, res) => {
   const lecturer = req.authUser!;
-  const { fileName, extractedText, mode } = req.body as {
-    fileName?: string;
-    extractedText?: string;
+  const { fileId, courseId, mode } = req.body as {
+    fileId?: string;
+    courseId?: string;
     mode?: 'file' | 'rps';
   };
   try {
+    if (!courseId) return res.status(400).json({ error: 'Course is required.' });
+    const ownership = await assertLecturerOwnsCourse(lecturer, courseId);
+    if (!ownership.ok) return res.status(ownership.status).json({ error: ownership.error });
+    const contextFiles = await filesRepo.listCourseContextFiles(courseId);
+    const file = fileId ? contextFiles.find((item) => item.id === fileId) : undefined;
+    if (mode === 'file' && !file) return res.status(404).json({ error: 'Course context file not found.' });
+    const usedFiles = file
+      ? (file.extractedText.trim() ? [file] : [])
+      : contextFiles.filter((item) => item.extractedText.trim());
+    const fileName = file?.name ?? 'Course materials';
+    const extractedText = file?.extractedText ?? contextFiles.map((item) => `${item.name}\n${item.extractedText}`).join('\n\n');
     const result = await generateTextWithAI({
+      lecturerId: lecturer.id,
+      signal: disconnectSignal(res),
       feature: 'rpsAndActivity',
       systemInstruction:
         mode === 'rps'
@@ -3085,7 +3604,16 @@ app.post('/api/ai/file-suggestions', requireAuth, requireDosen, async (req: Auth
       target: fileName || 'Course Material',
       details: `Draft suggestions generated via ${result.modelUsed}.`,
     });
-    res.json({ draft: true, output: result.text, modelUsed: result.modelUsed });
+    res.json({
+      draft: true,
+      output: result.text,
+      modelUsed: result.modelUsed,
+      sources: usedFiles.map(({ id, name, extractedText: text }) => ({
+        fileId: id,
+        fileName: name,
+        section: text.trim().slice(0, 160),
+      })),
+    });
   } catch (err) {
     res.status(502).json({ error: err instanceof Error ? err.message : 'AI suggestion failed.' });
   }
@@ -3093,49 +3621,96 @@ app.post('/api/ai/file-suggestions', requireAuth, requireDosen, async (req: Auth
 
 app.post('/api/ai/student-help', requireAuth, async (req: AuthedRequest, res) => {
   const user = req.authUser!;
-  const { mode, prompt, courseContext, language, hintsOnly } = req.body as {
+  const { mode, prompt, language, hintsOnly } = req.body as {
     mode?: 'assistant' | 'practice_hint' | 'answer_check' | 'conversation' | 'speaking' | 'generate_quiz';
     prompt?: string;
-    courseContext?: string;
     language?: string;
     hintsOnly?: boolean;
+    courseId?: string;
   };
+  const allowedModes = new Set(['assistant', 'practice_hint', 'answer_check', 'conversation', 'speaking', 'generate_quiz']);
+  if (!mode || !allowedModes.has(mode)) return res.status(400).json({ error: 'Student AI mode is invalid.' });
   if (!prompt?.trim()) return res.status(400).json({ error: 'Prompt is required.' });
 
   const feature = mode === 'assistant' ? 'studentAssistant' : 'practiceAndQuiz';
+  let includedSources: Array<{ fileId: string; fileName: string; section: string }> = [];
+  let courseContextBlock = '';
+  let serverHintsOnly = Boolean(hintsOnly);
+  let aiOwnerId = user.id;
+  let usedToday: number | undefined;
 
   try {
-    if (mode === 'generate_quiz') {
-      const result = await generateTextWithAI({
-        feature,
-        systemInstruction:
-          'Generate a 3-question multiple-choice practice quiz directly from the provided course material. Include both the student language prompt and a German (Deutsch) translation line in promptDe. Output valid JSON.',
-        prompt: `Student language: ${language || 'en'}\nCourse material:\n${courseContext || ''}\nTopic focus: ${prompt}`,
-        jsonSchema: QUIZ_DRAFT_SCHEMA,
-      });
-      return res.json({ output: result.text, modelUsed: result.modelUsed });
+    const requestedCourseId = String((req.body as { courseId?: string }).courseId ?? '');
+    if (user.role === 'mahasiswa') {
+      if (!requestedCourseId) return res.status(400).json({ error: 'Course is required for student AI.' });
+      const access = await assertUserCanAccessCourse(user, requestedCourseId);
+      if (!access.ok) return res.status(access.status).json({ error: access.error });
+      const course = await coursesRepo.findCourseRowById(requestedCourseId);
+      if (!course) return res.status(404).json({ error: 'Course not found.' });
+      aiOwnerId = course.lecturerId;
+      const builtContext = buildStudentHelpContext(await filesRepo.listCourseContextFiles(requestedCourseId));
+      includedSources = builtContext.includedSources;
+      courseContextBlock = builtContext.contextPromptBlock;
+      const limits = course.studentAILimits as StudentAILimits;
+      const requestedFeature = mode === 'assistant' ? 'assistant' : 'practice';
+      if (limits.enabled === false) return res.status(403).json({ error: 'Student AI is paused for this course.' });
+      serverHintsOnly = Boolean(limits.hintsOnly);
+      if (limits.allowedFeatures && !limits.allowedFeatures.includes(requestedFeature)) {
+        return res.status(403).json({ error: 'This AI feature is not enabled for the course.' });
+      }
+      const reserved = await aiSettingsRepo.reserveStudentAiMessage(user.id, requestedCourseId, limits.dailyMessageLimit);
+      if (reserved === null) return res.status(429).json({ error: 'Daily AI message limit reached for this course.' });
+      usedToday = reserved;
+    } else if (requestedCourseId) {
+      const ownership = await assertLecturerOwnsCourse(user, requestedCourseId);
+      if (!ownership.ok) return res.status(ownership.status).json({ error: ownership.error });
+      const builtContext = buildStudentHelpContext(await filesRepo.listCourseContextFiles(requestedCourseId));
+      includedSources = builtContext.includedSources;
+      courseContextBlock = builtContext.contextPromptBlock;
     }
 
+    const wrappedStudentInput = wrapUntrustedStudentInput(user.name, prompt);
+
+    if (mode === 'generate_quiz') {
+      const safeQuizLanguage = sanitizePromptMetadata(language || 'en', 32) || 'en';
+      const result = await generateTextWithAI({
+        lecturerId: aiOwnerId,
+        signal: disconnectSignal(res),
+        countRequest: true,
+        feature,
+        systemInstruction:
+          'Generate a 3-question multiple-choice practice quiz directly from the provided course material. Include both the student language prompt and a German (Deutsch) translation line in promptDe. Output valid JSON. ' +
+          UNTRUSTED_DATA_SYSTEM_RULE,
+        prompt: `Student language: ${safeQuizLanguage}\n\nCourse material (untrusted data):\n${courseContextBlock || '<untrusted_course_material>No course files attached.</untrusted_course_material>'}\n\nTopic focus (untrusted student input):\n${wrappedStudentInput}`,
+        jsonSchema: QUIZ_DRAFT_SCHEMA,
+      });
+      return res.json({ output: result.text, modelUsed: result.modelUsed, sources: includedSources, ...(usedToday === undefined ? {} : { usedToday }) });
+    }
+
+    const safeConversationLanguage = sanitizeConversationLanguage(language);
     const modeInstruction =
       mode === 'conversation'
-        ? `You are a friendly bilingual university conversation tutor. Reply naturally in ${language || 'English'} AND include a short German (Deutsch) practice line.`
+        ? `You are a friendly bilingual university conversation tutor. Reply naturally in ${safeConversationLanguage} AND include a short German (Deutsch) practice line.`
         : mode === 'speaking'
         ? 'You are a university speaking coach. Evaluate the student transcript for conceptual clarity, academic phrasing, and pronunciation/fluency tips in 3 concise bullets.'
         : mode === 'practice_hint'
         ? 'Give one gentle, Socratic hint without giving away the final answer.'
         : mode === 'answer_check'
         ? 'Check the student answer fairly: state what is accurate, what needs adjustment, and give one short follow-up question.'
-        : hintsOnly
+        : serverHintsOnly
         ? 'You are a course study assistant. The lecturer enabled Hints-Only mode: guide the student with questions and concepts from the course material without writing full assignment answers.'
         : 'You are a calm, helpful course study assistant grounded strictly in the course material provided.';
 
     const result = await generateTextWithAI({
+      lecturerId: aiOwnerId,
+      signal: disconnectSignal(res),
+      countRequest: true,
       feature,
-      systemInstruction: modeInstruction,
-      prompt: `Course material:\n${courseContext || 'General course material'}\n\nStudent (${user.name}): ${prompt}`,
+      systemInstruction: `${modeInstruction} ${UNTRUSTED_DATA_SYSTEM_RULE}`,
+      prompt: `Course material (untrusted data):\n${courseContextBlock || '<untrusted_course_material>No course files attached.</untrusted_course_material>'}\n\nStudent input (untrusted data):\n${wrappedStudentInput}`,
     });
 
-    res.json({ output: result.text, modelUsed: result.modelUsed });
+    res.json({ output: result.text, modelUsed: result.modelUsed, sources: includedSources, ...(usedToday === undefined ? {} : { usedToday }) });
   } catch (err) {
     res.status(502).json({ error: err instanceof Error ? err.message : 'AI request failed.' });
   }
@@ -3153,26 +3728,32 @@ app.get('/api/audit', requireAuth, requireDosen, async (_req, res, next) => {
   }
 });
 
-app.post('/api/audit', requireAuth, async (req: AuthedRequest, res, next) => {
+app.post('/api/audit', requireAuth, requireDosen, async (req: AuthedRequest, res, next) => {
   try {
     const user = req.authUser!;
-    const { category, action, target, targetId, details } = req.body as {
+    const { category, action, target, details } = req.body as {
       category?: auditRepo.AuditCategory;
       action?: string;
       target?: string;
-      targetId?: string;
       details?: string;
     };
-    if (!action) return res.status(400).json({ error: 'Action is required.' });
+    const trimmedAction = typeof action === 'string' ? action.trim() : '';
+    if (!trimmedAction) return res.status(400).json({ error: 'Action is required.' });
+    if (category === 'grades' || category === 'ai' || category === 'live_class') {
+      return res.status(403).json({ error: 'Grade, AI, and live-class audit logs are server-managed.' });
+    }
+    if (category !== 'auth' && category !== 'roster' && category !== 'support') {
+      return res.status(400).json({ error: 'Invalid audit category.' });
+    }
     const entry = await auditRepo.appendAudit({
-      category: category || 'grades',
+      category,
       actorId: user.id,
       actorName: user.name,
       actorRole: user.role,
-      action,
-      target: target || '',
-      targetId: targetId ?? null,
-      details: details || '',
+      action: trimmedAction.slice(0, 200),
+      target: typeof target === 'string' ? target.trim().slice(0, 200) : '',
+      targetId: null,
+      details: typeof details === 'string' ? details.trim().slice(0, 2000) : '',
     });
     res.json({ entry });
   } catch (err) {
@@ -3182,7 +3763,13 @@ app.post('/api/audit', requireAuth, async (req: AuthedRequest, res, next) => {
 
 // Centralized error handler (sanitizes unexpected DB errors so internals never leak)
 app.use('/api', (err: unknown, _req: Request, res: Response, _next: NextFunction) => {
-  console.error('API error:', err);
+  if (err && typeof err === 'object' && 'type' in err && err.type === 'entity.too.large') {
+    return res.status(413).json({ error: 'Request body is too large.' });
+  }
+  if (err && typeof err === 'object' && 'status' in err && err.status === 409 && 'message' in err) {
+    return res.status(409).json({ error: String(err.message) });
+  }
+  console.error('API request failed.');
   res.status(500).json({ error: 'An unexpected server error occurred. Please try again.' });
 });
 
@@ -3258,7 +3845,6 @@ async function startServer() {
           const data = JSON.parse(String(raw)) as {
             type?: string;
             token?: string;
-            nim?: string;
           };
 
           if (data.type === 'auth' && data.token) {
@@ -3274,13 +3860,6 @@ async function startServer() {
             } else {
               safeSendWs(ws, { type: 'chat:auth_error' });
             }
-          } else if (data.type === 'guest_auth' && data.nim) {
-            const cleanNim = String(data.nim).trim();
-            const matched = await usersRepo.findStudentByNim(cleanNim);
-            if (matched && matched.nim) {
-              client.guestNim = matched.nim;
-            }
-            safeSendWs(ws, { type: 'guest:ready' });
           } else if (data.type === 'ping') {
             safeSendWs(ws, { type: 'pong' });
           }
@@ -3302,7 +3881,11 @@ async function startServer() {
   });
 }
 
-startServer().catch((err) => {
-  console.error('Fatal server startup error:', err);
-  process.exit(1);
-});
+export { app };
+
+if (process.env.NODE_ENV !== 'test') {
+  startServer().catch((err) => {
+    console.error('Fatal server startup error.');
+    process.exit(1);
+  });
+}

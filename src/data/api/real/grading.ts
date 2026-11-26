@@ -1,0 +1,102 @@
+import { swrCache } from '../cache';
+import { rawApiRequest, safeApiCall } from '../http';
+import { GradingApi, paginateArray } from '../types';
+import { fetchWorkspaceCached } from './courses';
+
+export function createRealGradingApi(): GradingApi {
+  return {
+    listQueue(params) {
+      return safeApiCall(async () => {
+        const ws = await fetchWorkspaceCached();
+        const queue = (ws.submissions ?? []).filter((s) => {
+          if (s.status !== 'submitted' && !(s.status === 'graded' && !s.released)) return false;
+          if (params?.courseId && s.courseId !== params.courseId) return false;
+          if (params?.assignmentId && s.assignmentId !== params.assignmentId) return false;
+          return true;
+        });
+        return paginateArray(queue, params);
+      });
+    },
+    gradeSubmission(submissionId, payload, requestId) {
+      return safeApiCall(async () => {
+        const res = await rawApiRequest<any>(
+          `/api/submissions/${encodeURIComponent(submissionId)}/grade`,
+          { method: 'POST', body: payload, requestId }
+        );
+        swrCache.invalidate('workspace');
+        return res;
+      });
+    },
+    releaseSubmission(submissionId, requestId) {
+      return safeApiCall(async () => {
+        const res = await rawApiRequest<any>(
+          `/api/submissions/${encodeURIComponent(submissionId)}/release`,
+          { method: 'POST', requestId }
+        );
+        swrCache.invalidate('workspace');
+        return res;
+      });
+    },
+    releaseBatch(payload, requestId) {
+      return safeApiCall(async () => {
+        const res = await rawApiRequest<any>('/api/grades/release-batch', {
+          method: 'POST',
+          body: payload,
+          requestId,
+        });
+        swrCache.invalidate('workspace');
+        return res;
+      });
+    },
+    overrideGrade(submissionId, payload, requestId) {
+      return safeApiCall(async () => {
+        const res = await rawApiRequest<any>(
+          `/api/submissions/${encodeURIComponent(submissionId)}/override`,
+          { method: 'POST', body: payload, requestId }
+        );
+        swrCache.invalidate('workspace');
+        return res;
+      });
+    },
+    addAnnotation(submissionId, payload, requestId) {
+      return safeApiCall(async () => {
+        const res = await rawApiRequest<any>(
+          `/api/submissions/${encodeURIComponent(submissionId)}/annotations`,
+          { method: 'POST', body: payload, requestId }
+        );
+        swrCache.invalidate('workspace');
+        return res;
+      });
+    },
+    setAiDraft(submissionId, draft, requestId) {
+      return safeApiCall(async () => {
+        const res = await rawApiRequest<any>(
+          `/api/submissions/${encodeURIComponent(submissionId)}/ai-draft`,
+          { method: 'POST', body: { draft }, requestId }
+        );
+        swrCache.invalidate('workspace');
+        return res;
+      });
+    },
+    flagAiMissedError(submissionId, errorNote, requestId) {
+      return safeApiCall(async () => {
+        const res = await rawApiRequest<any>(
+          `/api/submissions/${encodeURIComponent(submissionId)}/ai-missed-error`,
+          { method: 'POST', body: { errorNote }, requestId }
+        );
+        swrCache.invalidate('workspace');
+        return res;
+      });
+    },
+    markFeedbackRead(submissionId, actedOn, requestId) {
+      return safeApiCall(async () => {
+        const res = await rawApiRequest<any>(
+          `/api/submissions/${encodeURIComponent(submissionId)}/feedback-read`,
+          { method: 'POST', body: { actedOn }, requestId }
+        );
+        swrCache.invalidate('workspace');
+        return res;
+      });
+    },
+  };
+}

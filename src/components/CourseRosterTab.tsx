@@ -9,17 +9,18 @@ import {
   Download,
   FileUp,
   KeyRound,
+  Lock,
   Plus,
   RefreshCw,
   RotateCcw,
   Search,
   Upload,
   UserCheck,
+  Users,
   X,
 } from 'lucide-react';
 import { useLMS } from '../context/LMSContext';
 import { AttendanceStatus, Course, LanguageCode, StudentProfile } from '../types/lms';
-import { apiRequest } from '../utils/apiClient';
 import { downloadTextFile } from '../utils/formatters';
 import {
   IssuedOtpEntry,
@@ -29,7 +30,8 @@ import {
   formatRosterRowLine,
   parseRosterInputText,
 } from '../utils/rosterClient';
-import { TODAY_ISO } from '../data/seedData';
+import { ApiError, api, generateRequestId, toApiError, unwrapResult } from '../data/api';
+import { EmptyState, ErrorState, LoadingSkeleton } from './states';
 
 type RosterRowStatus = 'created' | 'already_active' | 'invalid' | 'failed';
 type ActivationState = 'pending_first_login' | 'active';
@@ -121,6 +123,7 @@ export const CourseRosterTab: React.FC<{ course: Course }> = ({ course }) => {
   const [rosterPage, setRosterPage] = useState(1);
   const [rosterSearch, setRosterSearch] = useState('');
   const [rosterLoading, setRosterLoading] = useState(false);
+  const [rosterError, setRosterError] = useState<ApiError | null>(null);
   const [rosterItems, setRosterItems] = useState<RosterStatusItem[]>([]);
   const [pagination, setPagination] = useState({
     page: 1,
@@ -148,6 +151,7 @@ export const CourseRosterTab: React.FC<{ course: Course }> = ({ course }) => {
   const [uncertainRows, setUncertainRows] = useState<ParsedRosterRow[]>([]);
   const [strandedToReissue, setStrandedToReissue] = useState<VerifiedNimStatus[]>([]);
   const [issuedPasswords, setIssuedPasswords] = useState<IssuedOtpEntry[]>([]);
+  const [otpSavedConfirmed, setOtpSavedConfirmed] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   // One-time reset link display
@@ -163,7 +167,7 @@ export const CourseRosterTab: React.FC<{ course: Course }> = ({ course }) => {
 
   // Attendance creation
   const [newAttTitle, setNewAttTitle] = useState('');
-  const [newAttDate, setNewAttDate] = useState(TODAY_ISO);
+  const [newAttDate, setNewAttDate] = useState(() => api.schedule.getTodayIso());
   const [addingAtt, setAddingAtt] = useState(false);
 
   const courseAttendance = attendance.filter((a) => a.courseId === course.id);
@@ -173,20 +177,22 @@ export const CourseRosterTab: React.FC<{ course: Course }> = ({ course }) => {
   const loadPaginatedRoster = useCallback(
     async (page: number, search: string) => {
       setRosterLoading(true);
+      setRosterError(null);
       try {
-        const params = new URLSearchParams({
-          courseId: course.id,
-          page: String(page),
-          pageSize: '25',
-        });
-        if (search.trim()) params.set('search', search.trim());
-        const data = await apiRequest<PaginatedRosterResponse>(
-          `/api/roster/status?${params.toString()}`
+        const data = unwrapResult(
+          await api.roster.listStatus({
+            courseId: course.id,
+            page,
+            pageSize: 25,
+            search: search.trim() || undefined,
+          })
         );
         setRosterItems(data.items);
         setPagination(data.pagination);
       } catch (err) {
-        pushToast(err instanceof Error ? err.message : 'Failed to load roster status.', 'error');
+        const apiErr = toApiError(err);
+        setRosterError(apiErr);
+        pushToast(apiErr.message || 'Gagal memuat status daftar mahasiswa.', 'error');
       } finally {
         setRosterLoading(false);
       }
@@ -238,15 +244,17 @@ export const CourseRosterTab: React.FC<{ course: Course }> = ({ course }) => {
         setBatchProgress(`Processing batch ${b + 1} of ${totalBatches} (${slice.length} rows)…`);
 
         try {
-          const data: RosterBatchResponse = await apiRequest<RosterBatchResponse>('/api/roster/bulk-activate', {
-            method: 'POST',
-            body: {
-              courseId: course.id,
-              rows: slice,
-              cursor,
-              totalRows,
-            },
-          });
+          const data: RosterBatchResponse = unwrapResult(
+            await api.roster.bulkActivate(
+              {
+                courseId: course.id,
+                rows: slice,
+                cursor,
+                totalRows,
+              },
+              generateRequestId()
+            )
+          );
 
           cursor = data.nextCursor;
           aggCreated += data.summary.created;
@@ -291,6 +299,7 @@ export const CourseRosterTab: React.FC<{ course: Course }> = ({ course }) => {
 
       if (newPasswords.length > 0) {
         setIssuedPasswords((prev) => [...newPasswords, ...prev]);
+        setOtpSavedConfirmed(false);
       }
 
       if (aggProblems.length > 0) {
@@ -305,12 +314,12 @@ export const CourseRosterTab: React.FC<{ course: Course }> = ({ course }) => {
 
       if (newlyUncertain.length === 0 && aggProblems.length === 0) {
         pushToast(
-          `Done: ${aggCreated} created, ${aggAlready} already active.`,
+          `Selesai: ${aggCreated} akun dibuat, ${aggAlready} sudah aktif.`,
           'success'
         );
       } else if (aggProblems.length > 0) {
         pushToast(
-          `${aggCreated} created, ${aggAlready} already active, ${aggProblems.length} failed/invalid loaded for partial retry.`,
+          `${aggCreated} dibuat, ${aggAlready} sudah aktif, ${aggProblems.length} baris gagal siap dicoba ulang.`,
           'info'
         );
       }
@@ -326,6 +335,24 @@ export const CourseRosterTab: React.FC<{ course: Course }> = ({ course }) => {
     await runBatchedActivation(parsed);
   };
 
+  const handleRetryFailedRowsOnly = async () => {
+    if (failedOrInvalidRows.length === 0 || bulkBusy) return;
+    const parsedFromTextarea = parseRosterInputText(bulkText);
+    const failedNimSet = new Set(failedOrInvalidRows.map((r) => r.nim.trim().toLowerCase()));
+    const failedRows: ParsedRosterRow[] =
+      parsedFromTextarea.length > 0 &&
+      parsedFromTextarea.every((r) => failedNimSet.has(r.nim.trim().toLowerCase()))
+        ? parsedFromTextarea
+        : failedOrInvalidRows.map((r) => ({
+            rowIndex: r.rowIndex,
+            nim: r.nim,
+            name: r.name,
+            email: r.email,
+            language: r.language,
+          }));
+    await runBatchedActivation(failedRows);
+  };
+
   const handleVerifyUncertainRows = async () => {
     if (uncertainRows.length === 0) return;
     setBulkBusy(true);
@@ -333,12 +360,11 @@ export const CourseRosterTab: React.FC<{ course: Course }> = ({ course }) => {
       const allStatuses: VerifiedNimStatus[] = [];
       for (let i = 0; i < uncertainRows.length; i += ROSTER_BATCH_LIMIT) {
         const chunk = uncertainRows.slice(i, i + ROSTER_BATCH_LIMIT);
-        const res = await apiRequest<{ statuses: VerifiedNimStatus[] }>(
-          '/api/roster/verify-status',
-          {
-            method: 'POST',
-            body: { courseId: course.id, nims: chunk.map((r) => r.nim) },
-          }
+        const res = unwrapResult(
+          await api.roster.verifyStatus(
+            { courseId: course.id, nims: chunk.map((r) => r.nim) },
+            generateRequestId()
+          )
         );
         allStatuses.push(...res.statuses);
       }
@@ -364,14 +390,14 @@ export const CourseRosterTab: React.FC<{ course: Course }> = ({ course }) => {
       }
       if (stranded.length > 0) {
         pushToast(
-          `${stranded.length} account(s) were created before the timeout. Click Reissue Stranded Passwords to recover them.`,
+          `${stranded.length} akun sempat dibuat sebelum koneksi terputus. Terbitkan ulang kata sandi untuk memulihkannya.`,
           'info'
         );
       } else if (toRetryCreate.length === 0) {
-        pushToast('All uncertain rows are already active in the database.', 'success');
+        pushToast('Semua baris yang sempat tertunda sudah aktif di sistem.', 'success');
       }
     } catch (err) {
-      pushToast(err instanceof Error ? err.message : 'Verification failed.', 'error');
+      pushToast(err instanceof Error ? err.message : 'Verifikasi baris gagal.', 'error');
     } finally {
       setBulkBusy(false);
     }
@@ -382,17 +408,17 @@ export const CourseRosterTab: React.FC<{ course: Course }> = ({ course }) => {
     if (ids.length === 0) return;
     setBulkBusy(true);
     try {
-      const data = await apiRequest<{ reissued: IssuedOtpEntry[] }>('/api/roster/reissue-passwords', {
-        method: 'POST',
-        body: { studentIds: ids },
-      });
+      const data = unwrapResult(
+        await api.roster.reissuePasswords(ids, generateRequestId())
+      );
       if (data.reissued.length > 0) {
         setIssuedPasswords((prev) => [...data.reissued, ...prev]);
-        pushToast(`Reissued ${data.reissued.length} stranded one-time password(s).`, 'success');
+        setOtpSavedConfirmed(false);
+        pushToast(`${data.reissued.length} kata sandi sekali pakai berhasil diterbitkan ulang.`, 'success');
       }
       setStrandedToReissue([]);
     } catch (err) {
-      pushToast(err instanceof Error ? err.message : 'Could not reissue passwords.', 'error');
+      pushToast(err instanceof Error ? err.message : 'Gagal menerbitkan ulang kata sandi.', 'error');
     } finally {
       setBulkBusy(false);
     }
@@ -400,9 +426,8 @@ export const CourseRosterTab: React.FC<{ course: Course }> = ({ course }) => {
 
   const handleReissueSinglePassword = async (student: RosterStatusItem) => {
     try {
-      const data = await apiRequest<IssuedOtpEntry & { studentId: string }>(
-        `/api/roster/student/${encodeURIComponent(student.id)}/reissue-password`,
-        { method: 'POST' }
+      const data = unwrapResult(
+        await api.roster.reissueStudentPassword(student.id, generateRequestId())
       );
       setIssuedPasswords((prev) => [
         {
@@ -413,10 +438,11 @@ export const CourseRosterTab: React.FC<{ course: Course }> = ({ course }) => {
         },
         ...prev,
       ]);
+      setOtpSavedConfirmed(false);
       setBulkOpen(true);
-      pushToast(`Reissued one-time password for ${student.name}. Shown once below.`, 'success');
+      pushToast(`Kata sandi sekali pakai untuk ${student.name} siap disimpan.`, 'success');
     } catch (err) {
-      pushToast(err instanceof Error ? err.message : 'Could not reissue password.', 'error');
+      pushToast(err instanceof Error ? err.message : 'Gagal menerbitkan ulang kata sandi.', 'error');
     }
   };
 
@@ -428,7 +454,22 @@ export const CourseRosterTab: React.FC<{ course: Course }> = ({ course }) => {
       csv,
       'text/csv;charset=utf-8'
     );
-    pushToast(`Downloaded ${issuedPasswords.length} one-time password(s) CSV`, 'success');
+    setOtpSavedConfirmed(true);
+    pushToast(`${issuedPasswords.length} kata sandi sekali pakai berhasil diunduh (CSV).`, 'success');
+  };
+
+  const handleCopyPasswords = async () => {
+    if (issuedPasswords.length === 0) return;
+    const text = issuedPasswords
+      .map((entry) => `${entry.nim}\t${entry.name}\t${entry.oneTimePassword}`)
+      .join('\n');
+    try {
+      await navigator.clipboard?.writeText(text);
+    } catch {
+      // ignore clipboard permission issues in headless environments
+    }
+    setOtpSavedConfirmed(true);
+    pushToast(`${issuedPasswords.length} kata sandi sekali pakai disalin ke papan klip.`, 'success');
   };
 
   const handleLanguageChange = async (studentId: string, language: LanguageCode) => {
@@ -436,10 +477,9 @@ export const CourseRosterTab: React.FC<{ course: Course }> = ({ course }) => {
     setRosterItems((prev) => prev.map((s) => (s.id === studentId ? { ...s, language } : s)));
     updateStudentLanguageLocal(studentId, language);
     try {
-      await apiRequest(`/api/roster/student/${encodeURIComponent(studentId)}/language`, {
-        method: 'PATCH',
-        body: { language },
-      });
+      unwrapResult(
+        await api.roster.updateStudentLanguage(studentId, language, generateRequestId())
+      );
       pushToast(`Updated student language to ${language.toUpperCase()}`, 'success');
     } catch (err) {
       setRosterItems(prevItems);
@@ -449,12 +489,9 @@ export const CourseRosterTab: React.FC<{ course: Course }> = ({ course }) => {
 
   const handleIssueResetLink = async (student: { id: string; name: string }) => {
     try {
-      const data = await apiRequest<{
-        token: string;
-        expiresAt: string;
-        studentName: string;
-        nim: string;
-      }>(`/api/roster/student/${encodeURIComponent(student.id)}/reset-link`, { method: 'POST' });
+      const data = unwrapResult(
+        await api.roster.issueResetLink(student.id, generateRequestId())
+      );
       setIssuedReset(data);
       void loadPaginatedRoster(rosterPage, rosterSearch);
       pushToast(`Issued one-time reset link for ${student.name}`, 'success');
@@ -624,48 +661,79 @@ export const CourseRosterTab: React.FC<{ course: Course }> = ({ course }) => {
             </div>
           )}
 
-          {/* Shown-Once One-Time Passwords Export Panel */}
+          {/* Shown-Once One-Time Passwords Step (Cannot be closed without Download/Copy confirmation) */}
           {issuedPasswords.length > 0 && (
-            <div className="p-4 rounded-xl bg-[var(--semantic-success-tint)] border border-[var(--semantic-success)]/30 space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
+            <div
+              role="region"
+              aria-label="Langkah simpan kata sandi sekali pakai"
+              className="p-4 rounded-xl bg-[var(--semantic-success-tint)] border border-[var(--semantic-success)]/35 space-y-3"
+            >
+              <div className="flex flex-wrap items-start justify-between gap-2">
                 <div>
-                  <p className="text-xs font-semibold text-emerald-950 flex items-center gap-1.5">
-                    <CheckCircle2 className="w-4 h-4 text-[var(--semantic-success)]" />
-                    One-Time Passwords ({issuedPasswords.length}) — Shown Once Only
+                  <p className="text-xs font-semibold text-[var(--semantic-success)] flex items-center gap-1.5">
+                    <CheckCircle2 className="w-4 h-4 text-[var(--semantic-success)]" aria-hidden="true" />
+                    Kata Sandi Sekali Pakai ({issuedPasswords.length}) · Ditampilkan Satu Kali
                   </p>
-                  <p className="text-[11px] text-[var(--semantic-success)] mt-0.5">
-                    Download this CSV now. Passwords are stored hashed on the server and cannot be viewed again.
+                  <p className="text-[11px] text-[var(--text-ink-2)] mt-0.5">
+                    Unduh CSV atau salin daftar ini sekarang. Langkah ini terkunci dan tidak dapat ditutup sebelum Anda mengunduh atau menyalin kata sandi.
                   </p>
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
                     onClick={handleDownloadPasswordsCsv}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-emerald-700 text-white hover:bg-emerald-800"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-[var(--semantic-success-solid)] text-[var(--on-success-solid)] hover:bg-[var(--semantic-success-solid-hover)]"
                   >
-                    <Download className="w-3.5 h-3.5" />
-                    Download CSV
+                    <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                    Unduh CSV
                   </button>
                   <button
                     type="button"
-                    onClick={() => setIssuedPasswords([])}
-                    className="px-2.5 py-1.5 rounded-lg text-xs font-medium text-[var(--semantic-success)] hover:bg-[var(--semantic-success-tint)]"
+                    onClick={() => void handleCopyPasswords()}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-[var(--bg-surface)] border border-[var(--semantic-success)]/40 text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)]"
                   >
-                    Dismiss
+                    <Copy className="w-3.5 h-3.5" aria-hidden="true" />
+                    Salin Semua
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!otpSavedConfirmed}
+                    aria-disabled={!otpSavedConfirmed}
+                    title={
+                      otpSavedConfirmed
+                        ? 'Tutup daftar kata sandi sekali pakai'
+                        : 'Unduh CSV atau salin sandi terlebih dahulu untuk menutup langkah ini'
+                    }
+                    onClick={() => {
+                      if (!otpSavedConfirmed) return;
+                      setIssuedPasswords([]);
+                      setOtpSavedConfirmed(false);
+                    }}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] disabled:opacity-45 disabled:cursor-not-allowed"
+                  >
+                    {!otpSavedConfirmed && <Lock className="w-3 h-3" aria-hidden="true" />}
+                    Tutup
                   </button>
                 </div>
               </div>
+
+              {!otpSavedConfirmed && (
+                <p className="text-[11px] font-medium text-[var(--semantic-warning)] flex items-center gap-1.5">
+                  <Lock className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  Tutup dinonaktifkan sampai Anda menekan Unduh CSV atau Salin Semua.
+                </p>
+              )}
 
               <div className="max-h-40 overflow-y-auto rounded-lg border border-[var(--semantic-success)]/30 bg-[var(--bg-surface)]">
                 <table className="w-full text-left text-xs">
                   <thead className="bg-[var(--semantic-success-tint)] text-[var(--semantic-success)] border-b border-[var(--semantic-success)]/30">
                     <tr>
                       <th className="py-1.5 px-3 font-medium">NIM</th>
-                      <th className="py-1.5 px-3 font-medium">Name</th>
-                      <th className="py-1.5 px-3 font-medium">One-Time Password</th>
+                      <th className="py-1.5 px-3 font-medium">Nama</th>
+                      <th className="py-1.5 px-3 font-medium">Kata Sandi Sekali Pakai</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-emerald-100/70">
+                  <tbody className="divide-y divide-[var(--semantic-success)]/20">
                     {issuedPasswords.slice(0, 50).map((entry, i) => (
                       <tr key={`${entry.nim}-${i}`}>
                         <td className="py-1.5 px-3 font-mono text-[var(--text-ink)]">{entry.nim}</td>
@@ -679,7 +747,7 @@ export const CourseRosterTab: React.FC<{ course: Course }> = ({ course }) => {
                 </table>
                 {issuedPasswords.length > 50 && (
                   <p className="px-3 py-1.5 text-[11px] text-[var(--text-ink-3)] bg-[var(--bg-surface-2)]">
-                    Showing first 50 of {issuedPasswords.length}. Download CSV for the full list.
+                    Menampilkan 50 dari {issuedPasswords.length} data. Unduh CSV untuk daftar lengkap.
                   </p>
                 )}
               </div>
@@ -691,20 +759,20 @@ export const CourseRosterTab: React.FC<{ course: Course }> = ({ course }) => {
             <div className="p-3.5 rounded-lg bg-[var(--semantic-danger-tint)] border border-[var(--semantic-danger)]/30 flex flex-wrap items-center justify-between gap-3">
               <div className="text-xs text-[var(--semantic-danger)]">
                 <p className="font-semibold">
-                  {uncertainRows.length} row(s) had an uncertain outcome (timeout / lost response).
+                  {uncertainRows.length} baris belum memiliki kepastian hasil (timeout / koneksi terputus).
                 </p>
                 <p className="text-[var(--semantic-danger)] mt-0.5">
-                  Verify against the database first to avoid duplicates and recover any stranded passwords.
+                  Periksa status di server terlebih dahulu agar tidak terjadi duplikasi dan memulihkan sandi yang tertinggal.
                 </p>
               </div>
               <button
                 type="button"
                 disabled={bulkBusy}
                 onClick={handleVerifyUncertainRows}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-rose-700 text-white hover:bg-rose-800 disabled:opacity-50"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-[var(--bg-surface)] border border-[var(--border-strong)] text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] disabled:opacity-50"
               >
                 <RefreshCw className="w-3.5 h-3.5" />
-                Verify & Retry Uncertain Rows
+                Verifikasi & Coba Ulang
               </button>
             </div>
           )}
@@ -714,35 +782,51 @@ export const CourseRosterTab: React.FC<{ course: Course }> = ({ course }) => {
             <div className="p-3.5 rounded-lg bg-[var(--semantic-warning-tint)] border border-[var(--semantic-warning)]/30 flex flex-wrap items-center justify-between gap-3">
               <div className="text-xs text-[var(--semantic-warning)]">
                 <p className="font-semibold">
-                  {strandedToReissue.length} stranded account(s) were created before the timeout.
+                  {strandedToReissue.length} akun sempat dibuat sebelum koneksi terputus.
                 </p>
                 <p className="text-[var(--semantic-warning)] mt-0.5">
-                  Reissue fresh one-time passwords for these students (only available before their first login).
+                  Terbitkan ulang kata sandi sekali pakai untuk mahasiswa tersebut (hanya tersedia sebelum login pertama).
                 </p>
               </div>
               <button
                 type="button"
                 disabled={bulkBusy}
                 onClick={handleReissueStrandedBatch}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-amber-700 text-white hover:bg-amber-800 disabled:opacity-50"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-[var(--semantic-warning-solid)] text-[var(--on-warning-solid)] hover:bg-[var(--semantic-warning-solid-hover)] disabled:opacity-50"
               >
                 <RotateCcw className="w-3.5 h-3.5" />
-                Reissue Stranded Passwords
+                Terbitkan Ulang Sandi
               </button>
             </div>
           )}
 
-          {/* Failed / Invalid Subset for Partial Retry */}
+          {/* Failed / Invalid Subset for Partial Retry (only failed rows) */}
           {failedOrInvalidRows.length > 0 && (
-            <div className="p-3.5 rounded-lg bg-[var(--semantic-warning-tint)] border border-[var(--semantic-warning)]/30 space-y-1.5">
-              <div className="flex items-center gap-2 text-xs font-semibold text-[var(--semantic-warning)]">
-                <AlertTriangle className="w-4 h-4 shrink-0" />
-                {failedOrInvalidRows.length} row(s) failed or invalid — fix above and retry only this subset
+            <div
+              role="alert"
+              className="p-3.5 rounded-lg bg-[var(--semantic-warning-tint)] border border-[var(--semantic-warning)]/30 space-y-2.5"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-xs font-semibold text-[var(--semantic-warning)]">
+                  <AlertTriangle className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <span>
+                    {failedOrInvalidRows.length} baris gagal atau tidak valid (baris lain yang berhasil tidak akan diulang)
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  disabled={bulkBusy}
+                  onClick={() => void handleRetryFailedRowsOnly()}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-[var(--semantic-warning-solid)] text-[var(--on-warning-solid)] hover:bg-[var(--semantic-warning-solid-hover)] disabled:opacity-50"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+                  Coba Ulang Baris Gagal ({failedOrInvalidRows.length})
+                </button>
               </div>
-              <div className="max-h-28 overflow-y-auto space-y-1">
+              <div className="max-h-32 overflow-y-auto space-y-1">
                 {failedOrInvalidRows.map((f, idx) => (
-                  <p key={`${f.rowIndex}-${idx}`} className="text-xs text-[var(--semantic-warning)]">
-                    Row {f.rowIndex} ({f.nim || 'empty'} · {f.status}): {f.reason}
+                  <p key={`${f.rowIndex}-${idx}`} className="text-xs text-[var(--text-ink-2)]">
+                    Baris {f.rowIndex} ({f.nim || 'kosong'} · {f.status === 'invalid' ? 'tidak valid' : 'gagal'}): {f.reason}
                   </p>
                 ))}
               </div>
@@ -754,10 +838,8 @@ export const CourseRosterTab: React.FC<{ course: Course }> = ({ course }) => {
               {batchProgress
                 ? batchProgress
                 : parsedRowCount > 0
-                ? `${parsedRowCount} row(s) ready (${Math.ceil(parsedRowCount / ROSTER_BATCH_LIMIT)} batch${
-                    parsedRowCount > ROSTER_BATCH_LIMIT ? 'es' : ''
-                  })`
-                : 'Paste or upload student rows'}
+                ? `${parsedRowCount} baris siap diproses (${Math.ceil(parsedRowCount / ROSTER_BATCH_LIMIT)} batch)`
+                : 'Tempel atau unggah baris mahasiswa'}
             </span>
             <button
               type="button"
@@ -771,10 +853,10 @@ export const CourseRosterTab: React.FC<{ course: Course }> = ({ course }) => {
                 <UserCheck className="w-3.5 h-3.5" />
               )}
               {bulkBusy
-                ? 'Processing...'
+                ? 'Memproses...'
                 : failedOrInvalidRows.length > 0
-                ? 'Retry Failed Subset'
-                : 'Activate Students'}
+                ? 'Coba Ulang Baris Gagal'
+                : 'Aktifkan Mahasiswa'}
             </button>
           </div>
         </div>
@@ -793,22 +875,22 @@ export const CourseRosterTab: React.FC<{ course: Course }> = ({ course }) => {
                   setRosterSearch(e.target.value);
                   setRosterPage(1);
                 }}
-                placeholder="Search NIM, name, or email..."
+                placeholder="Cari NIM, nama, atau email..."
                 className="w-full pl-8 pr-3 py-1.5 rounded-lg border border-[var(--border-subtle)] text-xs focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]/40 focus:border-[var(--brand-action)]"
               />
             </div>
             <div className="flex items-center gap-2 text-xs text-[var(--text-ink-3)]">
               <span>
-                Page <strong className="text-[var(--text-ink-2)]">{pagination.page}</strong> of{' '}
+                Halaman <strong className="text-[var(--text-ink-2)]">{pagination.page}</strong> dari{' '}
                 <strong className="text-[var(--text-ink-2)]">{pagination.totalPages}</strong> ·{' '}
-                {pagination.total} student(s)
+                {pagination.total} mahasiswa
               </span>
               <div className="inline-flex items-center gap-1">
                 <button
                   type="button"
                   disabled={!pagination.hasPrev || rosterLoading}
                   onClick={() => setRosterPage((p) => Math.max(1, p - 1))}
-                  aria-label="Previous page"
+                  aria-label="Halaman sebelumnya"
                   className="p-1.5 rounded-md border border-[var(--border-subtle)] text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)] disabled:opacity-40"
                 >
                   <ChevronLeft className="w-3.5 h-3.5" />
@@ -817,7 +899,7 @@ export const CourseRosterTab: React.FC<{ course: Course }> = ({ course }) => {
                   type="button"
                   disabled={!pagination.hasNext || rosterLoading}
                   onClick={() => setRosterPage((p) => p + 1)}
-                  aria-label="Next page"
+                  aria-label="Halaman berikutnya"
                   className="p-1.5 rounded-md border border-[var(--border-subtle)] text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)] disabled:opacity-40"
                 >
                   <ChevronRight className="w-3.5 h-3.5" />
@@ -826,34 +908,52 @@ export const CourseRosterTab: React.FC<{ course: Course }> = ({ course }) => {
             </div>
           </div>
 
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead className="bg-[var(--bg-surface-2)] border-b border-[var(--border-subtle)] text-[var(--text-ink-3)] uppercase tracking-wider text-[11px]">
-                <tr>
-                  <th className="py-3 px-4 font-medium">NIM</th>
-                  <th className="py-3 px-4 font-medium">Student</th>
-                  <th className="py-3 px-4 font-medium">Status</th>
-                  <th className="py-3 px-4 font-medium">Language</th>
-                  <th className="py-3 px-4 font-medium">Course Avg</th>
-                  <th className="py-3 px-4 font-medium">Activated By</th>
-                  <th className="py-3 px-4 font-medium text-right">Actions</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[var(--border-subtle)]">
-                {rosterLoading && rosterItems.length === 0 ? (
+          {rosterLoading && rosterItems.length === 0 ? (
+            <div className="p-4">
+              <LoadingSkeleton variant="list" count={4} label="Memuat daftar mahasiswa..." />
+            </div>
+          ) : rosterError && rosterItems.length === 0 ? (
+            <div className="p-4">
+              <ErrorState
+                error={rosterError}
+                contextLabel="daftar mahasiswa"
+                onRetry={() => loadPaginatedRoster(rosterPage, rosterSearch)}
+              />
+            </div>
+          ) : rosterItems.length === 0 ? (
+            <div className="p-4">
+              <EmptyState
+                compact
+                icon={Users}
+                title={rosterSearch ? 'Tidak ada mahasiswa yang cocok' : 'Belum ada mahasiswa di kelas ini'}
+                description={
+                  rosterSearch
+                    ? 'Ubah kata kunci pencarian NIM, nama, atau email.'
+                    : 'Aktifkan akun mahasiswa melalui NIM atau unggah berkas CSV.'
+                }
+                action={
+                  rosterSearch
+                    ? { label: 'Reset Pencarian', onClick: () => setRosterSearch('') }
+                    : { label: 'Aktivasi via NIM', onClick: () => setBulkOpen(true) }
+                }
+              />
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-[var(--bg-surface-2)] border-b border-[var(--border-subtle)] text-[var(--text-ink-3)] uppercase tracking-wider text-[11px]">
                   <tr>
-                    <td colSpan={7} className="py-8 text-center text-[var(--text-ink-3)]">
-                      Loading roster...
-                    </td>
+                    <th className="py-3 px-4 font-medium">NIM</th>
+                    <th className="py-3 px-4 font-medium">Student</th>
+                    <th className="py-3 px-4 font-medium">Status</th>
+                    <th className="py-3 px-4 font-medium">Language</th>
+                    <th className="py-3 px-4 font-medium">Course Avg</th>
+                    <th className="py-3 px-4 font-medium">Activated By</th>
+                    <th className="py-3 px-4 font-medium text-right">Actions</th>
                   </tr>
-                ) : rosterItems.length === 0 ? (
-                  <tr>
-                    <td colSpan={7} className="py-8 text-center text-[var(--text-ink-3)]">
-                      No matching students found.
-                    </td>
-                  </tr>
-                ) : (
-                  rosterItems.map((stu) => {
+                </thead>
+                <tbody className="divide-y divide-[var(--border-subtle)]">
+                  {rosterItems.map((stu) => {
                     const avg = getCourseStudentAverage(course.id, stu.id, true);
                     const isPending = stu.activationState === 'pending_first_login';
                     return (
@@ -895,7 +995,7 @@ export const CourseRosterTab: React.FC<{ course: Course }> = ({ course }) => {
                           </select>
                         </td>
                         <td className="py-3 px-4 font-mono font-medium text-[var(--text-ink)] tabular-nums">
-                          {avg !== null ? `${avg}%` : '—'}
+                          {avg !== null ? `${avg}%` : '-'}
                         </td>
                         <td className="py-3 px-4 text-[var(--text-ink-2)]">
                           <p>{stu.activatedBy ?? 'Dr. Elena Rostova'}</p>
@@ -906,7 +1006,7 @@ export const CourseRosterTab: React.FC<{ course: Course }> = ({ course }) => {
                                   day: 'numeric',
                                   year: 'numeric',
                                 })
-                              : '—'}
+                              : '-'}
                           </p>
                         </td>
                         <td className="py-3 px-4 text-right whitespace-nowrap space-x-1.5">
@@ -932,11 +1032,11 @@ export const CourseRosterTab: React.FC<{ course: Course }> = ({ course }) => {
                         </td>
                       </tr>
                     );
-                  })
-                )}
+                  })}
               </tbody>
             </table>
           </div>
+          )}
         </div>
       )}
 
@@ -1028,12 +1128,12 @@ export const CourseRosterTab: React.FC<{ course: Course }> = ({ course }) => {
                               className={`px-2.5 py-1 rounded-md text-xs font-medium capitalize transition-colors ${
                                 currentStatus === st
                                   ? st === 'present'
-                                    ? 'bg-emerald-600 text-white'
+                                    ? 'bg-[var(--semantic-success-solid)] text-[var(--on-success-solid)]'
                                     : st === 'late'
-                                    ? 'bg-amber-600 text-white'
+                                    ? 'bg-[var(--semantic-warning-solid)] text-[var(--on-warning-solid)]'
                                     : st === 'absent'
-                                    ? 'bg-rose-600 text-white'
-                                    : 'bg-[var(--brand-action)] text-white'
+                                    ? 'bg-[var(--semantic-danger-solid)] text-[var(--on-danger-solid)]'
+                                    : 'bg-[var(--brand-action)] text-[var(--on-brand)]'
                                   : 'bg-[var(--bg-surface-3)] text-[var(--text-ink-2)] hover:bg-[var(--border-strong)]'
                               }`}
                             >
@@ -1053,7 +1153,7 @@ export const CourseRosterTab: React.FC<{ course: Course }> = ({ course }) => {
 
       {/* Per-Course Student Profile Modal */}
       {profileStudent && (
-        <div className="fixed inset-0 z-50 bg-gray-900/40 backdrop-blur-xs flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-[var(--scrim)] backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl shadow-xl max-w-md w-full p-6 space-y-4">
             <div className="flex items-start justify-between gap-3">
               <div>
@@ -1074,7 +1174,7 @@ export const CourseRosterTab: React.FC<{ course: Course }> = ({ course }) => {
             <div className="grid grid-cols-3 gap-2.5 text-center">
               <div className="p-3 rounded-lg bg-[var(--bg-surface-2)] border border-[var(--border-subtle)]">
                 <p className="text-lg font-mono font-semibold text-[var(--text-ink)] tabular-nums">
-                  {getCourseStudentAverage(course.id, profileStudent.id, true) ?? '—'}%
+                  {getCourseStudentAverage(course.id, profileStudent.id, true) ?? '-'}%
                 </p>
                 <p className="text-[11px] text-[var(--text-ink-3)] mt-0.5">Course Avg</p>
               </div>

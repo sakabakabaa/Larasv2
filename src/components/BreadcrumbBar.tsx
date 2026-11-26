@@ -10,19 +10,17 @@ interface Crumb {
 }
 
 const COURSE_TAB_LABELS: Record<CourseTab, string> = {
-  overview: 'Lessons',
-  live: 'Live',
-  assignments: 'Assignments',
-  grades: 'Grades',
-  files: 'Files',
-  qa: 'Q&A',
-  roster: 'People',
+  ringkasan: 'Ringkasan',
+  jadwal: 'Jadwal',
+  mahasiswa: 'Mahasiswa',
+  berkas: 'Berkas',
+  nilai: 'Nilai',
 };
 
 const SETTINGS_SECTION_LABELS: Record<SettingsSection, string> = {
-  profile: 'Profile & Language',
-  security: 'Password & Security',
-  sessions: 'Active Session',
+  profile: 'Profil & Bahasa',
+  security: 'Kata Sandi & Keamanan',
+  sessions: 'Sesi Aktif',
 };
 
 export const BreadcrumbBar: React.FC = () => {
@@ -36,59 +34,98 @@ export const BreadcrumbBar: React.FC = () => {
   } = useLMS();
 
   const crumbs = useMemo<Crumb[]>(() => {
-    if (route.view === 'home' || route.view === 'login') {
+    if (route.view === 'beranda' || route.view === 'login') {
       return [];
     }
 
     const list: Crumb[] = [
       {
-        label: 'Dashboard',
+        label: 'Beranda',
         isHome: true,
-        onClick: () => navigate({ view: 'home' }),
+        onClick: () => navigate({ view: 'beranda' }),
       },
     ];
 
     switch (route.view) {
-      case 'courses':
-        list.push({ label: 'Courses' });
+      case 'kelas':
+        if (route.showCalendar) {
+          list.push({
+            label: 'Kelas',
+            onClick: () => navigate({ view: 'kelas' }),
+          });
+          list.push({ label: 'Kalender' });
+        } else {
+          list.push({ label: 'Kelas' });
+        }
         break;
 
-      case 'calendar':
-        list.push({ label: 'Calendar' });
+      case 'tugas': {
+        const course = route.courseId ? getCourseById(route.courseId) : undefined;
+        const assignment = route.assignmentId
+          ? assignments.find((a) => a.id === route.assignmentId)
+          : undefined;
+        const subLabel =
+          route.tab === 'perlu_dinilai'
+            ? 'Perlu dinilai'
+            : route.tab === 'nilai'
+            ? 'Nilai'
+            : null;
+
+        if (subLabel || course || assignment) {
+          list.push({
+            label: 'Tugas',
+            onClick: () => navigate({ view: 'tugas' }),
+          });
+          if (subLabel) {
+            list.push({
+              label: subLabel,
+              onClick:
+                course || assignment
+                  ? () => navigate({ view: 'tugas', tab: route.tab })
+                  : undefined,
+            });
+          }
+          if (course) {
+            list.push({
+              label: `${course.code} · ${course.title}`,
+              onClick: assignment
+                ? () => navigate({ view: 'tugas', tab: route.tab, courseId: course.id })
+                : undefined,
+            });
+          }
+          if (assignment) {
+            list.push({ label: assignment.title });
+          }
+        } else {
+          list.push({ label: 'Tugas' });
+        }
+        break;
+      }
+
+      case 'berkas':
+        list.push({ label: 'Berkas' });
         break;
 
-      case 'grades':
-        list.push({ label: 'Grades' });
+      case 'inbox':
+        list.push({ label: 'Inbox' });
         break;
 
-      case 'files':
-        list.push({ label: 'Files' });
-        break;
-
-      case 'ai_hub':
-        list.push({ label: 'AI Helper' });
-        break;
-
-      case 'analytics':
-        list.push({ label: 'Analytics' });
-        break;
-
-      case 'support':
-        list.push({ label: 'Support' });
+      case 'wawasan':
+        list.push({ label: route.tab === 'riset' ? 'Wawasan · Riset' : 'Wawasan' });
         break;
 
       case 'help':
-        list.push({ label: 'Help' });
+        list.push({ label: 'Bantuan' });
         break;
 
       case 'audit':
-        list.push({ label: 'Activity Log' });
+        list.push({ label: 'Log Aktivitas' });
         break;
 
       case 'settings': {
         const activeSection: SettingsSection = route.section ?? 'profile';
         list.push({
-          label: 'Settings',
+          label: 'Pengaturan',
           onClick:
             activeSection !== 'profile'
               ? () => navigate({ view: 'settings', section: 'profile' })
@@ -98,48 +135,48 @@ export const BreadcrumbBar: React.FC = () => {
         break;
       }
 
-      case 'practice': {
+      case 'latihan': {
         if (route.courseId) {
           const course = getCourseById(route.courseId);
           list.push({
-            label: 'Courses',
-            onClick: () => navigate({ view: 'courses' }),
+            label: 'Kelas',
+            onClick: () => navigate({ view: 'kelas' }),
           });
           if (course) {
             list.push({
               label: `${course.code} · ${course.title}`,
               onClick: () =>
-                navigate({ view: 'course', courseId: course.id, tab: 'overview' }),
+                navigate({ view: 'course', courseId: course.id, tab: 'ringkasan' }),
             });
           }
         }
-        list.push({ label: 'AI Helper' });
+        list.push({ label: 'Latihan' });
         break;
       }
 
       case 'course': {
         const course = getCourseById(route.courseId);
         list.push({
-          label: 'Courses',
-          onClick: () => navigate({ view: 'courses' }),
+          label: 'Kelas',
+          onClick: () => navigate({ view: 'kelas' }),
         });
 
-        const courseLabel = course ? `${course.code} · ${course.title}` : 'Course';
+        const courseLabel = course ? `${course.code} · ${course.title}` : 'Kelas';
         list.push({
           label: courseLabel,
           onClick: () =>
-            navigate({ view: 'course', courseId: route.courseId, tab: 'overview' }),
+            navigate({ view: 'course', courseId: route.courseId, tab: 'ringkasan' }),
         });
 
-        const tabLabel = COURSE_TAB_LABELS[route.tab] ?? 'Lessons';
+        const tabLabel = COURSE_TAB_LABELS[route.tab] ?? 'Ringkasan';
         if (route.openLessonId) {
           const lesson = lessons.find((l) => l.id === route.openLessonId);
           list.push({
             label: tabLabel,
             onClick: () =>
-              navigate({ view: 'course', courseId: route.courseId, tab: 'overview' }),
+              navigate({ view: 'course', courseId: route.courseId, tab: 'ringkasan' }),
           });
-          list.push({ label: lesson?.title ?? 'Lesson' });
+          list.push({ label: lesson?.title ?? 'Materi' });
         } else {
           list.push({ label: tabLabel });
         }
@@ -150,22 +187,22 @@ export const BreadcrumbBar: React.FC = () => {
         const course = getCourseById(route.courseId);
         const assignment = assignments.find((a) => a.id === route.assignmentId);
         list.push({
-          label: 'Courses',
-          onClick: () => navigate({ view: 'courses' }),
+          label: 'Kelas',
+          onClick: () => navigate({ view: 'kelas' }),
         });
         if (course) {
           list.push({
             label: course.code,
             onClick: () =>
-              navigate({ view: 'course', courseId: course.id, tab: 'overview' }),
+              navigate({ view: 'course', courseId: course.id, tab: 'ringkasan' }),
           });
         }
         list.push({
-          label: 'Assignments',
+          label: 'Tugas',
           onClick: () =>
-            navigate({ view: 'course', courseId: route.courseId, tab: 'assignments' }),
+            navigate({ view: 'tugas', courseId: route.courseId }),
         });
-        list.push({ label: assignment?.title ?? 'Assignment' });
+        list.push({ label: assignment?.title ?? 'Tugas' });
         break;
       }
 
@@ -173,22 +210,22 @@ export const BreadcrumbBar: React.FC = () => {
         const course = getCourseById(route.courseId);
         const session = liveSessions.find((s) => s.id === route.sessionId);
         list.push({
-          label: 'Courses',
-          onClick: () => navigate({ view: 'courses' }),
+          label: 'Kelas',
+          onClick: () => navigate({ view: 'kelas' }),
         });
         if (course) {
           list.push({
             label: course.code,
             onClick: () =>
-              navigate({ view: 'course', courseId: course.id, tab: 'overview' }),
+              navigate({ view: 'course', courseId: course.id, tab: 'ringkasan' }),
           });
         }
         list.push({
-          label: 'Live',
+          label: 'Jadwal',
           onClick: () =>
-            navigate({ view: 'course', courseId: route.courseId, tab: 'live' }),
+            navigate({ view: 'course', courseId: route.courseId, tab: 'jadwal' }),
         });
-        list.push({ label: session?.title ?? 'Live Class' });
+        list.push({ label: session?.title ?? 'Kelas Langsung' });
         break;
       }
 
@@ -198,23 +235,23 @@ export const BreadcrumbBar: React.FC = () => {
         const resolvedId = route.targetId ?? route.sessionId ?? '';
 
         list.push({
-          label: 'Courses',
-          onClick: () => navigate({ view: 'courses' }),
+          label: 'Kelas',
+          onClick: () => navigate({ view: 'kelas' }),
         });
         if (course) {
           list.push({
             label: course.code,
             onClick: () =>
-              navigate({ view: 'course', courseId: course.id, tab: 'overview' }),
+              navigate({ view: 'course', courseId: course.id, tab: 'ringkasan' }),
           });
         }
 
         if (targetType === 'lesson') {
           const lesson = lessons.find((l) => l.id === resolvedId);
           list.push({
-            label: 'Lessons',
+            label: 'Ringkasan',
             onClick: () =>
-              navigate({ view: 'course', courseId: route.courseId, tab: 'overview' }),
+              navigate({ view: 'course', courseId: route.courseId, tab: 'ringkasan' }),
           });
           if (lesson) {
             list.push({ label: lesson.title });
@@ -222,9 +259,9 @@ export const BreadcrumbBar: React.FC = () => {
         } else if (targetType === 'assignment') {
           const assignment = assignments.find((a) => a.id === resolvedId);
           list.push({
-            label: 'Assignments',
+            label: 'Tugas',
             onClick: () =>
-              navigate({ view: 'course', courseId: route.courseId, tab: 'assignments' }),
+              navigate({ view: 'tugas', courseId: route.courseId }),
           });
           if (assignment) {
             list.push({
@@ -240,9 +277,9 @@ export const BreadcrumbBar: React.FC = () => {
         } else {
           const session = liveSessions.find((s) => s.id === resolvedId);
           list.push({
-            label: 'Live',
+            label: 'Jadwal',
             onClick: () =>
-              navigate({ view: 'course', courseId: route.courseId, tab: 'live' }),
+              navigate({ view: 'course', courseId: route.courseId, tab: 'jadwal' }),
           });
           if (session) {
             list.push({
@@ -257,34 +294,6 @@ export const BreadcrumbBar: React.FC = () => {
           }
         }
         list.push({ label: 'Visual Builder' });
-        break;
-      }
-
-      case 'grading': {
-        const course = route.courseId ? getCourseById(route.courseId) : undefined;
-        const assignment = route.assignmentId
-          ? assignments.find((a) => a.id === route.assignmentId)
-          : undefined;
-
-        if (course || assignment) {
-          list.push({
-            label: 'Grading',
-            onClick: () => navigate({ view: 'grading' }),
-          });
-          if (course) {
-            list.push({
-              label: `${course.code} · ${course.title}`,
-              onClick: assignment
-                ? () => navigate({ view: 'grading', courseId: course.id })
-                : undefined,
-            });
-          }
-          if (assignment) {
-            list.push({ label: assignment.title });
-          }
-        } else {
-          list.push({ label: 'Grading' });
-        }
         break;
       }
     }

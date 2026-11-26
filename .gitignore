@@ -1,3 +1,4 @@
+/node_modules
 node_modules/
 build/
 dist/
@@ -6,3 +7,6 @@ coverage/
 *.log
 .env*
 !.env.example
+
+# Local dev database / storage (generated)
+.data/

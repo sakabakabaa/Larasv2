@@ -545,19 +545,23 @@ export async function consumeEmailVerificationToken(
 // ==========================================
 export async function findIdempotencyResult(
   actorScope: string,
-  requestId: string
-): Promise<{ statusCode: number; responseBody: unknown } | null> {
+  requestId: string,
+  method: string,
+  path: string,
+  requestHash: string
+): Promise<{ statusCode: number; responseBody: unknown; requestHash: string } | null> {
   const db = getDb();
   const [row] = await db
     .select()
     .from(idempotencyKeys)
-    .where(and(eq(idempotencyKeys.actorScope, actorScope), eq(idempotencyKeys.requestId, requestId)))
+    .where(and(eq(idempotencyKeys.actorScope, actorScope), eq(idempotencyKeys.requestId, requestId), eq(idempotencyKeys.method, method), eq(idempotencyKeys.path, path)))
     .limit(1);
 
   if (!row) return null;
   return {
     statusCode: row.statusCode,
     responseBody: row.responseBody,
+    requestHash: row.requestHash,
   };
 }
 
@@ -566,6 +570,7 @@ export async function saveIdempotencyResult(params: {
   requestId: string;
   method: string;
   path: string;
+  requestHash: string;
   statusCode: number;
   responseBody: unknown;
 }): Promise<void> {
@@ -574,11 +579,12 @@ export async function saveIdempotencyResult(params: {
   await db
     .insert(idempotencyKeys)
     .values({
-      id: `${params.actorScope}:${params.requestId}`,
+      id: `${params.actorScope}:${params.requestId}:${params.method}:${params.path}`,
       actorScope: params.actorScope,
       requestId: params.requestId,
       method: params.method,
       path: params.path,
+      requestHash: params.requestHash,
       statusCode: params.statusCode,
       responseBody: params.responseBody ?? {},
       createdAt: now,

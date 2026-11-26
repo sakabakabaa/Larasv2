@@ -1,0 +1,351 @@
+import {
+  CURRENT_STUDENT_ID,
+  INITIAL_AGENT_TASKS,
+  INITIAL_ANNOUNCEMENTS,
+  INITIAL_ASSIGNMENTS,
+  INITIAL_ATTENDANCE,
+  INITIAL_COURSES,
+  INITIAL_EXAMS,
+  INITIAL_FILES,
+  INITIAL_FOLDERS,
+  INITIAL_LESSONS,
+  INITIAL_LIVE_SESSIONS,
+  INITIAL_QA_POSTS,
+  INITIAL_RECOMMENDATIONS,
+  INITIAL_RELEASE_HISTORY,
+  INITIAL_SUBMISSIONS,
+  STUDENTS,
+  TODAY_ISO,
+} from '../../seedData';
+import { AuthUser } from '../../../types/lms';
+import { MockFailureMode, getActiveMockMode } from '../config';
+import {
+  AIProviderConfig,
+  AIFeatureRouting,
+  ApiError,
+  AuditEntry,
+  ChatContact,
+  ChatThreadView,
+  GuestMessage,
+  Result,
+  SupportConversation,
+  WorkspacePayload,
+  err,
+  ok,
+} from '../types';
+
+export interface MockOptions {
+  mode?: MockFailureMode;
+  latencyRangeMs?: [number, number];
+  initialSignedIn?: boolean;
+}
+
+function deepClone<T>(value: T): T {
+  return JSON.parse(JSON.stringify(value)) as T;
+}
+
+export const MOCK_LECTURER_USER: AuthUser = {
+  id: 'lec-elena',
+  role: 'dosen',
+  name: 'Dr. Elena Rostova',
+  email: 'elena.rostova@alder.ac.id',
+  initials: 'ER',
+  language: 'id',
+  mustChangePassword: false,
+  emailVerified: true,
+  recoveryEmail: 'elena.backup@alder.ac.id',
+  recoveryEmailVerified: true,
+  recoveryPromptDismissed: true,
+  welcomeTourSeen: true,
+};
+
+export function studentToAuthUser(stu: (typeof STUDENTS)[number]): AuthUser {
+  return {
+    id: stu.id,
+    role: 'mahasiswa',
+    name: stu.name,
+    email: stu.email,
+    nim: stu.nim,
+    major: stu.major,
+    year: stu.year,
+    initials: stu.initials,
+    language: stu.language,
+    mustChangePassword: Boolean(stu.mustChangePassword),
+    emailVerified: true,
+    recoveryPromptDismissed: true,
+    welcomeTourSeen: true,
+  };
+}
+
+export class MockStore {
+  readonly workspace: WorkspacePayload;
+  readonly idempotencyCache = new Map<string, Result<unknown>>();
+  readonly supportInbox: SupportConversation[] = [];
+  readonly guestThreads = new Map<string, { status: string; messages: GuestMessage[] }>();
+  readonly chatThreads: ChatThreadView[] = [];
+  readonly chatContacts: ChatContact[] = [];
+  readonly auditLogs: AuditEntry[] = [];
+  aiProviders: AIProviderConfig[] = [
+    {
+      id: 'prov-gemini',
+      name: 'Gemini Default',
+      kind: 'gemini',
+      model: 'gemini-2.5-flash',
+      apiKeyMasked: 'AIza...mock',
+      isDefault: true,
+    },
+  ];
+  aiDefaultProviderId: string | null = 'prov-gemini';
+  aiRouting: AIFeatureRouting = {
+    lecturerAssistant: { providerId: 'prov-gemini', model: 'gemini-2.5-flash' },
+    gradingDraft: { providerId: 'prov-gemini', model: 'gemini-2.5-flash' },
+    rpsAndActivity: { providerId: 'prov-gemini', model: 'gemini-2.5-flash' },
+    studentAssistant: { providerId: 'prov-gemini', model: 'gemini-2.5-flash' },
+    practiceAndQuiz: { providerId: 'prov-gemini', model: 'gemini-2.5-flash' },
+  };
+
+  workspaceClaimed = true;
+  currentUser: AuthUser | null;
+  readonly todayIso = TODAY_ISO;
+  private readonly fixedMode?: MockFailureMode;
+  private readonly latencyRangeMs: [number, number];
+
+  constructor(options: MockOptions = {}) {
+    this.fixedMode = options.mode;
+    this.latencyRangeMs = options.latencyRangeMs ?? [200, 900];
+    this.currentUser = options.initialSignedIn === false ? null : deepClone(MOCK_LECTURER_USER);
+
+    this.workspace = {
+      courses: deepClone(INITIAL_COURSES),
+      lessons: deepClone(INITIAL_LESSONS),
+      assignments: deepClone(INITIAL_ASSIGNMENTS),
+      submissions: deepClone(INITIAL_SUBMISSIONS),
+      releaseHistory: deepClone(INITIAL_RELEASE_HISTORY),
+      liveSessions: deepClone(INITIAL_LIVE_SESSIONS),
+      attendance: deepClone(INITIAL_ATTENDANCE),
+      files: deepClone(INITIAL_FILES),
+      folders: deepClone(INITIAL_FOLDERS),
+      recommendations: deepClone(INITIAL_RECOMMENDATIONS),
+      agentTasks: deepClone(INITIAL_AGENT_TASKS),
+      announcements: deepClone(INITIAL_ANNOUNCEMENTS),
+      qaPosts: deepClone(INITIAL_QA_POSTS),
+      exams: deepClone(INITIAL_EXAMS),
+      students: deepClone(STUDENTS),
+      remindedKeys: {},
+    };
+
+    const firstStu = this.workspace.students[0];
+    if (firstStu) {
+      this.supportInbox.push({
+        id: 'sup-mock-1',
+        nim: firstStu.nim,
+        studentId: firstStu.id,
+        studentName: firstStu.name,
+        status: 'active',
+        assignedLecturerId: MOCK_LECTURER_USER.id,
+        assignedLecturerName: MOCK_LECTURER_USER.name,
+        unreadByLecturer: 1,
+        unreadByGuest: 0,
+        verifiedBy: MOCK_LECTURER_USER.id,
+        updatedAt: new Date().toISOString(),
+        messages: [
+          {
+            id: 'sup-msg-1',
+            sender: 'guest',
+            senderName: firstStu.name,
+            body: 'Halo Bu, saya mengalami kendala saat masuk ke sesi live.',
+            createdAt: new Date().toISOString(),
+          },
+        ],
+      });
+    }
+
+    this.chatContacts.push(
+      {
+        id: MOCK_LECTURER_USER.id,
+        name: MOCK_LECTURER_USER.name,
+        role: 'dosen',
+        initials: MOCK_LECTURER_USER.initials,
+      },
+      ...this.workspace.students.map((s) => ({
+        id: s.id,
+        name: s.name,
+        role: 'mahasiswa' as const,
+        nim: s.nim,
+        initials: s.initials,
+        major: s.major,
+        year: s.year,
+      }))
+    );
+
+    if (firstStu) {
+      this.chatThreads.push({
+        id: 'chat-mock-dm-1',
+        kind: 'dm',
+        title: firstStu.name,
+        subtitle: `NIM ${firstStu.nim}`,
+        studentId: firstStu.id,
+        studentNim: firstStu.nim,
+        participantIds: [MOCK_LECTURER_USER.id, firstStu.id],
+        updatedAt: 'Just now',
+        updatedAtMs: Date.now(),
+        unreadCount: 0,
+        messages: [],
+      });
+    }
+
+    this.auditLogs.push({
+      id: 'aud-mock-1',
+      timestamp: new Date().toISOString(),
+      category: 'auth',
+      actorName: MOCK_LECTURER_USER.name,
+      actorRole: 'dosen',
+      action: 'mock_session_init',
+      target: 'workspace',
+      details: 'Initialized in-memory mock workspace from seedData.',
+    });
+  }
+
+  getMode(): MockFailureMode {
+    return this.fixedMode ?? getActiveMockMode();
+  }
+
+  isEmptyMode(): boolean {
+    return this.getMode() === 'empty';
+  }
+
+  async simulateLatency(): Promise<void> {
+    const mode = this.getMode();
+    const [minMs, maxMs] = this.latencyRangeMs;
+    const base =
+      maxMs > minMs ? minMs + Math.floor(Math.random() * (maxMs - minMs + 1)) : minMs;
+    const extra = mode === 'slow' ? Math.max(1500, base + 1200) : base;
+    if (extra > 0) {
+      await new Promise((resolve) => setTimeout(resolve, extra));
+    }
+  }
+
+  checkFailureMode(options: {
+    requiresAuth?: boolean;
+    isMutation?: boolean;
+    conflictPayload?: unknown;
+  }): ApiError | null {
+    const mode = this.getMode();
+    if (mode === 'offline') {
+      return new ApiError({
+        code: 'OFFLINE',
+        status: 0,
+        message: 'Perangkat sedang offline (simulasi ?mock=offline).',
+      });
+    }
+    if (mode === 'error') {
+      return new ApiError({
+        code: 'SERVER_ERROR',
+        status: 500,
+        message: 'Terjadi kesalahan server sementara (simulasi ?mock=error).',
+      });
+    }
+    if (mode === 'expired' && options.requiresAuth !== false) {
+      return new ApiError({
+        code: 'UNAUTHORIZED',
+        status: 401,
+        message: 'Sesi Anda telah berakhir (simulasi ?mock=expired). Silakan masuk kembali.',
+      });
+    }
+    if (mode === 'forbidden' && options.requiresAuth !== false) {
+      return new ApiError({
+        code: 'FORBIDDEN',
+        status: 403,
+        message: 'Anda tidak memiliki izin untuk mengakses data ini.',
+      });
+    }
+    if (mode === 'not_found' && options.requiresAuth !== false) {
+      return new ApiError({
+        code: 'NOT_FOUND',
+        status: 404,
+        message: 'Data yang diminta tidak ditemukan.',
+      });
+    }
+    if (mode === 'rate_limit') {
+      return new ApiError({
+        code: 'RATE_LIMITED',
+        status: 429,
+        retryAfterMs: 5000,
+        message: 'Terlalu banyak permintaan. Tunggu sebentar sebelum mencoba lagi.',
+      });
+    }
+    if (mode === 'conflict' && options.isMutation) {
+      return new ApiError({
+        code: 'CONFLICT',
+        status: 409,
+        message: 'Perubahan berkonflik dengan versi terbaru di server (simulasi ?mock=conflict).',
+        payload: options.conflictPayload,
+      });
+    }
+    return null;
+  }
+
+  async runQuery<T>(
+    fn: () => T | Promise<T>,
+    options: { requiresAuth?: boolean } = {}
+  ): Promise<Result<T>> {
+    await this.simulateLatency();
+    const failure = this.checkFailureMode({
+      requiresAuth: options.requiresAuth,
+      isMutation: false,
+    });
+    if (failure) return err(failure);
+    try {
+      return ok(await fn());
+    } catch (error) {
+      if (error instanceof ApiError) return err(error);
+      return err(
+        new ApiError({
+          code: 'SERVER_ERROR',
+          status: 500,
+          message: error instanceof Error ? error.message : 'Mock query failed.',
+        })
+      );
+    }
+  }
+
+  async runMutation<T>(
+    operation: string,
+    requestId: string,
+    fn: () => T | Promise<T>,
+    options: { requiresAuth?: boolean; conflictPayload?: unknown } = {}
+  ): Promise<Result<T>> {
+    const actorKey = this.currentUser?.id ?? 'anon';
+    const cacheKey = `${actorKey}:${operation}:${requestId}`;
+    const existing = this.idempotencyCache.get(cacheKey);
+    if (existing) {
+      await this.simulateLatency();
+      return existing as Result<T>;
+    }
+
+    await this.simulateLatency();
+    const failure = this.checkFailureMode({
+      requiresAuth: options.requiresAuth,
+      isMutation: true,
+      conflictPayload: options.conflictPayload,
+    });
+    if (failure) return err(failure);
+
+    try {
+      const value = await fn();
+      const result = ok(value);
+      this.idempotencyCache.set(cacheKey, result);
+      return result;
+    } catch (error) {
+      const apiErr =
+        error instanceof ApiError
+          ? error
+          : new ApiError({
+              code: 'SERVER_ERROR',
+              status: 500,
+              message: error instanceof Error ? error.message : 'Mock mutation failed.',
+            });
+      return err(apiErr);
+    }
+  }
+}

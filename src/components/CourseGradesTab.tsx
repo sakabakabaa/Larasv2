@@ -1,8 +1,10 @@
-import React, { useState } from 'react';
-import { CheckCircle2, Edit3, History, Send, X } from 'lucide-react';
+import React, { useRef, useState } from 'react';
+import { CheckCircle2, Clock, Edit3, History, Lock, Send, X } from 'lucide-react';
 import { useLMS } from '../context/LMSContext';
+import { ApiError, generateRequestId } from '../data/api';
 import { Course, Submission } from '../types/lms';
 import { getEffectiveScore, percentToLetter } from '../utils/formatters';
+import { ErrorState } from './states';
 
 export const CourseGradesTab: React.FC<{ course: Course }> = ({ course }) => {
   const {
@@ -29,18 +31,40 @@ export const CourseGradesTab: React.FC<{ course: Course }> = ({ course }) => {
   } | null>(null);
   const [overrideScore, setOverrideScore] = useState(0);
   const [overrideReason, setOverrideReason] = useState('');
+  const [releasing, setReleasing] = useState(false);
+  const [releaseError, setReleaseError] = useState<ApiError | null>(null);
+  const pendingReleaseReqRef = useRef<string | null>(null);
 
   if (role === 'mahasiswa') {
     const avg = getCourseStudentAverage(course.id);
+    const hasHiddenGraded = courseAsgs.some((asg) => {
+      const sub = getStudentSubmission(asg.id);
+      return Boolean(sub?.status === 'graded' && !sub.released);
+    });
     return (
       <div className="space-y-6">
+        {hasHiddenGraded && (
+          <div
+            role="status"
+            className="rounded-xl border border-[var(--semantic-info)]/30 bg-[var(--semantic-info-tint)] px-4 py-3 flex items-start gap-2.5 text-xs"
+          >
+            <Lock className="w-4 h-4 text-[var(--semantic-info)] shrink-0 mt-0.5" aria-hidden="true" />
+            <div>
+              <p className="font-semibold text-[var(--text-ink)]">Sebagian nilai masih disembunyikan</p>
+              <p className="text-[var(--text-ink-2)] mt-0.5">
+                Nilai tugas yang masih dalam peninjauan dosen tidak akan ditampilkan sampai dosen menerbitkannya.
+              </p>
+            </div>
+          </div>
+        )}
+
         <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
             <p className="text-xs font-medium uppercase tracking-wider text-[var(--text-ink-3)]">
-              Current Released Grade
+              Nilai yang Sudah Diterbitkan
             </p>
             <p className="text-3xl font-mono font-semibold text-[var(--text-ink)] tabular-nums mt-1">
-              {avg !== null ? `${avg}% (${percentToLetter(avg)})` : 'Pending release'}
+              {avg !== null ? `${avg}% (${percentToLetter(avg)})` : 'Menunggu rilis'}
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
@@ -60,10 +84,10 @@ export const CourseGradesTab: React.FC<{ course: Course }> = ({ course }) => {
           <table className="w-full text-left text-xs">
             <thead className="bg-[var(--bg-surface-2)] border-b border-[var(--border-subtle)] text-[var(--text-ink-3)] uppercase tracking-wider text-[11px]">
               <tr>
-                <th className="py-3 px-4 font-medium">Assignment</th>
-                <th className="py-3 px-4 font-medium">Category</th>
-                <th className="py-3 px-4 font-medium">Score</th>
-                <th className="py-3 px-4 font-medium">Feedback Uptake</th>
+                <th className="py-3 px-4 font-medium">Tugas</th>
+                <th className="py-3 px-4 font-medium">Kategori</th>
+                <th className="py-3 px-4 font-medium">Nilai</th>
+                <th className="py-3 px-4 font-medium">Umpan Balik</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[var(--border-subtle)]">
@@ -85,24 +109,27 @@ export const CourseGradesTab: React.FC<{ course: Course }> = ({ course }) => {
                           {eff} / {asg.points} ({Math.round((eff! / asg.points) * 100)}%)
                         </span>
                       ) : sub?.status === 'submitted' || (sub?.status === 'graded' && !sub.released) ? (
-                        <span className="text-[var(--text-ink-3)]">Submitted (awaiting release)</span>
+                        <span className="inline-flex items-center gap-1 text-[var(--text-ink-3)] font-sans">
+                          <Clock className="w-3 h-3" aria-hidden="true" />
+                          Tersembunyi hingga dirilis
+                        </span>
                       ) : (
-                        <span className="text-[var(--text-ink-3)]">—</span>
+                        <span className="text-[var(--text-ink-3)]">-</span>
                       )}
                     </td>
                     <td className="py-3 px-4">
                       {visible && sub?.feedback ? (
                         sub.feedbackActedOn ? (
                           <span className="text-[var(--semantic-success)] font-medium inline-flex items-center gap-1">
-                            <CheckCircle2 className="w-3.5 h-3.5" /> Acted on
+                            <CheckCircle2 className="w-3.5 h-3.5" /> Dibaca & ditindaklanjuti
                           </span>
                         ) : sub.feedbackReadAt ? (
-                          <span className="text-[var(--brand-text)]">Read</span>
+                          <span className="text-[var(--brand-text)]">Sudah dibaca</span>
                         ) : (
-                          <span className="text-[var(--semantic-warning)] font-medium">Unread feedback</span>
+                          <span className="text-[var(--semantic-warning)] font-medium">Belum dibaca</span>
                         )
                       ) : (
-                        <span className="text-[var(--text-ink-3)]">—</span>
+                        <span className="text-[var(--text-ink-3)]">-</span>
                       )}
                     </td>
                   </tr>
@@ -125,6 +152,21 @@ export const CourseGradesTab: React.FC<{ course: Course }> = ({ course }) => {
     ? Math.round((releasedSubs.filter((s) => s.feedbackReadAt).length / releasedSubs.length) * 100)
     : 0;
 
+  const handleReleaseCourseGrades = async () => {
+    if (releasing) return;
+    setReleasing(true);
+    setReleaseError(null);
+    const reqId = pendingReleaseReqRef.current ?? generateRequestId();
+    pendingReleaseReqRef.current = reqId;
+    const res = await releaseBatchForCourseOrAssignment(course.id, undefined, reqId);
+    setReleasing(false);
+    if (res.ok) {
+      pendingReleaseReqRef.current = null;
+    } else {
+      setReleaseError(res.error);
+    }
+  };
+
   const handleSaveOverride = (e: React.FormEvent) => {
     e.preventDefault();
     if (!overrideTarget || !overrideReason.trim()) return;
@@ -135,6 +177,14 @@ export const CourseGradesTab: React.FC<{ course: Course }> = ({ course }) => {
 
   return (
     <div className="space-y-6">
+      {releaseError && (
+        <ErrorState
+          error={releaseError}
+          title="Gagal menerbitkan nilai kelas"
+          onRetry={handleReleaseCourseGrades}
+        />
+      )}
+
       {/* Gradebook Summary Header */}
       <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl p-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div className="flex flex-wrap items-center gap-6">
@@ -148,7 +198,7 @@ export const CourseGradesTab: React.FC<{ course: Course }> = ({ course }) => {
           </div>
           <div>
             <p className="text-[11px] uppercase tracking-wider text-[var(--text-ink-3)] font-medium">
-              Unreleased Drafts
+              Draf Belum Dirilis
             </p>
             <p className="text-xl font-mono font-semibold text-[var(--brand-text)] tabular-nums mt-0.5">
               {unreleasedInCourse}
@@ -169,11 +219,12 @@ export const CourseGradesTab: React.FC<{ course: Course }> = ({ course }) => {
         {unreleasedInCourse > 0 && (
           <button
             type="button"
-            onClick={() => releaseBatchForCourseOrAssignment(course.id)}
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-medium bg-emerald-700 text-white hover:bg-emerald-800 whitespace-nowrap shrink-0"
+            disabled={releasing}
+            onClick={() => void handleReleaseCourseGrades()}
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-medium bg-[var(--semantic-success-solid)] text-[var(--on-success-solid)] hover:bg-[var(--semantic-success-solid-hover)] disabled:opacity-50 whitespace-nowrap shrink-0"
           >
             <Send className="w-3.5 h-3.5" />
-            Release All Graded ({unreleasedInCourse})
+            {releasing ? 'Menerbitkan...' : `Terbitkan Semua Nilai (${unreleasedInCourse})`}
           </button>
         )}
       </div>
@@ -254,13 +305,13 @@ export const CourseGradesTab: React.FC<{ course: Course }> = ({ course }) => {
                           ) : sub?.status === 'submitted' ? (
                             <span className="text-[var(--semantic-warning)]">Needs grade</span>
                           ) : (
-                            <span className="text-[var(--text-ink-3)]">—</span>
+                            <span className="text-[var(--text-ink-3)]">-</span>
                           )}
                         </td>
                       );
                     })}
                     <td className="py-3 px-4 text-right font-mono font-semibold text-[var(--text-ink)] tabular-nums">
-                      {avg !== null ? `${avg}% (${percentToLetter(avg)})` : '—'}
+                      {avg !== null ? `${avg}% (${percentToLetter(avg)})` : '-'}
                     </td>
                   </tr>
                 );
@@ -294,7 +345,7 @@ export const CourseGradesTab: React.FC<{ course: Course }> = ({ course }) => {
 
       {/* Manual Override Modal */}
       {overrideTarget && (
-        <div className="fixed inset-0 z-50 bg-gray-900/40 backdrop-blur-xs flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-[var(--scrim)] backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl shadow-xl max-w-md w-full p-5 space-y-4">
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-semibold text-[var(--text-ink)]">Manual Grade Override</h3>
@@ -323,7 +374,7 @@ export const CourseGradesTab: React.FC<{ course: Course }> = ({ course }) => {
               </div>
               <div>
                 <label className="block text-xs font-medium text-[var(--text-ink-2)] mb-1">
-                  Reason (required — recorded in audit log)
+                  Alasan perubahan (wajib, tercatat di log audit)
                 </label>
                 <textarea
                   required

@@ -6,6 +6,7 @@ import {
   HelpCircle,
   KeyRound,
   MailCheck,
+  Monitor,
   Moon,
   RefreshCw,
   Send,
@@ -15,7 +16,7 @@ import {
 import { useLMS } from '../context/LMSContext';
 import { useTheme } from '../context/ThemeContext';
 import { LanguageCode } from '../types/lms';
-import { apiRequest } from '../utils/apiClient';
+import { api, generateRequestId, unwrapResult } from '../data/api';
 import { downloadTextFile } from '../utils/formatters';
 
 // ==========================================
@@ -200,7 +201,7 @@ export const UserSettingsView: React.FC<{
                     type="button"
                     disabled={sendingVerify === 'recovery_email'}
                     onClick={() => void handleSendVerify('recovery_email')}
-                    className="text-[11px] font-semibold text-[var(--semantic-warning)] hover:text-amber-900 disabled:opacity-50"
+                    className="text-[11px] font-semibold text-[var(--semantic-warning)] hover:opacity-80 disabled:opacity-50"
                   >
                     {sendingVerify === 'recovery_email'
                       ? 'Sending link…'
@@ -217,15 +218,27 @@ export const UserSettingsView: React.FC<{
             />
           </div>
 
-          {/* Workspace Appearance (Light / Dark) */}
+          {/* Workspace Appearance (System / Light / Dark) */}
           <div className="pt-4 border-t border-[var(--border-subtle)] flex flex-wrap items-center justify-between gap-3">
             <div>
               <p className="text-xs font-semibold text-[var(--text-ink)]">Appearance</p>
               <p className="text-[11px] text-[var(--text-ink-3)] mt-0.5">
-                Choose between LARAS Light (default) and Dark theme across all open tabs.
+                Choose System, Light (default), or Dark theme per device across all open tabs.
               </p>
             </div>
             <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-[var(--bg-surface-2)] border border-[var(--border-subtle)]">
+              <button
+                type="button"
+                onClick={() => setTheme('system')}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
+                  theme === 'system'
+                    ? 'bg-[var(--bg-surface)] text-[var(--text-ink)] shadow-xs border border-[var(--border-subtle)]'
+                    : 'text-[var(--text-ink-3)] hover:text-[var(--text-ink)]'
+                }`}
+              >
+                <Monitor className="w-3.5 h-3.5" />
+                <span>System</span>
+              </button>
               <button
                 type="button"
                 onClick={() => setTheme('light')}
@@ -307,7 +320,7 @@ export const UserSettingsView: React.FC<{
           <div className="flex justify-end">
             <button
               type="submit"
-              className="px-5 py-2.5 rounded-full text-xs font-semibold bg-[#14181f] dark:bg-[#272e38] dark:border dark:border-[var(--border-strong)] text-white hover:bg-[#20252e] dark:hover:bg-[#323b48] transition-colors"
+              className="px-5 py-2.5 rounded-full text-xs font-semibold bg-[var(--control-dark)] dark:border dark:border-[var(--border-strong)] text-[var(--on-control-dark)] hover:bg-[var(--control-dark-hover)] transition-colors"
             >
               Update Password
             </button>
@@ -354,10 +367,9 @@ export const HelpReportView: React.FC = () => {
     if (!summary.trim()) return;
     setBusy(true);
     try {
-      await apiRequest('/api/support/report', {
-        method: 'POST',
-        body: { category, summary, details },
-      });
+      unwrapResult(
+        await api.support.reportProblem({ category, summary, details }, generateRequestId())
+      );
       setSummary('');
       setDetails('');
       pushToast('Problem report submitted to course support', 'success');
@@ -486,7 +498,7 @@ export const AuditLogsView: React.FC = () => {
   const loadLogs = async () => {
     setLoading(true);
     try {
-      const data = await apiRequest<{ logs: AuditEntry[] }>('/api/audit');
+      const data = unwrapResult(await api.audit.list());
       setLogs(data.logs);
     } catch (err) {
       pushToast(err instanceof Error ? err.message : 'Could not load audit logs.', 'error');
