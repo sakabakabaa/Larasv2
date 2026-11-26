@@ -3,9 +3,11 @@ import { MOCK_LECTURER_USER, MockStore, studentToAuthUser } from './state';
 
 export function createMockAuthApi(store: MockStore): AuthApi {
   return {
-    getSession() {
-      return store.runQuery(
-        () => ({
+    async getSession() {
+      await store.simulateLatency();
+      return {
+        ok: true,
+        data: {
           authenticated: Boolean(store.currentUser),
           workspaceClaimed: store.workspaceClaimed,
           token: store.currentUser ? 'mock-session-token' : undefined,
@@ -13,9 +15,8 @@ export function createMockAuthApi(store: MockStore): AuthApi {
             ? new Date(Date.now() + 86_400_000).toISOString()
             : undefined,
           user: store.currentUser ? { ...store.currentUser } : null,
-        }),
-        { requiresAuth: false }
-      );
+        },
+      };
     },
     bootstrap(_password, initialRole, requestId) {
       return store.runMutation(

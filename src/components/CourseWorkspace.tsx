@@ -10,6 +10,7 @@ import { CourseRosterTab } from './CourseRosterTab';
 import { CourseFilesView } from './CourseFilesView';
 import { CourseQATab } from './CourseQATab';
 import { CalendarView } from './CalendarView';
+import { ErrorState, LoadingSkeleton, NotFoundState } from './states';
 
 interface CourseWorkspaceProps {
   courseId: string;
@@ -29,6 +30,9 @@ export const CourseWorkspace: React.FC<CourseWorkspaceProps> = ({
     lessons,
     submissions,
     liveSessions,
+    workspaceLoading,
+    workspaceError,
+    refreshWorkspace,
     getCourseById,
     getCourseProgress,
     getCourseStudentAverage,
@@ -56,43 +60,16 @@ export const CourseWorkspace: React.FC<CourseWorkspaceProps> = ({
     [lessons, courseId]
   );
 
-  if (!course) {
-    return (
-      <div className="max-w-5xl mx-auto px-6 py-16 text-center space-y-4">
-        <p className="text-sm font-medium text-[var(--text-ink-2)]">Kelas tidak ditemukan.</p>
-        <button
-          type="button"
-          onClick={() => navigate({ view: 'kelas' })}
-          className="px-5 py-2.5 rounded-full text-sm font-semibold bg-[var(--brand-action)] text-white shadow-[0_8px_20px_rgba(37,99,235,0.28)]"
-        >
-          Kembali ke Kelas
-        </button>
-      </div>
-    );
-  }
-
-  const prog = getCourseProgress(course.id);
-  const queueCount = getNeedsGradingQueue(course.id).length;
-  const liveCount = liveSessions.filter(
-    (s) => s.courseId === course.id && s.status === 'live'
-  ).length;
-  const studentAvg = getCourseStudentAverage(course.id);
-  const remainingLessons = courseLessons.filter((l) => !l.completed).length;
-
   const classAvg = useMemo(() => {
     const graded = submissions.filter(
-      (s) => s.courseId === course.id && s.status === 'graded' && s.score !== undefined
+      (s) => s.courseId === courseId && s.status === 'graded' && s.score !== undefined
     );
     if (graded.length === 0) return 86;
     const sum = graded.reduce((acc, s) => acc + (s.overrideScore ?? s.score ?? 0), 0);
     return Math.min(100, Math.round(sum / graded.length));
-  }, [submissions, course.id]);
+  }, [submissions, courseId]);
 
-  // First incomplete lesson is the active pulsing amber node
-  const currentLessonIdx = courseLessons.findIndex((l) => !l.completed);
-
-  // Compute smooth curved SVG path points for up to 6 milestone nodes
-  const milestoneLessons = courseLessons.slice(0, 6);
+  const milestoneLessons = useMemo(() => courseLessons.slice(0, 6), [courseLessons]);
   const nodePositions = useMemo(() => {
     const count = Math.max(1, milestoneLessons.length);
     const waveY = [126, 78, 114, 62, 102, 54];
@@ -114,6 +91,51 @@ export const CourseWorkspace: React.FC<CourseWorkspaceProps> = ({
     }
     return d;
   }, [nodePositions]);
+
+  if (workspaceLoading && !course) {
+    return (
+      <div className="max-w-6xl mx-auto px-5 sm:px-8 pt-5 pb-12">
+        <LoadingSkeleton variant="detail" label="Memuat ruang kelas..." />
+      </div>
+    );
+  }
+
+  if (workspaceError && !course) {
+    return (
+      <div className="max-w-4xl mx-auto px-5 sm:px-8 pt-8 pb-12">
+        <ErrorState
+          error={workspaceError}
+          contextLabel="ruang kelas"
+          onRetry={refreshWorkspace}
+          secondaryAction={{ label: 'Kembali ke Kelas', onClick: () => navigate({ view: 'kelas' }) }}
+        />
+      </div>
+    );
+  }
+
+  if (!course) {
+    return (
+      <div className="max-w-4xl mx-auto px-5 sm:px-8 pt-8 pb-12">
+        <NotFoundState
+          title="Kelas tidak ditemukan"
+          description="Kelas yang Anda buka tidak tersedia atau sudah dihapus."
+          actionLabel="Kembali ke Kelas"
+          onBack={() => navigate({ view: 'kelas' })}
+        />
+      </div>
+    );
+  }
+
+  const prog = getCourseProgress(course.id);
+  const queueCount = getNeedsGradingQueue(course.id).length;
+  const liveCount = liveSessions.filter(
+    (s) => s.courseId === course.id && s.status === 'live'
+  ).length;
+  const studentAvg = getCourseStudentAverage(course.id);
+  const remainingLessons = courseLessons.filter((l) => !l.completed).length;
+
+  // First incomplete lesson is the active pulsing amber node
+  const currentLessonIdx = courseLessons.findIndex((l) => !l.completed);
 
   const visibleTabs = getCourseTabs(role).map((t) => ({
     ...t,

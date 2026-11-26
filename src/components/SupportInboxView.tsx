@@ -246,7 +246,14 @@ export const SupportInboxView: React.FC = () => {
         </button>
       </header>
 
-      <OfflineBanner onRetrySync={() => void loadInbox(false)} />
+      <OfflineBanner
+        visible={
+          (typeof navigator !== 'undefined' && !navigator.onLine) ||
+          loadErrorCopy?.kind === 'offline' ||
+          actionErrorCopy?.kind === 'offline'
+        }
+        onRetrySync={() => void loadInbox(false)}
+      />
 
       {pollFailures > 0 && (
         <div
