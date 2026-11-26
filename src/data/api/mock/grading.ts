@@ -5,8 +5,30 @@ import {
   checkSubmissionPublishReadiness,
   computeRubricHash,
   computeSubmissionContentHash,
+  MAX_REASON_LENGTH,
   mergeDraftPreservingLecturerDecisions,
+  PublishReadinessResult,
+  rubricScoresEqual,
+  validateAnnotationInput,
+  validateNumericScore,
+  validateRubricAndTotal,
+  validateStringField,
 } from '../../../shared/gradingRules';
+
+function throwReadinessError(readiness: PublishReadinessResult): never {
+  if (readiness.isStale || readiness.pendingFindingsCount > 0) {
+    throw new ApiError({
+      code: 'CONFLICT',
+      status: 409,
+      message: readiness.reasons[0] || 'Submission is not ready to publish.',
+    });
+  }
+  throw new ApiError({
+    code: 'VALIDATION_ERROR',
+    status: 400,
+    message: readiness.reasons[0] || 'Grading validation failed.',
+  });
+}
 
 export function createMockGradingApi(store: MockStore): GradingApi {
   return {
@@ -28,21 +50,67 @@ export function createMockGradingApi(store: MockStore): GradingApi {
       return store.runMutation('grading.gradeSubmission', requestId, () => {
         const sub = store.workspace.submissions.find((s) => s.id === submissionId);
         if (!sub) throw new ApiError({ code: 'NOT_FOUND', status: 404, message: 'Submission not found.' });
+        const asg = store.workspace.assignments.find((a) => a.id === sub.assignmentId);
+        if (!asg) throw new ApiError({ code: 'NOT_FOUND', status: 404, message: 'Assignment not found.' });
+
+        const effectiveRubricScores =
+          payload.rubricScores !== undefined ? payload.rubricScores : sub.rubricScores ?? null;
+        const scoreChanged = sub.score !== payload.score;
+        const rubricChanged =
+          payload.rubricScores !== undefined &&
+          !rubricScoresEqual(sub.rubricScores ?? null, payload.rubricScores);
+        const isReleasedFeedbackOnlyEdit =
+          Boolean(sub.released) && !scoreChanged && !rubricChanged;
+        const requiresPublishReadiness = Boolean(payload.releaseNow || sub.released);
+        const shouldCheckDraftAndPendingReadiness =
+          requiresPublishReadiness && !isReleasedFeedbackOnlyEdit;
+
+        const rubricCheck = validateRubricAndTotal({
+          score: payload.score,
+          rubric: asg.rubric,
+          rubricScores: effectiveRubricScores,
+          maxPoints: asg.points,
+          requireAllCriteria: requiresPublishReadiness,
+        });
+        if (!rubricCheck.ok) {
+          throw new ApiError({
+            code: 'VALIDATION_ERROR',
+            status: 400,
+            message: rubricCheck.error || 'Invalid grade score or rubric.',
+          });
+        }
+
+        if (shouldCheckDraftAndPendingReadiness) {
+          const readiness = checkSubmissionPublishReadiness({
+            submission: {
+              ...sub,
+              score: payload.score,
+              rubricScores: effectiveRubricScores,
+            },
+            assignment: asg,
+          });
+          if (!readiness.ready) {
+            throwReadinessError(readiness);
+          }
+          if (sub.aiDraft) {
+            sub.aiDraft = { ...sub.aiDraft, approved: true };
+          }
+        }
+
         const nowIso = new Date().toISOString();
         sub.status = 'graded';
         sub.score = payload.score;
-        if (payload.rubricScores !== undefined) sub.rubricScores = payload.rubricScores;
+        if (effectiveRubricScores !== null) sub.rubricScores = effectiveRubricScores;
         sub.feedback = payload.feedback;
         sub.gradedAt = nowIso;
         let releaseRecord: GradeReleaseRecord | undefined;
         if (payload.releaseNow) {
           sub.released = true;
           sub.releasedAt = nowIso;
-          const asg = store.workspace.assignments.find((a) => a.id === sub.assignmentId);
           releaseRecord = {
             id: `rel-${Date.now().toString(36)}`,
             courseId: sub.courseId,
-            assignmentTitle: asg?.title ?? 'Assignment',
+            assignmentTitle: asg.title,
             count: 1,
             releasedBy: store.currentUser?.name ?? 'Lecturer',
             releasedAt: nowIso,
@@ -57,39 +125,73 @@ export function createMockGradingApi(store: MockStore): GradingApi {
       return store.runMutation('grading.releaseSubmission', requestId, () => {
         const sub = store.workspace.submissions.find((s) => s.id === submissionId);
         if (!sub) throw new ApiError({ code: 'NOT_FOUND', status: 404, message: 'Submission not found.' });
-        const nowIso = new Date().toISOString();
-        const alreadyReleased = Boolean(sub.released);
-        sub.released = true;
-        sub.releasedAt = sub.releasedAt ?? nowIso;
-        let releaseRecord: GradeReleaseRecord | undefined;
-        if (!alreadyReleased) {
-          const asg = store.workspace.assignments.find((a) => a.id === sub.assignmentId);
-          releaseRecord = {
-            id: `rel-${Date.now().toString(36)}`,
-            courseId: sub.courseId,
-            assignmentTitle: asg?.title ?? 'Assignment',
-            count: 1,
-            releasedBy: store.currentUser?.name ?? 'Lecturer',
-            releasedAt: nowIso,
-            action: 'publish',
-          };
-          store.workspace.releaseHistory = [releaseRecord, ...store.workspace.releaseHistory];
+        const asg = store.workspace.assignments.find((a) => a.id === sub.assignmentId);
+        if (!asg) throw new ApiError({ code: 'NOT_FOUND', status: 404, message: 'Assignment not found.' });
+
+        if (sub.status !== 'graded') {
+          throw new ApiError({
+            code: 'CONFLICT',
+            status: 409,
+            message: 'Submission must be graded before releasing.',
+          });
         }
-        return { submission: sub, releaseRecord, alreadyReleased };
+        if (sub.released) {
+          return { submission: sub, alreadyReleased: true };
+        }
+
+        const readiness = checkSubmissionPublishReadiness({ submission: sub, assignment: asg });
+        if (!readiness.ready) {
+          throwReadinessError(readiness);
+        }
+        if (sub.aiDraft) {
+          sub.aiDraft = { ...sub.aiDraft, approved: true };
+        }
+
+        const nowIso = new Date().toISOString();
+        sub.released = true;
+        sub.releasedAt = nowIso;
+        const releaseRecord: GradeReleaseRecord = {
+          id: `rel-${Date.now().toString(36)}`,
+          courseId: sub.courseId,
+          assignmentTitle: asg.title,
+          count: 1,
+          releasedBy: store.currentUser?.name ?? 'Lecturer',
+          releasedAt: nowIso,
+          action: 'publish',
+        };
+        store.workspace.releaseHistory = [releaseRecord, ...store.workspace.releaseHistory];
+        return { submission: sub, releaseRecord, alreadyReleased: false };
       });
     },
     republishSubmission(submissionId, requestId) {
       return store.runMutation('grading.republishSubmission', requestId, () => {
         const sub = store.workspace.submissions.find((s) => s.id === submissionId);
         if (!sub) throw new ApiError({ code: 'NOT_FOUND', status: 404, message: 'Submission not found.' });
+        const asg = store.workspace.assignments.find((a) => a.id === sub.assignmentId);
+        if (!asg) throw new ApiError({ code: 'NOT_FOUND', status: 404, message: 'Assignment not found.' });
+
+        if (sub.status !== 'graded') {
+          throw new ApiError({
+            code: 'CONFLICT',
+            status: 409,
+            message: 'Submission must be graded before republishing.',
+          });
+        }
+        const readiness = checkSubmissionPublishReadiness({ submission: sub, assignment: asg });
+        if (!readiness.ready) {
+          throwReadinessError(readiness);
+        }
+        if (sub.aiDraft) {
+          sub.aiDraft = { ...sub.aiDraft, approved: true };
+        }
+
         const nowIso = new Date().toISOString();
         sub.released = true;
         sub.releasedAt = nowIso;
-        const asg = store.workspace.assignments.find((a) => a.id === sub.assignmentId);
         const releaseRecord: GradeReleaseRecord = {
           id: `rel-${Date.now().toString(36)}`,
           courseId: sub.courseId,
-          assignmentTitle: asg?.title ?? 'Assignment',
+          assignmentTitle: asg.title,
           count: 1,
           releasedBy: store.currentUser?.name ?? 'Lecturer',
           releasedAt: nowIso,
@@ -138,6 +240,7 @@ export function createMockGradingApi(store: MockStore): GradingApi {
           .slice(0, 300);
         const releasedAt = new Date().toISOString();
         const releasedIds: string[] = [];
+        const releasedCountByCourse = new Map<string, number>();
         const results: Array<{
           submissionId: string;
           studentId: string;
@@ -156,11 +259,7 @@ export function createMockGradingApi(store: MockStore): GradingApi {
           });
           if (!readiness.ready) {
             if (!payload.continueOnError) {
-              throw new ApiError({
-                code: 'CONFLICT',
-                status: 409,
-                message: readiness.reasons[0] || 'Not ready to publish.',
-              });
+              throwReadinessError(readiness);
             }
             skippedCount++;
             results.push({
@@ -183,25 +282,36 @@ export function createMockGradingApi(store: MockStore): GradingApi {
           s.released = true;
           s.releasedAt = releasedAt;
           releasedIds.push(s.id);
+          releasedCountByCourse.set(s.courseId, (releasedCountByCourse.get(s.courseId) ?? 0) + 1);
           results.push({ submissionId: s.id, studentId: s.studentId, status: 'released' });
         }
 
         let releaseRecord: GradeReleaseRecord | undefined;
         if (releasedIds.length > 0) {
-          const courseId = payload.courseId ?? targets[0].courseId;
+          const primaryCourseId = payload.courseId ?? targets[0].courseId;
           const asg = payload.assignmentId
             ? store.workspace.assignments.find((a) => a.id === payload.assignmentId)
             : undefined;
-          releaseRecord = {
-            id: `rel-${Date.now().toString(36)}`,
-            courseId,
-            assignmentTitle: asg?.title ?? 'Batch Release',
-            count: releasedIds.length,
-            releasedBy: store.currentUser?.name ?? 'Lecturer',
-            releasedAt,
-            action: 'publish',
-          };
-          store.workspace.releaseHistory = [releaseRecord, ...store.workspace.releaseHistory];
+          let courseIdx = 0;
+          const createdRecords: GradeReleaseRecord[] = [];
+          for (const [cid, count] of releasedCountByCourse.entries()) {
+            const rec: GradeReleaseRecord = {
+              id: `rel-${Date.now().toString(36)}-${courseIdx++}`,
+              courseId: cid,
+              assignmentTitle: asg?.title ?? 'Batch Release',
+              count,
+              releasedBy: store.currentUser?.name ?? 'Lecturer',
+              releasedAt,
+              action: 'publish',
+            };
+            createdRecords.push(rec);
+          }
+          store.workspace.releaseHistory = [
+            ...createdRecords,
+            ...store.workspace.releaseHistory,
+          ];
+          releaseRecord =
+            createdRecords.find((r) => r.courseId === primaryCourseId) ?? createdRecords[0];
         }
         return {
           count: releasedIds.length,
@@ -219,8 +329,39 @@ export function createMockGradingApi(store: MockStore): GradingApi {
       return store.runMutation('grading.overrideGrade', requestId, () => {
         const sub = store.workspace.submissions.find((s) => s.id === submissionId);
         if (!sub) throw new ApiError({ code: 'NOT_FOUND', status: 404, message: 'Submission not found.' });
+        const asg = store.workspace.assignments.find((a) => a.id === sub.assignmentId);
+        if (!asg) throw new ApiError({ code: 'NOT_FOUND', status: 404, message: 'Assignment not found.' });
+
+        if (sub.status !== 'graded' || sub.score === undefined || sub.score === null) {
+          throw new ApiError({
+            code: 'CONFLICT',
+            status: 409,
+            message: 'Grade the submission before applying a score override.',
+          });
+        }
+        const scoreCheck = validateNumericScore(payload.overrideScore, asg.points, 'Override score');
+        if (!scoreCheck.ok) {
+          throw new ApiError({
+            code: 'VALIDATION_ERROR',
+            status: 400,
+            message: scoreCheck.error || 'Invalid override score.',
+          });
+        }
+        const reasonCheck = validateStringField(payload.reason, 'reason', {
+          required: true,
+          minLen: 1,
+          maxLen: MAX_REASON_LENGTH,
+        });
+        if (!reasonCheck.ok) {
+          throw new ApiError({
+            code: 'VALIDATION_ERROR',
+            status: 400,
+            message: reasonCheck.error || 'Override reason is required.',
+          });
+        }
+
         sub.overrideScore = payload.overrideScore;
-        sub.overrideReason = payload.reason;
+        sub.overrideReason = reasonCheck.value!;
         return { submission: sub };
       });
     },
@@ -245,13 +386,28 @@ export function createMockGradingApi(store: MockStore): GradingApi {
       return store.runMutation('grading.addAnnotation', requestId, () => {
         const sub = store.workspace.submissions.find((s) => s.id === submissionId);
         if (!sub) throw new ApiError({ code: 'NOT_FOUND', status: 404, message: 'Submission not found.' });
+        const validated = validateAnnotationInput({
+          quote: payload.quote,
+          comment: payload.comment,
+          severity: payload.severity,
+          requireQuoteAndComment: true,
+          textResponse: sub.textResponse,
+          attachmentText: sub.attachmentText,
+        });
+        if (!validated.ok) {
+          throw new ApiError({
+            code: 'VALIDATION_ERROR',
+            status: 400,
+            message: validated.error,
+          });
+        }
         sub.annotations = [
           ...sub.annotations,
           {
             id: `ann-${Date.now().toString(36)}`,
-            quote: payload.quote,
-            comment: payload.comment,
-            severity: payload.severity ?? 'minor',
+            quote: validated.quote!,
+            comment: validated.comment!,
+            severity: validated.severity ?? 'minor',
             author: store.currentUser?.name ?? 'Lecturer',
             createdAt: new Date().toISOString(),
           },
@@ -263,13 +419,32 @@ export function createMockGradingApi(store: MockStore): GradingApi {
       return store.runMutation('grading.updateAnnotation', requestId, () => {
         const sub = store.workspace.submissions.find((s) => s.id === submissionId);
         if (!sub) throw new ApiError({ code: 'NOT_FOUND', status: 404, message: 'Submission not found.' });
+        const existingAnn = sub.annotations.find((a) => a.id === annotationId);
+        if (!existingAnn) {
+          throw new ApiError({ code: 'NOT_FOUND', status: 404, message: 'Annotation not found.' });
+        }
+        const validated = validateAnnotationInput({
+          quote: payload.quote,
+          comment: payload.comment,
+          severity: payload.severity,
+          requireQuoteAndComment: false,
+          textResponse: sub.textResponse,
+          attachmentText: sub.attachmentText,
+        });
+        if (!validated.ok) {
+          throw new ApiError({
+            code: 'VALIDATION_ERROR',
+            status: 400,
+            message: validated.error,
+          });
+        }
         sub.annotations = sub.annotations.map((a) =>
           a.id === annotationId
             ? {
                 ...a,
-                ...(payload.quote !== undefined ? { quote: payload.quote } : {}),
-                ...(payload.comment !== undefined ? { comment: payload.comment } : {}),
-                ...(payload.severity !== undefined ? { severity: payload.severity } : {}),
+                ...(validated.quote !== undefined ? { quote: validated.quote } : {}),
+                ...(validated.comment !== undefined ? { comment: validated.comment } : {}),
+                ...(validated.severity !== undefined ? { severity: validated.severity } : {}),
                 updatedAt: new Date().toISOString(),
               }
             : a

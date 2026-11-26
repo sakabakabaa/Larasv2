@@ -13,27 +13,13 @@ import {
   checkSubmissionPublishReadiness,
   computeRubricHash,
   evaluateAiDraftStaleness,
+  rubricScoresEqual,
   validateNumericScore,
   validateRubricAndTotal,
 } from '../../src/shared/gradingRules.ts';
 import { appendAudit } from './auditRepo.ts';
 
 export const BATCH_RELEASE_CAP = 300;
-
-function rubricScoresEqual(
-  a: Record<string, number> | null | undefined,
-  b: Record<string, number> | null | undefined
-): boolean {
-  const keysA = Object.keys(a ?? {}).sort();
-  const keysB = Object.keys(b ?? {}).sort();
-  if (keysA.length !== keysB.length) return false;
-  for (let i = 0; i < keysA.length; i++) {
-    const k = keysA[i];
-    if (k !== keysB[i]) return false;
-    if ((a as Record<string, number>)[k] !== (b as Record<string, number>)[k]) return false;
-  }
-  return true;
-}
 
 export async function insertGradeReleaseRecord(
   executor: Pick<ReturnType<typeof getDb>, 'insert'>,
@@ -153,12 +139,29 @@ export async function gradeSubmissionRecord(params: {
       throw Object.assign(new Error('Assignment not found.'), { status: 404 });
     }
 
+    const effectiveRubricScores =
+      params.rubricScores !== undefined
+        ? params.rubricScores
+        : ((existing.rubricScores as Record<string, number> | null) ?? null);
+
+    const scoreChanged = existing.score !== params.score;
+    const feedbackChanged = (existing.feedback ?? '') !== params.feedback;
+    const rubricChanged = !rubricScoresEqual(
+      (existing.rubricScores as Record<string, number> | null) ?? null,
+      effectiveRubricScores
+    );
+
+    const isReleasedFeedbackOnlyEdit =
+      Boolean(existing.released) && !scoreChanged && !rubricChanged;
     const requiresPublishReadiness = params.releaseNow || existing.released;
+    const shouldCheckDraftAndPendingReadiness =
+      requiresPublishReadiness && !isReleasedFeedbackOnlyEdit;
+
     const rubric = (asg.rubric as RubricCriterion[]) ?? [];
     const rubricValidation = validateRubricAndTotal({
       score: params.score,
       rubric,
-      rubricScores: params.rubricScores,
+      rubricScores: effectiveRubricScores,
       maxPoints: asg.points,
       requireAllCriteria: requiresPublishReadiness,
     });
@@ -169,12 +172,12 @@ export async function gradeSubmissionRecord(params: {
     }
 
     const existingDraft = existing.aiDraft as AIDraftEvaluation | null;
-    if (requiresPublishReadiness) {
+    if (shouldCheckDraftAndPendingReadiness) {
       const readiness = checkSubmissionPublishReadiness({
         submission: {
           score: params.score,
           overrideScore: existing.overrideScore,
-          rubricScores: params.rubricScores ?? null,
+          rubricScores: effectiveRubricScores,
           revisions: existing.revisions as unknown[],
           textResponse: existing.textResponse,
           attachmentText: existing.attachmentText,
@@ -200,27 +203,16 @@ export async function gradeSubmissionRecord(params: {
     }
 
     // G2: Saving a draft grade does NOT blindly mark the AI draft as approved.
-    // Only mark approved on actual publish (when zero pending findings remain).
+    // Only mark approved on actual publish/readiness check (when zero pending findings remain).
     const nextDraft =
-      requiresPublishReadiness && existingDraft
+      shouldCheckDraftAndPendingReadiness && existingDraft
         ? { ...existingDraft, approved: true }
         : existingDraft;
-
-    const effectiveRubricScores =
-      params.rubricScores !== undefined
-        ? params.rubricScores
-        : ((existing.rubricScores as Record<string, number> | null) ?? null);
-
-    const feedbackChanged = (existing.feedback ?? '') !== params.feedback;
-    const rubricChanged = !rubricScoresEqual(
-      (existing.rubricScores as Record<string, number> | null) ?? null,
-      effectiveRubricScores
-    );
 
     const shouldRelease = params.releaseNow || existing.released;
     const newlyReleased = params.releaseNow && !existing.released;
     const editedWhileReleased = existing.released && (
-      existing.score !== params.score ||
+      scoreChanged ||
       feedbackChanged ||
       rubricChanged
     );
@@ -276,6 +268,8 @@ export async function gradeSubmissionRecord(params: {
       ? 'Edited Released Grade'
       : 'Saved Draft Grade';
 
+    const truncateFeedback = (value: string | null | undefined) => (value ?? '').slice(0, 200);
+
     await appendAudit(
       {
         category: 'grades',
@@ -290,10 +284,16 @@ export async function gradeSubmissionRecord(params: {
           score: existing.score,
           overrideScore: existing.overrideScore,
           rubricScores: existing.rubricScores ?? null,
+          ...(auditAction === 'Edited Released Grade'
+            ? { feedback: truncateFeedback(existing.feedback) }
+            : {}),
         })}. After: ${JSON.stringify({
           score: params.score,
           overrideScore: existing.overrideScore,
           rubricScores: effectiveRubricScores,
+          ...(auditAction === 'Edited Released Grade'
+            ? { feedback: truncateFeedback(params.feedback) }
+            : {}),
         })}. feedbackChanged: ${feedbackChanged}, rubricChanged: ${rubricChanged}. Reason: lecturer grading.`,
       },
       tx
@@ -885,25 +885,6 @@ export async function releaseBatchGradesAtomic(params: {
       if (asg) title = asg.title;
     }
 
-    const primaryCourseId = params.courseId ?? updatedRows[0].courseId;
-    const relId = `rel-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
-    const details = `Published ${updatedRows.length} submission(s)${
-      skippedCount > 0 ? `, skipped ${skippedCount}` : ''
-    }${failedCount > 0 ? `, failed ${failedCount}` : ''}.`;
-
-    const releaseRecord = await insertGradeReleaseRecord(tx, {
-      id: relId,
-      courseId: primaryCourseId,
-      assignmentId: params.assignmentId ?? null,
-      assignmentTitle: title,
-      count: updatedRows.length,
-      releasedById: params.releasedById,
-      releasedBy: params.releasedByName,
-      action: 'publish',
-      details,
-      now,
-    });
-
     const rowsByCourse = new Map<string, (typeof submissions.$inferSelect)[]>();
     for (const row of updatedRows) {
       const effective = row.overrideScore ?? row.score ?? null;
@@ -926,7 +907,28 @@ export async function releaseBatchGradesAtomic(params: {
       rowsByCourse.set(row.courseId, bucket);
     }
 
+    const releaseRecords: GradeReleaseRecord[] = [];
+    let courseIndex = 0;
     for (const [cid, courseRows] of rowsByCourse.entries()) {
+      const courseRelId = `rel-${Date.now()}-${courseIndex++}-${Math.random().toString(36).slice(2, 5)}`;
+      const courseDetails = `Published ${courseRows.length} submission(s)${
+        skippedCount > 0 ? `, skipped ${skippedCount}` : ''
+      }${failedCount > 0 ? `, failed ${failedCount}` : ''}.`;
+
+      const courseReleaseRecord = await insertGradeReleaseRecord(tx, {
+        id: courseRelId,
+        courseId: cid,
+        assignmentId: params.assignmentId ?? null,
+        assignmentTitle: title,
+        count: courseRows.length,
+        releasedById: params.releasedById,
+        releasedBy: params.releasedByName,
+        action: 'publish',
+        details: courseDetails,
+        now,
+      });
+      releaseRecords.push(courseReleaseRecord);
+
       await appendAudit(
         {
           category: 'grades',
@@ -935,7 +937,7 @@ export async function releaseBatchGradesAtomic(params: {
           actorRole: 'dosen',
           action: 'Released Grade Batch',
           target: params.assignmentId ? title : cid,
-          targetId: relId,
+          targetId: courseRelId,
           courseId: cid,
           details: `Published ${courseRows.length} graded submission(s) to students.${
             skippedCount > 0 ? ` Skipped ${skippedCount}.` : ''
@@ -944,6 +946,10 @@ export async function releaseBatchGradesAtomic(params: {
         tx
       );
     }
+
+    const primaryCourseId = params.courseId ?? updatedRows[0].courseId;
+    const releaseRecord =
+      releaseRecords.find((r) => r.courseId === primaryCourseId) ?? releaseRecords[0];
 
     const releasedIds = updatedRows.map((r) => r.id);
     return {

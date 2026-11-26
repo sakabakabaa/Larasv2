@@ -224,3 +224,15 @@ Source: read-through of /home/t3/laras (grading, gradebook, evaluation, schedule
 - [x] Client rollback & UI guard: removed stale snapshot rollbacks on failed mutations in `LMSContext.tsx` (refreshing workspace on grading/release/override failures), and guarded `draft.suggestedScore !== undefined` in `AiDraftReviewPanel.tsx`
 - [x] Drizzle migration 0008: generated idempotent `drizzle/0008_lean_tiger_shark.sql` reconciling commit `43291e1`'s 8 columns and `audit_logs_course_id_idx`, removed redundant raw `ALTER TABLE` / `CREATE INDEX` statements from `server/db/client.ts`, verified clean `npm run db:generate` and idempotency test
 
+### Batch 4: review follow-ups
+- [x] 1 Feedback-only edits on already-released grades compute `effectiveRubricScores` from params or existing row before validation and readiness checks, avoiding false 400s when omitting `rubricScores`
+- [x] 2 Feedback-only/annotation-only edits on released grades skip stale-AI-draft and pending-findings checks (keeping checks on score/rubric changes), log truncated before/after feedback and score/rubric in `'Edited Released Grade'` audits, and disable/warn `Simpan Draf` in `GradingQueueView` via `selectedReadiness`
+- [x] 3 Input validation on `POST /api/courses/:courseId/assignments`, `PATCH /api/submissions/:id/ai-draft/review`, `POST /api/submissions/:id/ai-missed-error`, and swept assignment/submission/live-session routes (`isPlainObject` + type/length checks returning 400 instead of 500)
+- [x] 4 `releaseBatchGradesAtomic` inserts one `grade_releases` record per course inside the transaction with each course's released count
+- [x] 5 `gradeLiveAttemptRecord` and `flagAiMissedErrorOnSubmission` write audit rows inside the database transaction so audit failures roll back mutations
+- [x] 6 `sanitizeDelimiterText` normalizes lookalike angle brackets, performs multi-pass nested/whitespace/attribute/case tag neutralization, and strips unclosed `untrusted_*` prefix tags
+- [x] 7 `mergeDraftPreservingLecturerDecisions` shares single-field exact-substring quote matching (`isAnnotationQuoteInSubmission`) and derives `approved` strictly from merged findings when present
+- [x] 8 Resubmitting in another mode clears omitted content fields (`textResponse`, `attachmentName`, `attachmentStoragePath`, `attachmentText`, `linkUrl`, `audioDurationSec`) to `null` and resets `feedbackReadAt` and `feedbackActedOn`
+- [x] 9 Client mock grading/assignment API (`src/data/api/mock/grading.ts`, `assignments.ts`) mirrors server rubric/score/readiness, override, annotation, and resubmit-clearing rules
+- [x] 11 `getCourseTimeZone()` validates `LIVE_CLASS_TZ` via `Intl.DateTimeFormat`, falling back to `Asia/Jakarta` with a one-time warning per invalid timezone, and `server/liveClassTime.ts` shares `zonedDateTimeToUtc`
+

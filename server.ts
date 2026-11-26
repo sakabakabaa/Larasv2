@@ -1443,16 +1443,27 @@ app.post('/api/courses/:courseId/live-sessions', requireAuth, requireDosen, asyn
     const check = await assertLecturerOwnsCourse(req.authUser!, courseId);
     if (!check.ok) return res.status(check.status).json({ error: check.error });
 
-    const { title, scheduledDate, startTime } = req.body as {
-      title?: string;
-      scheduledDate?: string;
-      startTime?: string;
+    const body = req.body ?? {};
+    if (!isPlainObject(body)) {
+      return res.status(400).json({ error: 'Request body must be a JSON object.' });
+    }
+    const { title, scheduledDate, startTime } = body as {
+      title?: unknown;
+      scheduledDate?: unknown;
+      startTime?: unknown;
     };
+    const titleCheck = validateStringField(title, 'title', { required: false, maxLen: 200 });
+    if (!titleCheck.ok) return res.status(400).json({ error: titleCheck.error });
+    const dateCheck = validateStringField(scheduledDate, 'scheduledDate', { required: false, maxLen: 40 });
+    if (!dateCheck.ok) return res.status(400).json({ error: dateCheck.error });
+    const timeCheck = validateStringField(startTime, 'startTime', { required: false, maxLen: 40 });
+    if (!timeCheck.ok) return res.status(400).json({ error: timeCheck.error });
+
     const session = await liveSessionsRepo.createLiveSessionRecord({
       courseId,
-      title: title || 'New Live Session',
-      scheduledDate: scheduledDate || '2026-11-26',
-      startTime: startTime || '10:00 AM',
+      title: titleCheck.value || 'New Live Session',
+      scheduledDate: dateCheck.value || '2026-11-26',
+      startTime: timeCheck.value || '10:00 AM',
     });
     res.status(201).json({ session });
   } catch (err) {
@@ -1469,8 +1480,13 @@ app.patch('/api/live-sessions/:sessionId/meta', requireAuth, requireDosen, async
     const check = await assertLecturerOwnsCourse(req.authUser!, sess.courseId);
     if (!check.ok) return res.status(check.status).json({ error: check.error });
 
-    const { title } = req.body as { title?: string };
-    const updated = await liveSessionsRepo.updateLiveSessionMetaRecord(sessionId, { title });
+    if (!isPlainObject(req.body)) {
+      return res.status(400).json({ error: 'Request body must be a JSON object.' });
+    }
+    const { title } = req.body as { title?: unknown };
+    const titleCheck = validateStringField(title, 'title', { required: false, minLen: 1, maxLen: 200 });
+    if (!titleCheck.ok) return res.status(400).json({ error: titleCheck.error });
+    const updated = await liveSessionsRepo.updateLiveSessionMetaRecord(sessionId, { title: titleCheck.value });
     res.json({ sessionId, title: updated?.title, revision: updated?.updatedAt ? new Date(updated.updatedAt).getTime() : undefined });
   } catch (err) {
     next(err);
@@ -1486,15 +1502,20 @@ app.patch('/api/live-sessions/:sessionId/elements', requireAuth, requireDosen, a
     const check = await assertLecturerOwnsCourse(req.authUser!, sess.courseId);
     if (!check.ok) return res.status(check.status).json({ error: check.error });
 
+    if (!isPlainObject(req.body)) {
+      return res.status(400).json({ error: 'Request body must be a JSON object.' });
+    }
     const { elements, saveVersionLabel, baseRevision, baseElements } = req.body as {
       elements?: ActivityElement[];
-      saveVersionLabel?: string;
+      saveVersionLabel?: unknown;
       baseRevision?: number;
       baseElements?: ActivityElement[];
     };
     if (!Array.isArray(elements)) {
       return res.status(400).json({ error: 'Elements array is required.' });
     }
+    const labelCheck = validateStringField(saveVersionLabel, 'saveVersionLabel', { required: false, maxLen: 120 });
+    if (!labelCheck.ok) return res.status(400).json({ error: labelCheck.error });
     const textError = validateBuilderText(elements);
     if (textError) return res.status(400).json({ error: textError });
     const revision = new Date(sess.updatedAt).getTime();
@@ -1506,7 +1527,7 @@ app.patch('/api/live-sessions/:sessionId/elements', requireAuth, requireDosen, a
     const updated = await liveSessionsRepo.updateLiveSessionElementsRecord(
       sessionId,
       elements,
-      saveVersionLabel
+      labelCheck.value
     );
     res.json({ sessionId, elements: updated?.elements, versions: updated?.versions, revision: updated?.updatedAt ? new Date(updated.updatedAt).getTime() : Date.now() });
   } catch (err) {
@@ -1538,9 +1559,13 @@ app.post('/api/live-sessions/:sessionId/restore-version', requireAuth, requireDo
     const check = await assertLecturerOwnsCourse(req.authUser!, sess.courseId);
     if (!check.ok) return res.status(check.status).json({ error: check.error });
 
-    const { versionId } = req.body as { versionId?: string };
-    if (!versionId) return res.status(400).json({ error: 'versionId is required.' });
-    const updated = await liveSessionsRepo.restoreLiveSessionVersionRecord(sessionId, versionId);
+    if (!isPlainObject(req.body)) {
+      return res.status(400).json({ error: 'Request body must be a JSON object.' });
+    }
+    const { versionId } = req.body as { versionId?: unknown };
+    const versionCheck = validateStringField(versionId, 'versionId', { required: true, minLen: 1, maxLen: 120 });
+    if (!versionCheck.ok) return res.status(400).json({ error: versionCheck.error });
+    const updated = await liveSessionsRepo.restoreLiveSessionVersionRecord(sessionId, versionCheck.value!);
     if (!updated) return res.status(404).json({ error: 'Version not found.' });
     res.json({
       sessionId,
@@ -1585,8 +1610,18 @@ app.post('/api/live-sessions/:sessionId/publish', requireAuth, requireDosen, asy
     const check = await assertLecturerOwnsCourse(req.authUser!, sess.courseId);
     if (!check.ok) return res.status(check.status).json({ error: check.error });
 
-    const { status } = req.body as { status?: LiveClassSession['status'] };
-    if (!status) return res.status(400).json({ error: 'Status is required.' });
+    if (!isPlainObject(req.body)) {
+      return res.status(400).json({ error: 'Request body must be a JSON object.' });
+    }
+    const { status } = req.body as { status?: unknown };
+    if (
+      status !== 'draft' &&
+      status !== 'live' &&
+      status !== 'scheduled' &&
+      status !== 'completed'
+    ) {
+      return res.status(400).json({ error: 'Valid live session status is required.' });
+    }
     const issues = checkPublishIssues((sess.elements ?? []) as unknown as BuilderElementLike[]);
     if (status !== 'draft' && issues.mustFix.length) return res.status(422).json({ error: 'Activity has issues that must be fixed before publishing.', issues: issues.mustFix });
     const updated = await liveSessionsRepo.publishLiveSessionRecord(sessionId, status);
@@ -1806,21 +1841,18 @@ app.post('/api/live-sessions/:sessionId/grade', requireAuth, requireDosen, async
       sessionId,
       stuCheck.value!,
       score,
-      feedbackCheck.value ?? ''
+      feedbackCheck.value ?? '',
+      {
+        actorId: req.authUser!.id,
+        actorName: req.authUser!.name,
+        actorRole: 'dosen',
+        sessionTitle: sess.title,
+        courseId: sess.courseId,
+        maxLivePoints,
+      }
     );
     if (!attempt) return res.status(404).json({ error: 'Attempt not found.' });
 
-    await auditRepo.appendAudit({
-      category: 'grades',
-      actorId: req.authUser!.id,
-      actorName: req.authUser!.name,
-      actorRole: 'dosen',
-      action: 'Graded Live Class Attempt',
-      target: `${sess.title} · ${stuCheck.value!}`,
-      targetId: `${sessionId}:${stuCheck.value!}`,
-      courseId: sess.courseId,
-      details: `Score: ${score}/${maxLivePoints}.`,
-    });
     res.json({ sessionId, attempt });
   } catch (err) {
     next(err);
@@ -1830,11 +1862,24 @@ app.post('/api/live-sessions/:sessionId/grade', requireAuth, requireDosen, async
 // ==========================================
 // 6. ASSIGNMENTS, SUBMISSIONS & GRADES
 // ==========================================
+const ALLOWED_ASSIGNMENT_CATEGORIES = new Set<AssignmentCategory>([
+  'Assignments',
+  'Quizzes',
+  'Midterm',
+  'Final',
+  'Labs',
+  'Essays',
+]);
+
 app.post('/api/courses/:courseId/assignments', requireAuth, requireDosen, async (req: AuthedRequest, res, next) => {
   try {
     const courseId = String(req.params.courseId);
     const check = await assertLecturerOwnsCourse(req.authUser!, courseId);
     if (!check.ok) return res.status(check.status).json({ error: check.error });
+
+    if (!isPlainObject(req.body)) {
+      return res.status(400).json({ error: 'Request body must be a JSON object.' });
+    }
 
     const {
       title,
@@ -1847,35 +1892,152 @@ app.post('/api/courses/:courseId/assignments', requireAuth, requireDosen, async 
       instructions,
       criteria,
     } = req.body as {
-      title?: string;
-      category?: AssignmentCategory;
-      dueDate?: string;
-      dueTime?: string;
-      points?: number;
-      allowedAttempts?: number;
-      brief?: string;
-      instructions?: string[];
-      criteria?: {
-        title: string;
-        maxPoints: number;
-        exemplary?: string;
-        proficient?: string;
-        developing?: string;
-      }[];
+      title?: unknown;
+      category?: unknown;
+      dueDate?: unknown;
+      dueTime?: unknown;
+      points?: unknown;
+      allowedAttempts?: unknown;
+      brief?: unknown;
+      instructions?: unknown;
+      criteria?: unknown;
     };
-    if (!title?.trim()) return res.status(400).json({ error: 'Assignment title is required.' });
+
+    const titleCheck = validateStringField(title, 'title', {
+      required: true,
+      minLen: 1,
+      maxLen: 200,
+    });
+    if (!titleCheck.ok) return res.status(400).json({ error: titleCheck.error });
+
+    const briefCheck = validateStringField(brief, 'brief', {
+      required: false,
+      maxLen: 10_000,
+    });
+    if (!briefCheck.ok) return res.status(400).json({ error: briefCheck.error });
+
+    let cleanCategory: AssignmentCategory = 'Assignments';
+    if (category !== undefined) {
+      if (
+        typeof category !== 'string' ||
+        !ALLOWED_ASSIGNMENT_CATEGORIES.has(category as AssignmentCategory)
+      ) {
+        return res.status(400).json({ error: 'Invalid assignment category.' });
+      }
+      cleanCategory = category as AssignmentCategory;
+    }
+
+    const dueDateCheck = validateStringField(dueDate, 'dueDate', { required: false, maxLen: 40 });
+    if (!dueDateCheck.ok) return res.status(400).json({ error: dueDateCheck.error });
+
+    const dueTimeCheck = validateStringField(dueTime, 'dueTime', { required: false, maxLen: 40 });
+    if (!dueTimeCheck.ok) return res.status(400).json({ error: dueTimeCheck.error });
+
+    let cleanPoints = 100;
+    if (points !== undefined) {
+      if (typeof points !== 'number' || !Number.isFinite(points) || points <= 0 || points > 10_000) {
+        return res.status(400).json({ error: 'points must be a finite positive number (<= 10000).' });
+      }
+      cleanPoints = points;
+    }
+
+    let cleanAllowedAttempts: number | undefined;
+    if (allowedAttempts !== undefined) {
+      if (
+        typeof allowedAttempts !== 'number' ||
+        !Number.isInteger(allowedAttempts) ||
+        allowedAttempts < 0 ||
+        allowedAttempts > 100
+      ) {
+        return res
+          .status(400)
+          .json({ error: 'allowedAttempts must be a whole number between 0 and 100.' });
+      }
+      cleanAllowedAttempts = allowedAttempts;
+    }
+
+    let cleanInstructions: string[] | undefined;
+    if (instructions !== undefined) {
+      if (
+        !Array.isArray(instructions) ||
+        instructions.length > 50 ||
+        instructions.some((item) => typeof item !== 'string' || item.trim().length > 1000)
+      ) {
+        return res.status(400).json({ error: 'instructions must be an array of strings.' });
+      }
+      cleanInstructions = instructions.map((item) => item.trim()).filter(Boolean);
+    }
+
+    let cleanCriteria:
+      | {
+          title: string;
+          maxPoints: number;
+          exemplary?: string;
+          proficient?: string;
+          developing?: string;
+        }[]
+      | undefined;
+    if (criteria !== undefined) {
+      if (!Array.isArray(criteria) || criteria.length > 50) {
+        return res.status(400).json({ error: 'criteria must be an array of rubric items.' });
+      }
+      cleanCriteria = [];
+      for (const item of criteria) {
+        if (!isPlainObject(item)) {
+          return res.status(400).json({ error: 'Each rubric criterion must be an object.' });
+        }
+        const cTitle = validateStringField(item.title, 'criteria[].title', {
+          required: true,
+          minLen: 1,
+          maxLen: 200,
+        });
+        if (!cTitle.ok) return res.status(400).json({ error: cTitle.error });
+        if (
+          typeof item.maxPoints !== 'number' ||
+          !Number.isFinite(item.maxPoints) ||
+          item.maxPoints < 0 ||
+          item.maxPoints > 10_000
+        ) {
+          return res
+            .status(400)
+            .json({ error: 'criteria[].maxPoints must be a finite non-negative number.' });
+        }
+        const ex = validateStringField(item.exemplary, 'criteria[].exemplary', {
+          required: false,
+          maxLen: 500,
+        });
+        if (!ex.ok) return res.status(400).json({ error: ex.error });
+        const pr = validateStringField(item.proficient, 'criteria[].proficient', {
+          required: false,
+          maxLen: 500,
+        });
+        if (!pr.ok) return res.status(400).json({ error: pr.error });
+        const dv = validateStringField(item.developing, 'criteria[].developing', {
+          required: false,
+          maxLen: 500,
+        });
+        if (!dv.ok) return res.status(400).json({ error: dv.error });
+        cleanCriteria.push({
+          title: cTitle.value!,
+          maxPoints: item.maxPoints,
+          exemplary: ex.value,
+          proficient: pr.value,
+          developing: dv.value,
+        });
+      }
+    }
 
     const assignment = await assignmentsRepo.createAssignmentRecord({
       courseId,
-      title,
-      category: category || 'Assignments',
-      dueDate: dueDate || '2026-12-05',
-      dueTime: dueTime || '11:59 PM',
-      points: Number(points) || 100,
-      allowedAttempts,
-      brief: brief || '',
-      instructions,
-      criteria,
+      title: titleCheck.value!,
+      category: cleanCategory,
+      dueDate: dueDateCheck.value || '2026-12-05',
+      dueTime: dueTimeCheck.value || '11:59 PM',
+      points: cleanPoints,
+      allowedAttempts: cleanAllowedAttempts,
+      brief: briefCheck.value || '',
+      instructions: cleanInstructions,
+      criteria: cleanCriteria,
     });
     res.status(201).json({ assignment });
   } catch (err) {
@@ -1892,19 +2054,53 @@ app.patch('/api/assignments/:assignmentId/elements', requireAuth, requireDosen, 
     const check = await assertLecturerOwnsCourse(req.authUser!, asg.courseId);
     if (!check.ok) return res.status(check.status).json({ error: check.error });
 
+    if (!isPlainObject(req.body)) {
+      return res.status(400).json({ error: 'Request body must be a JSON object.' });
+    }
     const { elements, meta } = req.body as {
       elements?: ActivityElement[];
-      meta?: { title?: string; dueDate?: string; dueTime?: string; points?: number; saveVersionLabel?: string };
+      meta?: unknown;
     };
     if (!Array.isArray(elements)) {
       return res.status(400).json({ error: 'Elements array is required.' });
     }
+    let cleanMeta:
+      | { title?: string; dueDate?: string; dueTime?: string; points?: number; saveVersionLabel?: string }
+      | undefined;
+    if (meta !== undefined) {
+      if (!isPlainObject(meta)) {
+        return res.status(400).json({ error: 'meta must be a JSON object.' });
+      }
+      const mTitle = validateStringField(meta.title, 'meta.title', { required: false, minLen: 1, maxLen: 200 });
+      if (!mTitle.ok) return res.status(400).json({ error: mTitle.error });
+      const mDate = validateStringField(meta.dueDate, 'meta.dueDate', { required: false, maxLen: 40 });
+      if (!mDate.ok) return res.status(400).json({ error: mDate.error });
+      const mTime = validateStringField(meta.dueTime, 'meta.dueTime', { required: false, maxLen: 40 });
+      if (!mTime.ok) return res.status(400).json({ error: mTime.error });
+      const mLabel = validateStringField(meta.saveVersionLabel, 'meta.saveVersionLabel', { required: false, maxLen: 120 });
+      if (!mLabel.ok) return res.status(400).json({ error: mLabel.error });
+      let mPoints: number | undefined;
+      if (meta.points !== undefined) {
+        if (typeof meta.points !== 'number' || !Number.isFinite(meta.points) || meta.points < 0 || meta.points > 10_000) {
+          return res.status(400).json({ error: 'meta.points must be a finite non-negative number.' });
+        }
+        mPoints = meta.points;
+      }
+      cleanMeta = {
+        ...(mTitle.value !== undefined ? { title: mTitle.value } : {}),
+        ...(mDate.value !== undefined ? { dueDate: mDate.value } : {}),
+        ...(mTime.value !== undefined ? { dueTime: mTime.value } : {}),
+        ...(mPoints !== undefined ? { points: mPoints } : {}),
+        ...(mLabel.value !== undefined ? { saveVersionLabel: mLabel.value } : {}),
+      };
+    }
+
     const textError = validateBuilderText(elements);
     if (textError) return res.status(400).json({ error: textError });
     const updated = await assignmentsRepo.updateAssignmentBuilderElements(
       assignmentId,
       elements,
-      meta
+      cleanMeta
     );
     res.json({ assignment: updated });
   } catch (err) {
@@ -1921,9 +2117,20 @@ app.post('/api/assignments/:assignmentId/restore-version', requireAuth, requireD
     const check = await assertLecturerOwnsCourse(req.authUser!, asg.courseId);
     if (!check.ok) return res.status(check.status).json({ error: check.error });
 
-    const { versionId } = req.body as { versionId?: string };
-    if (!versionId) return res.status(400).json({ error: 'versionId is required.' });
-    const updated = await assignmentsRepo.restoreAssignmentBuilderVersion(assignmentId, versionId);
+    if (!isPlainObject(req.body)) {
+      return res.status(400).json({ error: 'Request body must be a JSON object.' });
+    }
+    const { versionId } = req.body as { versionId?: unknown };
+    const versionCheck = validateStringField(versionId, 'versionId', {
+      required: true,
+      minLen: 1,
+      maxLen: 120,
+    });
+    if (!versionCheck.ok) return res.status(400).json({ error: versionCheck.error });
+    const updated = await assignmentsRepo.restoreAssignmentBuilderVersion(
+      assignmentId,
+      versionCheck.value!
+    );
     if (!updated) return res.status(404).json({ error: 'Version not found.' });
     res.json({ assignment: updated });
   } catch (err) {
@@ -1940,10 +2147,18 @@ app.post('/api/assignments/:assignmentId/remind', requireAuth, requireDosen, asy
     const check = await assertLecturerOwnsCourse(req.authUser!, asg.courseId);
     if (!check.ok) return res.status(check.status).json({ error: check.error });
 
-    const { studentId } = req.body as { studentId?: string };
-    if (!studentId) return res.status(400).json({ error: 'studentId is required.' });
-    await assignmentsRepo.recordAssignmentReminder(assignmentId, studentId, req.authUser!.id);
-    res.json({ key: `${assignmentId}:${studentId}` });
+    if (!isPlainObject(req.body)) {
+      return res.status(400).json({ error: 'Request body must be a JSON object.' });
+    }
+    const { studentId } = req.body as { studentId?: unknown };
+    const stuCheck = validateStringField(studentId, 'studentId', {
+      required: true,
+      minLen: 1,
+      maxLen: 200,
+    });
+    if (!stuCheck.ok) return res.status(400).json({ error: stuCheck.error });
+    await assignmentsRepo.recordAssignmentReminder(assignmentId, stuCheck.value!, req.authUser!.id);
+    res.json({ key: `${assignmentId}:${stuCheck.value!}` });
   } catch (err) {
     next(err);
   }
@@ -2717,10 +2932,14 @@ app.patch('/api/submissions/:submissionId/ai-draft/review', requireAuth, require
     const check = await assertLecturerOwnsCourse(lecturer, existing.courseId);
     if (!check.ok) return res.status(check.status).json({ error: check.error });
 
+    if (!isPlainObject(req.body)) {
+      return res.status(400).json({ error: 'Request body must be a JSON object.' });
+    }
+
     const { action, findingId, editedComment } = req.body as {
-      action?: 'approve' | 'edit' | 'reject' | 'approve_all';
-      findingId?: string;
-      editedComment?: string;
+      action?: unknown;
+      findingId?: unknown;
+      editedComment?: unknown;
     };
     if (
       action !== 'approve' &&
@@ -2730,18 +2949,28 @@ app.patch('/api/submissions/:submissionId/ai-draft/review', requireAuth, require
     ) {
       return res.status(400).json({ error: 'Valid review action is required.' });
     }
-    if (action !== 'approve_all' && !findingId) {
-      return res.status(400).json({ error: 'findingId is required for single-finding review.' });
+    const findingIdCheck = validateStringField(findingId, 'findingId', {
+      required: action !== 'approve_all',
+      minLen: action !== 'approve_all' ? 1 : 0,
+      maxLen: 100,
+    });
+    if (!findingIdCheck.ok) {
+      return res.status(400).json({ error: findingIdCheck.error });
     }
-    if (action === 'edit' && !editedComment?.trim()) {
-      return res.status(400).json({ error: 'editedComment is required when editing a finding.' });
+    const editedCommentCheck = validateStringField(editedComment, 'editedComment', {
+      required: action === 'edit',
+      minLen: action === 'edit' ? 1 : 0,
+      maxLen: 2000,
+    });
+    if (!editedCommentCheck.ok) {
+      return res.status(400).json({ error: editedCommentCheck.error });
     }
 
     const result = await submissionsRepo.reviewAiDraftFindingOnSubmission({
       submissionId,
       action,
-      findingId,
-      editedComment,
+      findingId: findingIdCheck.value,
+      editedComment: editedCommentCheck.value,
     });
     if (result === 'no_draft') {
       return res.status(404).json({ error: 'No AI draft exists for this submission.' });
@@ -2766,24 +2995,25 @@ app.post('/api/submissions/:submissionId/ai-missed-error', requireAuth, requireD
     const check = await assertLecturerOwnsCourse(lecturer, existing.courseId);
     if (!check.ok) return res.status(check.status).json({ error: check.error });
 
-    const { errorNote } = req.body as { errorNote?: string };
-    if (!errorNote?.trim()) return res.status(400).json({ error: 'Error note is required.' });
+    if (!isPlainObject(req.body)) {
+      return res.status(400).json({ error: 'Request body must be a JSON object.' });
+    }
+
+    const { errorNote } = req.body as { errorNote?: unknown };
+    const noteCheck = validateStringField(errorNote, 'errorNote', {
+      required: true,
+      minLen: 1,
+      maxLen: 2000,
+    });
+    if (!noteCheck.ok) {
+      return res.status(400).json({ error: noteCheck.error });
+    }
     const result = await submissionsRepo.flagAiMissedErrorOnSubmission(
       submissionId,
-      errorNote.trim()
+      noteCheck.value!,
+      { id: lecturer.id, name: lecturer.name, role: lecturer.role }
     );
     if (!result) return res.status(404).json({ error: 'Submission not found.' });
-    await auditRepo.appendAudit({
-      category: 'ai',
-      actorId: lecturer.id,
-      actorName: lecturer.name,
-      actorRole: 'dosen',
-      action: 'Flagged AI Grading Miss',
-      target: submissionId,
-      targetId: submissionId,
-      courseId: existing.courseId,
-      details: errorNote.trim(),
-    });
     res.json(result);
   } catch (err) {
     next(err);
@@ -2810,7 +3040,14 @@ app.post('/api/submissions/:submissionId/feedback-read', requireAuth, async (req
       return res.status(409).json({ error: 'Grade and feedback have not been released yet.' });
     }
 
-    const { actedOn } = req.body as { actedOn?: boolean };
+    const body = req.body ?? {};
+    if (!isPlainObject(body)) {
+      return res.status(400).json({ error: 'Request body must be a JSON object.' });
+    }
+    const { actedOn } = body as { actedOn?: unknown };
+    if (actedOn !== undefined && typeof actedOn !== 'boolean') {
+      return res.status(400).json({ error: 'actedOn must be a boolean.' });
+    }
     const submission = await submissionsRepo.markSubmissionFeedbackRead(submissionId, actedOn, {
       maskForStudent: isStudent,
       requireReleased: isStudent,

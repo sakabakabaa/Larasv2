@@ -46,6 +46,7 @@ import {
   countDraftFindings,
   decideGradingEditorReset,
   filterAndSortParticipants,
+  rubricScoresEqual,
   runInWaves,
   validateNumericScore,
   validateRubricAndTotal,
@@ -415,6 +416,21 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
     });
   }, [selectedSub, activeAssignment, score, rubricScores]);
 
+  const isReleasedScoreOrRubricChanged = useMemo(() => {
+    if (!selectedSub?.released) return false;
+    return (
+      selectedSub.score !== score ||
+      !rubricScoresEqual(selectedSub.rubricScores ?? null, rubricScores)
+    );
+  }, [selectedSub, score, rubricScores]);
+
+  const releasedDraftBlocked = useMemo(() => {
+    if (!selectedSub?.released) return false;
+    if (!publishScoreValidation.ok) return true;
+    if (isReleasedScoreOrRubricChanged && !selectedReadiness?.ready) return true;
+    return false;
+  }, [selectedSub?.released, publishScoreValidation.ok, isReleasedScoreOrRubricChanged, selectedReadiness]);
+
   const publishDisabledReason = useMemo(() => {
     if (!draftScoreValidation.ok) {
       return draftScoreValidation.error;
@@ -461,6 +477,14 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
       pushToast(draftScoreValidation.error ?? 'Periksa skor dan rubrik.', 'error');
       return false;
     }
+    if (releasedDraftBlocked) {
+      pushToast(
+        publishDisabledReason ??
+          'Lengkapi syarat terbit sebelum mengubah nilai yang sudah diterbitkan.',
+        'error'
+      );
+      return false;
+    }
     setSavingDraft(true);
     setPublishError(null);
     const res = await gradeSubmission(selectedSub.id, score, rubricScores, feedback, false);
@@ -477,8 +501,10 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
     draftScoreValidation,
     feedback,
     gradeSubmission,
+    publishDisabledReason,
     publishing,
     pushToast,
+    releasedDraftBlocked,
     rubricScores,
     savingDraft,
     score,
@@ -1751,7 +1777,13 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
                             )}
                             <button
                               type="button"
-                              disabled={savingDraft || publishing || !draftScoreValidation.ok}
+                              disabled={
+                                savingDraft ||
+                                publishing ||
+                                !draftScoreValidation.ok ||
+                                releasedDraftBlocked
+                              }
+                              title={releasedDraftBlocked ? publishDisabledReason : undefined}
                               onClick={() => void handleSaveDraft()}
                               className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-medium border border-[var(--border-subtle)] text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)] disabled:opacity-50 whitespace-nowrap"
                             >

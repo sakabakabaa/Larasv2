@@ -255,21 +255,14 @@ export async function upsertStudentSubmission(params: {
           status: 'submitted',
           submittedAt,
           submissionMode: params.mode,
-          textResponse:
-            params.textResponse !== undefined ? params.textResponse : existing.textResponse,
-          attachmentName:
-            params.attachmentName !== undefined ? params.attachmentName : existing.attachmentName,
+          textResponse: params.textResponse !== undefined ? params.textResponse : null,
+          attachmentName: params.attachmentName !== undefined ? params.attachmentName : null,
           attachmentStoragePath:
-            params.attachmentStoragePath !== undefined
-              ? params.attachmentStoragePath
-              : existing.attachmentStoragePath,
-          attachmentText:
-            params.attachmentText !== undefined ? params.attachmentText : existing.attachmentText,
-          linkUrl: params.linkUrl !== undefined ? params.linkUrl : existing.linkUrl,
+            params.attachmentStoragePath !== undefined ? params.attachmentStoragePath : null,
+          attachmentText: params.attachmentText !== undefined ? params.attachmentText : null,
+          linkUrl: params.linkUrl !== undefined ? params.linkUrl : null,
           audioDurationSec:
-            params.audioDurationSec !== undefined
-              ? params.audioDurationSec
-              : existing.audioDurationSec,
+            params.audioDurationSec !== undefined ? params.audioDurationSec : null,
           revisions: [...prevRevs, nextRev],
           // G1 + H2: Resubmission clears previous score, feedback, draft annotations, and old AI draft
           score: hadPreviousGrade ? null : existing.score,
@@ -280,6 +273,8 @@ export async function upsertStudentSubmission(params: {
           gradedAt: hadPreviousGrade ? null : existing.gradedAt,
           annotations: [],
           aiDraft: null,
+          feedbackReadAt: null,
+          feedbackActedOn: false,
           released: false,
           releasedAt: null,
           releasedAtLabel: null,
@@ -675,7 +670,8 @@ export async function reviewAiDraftFindingOnSubmission(params: {
  */
 export async function flagAiMissedErrorOnSubmission(
   submissionId: string,
-  errorNote: string
+  errorNote: string,
+  actor?: { id: string; name: string; role?: string }
 ): Promise<{ submission: Submission; commonErrors: string[] } | null> {
   const db = getDb();
   const trimmed = errorNote.trim();
@@ -708,6 +704,7 @@ export async function flagAiMissedErrorOnSubmission(
         .where(eq(assignments.id, asg.id));
     }
 
+    let resultRow = existing;
     const draft = (existing.aiDraft as AIDraftEvaluation | null) ?? null;
     if (draft) {
       const updatedDraft: AIDraftEvaluation = {
@@ -719,13 +716,29 @@ export async function flagAiMissedErrorOnSubmission(
         .set({ aiDraft: updatedDraft, updatedAt: now })
         .where(eq(submissions.id, submissionId))
         .returning();
-      return updated
-        ? { submission: mapSubmissionRow(updated, false), commonErrors: nextCommonErrors }
-        : null;
+      if (!updated) return null;
+      resultRow = updated;
+    }
+
+    if (actor) {
+      await appendAudit(
+        {
+          category: 'ai',
+          actorId: actor.id,
+          actorName: actor.name,
+          actorRole: actor.role ?? 'dosen',
+          action: 'Flagged AI Grading Miss',
+          target: submissionId,
+          targetId: submissionId,
+          courseId: existing.courseId,
+          details: trimmed,
+        },
+        tx
+      );
     }
 
     return {
-      submission: mapSubmissionRow(existing, false),
+      submission: mapSubmissionRow(resultRow, false),
       commonErrors: nextCommonErrors,
     };
   });

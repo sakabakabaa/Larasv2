@@ -161,7 +161,14 @@ export function createMockAssignmentsApi(store: MockStore): AssignmentsApi {
           });
         }
         if (sub) {
-          if (sub.status === 'graded' || sub.score !== undefined) {
+          const hadPreviousGrade =
+            sub.status === 'graded' ||
+            sub.score !== undefined ||
+            sub.overrideScore !== undefined ||
+            Boolean(sub.feedback?.trim()) ||
+            sub.released;
+          const hadReleasedGrade = Boolean(sub.released);
+          if (hadPreviousGrade) {
             sub.previousGradeSnapshot = {
               score: sub.score,
               overrideScore: sub.overrideScore,
@@ -169,13 +176,31 @@ export function createMockAssignmentsApi(store: MockStore): AssignmentsApi {
               rubricScores: sub.rubricScores,
               gradedAt: sub.gradedAt,
               clearedAt: now,
+              wasReleased: hadReleasedGrade,
             };
             sub.score = undefined;
             sub.overrideScore = undefined;
+            sub.overrideReason = undefined;
             sub.feedback = undefined;
             sub.rubricScores = undefined;
+            sub.gradedAt = undefined;
             sub.released = false;
             sub.releasedAt = undefined;
+          }
+          if (hadReleasedGrade) {
+            store.workspace.releaseHistory = [
+              {
+                id: `rel-${Date.now().toString(36)}`,
+                courseId: asg.courseId,
+                assignmentTitle: asg.title,
+                count: 1,
+                releasedBy: store.currentUser?.name ?? 'Student',
+                releasedAt: now,
+                action: 'unrelease',
+                details: 'Cleared on student resubmission.',
+              },
+              ...store.workspace.releaseHistory,
+            ];
           }
           sub.status = 'submitted';
           sub.submittedAt = now;
@@ -185,6 +210,10 @@ export function createMockAssignmentsApi(store: MockStore): AssignmentsApi {
           sub.attachmentText = payload.attachmentText;
           sub.linkUrl = payload.linkUrl;
           sub.audioDurationSec = payload.audioDurationSec;
+          sub.annotations = [];
+          sub.aiDraft = undefined;
+          sub.feedbackReadAt = undefined;
+          sub.feedbackActedOn = false;
           sub.isLate = isLate;
           sub.revisions = [
             ...sub.revisions,

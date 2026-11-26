@@ -267,6 +267,21 @@ function findingMatchKey(f: { quote?: string; comment?: string }): string {
   return `c:${(f.comment ?? '').trim().toLowerCase().replace(/\s+/g, ' ')}`;
 }
 
+export function rubricScoresEqual(
+  a: Record<string, number> | null | undefined,
+  b: Record<string, number> | null | undefined
+): boolean {
+  const keysA = Object.keys(a ?? {}).filter((k) => a?.[k] !== undefined).sort();
+  const keysB = Object.keys(b ?? {}).filter((k) => b?.[k] !== undefined).sort();
+  if (keysA.length !== keysB.length) return false;
+  for (let i = 0; i < keysA.length; i++) {
+    const k = keysA[i];
+    if (k !== keysB[i]) return false;
+    if ((a as Record<string, number>)[k] !== (b as Record<string, number>)[k]) return false;
+  }
+  return true;
+}
+
 /**
  * Regenerating an AI draft preserves any saved lecturer decisions on matching findings
  * and keeps previously flagged missedErrors intact.
@@ -281,17 +296,14 @@ export function mergeDraftPreservingLecturerDecisions(
   if (!previous) return incoming;
 
   const hasTextContext = currentSubmissionText !== undefined;
-  const combinedText =
+  const textSubmission =
     typeof currentSubmissionText === 'string'
-      ? currentSubmissionText
-      : currentSubmissionText
-      ? `${currentSubmissionText.textResponse ?? ''}\n${currentSubmissionText.attachmentText ?? ''}`
-      : '';
-  const normalizedCurrentText = combinedText.toLowerCase().replace(/\s+/g, ' ').trim();
+      ? { textResponse: currentSubmissionText, attachmentText: null }
+      : currentSubmissionText ?? { textResponse: null, attachmentText: null };
   const isQuoteInCurrentText = (quote?: string): boolean => {
     if (!hasTextContext) return true;
-    const q = (quote ?? '').trim().toLowerCase().replace(/\s+/g, ' ');
-    return q.length > 0 && normalizedCurrentText.includes(q);
+    const trimmed = (quote ?? '').trim();
+    return isAnnotationQuoteInSubmission(trimmed, textSubmission);
   };
 
   const prevDecisions = new Map<string, AIDraftFinding>();
@@ -312,8 +324,8 @@ export function mergeDraftPreservingLecturerDecisions(
   });
 
   // Carry forward approved/edited findings (including lecturer-authored manual findings)
-  // that the new AI run omitted ONLY when their quote still appears as a substring of
-  // the current submission text (attachment text included); drop any whose quote no longer appears.
+  // that the new AI run omitted ONLY when their quote still appears as an exact substring
+  // of textResponse alone OR attachmentText alone; drop any whose quote no longer appears.
   const incomingKeys = new Set(mergedFindings.map((f) => findingMatchKey(f)));
   for (const prevF of previous.findings ?? []) {
     if (
@@ -335,7 +347,7 @@ export function mergeDraftPreservingLecturerDecisions(
     ...incoming,
     findings: mergedFindings,
     missedErrors: mergedMissed,
-    approved: mergedFindings.length > 0 ? !hasPending && previous.approved : previous.approved,
+    approved: mergedFindings.length > 0 ? !hasPending : incoming.approved,
   };
 }
 
@@ -446,10 +458,25 @@ export function checkSubmissionPublishReadiness(params: {
 
 export const DEFAULT_COURSE_TIMEZONE = 'Asia/Jakarta';
 
+const warnedInvalidTimeZones = new Set<string>();
+
 export function getCourseTimeZone(): string {
   const envTz =
     typeof process !== 'undefined' && process.env ? process.env.LIVE_CLASS_TZ : undefined;
-  return envTz && envTz.trim() ? envTz.trim() : DEFAULT_COURSE_TIMEZONE;
+  const trimmed = envTz && envTz.trim() ? envTz.trim() : '';
+  if (!trimmed) return DEFAULT_COURSE_TIMEZONE;
+  try {
+    new Intl.DateTimeFormat('en-CA', { timeZone: trimmed });
+    return trimmed;
+  } catch {
+    if (!warnedInvalidTimeZones.has(trimmed)) {
+      warnedInvalidTimeZones.add(trimmed);
+      console.warn(
+        `[gradingRules] Invalid LIVE_CLASS_TZ "${trimmed}"; falling back to "${DEFAULT_COURSE_TIMEZONE}".`
+      );
+    }
+    return DEFAULT_COURSE_TIMEZONE;
+  }
 }
 
 export function zonedDateTimeToUtc(
@@ -1045,10 +1072,11 @@ export function validateAndSanitizeAiDraft(params: {
   };
 
   const validCriterionIds = new Set((params.rubric ?? []).map((c) => c.id));
-  const rawText = params.textResponse ?? '';
-  const rawAtt = params.attachmentText ?? '';
   const quoteExists = (quote: string): boolean =>
-    quote.length > 0 && (rawText.includes(quote) || rawAtt.includes(quote));
+    isAnnotationQuoteInSubmission(quote, {
+      textResponse: params.textResponse,
+      attachmentText: params.attachmentText,
+    });
 
   const sourceFindings =
     Array.isArray(raw.findings) && raw.findings.length > 0

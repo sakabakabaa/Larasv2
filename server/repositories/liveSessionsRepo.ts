@@ -10,6 +10,7 @@ import type {
 import { scoreLiveAnswers } from '../../src/shared/liveScoring.ts';
 import { liveAnswerIssue } from '../../src/utils/answerCompleteness.ts';
 import { parseLiveStart } from '../liveClassTime.ts';
+import { appendAudit } from './auditRepo.ts';
 
 export async function listLiveSessionsForCourses(
   courseIds: string[],
@@ -435,24 +436,52 @@ export async function gradeLiveAttemptRecord(
   sessionId: string,
   studentId: string,
   score: number,
-  feedback: string
+  feedback: string,
+  audit?: {
+    actorId: string;
+    actorName: string;
+    actorRole?: string;
+    sessionTitle: string;
+    courseId: string;
+    maxLivePoints: number;
+  }
 ): Promise<LiveStudentAttempt | null> {
   const db = getDb();
-  const [updated] = await db
-    .update(liveAttempts)
-    .set({ score, feedback, updatedAt: new Date() })
-    .where(and(eq(liveAttempts.sessionId, sessionId), eq(liveAttempts.studentId, studentId)))
-    .returning();
+  return await db.transaction(async (tx) => {
+    const [updated] = await tx
+      .update(liveAttempts)
+      .set({ score, feedback, updatedAt: new Date() })
+      .where(and(eq(liveAttempts.sessionId, sessionId), eq(liveAttempts.studentId, studentId)))
+      .returning();
 
-  if (!updated) return null;
-  return {
-    studentId: updated.studentId,
-    checkedInAt: updated.checkedInAt,
-    submittedAt: updated.submittedAt ?? undefined,
-    lastSavedAt: updated.lastSavedAt,
-    answers: (updated.answers as Record<string, unknown>) ?? {},
-    feedback: updated.feedback ?? undefined,
-    score: updated.score ?? undefined,
-    revision: updated.revision,
-  };
+    if (!updated) return null;
+
+    if (audit) {
+      await appendAudit(
+        {
+          category: 'grades',
+          actorId: audit.actorId,
+          actorName: audit.actorName,
+          actorRole: audit.actorRole ?? 'dosen',
+          action: 'Graded Live Class Attempt',
+          target: `${audit.sessionTitle} · ${studentId}`,
+          targetId: `${sessionId}:${studentId}`,
+          courseId: audit.courseId,
+          details: `Score: ${score}/${audit.maxLivePoints}.`,
+        },
+        tx
+      );
+    }
+
+    return {
+      studentId: updated.studentId,
+      checkedInAt: updated.checkedInAt,
+      submittedAt: updated.submittedAt ?? undefined,
+      lastSavedAt: updated.lastSavedAt,
+      answers: (updated.answers as Record<string, unknown>) ?? {},
+      feedback: updated.feedback ?? undefined,
+      score: updated.score ?? undefined,
+      revision: updated.revision,
+    };
+  });
 }
