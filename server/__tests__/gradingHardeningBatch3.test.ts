@@ -582,16 +582,20 @@ test('Grading hardening batch 3 (M6, M7, M8, Input validation 400s, Audit atomic
     assert.equal(relAuditB.targetId, subBId);
     assert.equal(relAuditB.courseId, 'ghb3-course-b');
 
-    // Audit log must have ONE summary entry per course ('Released Grade Batch')
-    const allAudits = ((await (await req(sessLec.token, 'GET', '/api/audit')).json()) as {
+    // Audit log must have ONE summary entry per course ('Released Grade Batch') in course-scoped audit
+    assert.equal((await req(sessLec.token, 'GET', '/api/audit')).status, 403);
+    const courseAAudits = ((await (await req(sessLec.token, 'GET', '/api/courses/ghb3-course-a/audit')).json()) as {
       logs: Array<{ action: string; courseId: string | null }>;
     }).logs;
     assert.ok(
-      allAudits.some((l) => l.action === 'Released Grade Batch' && l.courseId === 'ghb3-course-a'),
+      courseAAudits.some((l) => l.action === 'Released Grade Batch' && l.courseId === 'ghb3-course-a'),
       'Expected batch summary audit row for Course A'
     );
+    const courseBAudits = ((await (await req(sessLec.token, 'GET', '/api/courses/ghb3-course-b/audit')).json()) as {
+      logs: Array<{ action: string; courseId: string | null }>;
+    }).logs;
     assert.ok(
-      allAudits.some((l) => l.action === 'Released Grade Batch' && l.courseId === 'ghb3-course-b'),
+      courseBAudits.some((l) => l.action === 'Released Grade Batch' && l.courseId === 'ghb3-course-b'),
       'Expected batch summary audit row for Course B'
     );
 

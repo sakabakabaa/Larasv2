@@ -580,14 +580,18 @@ test('Milestone 1 Grading Parity API integration (G9, G1, G2, G3, G4, G5)', asyn
     assert.ok(batchBody.results.some((r) => r.submissionId === sub2Id && r.status === 'released'));
 
     // ---------------------------------------------------------
-    // G9: GET /api/audit scoped strictly to lecturer's owned courses
+    // G9: Course-scoped lecturer audit (/api/courses/:id/audit); global /api/audit is admin-only
     // ---------------------------------------------------------
-    const auditLecA = await req(sessLecA.token, 'GET', '/api/audit');
+    assert.equal((await req(sessLecA.token, 'GET', '/api/audit')).status, 403);
+    assert.equal((await req(sessLecB.token, 'GET', '/api/audit')).status, 403);
+    assert.equal((await req(sessLecB.token, 'GET', '/api/courses/gp-course-a/audit')).status, 403);
+
+    const auditLecA = await req(sessLecA.token, 'GET', '/api/courses/gp-course-a/audit');
     assert.equal(auditLecA.status, 200);
     const auditABody = (await auditLecA.json()) as { logs: Array<{ target: string }> };
     assert.ok(auditABody.logs.length > 0);
 
-    const auditLecB = await req(sessLecB.token, 'GET', '/api/audit');
+    const auditLecB = await req(sessLecB.token, 'GET', '/api/courses/gp-course-b/audit');
     assert.equal(auditLecB.status, 200);
     const auditBBody = (await auditLecB.json()) as { logs: Array<{ target: string; details: string }> };
     const leaked = auditBBody.logs.filter(

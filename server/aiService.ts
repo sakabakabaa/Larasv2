@@ -74,25 +74,27 @@ export async function generateTextWithAI(options: {
   prompt: string;
   jsonSchema?: Record<string, unknown>;
   inlineAudioOrImage?: { mimeType: string; data: string };
-  lecturerId: string;
+  lecturerId?: string;
   signal?: AbortSignal;
   countRequest?: boolean;
 }, transportDeps: { fetch?: typeof fetch; lookup?: ProviderDnsLookup; timeoutMs?: number } = {}): Promise<{ text: string; modelUsed: string; providerName: string }> {
-  const { providers, routing, defaultProviderId } = await getAiSettingsState(options.lecturerId);
+  const { providers, routing, defaultProviderId } = await getAiSettingsState();
+  const activeProviders = providers.filter((p) => p.active !== false);
   const route = routing[options.feature];
   const choice = resolveAiRoute({
     featureChoice: route,
-    providers: providers.map((p) => ({ id: p.id, model: p.model, isDefault: p.id === defaultProviderId, incompatible: p.kind === 'codex' })),
+    providers: activeProviders.map((p) => ({ id: p.id, model: p.model, isDefault: p.id === defaultProviderId, incompatible: p.kind === 'codex' })),
     deploymentDefault: { id: 'builtin-gemini', model: 'gemini-4-hydrogen' },
   });
   if ('error' in choice) throw new Error(choice.error);
-  const provider = providers.find((p) => p.id === choice.providerId) ?? providers[0];
+  const provider = activeProviders.find((p) => p.id === choice.providerId) ?? activeProviders[0];
   if (!provider) throw new Error('No compatible AI provider is configured.');
   const signal = requestSignal(options.signal, transportDeps.timeoutMs);
+  const usageActorId = options.lecturerId ?? 'system';
 
   if (provider.kind === 'openai-compatible' && provider.baseUrl) {
     if (options.inlineAudioOrImage?.mimeType.startsWith('audio/')) throw new Error('This provider does not support inline audio input.');
-    const apiKey = await getAiProviderSecret(provider.id, options.lecturerId);
+    const apiKey = await getAiProviderSecret(provider.id);
     if (!apiKey) throw new Error(`API key for "${provider.name}" is not configured.`);
     const payload = JSON.stringify({
       model: choice.model || provider.model,
@@ -134,7 +136,7 @@ export async function generateTextWithAI(options: {
     if (!resp.ok) throw new Error(`Custom provider returned HTTP ${resp.status}`);
     const data = JSON.parse(await readResponseLimited(resp, options.signal)) as { choices?: { message?: { content?: string } }[] };
     const out = (data.choices?.[0]?.message?.content ?? '').slice(0, 250_000);
-    await incrementAiUsageRecord(options.lecturerId, options.feature, options.prompt.length, out.length, options.countRequest);
+    await incrementAiUsageRecord(usageActorId, options.feature, options.prompt.length, out.length, options.countRequest);
     return {
       text: out,
       modelUsed: choice.model || provider.model,
@@ -176,7 +178,7 @@ export async function generateTextWithAI(options: {
   }
 
   const text = (response.text ?? '').trim().slice(0, 250_000);
-  await incrementAiUsageRecord(options.lecturerId, options.feature, options.prompt.length, text.length, options.countRequest);
+  await incrementAiUsageRecord(usageActorId, options.feature, options.prompt.length, text.length, options.countRequest);
   return { text, modelUsed: model, providerName: provider.name };
 }
 

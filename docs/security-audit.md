@@ -23,6 +23,8 @@ Audited `server.ts` route registrations on 2026-11-26. Route-level auth and role
 | `GET /api/workspace` | Required | Handler checks role | Session / participant scope | Pass |
 | `GET /api/public/assignments/:token` | Capability token | N/A | Unforgeable token scope | Pass |
 | `POST /api/courses` | Required | Lecturer | Caller / role scope in handler | Pass |
+| `GET /api/courses/:courseId/students` | Required | Lecturer | Course owner in handler | Pass |
+| `GET /api/courses/:courseId/audit` | Required | Lecturer | Course owner in handler | Pass |
 | `PATCH /api/courses/:courseId/rps` | Required | Lecturer | Course owner or enrolled member in handler | Pass |
 | `PATCH /api/courses/:courseId/ai-limits` | Required | Lecturer | Course owner or enrolled member in handler | Pass |
 | `POST /api/courses/:courseId/announcements` | Required | Lecturer | Course owner or enrolled member in handler | Pass |
@@ -73,43 +75,46 @@ Audited `server.ts` route registrations on 2026-11-26. Route-level auth and role
 | `POST /api/files/empty-trash` | Required | Lecturer | Caller / role scope in handler | Pass |
 | `GET /api/files/:fileId/download-url` | Required | Handler checks role | Resource ownership or membership in handler | Pass |
 | `GET /api/files/signed/:token` | Capability token | N/A | Unforgeable token scope | Pass |
-| `GET /api/roster/users` | Required | Lecturer | Caller / role scope in handler | Pass |
-| `GET /api/roster/status` | Required | Lecturer | Caller / role scope in handler | Pass |
-| `POST /api/roster/bulk-activate` | Required | Lecturer | Caller / role scope in handler | Pass |
-| `POST /api/roster/verify-status` | Required | Lecturer | Caller / role scope in handler | Pass |
-| `POST /api/roster/student/:studentId/reissue-password` | Required | Lecturer | Lecturer roster scope in handler | Pass |
-| `POST /api/roster/reissue-passwords` | Required | Lecturer | Caller / role scope in handler | Pass |
-| `POST /api/roster/student/:studentId/reset-link` | Required | Lecturer | Lecturer roster scope in handler | Pass |
-| `PATCH /api/roster/student/:studentId/language` | Required | Lecturer | Lecturer roster scope in handler | Pass |
+| `GET /api/roster/users` | Required | Admin | Global admin scope in handler | Pass |
+| `GET /api/roster/status` | Required | Admin | Global admin scope in handler | Pass |
+| `POST /api/roster/bulk-activate` | Required | Admin | Global admin scope in handler | Pass |
+| `POST /api/roster/verify-status` | Required | Admin | Global admin scope in handler | Pass |
+| `POST /api/roster/student/:studentId/reissue-password` | Required | Admin | Global admin scope in handler | Pass |
+| `POST /api/roster/reissue-passwords` | Required | Admin | Global admin scope in handler | Pass |
+| `POST /api/roster/student/:studentId/reset-link` | Required | Admin | Global admin scope in handler | Pass |
+| `PATCH /api/roster/student/:studentId/language` | Required | Admin | Global admin scope in handler | Pass |
 | `GET /api/chat/threads` | Required | Handler checks role | Session / participant scope | Pass |
 | `POST /api/chat/dm` | Required | Handler checks role | Caller / role scope in handler | Pass |
 | `POST /api/chat/threads/:id/messages` | Required | Handler checks role | Resource ownership or membership in handler | Pass |
 | `POST /api/chat/threads/:id/read` | Required | Handler checks role | Resource ownership or membership in handler | Pass |
-| `POST /api/chat/threads/:id/reset-link` | Required | Lecturer | Resource ownership or membership in handler | Pass |
+| `POST /api/chat/threads/:id/reset-link` | Required | Admin | Global admin scope in handler | Pass |
 | `POST /api/support/guest/start` | Capability token | N/A | Unforgeable token scope | Pass |
 | `GET /api/support/guest/poll` | Capability token | N/A | Unforgeable token scope | Pass |
 | `POST /api/support/guest/message` | Capability token | N/A | Unforgeable token scope | Pass |
-| `GET /api/support/inbox` | Required | Lecturer | Caller / role scope in handler | Pass |
-| `POST /api/support/inbox/:ref/action` | Required | Lecturer | Resource ownership or membership in handler | Pass |
-| `POST /api/support/inbox/:ref/reply` | Required | Lecturer | Resource ownership or membership in handler | Pass |
-| `POST /api/support/inbox/:ref/reset-link` | Required | Lecturer | Resource ownership or membership in handler | Pass |
-| `GET /api/ai/settings` | Required | Lecturer | Caller / role scope in handler | Pass |
-| `POST /api/ai/providers` | Required | Lecturer | Caller / role scope in handler | Pass |
-| `GET /api/ai/providers/:id/models` | Required | Lecturer | Resource ownership or membership in handler | Pass |
-| `POST /api/ai/providers/:id/test` | Required | Lecturer | Resource ownership or membership in handler | Pass |
-| `PATCH /api/ai/routing` | Required | Lecturer | Caller / role scope in handler | Pass |
+| `GET /api/support/inbox` | Required | Admin | Global admin scope in handler | Pass |
+| `POST /api/support/inbox/:ref/action` | Required | Admin | Global admin scope in handler | Pass |
+| `POST /api/support/inbox/:ref/reply` | Required | Admin | Global admin scope in handler | Pass |
+| `POST /api/support/inbox/:ref/reset-link` | Required | Admin | Global admin scope in handler | Pass |
+| `GET /api/ai/status` | Required | Lecturer or Admin | Redacted global AI status | Pass |
+| `GET /api/ai/settings` | Required | Admin | Global admin scope in handler | Pass |
+| `POST /api/ai/providers` | Required | Admin | Global admin scope in handler | Pass |
+| `PATCH /api/ai/providers/:id` | Required | Admin | Global admin scope in handler | Pass |
+| `DELETE /api/ai/providers/:id` | Required | Admin | Global admin scope in handler | Pass |
+| `GET /api/ai/providers/:id/models` | Required | Admin | Global admin scope in handler | Pass |
+| `POST /api/ai/providers/:id/test` | Required | Admin | Global admin scope in handler | Pass |
+| `PATCH /api/ai/routing` | Required | Admin | Global admin scope in handler | Pass |
 | `POST /api/ai/lecturer-assistant` | Required | Lecturer | Caller / role scope in handler | Pass |
 | `POST /api/ai/draft-evaluation` | Required | Lecturer | Caller / role scope in handler | Pass |
 | `POST /api/ai/file-suggestions` | Required | Lecturer | Caller / role scope in handler | Pass |
 | `POST /api/ai/student-help` | Required | Handler checks role | Caller / role scope in handler | Pass |
-| `GET /api/audit` | Required | Lecturer | Caller / role scope in handler | Pass |
-| `POST /api/audit` | Required | Lecturer | Caller / role scope in handler | Pass |
+| `GET /api/audit` | Required | Admin | Global admin scope in handler | Pass |
+| `POST /api/audit` | Required | Admin | Global admin scope in handler | Pass |
 | `GET /{*path}` | Public | N/A | N/A | Pass |
 
 ## Non-trivial scope notes
 
 - `/api/health`, static discovery routes, password bootstrap/login/recovery/verification, public assignment links, signed download links, and guest support routes are intentionally unauthenticated. They use public health data, one-time/capability tokens, or guest-specific validation and rate controls where applicable.
-- `/api/roster/users` and `/api/roster/status` scope returned users to students enrolled in and lecturers of the caller's courses; remaining `/api/roster/*` endpoints require lecturer role and check `courseId` ownership when supplied.
+- `/api/roster/*` endpoints require `admin` role and operate globally (checking target course existence when `courseId`/`courseIds` are supplied); lecturers read enrolled student rosters via course-scoped `GET /api/courses/:courseId/students` and course audit logs via `GET /api/courses/:courseId/audit` (which excludes admin-only audit entries).
 - Analytics and research export are limited to the owning lecturer's course, and the UI downloads research CSV/JSON exports through `/api/courses/:courseId/research-export.csv`. Each export creates a `grades` audit row before the response is sent. CSV student IDs use HMAC-SHA-256 pseudonyms keyed strictly with `RESEARCH_EXPORT_KEY` (required in production), exclude names/emails/NIMs, and neutralize formula-injection cells (including leading tabs, carriage returns, or spaces before `= + - @`).
 - Soft-deleted course files remain visible (with `trashed: true`) only to the owning lecturer in `/api/workspace` and `/api/courses/:courseId/files`, while remaining hidden from students, download URLs, and AI retrieval; `DELETE /api/files/:fileId/permanent` hard-deletes only already-trashed files owned by the caller, removes the storage object, and writes a `support` audit row.
 - `POST /api/ai/student-help` wraps course material and student input inside untrusted-data delimiters with an explicit instruction not to override system rules, and returns in `sources` only the files actually included in the prompt context.

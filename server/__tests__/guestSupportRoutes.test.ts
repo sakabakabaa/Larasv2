@@ -18,6 +18,7 @@ test('guest support security, privacy, and ownership through Express routes and 
   await runMigrations();
   const db = getDb();
   await db.insert(schema.users).values([
+    { id: 'admin-a', role: 'admin', name: 'Admin A', email: 'admin-a@example.test', initials: 'AA' },
     { id: 'lecturer-a', role: 'dosen', name: 'Lecturer A', email: 'lecturer-a@example.test', initials: 'LA' },
     { id: 'lecturer-b', role: 'dosen', name: 'Lecturer B', email: 'lecturer-b@example.test', initials: 'LB' },
     { id: 'student-a', role: 'mahasiswa', name: 'Student A', email: 'student-a@example.test', nim: '12345678', initials: 'SA' },
@@ -27,6 +28,7 @@ test('guest support security, privacy, and ownership through Express routes and 
     coverImage: '', scheduleLabel: '', nextClassLabel: '', meeting: {}, weights: {}, cplOutcomes: [], cpmkOutcomes: [], sections: [], studentAILimits: {},
   });
   await db.insert(schema.enrollments).values({ id: 'enrollment-a', courseId: 'course-a', studentId: 'student-a', status: 'active' });
+  const adminSession = await createSession('admin-a');
   const lecturerSession = await createSession('lecturer-a');
   const otherSession = await createSession('lecturer-b');
   const server = app.listen(0);
@@ -130,31 +132,35 @@ test('guest support security, privacy, and ownership through Express routes and 
     assert.equal((await post('/api/support/guest/message', { ...unknown, message: 'rate limit probe' })).status, 429);
     assert.equal((await post('/api/support/guest/message', { ...unknown, message: 'x'.repeat(4001) })).status, 400, 'length validation precedes exhausted rate limit');
 
-    const inbox = await fetch(`${base}/api/support/inbox`, { headers: headers(lecturerSession.token) });
+    assert.equal((await fetch(`${base}/api/support/inbox`, { headers: headers(lecturerSession.token) })).status, 403);
+    assert.equal((await fetch(`${base}/api/support/inbox`, { headers: headers(otherSession.token) })).status, 403);
+    assert.equal((await post(`/api/support/inbox/${encodeURIComponent(known.ref)}/reply`, { body: 'Blocked' }, headers(lecturerSession.token))).status, 403);
+    assert.equal((await post(`/api/support/inbox/${encodeURIComponent(known.ref)}/action`, { action: 'verify' }, headers(lecturerSession.token))).status, 403);
+    assert.equal((await post(`/api/support/inbox/${encodeURIComponent(known.ref)}/reset-link`, {}, headers(lecturerSession.token))).status, 403);
+
+    const inbox = await fetch(`${base}/api/support/inbox`, { headers: headers(adminSession.token) });
     assert.equal(inbox.status, 200);
     const inboxData = await inbox.json() as { conversations: { id: string; status: string }[] };
-    assert.equal(inboxData.conversations.length, 4);
+    assert.equal(inboxData.conversations.length, 21);
     assert.equal(inboxData.conversations.find((conversation) => conversation.id === fourth.ref)?.status, 'held');
     assert.equal(inboxData.conversations.some((conversation) => conversation.id === unknown.ref), false);
 
-    const reply = await post(`/api/support/inbox/${encodeURIComponent(known.ref)}/reply`, { body: 'Reply on the first thread.' }, headers(lecturerSession.token));
+    const reply = await post(`/api/support/inbox/${encodeURIComponent(known.ref)}/reply`, { body: 'Reply on the first thread.' }, headers(adminSession.token));
     assert.equal(reply.status, 200);
     assert.equal((await poll(known)).messages.length, 1);
     assert.equal((await poll(second)).messages.length, 0, 'the second start cannot read replies from the first thread');
 
-    const resetBeforeVerify = await post(`/api/support/inbox/${encodeURIComponent(known.ref)}/reset-link`, {}, headers(lecturerSession.token));
+    const resetBeforeVerify = await post(`/api/support/inbox/${encodeURIComponent(known.ref)}/reset-link`, {}, headers(adminSession.token));
     assert.equal(resetBeforeVerify.status, 404);
-    const verify = await post(`/api/support/inbox/${encodeURIComponent(known.ref)}/action`, { action: 'verify' }, headers(lecturerSession.token));
+    const verify = await post(`/api/support/inbox/${encodeURIComponent(known.ref)}/action`, { action: 'verify' }, headers(adminSession.token));
     assert.equal(verify.status, 200);
-    assert.equal((await post(`/api/support/inbox/${encodeURIComponent(known.ref)}/action`, { action: 'release' }, headers(lecturerSession.token))).status, 200);
+    assert.equal((await post(`/api/support/inbox/${encodeURIComponent(known.ref)}/action`, { action: 'release' }, headers(adminSession.token))).status, 200);
     assert.equal((await db.select().from(schema.guestSupportThreads).where((await import('drizzle-orm')).eq(schema.guestSupportThreads.ref, known.ref)))[0].status, 'held');
-    assert.equal((await post(`/api/support/inbox/${encodeURIComponent(known.ref)}/action`, { action: 'claim' }, headers(lecturerSession.token))).status, 200);
+    assert.equal((await post(`/api/support/inbox/${encodeURIComponent(known.ref)}/action`, { action: 'claim' }, headers(adminSession.token))).status, 200);
     assert.equal((await db.select().from(schema.guestSupportThreads).where((await import('drizzle-orm')).eq(schema.guestSupportThreads.ref, known.ref)))[0].status, 'open');
-    const resetOtherLecturer = await post(`/api/support/inbox/${encodeURIComponent(known.ref)}/reset-link`, {}, headers(otherSession.token));
-    assert.equal(resetOtherLecturer.status, 404);
-    const resetOwner = await post(`/api/support/inbox/${encodeURIComponent(known.ref)}/reset-link`, {}, headers(lecturerSession.token));
-    assert.equal(resetOwner.status, 200);
-    assert.ok((await resetOwner.json() as { token?: string }).token);
+    const resetAdmin = await post(`/api/support/inbox/${encodeURIComponent(known.ref)}/reset-link`, {}, headers(adminSession.token));
+    assert.equal(resetAdmin.status, 200);
+    assert.ok((await resetAdmin.json() as { token?: string }).token);
 
     const key = process.env.SUPPORT_HASH_KEY;
     delete process.env.SUPPORT_HASH_KEY;

@@ -95,9 +95,11 @@ export function validateChatAttachment(raw: unknown): ChatAttachment | undefined
 }
 
 export function canUserAccessThread(user: ServerUser, thread: ChatThread): boolean {
+  if (user.role === 'admin') return false;
   if (thread.kind === 'course') return true;
   if (user.role === 'dosen') return true;
-  return thread.kind === 'dm' && thread.studentId === user.id;
+  if (user.role === 'mahasiswa') return thread.kind === 'dm' && thread.studentId === user.id;
+  return false;
 }
 
 export function serializeThreadForUser(
@@ -212,6 +214,7 @@ async function hydrateThreads(rows: (typeof chatThreads.$inferSelect)[]): Promis
 }
 
 export async function listAccessibleThreadsForUser(user: ServerUser): Promise<ChatThread[]> {
+  if (user.role === 'admin') return [];
   const db = getDb();
   const rows = await db.select().from(chatThreads).orderBy(desc(chatThreads.updatedAtMs));
   const hydrated = await hydrateThreads(rows);

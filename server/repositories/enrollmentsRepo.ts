@@ -142,14 +142,20 @@ export async function activateStudentByNimAtomic(params: {
   email?: string;
   major?: string;
   language?: RosterLanguage;
-  lecturer: ServerUser;
+  lecturer?: ServerUser;
+  actor?: ServerUser;
   courseId?: string;
+  courseIds?: string[];
 }): Promise<{
   user: ServerUser;
   created: boolean;
   status: 'created' | 'already_active';
   oneTimePassword?: string;
 }> {
+  const actor = params.actor ?? params.lecturer;
+  if (!actor) {
+    throw new Error('Activation actor is required.');
+  }
   const db = getDb();
   const cleanNim = params.nim.trim();
   const lowerNim = cleanNim.toLowerCase();
@@ -216,7 +222,7 @@ export async function activateStudentByNimAtomic(params: {
           recoveryEmailVerified: false,
           recoveryPromptDismissed: false,
           welcomeTourSeen: false,
-          activatedBy: params.lecturer.name,
+          activatedBy: actor.name,
           activatedAt: now,
           practiceSessionsCount: 0,
           feedbackUptakeRate: 100,
@@ -235,14 +241,16 @@ export async function activateStudentByNimAtomic(params: {
         await tx.insert(auditLogs).values({
           id: `aud-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
           category: 'roster',
-          actorId: params.lecturer.id,
-          actorName: params.lecturer.name,
-          actorRole: 'dosen',
+          actorId: actor.id,
+          actorName: actor.name,
+          actorRole: actor.role === 'admin' ? 'admin' : 'dosen',
           action: 'Activated Student Account',
           target: `${inserted.name} (${inserted.nim})`,
           targetId: inserted.id,
           details: params.courseId
             ? `Activated student by NIM and enrolled in course ${params.courseId}.`
+            : params.courseIds && params.courseIds.length > 0
+            ? `Activated student by NIM and enrolled in ${params.courseIds.length} course(s).`
             : 'Activated student by NIM.',
           createdAt: now,
           updatedAt: now,
@@ -258,15 +266,20 @@ export async function activateStudentByNimAtomic(params: {
       }
     }
 
-    // Enroll student in the target course (or all courses owned by this lecturer)
-    const targetCourseIds = params.courseId
-      ? [params.courseId]
-      : (
-          await tx
-            .select({ id: courses.id })
-            .from(courses)
-            .where(eq(courses.lecturerId, params.lecturer.id))
-        ).map((c) => c.id);
+    // Enroll student in explicit courseId(s), or all courses owned by lecturer (only for dosen actors)
+    const targetCourseIds =
+      params.courseIds && params.courseIds.length > 0
+        ? params.courseIds
+        : params.courseId
+        ? [params.courseId]
+        : actor.role === 'dosen'
+        ? (
+            await tx
+              .select({ id: courses.id })
+              .from(courses)
+              .where(eq(courses.lecturerId, actor.id))
+          ).map((c) => c.id)
+        : [];
 
     if (targetCourseIds.length > 0) {
       await tx
@@ -325,8 +338,10 @@ export interface RosterBatchResult {
  */
 export async function processRosterActivationBatch(params: {
   rows: RosterRowInput[];
-  lecturer: ServerUser;
+  lecturer?: ServerUser;
+  actor?: ServerUser;
   courseId?: string;
+  courseIds?: string[];
   cursor?: string | null;
   totalRows?: number;
   injectRowFailure?: (rowIndex: number, nim: string) => Error | null;
@@ -387,7 +402,9 @@ export async function processRosterActivationBatch(params: {
         major: clean.major,
         language: clean.language,
         lecturer: params.lecturer,
+        actor: params.actor,
         courseId: params.courseId,
+        courseIds: params.courseIds,
       });
 
       if (outcome.status === 'created') {
@@ -477,7 +494,7 @@ export interface VerifiedRosterNimStatus {
  */
 export async function verifyRosterNimsStatus(params: {
   nims: string[];
-  lecturerId: string;
+  lecturerId?: string;
   courseId?: string;
 }): Promise<VerifiedRosterNimStatus[]> {
   const db = getDb();
@@ -499,23 +516,26 @@ export async function verifyRosterNimsStatus(params: {
     if (u.nim) userByLowerNim.set(u.nim.toLowerCase(), u);
   }
 
-  const lecturerCourseIds = params.courseId
+  const isGlobalScope = !params.courseId && !params.lecturerId;
+  const scopedCourseIds = params.courseId
     ? [params.courseId]
-    : (
+    : params.lecturerId
+    ? (
         await db
           .select({ id: courses.id })
           .from(courses)
           .where(eq(courses.lecturerId, params.lecturerId))
-      ).map((c) => c.id);
+      ).map((c) => c.id)
+    : [];
 
   const enrolledStudentIds = new Set<string>();
-  if (lecturerCourseIds.length > 0 && existingUsers.length > 0) {
+  if (!isGlobalScope && scopedCourseIds.length > 0 && existingUsers.length > 0) {
     const enrRows = await db
       .select({ studentId: enrollments.studentId })
       .from(enrollments)
       .where(
         and(
-          inArray(enrollments.courseId, lecturerCourseIds),
+          inArray(enrollments.courseId, scopedCourseIds),
           inArray(
             enrollments.studentId,
             existingUsers.map((u) => u.id)
@@ -539,7 +559,7 @@ export async function verifyRosterNimsStatus(params: {
     }
 
     const activationState = classifyActivationState(match.mustChangePassword);
-    const enrolledInScope = enrolledStudentIds.has(match.id);
+    const enrolledInScope = isGlobalScope ? match.role === 'mahasiswa' : enrolledStudentIds.has(match.id);
     return {
       nim: match.nim ?? nim,
       state: activationState,
@@ -557,18 +577,26 @@ export async function verifyRosterNimsStatus(params: {
 /**
  * Recovers a stranded one-time password (e.g., account was created on server but response timed out/was lost).
  * Only allowed when:
- *  1) student is actively enrolled in one of the lecturer's courses;
+ *  1) actor is admin OR student is actively enrolled in one of the lecturer's courses;
  *  2) student.mustChangePassword === true (student has NOT changed their initial password yet).
  * Revokes any sessions for the student and writes an audit row WITHOUT the password.
  */
 export async function reissueStrandedOneTimePassword(params: {
   studentId: string;
-  lecturer: ServerUser;
+  lecturer?: ServerUser;
+  actor?: ServerUser;
 }): Promise<
   | { ok: true; student: ServerUser; oneTimePassword: string }
   | { ok: false; status: 403 | 404 | 409; error: string }
 > {
-  const enrolled = await isStudentEnrolledWithLecturer(params.studentId, params.lecturer.id);
+  const actor = params.actor ?? params.lecturer;
+  if (!actor) {
+    throw new Error('Reissue actor is required.');
+  }
+  const enrolled =
+    actor.role === 'admin'
+      ? true
+      : await isStudentEnrolledWithLecturer(params.studentId, actor.id);
   const db = getDb();
 
   return await db.transaction(async (tx) => {
@@ -623,9 +651,9 @@ export async function reissueStrandedOneTimePassword(params: {
     await tx.insert(auditLogs).values({
       id: `aud-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
       category: 'roster',
-      actorId: params.lecturer.id,
-      actorName: params.lecturer.name,
-      actorRole: 'dosen',
+      actorId: actor.id,
+      actorName: actor.name,
+      actorRole: actor.role === 'admin' ? 'admin' : 'dosen',
       action: 'Reissued Stranded One-Time Password',
       target: `${student.name} (${student.nim ?? student.id})`,
       targetId: student.id,
@@ -672,10 +700,10 @@ export interface PaginatedRosterStatus {
 }
 
 /**
- * Paginated roster status list scoped to a course owned by the lecturer (or all courses owned by the lecturer).
+ * Paginated roster status list scoped to a course, a lecturer's courses, or global student directory (admin).
  */
 export async function listRosterStatusPaginated(params: {
-  lecturerId: string;
+  lecturerId?: string;
   courseId?: string;
   page?: number;
   pageSize?: number;
@@ -686,52 +714,58 @@ export async function listRosterStatusPaginated(params: {
   const pageSize = Math.min(100, Math.max(1, Math.floor(params.pageSize ?? 25)));
   const searchClean = (params.search ?? '').trim().toLowerCase();
 
-  const targetCourseIds = params.courseId
-    ? [params.courseId]
-    : (
-        await db
-          .select({ id: courses.id })
-          .from(courses)
-          .where(eq(courses.lecturerId, params.lecturerId))
-      ).map((c) => c.id);
+  let baseCond;
+  if (params.courseId || params.lecturerId) {
+    const targetCourseIds = params.courseId
+      ? [params.courseId]
+      : (
+          await db
+            .select({ id: courses.id })
+            .from(courses)
+            .where(eq(courses.lecturerId, params.lecturerId!))
+        ).map((c) => c.id);
 
-  if (targetCourseIds.length === 0) {
-    return {
-      items: [],
-      pagination: {
-        page,
-        pageSize,
-        total: 0,
-        totalPages: 1,
-        hasPrev: false,
-        hasNext: false,
-      },
-    };
+    if (targetCourseIds.length === 0) {
+      return {
+        items: [],
+        pagination: {
+          page,
+          pageSize,
+          total: 0,
+          totalPages: 1,
+          hasPrev: false,
+          hasNext: false,
+        },
+      };
+    }
+
+    const enrolledRows = await db
+      .selectDistinct({ studentId: enrollments.studentId })
+      .from(enrollments)
+      .where(
+        and(inArray(enrollments.courseId, targetCourseIds), eq(enrollments.status, 'active'))
+      );
+
+    const studentIds = enrolledRows.map((r) => r.studentId);
+    if (studentIds.length === 0) {
+      return {
+        items: [],
+        pagination: {
+          page,
+          pageSize,
+          total: 0,
+          totalPages: 1,
+          hasPrev: false,
+          hasNext: false,
+        },
+      };
+    }
+
+    baseCond = and(inArray(users.id, studentIds), eq(users.role, 'mahasiswa'));
+  } else {
+    baseCond = eq(users.role, 'mahasiswa');
   }
 
-  const enrolledRows = await db
-    .selectDistinct({ studentId: enrollments.studentId })
-    .from(enrollments)
-    .where(
-      and(inArray(enrollments.courseId, targetCourseIds), eq(enrollments.status, 'active'))
-    );
-
-  const studentIds = enrolledRows.map((r) => r.studentId);
-  if (studentIds.length === 0) {
-    return {
-      items: [],
-      pagination: {
-        page,
-        pageSize,
-        total: 0,
-        totalPages: 1,
-        hasPrev: false,
-        hasNext: false,
-      },
-    };
-  }
-
-  const baseCond = and(inArray(users.id, studentIds), eq(users.role, 'mahasiswa'));
   const whereClause = searchClean
     ? and(
         baseCond,

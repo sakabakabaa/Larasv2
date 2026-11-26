@@ -18,6 +18,7 @@ test('POST /api/audit rejects students, server-managed categories, and spoofed t
   const now = new Date();
 
   await db.insert(schema.users).values([
+    { id: 'aud-adm', role: 'admin', name: 'Audit Admin', email: 'aud-adm@example.test', initials: 'AA' },
     { id: 'aud-lec', role: 'dosen', name: 'Audit Lec', email: 'aud-lec@example.test', initials: 'AL' },
     { id: 'aud-stu', role: 'mahasiswa', name: 'Audit Stu', email: 'aud-stu@example.test', nim: '33333333', initials: 'AS' },
   ]);
@@ -74,6 +75,7 @@ test('POST /api/audit rejects students, server-managed categories, and spoofed t
     updatedAt: now,
   });
 
+  const admSession = await createSession('aud-adm');
   const lecSession = await createSession('aud-lec');
   const stuSession = await createSession('aud-stu');
   const server = app.listen(0);
@@ -105,7 +107,18 @@ test('POST /api/audit rejects students, server-managed categories, and spoofed t
     });
     assert.equal(stuForge.status, 403);
 
-    const lecGrades = await call(lecSession.token, '/api/audit', {
+    const lecPostAudit = await call(lecSession.token, '/api/audit', {
+      method: 'POST',
+      body: JSON.stringify({
+        category: 'support',
+        action: 'Lecturer Forged Audit',
+        target: 'Ticket',
+        details: 'Lecturers cannot POST /api/audit anymore',
+      }),
+    });
+    assert.equal(lecPostAudit.status, 403);
+
+    const admGrades = await call(admSession.token, '/api/audit', {
       method: 'POST',
       body: JSON.stringify({
         category: 'grades',
@@ -115,9 +128,9 @@ test('POST /api/audit rejects students, server-managed categories, and spoofed t
         details: 'Attempted grade audit',
       }),
     });
-    assert.equal(lecGrades.status, 403);
+    assert.equal(admGrades.status, 403);
 
-    const lecAi = await call(lecSession.token, '/api/audit', {
+    const admAi = await call(admSession.token, '/api/audit', {
       method: 'POST',
       body: JSON.stringify({
         category: 'ai',
@@ -127,9 +140,9 @@ test('POST /api/audit rejects students, server-managed categories, and spoofed t
         details: 'Attempted AI audit',
       }),
     });
-    assert.equal(lecAi.status, 403);
+    assert.equal(admAi.status, 403);
 
-    const lecSupportSpoof = await call(lecSession.token, '/api/audit', {
+    const admSupportSpoof = await call(admSession.token, '/api/audit', {
       method: 'POST',
       body: JSON.stringify({
         category: 'support',
@@ -139,8 +152,8 @@ test('POST /api/audit rejects students, server-managed categories, and spoofed t
         details: 'Should strip targetId',
       }),
     });
-    assert.equal(lecSupportSpoof.status, 200);
-    const supportBody = (await lecSupportSpoof.json()) as { entry: { targetId: string | null } };
+    assert.equal(admSupportSpoof.status, 200);
+    const supportBody = (await admSupportSpoof.json()) as { entry: { targetId: string | null } };
     assert.equal(supportBody.entry.targetId, null);
 
     const historyRes = await call(lecSession.token, '/api/submissions/aud-sub-1/grade-history');

@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray, isNull, or } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNull, or, sql } from 'drizzle-orm';
 import { getDb } from '../db/client.ts';
 import { auditLogs } from '../db/schema.ts';
 
@@ -123,6 +123,21 @@ export async function listAuditLogsForLecturer(
     .select()
     .from(auditLogs)
     .where(whereClause)
+    .orderBy(desc(auditLogs.createdAt))
+    .limit(limit);
+
+  return rows.map(mapAuditRow);
+}
+
+export async function listAuditLogsForCourse(
+  courseId: string,
+  limit = 250
+): Promise<AuditLogEntry[]> {
+  const db = getDb();
+  const rows = await db
+    .select()
+    .from(auditLogs)
+    .where(and(eq(auditLogs.courseId, courseId), sql`${auditLogs.actorRole} <> 'admin'`))
     .orderBy(desc(auditLogs.createdAt))
     .limit(limit);
 

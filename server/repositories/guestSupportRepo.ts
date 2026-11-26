@@ -47,6 +47,9 @@ export async function listLecturerThreads(studentIds: string[]) {
   if (!studentIds.length) return [];
   return getDb().select().from(guestSupportThreads).where(inArray(guestSupportThreads.studentId, studentIds)).orderBy(desc(guestSupportThreads.updatedAt));
 }
+export async function listAllThreads() {
+  return getDb().select().from(guestSupportThreads).orderBy(desc(guestSupportThreads.updatedAt));
+}
 export async function getReadAt(threadId: string, lecturerId: string) {
   const [row] = await getDb().select().from(guestSupportReads).where(and(eq(guestSupportReads.threadId, threadId), eq(guestSupportReads.lecturerId, lecturerId))).limit(1);
   return row?.lastReadAt ?? new Date(0);

@@ -14,6 +14,7 @@ test('AI routes isolate lecturer data and validate routing and provider payloads
   await runMigrations();
   const db = getDb();
   await db.insert(schema.users).values([
+    { id: 'ai-admin', role: 'admin', name: 'AI Admin', email: 'ai-admin@example.test', initials: 'AD' },
     { id: 'ai-lecturer-a', role: 'dosen', name: 'AI Lecturer A', email: 'ai-a@example.test', initials: 'AA' },
     { id: 'ai-lecturer-b', role: 'dosen', name: 'AI Lecturer B', email: 'ai-b@example.test', initials: 'AB' },
     { id: 'ai-student-a', role: 'mahasiswa', name: 'AI Student A', email: 'student-a@example.test', nim: '11111111', initials: 'SA' },
@@ -35,6 +36,7 @@ test('AI routes isolate lecturer data and validate routing and provider payloads
   ]);
   const yesterday = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
   await db.insert(schema.aiUsageDaily).values({ id: 'ai-student-a:student:ai-course:yesterday', lecturerId: 'ai-student-a', feature: 'student:ai-course', day: yesterday, requests: 8, estimatedTokens: 0, createdAt: now, updatedAt: now });
+  const adminSession = await createSession('ai-admin');
   const sessionA = await createSession('ai-lecturer-a');
   const sessionB = await createSession('ai-lecturer-b');
   const studentA = await createSession('ai-student-a');
@@ -46,23 +48,33 @@ test('AI routes isolate lecturer data and validate routing and provider payloads
   const headers = (token: string) => ({ 'X-Requested-With': 'LarasApp', Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' });
   const call = (token: string, path: string, init: RequestInit = {}) => fetch(`${base}${path}`, { ...init, headers: { ...headers(token), ...(init.headers ?? {}) } });
   try {
-    const settingsA = await call(sessionA.token, '/api/ai/settings');
-    const settingsBody = await settingsA.json() as { providers: { id: string }[] };
-    assert.deepEqual(settingsBody.providers.map((provider) => provider.id), ['builtin-gemini', 'ai-provider-a']);
-    for (const path of ['/api/ai/providers/ai-provider-b/models', '/api/ai/providers/ai-provider-b/test']) {
-      const response = await call(sessionA.token, path, path.endsWith('/test') ? { method: 'POST', body: '{}' } : {});
+    // Lecturers and students are forbidden from AI provider/settings/routing config routes
+    for (const tok of [sessionA.token, sessionB.token, studentA.token]) {
+      assert.equal((await call(tok, '/api/ai/settings')).status, 403);
+      assert.equal((await call(tok, '/api/ai/providers', { method: 'POST', body: '{}' })).status, 403);
+      assert.equal((await call(tok, '/api/ai/providers/ai-provider-a/models')).status, 403);
+      assert.equal((await call(tok, '/api/ai/providers/ai-provider-a/test', { method: 'POST', body: '{}' })).status, 403);
+      assert.equal((await call(tok, '/api/ai/routing', { method: 'PATCH', body: JSON.stringify({ defaultProviderId: 'builtin-gemini' }) })).status, 403);
+    }
+
+    const settingsAdmin = await call(adminSession.token, '/api/ai/settings');
+    assert.equal(settingsAdmin.status, 200);
+    const settingsBody = await settingsAdmin.json() as { providers: { id: string }[] };
+    assert.deepEqual(settingsBody.providers.map((provider) => provider.id), ['builtin-gemini', 'ai-provider-a', 'ai-provider-b']);
+    for (const path of ['/api/ai/providers/ai-provider-missing/models', '/api/ai/providers/ai-provider-missing/test']) {
+      const response = await call(adminSession.token, path, path.endsWith('/test') ? { method: 'POST', body: '{}' } : {});
       assert.equal(response.status, 404, path);
     }
-    const unknownKind = await call(sessionA.token, '/api/ai/providers', { method: 'POST', body: JSON.stringify({ name: 'Bad', kind: 'unknown', baseUrl: 'https://example.com', model: 'm', apiKey: 'x' }) });
+    const unknownKind = await call(adminSession.token, '/api/ai/providers', { method: 'POST', body: JSON.stringify({ name: 'Bad', kind: 'unknown', baseUrl: 'https://example.com', model: 'm', apiKey: 'x' }) });
     assert.equal(unknownKind.status, 400);
-    const queryUrl = await call(sessionA.token, '/api/ai/providers', { method: 'POST', body: JSON.stringify({ name: 'Bad', kind: 'openai-compatible', baseUrl: 'https://example.com/v1?key=x', model: 'm', apiKey: 'x' }) });
+    const queryUrl = await call(adminSession.token, '/api/ai/providers', { method: 'POST', body: JSON.stringify({ name: 'Bad', kind: 'openai-compatible', baseUrl: 'https://example.com/v1?key=x', model: 'm', apiKey: 'x' }) });
     assert.equal(queryUrl.status, 400);
 
-    assert.equal((await call(sessionA.token, '/api/ai/routing', { method: 'PATCH', body: JSON.stringify({ defaultProviderId: 'builtin-gemini' }) })).status, 200);
-    assert.equal((await call(sessionA.token, '/api/ai/routing', { method: 'PATCH', body: JSON.stringify({ defaultProviderId: null }) })).status, 200);
-    const cleared = await (await call(sessionA.token, '/api/ai/settings')).json() as { defaultProviderId: string | null };
+    assert.equal((await call(adminSession.token, '/api/ai/routing', { method: 'PATCH', body: JSON.stringify({ defaultProviderId: 'builtin-gemini' }) })).status, 200);
+    assert.equal((await call(adminSession.token, '/api/ai/routing', { method: 'PATCH', body: JSON.stringify({ defaultProviderId: null }) })).status, 200);
+    const cleared = await (await call(adminSession.token, '/api/ai/settings')).json() as { defaultProviderId: string | null };
     assert.equal(cleared.defaultProviderId, null);
-    assert.equal((await call(sessionA.token, '/api/ai/routing', { method: 'PATCH', body: JSON.stringify({ routing: { unknownFeature: { providerId: '', model: '' } } }) })).status, 400);
+    assert.equal((await call(adminSession.token, '/api/ai/routing', { method: 'PATCH', body: JSON.stringify({ routing: { unknownFeature: { providerId: '', model: '' } } }) })).status, 400);
 
     const badMode = await call(studentA.token, '/api/ai/student-help', { method: 'POST', body: JSON.stringify({ courseId: 'ai-course', mode: 'unknown', prompt: 'help' }) });
     assert.equal(badMode.status, 400);

@@ -13,7 +13,7 @@ test('OpenAI-compatible AI calls retry transient errors, honor aborts, skip 4xx 
   await runMigrations();
   try {
     const provider = await addAiProviderRecord({ ownerId: 'ai-service-owner', name: 'Test provider', kind: 'openai-compatible', baseUrl: 'https://service-test.example.net/v1', model: 'provider-model', apiKey: 'test-key' });
-    await updateAiRoutingRecord({ lecturerAssistant: { providerId: provider.id, model: 'selected-model' } }, 'ai-service-owner');
+    await updateAiRoutingRecord({ lecturerAssistant: { providerId: provider.id, model: 'selected-model' } });
     const lookup = async () => [{ address: '93.184.216.34', family: 4 } as never];
     const schema = { type: 'object', properties: { answer: { type: 'string' } } };
     let calls = 0;

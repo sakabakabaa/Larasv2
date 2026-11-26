@@ -19,6 +19,7 @@ test('Q&A reply verify scopes by (id, postId) and GET /api/roster/users scopes t
   const now = new Date();
 
   await db.insert(schema.users).values([
+    { id: 'qr-admin', role: 'admin', name: 'QR Admin', email: 'qr-admin@example.test', initials: 'AD' },
     { id: 'qr-lec-a', role: 'dosen', name: 'QR Lec A', email: 'qr-la@example.test', initials: 'LA' },
     { id: 'qr-lec-b', role: 'dosen', name: 'QR Lec B', email: 'qr-lb@example.test', initials: 'LB' },
     { id: 'qr-stu-a', role: 'mahasiswa', name: 'QR Stu A', email: 'qr-sa@example.test', nim: '44444441', initials: 'SA' },
@@ -120,7 +121,9 @@ test('Q&A reply verify scopes by (id, postId) and GET /api/roster/users scopes t
     },
   ]);
 
+  const adminSession = await createSession('qr-admin');
   const lecASession = await createSession('qr-lec-a');
+  const lecBSession = await createSession('qr-lec-b');
   const server = app.listen(0);
   const address = server.address();
   assert.ok(address && typeof address !== 'string');
@@ -156,21 +159,23 @@ test('Q&A reply verify scopes by (id, postId) and GET /api/roster/users scopes t
     const verifyBody = (await validVerify.json()) as { verifiedByInstructor: boolean };
     assert.equal(verifyBody.verifiedByInstructor, true);
 
-    // GET /api/roster/users returns only students and lecturers of caller's courses
-    const rosterRes = await call(lecASession.token, '/api/roster/users');
-    assert.equal(rosterRes.status, 200);
-    const rosterBody = (await rosterRes.json()) as {
+    // GET /api/roster/users moved to Admin; lecturers receive 403
+    assert.equal((await call(lecASession.token, '/api/roster/users')).status, 403);
+    const adminRosterRes = await call(adminSession.token, '/api/roster/users');
+    assert.equal(adminRosterRes.status, 200);
+    const rosterBody = (await adminRosterRes.json()) as {
       students: { id: string }[];
       lecturers: { id: string }[];
     };
-    assert.deepEqual(
-      rosterBody.students.map((s) => s.id),
-      ['qr-stu-a']
-    );
-    assert.deepEqual(
-      rosterBody.lecturers.map((l) => l.id),
-      ['qr-lec-a']
-    );
+    assert.deepEqual(rosterBody.students.map((s) => s.id).sort(), ['qr-stu-a', 'qr-stu-b']);
+    assert.deepEqual(rosterBody.lecturers.map((l) => l.id).sort(), ['qr-lec-a', 'qr-lec-b']);
+
+    // Lecturers read course-scoped student roster via GET /api/courses/:courseId/students
+    const courseStudentsRes = await call(lecASession.token, '/api/courses/qr-course-a/students');
+    assert.equal(courseStudentsRes.status, 200);
+    const courseStudentsBody = (await courseStudentsRes.json()) as { students: { id: string }[] };
+    assert.deepEqual(courseStudentsBody.students.map((s) => s.id), ['qr-stu-a']);
+    assert.equal((await call(lecBSession.token, '/api/courses/qr-course-a/students')).status, 403);
   } finally {
     await new Promise<void>((resolve, reject) => server.close((err) => (err ? reject(err) : resolve())));
     await closeDatabase();
