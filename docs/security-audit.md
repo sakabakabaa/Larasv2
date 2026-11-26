@@ -101,7 +101,7 @@ Audited `server.ts` route registrations on 2026-11-26. Route-level auth and role
 | `POST /api/ai/file-suggestions` | Required | Lecturer | Caller / role scope in handler | Pass |
 | `POST /api/ai/student-help` | Required | Handler checks role | Caller / role scope in handler | Pass |
 | `GET /api/audit` | Required | Lecturer | Caller / role scope in handler | Pass |
-| `POST /api/audit` | Required | Handler checks role | Caller / role scope in handler | Pass |
+| `POST /api/audit` | Required | Lecturer | Caller / role scope in handler | Pass |
 | `GET /{*path}` | Public | N/A | N/A | Pass |
 
 ## Non-trivial scope notes

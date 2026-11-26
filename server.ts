@@ -3660,26 +3660,32 @@ app.get('/api/audit', requireAuth, requireDosen, async (_req, res, next) => {
   }
 });
 
-app.post('/api/audit', requireAuth, async (req: AuthedRequest, res, next) => {
+app.post('/api/audit', requireAuth, requireDosen, async (req: AuthedRequest, res, next) => {
   try {
     const user = req.authUser!;
-    const { category, action, target, targetId, details } = req.body as {
+    const { category, action, target, details } = req.body as {
       category?: auditRepo.AuditCategory;
       action?: string;
       target?: string;
-      targetId?: string;
       details?: string;
     };
-    if (!action) return res.status(400).json({ error: 'Action is required.' });
+    const trimmedAction = typeof action === 'string' ? action.trim() : '';
+    if (!trimmedAction) return res.status(400).json({ error: 'Action is required.' });
+    if (category === 'grades' || category === 'ai' || category === 'live_class') {
+      return res.status(403).json({ error: 'Grade, AI, and live-class audit logs are server-managed.' });
+    }
+    if (category !== 'auth' && category !== 'roster' && category !== 'support') {
+      return res.status(400).json({ error: 'Invalid audit category.' });
+    }
     const entry = await auditRepo.appendAudit({
-      category: category || 'grades',
+      category,
       actorId: user.id,
       actorName: user.name,
       actorRole: user.role,
-      action,
-      target: target || '',
-      targetId: targetId ?? null,
-      details: details || '',
+      action: trimmedAction.slice(0, 200),
+      target: typeof target === 'string' ? target.trim().slice(0, 200) : '',
+      targetId: null,
+      details: typeof details === 'string' ? details.trim().slice(0, 2000) : '',
     });
     res.json({ entry });
   } catch (err) {
