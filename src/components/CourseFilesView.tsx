@@ -591,7 +591,7 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
         className={`bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl shadow-xs overflow-hidden flex flex-col ${windowHeightClass}`}
       >
         {/* 1. FINDER TOP TOOLBAR */}
-        <div className="bg-[#F6F7F9] border-b border-[var(--border-subtle)] px-3 py-2 flex flex-wrap items-center justify-between gap-2 shrink-0">
+        <div className="bg-[var(--bg-surface-2)] border-b border-[var(--border-subtle)] px-3 py-2 flex flex-wrap items-center justify-between gap-2 shrink-0">
           {/* Left: Sidebar Toggle + History Back/Forward + Location Title */}
           <div className="flex items-center gap-2 min-w-0">
             <button
@@ -751,7 +751,7 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
         <div className="flex-1 min-h-0 flex overflow-hidden">
           {/* LEFT FINDER SIDEBAR */}
           {sidebarOpen && (
-            <aside className="w-52 shrink-0 bg-[#F3F4F6]/80 border-r border-[var(--border-subtle)] overflow-y-auto flex flex-col p-2.5 gap-4 select-none">
+            <aside className="w-52 shrink-0 bg-[var(--bg-surface-2)]/80 border-r border-[var(--border-subtle)] overflow-y-auto flex flex-col p-2.5 gap-4 select-none">
             {/* Favorites */}
             <div className="space-y-0.5">
               <p className="px-2 pb-1 text-[11px] font-semibold text-[var(--text-ink-3)]">Favorites</p>
@@ -769,7 +769,7 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
               />
               <SidebarItem
                 active={location.kind === 'starred'}
-                icon={<Star className="w-3.5 h-3.5 text-amber-500" />}
+                icon={<Star className="w-3.5 h-3.5 text-[var(--semantic-warning)]" />}
                 label="Starred"
                 onClick={() => pushNav({ kind: 'starred' }, null)}
               />
@@ -1047,7 +1047,7 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
 
                 {/* Rightmost Miller Preview Column when a file is selected and preview is enabled */}
                 {inspectorOpen && selectedFile && (
-                  <div className="w-72 shrink-0 p-5 bg-[#FAFAFB] flex flex-col items-center text-center overflow-y-auto">
+                  <div className="w-72 shrink-0 p-5 bg-[var(--bg-surface-2)] flex flex-col items-center text-center overflow-y-auto">
                     <MacFileIcon kind={selectedFile.kind} size="lg" />
                     <p className="text-sm font-semibold text-[var(--text-ink)] mt-3 break-all">
                       {selectedFile.name}
@@ -1160,7 +1160,7 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
                           isDrop
                             ? 'bg-[var(--brand-tint)] ring-2 ring-[var(--brand-action)]'
                             : isSelected
-                            ? 'bg-[var(--brand-tint-soft)] ring-1 ring-indigo-300'
+                            ? 'bg-[var(--brand-tint-soft)] ring-1 ring-[var(--brand-action)]/40'
                             : 'hover:bg-[var(--bg-surface-3)]/80'
                         }`}
                       >
@@ -1216,14 +1216,14 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
                         onContextMenu={(e) => openContextMenu(e, { type: 'file', id: file.id })}
                         className={`group p-3 rounded-xl flex flex-col items-center text-center cursor-pointer select-none transition-colors ${
                           isSelected
-                            ? 'bg-[var(--brand-tint-soft)] ring-1 ring-indigo-300'
+                            ? 'bg-[var(--brand-tint-soft)] ring-1 ring-[var(--brand-action)]/40'
                             : 'hover:bg-[var(--bg-surface-3)]/80'
                         }`}
                       >
                         <div className="relative">
                           <MacFileIcon kind={file.kind} size="md" />
                           {file.starred && (
-                            <Star className="w-3.5 h-3.5 text-amber-500 fill-amber-400 absolute -top-1 -right-2" />
+                            <Star className="w-3.5 h-3.5 text-[var(--semantic-warning)] fill-[var(--semantic-warning)] absolute -top-1 -right-2" />
                           )}
                         </div>
                         {renaming?.type === 'file' && renaming.id === file.id ? (
@@ -1272,7 +1272,7 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
               /* ===================================================== */
               <div className="flex-1 overflow-auto">
                 <table className="w-full text-left text-xs border-collapse">
-                  <thead className="sticky top-0 z-10 bg-[#FAFAFB] border-b border-[var(--border-subtle)] text-[11px] font-medium text-[var(--text-ink-3)] select-none">
+                  <thead className="sticky top-0 z-10 bg-[var(--bg-surface-2)] border-b border-[var(--border-subtle)] text-[11px] font-medium text-[var(--text-ink-3)] select-none">
                     <tr>
                       <th className="py-2 pl-4 pr-2 font-medium">
                         <button
@@ -1364,10 +1364,10 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
                           }}
                           className={`border-b border-[var(--border-subtle)] cursor-pointer select-none transition-colors ${
                             isDrop
-                              ? 'bg-[var(--brand-tint)]/80 outline-2 -outline-offset-2 outline-indigo-500'
+                              ? 'bg-[var(--brand-tint)]/80 outline-2 -outline-offset-2 outline-[var(--brand-action)]'
                               : isSelected
                               ? 'bg-[var(--brand-action)] text-white'
-                              : 'odd:bg-white even:bg-gray-50/40 hover:bg-[var(--bg-surface-3)]/70 text-[var(--text-ink)]'
+                              : 'odd:bg-[var(--bg-surface)] even:bg-[var(--bg-surface-2)]/50 hover:bg-[var(--bg-surface-3)]/70 text-[var(--text-ink)]'
                           }`}
                         >
                           <td className="py-2 pl-4 pr-2">
@@ -1426,7 +1426,7 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
                               isSelected ? 'text-white/85' : 'text-[var(--text-ink-3)]'
                             }`}
                           >
-                            —
+                            -
                           </td>
                           <td className="py-2 pr-3 pl-1 text-right">
                             <button
@@ -1468,7 +1468,7 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
                           className={`border-b border-[var(--border-subtle)] cursor-pointer select-none transition-colors ${
                             isSelected
                               ? 'bg-[var(--brand-action)] text-white'
-                              : 'odd:bg-white even:bg-gray-50/40 hover:bg-[var(--bg-surface-3)]/70 text-[var(--text-ink)]'
+                              : 'odd:bg-[var(--bg-surface)] even:bg-[var(--bg-surface-2)]/50 hover:bg-[var(--bg-surface-3)]/70 text-[var(--text-ink)]'
                           }`}
                         >
                           <td className="py-2 pl-4 pr-2">
@@ -1493,7 +1493,9 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
                               {file.starred && (
                                 <Star
                                   className={`w-3 h-3 shrink-0 ${
-                                    isSelected ? 'text-amber-300 fill-amber-300' : 'text-amber-500 fill-amber-400'
+                                    isSelected
+                                      ? 'text-[var(--on-brand)] fill-[var(--on-brand)]'
+                                      : 'text-[var(--semantic-warning)] fill-[var(--semantic-warning)]'
                                   }`}
                                 />
                               )}
@@ -1576,7 +1578,7 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
 
           {/* RIGHT FINDER PREVIEW / INSPECTOR PANE */}
           {inspectorOpen && (
-            <aside className="w-72 xl:w-80 shrink-0 bg-[#FAFAFB] border-l border-[var(--border-subtle)] overflow-y-auto flex flex-col">
+            <aside className="w-72 xl:w-80 shrink-0 bg-[var(--bg-surface-2)] border-l border-[var(--border-subtle)] overflow-y-auto flex flex-col">
               {selectedFile ? (
                 <div className="p-4 space-y-4">
                   {/* Top Preview Header */}
@@ -1612,10 +1614,10 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
                         onClick={() => toggleFileStar(selectedFile.id)}
                         aria-label="Toggle star"
                         className={`p-1.5 rounded-lg border bg-[var(--bg-surface)] hover:bg-[var(--bg-surface-2)] ${
-                          selectedFile.starred ? 'border-[var(--semantic-warning)]/30 text-amber-500' : 'border-[var(--border-subtle)] text-[var(--text-ink-3)]'
+                          selectedFile.starred ? 'border-[var(--semantic-warning)]/30 text-[var(--semantic-warning)]' : 'border-[var(--border-subtle)] text-[var(--text-ink-3)]'
                         }`}
                       >
-                        <Star className={`w-3.5 h-3.5 ${selectedFile.starred ? 'fill-amber-400' : ''}`} />
+                        <Star className={`w-3.5 h-3.5 ${selectedFile.starred ? 'fill-[var(--semantic-warning)]' : ''}`} />
                       </button>
                     </div>
                   </div>
@@ -1650,7 +1652,7 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
                           onClick={() => toggleFileAIContext(selectedFile.id)}
                           className={`text-xs font-medium transition-colors ${
                             selectedFile.attachedToAI
-                              ? 'text-[var(--semantic-success)] hover:text-emerald-800'
+                              ? 'text-[var(--semantic-success)] hover:opacity-80'
                               : 'text-[var(--text-ink-3)] hover:text-[var(--text-ink)]'
                           }`}
                         >
@@ -1678,7 +1680,7 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
                             title={t.label}
                             className={`inline-flex items-center gap-1.5 px-2 py-1 rounded-md text-[11px] transition-colors ${
                               active
-                                ? 'bg-[#14181f] dark:bg-[#272e38] dark:border dark:border-[var(--border-strong)] text-white font-medium'
+                                ? 'bg-[var(--control-dark)] dark:bg-[var(--bg-surface-3)] dark:border dark:border-[var(--border-strong)] text-[var(--on-control-dark)] font-medium'
                                 : 'bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-3)]'
                             }`}
                           >
@@ -1870,7 +1872,7 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
         </div>
 
         {/* 3. FINDER BOTTOM PATH BAR & STATUS BAR */}
-        <div className="bg-[#F6F7F9] border-t border-[var(--border-subtle)] px-3.5 py-1.5 flex items-center justify-between gap-4 text-[11px] text-[var(--text-ink-2)] shrink-0 select-none">
+        <div className="bg-[var(--bg-surface-2)] border-t border-[var(--border-subtle)] px-3.5 py-1.5 flex items-center justify-between gap-4 text-[11px] text-[var(--text-ink-2)] shrink-0 select-none">
           {/* Interactive Path Bar (drop files on parent segments to move up!) */}
           <nav className="flex items-center gap-1 overflow-x-auto min-w-0" aria-label="Folder path">
             <button
@@ -2090,7 +2092,7 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
                             title={t.label}
                             onClick={() => toggleFileTag(targetFile.id, t.color)}
                             className={`w-4 h-4 rounded-full ${t.dotClass} transition-transform hover:scale-110 ${
-                              active ? 'ring-2 ring-offset-1 ring-gray-800' : ''
+                              active ? 'ring-2 ring-offset-1 ring-[var(--text-ink)]' : ''
                             }`}
                           />
                         );
@@ -2146,14 +2148,14 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
       {/* QUICK LOOK MODAL (Spacebar / Double-Click File) */}
       {quickLookFile && (
         <div
-          className="fixed inset-0 z-50 bg-gray-900/45 backdrop-blur-xs flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-[var(--scrim)] backdrop-blur-xs flex items-center justify-center p-4"
           onClick={() => setQuickLookFileId(null)}
         >
           <div
             className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl shadow-2xl max-w-2xl w-full max-h-[84vh] flex flex-col overflow-hidden"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="px-5 py-3.5 bg-[#F6F7F9] border-b border-[var(--border-subtle)] flex items-center justify-between gap-3">
+            <div className="px-5 py-3.5 bg-[var(--bg-surface-2)] border-b border-[var(--border-subtle)] flex items-center justify-between gap-3">
               <div className="flex items-center gap-2.5 min-w-0">
                 <MacFileIcon kind={quickLookFile.kind} size="sm" />
                 <div className="min-w-0">
@@ -2234,7 +2236,7 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
       {/* MOVE TO FOLDER MODAL */}
       {moveTargetFile && (
         <div
-          className="fixed inset-0 z-50 bg-gray-900/40 backdrop-blur-xs flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-[var(--scrim)] backdrop-blur-xs flex items-center justify-center p-4"
           onClick={() => setMoveTargetFile(null)}
         >
           <div
@@ -2295,7 +2297,7 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
       {/* UPLOAD MODAL */}
       {uploadOpen && role === 'dosen' && (
         <div
-          className="fixed inset-0 z-50 bg-gray-900/40 backdrop-blur-xs flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-[var(--scrim)] backdrop-blur-xs flex items-center justify-center p-4"
           onClick={() => setUploadOpen(false)}
         >
           <div
@@ -2426,8 +2428,8 @@ const SidebarItem: React.FC<{
     onClick={onClick}
     className={`w-full px-2 py-1.5 rounded-md flex items-center justify-between gap-2 text-xs transition-colors ${
       active
-        ? 'bg-gray-900/10 text-gray-950 font-semibold'
-        : 'text-[var(--text-ink-2)] hover:bg-gray-900/5'
+        ? 'bg-[var(--bg-surface-3)] text-[var(--text-ink)] font-semibold'
+        : 'text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-3)]/60'
     }`}
   >
     <span className="flex items-center gap-2 min-w-0">

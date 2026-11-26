@@ -629,9 +629,9 @@ export const CourseRosterTab: React.FC<{ course: Course }> = ({ course }) => {
             <div className="p-4 rounded-xl bg-[var(--semantic-success-tint)] border border-[var(--semantic-success)]/30 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
-                  <p className="text-xs font-semibold text-emerald-950 flex items-center gap-1.5">
+                  <p className="text-xs font-semibold text-[var(--semantic-success)] flex items-center gap-1.5">
                     <CheckCircle2 className="w-4 h-4 text-[var(--semantic-success)]" />
-                    One-Time Passwords ({issuedPasswords.length}) — Shown Once Only
+                    One-Time Passwords ({issuedPasswords.length}) - Shown Once Only
                   </p>
                   <p className="text-[11px] text-[var(--semantic-success)] mt-0.5">
                     Download this CSV now. Passwords are stored hashed on the server and cannot be viewed again.
@@ -641,7 +641,7 @@ export const CourseRosterTab: React.FC<{ course: Course }> = ({ course }) => {
                   <button
                     type="button"
                     onClick={handleDownloadPasswordsCsv}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-emerald-700 text-white hover:bg-emerald-800"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-[var(--semantic-success-solid)] text-[var(--on-success-solid)] hover:bg-[var(--semantic-success-solid-hover)]"
                   >
                     <Download className="w-3.5 h-3.5" />
                     Download CSV
@@ -665,7 +665,7 @@ export const CourseRosterTab: React.FC<{ course: Course }> = ({ course }) => {
                       <th className="py-1.5 px-3 font-medium">One-Time Password</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-emerald-100/70">
+                  <tbody className="divide-y divide-[var(--semantic-success)]/20">
                     {issuedPasswords.slice(0, 50).map((entry, i) => (
                       <tr key={`${entry.nim}-${i}`}>
                         <td className="py-1.5 px-3 font-mono text-[var(--text-ink)]">{entry.nim}</td>
@@ -701,7 +701,7 @@ export const CourseRosterTab: React.FC<{ course: Course }> = ({ course }) => {
                 type="button"
                 disabled={bulkBusy}
                 onClick={handleVerifyUncertainRows}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-rose-700 text-white hover:bg-rose-800 disabled:opacity-50"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-[var(--bg-surface)] border border-[var(--border-strong)] text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] disabled:opacity-50"
               >
                 <RefreshCw className="w-3.5 h-3.5" />
                 Verify & Retry Uncertain Rows
@@ -724,7 +724,7 @@ export const CourseRosterTab: React.FC<{ course: Course }> = ({ course }) => {
                 type="button"
                 disabled={bulkBusy}
                 onClick={handleReissueStrandedBatch}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-amber-700 text-white hover:bg-amber-800 disabled:opacity-50"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-[var(--semantic-warning-solid)] text-[var(--on-warning-solid)] hover:bg-[var(--semantic-warning-solid-hover)] disabled:opacity-50"
               >
                 <RotateCcw className="w-3.5 h-3.5" />
                 Reissue Stranded Passwords
@@ -1028,12 +1028,12 @@ export const CourseRosterTab: React.FC<{ course: Course }> = ({ course }) => {
                               className={`px-2.5 py-1 rounded-md text-xs font-medium capitalize transition-colors ${
                                 currentStatus === st
                                   ? st === 'present'
-                                    ? 'bg-emerald-600 text-white'
+                                    ? 'bg-[var(--semantic-success-solid)] text-[var(--on-success-solid)]'
                                     : st === 'late'
-                                    ? 'bg-amber-600 text-white'
+                                    ? 'bg-[var(--semantic-warning-solid)] text-[var(--on-warning-solid)]'
                                     : st === 'absent'
-                                    ? 'bg-rose-600 text-white'
-                                    : 'bg-[var(--brand-action)] text-white'
+                                    ? 'bg-[var(--semantic-danger-solid)] text-[var(--on-danger-solid)]'
+                                    : 'bg-[var(--brand-action)] text-[var(--on-brand)]'
                                   : 'bg-[var(--bg-surface-3)] text-[var(--text-ink-2)] hover:bg-[var(--border-strong)]'
                               }`}
                             >
@@ -1053,7 +1053,7 @@ export const CourseRosterTab: React.FC<{ course: Course }> = ({ course }) => {
 
       {/* Per-Course Student Profile Modal */}
       {profileStudent && (
-        <div className="fixed inset-0 z-50 bg-gray-900/40 backdrop-blur-xs flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-[var(--scrim)] backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl shadow-xl max-w-md w-full p-6 space-y-4">
             <div className="flex items-start justify-between gap-3">
               <div>
