@@ -27,6 +27,7 @@ import {
   formatFullDate,
   formatLiveClock,
   getGreeting,
+  greetingName,
 } from '../utils/formatters';
 import {
   EmptyState,
@@ -115,7 +116,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
     refreshWorkspace,
   } = useLMS();
 
-  const firstName = (authUser?.name ?? 'User').split(' ')[0];
+  const firstName = greetingName(authUser?.name);
 
   const [now, setNow] = useState<Date>(() => new Date());
   useEffect(() => {

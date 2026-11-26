@@ -147,3 +147,17 @@ export function formatFocusHMS(sec: number): string {
   return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
 }
 
+
+const NAME_TITLES = new Set(['dr', 'drs', 'dra', 'prof', 'ir', 'h', 'hj', 'mr', 'mrs', 'ms']);
+
+/** Name used in greetings: keeps leading titles but only the first real name ("Dr. Elena Rostova" becomes "Dr. Elena"). */
+export function greetingName(fullName: string | undefined | null): string {
+  const parts = (fullName ?? '').trim().split(/\s+/).filter(Boolean);
+  if (!parts.length) return 'User';
+  const out: string[] = [];
+  for (const part of parts) {
+    out.push(part);
+    if (!NAME_TITLES.has(part.toLowerCase().replace(/\./g, ''))) break;
+  }
+  return out.join(' ');
+}
