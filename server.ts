@@ -266,7 +266,7 @@ app.get('/api/health', async (_req, res) => {
       aiConfigured: Boolean(process.env.GEMINI_API_KEY),
     });
   } catch (err) {
-    console.error('Health check failed:', err);
+    console.error('Health check failed.');
     res.status(503).json({
       status: 'degraded',
       db: 'error',
@@ -3409,7 +3409,7 @@ app.use('/api', (err: unknown, _req: Request, res: Response, _next: NextFunction
   if (err && typeof err === 'object' && 'type' in err && err.type === 'entity.too.large') {
     return res.status(413).json({ error: 'Request body is too large.' });
   }
-  console.error('API error:', err);
+  console.error('API request failed.');
   res.status(500).json({ error: 'An unexpected server error occurred. Please try again.' });
 });
 
@@ -3525,7 +3525,7 @@ export { app };
 
 if (process.env.NODE_ENV !== 'test') {
   startServer().catch((err) => {
-    console.error('Fatal server startup error:', err);
+    console.error('Fatal server startup error.');
     process.exit(1);
   });
 }

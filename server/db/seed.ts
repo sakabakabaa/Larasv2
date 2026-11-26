@@ -716,7 +716,7 @@ if (isDirectExecution) {
     console.log(res.reason);
     await closeDatabase();
   })().catch((err) => {
-    console.error('Seed failed:', err);
+    console.error('Seed failed.');
     process.exit(1);
   });
 }

@@ -10,19 +10,17 @@ export interface Mailer {
 }
 
 /**
- * Default pluggable mailer for development: logs outbound transactional email links
- * to the server console without persisting secrets or leaking tokens in API responses.
+ * Default pluggable mailer for development. Message contents can contain credentials,
+ * reset links, or verification tokens, so only a generic status is logged.
  */
 class ConsoleDevMailer implements Mailer {
   async sendMail(message: MailMessage): Promise<void> {
     if (process.env.NODE_ENV === 'production') {
       // In production, operators should register a real SMTP/API transport via setMailer().
-      console.warn(`[mailer] No production mailer configured; message to ${message.to} (${message.subject}) not delivered.`);
+      console.warn('[mailer] No production mailer configured; message not delivered.');
       return;
     }
-    console.info(
-      `\n[mailer:dev] To: ${message.to}\n[mailer:dev] Subject: ${message.subject}\n${message.text}\n`
-    );
+    console.info('[mailer:dev] Message generated.');
   }
 }
 
