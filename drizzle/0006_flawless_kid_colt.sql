@@ -1,0 +1,2 @@
+DROP INDEX "idempotency_actor_request_uq";--> statement-breakpoint
+CREATE UNIQUE INDEX "idempotency_actor_request_method_path_uq" ON "idempotency_keys" USING btree ("actor_scope","request_id","method","path");

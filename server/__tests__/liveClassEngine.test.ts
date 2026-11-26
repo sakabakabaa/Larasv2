@@ -169,17 +169,19 @@ test('live answer writes reject stale revisions and preserve both server and cli
   const stale = await liveRepo.saveLiveAnswerRecord('live-session', 'live-student', { q: 'client version' }, 0);
   assert.deepEqual(stale.conflict, { current: { q: 'server version' }, revision: 1 });
   assert.equal((await db.select().from(liveAttempts))[0].revision, 1);
-  await saveIdempotencyResult({ actorScope: 'user:live-student', requestId: 'live-request', method: 'POST', path: '/api/live-sessions/live-session/answer', statusCode: 200, responseBody: { revision: 1 } });
-  assert.deepEqual(await findIdempotencyResult('user:live-student', 'live-request', 'POST', '/api/live-sessions/live-session/answer'), { statusCode: 200, responseBody: { revision: 1 } });
+  await saveIdempotencyResult({ actorScope: 'user:live-student', requestId: 'live-request', method: 'POST', path: '/api/live-sessions/live-session/answer', requestHash: 'fixture-hash', statusCode: 200, responseBody: { revision: 1 } });
+  assert.deepEqual(await findIdempotencyResult('user:live-student', 'live-request', 'POST', '/api/live-sessions/live-session/answer', 'fixture-hash'), { statusCode: 200, responseBody: { revision: 1 }, requestHash: 'fixture-hash' });
   let mutations = 0;
-  const invoke = () => new Promise<{ replay: string | undefined; body: unknown }>((resolve, reject) => {
+  const invoke = (path = '/api/live-sessions/live-session/answer', body: unknown = { q: 'one' }) => new Promise<{ replay: string | undefined; body: unknown; status: number }>((resolve, reject) => {
     let replay: string | undefined;
-    const response = { statusCode: 200, setHeader: (name: string, value: string) => { if (name === 'X-Idempotent-Replay') replay = value; }, status: (code: number) => { response.statusCode = code; return response; }, json: (body: unknown) => { resolve({ replay, body }); return response; } } as unknown as Response;
-    const request = { method: 'POST', originalUrl: '/api/live-sessions/live-session/answer', headers: { 'x-request-id': 'middleware-replay' }, body: {}, ip: '127.0.0.1', authUser: { id: 'live-student' } } as unknown as Parameters<typeof idempotencyMiddleware>[0];
+    const response = { statusCode: 200, setHeader: (name: string, value: string) => { if (name === 'X-Idempotent-Replay') replay = value; }, status: (code: number) => { response.statusCode = code; return response; }, json: (body: unknown) => { resolve({ replay, body, status: response.statusCode }); return response; } } as unknown as Response;
+    const request = { method: 'POST', originalUrl: path, headers: { 'x-request-id': 'middleware-replay' }, body, ip: '127.0.0.1', authUser: { id: 'live-student' } } as unknown as Parameters<typeof idempotencyMiddleware>[0];
     idempotencyMiddleware(request, response, (error?: unknown) => { if (error) { reject(error); return; } mutations++; response.statusCode = 200; response.json({ mutation: mutations }); });
   });
-  assert.deepEqual(await invoke(), { replay: undefined, body: { mutation: 1 } });
+  assert.deepEqual(await invoke(), { replay: undefined, body: { mutation: 1 }, status: 200 });
   await new Promise((resolve) => setTimeout(resolve, 10));
-  assert.deepEqual(await invoke(), { replay: 'true', body: { mutation: 1 } });
-  assert.equal(mutations, 1);
+  assert.deepEqual(await invoke(), { replay: 'true', body: { mutation: 1 }, status: 200 });
+  assert.deepEqual(await invoke('/api/live-sessions/live-session/answer', { q: 'different' }), { replay: undefined, body: { code: 'idempotency_conflict', error: 'Request ID was already used with different request data.' }, status: 409 });
+  assert.deepEqual(await invoke('/api/live-sessions/other-session/answer', { q: 'one' }), { replay: undefined, body: { mutation: 2 }, status: 200 });
+  assert.equal(mutations, 2);
 });

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { NextFunction, Request, Response } from 'express';
 import {
   findIdempotencyResult,
@@ -58,10 +59,15 @@ export function idempotencyMiddleware(
     return;
   }
 
+  const requestHash = createHash('sha256').update(JSON.stringify(req.body ?? null)).digest('hex');
   const actorScope = req.authUser?.id ? `user:${req.authUser.id}` : `anon:${req.ip || 'unknown'}`;
 
-  findIdempotencyResult(actorScope, requestId, req.method, req.originalUrl)
+  findIdempotencyResult(actorScope, requestId, req.method, req.originalUrl, requestHash)
     .then((cached) => {
+      if (cached && cached.requestHash !== requestHash) {
+        res.status(409).json({ code: 'idempotency_conflict', error: 'Request ID was already used with different request data.' });
+        return;
+      }
       if (cached) {
         res.setHeader('X-Idempotent-Replay', 'true');
         res.status(cached.statusCode).json(cached.responseBody);
@@ -79,6 +85,7 @@ export function idempotencyMiddleware(
             requestId,
             method: req.method,
             path: req.originalUrl,
+            requestHash,
             statusCode: res.statusCode,
             responseBody: body,
           }).catch((err) => {
