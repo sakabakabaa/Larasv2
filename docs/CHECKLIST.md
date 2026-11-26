@@ -246,8 +246,8 @@ Spec: [ADMIN-ROLE-PLAN.md](ADMIN-ROLE-PLAN.md)
 - [x] Eliminate binary `!== 'dosen'` fallbacks on server and client (35 files), isolate un-impersonated `admin` from grades/submissions (403), and wire Admin sidebar (`Beranda`, `Dukungan`, `Pengguna`, `AI & Penyedia`, `Audit`, `Galat`, `Pengaturan`)
 
 ### P2: Two-mode impersonation, step-up auth, and credential revert
-- [ ] Migration `0010` (`sessions` impersonation + `step_up_verified_at` columns, `credential_change_notices` 24h revert table) and `req.authActor` vs `req.authUser` split
-- [ ] Server impersonation engine (`Lihat` read-only default blocking mutations with 403, `Kendali penuh` with step-up password + reason + 15m default timer, 5m step-up TTL for credential/status edits, `acted_by_admin` stamping, email notices + 24h revert link)
+- [x] Migration `0010` (`sessions` impersonation + `step_up_verified_at` columns, `credential_change_notices` 24h revert table, `acted_by_admin` stamps on `submissions`/`chat_messages`/`guest_support_messages`) and `req.authActor` vs `req.authUser` split
+- [~] Server impersonation engine (`Lihat` read-only guard blocking mutations with `403 IMPERSONATION_READ_ONLY`, `Kendali penuh` internal state transitions with step-up + reason + 15m default timer, 5m step-up TTL checks, per-request expiry `409 IMPERSONATION_EXPIRED` / auto-exit, idempotency actor scoping, WebSocket read-only/expiry enforcement, `IMPERSONATION_ENABLED` flag, and `AsyncLocalStorage` `acted_by_admin` stamping; P2.3 HTTP routes + email notices/24h revert endpoint pending)
 - [ ] Client fixed `ImpersonationBar` (`z-[80]`, `--impersonation-bar-h`, countdown, upgrade/exit) above all modals/drawers + `BroadcastChannel` sync + `swrCache` reset
 
 ### P3: CRM dashboard, User 360, and ticket pipeline

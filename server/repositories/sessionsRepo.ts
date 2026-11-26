@@ -1,5 +1,6 @@
 import { and, eq, gt, or, sql } from 'drizzle-orm';
 import { getDb } from '../db/client.ts';
+import { isImpersonationEnabled } from '../config.ts';
 import {
   emailVerificationTokens,
   idempotencyKeys,
@@ -7,6 +8,7 @@ import {
   sessions,
   users,
 } from '../db/schema.ts';
+import { appendAudit } from './auditRepo.ts';
 import { generateSecureToken, hashPassword, sha256Hex } from '../security.ts';
 import { mapUserRow, ServerUser } from './usersRepo.ts';
 
@@ -16,6 +18,15 @@ export const SESSION_ROTATION_GRACE_MS = 30 * 1000; // 30s overlap for parallel 
 export const RESET_TOKEN_TTL_MS = 30 * 60 * 1000; // 30 minutes
 export const EMAIL_VERIFY_TOKEN_TTL_MS = 30 * 60 * 1000; // 30 minutes
 
+export interface SessionImpersonationState {
+  targetUserId: string;
+  mode: 'view' | 'full';
+  reason: string;
+  ticketRef: string | null;
+  startedAt: Date;
+  expiresAt: Date;
+}
+
 export interface ServerSession {
   id: string;
   token: string;
@@ -23,6 +34,30 @@ export interface ServerSession {
   createdAt: Date;
   lastRenewedAt: Date;
   expiresAt: Date;
+  impersonation?: SessionImpersonationState | null;
+  stepUpVerifiedAt?: Date | null;
+}
+
+export interface ResolvedSessionImpersonation {
+  active: true;
+  mode: 'view' | 'full';
+  reason: string;
+  ticketRef: string | null;
+  startedAt: Date;
+  expiresAt: Date;
+  targetUser: ServerUser;
+}
+
+export interface GetAndRenewSessionResult {
+  session: ServerSession;
+  /** Effective user (impersonated target during active impersonation, else real actor) */
+  user: ServerUser;
+  /** Real authenticated session owner (always the signed-in user / admin) */
+  actor: ServerUser;
+  rotated: boolean;
+  impersonation: ResolvedSessionImpersonation | null;
+  impersonationExpired: boolean;
+  impersonationEnded: boolean;
 }
 
 export interface ResetTokenRecord {
@@ -70,13 +105,94 @@ export async function createSession(
     updatedAt: now,
   });
 
-  return { id, token: rawToken, userId, createdAt: now, lastRenewedAt: now, expiresAt };
+  return {
+    id,
+    token: rawToken,
+    userId,
+    createdAt: now,
+    lastRenewedAt: now,
+    expiresAt,
+    impersonation: null,
+    stepUpVerifiedAt: null,
+  };
+}
+
+export async function clearSessionImpersonationColumns(
+  sessionId: string,
+  now: Date = new Date()
+): Promise<{
+  cleared: boolean;
+  previousTargetUserId: string | null;
+  previousMode: 'view' | 'full' | null;
+  previousStartedAt: Date | null;
+}> {
+  const db = getDb();
+  const [prev] = await db
+    .select({
+      impersonatingUserId: sessions.impersonatingUserId,
+      impersonationMode: sessions.impersonationMode,
+      impersonationStartedAt: sessions.impersonationStartedAt,
+    })
+    .from(sessions)
+    .where(and(eq(sessions.id, sessionId), sql`${sessions.impersonatingUserId} IS NOT NULL`))
+    .limit(1);
+
+  if (!prev) {
+    return {
+      cleared: false,
+      previousTargetUserId: null,
+      previousMode: null,
+      previousStartedAt: null,
+    };
+  }
+
+  const updated = await db
+    .update(sessions)
+    .set({
+      impersonatingUserId: null,
+      impersonationMode: null,
+      impersonationReason: null,
+      impersonationTicketRef: null,
+      impersonationStartedAt: null,
+      impersonationExpiresAt: null,
+      updatedAt: now,
+    })
+    .where(and(eq(sessions.id, sessionId), sql`${sessions.impersonatingUserId} IS NOT NULL`))
+    .returning({ id: sessions.id });
+
+  return {
+    cleared: updated.length > 0,
+    previousTargetUserId: prev.impersonatingUserId,
+    previousMode: (prev.impersonationMode as 'view' | 'full' | null) ?? null,
+    previousStartedAt: prev.impersonationStartedAt ?? null,
+  };
+}
+
+export async function clearImpersonationsForTarget(
+  targetUserId: string,
+  now: Date = new Date()
+): Promise<number> {
+  const db = getDb();
+  const cleared = await db
+    .update(sessions)
+    .set({
+      impersonatingUserId: null,
+      impersonationMode: null,
+      impersonationReason: null,
+      impersonationTicketRef: null,
+      impersonationStartedAt: null,
+      impersonationExpiresAt: null,
+      updatedAt: now,
+    })
+    .where(eq(sessions.impersonatingUserId, targetUserId))
+    .returning({ id: sessions.id });
+  return cleared.length;
 }
 
 export async function getAndRenewSession(
   rawToken: string | undefined,
   options?: { now?: Date; renewIntervalMs?: number; onDeactivated?: () => void }
-): Promise<{ session: ServerSession; user: ServerUser; rotated: boolean } | null> {
+): Promise<GetAndRenewSessionResult | null> {
   if (!rawToken) return null;
   const db = getDb();
   const now = options?.now ?? new Date();
@@ -126,101 +242,161 @@ export async function getAndRenewSession(
     (match.session.tokenHash === null ||
       now.getTime() - match.session.lastRenewedAt.getTime() >= renewIntervalMs);
 
-  if (!needsRenewal) {
-    return {
-      session: {
-        id: match.session.id,
-        token: rawToken,
-        userId: match.session.userId,
-        createdAt: match.session.createdAt,
-        lastRenewedAt: match.session.lastRenewedAt,
-        expiresAt: match.session.expiresAt,
-      },
-      user: mapUserRow(match.user),
-      rotated: false,
-    };
+  let resolvedSessionRow = match.session;
+  let effectiveToken = rawToken;
+  let rotated = false;
+
+  if (needsRenewal) {
+    // Sliding expiry + atomic token rotation on renewal
+    const rotatedResult = await db.transaction(async (tx) => {
+      const [locked] = await tx
+        .select()
+        .from(sessions)
+        .where(eq(sessions.id, match.session.id))
+        .for('update');
+
+      if (!locked || locked.expiresAt.getTime() <= now.getTime()) {
+        return null;
+      }
+
+      const [currentUser] = await tx
+        .select({ status: users.status })
+        .from(users)
+        .where(eq(users.id, locked.userId))
+        .limit(1);
+      if (!currentUser || currentUser.status === 'deactivated') {
+        await tx.delete(sessions).where(eq(sessions.id, locked.id));
+        options?.onDeactivated?.();
+        return null;
+      }
+
+      // Another concurrent request may have just rotated it; keep grace valid without double-rotating
+      if (
+        locked.tokenHash !== null &&
+        now.getTime() - locked.lastRenewedAt.getTime() < renewIntervalMs
+      ) {
+        return { row: locked, token: rawToken, rotated: false };
+      }
+
+      const nextRawToken = generateSecureToken(32);
+      const nextTokenHash = sha256Hex(nextRawToken);
+      const nextExpiry = new Date(now.getTime() + ONE_YEAR_MS);
+      const graceUntil = new Date(now.getTime() + SESSION_ROTATION_GRACE_MS);
+
+      const [updatedRow] = await tx
+        .update(sessions)
+        .set({
+          tokenHash: nextTokenHash,
+          previousTokenHash: locked.tokenHash ?? incomingHash,
+          previousTokenGraceUntil: graceUntil,
+          lastRenewedAt: now,
+          expiresAt: nextExpiry,
+          updatedAt: now,
+        })
+        .where(eq(sessions.id, locked.id))
+        .returning();
+
+      return { row: updatedRow ?? locked, token: nextRawToken, rotated: true };
+    });
+
+    if (!rotatedResult) return null;
+    resolvedSessionRow = rotatedResult.row;
+    effectiveToken = rotatedResult.token;
+    rotated = rotatedResult.rotated;
   }
 
-  // Sliding expiry + atomic token rotation on renewal
-  const rotatedResult = await db.transaction(async (tx) => {
-    const [locked] = await tx
-      .select()
-      .from(sessions)
-      .where(eq(sessions.id, match.session.id))
-      .for('update');
+  const actorUser = mapUserRow(match.user);
+  let effectiveUser: ServerUser = actorUser;
+  let resolvedImpersonation: ResolvedSessionImpersonation | null = null;
+  let impersonationExpired = false;
+  let impersonationEnded = false;
 
-    if (!locked || locked.expiresAt.getTime() <= now.getTime()) {
-      return null;
-    }
-
-    const [currentUser] = await tx
-      .select({ status: users.status })
-      .from(users)
-      .where(eq(users.id, locked.userId))
-      .limit(1);
-    if (!currentUser || currentUser.status === 'deactivated') {
-      await tx.delete(sessions).where(eq(sessions.id, locked.id));
-      options?.onDeactivated?.();
-      return null;
-    }
-
-    // Another concurrent request may have just rotated it; keep grace valid without double-rotating
-    if (
-      locked.tokenHash !== null &&
-      now.getTime() - locked.lastRenewedAt.getTime() < renewIntervalMs
+  if (resolvedSessionRow.impersonatingUserId) {
+    if (!isImpersonationEnabled()) {
+      await clearSessionImpersonationColumns(resolvedSessionRow.id, now);
+    } else if (
+      !resolvedSessionRow.impersonationExpiresAt ||
+      resolvedSessionRow.impersonationExpiresAt.getTime() <= now.getTime()
     ) {
-      return {
-        id: locked.id,
-        token: rawToken,
-        userId: locked.userId,
-        createdAt: locked.createdAt,
-        lastRenewedAt: locked.lastRenewedAt,
-        expiresAt: locked.expiresAt,
-        rotated: false,
-      };
+      const clearedInfo = await clearSessionImpersonationColumns(resolvedSessionRow.id, now);
+      impersonationExpired = true;
+      if (clearedInfo.cleared) {
+        await appendAudit({
+          category: 'impersonation',
+          actorId: actorUser.id,
+          actorName: actorUser.name,
+          actorRole: actorUser.role,
+          action: 'Impersonation Expired',
+          target: clearedInfo.previousTargetUserId ?? 'unknown',
+          targetId: clearedInfo.previousTargetUserId,
+          details: `Automatic expiry of ${clearedInfo.previousMode ?? 'view'} impersonation session.`,
+          actedByAdminId: null,
+          actedByAdminName: null,
+        });
+      }
+    } else {
+      const [targetRow] = await db
+        .select()
+        .from(users)
+        .where(eq(users.id, resolvedSessionRow.impersonatingUserId))
+        .limit(1);
+
+      const deactivatedDuringImpersonation =
+        Boolean(targetRow) &&
+        targetRow!.status === 'deactivated' &&
+        Boolean(targetRow!.deactivatedAt) &&
+        Boolean(resolvedSessionRow.impersonationStartedAt) &&
+        targetRow!.deactivatedAt!.getTime() >
+          resolvedSessionRow.impersonationStartedAt!.getTime();
+
+      if (!targetRow || targetRow.role === 'admin' || deactivatedDuringImpersonation) {
+        await clearSessionImpersonationColumns(resolvedSessionRow.id, now);
+        impersonationEnded = true;
+      } else {
+        const targetUser = mapUserRow(targetRow);
+        const mode = resolvedSessionRow.impersonationMode === 'full' ? 'full' : 'view';
+        const startedAt = resolvedSessionRow.impersonationStartedAt ?? now;
+        const expiresAt = resolvedSessionRow.impersonationExpiresAt;
+        effectiveUser = targetUser;
+        resolvedImpersonation = {
+          active: true,
+          mode,
+          reason: resolvedSessionRow.impersonationReason ?? '',
+          ticketRef: resolvedSessionRow.impersonationTicketRef ?? null,
+          startedAt,
+          expiresAt,
+          targetUser,
+        };
+      }
     }
-
-    const nextRawToken = generateSecureToken(32);
-    const nextTokenHash = sha256Hex(nextRawToken);
-    const nextExpiry = new Date(now.getTime() + ONE_YEAR_MS);
-    const graceUntil = new Date(now.getTime() + SESSION_ROTATION_GRACE_MS);
-
-    await tx
-      .update(sessions)
-      .set({
-        tokenHash: nextTokenHash,
-        previousTokenHash: locked.tokenHash ?? incomingHash,
-        previousTokenGraceUntil: graceUntil,
-        lastRenewedAt: now,
-        expiresAt: nextExpiry,
-        updatedAt: now,
-      })
-      .where(eq(sessions.id, locked.id));
-
-    return {
-      id: locked.id,
-      token: nextRawToken,
-      userId: locked.userId,
-      createdAt: locked.createdAt,
-      lastRenewedAt: now,
-      expiresAt: nextExpiry,
-      rotated: true,
-    };
-  });
-
-  if (!rotatedResult) return null;
+  }
 
   return {
     session: {
-      id: rotatedResult.id,
-      token: rotatedResult.token,
-      userId: rotatedResult.userId,
-      createdAt: rotatedResult.createdAt,
-      lastRenewedAt: rotatedResult.lastRenewedAt,
-      expiresAt: rotatedResult.expiresAt,
+      id: resolvedSessionRow.id,
+      token: effectiveToken,
+      userId: resolvedSessionRow.userId,
+      createdAt: resolvedSessionRow.createdAt,
+      lastRenewedAt: resolvedSessionRow.lastRenewedAt,
+      expiresAt: resolvedSessionRow.expiresAt,
+      impersonation: resolvedImpersonation
+        ? {
+            targetUserId: resolvedImpersonation.targetUser.id,
+            mode: resolvedImpersonation.mode,
+            reason: resolvedImpersonation.reason,
+            ticketRef: resolvedImpersonation.ticketRef,
+            startedAt: resolvedImpersonation.startedAt,
+            expiresAt: resolvedImpersonation.expiresAt,
+          }
+        : null,
+      stepUpVerifiedAt: resolvedSessionRow.stepUpVerifiedAt ?? null,
     },
-    user: mapUserRow(match.user),
-    rotated: rotatedResult.rotated,
+    user: effectiveUser,
+    actor: actorUser,
+    rotated,
+    impersonation: resolvedImpersonation,
+    impersonationExpired,
+    impersonationEnded,
   };
 }
 

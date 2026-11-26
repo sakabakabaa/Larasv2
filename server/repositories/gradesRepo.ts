@@ -18,6 +18,7 @@ import {
   validateRubricAndTotal,
 } from '../../src/shared/gradingRules.ts';
 import { appendAudit } from './auditRepo.ts';
+import { getActedByAdminStamp, getSubmissionAdminStampFields } from '../requestContext.ts';
 
 export const BATCH_RELEASE_CAP = 300;
 
@@ -41,6 +42,10 @@ export async function insertGradeReleaseRecord(
   const now = params.now ?? new Date();
   const nowIso = now.toISOString();
   const relId = params.id ?? `rel-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
+  const adminStamp = getActedByAdminStamp({
+    actedByAdminId: params.actedByAdminId,
+    actedByAdminName: params.actedByAdminName,
+  });
 
   await executor.insert(gradeReleases).values({
     id: relId,
@@ -54,8 +59,8 @@ export async function insertGradeReleaseRecord(
     releasedAt: now,
     action: params.action,
     details: params.details,
-    actedByAdminId: params.actedByAdminId ?? null,
-    actedByAdminName: params.actedByAdminName ?? null,
+    actedByAdminId: adminStamp.actedByAdminId,
+    actedByAdminName: adminStamp.actedByAdminName,
     createdAt: now,
     updatedAt: now,
   });
@@ -233,6 +238,7 @@ export async function gradeSubmissionRecord(params: {
         releasedAt: newlyReleased || (params.releaseNow && existing.released) ? now : existing.releasedAt,
         releasedAtLabel: newlyReleased || (params.releaseNow && existing.released) ? nowIso : existing.releasedAtLabel,
         aiDraft: nextDraft,
+        ...getSubmissionAdminStampFields(),
         updatedAt: now,
       })
       .where(eq(submissions.id, existing.id))
@@ -354,6 +360,7 @@ export async function overrideSubmissionGradeRecord(params: {
       .set({
         overrideScore: params.overrideScore,
         overrideReason: params.reason,
+        ...getSubmissionAdminStampFields(),
         updatedAt: now,
       })
       .where(eq(submissions.id, params.submissionId))
@@ -484,6 +491,7 @@ export async function releaseSingleSubmissionAtomic(params: {
         releasedAt: now,
         releasedAtLabel: nowIso,
         aiDraft: nextDraft,
+        ...getSubmissionAdminStampFields(),
         updatedAt: now,
       })
       .where(eq(submissions.id, existing.id))
@@ -574,6 +582,7 @@ export async function unreleaseSingleSubmissionAtomic(params: {
         released: false,
         releasedAt: null,
         releasedAtLabel: null,
+        ...getSubmissionAdminStampFields(),
         updatedAt: now,
       })
       .where(eq(submissions.id, existing.id))
@@ -847,6 +856,7 @@ export async function releaseBatchGradesAtomic(params: {
             releasedAt: now,
             releasedAtLabel: nowIso,
             aiDraft: item.nextDraft,
+            ...getSubmissionAdminStampFields(),
             updatedAt: now,
           })
           .where(eq(submissions.id, item.row.id))

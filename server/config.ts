@@ -16,9 +16,15 @@ export interface ServerConfig {
   aiKeyEncryptionSecret: string | null;
   adminBootstrapEmail: string | null;
   adminBootstrapPassword: string | null;
+  impersonationEnabled: boolean;
 }
 
 const ephemeralSigningSecret = crypto.randomBytes(32).toString('hex');
+
+export function isImpersonationEnabled(): boolean {
+  const raw = process.env.IMPERSONATION_ENABLED?.trim().toLowerCase();
+  return raw !== 'false' && raw !== '0';
+}
 
 export function parseTrustedProxyCount(raw: string | undefined, fallback = 1): number {
   if (raw === undefined || raw.trim() === '') return fallback;
@@ -59,6 +65,7 @@ export function getServerConfig(): ServerConfig {
     aiKeyEncryptionSecret,
     adminBootstrapEmail,
     adminBootstrapPassword,
+    impersonationEnabled: isImpersonationEnabled(),
   };
 }
 

@@ -7,7 +7,9 @@ import {
 import type { ServerUser } from '../repositories/usersRepo.ts';
 
 interface IdempotentRequest extends Request {
+  authActor?: ServerUser;
   authUser?: ServerUser;
+  impersonation?: { active: boolean; mode: 'view' | 'full' } | null;
 }
 
 const MUTATING_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
@@ -61,7 +63,12 @@ export function idempotencyMiddleware(
   }
 
   const requestHash = createHash('sha256').update(JSON.stringify(req.body ?? null)).digest('hex');
-  const actorScope = req.authUser?.id ? `user:${req.authUser.id}` : `anon:${req.ip || 'unknown'}`;
+  const actorScope =
+    req.impersonation?.active && req.authActor?.id && req.authUser?.id
+      ? `${req.authActor.id}:${req.authUser.id}:${req.impersonation.mode}`
+      : req.authUser?.id
+      ? `user:${req.authUser.id}`
+      : `anon:${req.ip || 'unknown'}`;
 
   const flightKey = `${actorScope}:${requestId}:${req.method}:${req.originalUrl}`;
   findIdempotencyResult(actorScope, requestId, req.method, req.originalUrl, requestHash)

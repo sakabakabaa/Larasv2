@@ -1,6 +1,8 @@
 import { and, asc, desc, eq, inArray } from 'drizzle-orm';
 import { getDb } from '../db/client.ts';
 import { chatMessages, chatThreadReads, chatThreads } from '../db/schema.ts';
+import { getActedByAdminStamp } from '../requestContext.ts';
+import { appendAudit } from './auditRepo.ts';
 import { listAllUsers, listUsersByRole, ServerUser, ServerUserRole } from './usersRepo.ts';
 
 export type ChatThreadKind = 'course' | 'dm' | 'guest';
@@ -345,6 +347,7 @@ export async function appendChatMessage(
   const msgId = `cm-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
 
   const allUsers = await listAllUsers();
+  const adminStamp = getActedByAdminStamp();
 
   await db.transaction(async (tx) => {
     await tx.insert(chatMessages).values({
@@ -356,9 +359,28 @@ export async function appendChatMessage(
       body: params.body,
       attachment: params.attachment ?? null,
       createdAtLabel: nowLabel,
+      actedByAdminId: adminStamp.actedByAdminId,
+      actedByAdminName: adminStamp.actedByAdminName,
       createdAt: now,
       updatedAt: now,
     });
+
+    if (adminStamp.actedByAdminId) {
+      await appendAudit(
+        {
+          category: 'support',
+          actorId: params.senderId,
+          actorName: params.senderName,
+          actorRole: params.senderRole,
+          action: 'Sent Chat Message',
+          target: thread.title,
+          targetId: msgId,
+          courseId: thread.courseId ?? null,
+          details: `Sent message in chat thread ${thread.id}.`,
+        },
+        tx
+      );
+    }
 
     await tx
       .update(chatThreads)

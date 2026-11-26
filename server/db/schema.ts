@@ -105,14 +105,63 @@ export const sessions = pgTable(
     previousTokenGraceUntil: timestamp('previous_token_grace_until', { withTimezone: true }),
     lastRenewedAt: timestamp('last_renewed_at', { withTimezone: true }).notNull().defaultNow(),
     expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+    impersonatingUserId: text('impersonating_user_id').references(() => users.id, {
+      onDelete: 'set null',
+    }),
+    impersonationMode: text('impersonation_mode'),
+    impersonationReason: text('impersonation_reason'),
+    impersonationTicketRef: text('impersonation_ticket_ref'),
+    impersonationStartedAt: timestamp('impersonation_started_at', { withTimezone: true }),
+    impersonationExpiresAt: timestamp('impersonation_expires_at', { withTimezone: true }),
+    stepUpVerifiedAt: timestamp('step_up_verified_at', { withTimezone: true }),
     ...timestamps,
   },
   (table) => [
     index('sessions_user_id_idx').on(table.userId),
+    index('sessions_impersonating_user_id_idx').on(table.impersonatingUserId),
     uniqueIndex('sessions_token_hash_uq')
       .on(table.tokenHash)
       .where(sql`${table.tokenHash} IS NOT NULL`),
     index('sessions_prev_token_hash_idx').on(table.previousTokenHash),
+    check(
+      'sessions_impersonation_mode_check',
+      sql`${table.impersonationMode} IS NULL OR ${table.impersonationMode} IN ('view', 'full')`
+    ),
+  ]
+);
+
+export const credentialChangeNotices = pgTable(
+  'credential_change_notices',
+  {
+    id: text('id').primaryKey(),
+    targetUserId: text('target_user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    actedByAdminId: text('acted_by_admin_id').references(() => users.id, {
+      onDelete: 'set null',
+    }),
+    actedByAdminName: text('acted_by_admin_name'),
+    changeKind: text('change_kind').notNull(),
+    revertTokenHash: text('revert_token_hash').notNull(),
+    previousEmail: text('previous_email'),
+    previousEmailVerified: boolean('previous_email_verified'),
+    previousRecoveryEmail: text('previous_recovery_email'),
+    previousRecoveryEmailVerified: boolean('previous_recovery_email_verified'),
+    previousPasswordHash: text('previous_password_hash'),
+    previousPasswordHashAlgo: text('previous_password_hash_algo'),
+    previousStatus: text('previous_status'),
+    reason: text('reason'),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+    usedAt: timestamp('used_at', { withTimezone: true }),
+    ...timestamps,
+  },
+  (table) => [
+    index('credential_change_notices_target_user_idx').on(table.targetUserId),
+    uniqueIndex('credential_change_notices_token_hash_uq').on(table.revertTokenHash),
+    check(
+      'credential_change_notices_kind_check',
+      sql`${table.changeKind} IN ('email', 'password', 'recovery_email', 'recovery_reset', 'deactivate')`
+    ),
   ]
 );
 
@@ -457,6 +506,8 @@ export const submissions = pgTable(
     previousGradeSnapshot: jsonb('previous_grade_snapshot'),
     feedbackReadAt: text('feedback_read_at'),
     feedbackActedOn: boolean('feedback_acted_on').notNull().default(false),
+    lastActedByAdminId: text('last_acted_by_admin_id'),
+    lastActedByAdminName: text('last_acted_by_admin_name'),
     ...timestamps,
   },
   (table) => [
@@ -714,6 +765,8 @@ export const chatMessages = pgTable(
     attachment: jsonb('attachment'),
     reactions: jsonb('reactions').$type<Record<string, string[]>>().notNull().default({}),
     createdAtLabel: text('created_at_label').notNull(),
+    actedByAdminId: text('acted_by_admin_id'),
+    actedByAdminName: text('acted_by_admin_name'),
     ...timestamps,
   },
   (table) => [
@@ -762,8 +815,10 @@ export const guestSupportMessages = pgTable('guest_support_messages', {
   senderRole: text('sender_role').notNull(),
   body: text('body').notNull(),
   createdAtLabel: text('created_at_label').notNull(),
+  actedByAdminId: text('acted_by_admin_id'),
+  actedByAdminName: text('acted_by_admin_name'),
   ...timestamps,
-}, (table) => [index('guest_support_messages_thread_id_idx').on(table.threadId), check('guest_support_messages_sender_role_check', sql`${table.senderRole} IN ('guest', 'lecturer')`)]);
+}, (table) => [index('guest_support_messages_thread_id_idx').on(table.threadId), check('guest_support_messages_sender_role_check', sql`${table.senderRole} IN ('guest', 'lecturer', 'admin')`)]);
 
 export const guestSupportReads = pgTable('guest_support_reads', {
   id: text('id').primaryKey(),
@@ -805,7 +860,7 @@ export const auditLogs = pgTable(
     index('audit_logs_course_id_idx').on(table.courseId),
     check(
       'audit_logs_category_check',
-      sql`${table.category} IN ('auth', 'roster', 'grades', 'ai', 'support', 'live_class')`
+      sql`${table.category} IN ('auth', 'roster', 'grades', 'ai', 'support', 'live_class', 'admin', 'impersonation')`
     ),
   ]
 );

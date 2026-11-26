@@ -34,6 +34,12 @@ import {
   verifyAndReadDevSignedFile,
 } from './server/storageService.ts';
 import { idempotencyMiddleware } from './server/middleware/idempotency.ts';
+import { runWithRequestActorContext } from './server/requestContext.ts';
+import {
+  ImpersonationError,
+  isReadOnlyImpersonationAllowed,
+  requireRecentStepUp,
+} from './server/impersonation.ts';
 import * as usersRepo from './server/repositories/usersRepo.ts';
 import * as sessionsRepo from './server/repositories/sessionsRepo.ts';
 import * as coursesRepo from './server/repositories/coursesRepo.ts';
@@ -118,11 +124,25 @@ app.use(express.json({ limit: '15mb' }));
 const SESSION_COOKIE = 'larasv2_session';
 const ONE_YEAR_SECONDS = 365 * 24 * 60 * 60;
 
+interface ImpersonationContext {
+  active: boolean;
+  mode: 'view' | 'full';
+  reason: string;
+  ticketRef?: string | null;
+  startedAt: Date;
+  expiresAt: Date;
+}
+
 interface AuthedRequest extends Request {
+  authActor?: usersRepo.ServerUser;
   authUser?: usersRepo.ServerUser;
   authToken?: string;
   authSession?: sessionsRepo.ServerSession;
   authDeactivated?: boolean;
+  impersonation?: ImpersonationContext | null;
+  impersonationExpired?: boolean;
+  impersonationEnded?: boolean;
+  stepUpVerifiedAt?: Date | null;
 }
 
 function disconnectSignal(res: Response): AbortSignal {
@@ -201,19 +221,83 @@ async function attachSessionIfPresent(req: AuthedRequest, res: Response, next: N
         req.authDeactivated = true;
         clearSessionCookie(res);
       } else if (found) {
+        req.authActor = found.actor;
         req.authUser = found.user;
         req.authToken = found.session.token;
         req.authSession = found.session;
+        req.stepUpVerifiedAt = found.session.stepUpVerifiedAt ?? null;
+        req.impersonationExpired = found.impersonationExpired;
+        req.impersonationEnded = found.impersonationEnded;
+        if (found.impersonation) {
+          req.impersonation = {
+            active: true,
+            mode: found.impersonation.mode,
+            reason: found.impersonation.reason,
+            ticketRef: found.impersonation.ticketRef,
+            startedAt: found.impersonation.startedAt,
+            expiresAt: found.impersonation.expiresAt,
+          };
+        } else {
+          req.impersonation = null;
+        }
         if (found.rotated) {
           setSessionCookie(res, found.session.token);
           res.setHeader('X-Session-Token', found.session.token);
         }
+        return runWithRequestActorContext(
+          {
+            actorUser: found.actor,
+            effectiveUser: found.user,
+            impersonationMode: found.impersonation?.mode ?? null,
+          },
+          () => next()
+        );
       }
     }
     next();
   } catch (err) {
     next(err);
   }
+}
+
+const IMPERSONATION_EXPIRY_BYPASS_PATHS = new Set([
+  '/health',
+  '/auth/session',
+  '/auth/logout',
+]);
+
+function impersonationGuard(req: AuthedRequest, res: Response, next: NextFunction) {
+  const bypassExpiryCheck = IMPERSONATION_EXPIRY_BYPASS_PATHS.has(req.path);
+
+  if (!bypassExpiryCheck) {
+    const clientThoughtImpersonating = req.headers['x-impersonating'] === '1';
+    if (
+      req.impersonationExpired ||
+      (clientThoughtImpersonating && req.authSession && !req.impersonation?.active)
+    ) {
+      return res.status(409).json({
+        error: 'Sesi penyamaran telah berakhir.',
+        code: 'IMPERSONATION_EXPIRED',
+      });
+    }
+    if (req.impersonationEnded) {
+      return res.status(409).json({
+        error: 'Sesi penyamaran telah dihentikan karena akun target tidak lagi tersedia.',
+        code: 'IMPERSONATION_ENDED',
+      });
+    }
+  }
+
+  if (req.impersonation?.active && req.impersonation.mode === 'view') {
+    if (!isReadOnlyImpersonationAllowed(req.method, req.originalUrl)) {
+      return res.status(403).json({
+        error: 'Mode Lihat hanya-baca. Tingkatkan ke Kendali Penuh untuk mengubah data.',
+        code: 'IMPERSONATION_READ_ONLY',
+      });
+    }
+  }
+
+  return next();
 }
 
 const MUST_CHANGE_PW_ALLOWED_PATHS = new Set([
@@ -223,6 +307,9 @@ const MUST_CHANGE_PW_ALLOWED_PATHS = new Set([
   '/auth/logout',
   '/auth/reset-password',
   '/auth/verify-email',
+  '/admin/impersonation/stop',
+  '/admin/impersonation/upgrade',
+  '/admin/step-up',
 ]);
 
 // Enforce mustChangePassword server-side: user cannot reach any other API route until password is changed
@@ -258,6 +345,13 @@ function requireDosen(req: AuthedRequest, res: Response, next: NextFunction) {
 
 function requireAdmin(req: AuthedRequest, res: Response, next: NextFunction) {
   if (!req.authUser || req.authUser.role !== 'admin') {
+    return res.status(403).json({ error: 'Administrator access required.' });
+  }
+  return next();
+}
+
+function requireActorAdmin(req: AuthedRequest, res: Response, next: NextFunction) {
+  if (!req.authActor || req.authActor.role !== 'admin') {
     return res.status(403).json({ error: 'Administrator access required.' });
   }
   return next();
@@ -319,6 +413,7 @@ async function assertUserCanAccessCourse(
 
 app.use('/api', verifyCsrfIfCookieAuth);
 app.use('/api', attachSessionIfPresent);
+app.use('/api', impersonationGuard);
 app.use('/api', blockIfMustChangePassword);
 app.use('/api', idempotencyMiddleware);
 
@@ -394,14 +489,31 @@ app.get('/api/auth/session', async (req: AuthedRequest, res, next) => {
         authenticated: false,
         workspaceClaimed: claimed,
         user: null,
+        actor: null,
+        impersonation: null,
       });
     }
+    const impersonationPayload =
+      req.impersonation?.active && req.authActor
+        ? {
+            active: true,
+            mode: req.impersonation.mode,
+            expiresAt: req.impersonation.expiresAt.toISOString(),
+            reason: req.impersonation.reason,
+            ticketRef: req.impersonation.ticketRef ?? null,
+            actor: { id: req.authActor.id, name: req.authActor.name },
+          }
+        : null;
     return res.json({
       authenticated: true,
       workspaceClaimed: claimed,
       token: req.authSession.token,
       sessionExpiresAt: req.authSession.expiresAt.toISOString(),
       user: usersRepo.sanitizeUser(req.authUser),
+      actor: req.impersonation?.active && req.authActor ? usersRepo.sanitizeUser(req.authActor) : null,
+      impersonation: impersonationPayload,
+      ...(req.impersonationExpired ? { impersonationExpired: true } : {}),
+      ...(req.impersonationEnded ? { impersonationEnded: true } : {}),
     });
   } catch (err) {
     next(err);
@@ -623,6 +735,9 @@ app.post('/api/auth/reset-password', async (req, res, next) => {
 
 app.post('/api/auth/recovery-email', requireAuth, async (req: AuthedRequest, res, next) => {
   try {
+    if (req.impersonation?.active && req.authSession) {
+      await requireRecentStepUp(req.authSession.id);
+    }
     const user = req.authUser!;
     const { email, recoveryEmail } = (req.body ?? {}) as { email?: unknown; recoveryEmail?: unknown };
     const rawEmail = typeof email === 'string' ? email : typeof recoveryEmail === 'string' ? recoveryEmail : '';
@@ -734,6 +849,9 @@ app.post('/api/auth/verify-email', async (req, res, next) => {
 
 app.post('/api/auth/change-password', requireAuth, async (req: AuthedRequest, res, next) => {
   try {
+    if (req.impersonation?.active && req.authSession) {
+      await requireRecentStepUp(req.authSession.id);
+    }
     const user = req.authUser!;
     const { currentPassword, newPassword } = req.body as {
       currentPassword?: string;
@@ -783,6 +901,14 @@ app.patch('/api/auth/settings', requireAuth, async (req: AuthedRequest, res, nex
         recoveryPromptDismissed?: boolean;
         welcomeTourSeen?: boolean;
       };
+
+    if (
+      typeof recoveryEmail === 'string' &&
+      req.impersonation?.active &&
+      req.authSession
+    ) {
+      await requireRecentStepUp(req.authSession.id);
+    }
 
     if (
       typeof recoveryEmail === 'string' &&
@@ -3862,8 +3988,12 @@ app.patch('/api/roster/student/:studentId/language', requireAuth, requireAdmin, 
 // 9. REAL-TIME LIVE CHAT & GUEST SUPPORT (POSTGRES + WEBSOCKET)
 // ==========================================
 interface ChatSocketClient {
-  ws: WebSocket;
+  ws?: WebSocket;
   user?: usersRepo.ServerUser;
+  impersonationMode?: 'view' | 'full' | null;
+  impersonationExpiresAt?: Date | null;
+  lastTypingEmitAt?: number;
+  send?: (payload: unknown) => void;
 }
 
 const chatClients = new Set<ChatSocketClient>();
@@ -3871,20 +4001,151 @@ const chatClients = new Set<ChatSocketClient>();
 function getOnlineUserIds(): string[] {
   const ids = new Set<string>();
   for (const c of chatClients) {
-    if (c.user && c.ws.readyState === WebSocket.OPEN) {
+    if (c.user && c.ws?.readyState === WebSocket.OPEN) {
       ids.add(c.user.id);
     }
   }
   return Array.from(ids);
 }
 
-function safeSendWs(ws: WebSocket, payload: unknown) {
-  if (ws.readyState === WebSocket.OPEN) {
+function safeSendWs(ws: WebSocket | undefined, payload: unknown) {
+  if (ws && ws.readyState === WebSocket.OPEN) {
     try {
       ws.send(JSON.stringify(payload));
     } catch {
       // ignore transient socket errors
     }
+  }
+}
+
+function sendToChatClient(client: ChatSocketClient, payload: unknown) {
+  if (client.send) {
+    client.send(payload);
+  } else {
+    safeSendWs(client.ws, payload);
+  }
+}
+
+export type ChatWsAuthResult =
+  | {
+      ok: true;
+      user: usersRepo.ServerUser;
+      actor: usersRepo.ServerUser;
+      impersonationMode: 'view' | 'full' | null;
+      expiresAt: Date | null;
+    }
+  | {
+      ok: false;
+      code: string;
+    };
+
+export async function resolveChatWsAuth(token: string | undefined): Promise<ChatWsAuthResult> {
+  if (!token) return { ok: false, code: 'UNAUTHORIZED' };
+  const found = await sessionsRepo.getAndRenewSession(token).catch(() => null);
+  if (!found) {
+    return { ok: false, code: 'UNAUTHORIZED' };
+  }
+  if (found.impersonationExpired) {
+    return { ok: false, code: 'IMPERSONATION_EXPIRED' };
+  }
+  if (found.impersonationEnded) {
+    return { ok: false, code: 'IMPERSONATION_ENDED' };
+  }
+  if (
+    !found.user ||
+    found.user.mustChangePassword ||
+    (found.user.role !== 'dosen' && found.user.role !== 'mahasiswa')
+  ) {
+    return { ok: false, code: 'FORBIDDEN' };
+  }
+  return {
+    ok: true,
+    user: found.user,
+    actor: found.actor,
+    impersonationMode: found.impersonation?.mode ?? null,
+    expiresAt: found.impersonation?.expiresAt ?? null,
+  };
+}
+
+export async function processChatWsMessage(
+  client: ChatSocketClient,
+  raw: string | Buffer
+): Promise<{ blocked: boolean; code?: string }> {
+  try {
+    const data = JSON.parse(String(raw)) as {
+      type?: string;
+      token?: string;
+      threadId?: string;
+      isTyping?: boolean;
+    };
+
+    if (data.type === 'auth' && data.token) {
+      const authRes = await resolveChatWsAuth(data.token);
+      if (authRes.ok) {
+        client.user = authRes.user;
+        client.impersonationMode = authRes.impersonationMode;
+        client.impersonationExpiresAt = authRes.expiresAt;
+        sendToChatClient(client, {
+          type: 'chat:ready',
+          userId: authRes.user.id,
+          onlineUserIds: getOnlineUserIds(),
+        });
+        broadcastPresence();
+        return { blocked: false };
+      }
+      sendToChatClient(client, { type: 'chat:auth_error', code: authRes.code });
+      return { blocked: true, code: authRes.code };
+    }
+
+    if (
+      client.impersonationExpiresAt &&
+      client.impersonationExpiresAt.getTime() <= Date.now()
+    ) {
+      client.impersonationMode = null;
+      client.impersonationExpiresAt = null;
+      sendToChatClient(client, {
+        type: 'chat:error',
+        code: 'IMPERSONATION_EXPIRED',
+        error: 'Sesi penyamaran telah berakhir.',
+      });
+      return { blocked: true, code: 'IMPERSONATION_EXPIRED' };
+    }
+
+    if (data.type === 'ping') {
+      sendToChatClient(client, { type: 'pong' });
+      return { blocked: false };
+    }
+
+    if (data.type === 'typing' || data.type === 'message') {
+      if (client.impersonationMode === 'view') {
+        sendToChatClient(client, {
+          type: 'chat:error',
+          code: 'IMPERSONATION_READ_ONLY',
+          error: 'Mode Lihat hanya-baca.',
+        });
+        return { blocked: true, code: 'IMPERSONATION_READ_ONLY' };
+      }
+    }
+
+    if (data.type === 'typing' && client.user && typeof data.threadId === 'string') {
+      const nowMs = Date.now();
+      const isTyping = Boolean(data.isTyping);
+      if (isTyping && client.lastTypingEmitAt && nowMs - client.lastTypingEmitAt < 400) {
+        return { blocked: false };
+      }
+      client.lastTypingEmitAt = nowMs;
+      const threadId = data.threadId.trim().slice(0, 128);
+      if (!threadId) return { blocked: false };
+      const thread = await supportRepo.findChatThreadById(threadId);
+      if (thread && supportRepo.canUserAccessThread(client.user, thread)) {
+        broadcastChatTyping(thread, client.user, isTyping);
+      }
+      return { blocked: false };
+    }
+
+    return { blocked: false };
+  } catch {
+    return { blocked: false };
   }
 }
 
@@ -5078,6 +5339,9 @@ app.use('/api', (err: unknown, _req: Request, res: Response, _next: NextFunction
   if (err && typeof err === 'object' && 'type' in err && err.type === 'entity.too.large') {
     return res.status(413).json({ error: 'Request body is too large.' });
   }
+  if (err instanceof ImpersonationError) {
+    return res.status(err.status).json({ error: err.message, code: err.code });
+  }
   if (
     err &&
     typeof err === 'object' &&
@@ -5149,18 +5413,13 @@ async function startServer() {
     wss.handleUpgrade(req, socket, head, async (ws) => {
       const cookies = parseCookies(req.headers.cookie);
       const cookieToken = cookies[SESSION_COOKIE];
-      const sessionFromCookie = await sessionsRepo
-        .getAndRenewSession(cookieToken)
-        .catch(() => null);
+      const cookieAuth = cookieToken ? await resolveChatWsAuth(cookieToken) : null;
 
       const client: ChatSocketClient = {
         ws,
-        user:
-          sessionFromCookie?.user &&
-          !sessionFromCookie.user.mustChangePassword &&
-          (sessionFromCookie.user.role === 'dosen' || sessionFromCookie.user.role === 'mahasiswa')
-            ? sessionFromCookie.user
-            : undefined,
+        user: cookieAuth?.ok ? cookieAuth.user : undefined,
+        impersonationMode: cookieAuth?.ok ? cookieAuth.impersonationMode : null,
+        impersonationExpiresAt: cookieAuth?.ok ? cookieAuth.expiresAt : null,
       };
       chatClients.add(client);
 
@@ -5171,53 +5430,12 @@ async function startServer() {
           onlineUserIds: getOnlineUserIds(),
         });
         broadcastPresence();
+      } else if (cookieAuth && !cookieAuth.ok && cookieAuth.code === 'IMPERSONATION_EXPIRED') {
+        safeSendWs(ws, { type: 'chat:error', code: cookieAuth.code });
       }
 
-      let lastTypingEmitAt = 0;
-
       ws.on('message', async (raw) => {
-        try {
-          const data = JSON.parse(String(raw)) as {
-            type?: string;
-            token?: string;
-            threadId?: string;
-            isTyping?: boolean;
-          };
-
-          if (data.type === 'auth' && data.token) {
-            const found = await sessionsRepo.getAndRenewSession(data.token);
-            if (
-              found?.user &&
-              !found.user.mustChangePassword &&
-              (found.user.role === 'dosen' || found.user.role === 'mahasiswa')
-            ) {
-              client.user = found.user;
-              safeSendWs(ws, {
-                type: 'chat:ready',
-                userId: found.user.id,
-                onlineUserIds: getOnlineUserIds(),
-              });
-              broadcastPresence();
-            } else {
-              safeSendWs(ws, { type: 'chat:auth_error' });
-            }
-          } else if (data.type === 'typing' && client.user && typeof data.threadId === 'string') {
-            const nowMs = Date.now();
-            const isTyping = Boolean(data.isTyping);
-            if (isTyping && nowMs - lastTypingEmitAt < 400) return;
-            lastTypingEmitAt = nowMs;
-            const threadId = data.threadId.trim().slice(0, 128);
-            if (!threadId) return;
-            const thread = await supportRepo.findChatThreadById(threadId);
-            if (thread && supportRepo.canUserAccessThread(client.user, thread)) {
-              broadcastChatTyping(thread, client.user, isTyping);
-            }
-          } else if (data.type === 'ping') {
-            safeSendWs(ws, { type: 'pong' });
-          }
-        } catch {
-          // ignore malformed frames
-        }
+        await processChatWsMessage(client, raw as string | Buffer);
       });
 
       ws.on('close', () => {
@@ -5233,7 +5451,7 @@ async function startServer() {
   });
 }
 
-export { app };
+export { app, requireActorAdmin };
 
 if (process.env.NODE_ENV !== 'test') {
   startServer().catch((err) => {

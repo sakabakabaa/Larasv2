@@ -2,6 +2,7 @@ import { and, asc, count, desc, eq, gt, inArray } from 'drizzle-orm';
 import { randomUUID } from 'node:crypto';
 import { getDb } from '../db/client.ts';
 import { guestSupportMessages, guestSupportReads, guestSupportThreads, supportEvents } from '../db/schema.ts';
+import { getActedByAdminStamp } from '../requestContext.ts';
 import { hashGuestToken, safeHashEqual } from '../support/crypto.ts';
 
 export type GuestStatus = 'open' | 'held' | 'resolved';
@@ -30,9 +31,10 @@ export async function logUnknown(nimHash: string) {
   const now = new Date();
   await getDb().insert(supportEvents).values({ id: `se-${randomUUID()}`, kind: 'chat_unknown_nim', nimHash, createdAt: now, updatedAt: now });
 }
-export async function appendMessage(threadId: string, params: { senderId?: string | null; senderName: string; senderRole: 'guest' | 'lecturer'; body: string }) {
+export async function appendMessage(threadId: string, params: { senderId?: string | null; senderName: string; senderRole: 'guest' | 'lecturer' | 'admin'; body: string }) {
   const now = new Date();
-  const [message] = await getDb().insert(guestSupportMessages).values({ id: `gsm-${randomUUID()}`, threadId, senderId: params.senderId ?? null, senderName: params.senderName, senderRole: params.senderRole, body: params.body, createdAtLabel: `Today, ${now.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: false })}`, createdAt: now, updatedAt: now }).returning();
+  const adminStamp = getActedByAdminStamp();
+  const [message] = await getDb().insert(guestSupportMessages).values({ id: `gsm-${randomUUID()}`, threadId, senderId: params.senderId ?? null, senderName: params.senderName, senderRole: params.senderRole, body: params.body, createdAtLabel: `Today, ${now.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: false })}`, actedByAdminId: adminStamp.actedByAdminId, actedByAdminName: adminStamp.actedByAdminName, createdAt: now, updatedAt: now }).returning();
   await getDb().update(guestSupportThreads).set({ updatedAt: now }).where(eq(guestSupportThreads.id, threadId));
   return message;
 }

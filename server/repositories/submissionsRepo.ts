@@ -22,6 +22,7 @@ import {
 } from '../../src/shared/gradingRules.ts';
 import { appendAudit } from './auditRepo.ts';
 import { insertGradeReleaseRecord } from './gradesRepo.ts';
+import { getActedByAdminStamp, getSubmissionAdminStampFields } from '../requestContext.ts';
 
 function mapStudentPreviousSnapshot(
   raw: PreviousGradeSnapshot | null
@@ -280,6 +281,7 @@ export async function upsertStudentSubmission(params: {
           releasedAtLabel: null,
           isLate,
           previousGradeSnapshot,
+          ...getSubmissionAdminStampFields(),
           updatedAt: now,
         })
         .where(eq(submissions.id, existing.id))
@@ -323,6 +325,23 @@ export async function upsertStudentSubmission(params: {
         );
       }
 
+      if (getActedByAdminStamp().actedByAdminId) {
+        await appendAudit(
+          {
+            category: 'grades',
+            actorId: params.actor?.id ?? params.studentId,
+            actorName: params.actor?.name ?? params.studentId,
+            actorRole: params.actor?.role ?? 'mahasiswa',
+            action: 'Resubmitted Assignment',
+            target: `${existing.studentId} · ${existing.assignmentId}`,
+            targetId: existing.id,
+            courseId: existing.courseId,
+            details: `Submitted revision ${prevRevs.length + 1} (${params.mode}).`,
+          },
+          tx
+        );
+      }
+
       return mapSubmissionRow(updated, maskForStudent);
     }
 
@@ -357,10 +376,28 @@ export async function upsertStudentSubmission(params: {
         released: false,
         isLate,
         feedbackActedOn: false,
+        ...getSubmissionAdminStampFields(),
         createdAt: now,
         updatedAt: now,
       })
       .returning();
+
+    if (getActedByAdminStamp().actedByAdminId) {
+      await appendAudit(
+        {
+          category: 'grades',
+          actorId: params.actor?.id ?? params.studentId,
+          actorName: params.actor?.name ?? params.studentId,
+          actorRole: params.actor?.role ?? 'mahasiswa',
+          action: 'Submitted Assignment',
+          target: `${params.studentId} · ${params.assignmentId}`,
+          targetId: created.id,
+          courseId: params.courseId,
+          details: `Submitted revision 1 (${params.mode}).`,
+        },
+        tx
+      );
+    }
 
     return mapSubmissionRow(created, maskForStudent);
   });
@@ -409,7 +446,7 @@ export async function addAnnotationToSubmission(
 
     const [updated] = await tx
       .update(submissions)
-      .set({ annotations: [...list, next], updatedAt: now })
+      .set({ annotations: [...list, next], ...getSubmissionAdminStampFields(), updatedAt: now })
       .where(eq(submissions.id, submissionId))
       .returning();
     return updated ? mapSubmissionRow(updated, false) : null;
@@ -458,7 +495,7 @@ export async function updateAnnotationOnSubmission(
 
     const [updated] = await tx
       .update(submissions)
-      .set({ annotations: updatedList, updatedAt: now })
+      .set({ annotations: updatedList, ...getSubmissionAdminStampFields(), updatedAt: now })
       .where(eq(submissions.id, submissionId))
       .returning();
     return updated ? mapSubmissionRow(updated, false) : null;
@@ -485,7 +522,7 @@ export async function deleteAnnotationOnSubmission(
     const updatedList = list.filter((a) => a.id !== annotationId);
     const [updated] = await tx
       .update(submissions)
-      .set({ annotations: updatedList, updatedAt: now })
+      .set({ annotations: updatedList, ...getSubmissionAdminStampFields(), updatedAt: now })
       .where(eq(submissions.id, submissionId))
       .returning();
     return updated ? mapSubmissionRow(updated, false) : null;
@@ -586,7 +623,7 @@ export async function setAiDraftOnSubmission(
 
     const [updated] = await tx
       .update(submissions)
-      .set({ aiDraft: finalDraft, updatedAt: now })
+      .set({ aiDraft: finalDraft, ...getSubmissionAdminStampFields(), updatedAt: now })
       .where(eq(submissions.id, submissionId))
       .returning();
     return updated ? { submission: mapSubmissionRow(updated, false), stale } : null;
@@ -627,7 +664,7 @@ export async function reviewAiDraftFindingOnSubmission(params: {
       };
       const [updated] = await tx
         .update(submissions)
-        .set({ aiDraft: nextDraft, updatedAt: new Date() })
+        .set({ aiDraft: nextDraft, ...getSubmissionAdminStampFields(), updatedAt: new Date() })
         .where(eq(submissions.id, existing.id))
         .returning();
       return updated ? mapSubmissionRow(updated, false) : null;
@@ -657,7 +694,7 @@ export async function reviewAiDraftFindingOnSubmission(params: {
 
     const [updated] = await tx
       .update(submissions)
-      .set({ aiDraft: nextDraft, updatedAt: new Date() })
+      .set({ aiDraft: nextDraft, ...getSubmissionAdminStampFields(), updatedAt: new Date() })
       .where(eq(submissions.id, existing.id))
       .returning();
     return updated ? mapSubmissionRow(updated, false) : null;
@@ -713,7 +750,7 @@ export async function flagAiMissedErrorOnSubmission(
       };
       const [updated] = await tx
         .update(submissions)
-        .set({ aiDraft: updatedDraft, updatedAt: now })
+        .set({ aiDraft: updatedDraft, ...getSubmissionAdminStampFields(), updatedAt: now })
         .where(eq(submissions.id, submissionId))
         .returning();
       if (!updated) return null;
@@ -769,6 +806,7 @@ export async function markSubmissionFeedbackRead(
       .set({
         feedbackReadAt: existing.feedbackReadAt ?? new Date().toISOString(),
         feedbackActedOn: actedOn ? true : existing.feedbackActedOn,
+        ...getSubmissionAdminStampFields(),
         updatedAt: new Date(),
       })
       .where(eq(submissions.id, submissionId))

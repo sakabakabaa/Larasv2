@@ -403,6 +403,8 @@ export interface ChatMessage {
   body: string;
   attachment?: ChatAttachment;
   reactions?: Record<string, string[]>;
+  actedByAdminId?: string | null;
+  actedByAdminName?: string | null;
   createdAt: string;
   createdAtMs?: number;
 }
@@ -483,12 +485,21 @@ export interface AISettingsPayload {
   defaultProviderId?: string | null;
 }
 
-export type AuditCategory = 'auth' | 'roster' | 'grades' | 'ai' | 'support' | 'live_class' | 'admin';
+export type AuditCategory =
+  | 'auth'
+  | 'roster'
+  | 'grades'
+  | 'ai'
+  | 'support'
+  | 'live_class'
+  | 'admin'
+  | 'impersonation';
 
 export interface AuditEntry {
   id: string;
   timestamp: string;
   category: AuditCategory;
+  actorId?: string | null;
   actorName: string;
   actorRole: string;
   action: string;
@@ -496,6 +507,17 @@ export interface AuditEntry {
   targetId?: string;
   courseId?: string | null;
   details: string;
+  actedByAdminId?: string | null;
+  actedByAdminName?: string | null;
+}
+
+export interface ImpersonationSessionInfo {
+  active: true;
+  mode: 'view' | 'full';
+  expiresAt: string;
+  reason: string;
+  ticketRef: string | null;
+  actor: { id: string; name: string };
 }
 
 export interface CourseAnalyticsPayload {
@@ -517,6 +539,10 @@ export interface AuthApi {
       token?: string;
       sessionExpiresAt?: string;
       user: AuthUser | null;
+      actor?: AuthUser | null;
+      impersonation?: ImpersonationSessionInfo | null;
+      impersonationExpired?: boolean;
+      impersonationEnded?: boolean;
     }>
   >;
   bootstrap(

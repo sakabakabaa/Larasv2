@@ -3,7 +3,6 @@ import { getDb } from '../db/client.ts';
 import {
   attendanceRecords,
   attendanceSessions,
-  auditLogs,
   courses,
   enrollments,
   sessions,
@@ -22,6 +21,7 @@ import {
   generateOneTimePassword,
   validateRosterRow,
 } from '../rosterLogic.ts';
+import { appendAudit } from './auditRepo.ts';
 import { mapUserRow, sanitizeUser, ServerUser } from './usersRepo.ts';
 
 export async function listEnrolledCourseIds(studentId: string): Promise<string[]> {
@@ -238,23 +238,23 @@ export async function activateStudentByNimAtomic(params: {
         oneTimePassword = generatedOtp;
 
         // Per-student activation audit row (actor, student, time — NEVER includes oneTimePassword)
-        await tx.insert(auditLogs).values({
-          id: `aud-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-          category: 'roster',
-          actorId: actor.id,
-          actorName: actor.name,
-          actorRole: actor.role === 'admin' ? 'admin' : 'dosen',
-          action: 'Activated Student Account',
-          target: `${inserted.name} (${inserted.nim})`,
-          targetId: inserted.id,
-          details: params.courseId
-            ? `Activated student by NIM and enrolled in course ${params.courseId}.`
-            : params.courseIds && params.courseIds.length > 0
-            ? `Activated student by NIM and enrolled in ${params.courseIds.length} course(s).`
-            : 'Activated student by NIM.',
-          createdAt: now,
-          updatedAt: now,
-        });
+        await appendAudit(
+          {
+            category: 'roster',
+            actorId: actor.id,
+            actorName: actor.name,
+            actorRole: actor.role === 'admin' ? 'admin' : 'dosen',
+            action: 'Activated Student Account',
+            target: `${inserted.name} (${inserted.nim})`,
+            targetId: inserted.id,
+            details: params.courseId
+              ? `Activated student by NIM and enrolled in course ${params.courseId}.`
+              : params.courseIds && params.courseIds.length > 0
+              ? `Activated student by NIM and enrolled in ${params.courseIds.length} course(s).`
+              : 'Activated student by NIM.',
+          },
+          tx
+        );
       } else {
         const [raced] = await tx
           .select()
@@ -648,19 +648,19 @@ export async function reissueStrandedOneTimePassword(params: {
     await tx.delete(sessions).where(eq(sessions.userId, student.id));
 
     // Audit without plaintext password
-    await tx.insert(auditLogs).values({
-      id: `aud-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-      category: 'roster',
-      actorId: actor.id,
-      actorName: actor.name,
-      actorRole: actor.role === 'admin' ? 'admin' : 'dosen',
-      action: 'Reissued Stranded One-Time Password',
-      target: `${student.name} (${student.nim ?? student.id})`,
-      targetId: student.id,
-      details: 'Reissued one-time activation password before student first login.',
-      createdAt: now,
-      updatedAt: now,
-    });
+    await appendAudit(
+      {
+        category: 'roster',
+        actorId: actor.id,
+        actorName: actor.name,
+        actorRole: actor.role === 'admin' ? 'admin' : 'dosen',
+        action: 'Reissued Stranded One-Time Password',
+        target: `${student.name} (${student.nim ?? student.id})`,
+        targetId: student.id,
+        details: 'Reissued one-time activation password before student first login.',
+      },
+      tx
+    );
 
     return {
       ok: true as const,

@@ -323,6 +323,8 @@ export interface Submission {
   previousGradeSnapshot?: PreviousGradeSnapshot;
   feedbackReadAt?: string;
   feedbackActedOn?: boolean;
+  lastActedByAdminId?: string | null;
+  lastActedByAdminName?: string | null;
 }
 
 export type GradeReleaseAction = 'publish' | 'republish' | 'unrelease' | 'post_release_edit';
@@ -336,6 +338,8 @@ export interface GradeReleaseRecord {
   releasedAt: string;
   action?: GradeReleaseAction;
   details?: string;
+  actedByAdminId?: string | null;
+  actedByAdminName?: string | null;
 }
 
 export interface GradeWeight {

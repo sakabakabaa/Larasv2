@@ -71,6 +71,13 @@
       "when": 1795697284122,
       "tag": "0009_curious_shiva",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1795702768725,
+      "tag": "0010_yielding_peter_parker",
+      "breakpoints": true
     }
   ]
 }

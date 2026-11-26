@@ -1,8 +1,17 @@
 import { and, desc, eq, inArray, isNull, or, sql } from 'drizzle-orm';
 import { getDb } from '../db/client.ts';
 import { auditLogs } from '../db/schema.ts';
+import { getActedByAdminStamp } from '../requestContext.ts';
 
-export type AuditCategory = 'auth' | 'roster' | 'grades' | 'ai' | 'support' | 'live_class';
+export type AuditCategory =
+  | 'auth'
+  | 'roster'
+  | 'grades'
+  | 'ai'
+  | 'support'
+  | 'live_class'
+  | 'admin'
+  | 'impersonation';
 
 export interface AuditLogEntry {
   id: string;
@@ -67,6 +76,10 @@ export async function appendAudit(
   const db = executor ?? getDb();
   const id = `aud-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
   const now = new Date();
+  const adminStamp = getActedByAdminStamp({
+    actedByAdminId: input.actedByAdminId,
+    actedByAdminName: input.actedByAdminName,
+  });
 
   const [row] = await db
     .insert(auditLogs)
@@ -81,8 +94,8 @@ export async function appendAudit(
       targetId: input.targetId ?? null,
       courseId: input.courseId ?? null,
       details: input.details,
-      actedByAdminId: input.actedByAdminId ?? null,
-      actedByAdminName: input.actedByAdminName ?? null,
+      actedByAdminId: adminStamp.actedByAdminId,
+      actedByAdminName: adminStamp.actedByAdminName,
       createdAt: now,
       updatedAt: now,
     })
