@@ -50,6 +50,13 @@
       "when": 1795654890948,
       "tag": "0006_blue_vin_gonzales",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1795655540228,
+      "tag": "0007_puzzling_penance",
+      "breakpoints": true
     }
   ]
 }

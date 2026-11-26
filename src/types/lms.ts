@@ -329,6 +329,7 @@ export interface CourseFile {
   starred?: boolean;
   tags?: FileTagColor[];
   trashed?: boolean;
+  deletedAt?: string | null;
   versions: FileVersion[];
 }
 

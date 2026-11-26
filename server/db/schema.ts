@@ -526,6 +526,7 @@ export const courseFiles = pgTable(
     starred: boolean('starred').notNull().default(false),
     tags: jsonb('tags').notNull(),
     trashed: boolean('trashed').notNull().default(false),
+    deletedAt: timestamp('deleted_at', { withTimezone: true }),
     versions: jsonb('versions').notNull(),
     ...timestamps,
   },

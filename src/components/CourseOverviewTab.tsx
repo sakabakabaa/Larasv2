@@ -164,19 +164,10 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
     setAiSyllabusBusy(true);
     setAiSyllabusDraft(null);
     try {
-      const summary = [
-        `Course: ${course.code} ${course.title}`,
-        `Goals: ${course.cpmkOutcomes.map((c) => `${c.code} ${c.description}`).join('; ')}`,
-        `Current Weeks:\n${course.sections
-          .map((s) => `Week ${s.week}: ${s.title} - ${s.topic}`)
-          .join('\n')}`,
-      ].join('\n');
-
       const data = await apiRequest<{ output: string }>('/api/ai/file-suggestions', {
         method: 'POST',
         body: {
-          fileName: `${course.code} Syllabus Plan`,
-          extractedText: summary,
+          courseId: course.id,
           mode: 'rps',
         },
       });
@@ -537,6 +528,18 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
                   <Plus className="w-3.5 h-3.5" />
                   <span>Add Week</span>
                 </button>
+              </div>
+
+              <div className="overflow-x-auto rounded-xl border border-[var(--border-subtle)]">
+                <table className="w-full text-left text-xs">
+                  <caption className="px-3 py-2 text-left font-semibold text-[var(--text-ink-2)]">Assessment coverage</caption>
+                  <thead className="bg-[var(--bg-canvas)] text-[var(--text-ink-3)]"><tr><th className="px-3 py-2">CPMK</th><th className="px-3 py-2">CPL</th><th className="px-3 py-2">Coverage</th></tr></thead>
+                  <tbody>{course.cpmkOutcomes.map((outcome) => {
+                    const linked = course.sections.filter((section) => outcome.linkedSectionIds.includes(section.id));
+                    const assessed = linked.some((section) => Boolean(section.assessmentNote?.trim()));
+                    return <tr key={outcome.code} className="border-t border-[var(--border-subtle)]"><th className="px-3 py-2 font-medium">{outcome.code}</th><td className="px-3 py-2">{outcome.cplCode}</td><td className="px-3 py-2">{assessed ? 'Assessed' : 'No assessment'}</td></tr>;
+                  })}</tbody>
+                </table>
               </div>
 
               {importSyllabusOpen && (

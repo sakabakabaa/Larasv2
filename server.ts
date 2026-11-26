@@ -34,6 +34,7 @@ import * as assignmentsRepo from './server/repositories/assignmentsRepo.ts';
 import * as submissionsRepo from './server/repositories/submissionsRepo.ts';
 import * as gradesRepo from './server/repositories/gradesRepo.ts';
 import * as filesRepo from './server/repositories/filesRepo.ts';
+import { diffRpsSections } from './server/rpsDiff.ts';
 import * as liveSessionsRepo from './server/repositories/liveSessionsRepo.ts';
 import { liveAnswerIssue } from './src/utils/answerCompleteness.ts';
 import * as supportRepo from './server/repositories/supportRepo.ts';
@@ -913,6 +914,60 @@ app.patch('/api/courses/:courseId/rps', requireAuth, requireDosen, async (req: A
   } catch (err) {
     next(err);
   }
+});
+
+app.post('/api/courses/:courseId/rps/diff', requireAuth, requireDosen, async (req: AuthedRequest, res, next) => {
+  try {
+    const courseId = String(req.params.courseId);
+    const check = await assertLecturerOwnsCourse(req.authUser!, courseId);
+    if (!check.ok) return res.status(check.status).json({ error: check.error });
+    const course = await coursesRepo.findCourseRowById(courseId);
+    const proposed = req.body?.sections;
+    if (!course || !Array.isArray(proposed)) return res.status(400).json({ error: 'Sections array is required.' });
+    res.json({ changes: diffRpsSections(course.sections as CourseSection[], proposed as CourseSection[]) });
+  } catch (err) { next(err); }
+});
+
+app.post('/api/courses/:courseId/rps/diff/resolve', requireAuth, requireDosen, async (req: AuthedRequest, res, next) => {
+  try {
+    const courseId = String(req.params.courseId);
+    const check = await assertLecturerOwnsCourse(req.authUser!, courseId);
+    if (!check.ok) return res.status(check.status).json({ error: check.error });
+    const course = await coursesRepo.findCourseRowById(courseId);
+    const { proposed, decisions } = req.body as { proposed?: CourseSection[]; decisions?: Record<string, 'accept' | 'reject'> };
+    if (!course || !Array.isArray(proposed) || !decisions || typeof decisions !== 'object') return res.status(400).json({ error: 'Proposed sections and decisions are required.' });
+    const oldSections = course.sections as CourseSection[];
+    const changes = diffRpsSections(oldSections, proposed);
+    const proposedById = new Map(proposed.map((section) => [section.id, section]));
+    const resolved = [...oldSections];
+    for (const change of changes) {
+      if (decisions[change.id] === 'reject') continue;
+      if (decisions[change.id] !== 'accept') return res.status(400).json({ error: `Choose accept or reject for ${change.id}.` });
+      const index = resolved.findIndex((section) => section.id === change.id);
+      const next = proposedById.get(change.id);
+      if (next && index >= 0) resolved[index] = next;
+      else if (next) resolved.push(next);
+      else if (index >= 0) resolved.splice(index, 1);
+    }
+    await coursesRepo.updateCourseRpsSections(courseId, resolved);
+    res.json({ courseId, sections: resolved, changes });
+  } catch (err) { next(err); }
+});
+
+app.get('/api/courses/:courseId/rps/coverage', requireAuth, requireDosen, async (req: AuthedRequest, res, next) => {
+  try {
+    const courseId = String(req.params.courseId);
+    const check = await assertLecturerOwnsCourse(req.authUser!, courseId);
+    if (!check.ok) return res.status(check.status).json({ error: check.error });
+    const course = await coursesRepo.findCourseRowById(courseId);
+    if (!course) return res.status(404).json({ error: 'Course not found.' });
+    const sections = course.sections as CourseSection[];
+    const coverage = (course.cpmkOutcomes as { code: string; cplCode: string; description: string; linkedSectionIds: string[] }[]).map((outcome) => {
+      const linked = sections.filter((section) => outcome.linkedSectionIds.includes(section.id));
+      return { code: outcome.code, cplCode: outcome.cplCode, description: outcome.description, assessed: linked.some((section) => Boolean(section.assessmentNote?.trim())), sections: linked.map((section) => ({ id: section.id, week: section.week, assessmentNote: section.assessmentNote })) };
+    });
+    res.json({ coverage, uncovered: coverage.filter((item) => !item.assessed) });
+  } catch (err) { next(err); }
 });
 
 app.patch('/api/courses/:courseId/ai-limits', requireAuth, requireDosen, async (req: AuthedRequest, res, next) => {
@@ -2133,10 +2188,10 @@ app.patch('/api/files/:fileId', requireAuth, requireDosen, async (req: AuthedReq
         break;
       }
       case 'trash':
-        patch = { trashed: true };
+        patch = { trashed: true, deletedAt: new Date() };
         break;
       case 'restore':
-        patch = { trashed: false };
+        patch = { trashed: false, deletedAt: null };
         break;
       case 'toggle_ai_context':
         patch = { attachedToAI: !existing.attachedToAI };
@@ -2185,9 +2240,8 @@ app.delete('/api/files/:fileId', requireAuth, requireDosen, async (req: AuthedRe
     const check = await assertLecturerOwnsCourse(req.authUser!, existing.courseId);
     if (!check.ok) return res.status(check.status).json({ error: check.error });
 
-    await filesRepo.deleteFileRecordPermanently(fileId);
-    await deletePrivateFileObject(existing.storagePath);
-    res.json({ ok: true, fileId });
+    const file = await filesRepo.softDeleteFileRecord(fileId);
+    res.json({ ok: true, file });
   } catch (err) {
     next(err);
   }
@@ -2220,6 +2274,7 @@ app.get('/api/files/:fileId/download-url', requireAuth, async (req: AuthedReques
     const fileId = String(req.params.fileId);
     const file = await filesRepo.findFileById(fileId);
     if (!file) return res.status(404).json({ error: 'File not found.' });
+    if (file.trashed) return res.status(404).json({ error: 'File not found.' });
 
     const check = await assertUserCanAccessCourse(req.authUser!, file.courseId);
     if (!check.ok) return res.status(check.status).json({ error: check.error });
@@ -3138,15 +3193,22 @@ app.patch('/api/ai/routing', requireAuth, requireDosen, async (req: AuthedReques
 
 app.post('/api/ai/lecturer-assistant', requireAuth, requireDosen, async (req: AuthedRequest, res) => {
   const lecturer = req.authUser!;
-  const { message, toolAction, courseContext } = req.body as {
+  const { message, toolAction, courseId } = req.body as {
     message?: string;
     toolAction?: 'chat' | 'draft_rps' | 'draft_assignment' | 'summarize_results';
-    courseContext?: string;
+    courseId?: string;
   };
   if (!message?.trim()) return res.status(400).json({ error: 'Message is required.' });
 
   const actionType = toolAction ?? 'chat';
   try {
+    let sources: Array<{ fileId: string; fileName: string; section: string }> = [];
+    if (courseId) {
+      const ownership = await assertLecturerOwnsCourse(lecturer, courseId);
+      if (!ownership.ok) return res.status(ownership.status).json({ error: ownership.error });
+      sources = (await filesRepo.listCourseContextFiles(courseId)).filter((file) => file.extractedText.trim()).map((file) => ({ fileId: file.id, fileName: file.name, section: file.extractedText.slice(0, 4000) }));
+    }
+    const courseContext = sources.map((source) => `${source.fileName}\n${source.section}`).join('\n\n');
     let result;
     if (actionType === 'draft_assignment') {
       result = await generateTextWithAI({
@@ -3192,6 +3254,7 @@ app.post('/api/ai/lecturer-assistant', requireAuth, requireDosen, async (req: Au
       output: result.text,
       modelUsed: result.modelUsed,
       auditEntry: audit,
+      sources: sources.map(({ fileId, fileName }) => ({ fileId, fileName })),
     });
   } catch (err) {
     res.status(502).json({ error: err instanceof Error ? err.message : 'AI generation failed.' });
@@ -3240,12 +3303,20 @@ app.post('/api/ai/draft-evaluation', requireAuth, requireDosen, async (req: Auth
 
 app.post('/api/ai/file-suggestions', requireAuth, requireDosen, async (req: AuthedRequest, res) => {
   const lecturer = req.authUser!;
-  const { fileName, extractedText, mode } = req.body as {
-    fileName?: string;
-    extractedText?: string;
+  const { fileId, courseId, mode } = req.body as {
+    fileId?: string;
+    courseId?: string;
     mode?: 'file' | 'rps';
   };
   try {
+    if (!courseId) return res.status(400).json({ error: 'Course is required.' });
+    const ownership = await assertLecturerOwnsCourse(lecturer, courseId);
+    if (!ownership.ok) return res.status(ownership.status).json({ error: ownership.error });
+    const contextFiles = await filesRepo.listCourseContextFiles(courseId);
+    const file = fileId ? contextFiles.find((item) => item.id === fileId) : undefined;
+    if (mode === 'file' && !file) return res.status(404).json({ error: 'Course context file not found.' });
+    const fileName = file?.name ?? 'Course materials';
+    const extractedText = file?.extractedText ?? contextFiles.map((item) => `${item.name}\n${item.extractedText}`).join('\n\n');
     const result = await generateTextWithAI({
       lecturerId: lecturer.id,
       signal: disconnectSignal(res),
@@ -3265,7 +3336,7 @@ app.post('/api/ai/file-suggestions', requireAuth, requireDosen, async (req: Auth
       target: fileName || 'Course Material',
       details: `Draft suggestions generated via ${result.modelUsed}.`,
     });
-    res.json({ draft: true, output: result.text, modelUsed: result.modelUsed });
+    res.json({ draft: true, output: result.text, modelUsed: result.modelUsed, sources: contextFiles.filter((item) => item.extractedText.trim()).map(({ id, name }) => ({ fileId: id, fileName: name })) });
   } catch (err) {
     res.status(502).json({ error: err instanceof Error ? err.message : 'AI suggestion failed.' });
   }
@@ -3273,10 +3344,9 @@ app.post('/api/ai/file-suggestions', requireAuth, requireDosen, async (req: Auth
 
 app.post('/api/ai/student-help', requireAuth, async (req: AuthedRequest, res) => {
   const user = req.authUser!;
-  const { mode, prompt, courseContext, language, hintsOnly } = req.body as {
+  const { mode, prompt, language, hintsOnly } = req.body as {
     mode?: 'assistant' | 'practice_hint' | 'answer_check' | 'conversation' | 'speaking' | 'generate_quiz';
     prompt?: string;
-    courseContext?: string;
     language?: string;
     hintsOnly?: boolean;
     courseId?: string;
@@ -3286,6 +3356,8 @@ app.post('/api/ai/student-help', requireAuth, async (req: AuthedRequest, res) =>
   if (!prompt?.trim()) return res.status(400).json({ error: 'Prompt is required.' });
 
   const feature = mode === 'assistant' ? 'studentAssistant' : 'practiceAndQuiz';
+  let contextSources: Array<{ fileId: string; fileName: string; section: string }> = [];
+  let trustedCourseContext = '';
   let serverHintsOnly = Boolean(hintsOnly);
   let aiOwnerId = user.id;
   let usedToday: number | undefined;
@@ -3299,6 +3371,8 @@ app.post('/api/ai/student-help', requireAuth, async (req: AuthedRequest, res) =>
       const course = await coursesRepo.findCourseRowById(courseId);
       if (!course) return res.status(404).json({ error: 'Course not found.' });
       aiOwnerId = course.lecturerId;
+      contextSources = (await filesRepo.listCourseContextFiles(courseId)).filter((file) => file.extractedText.trim()).map((file) => ({ fileId: file.id, fileName: file.name, section: file.extractedText.slice(0, 4000) }));
+      trustedCourseContext = contextSources.map((source) => `${source.fileName}\n${source.section}`).join('\n\n');
       const limits = course.studentAILimits as StudentAILimits;
       const requestedFeature = mode === 'assistant' ? 'assistant' : 'practice';
       if (limits.enabled === false) return res.status(403).json({ error: 'Student AI is paused for this course.' });
@@ -3319,10 +3393,10 @@ app.post('/api/ai/student-help', requireAuth, async (req: AuthedRequest, res) =>
         feature,
         systemInstruction:
           'Generate a 3-question multiple-choice practice quiz directly from the provided course material. Include both the student language prompt and a German (Deutsch) translation line in promptDe. Output valid JSON.',
-        prompt: `Student language: ${language || 'en'}\nCourse material:\n${courseContext || ''}\nTopic focus: ${prompt}`,
+        prompt: `Student language: ${language || 'en'}\nCourse material:\n${trustedCourseContext}\nTopic focus: ${prompt}`,
         jsonSchema: QUIZ_DRAFT_SCHEMA,
       });
-      return res.json({ output: result.text, modelUsed: result.modelUsed, ...(usedToday === undefined ? {} : { usedToday }) });
+      return res.json({ output: result.text, modelUsed: result.modelUsed, sources: contextSources.map(({ fileId, fileName }) => ({ fileId, fileName })), ...(usedToday === undefined ? {} : { usedToday }) });
     }
 
     const modeInstruction =
@@ -3344,10 +3418,10 @@ app.post('/api/ai/student-help', requireAuth, async (req: AuthedRequest, res) =>
       countRequest: true,
       feature,
       systemInstruction: modeInstruction,
-      prompt: `Course material:\n${courseContext || 'General course material'}\n\nStudent (${user.name}): ${prompt}`,
+      prompt: `Course material:\n${trustedCourseContext || 'General course material'}\n\nStudent (${user.name}): ${prompt}`,
     });
 
-    res.json({ output: result.text, modelUsed: result.modelUsed, ...(usedToday === undefined ? {} : { usedToday }) });
+    res.json({ output: result.text, modelUsed: result.modelUsed, sources: contextSources.map(({ fileId, fileName }) => ({ fileId, fileName })), ...(usedToday === undefined ? {} : { usedToday }) });
   } catch (err) {
     res.status(502).json({ error: err instanceof Error ? err.message : 'AI request failed.' });
   }
