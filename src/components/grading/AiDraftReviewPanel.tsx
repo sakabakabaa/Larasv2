@@ -176,9 +176,11 @@ export const AiDraftReviewPanel: React.FC<AiDraftReviewPanelProps> = ({
         <div>
           <div className="flex flex-wrap items-center gap-2">
             <h3 className="text-sm font-semibold text-[var(--text-ink)]">Tinjauan Draf AI</h3>
-            <span className="px-2 py-0.5 rounded bg-[var(--brand-tint)] text-[var(--brand-text)] font-mono text-[11px] tabular-nums">
-              Saran: {draft.suggestedScore}/{assignment.points}
-            </span>
+            {draft.suggestedScore !== undefined && (
+              <span className="px-2 py-0.5 rounded bg-[var(--brand-tint)] text-[var(--brand-text)] font-mono text-[11px] tabular-nums">
+                Saran: {draft.suggestedScore}/{assignment.points}
+              </span>
+            )}
           </div>
           <p className="text-[11px] text-[var(--text-ink-3)] mt-0.5 tabular-nums">
             Dibuat {formatIsoTimestamp(draft.generatedAt)} · Revisi #{draft.generatedForRevision} · Meninjau temuan tidak mengubah skor atau status nilai.

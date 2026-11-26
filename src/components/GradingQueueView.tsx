@@ -25,7 +25,7 @@ import {
   X,
 } from 'lucide-react';
 import { useLMS } from '../context/LMSContext';
-import type { AnnotationSeverity, Assignment, StudentProfile, Submission } from '../types/lms';
+import type { AnnotationSeverity, StudentProfile, Submission } from '../types/lms';
 import {
   ApiError,
   BatchReleaseItemResult,
@@ -35,13 +35,16 @@ import {
 } from '../data/api';
 import {
   AssignmentParticipantRow,
+  GradingEditorContextKey,
   GradingQueueFilter,
   GradingQueueSort,
   WaveProgress,
   buildAssignmentParticipants,
+  buildInitialRubricScores,
   checkSubmissionPublishReadiness,
   computeWorkspaceSummary,
   countDraftFindings,
+  decideGradingEditorReset,
   filterAndSortParticipants,
   runInWaves,
   validateNumericScore,
@@ -93,21 +96,6 @@ function severityChipClass(severity?: AnnotationSeverity): string {
     return 'bg-[var(--semantic-success-tint)] text-[var(--semantic-success)] border border-[var(--semantic-success)]/30';
   }
   return 'bg-[var(--semantic-warning-tint)] text-[var(--semantic-warning)] border border-[var(--semantic-warning)]/30';
-}
-
-function buildInitialRubric(
-  assignment: Assignment,
-  submission: Submission | null
-): Record<string, number> {
-  const init: Record<string, number> = {};
-  for (const c of assignment.rubric) {
-    if (submission?.rubricScores && typeof submission.rubricScores[c.id] === 'number') {
-      init[c.id] = submission.rubricScores[c.id];
-    } else {
-      init[c.id] = c.levels[1]?.points ?? Math.round(c.maxPoints * 0.8);
-    }
-  }
-  return init;
 }
 
 export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
@@ -320,11 +308,24 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
   const [waveProgress, setWaveProgress] = useState<WaveProgress | null>(null);
   const [waveLabel, setWaveLabel] = useState<string>('');
   const waveAbortRef = useRef<AbortController | null>(null);
+  const prevContextRef = useRef<GradingEditorContextKey | null>(null);
+  const [resubmittedNotice, setResubmittedNotice] = useState(false);
 
-  // Reset editor when switching selected submission / student
+  // M12: Reset editor when switching submission/student/assignment OR when a student resubmits
   useEffect(() => {
     if (!activeAssignment) return;
-    const initRubric = buildInitialRubric(activeAssignment, selectedSub);
+    const nextContext: GradingEditorContextKey = {
+      submissionId: selectedSub?.id,
+      studentId: selectedStudent?.id,
+      assignmentId: activeAssignment.id,
+      revisionCount: selectedSub?.revisions.length ?? 0,
+      submittedAt: selectedSub?.submittedAt,
+    };
+    const decision = decideGradingEditorReset(prevContextRef.current, nextContext);
+    prevContextRef.current = nextContext;
+    if (!decision.shouldReset) return;
+
+    const initRubric = buildInitialRubricScores(activeAssignment, selectedSub);
     const sum = Object.values(initRubric).reduce((a, b) => a + b, 0);
     const initScore = selectedSub?.score ?? sum;
     const initFeedback = selectedSub?.feedback ?? '';
@@ -337,7 +338,13 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
     setPublishError(null);
     setEditingAnnId(null);
     setSavedSnapshot(JSON.stringify({ score: initScore, rubricScores: initRubric, feedback: initFeedback }));
-  }, [selectedSub?.id, selectedStudent?.id, activeAssignment?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (decision.resubmitted) {
+      setResubmittedNotice(true);
+      pushToast('Mahasiswa mengirim revisi baru; editor penilaian direset ke pengumpulan terbaru.', 'info');
+    } else {
+      setResubmittedNotice(false);
+    }
+  }, [selectedSub?.id, selectedStudent?.id, activeAssignment?.id, selectedSub?.revisions.length, selectedSub?.submittedAt]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const currentSnapshot = useMemo(
     () => JSON.stringify({ score, rubricScores, feedback }),
@@ -368,8 +375,19 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
     [isDirty]
   );
 
-  // Live validation of score & rubric
-  const localScoreValidation = useMemo(() => {
+  // M11: Draft allows partial/unscored rubric criteria; Publish requires every criterion scored
+  const draftScoreValidation = useMemo(() => {
+    if (!activeAssignment) return { ok: true };
+    return validateRubricAndTotal({
+      score,
+      rubric: activeAssignment.rubric,
+      rubricScores,
+      maxPoints: activeAssignment.points,
+      requireAllCriteria: false,
+    });
+  }, [activeAssignment, score, rubricScores]);
+
+  const publishScoreValidation = useMemo(() => {
     if (!activeAssignment) return { ok: true };
     return validateRubricAndTotal({
       score,
@@ -379,6 +397,11 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
       requireAllCriteria: activeAssignment.rubric.length > 0,
     });
   }, [activeAssignment, score, rubricScores]);
+
+  const missingCriteriaCount = useMemo(() => {
+    if (!activeAssignment) return 0;
+    return activeAssignment.rubric.filter((c) => rubricScores[c.id] === undefined).length;
+  }, [activeAssignment, rubricScores]);
 
   const selectedReadiness = useMemo(() => {
     if (!selectedSub || !activeAssignment) return null;
@@ -391,6 +414,22 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
       assignment: activeAssignment,
     });
   }, [selectedSub, activeAssignment, score, rubricScores]);
+
+  const publishDisabledReason = useMemo(() => {
+    if (!draftScoreValidation.ok) {
+      return draftScoreValidation.error;
+    }
+    if (missingCriteriaCount > 0 && activeAssignment) {
+      return `Lengkapi seluruh ${activeAssignment.rubric.length} kriteria rubrik sebelum menerbitkan nilai.`;
+    }
+    if (!publishScoreValidation.ok) {
+      return publishScoreValidation.error;
+    }
+    if (selectedReadiness && !selectedReadiness.ready) {
+      return selectedReadiness.reasons[0];
+    }
+    return undefined;
+  }, [activeAssignment, draftScoreValidation, missingCriteriaCount, publishScoreValidation, selectedReadiness]);
 
   const currentFilteredIndex = useMemo(
     () => filteredRows.findIndex((r) => r.student.id === selectedRow?.student.id),
@@ -418,8 +457,8 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
 
   const handleSaveDraft = useCallback(async (): Promise<boolean> => {
     if (!selectedSub || !activeAssignment || savingDraft || publishing) return false;
-    if (!localScoreValidation.ok) {
-      pushToast(localScoreValidation.error ?? 'Periksa skor dan rubrik.', 'error');
+    if (!draftScoreValidation.ok) {
+      pushToast(draftScoreValidation.error ?? 'Periksa skor dan rubrik.', 'error');
       return false;
     }
     setSavingDraft(true);
@@ -435,9 +474,9 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
     return false;
   }, [
     activeAssignment,
+    draftScoreValidation,
     feedback,
     gradeSubmission,
-    localScoreValidation,
     publishing,
     pushToast,
     rubricScores,
@@ -480,8 +519,13 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [goToRelative, handleSaveDraft, selectedSub]);
 
-  const handleSelectRubricLevel = (critId: string, pts: number) => {
-    const next = { ...rubricScores, [critId]: pts };
+  const handleSelectRubricLevel = (critId: string, pts: number | undefined) => {
+    const next = { ...rubricScores };
+    if (pts === undefined) {
+      delete next[critId];
+    } else {
+      next[critId] = pts;
+    }
     setRubricScores(next);
     setScore(Object.values(next).reduce((a, b) => a + b, 0));
   };
@@ -1177,6 +1221,36 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
                   </div>
                 ) : (
                   <>
+                    {resubmittedNotice && (
+                      <div
+                        role="status"
+                        className="p-3.5 rounded-xl bg-[var(--semantic-warning-tint)] border border-[var(--semantic-warning)]/35 flex items-start justify-between gap-2.5 text-xs"
+                      >
+                        <div className="flex items-start gap-2.5">
+                          <AlertTriangle
+                            className="w-4 h-4 text-[var(--semantic-warning)] shrink-0 mt-0.5"
+                            aria-hidden="true"
+                          />
+                          <div>
+                            <p className="font-semibold text-[var(--text-ink)]">
+                              Revisi Baru Diterima — Editor Penilaian Direset
+                            </p>
+                            <p className="text-[var(--text-ink-2)] mt-0.5">
+                              Mahasiswa mengumpulkan revisi baru. Skor rubrik dan umpan balik direset ke pengumpulan terbaru agar nilai lama tidak terbawa.
+                            </p>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setResubmittedNotice(false)}
+                          aria-label="Tutup pemberitahuan revisi"
+                          className="p-1 rounded text-[var(--text-ink-3)] hover:bg-[var(--bg-surface-3)]"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    )}
+
                     {/* Resubmission cleared prior grade banner (G1) */}
                     {selectedSub.previousGradeSnapshot && (
                       <div
@@ -1520,9 +1594,14 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
                           </div>
                         </div>
 
-                        {!localScoreValidation.ok && (
+                        {!draftScoreValidation.ok && (
                           <p className="text-xs text-[var(--semantic-danger)] font-medium">
-                            {localScoreValidation.error}
+                            {draftScoreValidation.error}
+                          </p>
+                        )}
+                        {draftScoreValidation.ok && missingCriteriaCount > 0 && (
+                          <p className="text-xs text-[var(--semantic-warning)] font-medium">
+                            {missingCriteriaCount} kriteria rubrik belum dinilai. Anda dapat menyimpan draf sementara, tetapi semua kriteria harus diisi sebelum diterbitkan.
                           </p>
                         )}
 
@@ -1539,13 +1618,19 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
                                     aria-label={`Skor kriteria ${crit.title}`}
                                     min={0}
                                     max={crit.maxPoints}
-                                    value={rubricScores[crit.id] ?? 0}
-                                    onChange={(e) =>
-                                      handleSelectRubricLevel(
-                                        crit.id,
-                                        Number(e.target.value) || 0
-                                      )
-                                    }
+                                    placeholder="—"
+                                    value={rubricScores[crit.id] !== undefined ? rubricScores[crit.id] : ''}
+                                    onChange={(e) => {
+                                      const raw = e.target.value.trim();
+                                      if (raw === '') {
+                                        handleSelectRubricLevel(crit.id, undefined);
+                                        return;
+                                      }
+                                      const parsed = Number(raw);
+                                      if (Number.isFinite(parsed)) {
+                                        handleSelectRubricLevel(crit.id, parsed);
+                                      }
+                                    }}
                                     className="w-16 px-2 py-0.5 rounded border border-[var(--border-strong)] bg-[var(--bg-surface)] font-mono text-xs text-right text-[var(--text-ink)] tabular-nums"
                                   />
                                   <span className="font-mono text-[var(--text-ink-3)] tabular-nums">
@@ -1658,10 +1743,15 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
                               ? `Diterbitkan ${formatIsoTimestamp(selectedSub.releasedAt)}. Perubahan pasca-terbit tercatat di riwayat.`
                               : 'Nilai draf tersembunyi dari mahasiswa sampai Anda menerbitkannya.'}
                           </p>
-                          <div className="flex flex-wrap items-center gap-2">
+                          <div className="flex flex-wrap items-center justify-end gap-2">
+                            {publishDisabledReason && (
+                              <span className="text-[11px] text-[var(--semantic-warning)] font-medium">
+                                {publishDisabledReason}
+                              </span>
+                            )}
                             <button
                               type="button"
-                              disabled={savingDraft || publishing || !localScoreValidation.ok}
+                              disabled={savingDraft || publishing || !draftScoreValidation.ok}
                               onClick={() => void handleSaveDraft()}
                               className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-medium border border-[var(--border-subtle)] text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)] disabled:opacity-50 whitespace-nowrap"
                             >
@@ -1683,7 +1773,7 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
                                 <button
                                   type="button"
                                   disabled={
-                                    publishing || !selectedReadiness?.ready || !localScoreValidation.ok
+                                    publishing || !selectedReadiness?.ready || !publishScoreValidation.ok
                                   }
                                   onClick={() => setPublishConfirmMode('republish')}
                                   className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-medium bg-[var(--brand-action)] text-white hover:bg-[var(--brand-action-hover)] disabled:opacity-50 whitespace-nowrap"
@@ -1696,12 +1786,12 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
                               <button
                                 type="button"
                                 disabled={
-                                  publishing || !selectedReadiness?.ready || !localScoreValidation.ok
+                                  publishing || !selectedReadiness?.ready || !publishScoreValidation.ok
                                 }
                                 onClick={() => setPublishConfirmMode('publish')}
                                 className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-medium bg-[var(--semantic-success-solid)] text-[var(--on-success-solid)] hover:bg-[var(--semantic-success-solid-hover)] disabled:opacity-50 whitespace-nowrap"
                               >
-                                {selectedReadiness?.ready ? (
+                                {selectedReadiness?.ready && publishScoreValidation.ok ? (
                                   <Send className="w-3.5 h-3.5" aria-hidden="true" />
                                 ) : (
                                   <Lock className="w-3.5 h-3.5" aria-hidden="true" />

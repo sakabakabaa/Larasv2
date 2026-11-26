@@ -259,7 +259,7 @@ export type AIFindingReviewStatus = 'pending' | 'approved' | 'edited' | 'rejecte
 
 export interface AIDraftFinding {
   id: string;
-  criterionId?: string;
+  criterionId?: string | null;
   quote: string;
   comment: string;
   severity: AnnotationSeverity;
@@ -272,7 +272,7 @@ export interface AIDraftEvaluation {
   generatedForRevision: number;
   contentHash?: string;
   rubricHash?: string;
-  suggestedScore: number;
+  suggestedScore?: number;
   summaryFeedback: string;
   strengths: string[];
   improvements: string[];

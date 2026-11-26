@@ -98,7 +98,8 @@ export function matchExtractedTextToEnrolledStudents(
   };
 }
 
-const MAX_PAPER_BYTES = 10 * 1024 * 1024; // 10 MiB
+export const MAX_PAPER_BYTES = 10 * 1024 * 1024; // 10 MiB
+export const MAX_PAPER_BASE64_CHARS = Math.ceil((MAX_PAPER_BYTES * 4) / 3) + 1024;
 
 export async function extractPaperSubmissionText(params: {
   lecturerId: string;

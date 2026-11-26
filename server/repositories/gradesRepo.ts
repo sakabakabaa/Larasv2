@@ -16,8 +16,71 @@ import {
   validateNumericScore,
   validateRubricAndTotal,
 } from '../../src/shared/gradingRules.ts';
+import { appendAudit } from './auditRepo.ts';
 
 export const BATCH_RELEASE_CAP = 300;
+
+function rubricScoresEqual(
+  a: Record<string, number> | null | undefined,
+  b: Record<string, number> | null | undefined
+): boolean {
+  const keysA = Object.keys(a ?? {}).sort();
+  const keysB = Object.keys(b ?? {}).sort();
+  if (keysA.length !== keysB.length) return false;
+  for (let i = 0; i < keysA.length; i++) {
+    const k = keysA[i];
+    if (k !== keysB[i]) return false;
+    if ((a as Record<string, number>)[k] !== (b as Record<string, number>)[k]) return false;
+  }
+  return true;
+}
+
+export async function insertGradeReleaseRecord(
+  executor: Pick<ReturnType<typeof getDb>, 'insert'>,
+  params: {
+    id?: string;
+    courseId: string;
+    assignmentId: string | null;
+    assignmentTitle: string;
+    count: number;
+    releasedById: string | null;
+    releasedBy: string;
+    action: GradeReleaseAction;
+    details: string;
+    now?: Date;
+  }
+): Promise<GradeReleaseRecord> {
+  const now = params.now ?? new Date();
+  const nowIso = now.toISOString();
+  const relId = params.id ?? `rel-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
+
+  await executor.insert(gradeReleases).values({
+    id: relId,
+    courseId: params.courseId,
+    assignmentId: params.assignmentId,
+    assignmentTitle: params.assignmentTitle,
+    count: params.count,
+    releasedById: params.releasedById,
+    releasedBy: params.releasedBy,
+    releasedAtLabel: nowIso,
+    releasedAt: now,
+    action: params.action,
+    details: params.details,
+    createdAt: now,
+    updatedAt: now,
+  });
+
+  return {
+    id: relId,
+    courseId: params.courseId,
+    assignmentTitle: params.assignmentTitle,
+    count: params.count,
+    releasedBy: params.releasedBy,
+    releasedAt: nowIso,
+    action: params.action,
+    details: params.details,
+  };
+}
 
 export function isAiDraftStale(
   draft: AIDraftEvaluation,
@@ -143,18 +206,24 @@ export async function gradeSubmissionRecord(params: {
         ? { ...existingDraft, approved: true }
         : existingDraft;
 
-    const shouldRelease = params.releaseNow || existing.released;
-    const newlyReleased = params.releaseNow && !existing.released;
-    const editedWhileReleased = existing.released && (
-      existing.score !== params.score ||
-      (existing.feedback ?? '') !== params.feedback ||
-      JSON.stringify(existing.rubricScores ?? {}) !== JSON.stringify(params.rubricScores ?? {})
-    );
-
     const effectiveRubricScores =
       params.rubricScores !== undefined
         ? params.rubricScores
         : ((existing.rubricScores as Record<string, number> | null) ?? null);
+
+    const feedbackChanged = (existing.feedback ?? '') !== params.feedback;
+    const rubricChanged = !rubricScoresEqual(
+      (existing.rubricScores as Record<string, number> | null) ?? null,
+      effectiveRubricScores
+    );
+
+    const shouldRelease = params.releaseNow || existing.released;
+    const newlyReleased = params.releaseNow && !existing.released;
+    const editedWhileReleased = existing.released && (
+      existing.score !== params.score ||
+      feedbackChanged ||
+      rubricChanged
+    );
 
     const [updated] = await tx
       .update(submissions)
@@ -180,39 +249,55 @@ export async function gradeSubmissionRecord(params: {
         : params.releaseNow
         ? 'republish'
         : 'post_release_edit';
-      const relId = `rel-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
       const title = asg.title;
       const details =
         action === 'publish'
           ? `Published score ${params.score}/${asg.points}.`
           : `Updated released grade from ${existing.score ?? '—'} to ${params.score}/${asg.points}.`;
 
-      await tx.insert(gradeReleases).values({
-        id: relId,
+      releaseRecord = await insertGradeReleaseRecord(tx, {
         courseId: existing.courseId,
         assignmentId: existing.assignmentId,
         assignmentTitle: title,
         count: 1,
         releasedById: params.releasedById,
         releasedBy: params.releasedByName,
-        releasedAtLabel: nowIso,
-        releasedAt: now,
         action,
         details,
-        createdAt: now,
-        updatedAt: now,
+        now,
       });
-      releaseRecord = {
-        id: relId,
-        courseId: existing.courseId,
-        assignmentTitle: title,
-        count: 1,
-        releasedBy: params.releasedByName,
-        releasedAt: nowIso,
-        action,
-        details,
-      };
     }
+
+    const auditAction = params.releaseNow
+      ? existing.released
+        ? 'Republished Edited Submission Grade'
+        : 'Graded & Released Submission'
+      : existing.released
+      ? 'Edited Released Grade'
+      : 'Saved Draft Grade';
+
+    await appendAudit(
+      {
+        category: 'grades',
+        actorId: params.releasedById,
+        actorName: params.releasedByName,
+        actorRole: 'dosen',
+        action: auditAction,
+        target: `${existing.studentId} · ${existing.assignmentId}`,
+        targetId: existing.id,
+        courseId: existing.courseId,
+        details: `Before: ${JSON.stringify({
+          score: existing.score,
+          overrideScore: existing.overrideScore,
+          rubricScores: existing.rubricScores ?? null,
+        })}. After: ${JSON.stringify({
+          score: params.score,
+          overrideScore: existing.overrideScore,
+          rubricScores: effectiveRubricScores,
+        })}. feedbackChanged: ${feedbackChanged}, rubricChanged: ${rubricChanged}. Reason: lecturer grading.`,
+      },
+      tx
+    );
 
     return {
       submission: mapSubmissionRow(updated, false),
@@ -230,7 +315,6 @@ export async function overrideSubmissionGradeRecord(params: {
 }): Promise<{ submission: Submission; releaseRecord?: GradeReleaseRecord } | null> {
   const db = getDb();
   const now = new Date();
-  const nowIso = now.toISOString();
 
   return await db.transaction(async (tx) => {
     const [existing] = await tx
@@ -273,33 +357,35 @@ export async function overrideSubmissionGradeRecord(params: {
 
     let releaseRecord: GradeReleaseRecord | undefined;
     if (existing.released) {
-      const relId = `rel-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
       const details = `Override on released grade: ${existing.overrideScore ?? existing.score ?? '—'} -> ${params.overrideScore}/${asg.points} (${params.reason}).`;
-      await tx.insert(gradeReleases).values({
-        id: relId,
+      releaseRecord = await insertGradeReleaseRecord(tx, {
         courseId: existing.courseId,
         assignmentId: existing.assignmentId,
         assignmentTitle: asg.title,
         count: 1,
         releasedById: params.actorId ?? null,
         releasedBy: params.actorName ?? 'Lecturer',
-        releasedAtLabel: nowIso,
-        releasedAt: now,
         action: 'post_release_edit',
         details,
-        createdAt: now,
-        updatedAt: now,
+        now,
       });
-      releaseRecord = {
-        id: relId,
-        courseId: existing.courseId,
-        assignmentTitle: asg.title,
-        count: 1,
-        releasedBy: params.actorName ?? 'Lecturer',
-        releasedAt: nowIso,
-        action: 'post_release_edit',
-        details,
-      };
+    }
+
+    if (updated) {
+      await appendAudit(
+        {
+          category: 'grades',
+          actorId: params.actorId ?? null,
+          actorName: params.actorName ?? 'Lecturer',
+          actorRole: 'dosen',
+          action: 'Manual Grade Override',
+          target: `${existing.studentId} · ${existing.assignmentId}`,
+          targetId: existing.id,
+          courseId: existing.courseId,
+          details: `Before: ${JSON.stringify({ overrideScore: existing.overrideScore ?? null })}. After: ${JSON.stringify({ overrideScore: params.overrideScore })}. Reason: ${params.reason}`,
+        },
+        tx
+      );
     }
 
     return updated ? { submission: mapSubmissionRow(updated, false), releaseRecord } : null;
@@ -399,40 +485,43 @@ export async function releaseSingleSubmissionAtomic(params: {
       .where(eq(submissions.id, existing.id))
       .returning();
 
-    const relId = `rel-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
     const details =
       action === 'republish'
         ? `Republished grade ${existing.overrideScore ?? existing.score}/${asg.points}.`
         : `Published grade ${existing.overrideScore ?? existing.score}/${asg.points}.`;
 
-    await tx.insert(gradeReleases).values({
-      id: relId,
+    const releaseRecord = await insertGradeReleaseRecord(tx, {
       courseId: existing.courseId,
       assignmentId: existing.assignmentId,
       assignmentTitle: asg.title,
       count: 1,
       releasedById: params.releasedById,
       releasedBy: params.releasedByName,
-      releasedAtLabel: nowIso,
-      releasedAt: now,
       action,
       details,
-      createdAt: now,
-      updatedAt: now,
+      now,
     });
+
+    await appendAudit(
+      {
+        category: 'grades',
+        actorId: params.releasedById,
+        actorName: params.releasedByName,
+        actorRole: 'dosen',
+        action: params.republish ? 'Republished Submission Grade' : 'Released Submission Grade',
+        target: `${existing.studentId} · ${existing.assignmentId}`,
+        targetId: existing.id,
+        courseId: existing.courseId,
+        details: params.republish
+          ? `Republished grade ${existing.overrideScore ?? existing.score ?? 'null'}.`
+          : `Before: {"released":false,"score":${existing.overrideScore ?? existing.score ?? 'null'}}. After: {"released":true,"score":${existing.overrideScore ?? existing.score ?? 'null'}}.`,
+      },
+      tx
+    );
 
     return {
       submission: mapSubmissionRow(updated, false),
-      releaseRecord: {
-        id: relId,
-        courseId: existing.courseId,
-        assignmentTitle: asg.title,
-        count: 1,
-        releasedBy: params.releasedByName,
-        releasedAt: nowIso,
-        action,
-        details,
-      },
+      releaseRecord,
       alreadyReleased: false,
     };
   });
@@ -453,7 +542,6 @@ export async function unreleaseSingleSubmissionAtomic(params: {
 } | null> {
   const db = getDb();
   const now = new Date();
-  const nowIso = now.toISOString();
 
   return await db.transaction(async (tx) => {
     const [existing] = await tx
@@ -487,40 +575,44 @@ export async function unreleaseSingleSubmissionAtomic(params: {
       .where(eq(submissions.id, existing.id))
       .returning();
 
-    const relId = `rel-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
     const title = asg?.title ?? 'Assignment';
-    const details = params.reason?.trim()
-      ? `Unreleased grade: ${params.reason.trim()}`
+    const cleanReason = params.reason?.trim();
+    const details = cleanReason
+      ? `Unreleased grade: ${cleanReason}`
       : 'Unreleased grade from student view.';
 
-    await tx.insert(gradeReleases).values({
-      id: relId,
+    const releaseRecord = await insertGradeReleaseRecord(tx, {
       courseId: existing.courseId,
       assignmentId: existing.assignmentId,
       assignmentTitle: title,
       count: 1,
       releasedById: params.actorId,
       releasedBy: params.actorName,
-      releasedAtLabel: nowIso,
-      releasedAt: now,
       action: 'unrelease',
       details,
-      createdAt: now,
-      updatedAt: now,
+      now,
     });
+
+    await appendAudit(
+      {
+        category: 'grades',
+        actorId: params.actorId,
+        actorName: params.actorName,
+        actorRole: 'dosen',
+        action: 'Unreleased Submission Grade',
+        target: `${existing.studentId} · ${existing.assignmentId}`,
+        targetId: existing.id,
+        courseId: existing.courseId,
+        details: cleanReason
+          ? `Unreleased grade from student view. Reason: ${cleanReason}`
+          : 'Unreleased grade from student view.',
+      },
+      tx
+    );
 
     return {
       submission: mapSubmissionRow(updated, false),
-      releaseRecord: {
-        id: relId,
-        courseId: existing.courseId,
-        assignmentTitle: title,
-        count: 1,
-        releasedBy: params.actorName,
-        releasedAt: nowIso,
-        action: 'unrelease',
-        details,
-      },
+      releaseRecord,
       alreadyUnreleased: false,
     };
   });
@@ -799,7 +891,7 @@ export async function releaseBatchGradesAtomic(params: {
       skippedCount > 0 ? `, skipped ${skippedCount}` : ''
     }${failedCount > 0 ? `, failed ${failedCount}` : ''}.`;
 
-    await tx.insert(gradeReleases).values({
+    const releaseRecord = await insertGradeReleaseRecord(tx, {
       id: relId,
       courseId: primaryCourseId,
       assignmentId: params.assignmentId ?? null,
@@ -807,13 +899,51 @@ export async function releaseBatchGradesAtomic(params: {
       count: updatedRows.length,
       releasedById: params.releasedById,
       releasedBy: params.releasedByName,
-      releasedAtLabel: nowIso,
-      releasedAt: now,
       action: 'publish',
       details,
-      createdAt: now,
-      updatedAt: now,
+      now,
     });
+
+    const rowsByCourse = new Map<string, (typeof submissions.$inferSelect)[]>();
+    for (const row of updatedRows) {
+      const effective = row.overrideScore ?? row.score ?? null;
+      await appendAudit(
+        {
+          category: 'grades',
+          actorId: params.releasedById,
+          actorName: params.releasedByName,
+          actorRole: 'dosen',
+          action: 'Released Submission Grade',
+          target: `${row.studentId} · ${row.assignmentId}`,
+          targetId: row.id,
+          courseId: row.courseId,
+          details: `Before: {"released":false,"score":${effective ?? 'null'}}. After: {"released":true,"score":${effective ?? 'null'}}.`,
+        },
+        tx
+      );
+      const bucket = rowsByCourse.get(row.courseId) ?? [];
+      bucket.push(row);
+      rowsByCourse.set(row.courseId, bucket);
+    }
+
+    for (const [cid, courseRows] of rowsByCourse.entries()) {
+      await appendAudit(
+        {
+          category: 'grades',
+          actorId: params.releasedById,
+          actorName: params.releasedByName,
+          actorRole: 'dosen',
+          action: 'Released Grade Batch',
+          target: params.assignmentId ? title : cid,
+          targetId: relId,
+          courseId: cid,
+          details: `Published ${courseRows.length} graded submission(s) to students.${
+            skippedCount > 0 ? ` Skipped ${skippedCount}.` : ''
+          }`,
+        },
+        tx
+      );
+    }
 
     const releasedIds = updatedRows.map((r) => r.id);
     return {
@@ -825,16 +955,7 @@ export async function releaseBatchGradesAtomic(params: {
       failedCount,
       capped,
       results,
-      releaseRecord: {
-        id: relId,
-        courseId: primaryCourseId,
-        assignmentTitle: title,
-        count: updatedRows.length,
-        releasedBy: params.releasedByName,
-        releasedAt: nowIso,
-        action: 'publish',
-        details,
-      },
+      releaseRecord,
     };
   });
 }

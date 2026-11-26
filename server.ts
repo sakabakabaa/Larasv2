@@ -22,6 +22,7 @@ import { fetchModelCatalog } from './server/ai/modelCatalog.ts';
 import {
   buildStudentHelpContext,
   sanitizeConversationLanguage,
+  sanitizeDelimiterText,
   sanitizePromptMetadata,
   UNTRUSTED_DATA_SYSTEM_RULE,
   wrapUntrustedStudentInput,
@@ -62,23 +63,29 @@ import {
 import {
   extractPaperSubmissionText,
   matchExtractedTextToEnrolledStudents,
+  MAX_PAPER_BASE64_CHARS,
+  MAX_PAPER_BYTES,
 } from './server/paperExtract.ts';
 import {
+  ALLOWED_SUBMISSION_MODES,
   computeLiveSessionMaxPoints,
   computeRubricHash,
   computeSubmissionContentHash,
   isAgentTaskTransitionAllowed,
+  isPlainObject,
   isRecommendationTransitionAllowed,
-  normalizeFindingSeverity,
+  MAX_FEEDBACK_LENGTH,
+  MAX_REASON_LENGTH,
+  MAX_SUBMISSION_TEXT_LENGTH,
+  validateAndSanitizeAiDraft,
+  validateAnnotationInput,
   validateNumericScore,
+  validateStringField,
 } from './src/shared/gradingRules.ts';
 import type {
   ActivityElement,
-  AIDraftEvaluation,
-  AIDraftFinding,
   AgentTask,
   AIRecommendation,
-  AnnotationSeverity,
   AssignmentCategory,
   AttendanceStatus,
   CPLOutcome,
@@ -1764,13 +1771,29 @@ app.post('/api/live-sessions/:sessionId/grade', requireAuth, requireDosen, async
     const check = await assertLecturerOwnsCourse(req.authUser!, sess.courseId);
     if (!check.ok) return res.status(check.status).json({ error: check.error });
 
+    if (!isPlainObject(req.body)) {
+      return res.status(400).json({ error: 'Request body must be a JSON object.' });
+    }
+
     const { studentId, score, feedback } = req.body as {
-      studentId?: string;
-      score?: number;
-      feedback?: string;
+      studentId?: unknown;
+      score?: unknown;
+      feedback?: unknown;
     };
-    if (!studentId || typeof score !== 'number') {
+    const stuCheck = validateStringField(studentId, 'studentId', { required: true, maxLen: 200 });
+    if (!stuCheck.ok) {
+      return res.status(400).json({ error: stuCheck.error });
+    }
+    if (typeof score !== 'number' || !Number.isFinite(score)) {
       return res.status(400).json({ error: 'studentId and numeric score are required.' });
+    }
+    const feedbackCheck = validateStringField(feedback, 'feedback', {
+      required: false,
+      maxLen: MAX_FEEDBACK_LENGTH,
+      trim: false,
+    });
+    if (!feedbackCheck.ok) {
+      return res.status(400).json({ error: feedbackCheck.error });
     }
     const maxLivePoints = computeLiveSessionMaxPoints(
       (sess.elements as ActivityElement[] | undefined) ?? []
@@ -1781,9 +1804,9 @@ app.post('/api/live-sessions/:sessionId/grade', requireAuth, requireDosen, async
     }
     const attempt = await liveSessionsRepo.gradeLiveAttemptRecord(
       sessionId,
-      studentId,
+      stuCheck.value!,
       score,
-      feedback ?? ''
+      feedbackCheck.value ?? ''
     );
     if (!attempt) return res.status(404).json({ error: 'Attempt not found.' });
 
@@ -1793,8 +1816,8 @@ app.post('/api/live-sessions/:sessionId/grade', requireAuth, requireDosen, async
       actorName: req.authUser!.name,
       actorRole: 'dosen',
       action: 'Graded Live Class Attempt',
-      target: `${sess.title} · ${studentId}`,
-      targetId: `${sessionId}:${studentId}`,
+      target: `${sess.title} · ${stuCheck.value!}`,
+      targetId: `${sessionId}:${stuCheck.value!}`,
       courseId: sess.courseId,
       details: `Score: ${score}/${maxLivePoints}.`,
     });
@@ -1975,18 +1998,39 @@ app.post('/api/assignments/:assignmentId/paper-extract', requireAuth, requireDos
     const ownCheck = await assertLecturerOwnsCourse(lecturer, asg.courseId);
     if (!ownCheck.ok) return res.status(ownCheck.status).json({ error: ownCheck.error });
 
+    if (!isPlainObject(req.body)) {
+      return res.status(400).json({ error: 'Request body must be a JSON object.' });
+    }
+
     const { fileName, mimeType, contentBase64, rawText } = req.body as {
-      fileName?: string;
-      mimeType?: string;
-      contentBase64?: string;
-      rawText?: string;
+      fileName?: unknown;
+      mimeType?: unknown;
+      contentBase64?: unknown;
+      rawText?: unknown;
     };
+    const fileNameCheck = validateStringField(fileName, 'fileName', { required: false, maxLen: 255 });
+    if (!fileNameCheck.ok) return res.status(400).json({ error: fileNameCheck.error });
+    const mimeTypeCheck = validateStringField(mimeType, 'mimeType', { required: false, maxLen: 200 });
+    if (!mimeTypeCheck.ok) return res.status(400).json({ error: mimeTypeCheck.error });
+    const contentB64Check = validateStringField(contentBase64, 'contentBase64', {
+      required: false,
+      maxLen: MAX_PAPER_BASE64_CHARS,
+      trim: false,
+    });
+    if (!contentB64Check.ok) return res.status(400).json({ error: contentB64Check.error });
+    const rawTextCheck = validateStringField(rawText, 'rawText', {
+      required: false,
+      maxLen: MAX_PAPER_BYTES,
+      trim: false,
+    });
+    if (!rawTextCheck.ok) return res.status(400).json({ error: rawTextCheck.error });
+
     const extracted = await extractPaperSubmissionText({
       lecturerId: lecturer.id,
-      fileName: fileName?.trim() || 'paper-scan.txt',
-      mimeType,
-      contentBase64,
-      rawText,
+      fileName: fileNameCheck.value || 'paper-scan.txt',
+      mimeType: mimeTypeCheck.value,
+      contentBase64: contentB64Check.value,
+      rawText: rawTextCheck.value,
       signal: disconnectSignal(res),
     });
 
@@ -2013,6 +2057,10 @@ app.post('/api/assignments/:assignmentId/submit', requireAuth, async (req: Authe
     const asg = await assignmentsRepo.findAssignmentById(assignmentId);
     if (!asg) return res.status(404).json({ error: 'Assignment not found.' });
 
+    if (!isPlainObject(req.body)) {
+      return res.status(400).json({ error: 'Request body must be a JSON object.' });
+    }
+
     const {
       mode,
       textResponse,
@@ -2024,20 +2072,94 @@ app.post('/api/assignments/:assignmentId/submit', requireAuth, async (req: Authe
       audioDurationSec,
       onBehalfOfStudentId,
     } = req.body as {
-      mode?: 'typed' | 'file' | 'audio' | 'paper_scan';
-      textResponse?: string;
-      attachmentName?: string;
-      attachmentText?: string;
-      attachmentContentBase64?: string;
-      attachmentMimeType?: string;
-      linkUrl?: string;
-      audioDurationSec?: number;
-      onBehalfOfStudentId?: string;
+      mode?: unknown;
+      textResponse?: unknown;
+      attachmentName?: unknown;
+      attachmentText?: unknown;
+      attachmentContentBase64?: unknown;
+      attachmentMimeType?: unknown;
+      linkUrl?: unknown;
+      audioDurationSec?: unknown;
+      onBehalfOfStudentId?: unknown;
     };
 
-    if (linkUrl && linkUrl.trim()) {
+    let cleanMode: (typeof ALLOWED_SUBMISSION_MODES)[number] = 'typed';
+    if (mode !== undefined) {
+      if (
+        typeof mode !== 'string' ||
+        !(ALLOWED_SUBMISSION_MODES as readonly string[]).includes(mode)
+      ) {
+        return res.status(400).json({
+          error: `mode must be one of: ${ALLOWED_SUBMISSION_MODES.join(', ')}.`,
+        });
+      }
+      cleanMode = mode as (typeof ALLOWED_SUBMISSION_MODES)[number];
+    }
+
+    const textCheck = validateStringField(textResponse, 'textResponse', {
+      required: false,
+      maxLen: MAX_SUBMISSION_TEXT_LENGTH,
+      trim: false,
+    });
+    if (!textCheck.ok) return res.status(400).json({ error: textCheck.error });
+
+    const attNameCheck = validateStringField(attachmentName, 'attachmentName', {
+      required: false,
+      maxLen: 500,
+    });
+    if (!attNameCheck.ok) return res.status(400).json({ error: attNameCheck.error });
+
+    const attTextCheck = validateStringField(attachmentText, 'attachmentText', {
+      required: false,
+      maxLen: MAX_SUBMISSION_TEXT_LENGTH,
+      trim: false,
+    });
+    if (!attTextCheck.ok) return res.status(400).json({ error: attTextCheck.error });
+
+    const attB64Check = validateStringField(attachmentContentBase64, 'attachmentContentBase64', {
+      required: false,
+      maxLen: MAX_PAPER_BASE64_CHARS,
+      trim: false,
+    });
+    if (!attB64Check.ok) return res.status(400).json({ error: attB64Check.error });
+
+    const attMimeCheck = validateStringField(attachmentMimeType, 'attachmentMimeType', {
+      required: false,
+      maxLen: 200,
+    });
+    if (!attMimeCheck.ok) return res.status(400).json({ error: attMimeCheck.error });
+
+    const linkCheck = validateStringField(linkUrl, 'linkUrl', {
+      required: false,
+      maxLen: 2000,
+    });
+    if (!linkCheck.ok) return res.status(400).json({ error: linkCheck.error });
+
+    const behalfCheck = validateStringField(onBehalfOfStudentId, 'onBehalfOfStudentId', {
+      required: false,
+      maxLen: 200,
+    });
+    if (!behalfCheck.ok) return res.status(400).json({ error: behalfCheck.error });
+
+    let cleanAudioDuration: number | undefined;
+    if (audioDurationSec !== undefined) {
+      if (
+        typeof audioDurationSec !== 'number' ||
+        !Number.isFinite(audioDurationSec) ||
+        audioDurationSec < 0 ||
+        audioDurationSec > 2_147_483_647
+      ) {
+        return res
+          .status(400)
+          .json({ error: 'audioDurationSec must be a finite non-negative number.' });
+      }
+      cleanAudioDuration = Math.round(audioDurationSec);
+    }
+
+    const cleanLinkUrl = linkCheck.value;
+    if (cleanLinkUrl) {
       try {
-        const parsed = new URL(linkUrl.trim());
+        const parsed = new URL(cleanLinkUrl);
         if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
           return res.status(400).json({ error: 'Link submission must use http or https.' });
         }
@@ -2050,12 +2172,12 @@ app.post('/api/assignments/:assignmentId/submit', requireAuth, async (req: Authe
     if (user.role === 'dosen') {
       const ownCheck = await assertLecturerOwnsCourse(user, asg.courseId);
       if (!ownCheck.ok) return res.status(ownCheck.status).json({ error: ownCheck.error });
-      if (!onBehalfOfStudentId) {
+      if (!behalfCheck.value) {
         return res.status(400).json({ error: 'Select a student when uploading a paper scan.' });
       }
       // G4: Verify target student is actively enrolled in this assignment's course
       const enrolled = await enrollmentsRepo.isStudentEnrolledInCourse(
-        onBehalfOfStudentId,
+        behalfCheck.value,
         asg.courseId
       );
       if (!enrolled) {
@@ -2063,7 +2185,7 @@ app.post('/api/assignments/:assignmentId/submit', requireAuth, async (req: Authe
           error: 'Selected student is not enrolled in this course.',
         });
       }
-      targetStudentId = onBehalfOfStudentId;
+      targetStudentId = behalfCheck.value;
     } else {
       const accessCheck = await assertUserCanAccessCourse(user, asg.courseId);
       if (!accessCheck.ok) return res.status(accessCheck.status).json({ error: accessCheck.error });
@@ -2072,25 +2194,26 @@ app.post('/api/assignments/:assignmentId/submit', requireAuth, async (req: Authe
     }
 
     let attachmentStoragePath: string | undefined;
-    let resolvedAttachmentText = attachmentText?.trim() || undefined;
-    if (attachmentContentBase64 && attachmentName?.trim()) {
-      const cleanB64 = attachmentContentBase64.replace(/^data:[^;]+;base64,/, '').trim();
+    let resolvedAttachmentText = attTextCheck.value?.trim() || undefined;
+    const cleanAttName = attNameCheck.value;
+    if (attB64Check.value && cleanAttName) {
+      const cleanB64 = attB64Check.value.replace(/^data:[^;]+;base64,/, '').trim();
       const buffer = Buffer.from(cleanB64, 'base64');
-      if (buffer.byteLength > 10 * 1024 * 1024) {
+      if (buffer.byteLength > MAX_PAPER_BYTES) {
         return res.status(400).json({ error: 'Submission attachment exceeds 10 MiB limit.' });
       }
-      const mime = attachmentMimeType || 'application/octet-stream';
+      const mime = attMimeCheck.value || 'application/octet-stream';
       const uploaded = await uploadPrivateFileObject({
         courseId: asg.courseId,
         fileId: `sub-${assignmentId}-${targetStudentId}-${Date.now()}`,
-        fileName: attachmentName.trim(),
+        fileName: cleanAttName,
         buffer,
         mimeType: mime,
       });
       attachmentStoragePath = uploaded.storagePath;
       if (
         !resolvedAttachmentText &&
-        (mime.startsWith('text/') || /\.(txt|md|csv|json)$/i.test(attachmentName.trim()))
+        (mime.startsWith('text/') || /\.(txt|md|csv|json)$/i.test(cleanAttName))
       ) {
         resolvedAttachmentText = buffer.toString('utf8').slice(0, 20_000);
       }
@@ -2100,14 +2223,15 @@ app.post('/api/assignments/:assignmentId/submit', requireAuth, async (req: Authe
       assignmentId,
       courseId: asg.courseId,
       studentId: targetStudentId,
-      mode: mode || 'typed',
-      textResponse,
-      attachmentName,
+      mode: cleanMode,
+      textResponse: textCheck.value,
+      attachmentName: cleanAttName,
       attachmentStoragePath,
       attachmentText: resolvedAttachmentText,
-      linkUrl: linkUrl?.trim() || undefined,
-      audioDurationSec,
+      linkUrl: cleanLinkUrl || undefined,
+      audioDurationSec: cleanAudioDuration,
       maskForStudent: user.role !== 'dosen',
+      actor: { id: user.id, name: user.name, role: user.role },
     });
     res.json({ submission });
   } catch (err) {
@@ -2161,44 +2285,44 @@ app.post('/api/submissions/:submissionId/grade', requireAuth, requireDosen, asyn
     const check = await assertLecturerOwnsCourse(lecturer, existing.courseId);
     if (!check.ok) return res.status(check.status).json({ error: check.error });
 
+    if (!isPlainObject(req.body)) {
+      return res.status(400).json({ error: 'Request body must be a JSON object.' });
+    }
+
     const { score, rubricScores, feedback, releaseNow } = req.body as {
-      score?: number;
-      rubricScores?: Record<string, number>;
-      feedback?: string;
-      releaseNow?: boolean;
+      score?: unknown;
+      rubricScores?: unknown;
+      feedback?: unknown;
+      releaseNow?: unknown;
     };
-    if (typeof score !== 'number' || Number.isNaN(score)) {
+    if (typeof score !== 'number' || !Number.isFinite(score)) {
       return res.status(400).json({ error: 'Numeric score is required.' });
+    }
+    const feedbackCheck = validateStringField(feedback, 'feedback', {
+      required: false,
+      maxLen: MAX_FEEDBACK_LENGTH,
+      trim: false,
+    });
+    if (!feedbackCheck.ok) {
+      return res.status(400).json({ error: feedbackCheck.error });
+    }
+    if (rubricScores !== undefined && !isPlainObject(rubricScores)) {
+      return res.status(400).json({ error: 'rubricScores must be an object mapping criterion IDs to numbers.' });
+    }
+    if (releaseNow !== undefined && typeof releaseNow !== 'boolean') {
+      return res.status(400).json({ error: 'releaseNow must be a boolean.' });
     }
 
     const result = await gradesRepo.gradeSubmissionRecord({
       submissionId,
       score,
-      rubricScores,
-      feedback: feedback ?? '',
+      rubricScores: rubricScores as Record<string, number> | undefined,
+      feedback: feedbackCheck.value ?? '',
       releaseNow: Boolean(releaseNow),
       releasedById: lecturer.id,
       releasedByName: lecturer.name,
     });
     if (!result) return res.status(404).json({ error: 'Submission not found.' });
-
-    await auditRepo.appendAudit({
-      category: 'grades',
-      actorId: lecturer.id,
-      actorName: lecturer.name,
-      actorRole: 'dosen',
-      action: releaseNow
-        ? existing.released
-          ? 'Republished Edited Submission Grade'
-          : 'Graded & Released Submission'
-        : existing.released
-        ? 'Edited Released Grade'
-        : 'Saved Draft Grade',
-      target: `${existing.studentId} · ${existing.assignmentId}`,
-      targetId: submissionId,
-      courseId: existing.courseId,
-      details: `Before: ${JSON.stringify({ score: existing.score, overrideScore: existing.overrideScore, rubricScores: existing.rubricScores ?? null })}. After: ${JSON.stringify({ score, overrideScore: existing.overrideScore, rubricScores: rubricScores ?? existing.rubricScores ?? null })}. Reason: lecturer grading.`,
-    });
 
     res.json(result);
   } catch (err) {
@@ -2222,20 +2346,6 @@ app.post('/api/submissions/:submissionId/release', requireAuth, requireDosen, as
       releasedByName: lecturer.name,
     });
     if (!result) return res.status(404).json({ error: 'Submission not found.' });
-
-    if (!result.alreadyReleased) {
-      await auditRepo.appendAudit({
-        category: 'grades',
-        actorId: lecturer.id,
-        actorName: lecturer.name,
-        actorRole: 'dosen',
-        action: 'Released Submission Grade',
-        target: `${existing.studentId} · ${existing.assignmentId}`,
-        targetId: submissionId,
-        courseId: existing.courseId,
-        details: `Before: {"released":false,"score":${existing.overrideScore ?? existing.score ?? 'null'}}. After: {"released":true,"score":${existing.overrideScore ?? existing.score ?? 'null'}}.`,
-      });
-    }
 
     res.json(result);
   } catch (err) {
@@ -2262,18 +2372,6 @@ app.post('/api/submissions/:submissionId/republish', requireAuth, requireDosen, 
     });
     if (!result) return res.status(404).json({ error: 'Submission not found.' });
 
-    await auditRepo.appendAudit({
-      category: 'grades',
-      actorId: lecturer.id,
-      actorName: lecturer.name,
-      actorRole: 'dosen',
-      action: 'Republished Submission Grade',
-      target: `${existing.studentId} · ${existing.assignmentId}`,
-      targetId: submissionId,
-      courseId: existing.courseId,
-      details: `Republished grade ${existing.overrideScore ?? existing.score ?? 'null'}.`,
-    });
-
     res.json(result);
   } catch (err) {
     next(err);
@@ -2291,30 +2389,27 @@ app.post('/api/submissions/:submissionId/unrelease', requireAuth, requireDosen, 
     const check = await assertLecturerOwnsCourse(lecturer, existing.courseId);
     if (!check.ok) return res.status(check.status).json({ error: check.error });
 
-    const { reason } = (req.body ?? {}) as { reason?: string };
+    const body = req.body ?? {};
+    if (!isPlainObject(body)) {
+      return res.status(400).json({ error: 'Request body must be a JSON object.' });
+    }
+    const { reason } = body as { reason?: unknown };
+    const reasonCheck = validateStringField(reason, 'reason', {
+      required: false,
+      minLen: 1,
+      maxLen: MAX_REASON_LENGTH,
+    });
+    if (!reasonCheck.ok) {
+      return res.status(400).json({ error: reasonCheck.error });
+    }
+
     const result = await gradesRepo.unreleaseSingleSubmissionAtomic({
       submissionId,
       actorId: lecturer.id,
       actorName: lecturer.name,
-      reason,
+      reason: reasonCheck.value,
     });
     if (!result) return res.status(404).json({ error: 'Submission not found.' });
-
-    if (!result.alreadyUnreleased) {
-      await auditRepo.appendAudit({
-        category: 'grades',
-        actorId: lecturer.id,
-        actorName: lecturer.name,
-        actorRole: 'dosen',
-        action: 'Unreleased Submission Grade',
-        target: `${existing.studentId} · ${existing.assignmentId}`,
-        targetId: submissionId,
-        courseId: existing.courseId,
-        details: reason?.trim()
-          ? `Unreleased grade from student view. Reason: ${reason.trim()}`
-          : 'Unreleased grade from student view.',
-      });
-    }
 
     res.json(result);
   } catch (err) {
@@ -2325,13 +2420,17 @@ app.post('/api/submissions/:submissionId/unrelease', requireAuth, requireDosen, 
 app.post('/api/grades/release-batch', requireAuth, requireDosen, async (req: AuthedRequest, res, next) => {
   try {
     const lecturer = req.authUser!;
+    const body = req.body ?? {};
+    if (!isPlainObject(body)) {
+      return res.status(400).json({ error: 'Request body must be a JSON object.' });
+    }
     const {
       courseId,
       assignmentId,
       submissionIds,
       approvePendingFindings,
       continueOnError,
-    } = (req.body ?? {}) as {
+    } = body as {
       courseId?: unknown;
       assignmentId?: unknown;
       submissionIds?: unknown;
@@ -2385,22 +2484,6 @@ app.post('/api/grades/release-batch', requireAuth, requireDosen, async (req: Aut
       releasedByName: lecturer.name,
     });
 
-    if (result.count > 0) {
-      await auditRepo.appendAudit({
-        category: 'grades',
-        actorId: lecturer.id,
-        actorName: lecturer.name,
-        actorRole: 'dosen',
-        action: 'Released Grade Batch',
-        target: result.releaseRecord?.assignmentTitle ?? courseId ?? 'Owned Courses',
-        targetId: result.releaseRecord?.id ?? assignmentId ?? courseId ?? null,
-        courseId: courseId ?? result.releaseRecord?.courseId ?? null,
-        details: `Published ${result.count} graded submission(s) to students.${
-          result.skippedCount > 0 ? ` Skipped ${result.skippedCount}.` : ''
-        }`,
-      });
-    }
-
     res.json(result);
   } catch (err) {
     next(err);
@@ -2417,29 +2500,30 @@ app.post('/api/submissions/:submissionId/override', requireAuth, requireDosen, a
     const check = await assertLecturerOwnsCourse(lecturer, existing.courseId);
     if (!check.ok) return res.status(check.status).json({ error: check.error });
 
-    const { overrideScore, reason } = req.body as { overrideScore?: number; reason?: string };
-    if (typeof overrideScore !== 'number' || !reason?.trim()) {
+    if (!isPlainObject(req.body)) {
+      return res.status(400).json({ error: 'Request body must be a JSON object.' });
+    }
+
+    const { overrideScore, reason } = req.body as { overrideScore?: unknown; reason?: unknown };
+    if (typeof overrideScore !== 'number' || !Number.isFinite(overrideScore)) {
       return res.status(400).json({ error: 'Override score and reason are required.' });
+    }
+    const reasonCheck = validateStringField(reason, 'reason', {
+      required: true,
+      minLen: 1,
+      maxLen: MAX_REASON_LENGTH,
+    });
+    if (!reasonCheck.ok) {
+      return res.status(400).json({ error: reasonCheck.error });
     }
     const result = await gradesRepo.overrideSubmissionGradeRecord({
       submissionId,
       overrideScore,
-      reason: reason.trim(),
+      reason: reasonCheck.value!,
       actorId: lecturer.id,
       actorName: lecturer.name,
     });
     if (!result) return res.status(404).json({ error: 'Submission not found.' });
-    await auditRepo.appendAudit({
-      category: 'grades',
-      actorId: lecturer.id,
-      actorName: lecturer.name,
-      actorRole: 'dosen',
-      action: 'Manual Grade Override',
-      target: `${existing.studentId} · ${existing.assignmentId}`,
-      targetId: submissionId,
-      courseId: existing.courseId,
-      details: `Before: ${JSON.stringify({ overrideScore: existing.overrideScore ?? null })}. After: ${JSON.stringify({ overrideScore })}. Reason: ${reason.trim()}`,
-    });
     res.json(result);
   } catch (err) {
     next(err);
@@ -2467,18 +2551,30 @@ app.post('/api/submissions/:submissionId/annotations', requireAuth, requireDosen
     const check = await assertLecturerOwnsCourse(lecturer, existing.courseId);
     if (!check.ok) return res.status(check.status).json({ error: check.error });
 
+    if (!isPlainObject(req.body)) {
+      return res.status(400).json({ error: 'Request body must be a JSON object.' });
+    }
+
     const { quote, comment, severity } = req.body as {
-      quote?: string;
-      comment?: string;
-      severity?: AnnotationSeverity;
+      quote?: unknown;
+      comment?: unknown;
+      severity?: unknown;
     };
-    if (!quote?.trim() || !comment?.trim()) {
-      return res.status(400).json({ error: 'Quote and comment are required.' });
+    const validated = validateAnnotationInput({
+      quote,
+      comment,
+      severity,
+      requireQuoteAndComment: true,
+      textResponse: existing.textResponse,
+      attachmentText: existing.attachmentText,
+    });
+    if (!validated.ok) {
+      return res.status(400).json({ error: validated.error });
     }
     const submission = await submissionsRepo.addAnnotationToSubmission(submissionId, {
-      quote: quote.trim(),
-      comment: comment.trim(),
-      severity: normalizeFindingSeverity(severity),
+      quote: validated.quote!,
+      comment: validated.comment!,
+      severity: validated.severity,
       author: lecturer.name,
     });
     res.json({ submission });
@@ -2499,21 +2595,30 @@ app.patch('/api/submissions/:submissionId/annotations/:annotationId', requireAut
     const check = await assertLecturerOwnsCourse(lecturer, existing.courseId);
     if (!check.ok) return res.status(check.status).json({ error: check.error });
 
-    const { quote, comment, severity } = req.body as {
-      quote?: string;
-      comment?: string;
-      severity?: AnnotationSeverity;
-    };
-    if (quote !== undefined && !quote.trim()) {
-      return res.status(400).json({ error: 'Quote cannot be empty.' });
+    if (!isPlainObject(req.body)) {
+      return res.status(400).json({ error: 'Request body must be a JSON object.' });
     }
-    if (comment !== undefined && !comment.trim()) {
-      return res.status(400).json({ error: 'Comment cannot be empty.' });
+
+    const { quote, comment, severity } = req.body as {
+      quote?: unknown;
+      comment?: unknown;
+      severity?: unknown;
+    };
+    const validated = validateAnnotationInput({
+      quote,
+      comment,
+      severity,
+      requireQuoteAndComment: false,
+      textResponse: existing.textResponse,
+      attachmentText: existing.attachmentText,
+    });
+    if (!validated.ok) {
+      return res.status(400).json({ error: validated.error });
     }
     const result = await submissionsRepo.updateAnnotationOnSubmission(submissionId, annotationId, {
-      ...(quote !== undefined ? { quote: quote.trim() } : {}),
-      ...(comment !== undefined ? { comment: comment.trim() } : {}),
-      ...(severity !== undefined ? { severity: normalizeFindingSeverity(severity) } : {}),
+      ...(validated.quote !== undefined ? { quote: validated.quote } : {}),
+      ...(validated.comment !== undefined ? { comment: validated.comment } : {}),
+      ...(validated.severity !== undefined ? { severity: validated.severity } : {}),
     });
     if (result === 'not_found') return res.status(404).json({ error: 'Annotation not found.' });
     if (!result) return res.status(404).json({ error: 'Submission not found.' });
@@ -2554,9 +2659,16 @@ app.post('/api/submissions/:submissionId/ai-draft', requireAuth, requireDosen, a
     const check = await assertLecturerOwnsCourse(lecturer, existing.courseId);
     if (!check.ok) return res.status(check.status).json({ error: check.error });
 
-    const { draft } = req.body as { draft?: AIDraftEvaluation };
-    if (!draft) return res.status(400).json({ error: 'AI draft payload is required.' });
+    if (!isPlainObject(req.body)) {
+      return res.status(400).json({ error: 'Request body must be a JSON object.' });
+    }
+    const { draft } = req.body as { draft?: unknown };
+    if (!isPlainObject(draft)) {
+      return res.status(400).json({ error: 'AI draft payload must be an object.' });
+    }
     const asg = await assignmentsRepo.findAssignmentById(existing.assignmentId);
+    if (!asg) return res.status(404).json({ error: 'Assignment not found.' });
+
     const capturedRevision = Array.isArray(existing.revisions) ? existing.revisions.length : 0;
     const capturedContentHash = computeSubmissionContentHash({
       textResponse: existing.textResponse,
@@ -2564,8 +2676,24 @@ app.post('/api/submissions/:submissionId/ai-draft', requireAuth, requireDosen, a
       attachmentName: existing.attachmentName,
       linkUrl: existing.linkUrl,
     });
-    const capturedRubricHash = computeRubricHash(asg?.rubric ?? []);
-    const saved = await submissionsRepo.setAiDraftOnSubmission(submissionId, draft, {
+    const capturedRubricHash = computeRubricHash(asg.rubric ?? []);
+
+    const sanitized = validateAndSanitizeAiDraft({
+      raw: draft,
+      maxPoints: asg.points,
+      rubric: asg.rubric ?? [],
+      textResponse: existing.textResponse,
+      attachmentText: existing.attachmentText,
+      preserveStatuses: true,
+      capturedRevision,
+      contentHash: capturedContentHash,
+      rubricHash: capturedRubricHash,
+    });
+    if (!sanitized.ok) {
+      return res.status(400).json({ error: sanitized.error });
+    }
+
+    const saved = await submissionsRepo.setAiDraftOnSubmission(submissionId, sanitized.draft, {
       preserveDecisions: true,
       capturedRevision,
       capturedContentHash,
@@ -4111,12 +4239,19 @@ app.post('/api/ai/lecturer-assistant', requireAuth, requireDosen, async (req: Au
 // deterministic text+rubric hash, and non-overwriting regeneration.
 app.post('/api/ai/draft-evaluation', requireAuth, requireDosen, async (req: AuthedRequest, res) => {
   const lecturer = req.authUser!;
-  const { submissionId } = req.body as { submissionId?: string };
-  if (!submissionId?.trim()) {
-    return res.status(400).json({ error: 'submissionId is required.' });
+  if (!isPlainObject(req.body)) {
+    return res.status(400).json({ error: 'Invalid request body.' });
+  }
+  const submissionIdCheck = validateStringField(req.body.submissionId, 'submissionId', {
+    required: true,
+    minLen: 1,
+    maxLen: 200,
+  });
+  if (!submissionIdCheck.ok || !submissionIdCheck.value) {
+    return res.status(400).json({ error: !submissionIdCheck.ok ? submissionIdCheck.error : 'submissionId is required.' });
   }
 
-  const existing = await submissionsRepo.findSubmissionById(submissionId.trim());
+  const existing = await submissionsRepo.findSubmissionById(submissionIdCheck.value);
   if (!existing) {
     return res.status(404).json({ error: 'Submission not found.' });
   }
@@ -4136,8 +4271,8 @@ app.post('/api/ai/draft-evaluation', requireAuth, requireDosen, async (req: Auth
   const attachmentBody = (existing.attachmentText ?? '').trim();
   const linkBody = (existing.linkUrl ?? '').trim();
 
-  if (!textBody && !attachmentBody && !linkBody && !existing.attachmentName) {
-    return res.status(400).json({ error: 'Submission has no evaluable content.' });
+  if (!textBody && !attachmentBody) {
+    return res.status(422).json({ error: 'Submission has no readable text to evaluate.' });
   }
 
   // Capture revision and hashes BEFORE calling the AI model so any concurrent resubmission
@@ -4158,11 +4293,13 @@ app.post('/api/ai/draft-evaluation', requireAuth, requireDosen, async (req: Auth
 
   const contentSections: string[] = [];
   if (textBody) {
-    contentSections.push(`<untrusted_student_submission>\n${textBody.slice(0, 12_000)}\n</untrusted_student_submission>`);
+    contentSections.push(
+      `<untrusted_student_submission>\n${sanitizeDelimiterText(textBody.slice(0, 12_000))}\n</untrusted_student_submission>`
+    );
   }
   if (attachmentBody) {
     contentSections.push(
-      `<untrusted_student_attachment name="${sanitizePromptMetadata(existing.attachmentName || 'attachment', 80)}">\n${attachmentBody.slice(0, 12_000)}\n</untrusted_student_attachment>`
+      `<untrusted_student_attachment name="${sanitizePromptMetadata(existing.attachmentName || 'attachment', 80)}">\n${sanitizeDelimiterText(attachmentBody.slice(0, 12_000))}\n</untrusted_student_attachment>`
     );
   } else if (existing.attachmentName) {
     contentSections.push(`Attachment file (no extracted text available): ${sanitizePromptMetadata(existing.attachmentName, 80)}`);
@@ -4183,67 +4320,31 @@ app.post('/api/ai/draft-evaluation', requireAuth, requireDosen, async (req: Auth
       jsonSchema: GRADING_DRAFT_SCHEMA,
     });
 
-    let parsed: {
-      suggestedScore?: number;
-      summaryFeedback?: string;
-      strengths?: string[];
-      improvements?: string[];
-      annotations?: { quote: string; comment: string }[];
-      findings?: { quote?: string; comment?: string; severity?: string; criterionId?: string }[];
-    } = {};
+    let parsed: unknown;
     try {
       parsed = JSON.parse(result.text);
     } catch {
-      parsed = { summaryFeedback: result.text, suggestedScore: Math.round(asg.points * 0.75) };
+      return res.status(502).json({ error: 'AI model returned invalid JSON for grading draft.' });
+    }
+    if (!isPlainObject(parsed)) {
+      return res.status(502).json({ error: 'AI model returned non-object JSON for grading draft.' });
     }
 
-    const rawFindings: Array<{
-      quote?: string;
-      comment?: string;
-      severity?: string;
-      criterionId?: string;
-    }> =
-      Array.isArray(parsed.findings) && parsed.findings.length > 0
-        ? parsed.findings
-        : Array.isArray(parsed.annotations)
-        ? parsed.annotations.map((a) => ({
-            quote: a.quote,
-            comment: a.comment,
-            severity: 'minor',
-            criterionId: undefined,
-          }))
-        : [];
-
-    const findings: AIDraftFinding[] = rawFindings
-      .filter((f) => (f.comment ?? '').trim() || (f.quote ?? '').trim())
-      .map((f, idx) => ({
-        id: `fnd-${Date.now().toString(36)}-${idx}`,
-        criterionId: f.criterionId,
-        quote: (f.quote ?? '').trim(),
-        comment: (f.comment ?? '').trim(),
-        severity: normalizeFindingSeverity(f.severity),
-        status: 'pending',
-      }));
-
-    const clampedSuggested = Math.min(
-      asg.points,
-      Math.max(0, Math.round(Number(parsed.suggestedScore ?? asg.points * 0.8)))
-    );
-
-    const draftPayload: AIDraftEvaluation = {
-      generatedAt: new Date().toISOString(),
-      generatedForRevision: capturedRevision,
+    const validated = validateAndSanitizeAiDraft({
+      raw: parsed,
+      maxPoints: asg.points,
+      rubric: asg.rubric,
+      textResponse: existing.textResponse,
+      attachmentText: existing.attachmentText,
+      preserveStatuses: false,
+      capturedRevision,
       contentHash: capturedContentHash,
       rubricHash: capturedRubricHash,
-      suggestedScore: clampedSuggested,
-      summaryFeedback: (parsed.summaryFeedback ?? '').trim(),
-      strengths: Array.isArray(parsed.strengths) ? parsed.strengths : [],
-      improvements: Array.isArray(parsed.improvements) ? parsed.improvements : [],
-      annotations: Array.isArray(parsed.annotations) ? parsed.annotations : [],
-      findings,
-      approved: findings.length === 0,
-      missedErrors: [],
-    };
+    });
+    if (!validated.ok) {
+      return res.status(502).json({ error: validated.error });
+    }
+    const draftPayload = validated.draft;
 
     const saved = await submissionsRepo.setAiDraftOnSubmission(
       existing.id,

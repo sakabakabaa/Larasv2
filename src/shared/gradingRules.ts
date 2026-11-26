@@ -854,3 +854,353 @@ export function isAgentTaskTransitionAllowed(
 ): boolean {
   return (ALLOWED_AGENT_TASK_TRANSITIONS[from] ?? []).includes(to);
 }
+
+// ==========================================
+// BATCH 3: INPUT VALIDATION, AI DRAFT SANITIZATION & EDITOR HELPERS
+// ==========================================
+export const MAX_ANNOTATION_QUOTE_LENGTH = 500;
+export const MAX_ANNOTATION_COMMENT_LENGTH = 2000;
+export const MAX_FEEDBACK_LENGTH = 10_000;
+export const MAX_SUBMISSION_TEXT_LENGTH = 50_000;
+export const MAX_REASON_LENGTH = 500;
+export const MAX_AI_SUMMARY_LENGTH = 5000;
+export const MAX_AI_FINDINGS = 40;
+export const MAX_AI_FINDING_QUOTE_LENGTH = 300;
+export const MAX_AI_FINDING_COMMENT_LENGTH = 600;
+export const ALLOWED_ANNOTATION_SEVERITIES = ['minor', 'major', 'positive'] as const;
+export const ALLOWED_SUBMISSION_MODES = ['typed', 'file', 'audio', 'paper_scan'] as const;
+
+export function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+export function isAllowedAnnotationSeverity(value: unknown): value is AnnotationSeverity {
+  return value === 'minor' || value === 'major' || value === 'positive';
+}
+
+export function isAnnotationQuoteInSubmission(
+  quote: string,
+  submission: { textResponse?: string | null; attachmentText?: string | null }
+): boolean {
+  if (!quote) return false;
+  const textResponse = submission.textResponse ?? '';
+  const attachmentText = submission.attachmentText ?? '';
+  return textResponse.includes(quote) || attachmentText.includes(quote);
+}
+
+export function validateAnnotationInput(params: {
+  quote?: unknown;
+  comment?: unknown;
+  severity?: unknown;
+  requireQuoteAndComment: boolean;
+  textResponse?: string | null;
+  attachmentText?: string | null;
+}):
+  | { ok: true; quote?: string; comment?: string; severity?: AnnotationSeverity }
+  | { ok: false; error: string } {
+  let cleanQuote: string | undefined;
+  let cleanComment: string | undefined;
+  let cleanSeverity: AnnotationSeverity | undefined;
+
+  if (params.quote !== undefined) {
+    if (typeof params.quote !== 'string') {
+      return { ok: false, error: 'Quote must be a string.' };
+    }
+    const trimmed = params.quote.trim();
+    if (!trimmed) {
+      return { ok: false, error: 'Quote cannot be empty.' };
+    }
+    if (trimmed.length > MAX_ANNOTATION_QUOTE_LENGTH) {
+      return {
+        ok: false,
+        error: `Quote must be at most ${MAX_ANNOTATION_QUOTE_LENGTH} characters.`,
+      };
+    }
+    if (
+      !isAnnotationQuoteInSubmission(trimmed, {
+        textResponse: params.textResponse,
+        attachmentText: params.attachmentText,
+      })
+    ) {
+      return {
+        ok: false,
+        error: 'Quote must be an exact substring of the submission text or attachment text.',
+      };
+    }
+    cleanQuote = trimmed;
+  } else if (params.requireQuoteAndComment) {
+    return { ok: false, error: 'Quote and comment are required.' };
+  }
+
+  if (params.comment !== undefined) {
+    if (typeof params.comment !== 'string') {
+      return { ok: false, error: 'Comment must be a string.' };
+    }
+    const trimmed = params.comment.trim();
+    if (!trimmed) {
+      return { ok: false, error: 'Comment cannot be empty.' };
+    }
+    if (trimmed.length > MAX_ANNOTATION_COMMENT_LENGTH) {
+      return {
+        ok: false,
+        error: `Comment must be at most ${MAX_ANNOTATION_COMMENT_LENGTH} characters.`,
+      };
+    }
+    cleanComment = trimmed;
+  } else if (params.requireQuoteAndComment) {
+    return { ok: false, error: 'Quote and comment are required.' };
+  }
+
+  if (params.severity !== undefined) {
+    if (typeof params.severity !== 'string' || !isAllowedAnnotationSeverity(params.severity)) {
+      return {
+        ok: false,
+        error: `Severity must be one of: ${ALLOWED_ANNOTATION_SEVERITIES.join(', ')}.`,
+      };
+    }
+    cleanSeverity = params.severity;
+  }
+
+  return {
+    ok: true,
+    ...(cleanQuote !== undefined ? { quote: cleanQuote } : {}),
+    ...(cleanComment !== undefined ? { comment: cleanComment } : {}),
+    ...(cleanSeverity !== undefined ? { severity: cleanSeverity } : {}),
+  };
+}
+
+export function validateStringField(
+  value: unknown,
+  label: string,
+  options: { required?: boolean; minLen?: number; maxLen: number; trim?: boolean }
+): { ok: true; value?: string } | { ok: false; error: string } {
+  if (value === undefined) {
+    if (options.required) {
+      return { ok: false, error: `${label} is required.` };
+    }
+    return { ok: true, value: undefined };
+  }
+  if (typeof value !== 'string') {
+    return { ok: false, error: `${label} must be a string.` };
+  }
+  const processed = options.trim === false ? value : value.trim();
+  const minLen = options.minLen ?? (options.required ? 1 : 0);
+  if (processed.length < minLen) {
+    return {
+      ok: false,
+      error:
+        minLen === 1
+          ? `${label} cannot be empty.`
+          : `${label} must be at least ${minLen} characters.`,
+    };
+  }
+  if (processed.length > options.maxLen) {
+    return {
+      ok: false,
+      error: `${label} must be at most ${options.maxLen} characters.`,
+    };
+  }
+  return { ok: true, value: processed };
+}
+
+export function validateAndSanitizeAiDraft(params: {
+  raw: unknown;
+  maxPoints: number;
+  rubric: RubricCriterion[];
+  textResponse?: string | null;
+  attachmentText?: string | null;
+  preserveStatuses?: boolean;
+  capturedRevision?: number;
+  contentHash?: string;
+  rubricHash?: string;
+  now?: Date;
+}): { ok: true; draft: AIDraftEvaluation } | { ok: false; error: string } {
+  if (!isPlainObject(params.raw)) {
+    return { ok: false, error: 'AI evaluation output must be a JSON object.' };
+  }
+  const raw = params.raw;
+  const safeMaxPoints = Number.isFinite(params.maxPoints) ? Math.max(0, Math.round(params.maxPoints)) : 100;
+
+  let suggestedScore: number | undefined;
+  if (typeof raw.suggestedScore === 'number' && Number.isFinite(raw.suggestedScore)) {
+    suggestedScore = Math.min(safeMaxPoints, Math.max(0, Math.round(raw.suggestedScore)));
+  }
+
+  const summaryFeedback =
+    typeof raw.summaryFeedback === 'string'
+      ? raw.summaryFeedback.trim().slice(0, MAX_AI_SUMMARY_LENGTH)
+      : '';
+
+  const sanitizeStringArray = (val: unknown, maxItems = 20, maxLen = 500): string[] => {
+    if (!Array.isArray(val)) return [];
+    const out: string[] = [];
+    for (const item of val) {
+      if (out.length >= maxItems) break;
+      if (typeof item !== 'string') continue;
+      const trimmed = item.trim();
+      if (!trimmed) continue;
+      out.push(trimmed.slice(0, maxLen));
+    }
+    return out;
+  };
+
+  const validCriterionIds = new Set((params.rubric ?? []).map((c) => c.id));
+  const rawText = params.textResponse ?? '';
+  const rawAtt = params.attachmentText ?? '';
+  const quoteExists = (quote: string): boolean =>
+    quote.length > 0 && (rawText.includes(quote) || rawAtt.includes(quote));
+
+  const sourceFindings =
+    Array.isArray(raw.findings) && raw.findings.length > 0
+      ? raw.findings
+      : Array.isArray(raw.annotations)
+      ? raw.annotations
+      : [];
+
+  const now = params.now ?? new Date();
+  const findings: AIDraftFinding[] = [];
+  for (let i = 0; i < sourceFindings.length && findings.length < MAX_AI_FINDINGS; i++) {
+    const item = sourceFindings[i];
+    if (!isPlainObject(item)) continue;
+    if (typeof item.quote !== 'string') continue;
+    const rawComment =
+      typeof item.comment === 'string'
+        ? item.comment
+        : item.comment === undefined && typeof item.note === 'string'
+        ? item.note
+        : null;
+    if (rawComment === null) continue;
+
+    const trimmedQuote = item.quote.trim();
+    const trimmedComment = rawComment.trim();
+    if (!trimmedQuote || !trimmedComment) continue;
+    if (!quoteExists(trimmedQuote)) continue;
+
+    const criterionId =
+      typeof item.criterionId === 'string' && validCriterionIds.has(item.criterionId)
+        ? item.criterionId
+        : null;
+
+    const status =
+      params.preserveStatuses &&
+      (item.status === 'approved' ||
+        item.status === 'edited' ||
+        item.status === 'rejected' ||
+        item.status === 'pending')
+        ? item.status
+        : 'pending';
+
+    const editedComment =
+      params.preserveStatuses && typeof item.editedComment === 'string' && item.editedComment.trim()
+        ? item.editedComment.trim().slice(0, MAX_AI_FINDING_COMMENT_LENGTH)
+        : undefined;
+
+    const id =
+      params.preserveStatuses && typeof item.id === 'string' && item.id.trim()
+        ? item.id.trim().slice(0, 120)
+        : `fnd-${now.getTime().toString(36)}-${findings.length}`;
+
+    findings.push({
+      id,
+      criterionId,
+      quote: trimmedQuote.slice(0, MAX_AI_FINDING_QUOTE_LENGTH),
+      comment: trimmedComment.slice(0, MAX_AI_FINDING_COMMENT_LENGTH),
+      severity: normalizeFindingSeverity(item.severity),
+      status,
+      ...(editedComment !== undefined ? { editedComment } : {}),
+    });
+  }
+
+  const annotations: Array<{ quote: string; comment: string }> = [];
+  if (Array.isArray(raw.annotations)) {
+    for (let i = 0; i < raw.annotations.length && annotations.length < MAX_AI_FINDINGS; i++) {
+      const a = raw.annotations[i];
+      if (!isPlainObject(a)) continue;
+      if (typeof a.quote !== 'string' || typeof a.comment !== 'string') continue;
+      const q = a.quote.trim();
+      const c = a.comment.trim();
+      if (!q || !c || !quoteExists(q)) continue;
+      annotations.push({
+        quote: q.slice(0, MAX_AI_FINDING_QUOTE_LENGTH),
+        comment: c.slice(0, MAX_AI_FINDING_COMMENT_LENGTH),
+      });
+    }
+  }
+
+  const missedErrors = params.preserveStatuses
+    ? sanitizeStringArray(raw.missedErrors, MAX_AI_FINDINGS, 500)
+    : [];
+
+  const hasPending = findings.some((f) => f.status === 'pending');
+  const approved =
+    findings.length > 0
+      ? !hasPending
+      : params.preserveStatuses && typeof raw.approved === 'boolean'
+      ? raw.approved
+      : true;
+
+  const draft: AIDraftEvaluation = {
+    generatedAt: now.toISOString(),
+    generatedForRevision: params.capturedRevision ?? 0,
+    ...(params.contentHash ? { contentHash: params.contentHash } : {}),
+    ...(params.rubricHash ? { rubricHash: params.rubricHash } : {}),
+    ...(suggestedScore !== undefined ? { suggestedScore } : {}),
+    summaryFeedback,
+    strengths: sanitizeStringArray(raw.strengths),
+    improvements: sanitizeStringArray(raw.improvements),
+    annotations,
+    findings,
+    approved,
+    missedErrors,
+  };
+
+  return { ok: true, draft };
+}
+
+export function buildInitialRubricScores(
+  assignment: Pick<Assignment, 'rubric'>,
+  submission: Pick<Submission, 'status' | 'rubricScores'> | null
+): Record<string, number> {
+  const init: Record<string, number> = {};
+  if (!submission || submission.status !== 'graded') {
+    return init;
+  }
+  for (const c of assignment.rubric) {
+    if (
+      submission.rubricScores &&
+      typeof submission.rubricScores[c.id] === 'number' &&
+      Number.isFinite(submission.rubricScores[c.id])
+    ) {
+      init[c.id] = submission.rubricScores[c.id];
+    }
+  }
+  return init;
+}
+
+export interface GradingEditorContextKey {
+  submissionId?: string;
+  studentId?: string;
+  assignmentId?: string;
+  revisionCount: number;
+  submittedAt?: string;
+}
+
+export function decideGradingEditorReset(
+  prev: GradingEditorContextKey | null,
+  next: GradingEditorContextKey
+): { shouldReset: boolean; resubmitted: boolean } {
+  if (!prev) {
+    return { shouldReset: true, resubmitted: false };
+  }
+  if (
+    prev.submissionId !== next.submissionId ||
+    prev.studentId !== next.studentId ||
+    prev.assignmentId !== next.assignmentId
+  ) {
+    return { shouldReset: true, resubmitted: false };
+  }
+  if (prev.revisionCount !== next.revisionCount || prev.submittedAt !== next.submittedAt) {
+    return { shouldReset: true, resubmitted: true };
+  }
+  return { shouldReset: false, resubmitted: false };
+}

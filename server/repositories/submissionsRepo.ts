@@ -18,7 +18,10 @@ import {
   computeSubmissionIsLate,
   mergeDraftPreservingLecturerDecisions,
   normalizeFindingSeverity,
+  validateAnnotationInput,
 } from '../../src/shared/gradingRules.ts';
+import { appendAudit } from './auditRepo.ts';
+import { insertGradeReleaseRecord } from './gradesRepo.ts';
 
 function mapStudentPreviousSnapshot(
   raw: PreviousGradeSnapshot | null
@@ -174,6 +177,7 @@ export async function upsertStudentSubmission(params: {
   audioDurationSec?: number;
   now?: Date;
   maskForStudent?: boolean;
+  actor?: { id: string; name: string; role: string };
 }): Promise<Submission> {
   const db = getDb();
   const now = params.now ?? new Date();
@@ -285,6 +289,45 @@ export async function upsertStudentSubmission(params: {
         })
         .where(eq(submissions.id, existing.id))
         .returning();
+
+      if (existing.released) {
+        const beforeScore = existing.overrideScore ?? existing.score ?? null;
+        await insertGradeReleaseRecord(tx, {
+          courseId: existing.courseId,
+          assignmentId: existing.assignmentId,
+          assignmentTitle: asg.title,
+          count: 1,
+          releasedById: params.actor?.id ?? params.studentId,
+          releasedBy: params.actor?.name ?? 'Student Resubmit',
+          action: 'unrelease',
+          details: `Unreleased grade on resubmit (${beforeScore ?? 'null'} -> null).`,
+          now,
+        });
+
+        await appendAudit(
+          {
+            category: 'grades',
+            actorId: params.actor?.id ?? params.studentId,
+            actorName: params.actor?.name ?? params.studentId,
+            actorRole: params.actor?.role ?? 'mahasiswa',
+            action: 'Unreleased Submission Grade (Resubmit)',
+            target: `${existing.studentId} · ${existing.assignmentId}`,
+            targetId: existing.id,
+            courseId: existing.courseId,
+            details: `Before: ${JSON.stringify({
+              released: true,
+              score: existing.score,
+              overrideScore: existing.overrideScore,
+            })}. After: ${JSON.stringify({
+              released: false,
+              score: null,
+              overrideScore: null,
+            })}. Reason: resubmit.`,
+          },
+          tx
+        );
+      }
+
       return mapSubmissionRow(updated, maskForStudent);
     }
 
@@ -331,9 +374,9 @@ export async function upsertStudentSubmission(params: {
 export async function addAnnotationToSubmission(
   submissionId: string,
   annotation: {
-    quote: string;
-    comment: string;
-    severity?: AnnotationSeverity;
+    quote: unknown;
+    comment: unknown;
+    severity?: unknown;
     author: string;
   }
 ): Promise<Submission | null> {
@@ -346,13 +389,25 @@ export async function addAnnotationToSubmission(
       .for('update');
     if (!existing) return null;
 
+    const validated = validateAnnotationInput({
+      quote: annotation.quote,
+      comment: annotation.comment,
+      severity: annotation.severity,
+      requireQuoteAndComment: true,
+      textResponse: existing.textResponse,
+      attachmentText: existing.attachmentText,
+    });
+    if (!validated.ok) {
+      throw Object.assign(new Error(validated.error), { status: 400 });
+    }
+
     const list = (existing.annotations as TextAnnotation[]) ?? [];
     const now = new Date();
     const next: TextAnnotation = {
       id: `ann-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
-      quote: annotation.quote,
-      comment: annotation.comment,
-      severity: normalizeFindingSeverity(annotation.severity),
+      quote: validated.quote!,
+      comment: validated.comment!,
+      severity: validated.severity ?? 'minor',
       author: annotation.author,
       createdAt: now.toISOString(),
     };
@@ -369,7 +424,7 @@ export async function addAnnotationToSubmission(
 export async function updateAnnotationOnSubmission(
   submissionId: string,
   annotationId: string,
-  patch: { quote?: string; comment?: string; severity?: AnnotationSeverity }
+  patch: { quote?: unknown; comment?: unknown; severity?: unknown }
 ): Promise<Submission | null | 'not_found'> {
   const db = getDb();
   return await db.transaction(async (tx) => {
@@ -384,13 +439,25 @@ export async function updateAnnotationOnSubmission(
     const idx = list.findIndex((a) => a.id === annotationId);
     if (idx < 0) return 'not_found';
 
+    const validated = validateAnnotationInput({
+      quote: patch.quote,
+      comment: patch.comment,
+      severity: patch.severity,
+      requireQuoteAndComment: false,
+      textResponse: existing.textResponse,
+      attachmentText: existing.attachmentText,
+    });
+    if (!validated.ok) {
+      throw Object.assign(new Error(validated.error), { status: 400 });
+    }
+
     const now = new Date();
     const updatedList = [...list];
     updatedList[idx] = {
       ...updatedList[idx],
-      ...(patch.quote !== undefined ? { quote: patch.quote } : {}),
-      ...(patch.comment !== undefined ? { comment: patch.comment } : {}),
-      ...(patch.severity !== undefined ? { severity: normalizeFindingSeverity(patch.severity) } : {}),
+      ...(validated.quote !== undefined ? { quote: validated.quote } : {}),
+      ...(validated.comment !== undefined ? { comment: validated.comment } : {}),
+      ...(validated.severity !== undefined ? { severity: validated.severity } : {}),
       updatedAt: now.toISOString(),
     };
 
@@ -477,21 +544,31 @@ export async function setAiDraftOnSubmission(
       rubricHash !== currentRubricHash;
 
     const normalizedFindings: AIDraftFinding[] | undefined = Array.isArray(draft.findings)
-      ? draft.findings.map((f, idx) => ({
-          id: f.id || `fnd-${Date.now().toString(36)}-${idx}`,
-          criterionId: f.criterionId,
-          quote: String(f.quote ?? '').trim(),
-          comment: String(f.comment ?? '').trim(),
-          severity: normalizeFindingSeverity(f.severity),
-          status:
-            f.status === 'approved' ||
-            f.status === 'edited' ||
-            f.status === 'rejected' ||
-            f.status === 'pending'
-              ? f.status
-              : 'pending',
-          editedComment: f.editedComment,
-        }))
+      ? draft.findings
+          .filter(
+            (f): f is AIDraftFinding =>
+              Boolean(f) &&
+              typeof f === 'object' &&
+              typeof f.quote === 'string' &&
+              typeof f.comment === 'string' &&
+              f.quote.trim().length > 0 &&
+              f.comment.trim().length > 0
+          )
+          .map((f, idx) => ({
+            id: typeof f.id === 'string' && f.id.trim() ? f.id.trim() : `fnd-${Date.now().toString(36)}-${idx}`,
+            criterionId: typeof f.criterionId === 'string' ? f.criterionId : null,
+            quote: f.quote.trim(),
+            comment: f.comment.trim(),
+            severity: normalizeFindingSeverity(f.severity),
+            status:
+              f.status === 'approved' ||
+              f.status === 'edited' ||
+              f.status === 'rejected' ||
+              f.status === 'pending'
+                ? f.status
+                : 'pending',
+            editedComment: typeof f.editedComment === 'string' ? f.editedComment : undefined,
+          }))
       : undefined;
 
     const stampedDraft: AIDraftEvaluation = {

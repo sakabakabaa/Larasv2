@@ -44,18 +44,21 @@ export async function listAuditLogsForTarget(targetId: string): Promise<AuditLog
   return rows.map(mapAuditRow);
 }
 
-export async function appendAudit(input: {
-  category: AuditCategory;
-  actorId?: string | null;
-  actorName: string;
-  actorRole: string;
-  action: string;
-  target: string;
-  targetId?: string | null;
-  courseId?: string | null;
-  details: string;
-}): Promise<AuditLogEntry> {
-  const db = getDb();
+export async function appendAudit(
+  input: {
+    category: AuditCategory;
+    actorId?: string | null;
+    actorName: string;
+    actorRole: string;
+    action: string;
+    target: string;
+    targetId?: string | null;
+    courseId?: string | null;
+    details: string;
+  },
+  executor?: Pick<ReturnType<typeof getDb>, 'insert'>
+): Promise<AuditLogEntry> {
+  const db = executor ?? getDb();
   const id = `aud-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
   const now = new Date();
 

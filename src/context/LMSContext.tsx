@@ -1811,7 +1811,6 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         onBehalfOfStudentId?: string;
       }
     ): Promise<Submission | null> => {
-      const prevSnapshot = submissions;
       const asg = assignments.find((a) => a.id === assignmentId);
       try {
         const data = unwrapResult(
@@ -1826,12 +1825,11 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         );
         return data.submission;
       } catch (err) {
-        setSubmissions(prevSnapshot);
         pushToast(err instanceof Error ? err.message : 'Gagal mengumpulkan tugas.', 'error');
         return null;
       }
     },
-    [applyUpdatedSubmission, assignments, pushToast, students, submissions]
+    [applyUpdatedSubmission, assignments, pushToast, students]
   );
 
   const gradeSubmission = useCallback(
@@ -1843,8 +1841,6 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       releaseNow: boolean,
       requestId?: string
     ): Promise<Result<void>> => {
-      const prevSubmissions = submissions;
-      const prevHistory = releaseHistory;
       try {
         const data = unwrapResult(
           await api.grading.gradeSubmission(
@@ -1866,20 +1862,17 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         );
         return { ok: true, data: undefined };
       } catch (err) {
-        setSubmissions(prevSubmissions);
-        setReleaseHistory(prevHistory);
         const apiErr = reportApiError(err);
+        void refreshWorkspace();
         pushToast(apiErr.message || 'Gagal menyimpan penilaian.', 'error');
         return { ok: false, error: apiErr };
       }
     },
-    [applyUpdatedSubmission, pushToast, releaseHistory, reportApiError, submissions]
+    [applyUpdatedSubmission, pushToast, refreshWorkspace, reportApiError]
   );
 
   const releaseSubmission = useCallback(
     async (submissionId: string, requestId?: string): Promise<Result<void>> => {
-      const prevSubmissions = submissions;
-      const prevHistory = releaseHistory;
       try {
         const data = unwrapResult(
           await api.grading.releaseSubmission(submissionId, requestId ?? generateRequestId())
@@ -1897,20 +1890,17 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         );
         return { ok: true, data: undefined };
       } catch (err) {
-        setSubmissions(prevSubmissions);
-        setReleaseHistory(prevHistory);
         const apiErr = reportApiError(err);
+        void refreshWorkspace();
         pushToast(apiErr.message || 'Gagal menerbitkan nilai.', 'error');
         return { ok: false, error: apiErr };
       }
     },
-    [applyUpdatedSubmission, pushToast, releaseHistory, reportApiError, submissions]
+    [applyUpdatedSubmission, pushToast, refreshWorkspace, reportApiError]
   );
 
   const republishSubmission = useCallback(
     async (submissionId: string, requestId?: string): Promise<Result<void>> => {
-      const prevSubmissions = submissions;
-      const prevHistory = releaseHistory;
       try {
         const data = unwrapResult(
           await api.grading.republishSubmission(submissionId, requestId ?? generateRequestId())
@@ -1925,20 +1915,17 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         pushToast('Nilai yang diperbarui berhasil diterbitkan ulang', 'success');
         return { ok: true, data: undefined };
       } catch (err) {
-        setSubmissions(prevSubmissions);
-        setReleaseHistory(prevHistory);
         const apiErr = reportApiError(err);
+        void refreshWorkspace();
         pushToast(apiErr.message || 'Gagal menerbitkan ulang nilai.', 'error');
         return { ok: false, error: apiErr };
       }
     },
-    [applyUpdatedSubmission, pushToast, releaseHistory, reportApiError, submissions]
+    [applyUpdatedSubmission, pushToast, refreshWorkspace, reportApiError]
   );
 
   const unreleaseSubmission = useCallback(
     async (submissionId: string, reason?: string, requestId?: string): Promise<Result<void>> => {
-      const prevSubmissions = submissions;
-      const prevHistory = releaseHistory;
       try {
         const data = unwrapResult(
           await api.grading.unreleaseSubmission(submissionId, reason, requestId ?? generateRequestId())
@@ -1958,14 +1945,13 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         );
         return { ok: true, data: undefined };
       } catch (err) {
-        setSubmissions(prevSubmissions);
-        setReleaseHistory(prevHistory);
         const apiErr = reportApiError(err);
+        void refreshWorkspace();
         pushToast(apiErr.message || 'Gagal membatalkan penerbitan nilai.', 'error');
         return { ok: false, error: apiErr };
       }
     },
-    [applyUpdatedSubmission, pushToast, releaseHistory, reportApiError, submissions]
+    [applyUpdatedSubmission, pushToast, refreshWorkspace, reportApiError]
   );
 
   const releaseBatchForCourseOrAssignment = useCallback(
@@ -1987,8 +1973,6 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         results: BatchReleaseItemResult[];
       }>
     > => {
-      const prevSubmissions = submissions;
-      const prevHistory = releaseHistory;
       try {
         const data = unwrapResult(
           await api.grading.releaseBatch(
@@ -2039,20 +2023,17 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           },
         };
       } catch (err) {
-        setSubmissions(prevSubmissions);
-        setReleaseHistory(prevHistory);
         const apiErr = reportApiError(err);
+        void refreshWorkspace();
         pushToast(apiErr.message || 'Gagal menerbitkan kumpulan nilai.', 'error');
         return { ok: false, error: apiErr };
       }
     },
-    [pushToast, releaseHistory, reportApiError, submissions]
+    [pushToast, refreshWorkspace, reportApiError]
   );
 
   const overrideSubmissionGrade = useCallback(
     async (submissionId: string, overrideScore: number, reason: string): Promise<Result<void>> => {
-      const prevSnapshot = submissions;
-      const prevHistory = releaseHistory;
       try {
         const data = unwrapResult(
           await api.grading.overrideGrade(
@@ -2071,14 +2052,13 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         pushToast('Perubahan skor manual tercatat di riwayat nilai', 'success');
         return { ok: true, data: undefined };
       } catch (err) {
-        setSubmissions(prevSnapshot);
-        setReleaseHistory(prevHistory);
         const apiErr = reportApiError(err);
+        void refreshWorkspace();
         pushToast(apiErr.message || 'Gagal menyimpan perubahan skor manual.', 'error');
         return { ok: false, error: apiErr };
       }
     },
-    [applyUpdatedSubmission, pushToast, releaseHistory, reportApiError, submissions]
+    [applyUpdatedSubmission, pushToast, refreshWorkspace, reportApiError]
   );
 
   const addSubmissionAnnotation = useCallback(
@@ -2088,7 +2068,6 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       comment: string,
       severity: AnnotationSeverity = 'minor'
     ) => {
-      const prevSnapshot = submissions;
       try {
         const data = unwrapResult(
           await api.grading.addAnnotation(
@@ -2100,11 +2079,10 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         applyUpdatedSubmission(data.submission);
         pushToast('Catatan inline ditambahkan', 'info');
       } catch (err) {
-        setSubmissions(prevSnapshot);
         pushToast(err instanceof Error ? err.message : 'Gagal menambahkan catatan inline.', 'error');
       }
     },
-    [applyUpdatedSubmission, pushToast, submissions]
+    [applyUpdatedSubmission, pushToast]
   );
 
   const updateSubmissionAnnotation = useCallback(
@@ -2113,7 +2091,6 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       annotationId: string,
       patch: { quote?: string; comment?: string; severity?: AnnotationSeverity }
     ) => {
-      const prevSnapshot = submissions;
       try {
         const data = unwrapResult(
           await api.grading.updateAnnotation(submissionId, annotationId, patch, generateRequestId())
@@ -2121,16 +2098,14 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         applyUpdatedSubmission(data.submission);
         pushToast('Catatan inline diperbarui', 'info');
       } catch (err) {
-        setSubmissions(prevSnapshot);
         pushToast(err instanceof Error ? err.message : 'Gagal memperbarui catatan inline.', 'error');
       }
     },
-    [applyUpdatedSubmission, pushToast, submissions]
+    [applyUpdatedSubmission, pushToast]
   );
 
   const deleteSubmissionAnnotation = useCallback(
     async (submissionId: string, annotationId: string) => {
-      const prevSnapshot = submissions;
       try {
         const data = unwrapResult(
           await api.grading.deleteAnnotation(submissionId, annotationId, generateRequestId())
@@ -2138,27 +2113,24 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         applyUpdatedSubmission(data.submission);
         pushToast('Catatan inline dihapus', 'info');
       } catch (err) {
-        setSubmissions(prevSnapshot);
         pushToast(err instanceof Error ? err.message : 'Gagal menghapus catatan inline.', 'error');
       }
     },
-    [applyUpdatedSubmission, pushToast, submissions]
+    [applyUpdatedSubmission, pushToast]
   );
 
   const setSubmissionAIDraft = useCallback(
     async (submissionId: string, draft: AIDraftEvaluation) => {
-      const prevSnapshot = submissions;
       try {
         const data = unwrapResult(
           await api.grading.setAiDraft(submissionId, draft, generateRequestId())
         );
         applyUpdatedSubmission(data.submission);
       } catch (err) {
-        setSubmissions(prevSnapshot);
         pushToast(err instanceof Error ? err.message : 'Gagal menyimpan draf AI.', 'error');
       }
     },
-    [applyUpdatedSubmission, pushToast, submissions]
+    [applyUpdatedSubmission, pushToast]
   );
 
   const reviewSubmissionAiDraft = useCallback(
@@ -2170,7 +2142,6 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         editedComment?: string;
       }
     ): Promise<Result<Submission>> => {
-      const prevSnapshot = submissions;
       try {
         const data = unwrapResult(
           await api.grading.reviewAiDraft(submissionId, payload, generateRequestId())
@@ -2178,19 +2149,16 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         applyUpdatedSubmission(data.submission);
         return { ok: true, data: data.submission };
       } catch (err) {
-        setSubmissions(prevSnapshot);
         const apiErr = reportApiError(err);
         pushToast(apiErr.message || 'Gagal menyimpan tinjauan temuan AI.', 'error');
         return { ok: false, error: apiErr };
       }
     },
-    [applyUpdatedSubmission, pushToast, reportApiError, submissions]
+    [applyUpdatedSubmission, pushToast, reportApiError]
   );
 
   const flagAIMissedError = useCallback(
     async (submissionId: string, errorNote: string) => {
-      const prevSnapshot = submissions;
-      const prevAssignments = assignments;
       try {
         const data = unwrapResult(
           await api.grading.flagAiMissedError(submissionId, errorNote, generateRequestId())
@@ -2204,17 +2172,14 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         }
         pushToast('Kesalahan yang terlewat AI dicatat ke wawasan tugas', 'info');
       } catch (err) {
-        setSubmissions(prevSnapshot);
-        setAssignments(prevAssignments);
         pushToast(err instanceof Error ? err.message : 'Gagal mencatat kesalahan AI.', 'error');
       }
     },
-    [applyUpdatedSubmission, assignments, pushToast, submissions]
+    [applyUpdatedSubmission, pushToast]
   );
 
   const markFeedbackRead = useCallback(
     async (submissionId: string, actedOn?: boolean) => {
-      const prevSnapshot = submissions;
       try {
         const data = unwrapResult(
           await api.grading.markFeedbackRead(submissionId, actedOn, generateRequestId())
@@ -2224,14 +2189,13 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         );
         if (actedOn) pushToast('Marked feedback as acted on', 'success');
       } catch (err) {
-        setSubmissions(prevSnapshot);
         pushToast(
           err instanceof Error ? err.message : 'Failed to update feedback status.',
           'error'
         );
       }
     },
-    [pushToast, submissions]
+    [pushToast]
   );
 
   // ==========================================
