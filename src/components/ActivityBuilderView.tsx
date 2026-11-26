@@ -64,6 +64,7 @@ import {
   hydrateLessonToElements,
   makeElementId,
 } from '../data/builderCatalog';
+import { checkPublishIssues } from '../shared/publishIssues';
 import { ActivityElementRenderer } from './ActivityElementRenderer';
 import { isSafeHttpUrl } from '../utils/formatters';
 
@@ -609,28 +610,11 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
 
   // Pre-Publish Checks
   const prePublishReport = useMemo(() => {
-    const mustFix: { elementId: string; title: string; issue: string }[] = [];
+    const shared = checkPublishIssues(currentElements);
+    const mustFix: { elementId: string; title: string; issue: string }[] = [...shared.mustFix];
     const suggestions: { elementId: string; title: string; tip: string }[] = [];
 
     for (const el of currentElements) {
-      if (el.type === 'image' && (!el.altText || !el.altText.trim())) {
-        mustFix.push({
-          elementId: el.id,
-          title: el.title,
-          issue: 'Missing alt text on image block (required for accessibility).',
-        });
-      }
-      if (
-        (el.type === 'image' || el.type === 'audio' || el.type === 'video') &&
-        !el.mediaUrl &&
-        !el.mediaName
-      ) {
-        mustFix.push({
-          elementId: el.id,
-          title: el.title,
-          issue: `Missing ${el.type} media file.`,
-        });
-      }
       if (el.type === 'link_file' && el.linkUrl && !isSafeHttpUrl(el.linkUrl)) {
         mustFix.push({
           elementId: el.id,

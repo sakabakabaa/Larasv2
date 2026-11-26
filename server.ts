@@ -66,6 +66,7 @@ import type {
   StudentAILimits,
 } from './src/types/lms.ts';
 import { randomUUID } from 'node:crypto';
+import { checkPublishIssues } from './src/shared/publishIssues.ts';
 
 const guestLimiter = new MemoryLimiter();
 
@@ -1381,6 +1382,8 @@ app.post('/api/live-sessions/:sessionId/publish', requireAuth, requireDosen, asy
 
     const { status } = req.body as { status?: LiveClassSession['status'] };
     if (!status) return res.status(400).json({ error: 'Status is required.' });
+    const issues = checkPublishIssues(sess.elements ?? []);
+    if (status !== 'draft' && issues.mustFix.length) return res.status(422).json({ error: 'Activity has issues that must be fixed before publishing.', issues: issues.mustFix });
     const updated = await liveSessionsRepo.publishLiveSessionRecord(sessionId, status);
     res.json({ sessionId, status: updated?.status, joinWindowOpen: updated?.joinWindowOpen });
   } catch (err) {
