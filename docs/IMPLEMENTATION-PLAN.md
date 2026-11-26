@@ -60,3 +60,16 @@ Done when: unit tests cover scoring parity, the autosave state machine and retry
 1. Reviewer runs on the branch; fix serious findings only, one extra round at most.
 2. Merge to `main` with `--no-ff`, run `npm test` and `npm run lint` on `main`.
 3. Tick the boxes in CHECKLIST.md, push, deploy only when the user asks.
+
+## Wave 4: grading parity (from original Laras)
+
+Spec: the "Grading parity with original Laras" section in CHECKLIST.md (G1 to G10). Suggested order:
+
+1. **W4-A trust rules (G1, G9, G2 P0 items).** Server validation, publish blockers, resubmission reset, `isLate`, audit scoping, status transitions, draft bound to a submission, text-hash staleness, regenerate keeps saved decisions. Complexity: medium, one agent, tests for each rule (cross-course denial, range, masking, resubmission).
+2. **W4-B grading workspace (G3, G5).** Queue filters and navigation, history screen, release confirmation, retract, real timestamps.
+3. **W4-C AI review (G2 P1, G4).** Per-finding review, lecturer marks, bulk AI and bulk publish with per-item results.
+4. **W4-D gradebook (G6).** Weighted components, final-grade rules, inline edit, course publish, overrides with reason, export/import. New tables and migration (take main's journal first).
+5. **W4-E revision and live grading (G7, G8).** After W4-A, since both reuse the same validation.
+6. **Later:** G6 grade-change review, G10, research rater access.
+
+Each item: failing test first, screenshots at 390 and 1280 px for any UI, tick the box in CHECKLIST.md.
