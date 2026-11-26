@@ -204,7 +204,7 @@ export const CourseLiveTab: React.FC<{ course: Course }> = ({ course }) => {
                       type="button"
                       disabled={session.status === 'draft'}
                       onClick={() => {
-                        if (!myAttempt && session.joinWindowOpen) {
+                        if (!myAttempt && session.status === 'live' && session.joinWindowOpen) {
                           checkInLiveSession(session.id);
                         }
                         navigate({ view: 'live_class', courseId: course.id, sessionId: session.id });
@@ -215,7 +215,7 @@ export const CourseLiveTab: React.FC<{ course: Course }> = ({ course }) => {
                         ? 'View Results'
                         : myAttempt
                         ? 'Continue Activity'
-                        : session.joinWindowOpen
+                        : session.status === 'live' && session.joinWindowOpen
                         ? 'Check In & Start'
                         : 'Open Preview'}
                       <ArrowRight className="w-3.5 h-3.5" />

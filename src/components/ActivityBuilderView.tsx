@@ -1314,6 +1314,22 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
           </div>
         </header>
 
+        {saveStatus !== 'saved' && (
+          <div className="sm:hidden px-3.5 py-1.5 border-b border-[var(--border-subtle)] bg-[var(--bg-canvas)] flex items-center justify-between shrink-0">
+            <SaveStatus
+              status={saveStatus}
+              pendingCount={queuedChanges}
+              onRetry={() => {
+                void saveElements(
+                  currentElements,
+                  undefined,
+                  pendingRequestIdRef.current ?? undefined
+                );
+              }}
+            />
+          </div>
+        )}
+
         {(isOffline || queuedChanges > 0 || saveStatus === 'offline') && (
           <div className="px-3.5 py-2 border-b border-[var(--border-subtle)] bg-[var(--bg-canvas)] shrink-0">
             <OfflineBanner
