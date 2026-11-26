@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { BarChart3, Download, FlaskConical, TrendingUp } from 'lucide-react';
 import { useLMS } from '../context/LMSContext';
+import { api, unwrapResult } from '../data/api';
 import { downloadTextFile, getEffectiveScore } from '../utils/formatters';
 
 interface AnalyticsResearchViewProps {
@@ -13,6 +14,7 @@ export const AnalyticsResearchView: React.FC<AnalyticsResearchViewProps> = ({ in
     initialTab === 'riset' ? 'research' : 'course'
   );
   const [selectedCourseId, setSelectedCourseId] = useState<string>('all');
+  const [exporting, setExporting] = useState(false);
 
   useEffect(() => {
     if (initialTab === 'riset') {
@@ -91,23 +93,92 @@ export const AnalyticsResearchView: React.FC<AnalyticsResearchViewProps> = ({ in
     });
   }, [students, filteredSubs, assignments, liveSessions]);
 
-  const exportCSV = () => {
-    const header = 'participant_id,language,live_check_ins,submissions_count,mean_score_pct,practice_sessions,feedback_uptake_pct';
-    const rows = anonymizedRows.map(
-      (r) =>
-        `${r.participantId},${r.language},${r.liveCheckIns},${r.submissionsCount},${r.meanScorePct ?? ''},${r.practiceSessions},${r.feedbackUptakePct}`
+  const resolveExportCourseId = (): string | null => {
+    if (selectedCourseId !== 'all') return selectedCourseId;
+    if (courses.length === 1) return courses[0].id;
+    pushToast(
+      courses.length === 0
+        ? 'No courses available to export.'
+        : 'Select a specific course to export research data.',
+      'info'
     );
-    downloadTextFile('alder_research_anonymized.csv', [header, ...rows].join('\n'), 'text/csv;charset=utf-8');
-    pushToast('Exported anonymized research CSV', 'success');
+    return null;
   };
 
-  const exportJSON = () => {
-    downloadTextFile(
-      'alder_research_anonymized.json',
-      JSON.stringify({ exportedAt: new Date().toISOString(), cohortSize: anonymizedRows.length, data: anonymizedRows }, null, 2),
-      'application/json'
-    );
-    pushToast('Exported anonymized research JSON', 'success');
+  const parseCsvRows = (csv: string): Array<Record<string, string>> => {
+    const parseLine = (line: string): string[] => {
+      const cells: string[] = [];
+      let current = '';
+      let inQuotes = false;
+      for (let i = 0; i < line.length; i += 1) {
+        const ch = line[i];
+        if (inQuotes) {
+          if (ch === '"' && line[i + 1] === '"') {
+            current += '"';
+            i += 1;
+          } else if (ch === '"') {
+            inQuotes = false;
+          } else {
+            current += ch;
+          }
+        } else if (ch === '"') {
+          inQuotes = true;
+        } else if (ch === ',') {
+          cells.push(current);
+          current = '';
+        } else {
+          current += ch;
+        }
+      }
+      cells.push(current);
+      return cells;
+    };
+    const lines = csv.split(/\r?\n/).filter((line) => line.length > 0);
+    if (lines.length === 0) return [];
+    const headers = parseLine(lines[0]);
+    return lines.slice(1).map((line) => {
+      const values = parseLine(line);
+      const record: Record<string, string> = {};
+      headers.forEach((header, index) => {
+        record[header] = values[index] ?? '';
+      });
+      return record;
+    });
+  };
+
+  const exportCSV = async () => {
+    const targetCourseId = resolveExportCourseId();
+    if (!targetCourseId || exporting) return;
+    setExporting(true);
+    try {
+      const csv = unwrapResult(await api.analytics.exportResearchCsv(targetCourseId));
+      downloadTextFile(`research-${targetCourseId}.csv`, csv, 'text/csv;charset=utf-8');
+      pushToast('Exported anonymized research CSV', 'success');
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : 'Failed to export research CSV.', 'error');
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  const exportJSON = async () => {
+    const targetCourseId = resolveExportCourseId();
+    if (!targetCourseId || exporting) return;
+    setExporting(true);
+    try {
+      const csv = unwrapResult(await api.analytics.exportResearchCsv(targetCourseId));
+      const rows = parseCsvRows(csv);
+      downloadTextFile(
+        `research-${targetCourseId}.json`,
+        JSON.stringify({ exportedAt: new Date().toISOString(), courseId: targetCourseId, cohortSize: rows.length, data: rows }, null, 2),
+        'application/json'
+      );
+      pushToast('Exported anonymized research JSON', 'success');
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : 'Failed to export research JSON.', 'error');
+    } finally {
+      setExporting(false);
+    }
   };
 
   return (
@@ -313,16 +384,18 @@ export const AnalyticsResearchView: React.FC<AnalyticsResearchViewProps> = ({ in
             <div className="flex items-center gap-2">
               <button
                 type="button"
-                onClick={exportCSV}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-medium bg-[var(--brand-action)] text-white hover:bg-[var(--brand-action-hover)] whitespace-nowrap"
+                onClick={() => void exportCSV()}
+                disabled={exporting}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-medium bg-[var(--brand-action)] text-white hover:bg-[var(--brand-action-hover)] disabled:opacity-50 whitespace-nowrap"
               >
                 <Download className="w-3.5 h-3.5" />
                 Export CSV
               </button>
               <button
                 type="button"
-                onClick={exportJSON}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-medium border border-[var(--border-subtle)] text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)] whitespace-nowrap"
+                onClick={() => void exportJSON()}
+                disabled={exporting}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-medium border border-[var(--border-subtle)] text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)] disabled:opacity-50 whitespace-nowrap"
               >
                 <Download className="w-3.5 h-3.5" />
                 Export JSON

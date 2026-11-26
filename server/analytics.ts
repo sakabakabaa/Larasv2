@@ -53,7 +53,7 @@ export async function courseAnalytics(courseId: string, role: string) {
 export function clearAnalyticsCache() { cache.clear(); }
 
 function researchKey(): string {
-  const key = process.env.RESEARCH_EXPORT_KEY || process.env.AI_KEY_ENCRYPTION_SECRET;
+  const key = process.env.RESEARCH_EXPORT_KEY?.trim();
   if (key) return key;
   if (process.env.NODE_ENV === 'production') throw new Error('RESEARCH_EXPORT_KEY is required for research exports.');
   return 'dev-research-key';
@@ -62,7 +62,7 @@ export function pseudonymizeStudentId(id: string) { return createHmac('sha256', 
 
 export function csvCell(value: unknown): string {
   let text = String(value ?? '');
-  if (/^[=+\-@]/.test(text)) text = `'${text}`;
+  if (/^(?:[\t\r]|[\t\r ]*[=+\-@])/.test(text)) text = `'${text}`;
   return `"${text.replaceAll('"', '""')}"`;
 }
 
