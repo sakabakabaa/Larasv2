@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNull } from 'drizzle-orm';
 import { getDb } from '../db/client.ts';
 import { courseFiles, courseFolders } from '../db/schema.ts';
 import type {
@@ -68,14 +68,25 @@ export async function listFilesForCourses(courseIds: string[]): Promise<CourseFi
   const rows = await db
     .select()
     .from(courseFiles)
-    .where(and(inArray(courseFiles.courseId, courseIds), eq(courseFiles.trashed, false)))
+    .where(and(inArray(courseFiles.courseId, courseIds), eq(courseFiles.trashed, false), isNull(courseFiles.deletedAt)))
     .orderBy(desc(courseFiles.createdAt));
   return rows.map(mapFileRow);
 }
 
 export async function listCourseContextFiles(courseId: string): Promise<StoredFileRecord[]> {
   const db = getDb();
-  const rows = await db.select().from(courseFiles).where(and(eq(courseFiles.courseId, courseId), eq(courseFiles.attachedToAI, true), eq(courseFiles.trashed, false))).orderBy(desc(courseFiles.createdAt));
+  const rows = await db
+    .select()
+    .from(courseFiles)
+    .where(
+      and(
+        eq(courseFiles.courseId, courseId),
+        eq(courseFiles.attachedToAI, true),
+        eq(courseFiles.trashed, false),
+        isNull(courseFiles.deletedAt)
+      )
+    )
+    .orderBy(desc(courseFiles.createdAt));
   return rows.map(mapFileRow);
 }
 

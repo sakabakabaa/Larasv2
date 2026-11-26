@@ -2383,6 +2383,19 @@ app.patch('/api/files/:fileId', requireAuth, requireDosen, async (req: AuthedReq
   }
 });
 
+app.get('/api/courses/:courseId/files', requireAuth, async (req: AuthedRequest, res, next) => {
+  try {
+    const courseId = String(req.params.courseId);
+    const check = await assertUserCanAccessCourse(req.authUser!, courseId);
+    if (!check.ok) return res.status(check.status).json({ error: check.error });
+
+    const files = await filesRepo.listFilesForCourses([courseId]);
+    res.json({ files });
+  } catch (err) {
+    next(err);
+  }
+});
+
 app.delete('/api/files/:fileId', requireAuth, requireDosen, async (req: AuthedRequest, res, next) => {
   try {
     const fileId = String(req.params.fileId);
@@ -2393,6 +2406,22 @@ app.delete('/api/files/:fileId', requireAuth, requireDosen, async (req: AuthedRe
     if (!check.ok) return res.status(check.status).json({ error: check.error });
 
     const file = await filesRepo.softDeleteFileRecord(fileId);
+    res.json({ ok: true, file });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.post('/api/files/:fileId/restore', requireAuth, requireDosen, async (req: AuthedRequest, res, next) => {
+  try {
+    const fileId = String(req.params.fileId);
+    const existing = await filesRepo.findFileById(fileId);
+    if (!existing) return res.status(404).json({ error: 'File not found.' });
+
+    const check = await assertLecturerOwnsCourse(req.authUser!, existing.courseId);
+    if (!check.ok) return res.status(check.status).json({ error: check.error });
+
+    const file = await filesRepo.restoreFileRecord(fileId);
     res.json({ ok: true, file });
   } catch (err) {
     next(err);
@@ -2426,7 +2455,7 @@ app.get('/api/files/:fileId/download-url', requireAuth, async (req: AuthedReques
     const fileId = String(req.params.fileId);
     const file = await filesRepo.findFileById(fileId);
     if (!file) return res.status(404).json({ error: 'File not found.' });
-    if (file.trashed) return res.status(404).json({ error: 'File not found.' });
+    if (file.trashed || file.deletedAt) return res.status(404).json({ error: 'File not found.' });
 
     const check = await assertUserCanAccessCourse(req.authUser!, file.courseId);
     if (!check.ok) return res.status(check.status).json({ error: check.error });
@@ -3406,7 +3435,11 @@ app.post('/api/ai/lecturer-assistant', requireAuth, requireDosen, async (req: Au
       output: result.text,
       modelUsed: result.modelUsed,
       auditEntry: audit,
-      sources: sources.map(({ fileId, fileName }) => ({ fileId, fileName })),
+      sources: sources.map(({ fileId, fileName, section }) => ({
+        fileId,
+        fileName,
+        section: section.trim().slice(0, 160),
+      })),
     });
   } catch (err) {
     res.status(502).json({ error: err instanceof Error ? err.message : 'AI generation failed.' });
@@ -3467,6 +3500,9 @@ app.post('/api/ai/file-suggestions', requireAuth, requireDosen, async (req: Auth
     const contextFiles = await filesRepo.listCourseContextFiles(courseId);
     const file = fileId ? contextFiles.find((item) => item.id === fileId) : undefined;
     if (mode === 'file' && !file) return res.status(404).json({ error: 'Course context file not found.' });
+    const usedFiles = file
+      ? (file.extractedText.trim() ? [file] : [])
+      : contextFiles.filter((item) => item.extractedText.trim());
     const fileName = file?.name ?? 'Course materials';
     const extractedText = file?.extractedText ?? contextFiles.map((item) => `${item.name}\n${item.extractedText}`).join('\n\n');
     const result = await generateTextWithAI({
@@ -3488,7 +3524,16 @@ app.post('/api/ai/file-suggestions', requireAuth, requireDosen, async (req: Auth
       target: fileName || 'Course Material',
       details: `Draft suggestions generated via ${result.modelUsed}.`,
     });
-    res.json({ draft: true, output: result.text, modelUsed: result.modelUsed, sources: contextFiles.filter((item) => item.extractedText.trim()).map(({ id, name }) => ({ fileId: id, fileName: name })) });
+    res.json({
+      draft: true,
+      output: result.text,
+      modelUsed: result.modelUsed,
+      sources: usedFiles.map(({ id, name, extractedText: text }) => ({
+        fileId: id,
+        fileName: name,
+        section: text.trim().slice(0, 160),
+      })),
+    });
   } catch (err) {
     res.status(502).json({ error: err instanceof Error ? err.message : 'AI suggestion failed.' });
   }
@@ -3515,15 +3560,17 @@ app.post('/api/ai/student-help', requireAuth, async (req: AuthedRequest, res) =>
   let usedToday: number | undefined;
 
   try {
+    const requestedCourseId = String((req.body as { courseId?: string }).courseId ?? '');
     if (user.role === 'mahasiswa') {
-      const courseId = String((req.body as { courseId?: string }).courseId ?? '');
-      if (!courseId) return res.status(400).json({ error: 'Course is required for student AI.' });
-      const access = await assertUserCanAccessCourse(user, courseId);
+      if (!requestedCourseId) return res.status(400).json({ error: 'Course is required for student AI.' });
+      const access = await assertUserCanAccessCourse(user, requestedCourseId);
       if (!access.ok) return res.status(access.status).json({ error: access.error });
-      const course = await coursesRepo.findCourseRowById(courseId);
+      const course = await coursesRepo.findCourseRowById(requestedCourseId);
       if (!course) return res.status(404).json({ error: 'Course not found.' });
       aiOwnerId = course.lecturerId;
-      contextSources = (await filesRepo.listCourseContextFiles(courseId)).filter((file) => file.extractedText.trim()).map((file) => ({ fileId: file.id, fileName: file.name, section: file.extractedText.slice(0, 4000) }));
+      contextSources = (await filesRepo.listCourseContextFiles(requestedCourseId))
+        .filter((file) => file.extractedText.trim())
+        .map((file) => ({ fileId: file.id, fileName: file.name, section: file.extractedText.slice(0, 4000) }));
       trustedCourseContext = contextSources.map((source) => `${source.fileName}\n${source.section}`).join('\n\n');
       const limits = course.studentAILimits as StudentAILimits;
       const requestedFeature = mode === 'assistant' ? 'assistant' : 'practice';
@@ -3532,10 +3579,23 @@ app.post('/api/ai/student-help', requireAuth, async (req: AuthedRequest, res) =>
       if (limits.allowedFeatures && !limits.allowedFeatures.includes(requestedFeature)) {
         return res.status(403).json({ error: 'This AI feature is not enabled for the course.' });
       }
-      const reserved = await aiSettingsRepo.reserveStudentAiMessage(user.id, courseId, limits.dailyMessageLimit);
+      const reserved = await aiSettingsRepo.reserveStudentAiMessage(user.id, requestedCourseId, limits.dailyMessageLimit);
       if (reserved === null) return res.status(429).json({ error: 'Daily AI message limit reached for this course.' });
       usedToday = reserved;
+    } else if (requestedCourseId) {
+      const ownership = await assertLecturerOwnsCourse(user, requestedCourseId);
+      if (!ownership.ok) return res.status(ownership.status).json({ error: ownership.error });
+      contextSources = (await filesRepo.listCourseContextFiles(requestedCourseId))
+        .filter((file) => file.extractedText.trim())
+        .map((file) => ({ fileId: file.id, fileName: file.name, section: file.extractedText.slice(0, 4000) }));
+      trustedCourseContext = contextSources.map((source) => `${source.fileName}\n${source.section}`).join('\n\n');
     }
+
+    const formattedSources = contextSources.map(({ fileId, fileName, section }) => ({
+      fileId,
+      fileName,
+      section: section.trim().slice(0, 160),
+    }));
 
     if (mode === 'generate_quiz') {
       const result = await generateTextWithAI({
@@ -3548,7 +3608,7 @@ app.post('/api/ai/student-help', requireAuth, async (req: AuthedRequest, res) =>
         prompt: `Student language: ${language || 'en'}\nCourse material:\n${trustedCourseContext}\nTopic focus: ${prompt}`,
         jsonSchema: QUIZ_DRAFT_SCHEMA,
       });
-      return res.json({ output: result.text, modelUsed: result.modelUsed, sources: contextSources.map(({ fileId, fileName }) => ({ fileId, fileName })), ...(usedToday === undefined ? {} : { usedToday }) });
+      return res.json({ output: result.text, modelUsed: result.modelUsed, sources: formattedSources, ...(usedToday === undefined ? {} : { usedToday }) });
     }
 
     const modeInstruction =
@@ -3573,7 +3633,7 @@ app.post('/api/ai/student-help', requireAuth, async (req: AuthedRequest, res) =>
       prompt: `Course material:\n${trustedCourseContext || 'General course material'}\n\nStudent (${user.name}): ${prompt}`,
     });
 
-    res.json({ output: result.text, modelUsed: result.modelUsed, sources: contextSources.map(({ fileId, fileName }) => ({ fileId, fileName })), ...(usedToday === undefined ? {} : { usedToday }) });
+    res.json({ output: result.text, modelUsed: result.modelUsed, sources: formattedSources, ...(usedToday === undefined ? {} : { usedToday }) });
   } catch (err) {
     res.status(502).json({ error: err instanceof Error ? err.message : 'AI request failed.' });
   }

@@ -39,12 +39,19 @@ const normalizeRouting = (value: Partial<AIFeatureRouting> | null | undefined): 
   }),
 ) as unknown as AIFeatureRouting;
 
+interface AISourceRef {
+  fileId: string;
+  fileName: string;
+  section?: string;
+}
+
 interface ChatTurn {
   id: string;
   role: 'dosen' | 'ai';
   toolAction?: string;
   text: string;
   modelUsed?: string;
+  sources?: AISourceRef[];
 }
 
 export const AIStudioView: React.FC = () => {
@@ -52,7 +59,6 @@ export const AIStudioView: React.FC = () => {
     courses,
     recommendations,
     agentTasks,
-    getCourseAIContext,
     updateRecommendationStatus,
     launchAgentTask,
     updateAgentTaskStatus,
@@ -136,12 +142,13 @@ export const AIStudioView: React.FC = () => {
         output: string;
         modelUsed: string;
         toolAction: string;
+        sources?: AISourceRef[];
       }>('/api/ai/lecturer-assistant', {
         method: 'POST',
         body: {
           message: msg,
           toolAction,
-          courseContext: getCourseAIContext(selectedCourseId),
+          courseId: selectedCourseId,
         },
       });
       setTurns((prev) => [
@@ -152,6 +159,7 @@ export const AIStudioView: React.FC = () => {
           toolAction: data.toolAction,
           text: data.output,
           modelUsed: data.modelUsed,
+          sources: data.sources,
         },
       ]);
       loadSettings();
@@ -356,6 +364,11 @@ export const AIStudioView: React.FC = () => {
                 <p className="text-[var(--text-ink-2)] whitespace-pre-wrap leading-relaxed text-xs sm:text-sm">
                   {t.text}
                 </p>
+                {t.sources && t.sources.length > 0 && (
+                  <p className="mt-2 pt-2 border-t border-[var(--border-subtle)] text-[11px] text-[var(--text-ink-3)]">
+                    Sources: {t.sources.map((s) => s.fileName).join(', ')}
+                  </p>
+                )}
               </div>
             ))}
           </div>

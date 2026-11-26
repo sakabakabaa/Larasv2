@@ -28,7 +28,6 @@ export const StudentPracticeView: React.FC<{ initialCourseId?: string }> = ({
   const {
     authUser,
     courses,
-    getCourseAIContext,
     incrementStudentAIUsage,
     pushToast,
   } = useLMS();
@@ -38,11 +37,14 @@ export const StudentPracticeView: React.FC<{ initialCourseId?: string }> = ({
   const [input, setInput] = useState('');
   const [busy, setBusy] = useState(false);
   const [listening, setListening] = useState(false);
-  const [messages, setMessages] = useState<{ id: string; sender: 'student' | 'ai'; text: string }[]>([]);
+  const [messages, setMessages] = useState<
+    { id: string; sender: 'student' | 'ai'; text: string; sources?: { fileId: string; fileName: string; section?: string }[] }[]
+  >([]);
 
   // Quiz generator state
   const [quizTitle, setQuizTitle] = useState('');
   const [quizQuestions, setQuizQuestions] = useState<GeneratedQuizQuestion[]>([]);
+  const [quizSources, setQuizSources] = useState<{ fileId: string; fileName: string; section?: string }[]>([]);
   const [quizAnswers, setQuizAnswers] = useState<Record<number, number>>({});
   const [quizChecked, setQuizChecked] = useState(false);
 
@@ -70,13 +72,16 @@ export const StudentPracticeView: React.FC<{ initialCourseId?: string }> = ({
     }
 
     try {
-      const data = await apiRequest<{ output: string; usedToday?: number }>('/api/ai/student-help', {
+      const data = await apiRequest<{
+        output: string;
+        usedToday?: number;
+        sources?: { fileId: string; fileName: string; section?: string }[];
+      }>('/api/ai/student-help', {
         method: 'POST',
         body: {
           mode: apiMode,
           courseId: course.id,
           prompt: promptText,
-          courseContext: getCourseAIContext(course.id),
           language: authUser?.language ?? 'id',
           hintsOnly: limits.hintsOnly,
         },
@@ -89,10 +94,14 @@ export const StudentPracticeView: React.FC<{ initialCourseId?: string }> = ({
         };
         setQuizTitle(parsed.title || `${course.code} Practice Quiz`);
         setQuizQuestions(parsed.questions ?? []);
+        setQuizSources(data.sources ?? []);
         setQuizAnswers({});
         setQuizChecked(false);
       } else {
-        setMessages((prev) => [...prev, { id: `a-${Date.now()}`, sender: 'ai', text: data.output }]);
+        setMessages((prev) => [
+          ...prev,
+          { id: `a-${Date.now()}`, sender: 'ai', text: data.output, sources: data.sources },
+        ]);
       }
       incrementStudentAIUsage(course.id, data.usedToday);
     } catch (err) {
@@ -227,7 +236,14 @@ export const StudentPracticeView: React.FC<{ initialCourseId?: string }> = ({
 
           {quizQuestions.length > 0 && (
             <div className="space-y-4">
-              <h2 className="text-base font-semibold text-[var(--text-ink)]">{quizTitle}</h2>
+              <div>
+                <h2 className="text-base font-semibold text-[var(--text-ink)]">{quizTitle}</h2>
+                {quizSources.length > 0 && (
+                  <p className="text-[11px] text-[var(--text-ink-3)] mt-0.5">
+                    Sources: {quizSources.map((s) => s.fileName).join(', ')}
+                  </p>
+                )}
+              </div>
               {quizQuestions.map((q, qIdx) => (
                 <div key={qIdx} className="p-4 rounded-xl bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] space-y-2.5">
                   <p className="text-sm font-medium text-[var(--text-ink)]">
@@ -311,7 +327,12 @@ export const StudentPracticeView: React.FC<{ initialCourseId?: string }> = ({
                       : 'bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] mr-10 text-[var(--text-ink-2)]'
                   }`}
                 >
-                  {m.text}
+                  <p>{m.text}</p>
+                  {m.sender === 'ai' && m.sources && m.sources.length > 0 && (
+                    <p className="mt-2 pt-1.5 border-t border-[var(--border-subtle)] text-[11px] text-[var(--text-ink-3)]">
+                      Sources: {m.sources.map((s) => s.fileName).join(', ')}
+                    </p>
+                  )}
                 </div>
               ))
             )}

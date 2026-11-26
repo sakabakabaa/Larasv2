@@ -83,6 +83,7 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
   const [importSyllabusText, setImportSyllabusText] = useState('');
   const [aiSyllabusBusy, setAiSyllabusBusy] = useState(false);
   const [aiSyllabusDraft, setAiSyllabusDraft] = useState<string | null>(null);
+  const [aiSyllabusSources, setAiSyllabusSources] = useState<{ fileId: string; fileName: string }[]>([]);
   const [addingWeek, setAddingWeek] = useState(false);
   const [weekTitle, setWeekTitle] = useState('');
   const [weekTopic, setWeekTopic] = useState('');
@@ -163,8 +164,9 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
   const handleAiEditSyllabus = async () => {
     setAiSyllabusBusy(true);
     setAiSyllabusDraft(null);
+    setAiSyllabusSources([]);
     try {
-      const data = await apiRequest<{ output: string }>('/api/ai/file-suggestions', {
+      const data = await apiRequest<{ output: string; sources?: { fileId: string; fileName: string }[] }>('/api/ai/file-suggestions', {
         method: 'POST',
         body: {
           courseId: course.id,
@@ -172,6 +174,7 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
         },
       });
       setAiSyllabusDraft(data.output);
+      setAiSyllabusSources(data.sources ?? []);
     } catch (err) {
       pushToast(
         err instanceof Error ? err.message : 'AI syllabus suggestion failed.',
@@ -639,6 +642,11 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
                   <p className="text-xs text-[var(--text-ink-2)] whitespace-pre-wrap leading-relaxed">
                     {aiSyllabusDraft}
                   </p>
+                  {aiSyllabusSources.length > 0 && (
+                    <p className="text-[11px] text-[var(--text-ink-3)] pt-1 border-t border-[var(--border-subtle)]">
+                      Sources: {aiSyllabusSources.map((s) => s.fileName).join(', ')}
+                    </p>
+                  )}
                 </div>
               )}
 

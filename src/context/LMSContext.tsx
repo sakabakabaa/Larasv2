@@ -2115,9 +2115,22 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const restoreTrashedFile = useCallback(
     async (fileId: string) => {
-      await patchFile(fileId, { action: 'restore' }, { msg: 'Restored from Trash', tone: 'success' });
+      const prevSnapshot = files;
+      try {
+        const data = await apiRequest<{ file: CourseFile }>(
+          `/api/files/${encodeURIComponent(fileId)}/restore`,
+          { method: 'POST' }
+        );
+        if (data.file) {
+          setFiles((prev) => prev.map((f) => (f.id === fileId ? data.file : f)));
+        }
+        pushToast('Restored from Trash', 'success');
+      } catch (err) {
+        setFiles(prevSnapshot);
+        pushToast(err instanceof Error ? err.message : 'Failed to restore file.', 'error');
+      }
     },
-    [patchFile]
+    [files, pushToast]
   );
 
   const permanentlyDeleteFile = useCallback(

@@ -56,6 +56,7 @@ export const CourseAssignmentsTab: React.FC<{ course: Course }> = ({ course }) =
   ]);
   const [aiTopicPrompt, setAiTopicPrompt] = useState('');
   const [aiDrafting, setAiDrafting] = useState(false);
+  const [aiDraftSources, setAiDraftSources] = useState<{ fileId: string; fileName: string }[]>([]);
 
   // Bulk Paper Submission drawer
   const [paperAsg, setPaperAsg] = useState<Assignment | null>(null);
@@ -71,13 +72,14 @@ export const CourseAssignmentsTab: React.FC<{ course: Course }> = ({ course }) =
   const handleAiDraftAssignment = async () => {
     const topic = aiTopicPrompt.trim() || title.trim() || `${course.title} applied assignment`;
     setAiDrafting(true);
+    setAiDraftSources([]);
     try {
-      const data = await apiRequest<{ output: string }>('/api/ai/lecturer-assistant', {
+      const data = await apiRequest<{ output: string; sources?: { fileId: string; fileName: string }[] }>('/api/ai/lecturer-assistant', {
         method: 'POST',
         body: {
           toolAction: 'draft_assignment',
           message: `Draft a university assignment for topic: ${topic}. Total points: ${points}.`,
-          courseContext: getCourseAIContext(course.id),
+          courseId: course.id,
         },
       });
       const parsed = JSON.parse(data.output) as {
@@ -93,6 +95,7 @@ export const CourseAssignmentsTab: React.FC<{ course: Course }> = ({ course }) =
         setCriteria(parsed.rubric);
         setPoints(parsed.rubric.reduce((acc, r) => acc + (r.maxPoints || 0), 0) || points);
       }
+      setAiDraftSources(data.sources ?? []);
       pushToast('AI draft populated — review and edit before publishing', 'info');
     } catch (err) {
       pushToast(err instanceof Error ? err.message : 'AI assignment drafting failed.', 'error');
@@ -388,6 +391,11 @@ export const CourseAssignmentsTab: React.FC<{ course: Course }> = ({ course }) =
                     {aiDrafting ? 'Drafting...' : 'AI Draft & Rubric'}
                   </button>
                 </div>
+                {aiDraftSources.length > 0 && (
+                  <p className="text-[11px] text-[var(--text-ink-3)]">
+                    Sources: {aiDraftSources.map((s) => s.fileName).join(', ')}
+                  </p>
+                )}
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
