@@ -178,8 +178,8 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
         annotations: { quote: string; comment: string }[];
       };
       setSubmissionAIDraft(selectedSub.id, {
-        generatedAt: 'Just now',
-        generatedForRevision: selectedSub.revisions.length || 1,
+        generatedAt: new Date().toISOString(),
+        generatedForRevision: selectedSub.revisions.length,
         suggestedScore: Math.min(selectedAsg.points, Math.max(0, parsed.suggestedScore)),
         summaryFeedback: parsed.summaryFeedback,
         strengths: parsed.strengths ?? [],

@@ -4,8 +4,26 @@ import { assignments, gradeReleases, submissions } from '../db/schema.ts';
 import type { AIDraftEvaluation, GradeReleaseRecord, Submission } from '../../src/types/lms.ts';
 import { mapSubmissionRow } from './submissionsRepo.ts';
 
-export function isAiDraftStale(draft: AIDraftEvaluation, submissionRevisionCount: number, rubricUpdatedAt: Date, now = new Date()): boolean {
-  return draft.generatedForRevision !== submissionRevisionCount || new Date(draft.generatedAt).getTime() < rubricUpdatedAt.getTime() || new Date(draft.generatedAt).getTime() > now.getTime();
+export function isAiDraftStale(
+  draft: AIDraftEvaluation,
+  submissionRevisionCount: number,
+  rubricUpdatedAt: Date,
+  now = new Date()
+): boolean {
+  const generatedMs = Date.parse(String(draft.generatedAt ?? ''));
+  const rubricMs = rubricUpdatedAt.getTime();
+  const nowMs = now.getTime();
+  if (!Number.isFinite(generatedMs) || !Number.isFinite(rubricMs) || !Number.isFinite(nowMs)) {
+    return true;
+  }
+  if (typeof draft.generatedForRevision !== 'number' || !Number.isFinite(draft.generatedForRevision)) {
+    return true;
+  }
+  return (
+    draft.generatedForRevision !== submissionRevisionCount ||
+    generatedMs < rubricMs ||
+    generatedMs > nowMs
+  );
 }
 
 export async function listGradeReleasesForCourses(
@@ -175,6 +193,31 @@ export async function releaseSingleSubmissionAtomic(params: {
       };
     }
 
+    const existingDraft = existing.aiDraft as AIDraftEvaluation | null;
+    if (existingDraft) {
+      const [asgMeta] = await tx
+        .select({ updatedAt: assignments.updatedAt })
+        .from(assignments)
+        .where(eq(assignments.id, existing.assignmentId))
+        .limit(1);
+      if (
+        asgMeta &&
+        isAiDraftStale(
+          existingDraft,
+          ((existing.revisions as unknown[]) ?? []).length,
+          asgMeta.updatedAt,
+          now
+        )
+      ) {
+        throw Object.assign(
+          new Error(
+            'AI draft is stale because the submission or rubric changed. Regenerate it before releasing.'
+          ),
+          { status: 409 }
+        );
+      }
+    }
+
     const [updated] = await tx
       .update(submissions)
       .set({
@@ -267,6 +310,36 @@ export async function releaseBatchGradesAtomic(params: {
 
     if (targets.length === 0) {
       return { count: 0, submissions: [] };
+    }
+
+    const targetsWithDraft = targets.filter((t) => Boolean(t.aiDraft));
+    if (targetsWithDraft.length > 0) {
+      const assignmentIds = Array.from(new Set(targetsWithDraft.map((t) => t.assignmentId)));
+      const asgRows = await tx
+        .select({ id: assignments.id, updatedAt: assignments.updatedAt })
+        .from(assignments)
+        .where(inArray(assignments.id, assignmentIds));
+      const updatedAtByAssignment = new Map(asgRows.map((a) => [a.id, a.updatedAt]));
+      for (const target of targetsWithDraft) {
+        const draft = target.aiDraft as AIDraftEvaluation;
+        const rubricUpdatedAt = updatedAtByAssignment.get(target.assignmentId);
+        if (
+          rubricUpdatedAt &&
+          isAiDraftStale(
+            draft,
+            ((target.revisions as unknown[]) ?? []).length,
+            rubricUpdatedAt,
+            now
+          )
+        ) {
+          throw Object.assign(
+            new Error(
+              'One or more submissions have a stale AI draft because the submission or rubric changed. Regenerate stale drafts before batch releasing.'
+            ),
+            { status: 409 }
+          );
+        }
+      }
     }
 
     const targetIds = targets.map((t) => t.id);

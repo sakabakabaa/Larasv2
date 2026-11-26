@@ -2109,7 +2109,12 @@ app.post('/api/submissions/:submissionId/ai-draft', requireAuth, requireDosen, a
 
     const { draft } = req.body as { draft?: AIDraftEvaluation };
     if (!draft) return res.status(400).json({ error: 'AI draft payload is required.' });
-    const submission = await submissionsRepo.setAiDraftOnSubmission(submissionId, draft);
+    const serverDraft: AIDraftEvaluation = {
+      ...draft,
+      generatedAt: new Date().toISOString(),
+      generatedForRevision: existing.revisions.length,
+    };
+    const submission = await submissionsRepo.setAiDraftOnSubmission(submissionId, serverDraft);
     res.json({ submission });
   } catch (err) {
     next(err);
