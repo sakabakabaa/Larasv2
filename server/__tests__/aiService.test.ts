@@ -53,6 +53,7 @@ test('OpenAI-compatible AI calls retry transient errors, honor aborts, skip 4xx 
       lecturerId: 'ai-service-owner', feature: 'lecturerAssistant', systemInstruction: '', prompt: 'timeout',
     }, { lookup, timeoutMs: 10, fetch: async (_url, init) => new Promise((_resolve, reject) => {
       calls += 1;
+      if (init?.signal?.aborted) return reject(new Error('request timed out'));
       init?.signal?.addEventListener('abort', () => reject(new Error('request timed out')), { once: true });
     }) }));
     assert.equal(calls, 1);
