@@ -27,7 +27,12 @@ export function createAutosaver(options: AutosaveOptions) {
   const flush = async (): Promise<boolean> => {
     if (disposed) return false;
     if (timer) { timers.clear(timer); timer = undefined; }
-    if (inFlight) { rerun = true; return inFlight; }
+    if (inFlight) {
+      rerun = true;
+      const saved = await inFlight;
+      if (!saved) return false;
+      return pending || uncertain ? flush() : true;
+    }
     if (!pending && !uncertain) return true;
     const request = uncertain ?? pending!;
     inFlight = options.save(request).then((result) => {

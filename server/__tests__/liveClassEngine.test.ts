@@ -69,6 +69,28 @@ test('autosaver debounces, retries with the same request id and flushes pending 
   autosaver.dispose();
 });
 
+test('submit flush waits for in-flight autosave and saves the newest draft', async () => {
+  let releaseFirst!: (value: { revision: number }) => void;
+  let calls = 0;
+  const saved: string[] = [];
+  const autosaver = createAutosaver({ requestId: (() => { let id = 0; return () => `flush-${++id}`; })(), save: async (payload) => {
+    calls++;
+    saved.push(String(payload.answers.q));
+    if (calls === 1) return await new Promise<{ revision: number }>((resolve) => { releaseFirst = resolve; });
+    return { revision: calls };
+  } });
+  autosaver.edit({ q: 'first' });
+  const firstFlush = autosaver.flush();
+  await Promise.resolve();
+  autosaver.edit({ q: 'latest' });
+  const submitFlush = autosaver.flush();
+  releaseFirst({ revision: 1 });
+  assert.equal(await firstFlush, true);
+  assert.equal(await submitFlush, true);
+  assert.deepEqual(saved, ['first', 'latest']);
+  autosaver.dispose();
+});
+
 test('edit after a lost autosave response replays old payload then sends new edit with fresh request id', async () => {
   let id = 0;
   let calls = 0;
