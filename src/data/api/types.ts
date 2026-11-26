@@ -1,0 +1,1069 @@
+import {
+  ActivityElement,
+  ActivityVersion,
+  AgentTask,
+  AIDraftEvaluation,
+  AIRecommendation,
+  Announcement,
+  Assignment,
+  AssignmentCategory,
+  AttendanceSession,
+  AttendanceStatus,
+  AuthUser,
+  Course,
+  CourseExam,
+  CourseFile,
+  CourseFileKind,
+  CourseFolder,
+  CourseSection,
+  FileTagColor,
+  GradeReleaseRecord,
+  LanguageCode,
+  Lesson,
+  LessonType,
+  LiveClassSession,
+  LiveStudentAttempt,
+  QAPost,
+  QAReply,
+  StudentAILimits,
+  StudentProfile,
+  Submission,
+  UserRole,
+} from '../../types/lms';
+import { IssuedOtpEntry, ParsedRosterRow } from '../../utils/rosterClient';
+
+export type ApiErrorCode =
+  | 'OFFLINE'
+  | 'NETWORK_ERROR'
+  | 'UNAUTHORIZED'
+  | 'FORBIDDEN'
+  | 'NOT_FOUND'
+  | 'CONFLICT'
+  | 'RATE_LIMITED'
+  | 'VALIDATION_ERROR'
+  | 'SERVER_ERROR'
+  | 'UNKNOWN';
+
+export interface ApiErrorOptions {
+  code: ApiErrorCode;
+  message: string;
+  status: number;
+  retryAfterMs?: number;
+  fieldErrors?: Record<string, string>;
+  payload?: unknown;
+}
+
+export class ApiError extends Error {
+  readonly code: ApiErrorCode;
+  readonly status: number;
+  readonly retryAfterMs?: number;
+  readonly fieldErrors?: Record<string, string>;
+  readonly payload?: unknown;
+
+  constructor(options: ApiErrorOptions) {
+    super(options.message);
+    this.name = 'ApiError';
+    this.code = options.code;
+    this.status = options.status;
+    this.retryAfterMs = options.retryAfterMs;
+    this.fieldErrors = options.fieldErrors;
+    this.payload = options.payload;
+  }
+}
+
+export type Result<T> =
+  | { ok: true; data: T }
+  | { ok: false; error: ApiError };
+
+export type AsyncState<T> =
+  | { status: 'idle' }
+  | { status: 'loading' }
+  | { status: 'empty' }
+  | { status: 'success'; data: T }
+  | { status: 'error'; error: ApiError };
+
+export function ok<T>(data: T): Result<T> {
+  return { ok: true, data };
+}
+
+export function err<T = never>(error: ApiError): Result<T> {
+  return { ok: false, error };
+}
+
+export function statusToErrorCode(status: number): ApiErrorCode {
+  if (status === 0) return 'OFFLINE';
+  if (status === 401) return 'UNAUTHORIZED';
+  if (status === 403) return 'FORBIDDEN';
+  if (status === 404) return 'NOT_FOUND';
+  if (status === 409) return 'CONFLICT';
+  if (status === 429) return 'RATE_LIMITED';
+  if (status === 400 || status === 422) return 'VALIDATION_ERROR';
+  if (status >= 500) return 'SERVER_ERROR';
+  return 'UNKNOWN';
+}
+
+export function toApiError(input: unknown, fallbackMessage = 'Request failed.'): ApiError {
+  if (input instanceof ApiError) return input;
+  if (input instanceof Error) {
+    const raw = input as Error & {
+      status?: number;
+      code?: string;
+      retryAfterMs?: number;
+      fieldErrors?: Record<string, string>;
+      payload?: unknown;
+    };
+    const isNetwork =
+      input.name === 'TypeError' ||
+      /network|failed to fetch|offline/i.test(input.message);
+    const status = typeof raw.status === 'number' ? raw.status : isNetwork ? 0 : 500;
+    const code = (raw.code as ApiErrorCode | undefined) ?? statusToErrorCode(status);
+    return new ApiError({
+      code,
+      message: input.message || fallbackMessage,
+      status,
+      retryAfterMs: raw.retryAfterMs,
+      fieldErrors: raw.fieldErrors,
+      payload: raw.payload,
+    });
+  }
+  return new ApiError({
+    code: 'UNKNOWN',
+    message: typeof input === 'string' && input ? input : fallbackMessage,
+    status: 500,
+  });
+}
+
+export function unwrapResult<T>(result: Result<T>): T {
+  if (result.ok) return result.data;
+  throw result.error;
+}
+
+export function asyncIdle<T>(): AsyncState<T> {
+  return { status: 'idle' };
+}
+
+export function asyncLoading<T>(): AsyncState<T> {
+  return { status: 'loading' };
+}
+
+export function asyncEmpty<T>(): AsyncState<T> {
+  return { status: 'empty' };
+}
+
+export function asyncSuccess<T>(data: T): AsyncState<T> {
+  return { status: 'success', data };
+}
+
+export function asyncError<T>(error: ApiError): AsyncState<T> {
+  return { status: 'error', error };
+}
+
+export function resultToAsyncState<T>(
+  result: Result<T>,
+  isEmpty?: (data: T) => boolean
+): AsyncState<T> {
+  if (!result.ok) return asyncError(result.error);
+  if (isEmpty && isEmpty(result.data)) return asyncEmpty();
+  if (Array.isArray(result.data) && result.data.length === 0) return asyncEmpty();
+  return asyncSuccess(result.data);
+}
+
+export interface PageParams {
+  cursor?: string | null;
+  limit?: number;
+}
+
+export interface PageResult<T> {
+  items: T[];
+  nextCursor: string | null;
+}
+
+export function paginateArray<T>(items: T[], params?: PageParams): PageResult<T> {
+  const limit = Math.max(1, params?.limit ?? 50);
+  const start = params?.cursor ? Math.max(0, Number.parseInt(params.cursor, 10) || 0) : 0;
+  const slice = items.slice(start, start + limit);
+  const nextOffset = start + slice.length;
+  return {
+    items: slice,
+    nextCursor: nextOffset < items.length ? String(nextOffset) : null,
+  };
+}
+
+// ==========================================
+// DOMAIN DTOs
+// ==========================================
+export interface WorkspacePayload {
+  courses: Course[];
+  lessons: Lesson[];
+  assignments: Assignment[];
+  submissions: Submission[];
+  releaseHistory: GradeReleaseRecord[];
+  liveSessions: LiveClassSession[];
+  attendance: AttendanceSession[];
+  files: CourseFile[];
+  folders: CourseFolder[];
+  recommendations: AIRecommendation[];
+  agentTasks: AgentTask[];
+  announcements: Announcement[];
+  qaPosts: QAPost[];
+  exams: CourseExam[];
+  students: StudentProfile[];
+  remindedKeys: Record<string, boolean>;
+}
+
+export interface NewCourseInput {
+  code: string;
+  title: string;
+  semester: string;
+  scheduleLabel: string;
+  room: string;
+  accentColor: string;
+  coverImage?: string;
+}
+
+export interface NewLessonInput {
+  title: string;
+  topic: string;
+  week: number;
+  type: LessonType;
+  duration: string;
+  summary: string;
+  content: string;
+  attachmentName?: string;
+}
+
+export interface NewAssignmentInput {
+  title: string;
+  category: AssignmentCategory;
+  dueDate: string;
+  dueTime: string;
+  points: number;
+  allowedAttempts?: number;
+  brief: string;
+  instructions: string[];
+  criteria: {
+    title: string;
+    maxPoints: number;
+    exemplary?: string;
+    proficient?: string;
+    developing?: string;
+  }[];
+}
+
+export type RosterRowStatus = 'created' | 'already_active' | 'invalid' | 'failed';
+export type ActivationState = 'pending_first_login' | 'active';
+
+export interface RosterRowResult {
+  rowIndex: number;
+  nim: string;
+  name: string;
+  email?: string;
+  language: LanguageCode;
+  status: RosterRowStatus;
+  studentId?: string;
+  activationState?: ActivationState;
+  oneTimePassword?: string;
+  reason?: string;
+}
+
+export interface RosterBatchResponse {
+  results: RosterRowResult[];
+  summary: {
+    total: number;
+    created: number;
+    alreadyActive: number;
+    invalid: number;
+    failed: number;
+  };
+  cursor: string | null;
+  nextCursor: string | null;
+  hasMore: boolean;
+  activated: Partial<StudentProfile>[];
+}
+
+export interface VerifiedNimStatus {
+  nim: string;
+  state: 'not_created' | ActivationState;
+  studentId?: string;
+  name?: string;
+  email?: string;
+  enrolledInScope: boolean;
+  canRetryCreate: boolean;
+  canReissuePassword: boolean;
+}
+
+export interface RosterStatusItem {
+  id: string;
+  nim: string;
+  name: string;
+  email: string;
+  major: string;
+  year: string;
+  initials: string;
+  language: LanguageCode;
+  mustChangePassword: boolean;
+  activationState: ActivationState;
+  activatedBy: string | null;
+  activatedAt: string | null;
+  practiceSessionsCount: number;
+  feedbackUptakeRate: number;
+}
+
+export interface PaginatedRosterResponse {
+  items: RosterStatusItem[];
+  pagination: {
+    page: number;
+    pageSize: number;
+    total: number;
+    totalPages: number;
+    hasPrev: boolean;
+    hasNext: boolean;
+  };
+  nextCursor?: string | null;
+}
+
+export interface ScheduleItem {
+  id: string;
+  courseId: string;
+  kind: 'live_session' | 'exam' | 'meeting';
+  title: string;
+  date: string;
+  time: string;
+  room?: string;
+}
+
+export interface RpsCoverageRow {
+  code: string;
+  cplCode: string;
+  description: string;
+  assessed: boolean;
+  sections: { id: string; week: number; assessmentNote: string }[];
+}
+
+export interface SupportMessage {
+  id: string;
+  sender: 'guest' | 'lecturer';
+  senderName: string;
+  body: string;
+  createdAt: string;
+}
+
+export interface SupportConversation {
+  id: string;
+  nim: string;
+  studentId: string;
+  studentName: string;
+  status: 'active' | 'held' | 'resolved';
+  assignedLecturerId: string | null;
+  assignedLecturerName: string | null;
+  unreadByLecturer: number;
+  unreadByGuest: number;
+  verifiedBy?: string | null;
+  updatedAt: string;
+  messages: SupportMessage[];
+}
+
+export interface GuestAttachment {
+  name: string;
+  mimeType: string;
+  sizeLabel: string;
+  dataUrl: string;
+}
+
+export interface GuestMessage {
+  id: string;
+  sender: 'guest' | 'lecturer';
+  senderName: string;
+  body: string;
+  attachment?: GuestAttachment;
+  createdAt: string;
+}
+
+export interface GuestSession {
+  ref: string;
+  token: string;
+}
+
+export type ChatThreadKind = 'course' | 'dm' | 'guest';
+
+export interface ChatAttachment {
+  name: string;
+  mimeType: string;
+  sizeLabel: string;
+  dataUrl: string;
+}
+
+export interface ChatMessage {
+  id: string;
+  threadId: string;
+  senderId: string;
+  senderName: string;
+  senderRole: 'dosen' | 'mahasiswa' | 'guest';
+  body: string;
+  attachment?: ChatAttachment;
+  createdAt: string;
+}
+
+export interface ChatThreadView {
+  id: string;
+  kind: ChatThreadKind;
+  title: string;
+  subtitle: string;
+  courseId?: string;
+  courseCode?: string;
+  studentId?: string;
+  studentNim?: string;
+  participantIds: string[];
+  updatedAt: string;
+  updatedAtMs: number;
+  messages: ChatMessage[];
+  unreadCount: number;
+}
+
+export interface ChatContact {
+  id: string;
+  name: string;
+  role: 'dosen' | 'mahasiswa';
+  nim?: string;
+  initials: string;
+  major?: string;
+  year?: string;
+}
+
+export interface AIProviderConfig {
+  id: string;
+  name: string;
+  kind: 'gemini' | 'openai-compatible' | 'codex';
+  baseUrl?: string;
+  model: string;
+  apiKeyMasked?: string | null;
+  isDefault?: boolean;
+}
+
+export interface AIFeatureRouting {
+  lecturerAssistant: { providerId: string; model: string };
+  gradingDraft: { providerId: string; model: string };
+  rpsAndActivity: { providerId: string; model: string };
+  studentAssistant: { providerId: string; model: string };
+  practiceAndQuiz: { providerId: string; model: string };
+}
+
+export interface AISourceRef {
+  fileId: string;
+  fileName: string;
+  section?: string;
+}
+
+export interface AISettingsPayload {
+  providers: AIProviderConfig[];
+  routing: Partial<AIFeatureRouting> | null;
+  usage: { totalRequests: number; estimatedTokens: number; byFeature: Record<string, number> };
+  geminiConfigured: boolean;
+  defaultProviderId?: string | null;
+}
+
+export interface AuditEntry {
+  id: string;
+  timestamp: string;
+  category: 'auth' | 'roster' | 'grades' | 'ai' | 'support';
+  actorName: string;
+  actorRole: string;
+  action: string;
+  target: string;
+  details: string;
+}
+
+export interface CourseAnalyticsPayload {
+  courseId: string;
+  submissionsCount: number;
+  averageScore: number | null;
+  completionRate: number;
+  [key: string]: unknown;
+}
+
+// ==========================================
+// DOMAIN API INTERFACES
+// ==========================================
+export interface AuthApi {
+  getSession(): Promise<
+    Result<{
+      authenticated: boolean;
+      workspaceClaimed: boolean;
+      token?: string;
+      sessionExpiresAt?: string;
+      user: AuthUser | null;
+    }>
+  >;
+  bootstrap(
+    password: string,
+    initialRole: UserRole,
+    requestId: string
+  ): Promise<Result<{ token: string; sessionExpiresAt: string; user: AuthUser }>>;
+  login(
+    identifier: string,
+    password: string,
+    requestId: string
+  ): Promise<Result<{ token: string; sessionExpiresAt: string; user: AuthUser }>>;
+  logout(requestId: string): Promise<Result<{ ok: boolean }>>;
+  forgotPassword(
+    email: string,
+    requestId: string
+  ): Promise<Result<{ message: string; validMinutes: number }>>;
+  resetPassword(
+    token: string,
+    newPassword: string,
+    requestId: string
+  ): Promise<Result<{ ok: boolean; message?: string }>>;
+  submitRecoveryEmail(
+    recoveryEmail: string,
+    requestId: string
+  ): Promise<Result<{ user: AuthUser; message: string }>>;
+  sendEmailVerification(
+    purpose: 'recovery_email' | 'primary_email',
+    requestId: string
+  ): Promise<Result<{ message: string }>>;
+  verifyEmail(
+    token: string,
+    requestId: string
+  ): Promise<Result<{ message: string; purpose: string; email: string }>>;
+  changePassword(
+    currentPassword: string,
+    newPassword: string,
+    requestId: string
+  ): Promise<Result<{ user: AuthUser }>>;
+  updateSettings(
+    patch: {
+      name?: string;
+      language?: LanguageCode;
+      recoveryEmail?: string;
+      recoveryPromptDismissed?: boolean;
+      welcomeTourSeen?: boolean;
+    },
+    requestId: string
+  ): Promise<Result<{ user: AuthUser; verificationSent?: boolean }>>;
+}
+
+export interface CoursesApi {
+  getWorkspace(): Promise<Result<WorkspacePayload>>;
+  list(params?: PageParams): Promise<Result<PageResult<Course>>>;
+  create(input: NewCourseInput, requestId: string): Promise<Result<{ course: Course }>>;
+  updateRps(
+    courseId: string,
+    sections: CourseSection[],
+    requestId: string
+  ): Promise<Result<{ courseId: string; sections: CourseSection[] }>>;
+  diffRps(
+    courseId: string,
+    sections: CourseSection[],
+    requestId: string
+  ): Promise<Result<{ changes: { id: string; before?: CourseSection; after?: CourseSection }[] }>>;
+  resolveRpsDiff(
+    courseId: string,
+    proposed: CourseSection[],
+    decisions: Record<string, 'accept' | 'reject'>,
+    requestId: string
+  ): Promise<Result<{ courseId: string; sections: CourseSection[] }>>;
+  getRpsCoverage(courseId: string): Promise<Result<{ coverage: RpsCoverageRow[] }>>;
+  updateAiLimits(
+    courseId: string,
+    limits: StudentAILimits,
+    requestId: string
+  ): Promise<Result<{ courseId: string; limits: StudentAILimits }>>;
+  postAnnouncement(
+    courseId: string,
+    input: { title: string; body: string },
+    requestId: string
+  ): Promise<Result<{ announcement: Announcement }>>;
+  markAnnouncementsRead(courseId: string, requestId: string): Promise<Result<{ ok: boolean }>>;
+  addQuestion(
+    courseId: string,
+    input: { title: string; body: string; lessonId?: string },
+    requestId: string
+  ): Promise<Result<{ post: QAPost }>>;
+  addReply(
+    questionId: string,
+    body: string,
+    requestId: string
+  ): Promise<Result<{ postId: string; reply: QAReply }>>;
+  toggleVerifyReply(
+    questionId: string,
+    replyId: string,
+    requestId: string
+  ): Promise<Result<{ postId: string; replyId: string; verifiedByInstructor: boolean }>>;
+  addLesson(
+    courseId: string,
+    input: NewLessonInput,
+    requestId: string
+  ): Promise<Result<{ lesson: Lesson }>>;
+  toggleLessonComplete(
+    lessonId: string,
+    requestId: string
+  ): Promise<Result<{ lessonId: string; completed: boolean }>>;
+}
+
+export interface RosterApi {
+  listStatus(
+    params: PageParams & { courseId: string; page?: number; pageSize?: number; search?: string }
+  ): Promise<Result<PaginatedRosterResponse>>;
+  bulkActivate(
+    payload: {
+      courseId: string;
+      rows: ParsedRosterRow[];
+      cursor: string | null;
+      totalRows: number;
+    },
+    requestId: string
+  ): Promise<Result<RosterBatchResponse>>;
+  verifyStatus(
+    payload: { courseId: string; nims: string[] },
+    requestId: string
+  ): Promise<Result<{ statuses: VerifiedNimStatus[] }>>;
+  reissuePasswords(
+    studentIds: string[],
+    requestId: string
+  ): Promise<Result<{ reissued: IssuedOtpEntry[] }>>;
+  reissueStudentPassword(
+    studentId: string,
+    requestId: string
+  ): Promise<Result<IssuedOtpEntry & { studentId: string }>>;
+  updateStudentLanguage(
+    studentId: string,
+    language: LanguageCode,
+    requestId: string
+  ): Promise<Result<{ ok: boolean }>>;
+  issueResetLink(
+    studentId: string,
+    requestId: string
+  ): Promise<Result<{ token: string; expiresAt: string; studentName: string; nim: string }>>;
+  createAttendanceSession(
+    courseId: string,
+    input: { title: string; date: string },
+    requestId: string
+  ): Promise<Result<{ session: AttendanceSession }>>;
+  updateAttendanceStatus(
+    sessionId: string,
+    input: { studentId: string; status: AttendanceStatus },
+    requestId: string
+  ): Promise<Result<{ sessionId: string; studentId: string; status: AttendanceStatus }>>;
+}
+
+export interface ScheduleApi {
+  getTodayIso(): string;
+  listSchedule(params?: PageParams & { courseId?: string }): Promise<Result<PageResult<ScheduleItem>>>;
+  listExams(params?: PageParams & { courseId?: string }): Promise<Result<PageResult<CourseExam>>>;
+}
+
+export interface LiveClassApi {
+  list(params?: PageParams & { courseId?: string }): Promise<Result<PageResult<LiveClassSession>>>;
+  create(
+    courseId: string,
+    input: { title: string; scheduledDate: string; startTime: string },
+    requestId: string
+  ): Promise<Result<{ session: LiveClassSession }>>;
+  updateMeta(
+    sessionId: string,
+    patch: { title?: string },
+    requestId: string
+  ): Promise<Result<{ sessionId: string; title?: string }>>;
+  publish(
+    sessionId: string,
+    status: LiveClassSession['status'],
+    requestId: string
+  ): Promise<Result<{ sessionId: string; status: LiveClassSession['status']; joinWindowOpen: boolean }>>;
+  checkIn(
+    sessionId: string,
+    requestId: string
+  ): Promise<Result<{ sessionId: string; attempt: LiveStudentAttempt }>>;
+  saveAnswer(
+    sessionId: string,
+    payload: { answers: Record<string, unknown>; baseRevision: number },
+    requestId: string
+  ): Promise<Result<{ sessionId: string; attempt: LiveStudentAttempt }>>;
+  submit(
+    sessionId: string,
+    requestId: string
+  ): Promise<Result<{ sessionId: string; attempt: LiveStudentAttempt }>>;
+  gradeAttempt(
+    sessionId: string,
+    payload: { studentId: string; score: number; feedback: string },
+    requestId: string
+  ): Promise<Result<{ sessionId: string; attempt: LiveStudentAttempt }>>;
+  viewAs(sessionId: string, studentId: string, requestId: string): Promise<Result<{ ok: boolean }>>;
+}
+
+export interface BuilderApi {
+  updateLiveSessionElements(
+    sessionId: string,
+    payload: { elements: ActivityElement[]; saveVersionLabel?: string },
+    requestId: string
+  ): Promise<Result<{ sessionId: string; elements?: ActivityElement[]; versions?: ActivityVersion[] }>>;
+  restoreLiveSessionVersion(
+    sessionId: string,
+    versionId: string,
+    requestId: string
+  ): Promise<Result<{ sessionId: string; elements: ActivityElement[]; versions?: ActivityVersion[] }>>;
+  updateLessonElements(
+    lessonId: string,
+    payload: {
+      elements: ActivityElement[];
+      meta?: {
+        title?: string;
+        topic?: string;
+        duration?: string;
+        week?: number;
+        saveVersionLabel?: string;
+      };
+    },
+    requestId: string
+  ): Promise<
+    Result<{
+      lessonId: string;
+      title?: string;
+      topic?: string;
+      duration?: string;
+      week?: number;
+      summary?: string;
+      elements?: ActivityElement[];
+      versions?: ActivityVersion[];
+    }>
+  >;
+  restoreLessonVersion(
+    lessonId: string,
+    versionId: string,
+    requestId: string
+  ): Promise<Result<{ lessonId: string; elements: ActivityElement[] }>>;
+  updateAssignmentElements(
+    assignmentId: string,
+    payload: {
+      elements: ActivityElement[];
+      meta?: {
+        title?: string;
+        dueDate?: string;
+        dueTime?: string;
+        points?: number;
+        saveVersionLabel?: string;
+      };
+    },
+    requestId: string
+  ): Promise<Result<{ assignment: Assignment }>>;
+  restoreAssignmentVersion(
+    assignmentId: string,
+    versionId: string,
+    requestId: string
+  ): Promise<Result<{ assignment: Assignment }>>;
+  importDocument(
+    payload: { text?: string; fileName?: string; mimeType?: string; contentBase64?: string },
+    requestId: string
+  ): Promise<Result<{ elements: Array<Record<string, unknown>> }>>;
+}
+
+export interface AssignmentsApi {
+  list(params?: PageParams & { courseId?: string }): Promise<Result<PageResult<Assignment>>>;
+  getPublicByToken(token: string): Promise<Result<{ assignment: Assignment; course: Course | null }>>;
+  create(
+    courseId: string,
+    input: NewAssignmentInput,
+    requestId: string
+  ): Promise<Result<{ assignment: Assignment }>>;
+  submit(
+    assignmentId: string,
+    payload: {
+      mode: 'typed' | 'file' | 'audio' | 'paper_scan';
+      textResponse?: string;
+      attachmentName?: string;
+      audioDurationSec?: number;
+      onBehalfOfStudentId?: string;
+    },
+    requestId: string
+  ): Promise<Result<{ submission: Submission }>>;
+  sendReminder(
+    assignmentId: string,
+    studentId: string,
+    requestId: string
+  ): Promise<Result<{ key: string }>>;
+}
+
+export interface GradingApi {
+  listQueue(
+    params?: PageParams & { courseId?: string; assignmentId?: string }
+  ): Promise<Result<PageResult<Submission>>>;
+  gradeSubmission(
+    submissionId: string,
+    payload: {
+      score: number;
+      rubricScores: Record<string, number>;
+      feedback: string;
+      releaseNow: boolean;
+    },
+    requestId: string
+  ): Promise<Result<{ submission: Submission; releaseRecord?: GradeReleaseRecord }>>;
+  releaseSubmission(
+    submissionId: string,
+    requestId: string
+  ): Promise<Result<{ submission: Submission; releaseRecord?: GradeReleaseRecord; alreadyReleased: boolean }>>;
+  releaseBatch(
+    payload: { courseId?: string; assignmentId?: string },
+    requestId: string
+  ): Promise<
+    Result<{
+      count: number;
+      releasedIds: string[];
+      releasedAt?: string;
+      releaseRecord?: GradeReleaseRecord;
+    }>
+  >;
+  overrideGrade(
+    submissionId: string,
+    payload: { overrideScore: number; reason: string },
+    requestId: string
+  ): Promise<Result<{ submission: Submission }>>;
+  addAnnotation(
+    submissionId: string,
+    payload: { quote: string; comment: string },
+    requestId: string
+  ): Promise<Result<{ submission: Submission }>>;
+  setAiDraft(
+    submissionId: string,
+    draft: AIDraftEvaluation,
+    requestId: string
+  ): Promise<Result<{ submission: Submission }>>;
+  flagAiMissedError(
+    submissionId: string,
+    errorNote: string,
+    requestId: string
+  ): Promise<Result<{ submission: Submission }>>;
+  markFeedbackRead(
+    submissionId: string,
+    actedOn: boolean | undefined,
+    requestId: string
+  ): Promise<Result<{ submission: Submission }>>;
+}
+
+export interface GradebookApi {
+  listReleaseHistory(
+    params?: PageParams & { courseId?: string }
+  ): Promise<Result<PageResult<GradeReleaseRecord>>>;
+}
+
+export interface FilesApi {
+  list(
+    params?: PageParams & { courseId?: string; folderId?: string | null; trashed?: boolean }
+  ): Promise<Result<PageResult<CourseFile>>>;
+  upload(
+    courseId: string,
+    payload: {
+      name: string;
+      kind: CourseFileKind;
+      size: string;
+      extractedText: string;
+      folderId: string | null;
+      mimeType?: string;
+      contentBase64?: string;
+    },
+    requestId: string
+  ): Promise<Result<{ file: CourseFile }>>;
+  getDownloadUrl(
+    fileId: string
+  ): Promise<Result<{ signedUrl: string; expiresAt: string; fileName: string }>>;
+  createFolder(
+    courseId: string,
+    payload: { parentId: string | null; name: string },
+    requestId: string
+  ): Promise<Result<{ folder: CourseFolder }>>;
+  renameFolder(
+    folderId: string,
+    name: string,
+    requestId: string
+  ): Promise<Result<{ folder: CourseFolder }>>;
+  deleteFolder(folderId: string, requestId: string): Promise<Result<{ ok: boolean }>>;
+  patchFile(
+    fileId: string,
+    body: Record<string, unknown>,
+    requestId: string
+  ): Promise<Result<{ file: CourseFile }>>;
+  restoreFile(fileId: string, requestId: string): Promise<Result<{ file: CourseFile }>>;
+  deleteFilePermanently(fileId: string, requestId: string): Promise<Result<{ ok: boolean }>>;
+  emptyTrash(
+    courseId: string | undefined,
+    requestId: string
+  ): Promise<Result<{ deletedIds: string[] }>>;
+}
+
+export interface SupportApi {
+  guestStart(
+    nim: string,
+    message: string,
+    requestId: string
+  ): Promise<Result<GuestSession>>;
+  guestPoll(
+    ref: string,
+    token: string
+  ): Promise<Result<{ status: string; messages: GuestMessage[] }>>;
+  guestMessage(
+    session: GuestSession,
+    message: string,
+    requestId: string
+  ): Promise<Result<{ message: GuestMessage; statusNotice: string }>>;
+  listInbox(
+    params?: PageParams
+  ): Promise<Result<PageResult<SupportConversation> & { conversations: SupportConversation[]; maxActiveLimit: number }>>;
+  inboxAction(
+    conversationId: string,
+    action: 'mark_read' | 'resolve' | 'claim' | 'release' | 'verify',
+    requestId: string
+  ): Promise<Result<{ ok: boolean }>>;
+  inboxReply(
+    conversationId: string,
+    body: string,
+    requestId: string
+  ): Promise<Result<{ ok: boolean }>>;
+  inboxResetLink(
+    conversationId: string,
+    requestId: string
+  ): Promise<Result<{ token: string; studentName: string }>>;
+  reportProblem(
+    payload: { category: string; summary: string; details: string },
+    requestId: string
+  ): Promise<Result<{ ok: boolean }>>;
+  listChatThreads(
+    params?: PageParams
+  ): Promise<
+    Result<
+      PageResult<ChatThreadView> & {
+        threads: ChatThreadView[];
+        contacts: ChatContact[];
+        onlineUserIds: string[];
+      }
+    >
+  >;
+  markChatRead(threadId: string, requestId: string): Promise<Result<{ ok: boolean }>>;
+  startDm(targetUserId: string, requestId: string): Promise<Result<{ thread: ChatThreadView }>>;
+  sendChatMessage(
+    threadId: string,
+    payload: { body: string; attachment?: ChatAttachment },
+    requestId: string
+  ): Promise<Result<{ message: ChatMessage; thread: ChatThreadView }>>;
+  sendChatResetLink(
+    threadId: string,
+    postInChat: boolean,
+    requestId: string
+  ): Promise<
+    Result<{
+      token: string;
+      expiresInMinutes: number;
+      studentName: string;
+      studentNim: string;
+      thread: ChatThreadView;
+    }>
+  >;
+}
+
+export interface AiApi {
+  getSettings(): Promise<Result<AISettingsPayload>>;
+  listProviderModels(providerId: string): Promise<Result<{ models: string[] }>>;
+  saveProvider(
+    payload: {
+      name: string;
+      kind: 'openai-compatible';
+      baseUrl?: string;
+      model: string;
+      apiKey: string;
+    },
+    requestId: string
+  ): Promise<Result<{ provider: AIProviderConfig; providers: AIProviderConfig[] }>>;
+  updateRouting(
+    patch: { routing?: AIFeatureRouting; defaultProviderId?: string | null },
+    requestId: string
+  ): Promise<Result<{ ok: boolean }>>;
+  lecturerAssistant(
+    payload: { message: string; toolAction: string; courseId: string },
+    requestId: string
+  ): Promise<
+    Result<{
+      output: string;
+      modelUsed: string;
+      toolAction: string;
+      sources?: AISourceRef[];
+    }>
+  >;
+  draftEvaluation(
+    payload: {
+      assignmentTitle: string;
+      maxPoints: number;
+      rubricSummary: string;
+      studentName?: string;
+      submissionText: string;
+    },
+    requestId: string
+  ): Promise<Result<{ output: string }>>;
+  fileSuggestions(
+    payload: { courseId: string; mode: 'rps' | 'file'; fileId?: string },
+    requestId: string
+  ): Promise<Result<{ output: string; sources?: { fileId: string; fileName: string }[] }>>;
+  studentHelp(
+    payload: {
+      mode: string;
+      courseId: string;
+      prompt: string;
+      language: LanguageCode;
+      hintsOnly: boolean;
+    },
+    requestId: string
+  ): Promise<
+    Result<{
+      output: string;
+      usedToday?: number;
+      sources?: { fileId: string; fileName: string; section?: string }[];
+    }>
+  >;
+  updateRecommendationStatus(
+    recId: string,
+    status: AIRecommendation['status'],
+    requestId: string
+  ): Promise<Result<{ id: string; status: AIRecommendation['status'] }>>;
+  launchAgentTask(
+    courseId: string,
+    payload: { title: string; summary: string },
+    requestId: string
+  ): Promise<Result<{ task: AgentTask }>>;
+  updateAgentTaskStatus(
+    taskId: string,
+    status: AgentTask['status'],
+    requestId: string
+  ): Promise<Result<{ id: string; status: AgentTask['status'] }>>;
+}
+
+export interface AnalyticsApi {
+  getCourseAnalytics(courseId: string): Promise<Result<CourseAnalyticsPayload>>;
+  exportResearchCsv(courseId: string): Promise<Result<string>>;
+}
+
+export interface AuditApi {
+  list(params?: PageParams): Promise<Result<PageResult<AuditEntry> & { logs: AuditEntry[] }>>;
+  log(
+    entry: {
+      category: 'auth' | 'roster' | 'grades' | 'ai' | 'support';
+      action: string;
+      target: string;
+      details: string;
+    },
+    requestId: string
+  ): Promise<Result<{ ok: boolean }>>;
+}
+
+export interface LarasApi {
+  auth: AuthApi;
+  courses: CoursesApi;
+  roster: RosterApi;
+  schedule: ScheduleApi;
+  liveClass: LiveClassApi;
+  builder: BuilderApi;
+  assignments: AssignmentsApi;
+  grading: GradingApi;
+  gradebook: GradebookApi;
+  files: FilesApi;
+  support: SupportApi;
+  ai: AiApi;
+  analytics: AnalyticsApi;
+  audit: AuditApi;
+}
