@@ -63,14 +63,16 @@ export async function getAiSettingsState(lecturerId?: string): Promise<{
 
   const providers: CustomProviderConfig[] = [
     DEFAULT_PROVIDER,
-    ...providerRows.map((p) => ({
-          id: p.id,
-          name: p.name,
-          kind: p.kind as CustomProviderConfig['kind'],
-          baseUrl: p.baseUrl ?? undefined,
-          model: p.model,
-          apiKeyMasked: p.apiKeyHint ?? null,
-        })),
+    ...providerRows
+      .filter((p) => p.id !== 'builtin-gemini')
+      .map((p) => ({
+        id: p.id,
+        name: p.name,
+        kind: p.kind as CustomProviderConfig['kind'],
+        baseUrl: p.baseUrl ?? undefined,
+        model: p.model,
+        apiKeyMasked: p.apiKeyHint ?? null,
+      })),
   ];
 
   const row = settingsRows[0];

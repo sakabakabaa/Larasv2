@@ -1,7 +1,7 @@
 import { and, asc, desc, eq, inArray } from 'drizzle-orm';
 import { getDb } from '../db/client.ts';
 import { chatMessages, chatThreadReads, chatThreads } from '../db/schema.ts';
-import { listAllUsers, listUsersByRole, ServerUser } from './usersRepo.ts';
+import { listAllUsers, listUsersByRole, ServerUser, ServerUserRole } from './usersRepo.ts';
 
 export type ChatThreadKind = 'course' | 'dm' | 'guest';
 
@@ -20,7 +20,7 @@ export interface ChatMessage {
   threadId: string;
   senderId: string;
   senderName: string;
-  senderRole: 'dosen' | 'mahasiswa' | 'guest';
+  senderRole: ServerUserRole | 'guest';
   body: string;
   attachment?: ChatAttachment;
   reactions: Record<string, string[]>;
@@ -331,7 +331,7 @@ export async function appendChatMessage(
   params: {
     senderId: string;
     senderName: string;
-    senderRole: 'dosen' | 'mahasiswa' | 'guest';
+    senderRole: ServerUserRole | 'guest';
     body: string;
     attachment?: ChatAttachment;
   }

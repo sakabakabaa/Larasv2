@@ -13,7 +13,8 @@
     "test": "PGLITE_DATA_DIR=memory:// tsx --test server/__tests__/*.test.ts",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "tsx server/db/migrate.ts",
-    "db:seed": "SEED_DB=true tsx server/db/seed.ts"
+    "db:seed": "SEED_DB=true tsx server/db/seed.ts",
+    "admin:create": "tsx scripts/create-admin.ts"
   },
   "dependencies": {
     "@electric-sql/pglite": "^0.6.0",

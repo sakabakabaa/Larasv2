@@ -33,6 +33,8 @@ export async function insertGradeReleaseRecord(
     releasedBy: string;
     action: GradeReleaseAction;
     details: string;
+    actedByAdminId?: string | null;
+    actedByAdminName?: string | null;
     now?: Date;
   }
 ): Promise<GradeReleaseRecord> {
@@ -52,6 +54,8 @@ export async function insertGradeReleaseRecord(
     releasedAt: now,
     action: params.action,
     details: params.details,
+    actedByAdminId: params.actedByAdminId ?? null,
+    actedByAdminName: params.actedByAdminName ?? null,
     createdAt: now,
     updatedAt: now,
   });

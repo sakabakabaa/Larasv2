@@ -59,18 +59,46 @@ export async function runOneTimeSeedIfEnabled(): Promise<{ seeded: boolean; reas
 
     const initialLecturerPassword = process.env.DEMO_LECTURER_PASSWORD?.trim() || '';
     const initialStudentPassword = process.env.DEMO_STUDENT_PASSWORD?.trim() || '';
+    const isProd = process.env.NODE_ENV === 'production';
+    const initialAdminPassword =
+      process.env.DEMO_ADMIN_PASSWORD?.trim() || (!isProd ? initialLecturerPassword : '');
+    const hasEnvAdminBootstrap = Boolean(
+      process.env.ADMIN_BOOTSTRAP_EMAIL?.trim() &&
+        process.env.ADMIN_BOOTSTRAP_PASSWORD &&
+        process.env.ADMIN_BOOTSTRAP_PASSWORD.trim().length > 0
+    );
     const lecturerHash = initialLecturerPassword ? hashPassword(initialLecturerPassword) : null;
     const studentHash = initialStudentPassword ? hashPassword(initialStudentPassword) : null;
+    const adminHash = initialAdminPassword ? hashPassword(initialAdminPassword) : null;
 
-    if (initialLecturerPassword) {
+    if (initialLecturerPassword || initialAdminPassword) {
       await tx
         .insert(s.appMeta)
         .values({ id: 'workspace_claimed', value: 'true' })
         .onConflictDoNothing();
     }
 
-    // 1. Seed faculty & student users
+    // 1. Seed admin (unless ADMIN_BOOTSTRAP_* will provision it), faculty & student users
     const seededUsers: (typeof s.users.$inferInsert)[] = [
+      ...(!hasEnvAdminBootstrap
+        ? [
+            {
+              id: 'adm-platform',
+              role: 'admin' as const,
+              status: 'active' as const,
+              name: 'Platform Administrator',
+              email: 'admin@larasv2.test',
+              initials: 'PA',
+              language: 'id',
+              passwordHash: adminHash,
+              passwordHashAlgo: 'scrypt' as const,
+              mustChangePassword: false,
+              emailVerified: true,
+              recoveryPromptDismissed: true,
+              welcomeTourSeen: true,
+            },
+          ]
+        : []),
       {
         id: 'dos-rostova',
         role: 'dosen',
@@ -487,7 +515,7 @@ export async function runOneTimeSeedIfEnabled(): Promise<{ seeded: boolean; reas
 
     // 11. Seed initial live chat threads & messages
     const nowMs = Date.now();
-    const allUserIds = seededUsers.map((u) => u.id);
+    const allUserIds = seededUsers.filter((u) => u.role !== 'admin').map((u) => u.id);
     const seedThreads: (typeof s.chatThreads.$inferInsert)[] = [
       {
         id: 'chat-course-data-101',

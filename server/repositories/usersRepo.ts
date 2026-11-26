@@ -1,14 +1,25 @@
 import { eq, sql } from 'drizzle-orm';
 import { getDb } from '../db/client.ts';
 import { appMeta, users } from '../db/schema.ts';
-import { hashPassword, PasswordHashAlgo, verifyPasswordWithUpgrade } from '../security.ts';
+import { ADMIN_BOOTSTRAP_MIN_PASSWORD_LEN, getServerConfig } from '../config.ts';
+import {
+  generateSecureToken,
+  hashPassword,
+  PasswordHashAlgo,
+  verifyPasswordWithUpgrade,
+} from '../security.ts';
 import { appendAudit } from './auditRepo.ts';
 
-export type ServerUserRole = 'dosen' | 'mahasiswa';
+export type ServerUserRole = 'admin' | 'dosen' | 'mahasiswa';
+export type ServerUserStatus = 'active' | 'deactivated';
 
 export interface ServerUser {
   id: string;
   role: ServerUserRole;
+  status: ServerUserStatus;
+  deactivatedAt?: string;
+  deactivatedBy?: string;
+  lastLoginAt?: string;
   name: string;
   email: string;
   nim?: string;
@@ -34,6 +45,10 @@ export function mapUserRow(row: typeof users.$inferSelect): ServerUser {
   return {
     id: row.id,
     role: row.role as ServerUserRole,
+    status: (row.status as ServerUserStatus) || 'active',
+    deactivatedAt: row.deactivatedAt ? row.deactivatedAt.toISOString() : undefined,
+    deactivatedBy: row.deactivatedBy ?? undefined,
+    lastLoginAt: row.lastLoginAt ? row.lastLoginAt.toISOString() : undefined,
     name: row.name,
     email: row.email,
     nim: row.nim ?? undefined,
@@ -60,6 +75,8 @@ export function sanitizeUser(user: ServerUser) {
   return {
     id: user.id,
     role: user.role,
+    status: user.status,
+    lastLoginAt: user.lastLoginAt,
     name: user.name,
     email: user.email,
     nim: user.nim,
@@ -101,13 +118,13 @@ export async function claimInitialWorkspacePassword(password: string): Promise<b
   const hash = hashPassword(password);
   const now = new Date();
 
-  const claimed = await db.transaction(async (tx) => {
+  const result = await db.transaction(async (tx) => {
     const [existing] = await tx
       .select()
       .from(appMeta)
       .where(eq(appMeta.id, 'workspace_claimed'))
       .for('update');
-    if (existing?.value === 'true') return false;
+    if (existing?.value === 'true') return { claimed: false as const, createdAdmin: false };
 
     const [withHash] = await tx
       .select({ id: users.id })
@@ -122,17 +139,40 @@ export async function claimInitialWorkspacePassword(password: string): Promise<b
           target: appMeta.id,
           set: { value: 'true', updatedAt: now },
         });
-      return false;
+      return { claimed: false as const, createdAdmin: false };
     }
 
-    const updatedRows = await tx
+    await tx
       .update(users)
       .set({ passwordHash: hash, passwordHashAlgo: 'scrypt', updatedAt: now })
-      .where(sql`${users.passwordHash} IS NULL`)
-      .returning({ id: users.id });
+      .where(sql`${users.passwordHash} IS NULL`);
 
-    if (updatedRows.length === 0) {
-      return false;
+    const [existingAdmin] = await tx
+      .select({ id: users.id })
+      .from(users)
+      .where(eq(users.role, 'admin'))
+      .limit(1);
+
+    let createdAdmin = false;
+    if (!existingAdmin) {
+      await tx.insert(users).values({
+        id: 'adm-platform',
+        role: 'admin',
+        status: 'active',
+        name: 'Platform Administrator',
+        email: 'admin@larasv2.test',
+        initials: 'PA',
+        language: 'id',
+        passwordHash: hash,
+        passwordHashAlgo: 'scrypt',
+        mustChangePassword: false,
+        emailVerified: true,
+        recoveryPromptDismissed: true,
+        welcomeTourSeen: true,
+        createdAt: now,
+        updatedAt: now,
+      });
+      createdAdmin = true;
     }
 
     await tx
@@ -142,21 +182,143 @@ export async function claimInitialWorkspacePassword(password: string): Promise<b
         target: appMeta.id,
         set: { value: 'true', updatedAt: now },
       });
-    return true;
+
+    await appendAudit(
+      {
+        category: 'auth',
+        actorName: 'Workspace Setup',
+        actorRole: createdAdmin ? 'admin' : 'dosen',
+        action: 'Initial Workspace Claimed',
+        target: createdAdmin ? 'admin@larasv2.test' : 'LARAS Academic Workspace Accounts',
+        targetId: 'workspace_claimed',
+        details: createdAdmin
+          ? 'Configured initial scrypt-hashed password and provisioned initial admin account.'
+          : 'Configured initial scrypt-hashed password for seeded workspace accounts.',
+      },
+      tx
+    );
+
+    return { claimed: true as const, createdAdmin };
   });
 
-  if (claimed) {
-    await appendAudit({
-      category: 'auth',
-      actorName: 'Workspace Setup',
-      actorRole: 'dosen',
-      action: 'Initial Workspace Claimed',
-      target: 'LARAS Academic Workspace Accounts',
-      targetId: 'workspace_claimed',
-      details: 'Configured initial scrypt-hashed password for seeded faculty and student accounts.',
-    });
+  return result.claimed;
+}
+
+export async function bootstrapAdminFromEnv(options?: {
+  isProduction?: boolean;
+}): Promise<{ created: boolean; reason: string; admin?: ServerUser }> {
+  const cfg = getServerConfig();
+  const email = cfg.adminBootstrapEmail;
+  const password = cfg.adminBootstrapPassword;
+  const isProd = options?.isProduction ?? cfg.isProduction;
+
+  if (password !== null && password.length < ADMIN_BOOTSTRAP_MIN_PASSWORD_LEN) {
+    throw new Error(
+      `ADMIN_BOOTSTRAP_PASSWORD must be at least ${ADMIN_BOOTSTRAP_MIN_PASSWORD_LEN} characters.`
+    );
   }
-  return claimed;
+
+  const db = getDb();
+  const now = new Date();
+
+  const outcome = await db.transaction(async (tx) => {
+    const [existingAdmin] = await tx
+      .select({ id: users.id })
+      .from(users)
+      .where(eq(users.role, 'admin'))
+      .limit(1);
+
+    if (existingAdmin) {
+      return { created: false as const, reason: 'Admin account already exists.' };
+    }
+
+    if (!email || !password) {
+      return {
+        created: false as const,
+        reason: 'ADMIN_BOOTSTRAP_EMAIL and ADMIN_BOOTSTRAP_PASSWORD are not both configured.',
+        missingAdmin: true as const,
+      };
+    }
+
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      throw new Error('ADMIN_BOOTSTRAP_EMAIL must be a valid email address.');
+    }
+
+    const [existingByEmail] = await tx
+      .select({ id: users.id })
+      .from(users)
+      .where(sql`lower(${users.email}) = ${email}`)
+      .limit(1);
+
+    if (existingByEmail) {
+      return {
+        created: false as const,
+        reason: 'ADMIN_BOOTSTRAP_EMAIL matches an existing non-admin account.',
+      };
+    }
+
+    const adminId = `adm-${generateSecureToken(8)}`;
+    const [inserted] = await tx
+      .insert(users)
+      .values({
+        id: adminId,
+        role: 'admin',
+        status: 'active',
+        name: 'Platform Administrator',
+        email,
+        initials: 'PA',
+        language: 'id',
+        passwordHash: hashPassword(password),
+        passwordHashAlgo: 'scrypt',
+        mustChangePassword: true,
+        emailVerified: true,
+        recoveryPromptDismissed: true,
+        welcomeTourSeen: true,
+        createdAt: now,
+        updatedAt: now,
+      })
+      .returning();
+
+    await appendAudit(
+      {
+        category: 'auth',
+        actorId: inserted.id,
+        actorName: inserted.name,
+        actorRole: 'admin',
+        action: 'Admin Bootstrapped',
+        target: inserted.email,
+        targetId: inserted.id,
+        details: 'Provisioned initial admin account from ADMIN_BOOTSTRAP environment variables.',
+      },
+      tx
+    );
+
+    return {
+      created: true as const,
+      reason: 'Initial admin account created from ADMIN_BOOTSTRAP environment variables.',
+      admin: mapUserRow(inserted),
+    };
+  });
+
+  if (!outcome.created && 'missingAdmin' in outcome && outcome.missingAdmin && isProd) {
+    console.warn(
+      '[Bootstrap] No admin user exists. Set ADMIN_BOOTSTRAP_EMAIL and ADMIN_BOOTSTRAP_PASSWORD (>= 12 chars) or run `npm run admin:create -- --email <email> --password <password>` to create an admin.'
+    );
+  }
+
+  return {
+    created: outcome.created,
+    reason: outcome.reason,
+    admin: 'admin' in outcome ? outcome.admin : undefined,
+  };
+}
+
+export async function recordLastLogin(userId: string, now: Date = new Date()): Promise<void> {
+  const db = getDb();
+  await db
+    .update(users)
+    .set({ lastLoginAt: now, updatedAt: now })
+    .where(eq(users.id, userId));
 }
 
 export async function findUserById(id: string): Promise<ServerUser | null> {

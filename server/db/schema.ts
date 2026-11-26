@@ -70,6 +70,10 @@ export const users = pgTable(
     welcomeTourSeen: boolean('welcome_tour_seen').notNull().default(false),
     activatedBy: text('activated_by'),
     activatedAt: timestamp('activated_at', { withTimezone: true }),
+    status: text('status').notNull().default('active'),
+    deactivatedAt: timestamp('deactivated_at', { withTimezone: true }),
+    deactivatedBy: text('deactivated_by'),
+    lastLoginAt: timestamp('last_login_at', { withTimezone: true }),
     practiceSessionsCount: integer('practice_sessions_count').notNull().default(0),
     feedbackUptakeRate: integer('feedback_uptake_rate').notNull().default(100),
     ...timestamps,
@@ -79,7 +83,8 @@ export const users = pgTable(
     uniqueIndex('users_nim_lower_uq')
       .on(sql`lower(${table.nim})`)
       .where(sql`${table.nim} IS NOT NULL`),
-    check('users_role_check', sql`${table.role} IN ('dosen', 'mahasiswa')`),
+    check('users_role_check', sql`${table.role} IN ('admin', 'dosen', 'mahasiswa')`),
+    check('users_status_check', sql`${table.status} IN ('active', 'deactivated')`),
     check('users_language_check', sql`${table.language} IN ('id', 'en', 'de')`),
     check(
       'users_password_hash_algo_check',
@@ -485,6 +490,8 @@ export const gradeReleases = pgTable(
     releasedAt: timestamp('released_at', { withTimezone: true }).notNull().defaultNow(),
     action: text('action').notNull().default('publish'),
     details: text('details'),
+    actedByAdminId: text('acted_by_admin_id'),
+    actedByAdminName: text('acted_by_admin_name'),
     ...timestamps,
   },
   (table) => [index('grade_releases_course_id_idx').on(table.courseId)]
@@ -789,6 +796,8 @@ export const auditLogs = pgTable(
     targetId: text('target_id'),
     courseId: text('course_id'),
     details: text('details').notNull(),
+    actedByAdminId: text('acted_by_admin_id'),
+    actedByAdminName: text('acted_by_admin_name'),
     ...timestamps,
   },
   (table) => [
@@ -812,6 +821,8 @@ export const aiProviders = pgTable(
     model: text('model').notNull(),
     encryptedApiKey: text('encrypted_api_key'),
     apiKeyHint: text('api_key_hint'),
+    scope: text('scope').notNull().default('global'),
+    active: boolean('active').notNull().default(true),
     ...timestamps,
   },
   (table) => [

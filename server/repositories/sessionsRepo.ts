@@ -75,7 +75,7 @@ export async function createSession(
 
 export async function getAndRenewSession(
   rawToken: string | undefined,
-  options?: { now?: Date; renewIntervalMs?: number }
+  options?: { now?: Date; renewIntervalMs?: number; onDeactivated?: () => void }
 ): Promise<{ session: ServerSession; user: ServerUser; rotated: boolean } | null> {
   if (!rawToken) return null;
   const db = getDb();
@@ -105,6 +105,12 @@ export async function getAndRenewSession(
 
   const match = rows[0];
   if (!match) return null;
+
+  if (match.user.status === 'deactivated') {
+    await db.delete(sessions).where(eq(sessions.id, match.session.id));
+    options?.onDeactivated?.();
+    return null;
+  }
 
   if (match.session.expiresAt.getTime() <= now.getTime()) {
     await db.delete(sessions).where(eq(sessions.id, match.session.id));
@@ -144,6 +150,17 @@ export async function getAndRenewSession(
       .for('update');
 
     if (!locked || locked.expiresAt.getTime() <= now.getTime()) {
+      return null;
+    }
+
+    const [currentUser] = await tx
+      .select({ status: users.status })
+      .from(users)
+      .where(eq(users.id, locked.userId))
+      .limit(1);
+    if (!currentUser || currentUser.status === 'deactivated') {
+      await tx.delete(sessions).where(eq(sessions.id, locked.id));
+      options?.onDeactivated?.();
       return null;
     }
 

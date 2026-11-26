@@ -947,7 +947,7 @@ test('Migration 0008 boots cleanly on fresh DB and is idempotent over 0000-0007 
     const migRows = await legacyPg.query<{ count: string }>(
       `SELECT COUNT(*)::text AS count FROM drizzle.__drizzle_migrations`
     );
-    assert.equal(Number(migRows.rows[0]?.count ?? 0), 9);
+    assert.equal(Number(migRows.rows[0]?.count ?? 0), journalRaw.entries.length);
   } finally {
     await legacyPg.close();
     fs.rmSync(tmpDir, { recursive: true, force: true });

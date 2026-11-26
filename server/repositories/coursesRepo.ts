@@ -28,6 +28,7 @@ import type {
 } from '../../src/types/lms.ts';
 import { countActiveEnrollmentsByCourse, enrollAllExistingStudentsInCourse } from './enrollmentsRepo.ts';
 import { applyRpsDecisions, type RpsChange } from '../rpsDiff.ts';
+import type { ServerUserRole } from './usersRepo.ts';
 
 export async function findCourseRowById(courseId: string) {
   const db = getDb();
@@ -623,7 +624,7 @@ export async function createQaReplyRecord(params: {
   postId: string;
   authorId: string;
   authorName: string;
-  authorRole: 'dosen' | 'mahasiswa';
+  authorRole: ServerUserRole;
   body: string;
 }) {
   const db = getDb();

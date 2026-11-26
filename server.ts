@@ -122,6 +122,7 @@ interface AuthedRequest extends Request {
   authUser?: usersRepo.ServerUser;
   authToken?: string;
   authSession?: sessionsRepo.ServerSession;
+  authDeactivated?: boolean;
 }
 
 function disconnectSignal(res: Response): AbortSignal {
@@ -190,8 +191,16 @@ async function attachSessionIfPresent(req: AuthedRequest, res: Response, next: N
   try {
     const token = extractToken(req);
     if (token) {
-      const found = await sessionsRepo.getAndRenewSession(token);
-      if (found) {
+      let deactivated = false;
+      const found = await sessionsRepo.getAndRenewSession(token, {
+        onDeactivated: () => {
+          deactivated = true;
+        },
+      });
+      if (deactivated) {
+        req.authDeactivated = true;
+        clearSessionCookie(res);
+      } else if (found) {
         req.authUser = found.user;
         req.authToken = found.session.token;
         req.authSession = found.session;
@@ -229,6 +238,12 @@ function blockIfMustChangePassword(req: AuthedRequest, res: Response, next: Next
 
 function requireAuth(req: AuthedRequest, res: Response, next: NextFunction) {
   if (!req.authUser) {
+    if (req.authDeactivated) {
+      return res.status(401).json({
+        error: 'This account has been deactivated. Contact an administrator.',
+        code: 'ACCOUNT_DEACTIVATED',
+      });
+    }
     return res.status(401).json({ error: 'Sign in required.' });
   }
   return next();
@@ -374,8 +389,14 @@ app.post('/api/auth/bootstrap', async (req, res, next) => {
   try {
     const { password, role = 'dosen' } = req.body as {
       password?: string;
-      role?: 'dosen' | 'mahasiswa';
+      role?: string;
     };
+    if (role === 'admin') {
+      return res.status(400).json({ error: 'Admin accounts cannot be created via public bootstrap.' });
+    }
+    if (role !== 'dosen' && role !== 'mahasiswa') {
+      return res.status(400).json({ error: 'Invalid role.' });
+    }
     if (await usersRepo.isWorkspaceClaimed()) {
       return res.status(409).json({ error: 'Workspace password is already configured.' });
     }
@@ -390,7 +411,8 @@ app.post('/api/auth/bootstrap', async (req, res, next) => {
     const userId = role === 'mahasiswa' ? 'stu-maya' : 'dos-rostova';
     const user =
       (await usersRepo.findUserById(userId)) ??
-      (await usersRepo.listUsersByRole(role))[0];
+      (await usersRepo.listUsersByRole(role))[0] ??
+      (await usersRepo.listUsersByRole('admin'))[0];
     if (!user) {
       return res.status(404).json({ error: 'No seeded accounts found. Run db:seed on an empty database first.' });
     }
@@ -441,8 +463,18 @@ app.post('/api/auth/login', async (req, res, next) => {
       // Generic error for wrong user or wrong password
       return res.status(401).json({ error: 'Invalid email/NIM or password.' });
     }
+    if (user.status === 'deactivated') {
+      return res.status(403).json({
+        error: 'This account has been deactivated. Contact an administrator.',
+        code: 'ACCOUNT_DEACTIVATED',
+      });
+    }
 
     clearRateLimit(`login:id:${normalizedId}`);
+    const loginTime = new Date();
+    await usersRepo.recordLastLogin(user.id, loginTime);
+    user.lastLoginAt = loginTime.toISOString();
+
     const session = await sessionsRepo.createSession(user.id);
     setSessionCookie(res, session.token);
 
@@ -4858,6 +4890,14 @@ async function startServer() {
   const seedOutcome = await runOneTimeSeedIfEnabled();
   if (seedOutcome.seeded) {
     console.log(`[Seed] ${seedOutcome.reason}`);
+  }
+
+  // Bootstrap initial admin from env vars if configured and no admin exists yet
+  const adminBootstrapOutcome = await usersRepo.bootstrapAdminFromEnv({
+    isProduction: serverConfig.isProduction,
+  });
+  if (adminBootstrapOutcome.created) {
+    console.log(`[Bootstrap] ${adminBootstrapOutcome.reason}`);
   }
 
   const PORT = process.env.NODE_ENV === 'production' ? Number(process.env.PORT) || 3000 : 3000;

@@ -15,6 +15,8 @@ export interface AuditLogEntry {
   targetId?: string | null;
   courseId?: string | null;
   details: string;
+  actedByAdminId?: string | null;
+  actedByAdminName?: string | null;
   timestamp: string;
 }
 
@@ -30,6 +32,8 @@ function mapAuditRow(row: typeof auditLogs.$inferSelect): AuditLogEntry {
     targetId: row.targetId,
     courseId: row.courseId,
     details: row.details,
+    actedByAdminId: row.actedByAdminId ?? null,
+    actedByAdminName: row.actedByAdminName ?? null,
     timestamp: row.createdAt.toISOString(),
   };
 }
@@ -55,6 +59,8 @@ export async function appendAudit(
     targetId?: string | null;
     courseId?: string | null;
     details: string;
+    actedByAdminId?: string | null;
+    actedByAdminName?: string | null;
   },
   executor?: Pick<ReturnType<typeof getDb>, 'insert'>
 ): Promise<AuditLogEntry> {
@@ -75,6 +81,8 @@ export async function appendAudit(
       targetId: input.targetId ?? null,
       courseId: input.courseId ?? null,
       details: input.details,
+      actedByAdminId: input.actedByAdminId ?? null,
+      actedByAdminName: input.actedByAdminName ?? null,
       createdAt: now,
       updatedAt: now,
     })

@@ -1,5 +1,7 @@
 import crypto from 'crypto';
 
+export const ADMIN_BOOTSTRAP_MIN_PASSWORD_LEN = 12;
+
 export interface ServerConfig {
   nodeEnv: string;
   isProduction: boolean;
@@ -12,6 +14,8 @@ export interface ServerConfig {
   trustedProxyCount: number;
   appBaseUrl: string | null;
   aiKeyEncryptionSecret: string | null;
+  adminBootstrapEmail: string | null;
+  adminBootstrapPassword: string | null;
 }
 
 const ephemeralSigningSecret = crypto.randomBytes(32).toString('hex');
@@ -34,6 +38,12 @@ export function getServerConfig(): ServerConfig {
   const trustedProxyCount = parseTrustedProxyCount(process.env.TRUSTED_PROXY_COUNT, 1);
   const appBaseUrl = process.env.APP_BASE_URL?.trim() || null;
   const aiKeyEncryptionSecret = process.env.AI_KEY_ENCRYPTION_SECRET?.trim() || null;
+  const adminBootstrapEmail = process.env.ADMIN_BOOTSTRAP_EMAIL?.trim().toLowerCase() || null;
+  const rawAdminBootstrapPassword = process.env.ADMIN_BOOTSTRAP_PASSWORD;
+  const adminBootstrapPassword =
+    rawAdminBootstrapPassword && rawAdminBootstrapPassword.trim().length > 0
+      ? rawAdminBootstrapPassword
+      : null;
 
   return {
     nodeEnv,
@@ -47,15 +57,25 @@ export function getServerConfig(): ServerConfig {
     trustedProxyCount,
     appBaseUrl,
     aiKeyEncryptionSecret,
+    adminBootstrapEmail,
+    adminBootstrapPassword,
   };
 }
 
 /**
  * Startup validation: fails fast in production if DATABASE_URL or Supabase Storage
- * server-side credentials are missing.
+ * server-side credentials are missing, or if ADMIN_BOOTSTRAP_PASSWORD is set but weak.
  */
 export function assertStartupConfig(): ServerConfig {
   const cfg = getServerConfig();
+  if (
+    cfg.adminBootstrapPassword !== null &&
+    cfg.adminBootstrapPassword.length < ADMIN_BOOTSTRAP_MIN_PASSWORD_LEN
+  ) {
+    throw new Error(
+      `Startup aborted: ADMIN_BOOTSTRAP_PASSWORD must be at least ${ADMIN_BOOTSTRAP_MIN_PASSWORD_LEN} characters.`
+    );
+  }
   if (cfg.isProduction) {
     const missing: string[] = [];
     if (!cfg.databaseUrl) missing.push('DATABASE_URL');
