@@ -71,7 +71,7 @@ import { eq } from 'drizzle-orm';
 import { getDb } from './server/db/client.ts';
 import { submissions as submissionRows } from './server/db/schema.ts';
 import { courseAnalytics, researchCsv } from './server/analytics.ts';
-import { checkPublishIssues, mergeDraftElements, validateBuilderText, type BuilderElementLike } from './src/shared/publishIssues.ts';
+import { checkPublishIssues, importDocumentText, mergeDraftElements, validateBuilderText, type BuilderElementLike } from './src/shared/publishIssues.ts';
 
 const guestLimiter = new MemoryLimiter();
 
@@ -1519,6 +1519,75 @@ app.post('/api/live-sessions/:sessionId/publish', requireAuth, requireDosen, asy
     if (status !== 'draft' && issues.mustFix.length) return res.status(422).json({ error: 'Activity has issues that must be fixed before publishing.', issues: issues.mustFix });
     const updated = await liveSessionsRepo.publishLiveSessionRecord(sessionId, status);
     res.json({ sessionId, status: updated?.status, joinWindowOpen: updated?.joinWindowOpen });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.post('/api/builder/import-document', requireAuth, requireDosen, (req: AuthedRequest, res, next) => {
+  try {
+    const MAX_IMPORT_BYTES = 1024 * 1024;
+    const { text, fileName, mimeType, contentBase64 } = req.body as {
+      text?: unknown;
+      fileName?: unknown;
+      mimeType?: unknown;
+      contentBase64?: unknown;
+    };
+
+    let rawText = '';
+    if (text !== undefined) {
+      if (typeof text !== 'string') {
+        return res.status(400).json({ error: 'Document text must be a string.' });
+      }
+      if (Buffer.byteLength(text, 'utf8') > MAX_IMPORT_BYTES) {
+        return res.status(413).json({ error: 'Document exceeds the 1 MiB limit.' });
+      }
+      rawText = text;
+    } else if (contentBase64 !== undefined) {
+      if (typeof contentBase64 !== 'string') {
+        return res.status(400).json({ error: 'Document base64 content must be a string.' });
+      }
+      const dataUrlMatch = /^data:([^;]+);base64,(.*)$/is.exec(contentBase64.trim());
+      const cleanBase64 = (dataUrlMatch ? dataUrlMatch[2] : contentBase64).replace(/\s+/g, '');
+      const effectiveMime = String(mimeType ?? (dataUrlMatch ? dataUrlMatch[1] : '')).toLowerCase().split(';')[0].trim();
+      const ext = typeof fileName === 'string' ? path.extname(fileName).toLowerCase() : '';
+
+      if (ext === '.docx' || effectiveMime === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document') {
+        return res.status(415).json({ error: 'DOCX import is not available; only plain text (.txt/.md) or pasted text is supported.' });
+      }
+      const allowedExts = new Set(['', '.txt', '.md', '.markdown']);
+      const allowedMimes = new Set(['', 'text/plain', 'text/markdown', 'text/x-markdown']);
+      if (!allowedExts.has(ext) || !allowedMimes.has(effectiveMime)) {
+        return res.status(415).json({ error: 'Unsupported document type. Only plain text (.txt/.md) or pasted text is supported.' });
+      }
+      if (cleanBase64.length > Math.ceil((MAX_IMPORT_BYTES * 4) / 3) + 4) {
+        return res.status(413).json({ error: 'Document exceeds the 1 MiB limit.' });
+      }
+      if (!cleanBase64 || cleanBase64.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(cleanBase64)) {
+        return res.status(400).json({ error: 'Invalid base64 document payload.' });
+      }
+      const buf = Buffer.from(cleanBase64, 'base64');
+      if (buf.byteLength > MAX_IMPORT_BYTES) {
+        return res.status(413).json({ error: 'Document exceeds the 1 MiB limit.' });
+      }
+      if (buf.includes(0)) {
+        return res.status(400).json({ error: 'Document must be valid plain text.' });
+      }
+      rawText = buf.toString('utf8');
+    } else {
+      return res.status(400).json({ error: 'Provide text or contentBase64 to import.' });
+    }
+
+    if (!rawText.trim()) {
+      return res.status(400).json({ error: 'Document text is empty.' });
+    }
+
+    const elements = importDocumentText(rawText);
+    if (elements.length === 0) {
+      return res.status(400).json({ error: 'No headings or paragraphs found to import.' });
+    }
+    const issues = checkPublishIssues(elements as BuilderElementLike[]);
+    res.json({ elements, issues });
   } catch (err) {
     next(err);
   }

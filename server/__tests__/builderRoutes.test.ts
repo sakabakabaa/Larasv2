@@ -67,6 +67,39 @@ test('builder draft conflicts return versions and shared merge output through Ex
     assert.deepEqual(afterRestore[0].elements, [{ id: 'a', instruction: 'Earlier' }]);
     assert.equal((afterRestore[0].versions as Array<{ id: string }>).length, 3);
     assert.equal((afterRestore[0].versions as Array<{ id: string }>)[2].id, 'old-version');
+
+    const studentImport = await fetch(`http://127.0.0.1:${addr.port}/api/builder/import-document`, { method: 'POST', headers: studentHeaders, body: JSON.stringify({ text: '# Hello\nWorld' }) });
+    assert.equal(studentImport.status, 403);
+
+    const textImport = await fetch(`http://127.0.0.1:${addr.port}/api/builder/import-document`, { method: 'POST', headers, body: JSON.stringify({ text: '# Week 1\nRead carefully.' }) });
+    assert.equal(textImport.status, 200);
+    const textImported = await textImport.json() as { elements: Array<{ type: string; title: string }>; issues: { mustFix: unknown[]; warnings: unknown[] } };
+    assert.equal(textImported.elements.length, 2);
+    assert.equal(textImported.elements[0].type, 'text');
+    assert.equal(textImported.elements[0].title, 'Week 1');
+    assert.equal(textImported.elements[1].type, 'passage');
+    assert.deepEqual(textImported.issues.mustFix, []);
+
+    const b64Txt = Buffer.from('# Intro\nParagraph one.', 'utf8').toString('base64');
+    const fileImport = await fetch(`http://127.0.0.1:${addr.port}/api/builder/import-document`, { method: 'POST', headers, body: JSON.stringify({ fileName: 'notes.txt', mimeType: 'text/plain', contentBase64: b64Txt }) });
+    assert.equal(fileImport.status, 200);
+    const fileImported = await fileImport.json() as { elements: Array<{ type: string }> };
+    assert.equal(fileImported.elements.length, 2);
+
+    const docxImport = await fetch(`http://127.0.0.1:${addr.port}/api/builder/import-document`, { method: 'POST', headers, body: JSON.stringify({ fileName: 'notes.docx', mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', contentBase64: b64Txt }) });
+    assert.equal(docxImport.status, 415);
+
+    const badTypeImport = await fetch(`http://127.0.0.1:${addr.port}/api/builder/import-document`, { method: 'POST', headers, body: JSON.stringify({ fileName: 'notes.pdf', mimeType: 'application/pdf', contentBase64: b64Txt }) });
+    assert.equal(badTypeImport.status, 415);
+
+    const badB64Import = await fetch(`http://127.0.0.1:${addr.port}/api/builder/import-document`, { method: 'POST', headers, body: JSON.stringify({ fileName: 'notes.txt', mimeType: 'text/plain', contentBase64: 'not*valid' }) });
+    assert.equal(badB64Import.status, 400);
+
+    const tooBigText = await fetch(`http://127.0.0.1:${addr.port}/api/builder/import-document`, { method: 'POST', headers, body: JSON.stringify({ text: 'a'.repeat(1024 * 1024 + 1) }) });
+    assert.equal(tooBigText.status, 413);
+
+    const tooBigB64 = await fetch(`http://127.0.0.1:${addr.port}/api/builder/import-document`, { method: 'POST', headers, body: JSON.stringify({ fileName: 'big.txt', mimeType: 'text/plain', contentBase64: Buffer.alloc(1024 * 1024 + 1, 65).toString('base64') }) });
+    assert.equal(tooBigB64.status, 413);
   } finally {
     if (server) await new Promise<void>((resolve, reject) => server!.close((err) => err ? reject(err) : resolve()));
     await dbClient.closeDatabase();

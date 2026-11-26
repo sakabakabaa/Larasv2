@@ -58,7 +58,7 @@ Legend: `[x]` present, `[~]` partial, `[ ]` not done. Update this file in the sa
 - [x] German main text plus optional Indonesian subtitle, per element and per activity switch
 - [x] Draft merge on conflict
 - [x] Version restore routes
-- [ ] Document import
+- [x] Document import (pasted text and base64 .txt/.md; text only, .docx not supported because no docx dependency is in node_modules)
 
 ### 7. Assignments and grading
 - [x] AI draft, missed-error log, release, override, annotations, feedback-read

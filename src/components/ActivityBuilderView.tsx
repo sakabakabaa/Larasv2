@@ -67,6 +67,7 @@ import {
 import { checkPublishIssues, type BuilderElementLike } from '../shared/publishIssues';
 import { ActivityElementRenderer } from './ActivityElementRenderer';
 import { isSafeHttpUrl } from '../utils/formatters';
+import { apiRequest } from '../utils/apiClient';
 
 interface ActivityBuilderViewProps {
   courseId: string;
@@ -651,33 +652,62 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
   }, [currentElements]);
 
   // Document import parser
-  const handleImportDocument = () => {
-    const raw = importDocText.trim();
-    if (!raw) return;
-    const paragraphs = raw
-      .split(/\n{2,}/)
-      .map((p) => p.trim())
-      .filter(Boolean);
-    const created: ActivityElement[] = paragraphs.map((block, idx) => {
-      if (block.endsWith('?')) {
-        return {
-          ...createDefaultElement('short_answer', 'full'),
-          title: `Imported Question ${idx + 1}`,
-          instruction: block,
-          points: 10,
-        };
-      }
+  const applyImportedElements = (imported: Array<Record<string, unknown>>) => {
+    const created: ActivityElement[] = imported.map((el) => {
+      const type = el.type === 'text' ? 'text' : 'passage';
+      const base = createDefaultElement(type, 'full');
       return {
-        ...createDefaultElement('passage', 'full'),
-        title: `Imported Section ${idx + 1}`,
-        instruction: 'Read the imported excerpt carefully.',
-        passageText: block,
+        ...base,
+        id: makeElementId(),
+        title: String(el.title ?? 'Imported Block'),
+        instruction: String(el.instruction ?? ''),
+        instructionDe: typeof el.instructionDe === 'string' ? el.instructionDe : base.instructionDe,
+        showGerman: typeof el.showGerman === 'boolean' ? el.showGerman : base.showGerman,
+        passageText: typeof el.passageText === 'string' ? el.passageText : undefined,
+        points: typeof el.points === 'number' ? el.points : 0,
       };
     });
     commitElements([...currentElements, ...created], true);
     setShowImport(false);
     setImportDocText('');
-    pushToast(`Imported ${created.length} block(s) from notes`, 'success');
+    pushToast(`Imported ${created.length} block(s) from document`, 'success');
+  };
+
+  const handleImportDocument = async () => {
+    const raw = importDocText.trim();
+    if (!raw) return;
+    try {
+      const data = await apiRequest<{ elements: Array<Record<string, unknown>> }>('/api/builder/import-document', {
+        method: 'POST',
+        body: { text: raw },
+      });
+      applyImportedElements(data.elements);
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : 'Document import failed.', 'error');
+    }
+  };
+
+  const handleImportDocumentFile = async (file: File | undefined) => {
+    if (!file) return;
+    if (file.size > 1024 * 1024) {
+      pushToast('Document exceeds the 1 MiB limit.', 'error');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = async () => {
+      try {
+        const result = typeof reader.result === 'string' ? reader.result : '';
+        const base64 = result.includes(',') ? result.split(',')[1] : result;
+        const data = await apiRequest<{ elements: Array<Record<string, unknown>> }>('/api/builder/import-document', {
+          method: 'POST',
+          body: { fileName: file.name, mimeType: file.type || undefined, contentBase64: base64 },
+        });
+        applyImportedElements(data.elements);
+      } catch (err) {
+        pushToast(err instanceof Error ? err.message : 'Document import failed.', 'error');
+      }
+    };
+    reader.readAsDataURL(file);
   };
 
   // Media upload
@@ -2667,15 +2697,23 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
             </div>
             <div className="p-5 space-y-3 text-xs">
               <p className="text-[var(--text-ink-3)]">
-                Paste paragraphs separated by blank lines. Paragraphs ending with{' '}
-                <code className="px-1 py-0.5 bg-[var(--bg-surface-3)] rounded font-mono">?</code> become
-                Short Answer blocks; others become Reading Passages.
+                Paste Markdown/text headings (e.g. <code className="px-1 py-0.5 bg-[var(--bg-surface-3)] rounded font-mono"># Topic</code>) and paragraphs, or upload a <code className="px-1 py-0.5 bg-[var(--bg-surface-3)] rounded font-mono">.txt</code>/<code className="px-1 py-0.5 bg-[var(--bg-surface-3)] rounded font-mono">.md</code> file (max 1 MiB).
               </p>
+              <input
+                type="file"
+                accept=".txt,.md,text/plain,text/markdown"
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  e.target.value = '';
+                  void handleImportDocumentFile(file);
+                }}
+                className="block w-full text-xs text-[var(--text-ink-2)] file:mr-3 file:py-1.5 file:px-3 file:rounded-full file:border-0 file:text-xs file:font-semibold file:bg-[var(--brand-tint)] file:text-[var(--brand-text)]"
+              />
               <textarea
                 rows={7}
                 value={importDocText}
                 onChange={(e) => setImportDocText(e.target.value)}
-                placeholder={'Key passage or overview...\n\nWhy does stratified splitting matter?'}
+                placeholder={'# Week 1 Topic\nKey passage or overview...'}
                 className="w-full px-3 py-2.5 rounded-2xl border border-[var(--border-subtle)] text-xs"
               />
               <div className="flex justify-end gap-2 pt-1">
