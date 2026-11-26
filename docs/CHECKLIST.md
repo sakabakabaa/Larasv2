@@ -83,11 +83,11 @@ Legend: `[x]` present, `[~]` partial, `[ ]` not done. Update this file in the sa
 - [x] RPS diff accept or reject, CPL/CPMK coverage view
 
 ### 10. Analytics, export, QA
-- [ ] Server analytics with 5 min cache
-- [ ] Research CSV export (pseudonymous, audited)
-- [ ] Required secrets refuse start in production
-- [ ] Integration suite on a fresh database
-- [ ] Repo-wide check: role and ownership on every endpoint, no secrets in logs
+- [x] Server analytics with 5 min cache
+- [x] Research CSV export (pseudonymous with HMAC key, audited)
+- [x] Required secrets refuse start in production
+- [x] Integration suite on a fresh database
+- [x] Repo-wide check: role and ownership on every endpoint, no secrets in logs (see docs/security-audit.md)
 
 ## UI-first prompts
 
