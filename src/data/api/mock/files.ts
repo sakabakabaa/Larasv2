@@ -148,6 +148,17 @@ export function createMockFilesApi(store: MockStore): FilesApi {
     },
     deleteFilePermanently(fileId, requestId) {
       return store.runMutation('files.deleteFilePermanently', requestId, () => {
+        const target = store.workspace.files.find((f) => f.id === fileId);
+        if (!target) {
+          throw new ApiError({ code: 'NOT_FOUND', status: 404, message: 'File not found.' });
+        }
+        if (!target.trashed) {
+          throw new ApiError({
+            code: 'CONFLICT',
+            status: 409,
+            message: 'File must be in Trash before permanent deletion.',
+          });
+        }
         store.workspace.files = store.workspace.files.filter((f) => f.id !== fileId);
         return { ok: true };
       });

@@ -62,13 +62,19 @@ export async function listFoldersForCourses(courseIds: string[]): Promise<Course
   return rows.map(mapFolderRow);
 }
 
-export async function listFilesForCourses(courseIds: string[]): Promise<CourseFile[]> {
+export async function listFilesForCourses(
+  courseIds: string[],
+  options?: { includeTrashed?: boolean }
+): Promise<CourseFile[]> {
   if (courseIds.length === 0) return [];
   const db = getDb();
+  const whereClause = options?.includeTrashed
+    ? inArray(courseFiles.courseId, courseIds)
+    : and(inArray(courseFiles.courseId, courseIds), eq(courseFiles.trashed, false), isNull(courseFiles.deletedAt));
   const rows = await db
     .select()
     .from(courseFiles)
-    .where(and(inArray(courseFiles.courseId, courseIds), eq(courseFiles.trashed, false), isNull(courseFiles.deletedAt)))
+    .where(whereClause)
     .orderBy(desc(courseFiles.createdAt));
   return rows.map(mapFileRow);
 }
@@ -254,6 +260,15 @@ export async function restoreFileRecord(fileId: string): Promise<StoredFileRecor
   const db = getDb();
   const [row] = await db.update(courseFiles).set({ trashed: false, deletedAt: null, updatedAt: new Date() }).where(eq(courseFiles.id, fileId)).returning();
   return row ? mapFileRow(row) : null;
+}
+
+export async function hardDeleteTrashedFileRecord(fileId: string): Promise<StoredFileRecord | null> {
+  const db = getDb();
+  const [deleted] = await db
+    .delete(courseFiles)
+    .where(and(eq(courseFiles.id, fileId), eq(courseFiles.trashed, true)))
+    .returning();
+  return deleted ? mapFileRow(deleted) : null;
 }
 
 export async function emptyTrashRecords(courseIds: string[]): Promise<StoredFileRecord[]> {

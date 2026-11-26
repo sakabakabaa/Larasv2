@@ -237,11 +237,14 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
 
     // Smart views (Recents, Starred, AI Context, Tag, Trash) show flat matching files
     if (location.kind === 'trash') {
-      const list = scopedFiles.filter(
-        (f) =>
-          f.trashed &&
-          (!isSearching || `${f.name} ${f.extractedText}`.toLowerCase().includes(q))
-      );
+      const list =
+        role === 'dosen'
+          ? scopedFiles.filter(
+              (f) =>
+                f.trashed &&
+                (!isSearching || `${f.name} ${f.extractedText}`.toLowerCase().includes(q))
+            )
+          : [];
       return { visibleFolders: [] as CourseFolder[], visibleFiles: list };
     }
 
@@ -839,15 +842,17 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
             </div>
 
             {/* Trash */}
-            <div className="mt-auto pt-2 border-t border-[var(--border-subtle)]">
-              <SidebarItem
-                active={location.kind === 'trash'}
-                icon={<Trash2 className="w-3.5 h-3.5 text-[var(--text-ink-3)]" />}
-                label="Trash"
-                count={trashCount > 0 ? trashCount : undefined}
-                onClick={() => pushNav({ kind: 'trash' }, null)}
-              />
-            </div>
+            {role === 'dosen' && (
+              <div className="mt-auto pt-2 border-t border-[var(--border-subtle)]">
+                <SidebarItem
+                  active={location.kind === 'trash'}
+                  icon={<Trash2 className="w-3.5 h-3.5 text-[var(--text-ink-3)]" />}
+                  label="Trash"
+                  count={trashCount > 0 ? trashCount : undefined}
+                  onClick={() => pushNav({ kind: 'trash' }, null)}
+                />
+              </div>
+            )}
             </aside>
           )}
 

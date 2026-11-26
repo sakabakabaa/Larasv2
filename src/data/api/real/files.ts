@@ -86,7 +86,7 @@ export function createRealFilesApi(): FilesApi {
     },
     deleteFilePermanently(fileId, requestId) {
       return safeApiCall(async () => {
-        await rawApiRequest(`/api/files/${encodeURIComponent(fileId)}`, {
+        await rawApiRequest(`/api/files/${encodeURIComponent(fileId)}/permanent`, {
           method: 'DELETE',
           requestId,
         });

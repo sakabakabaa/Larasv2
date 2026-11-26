@@ -792,7 +792,10 @@ app.get('/api/workspace', requireAuth, async (req: AuthedRequest, res, next) => 
         user.role === 'mahasiswa' ? { studentId: user.id } : undefined
       ),
       enrollmentsRepo.listAttendanceForCourses(courseIds),
-      filesRepo.listFilesForCourses(courseIds),
+      filesRepo.listFilesForCourses(
+        courseIds,
+        user.role === 'dosen' ? { includeTrashed: true } : undefined
+      ),
       filesRepo.listFoldersForCourses(courseIds),
       user.role === 'dosen'
         ? coursesRepo.listRecommendationsForCourses(courseIds)
@@ -2417,7 +2420,11 @@ app.get('/api/courses/:courseId/files', requireAuth, async (req: AuthedRequest, 
     const check = await assertUserCanAccessCourse(req.authUser!, courseId);
     if (!check.ok) return res.status(check.status).json({ error: check.error });
 
-    const files = await filesRepo.listFilesForCourses([courseId]);
+    const isOwnerLecturer = req.authUser!.role === 'dosen';
+    const files = await filesRepo.listFilesForCourses(
+      [courseId],
+      isOwnerLecturer ? { includeTrashed: true } : undefined
+    );
     res.json({ files });
   } catch (err) {
     next(err);
@@ -2435,6 +2442,42 @@ app.delete('/api/files/:fileId', requireAuth, requireDosen, async (req: AuthedRe
 
     const file = await filesRepo.softDeleteFileRecord(fileId);
     res.json({ ok: true, file });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.delete('/api/files/:fileId/permanent', requireAuth, requireDosen, async (req: AuthedRequest, res, next) => {
+  try {
+    const fileId = String(req.params.fileId);
+    const existing = await filesRepo.findFileById(fileId);
+    if (!existing) return res.status(404).json({ error: 'File not found.' });
+
+    const check = await assertLecturerOwnsCourse(req.authUser!, existing.courseId);
+    if (!check.ok) return res.status(check.status).json({ error: check.error });
+
+    if (!existing.trashed) {
+      return res.status(409).json({ error: 'File must be in Trash before permanent deletion.' });
+    }
+
+    const deleted = await filesRepo.hardDeleteTrashedFileRecord(fileId);
+    if (!deleted) {
+      return res.status(409).json({ error: 'File must be in Trash before permanent deletion.' });
+    }
+
+    await deletePrivateFileObject(deleted.storagePath);
+    await auditRepo.appendAudit({
+      category: 'support',
+      actorId: req.authUser!.id,
+      actorName: req.authUser!.name,
+      actorRole: req.authUser!.role,
+      action: 'file_permanent_delete',
+      target: deleted.name,
+      targetId: deleted.id,
+      details: `Permanently deleted trashed file ${deleted.name} from course ${deleted.courseId}.`,
+    });
+
+    res.json({ ok: true });
   } catch (err) {
     next(err);
   }
