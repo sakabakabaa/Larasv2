@@ -1,8 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowLeft,
   BookOpen,
   Check,
+  Clock,
   Copy,
   Download,
   FileText,
@@ -31,6 +33,13 @@ import {
   type ChatThreadKind,
   type ChatThreadView,
 } from '../data/api';
+import {
+  EmptyState,
+  ErrorState,
+  LoadingSkeleton,
+  formatRetryAfterIndonesian,
+  getErrorCopy,
+} from './states';
 
 export type { ChatThreadKind, ChatAttachment, ChatMessage, ChatThreadView };
 
@@ -124,6 +133,8 @@ export const FloatingChatWidget: React.FC = () => {
   const [contacts, setContacts] = useState<ChatContact[]>([]);
   const [onlineUserIds, setOnlineUserIds] = useState<string[]>([]);
   const [wsConnected, setWsConnected] = useState(false);
+  const [loadingThreads, setLoadingThreads] = useState(false);
+  const [threadsError, setThreadsError] = useState<unknown | null>(null);
 
   const [activeThreadId, setActiveThreadId] = useState<string | null>(null);
   const [expanded, setExpanded] = useState(false);
@@ -134,6 +145,8 @@ export const FloatingChatWidget: React.FC = () => {
   const [draftBody, setDraftBody] = useState('');
   const [pendingAttachment, setPendingAttachment] = useState<ChatAttachment | null>(null);
   const [sending, setSending] = useState(false);
+  const [sendError, setSendError] = useState<unknown | null>(null);
+  const [sendCooldownMs, setSendCooldownMs] = useState(0);
   const [issuingReset, setIssuingReset] = useState(false);
   const [resetBanner, setResetBanner] = useState<ResetBannerState | null>(null);
   const [lightboxImage, setLightboxImage] = useState<ChatAttachment | null>(null);
@@ -151,15 +164,27 @@ export const FloatingChatWidget: React.FC = () => {
     activeThreadIdRef.current = activeThreadId;
   }, [activeThreadId]);
 
+  useEffect(() => {
+    if (sendCooldownMs <= 0) return;
+    const id = window.setInterval(() => {
+      setSendCooldownMs((prev) => Math.max(0, prev - 1000));
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [sendCooldownMs]);
+
   const fetchThreads = useCallback(async () => {
     if (!authUser) return;
+    setLoadingThreads(true);
     try {
       const data = unwrapResult(await api.support.listChatThreads());
       setThreads(data.threads);
       setContacts(data.contacts);
       setOnlineUserIds(data.onlineUserIds);
-    } catch {
-      // ignore if session expired
+      setThreadsError(null);
+    } catch (err) {
+      setThreadsError(err);
+    } finally {
+      setLoadingThreads(false);
     }
   }, [authUser]);
 
@@ -192,6 +217,9 @@ export const FloatingChatWidget: React.FC = () => {
       setContacts([]);
       setOnlineUserIds([]);
       setActiveThreadId(null);
+      setThreadsError(null);
+      setSendError(null);
+      setSendCooldownMs(0);
     }
   }, [authUser, fetchThreads]);
 
@@ -436,11 +464,12 @@ export const FloatingChatWidget: React.FC = () => {
 
   const handleSendMessage = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
-    if (!activeThread || sending) return;
+    if (!activeThread || sending || sendCooldownMs > 0) return;
     const text = draftBody.trim();
     if (!text && !pendingAttachment) return;
 
     setSending(true);
+    setSendError(null);
     try {
       const data = unwrapResult(
         await api.support.sendChatMessage(
@@ -456,7 +485,12 @@ export const FloatingChatWidget: React.FC = () => {
       setDraftBody('');
       setPendingAttachment(null);
     } catch (err) {
-      pushToast(err instanceof Error ? err.message : 'Could not send message.', 'error');
+      setSendError(err);
+      const copy = getErrorCopy(err, 'mengirim pesan');
+      if (copy.kind === 'rate_limited') {
+        setSendCooldownMs(copy.retryAfterMs ?? 5000);
+      }
+      pushToast(copy.description, 'error');
     } finally {
       setSending(false);
     }
@@ -690,16 +724,35 @@ export const FloatingChatWidget: React.FC = () => {
 
       {/* Thread Rows */}
       <div className="flex-1 overflow-y-auto divide-y divide-[var(--border-subtle)]">
-        {filteredThreads.length === 0 ? (
-          <div className="px-4 py-10 text-center space-y-2">
-            <p className="text-xs font-medium text-[var(--text-ink-2)]">No conversations match.</p>
-            <button
-              type="button"
-              onClick={() => setNewDmOpen(true)}
-              className="text-xs font-medium text-[var(--brand-text)] hover:underline"
-            >
-              Start a direct message
-            </button>
+        {loadingThreads && threads.length === 0 ? (
+          <div className="p-3">
+            <LoadingSkeleton variant="list" count={3} label="Memuat percakapan..." />
+          </div>
+        ) : threadsError && threads.length === 0 ? (
+          <div className="p-3">
+            <ErrorState
+              compact
+              error={threadsError}
+              contextLabel="daftar percakapan"
+              onRetry={fetchThreads}
+            />
+          </div>
+        ) : filteredThreads.length === 0 ? (
+          <div className="p-3">
+            <EmptyState
+              compact
+              icon={MessageCircle}
+              title={searchQuery ? 'Tidak ada percakapan cocok' : 'Belum ada percakapan'}
+              description={
+                searchQuery
+                  ? 'Coba kata kunci atau filter lain.'
+                  : 'Mulai pesan langsung dengan dosen atau mahasiswa.'
+              }
+              action={{
+                label: 'Mulai Pesan Baru',
+                onClick: () => setNewDmOpen(true),
+              }}
+            />
           </div>
         ) : (
           filteredThreads.map((thread) => {
@@ -1076,6 +1129,31 @@ export const FloatingChatWidget: React.FC = () => {
           </div>
         )}
 
+        {(sendError || sendCooldownMs > 0) && (() => {
+          const errCopy = getErrorCopy(sendError, 'mengirim pesan');
+          return (
+            <div
+              role="alert"
+              aria-live="assertive"
+              className="mx-3 mb-2 p-2.5 rounded-xl border border-[var(--semantic-danger)]/35 bg-[var(--semantic-danger-tint)]/75 text-[11px] flex items-start gap-2 shrink-0"
+            >
+              {sendCooldownMs > 0 ? (
+                <Clock className="w-3.5 h-3.5 text-[var(--semantic-warning)] shrink-0 mt-0.5" aria-hidden="true" />
+              ) : (
+                <AlertTriangle className="w-3.5 h-3.5 text-[var(--semantic-danger)] shrink-0 mt-0.5" aria-hidden="true" />
+              )}
+              <div className="min-w-0 flex-1">
+                <p className="font-semibold text-[var(--semantic-danger)]">{errCopy.title}</p>
+                <p className="text-[var(--text-ink-2)] mt-0.5">
+                  {sendCooldownMs > 0
+                    ? `Tunggu ${formatRetryAfterIndonesian(sendCooldownMs)} sebelum mengirim pesan lagi. Pesan Anda tetap tersimpan.`
+                    : errCopy.description}
+                </p>
+              </div>
+            </div>
+          );
+        })()}
+
         {/* Composer */}
         <form
           onSubmit={handleSendMessage}
@@ -1118,11 +1196,12 @@ export const FloatingChatWidget: React.FC = () => {
 
           <button
             type="submit"
-            disabled={sending || (!draftBody.trim() && !pendingAttachment)}
+            disabled={sending || sendCooldownMs > 0 || (!draftBody.trim() && !pendingAttachment)}
             aria-label="Send message"
-            className="w-8 h-8 rounded-xl bg-[var(--brand-action)] hover:bg-[var(--brand-action-hover)] disabled:opacity-45 text-white flex items-center justify-center transition-colors shrink-0"
+            className="h-8 px-2.5 rounded-xl bg-[var(--brand-action)] hover:bg-[var(--brand-action-hover)] disabled:opacity-45 text-white flex items-center justify-center gap-1 text-[11px] font-semibold transition-colors shrink-0"
           >
-            <Send className="w-3.5 h-3.5" />
+            <Send className="w-3.5 h-3.5" aria-hidden="true" />
+            {sendCooldownMs > 0 && <span>{formatRetryAfterIndonesian(sendCooldownMs)}</span>}
           </button>
         </form>
       </div>

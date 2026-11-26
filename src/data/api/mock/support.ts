@@ -112,10 +112,11 @@ export function createMockSupportApi(store: MockStore): SupportApi {
     },
     listChatThreads(params) {
       return store.runQuery(() => {
-        const paged = paginateArray(store.chatThreads, params);
+        const list = store.isEmptyMode() ? [] : store.chatThreads;
+        const paged = paginateArray(list, params);
         return {
           ...paged,
-          threads: JSON.parse(JSON.stringify(store.chatThreads)),
+          threads: JSON.parse(JSON.stringify(list)),
           contacts: JSON.parse(JSON.stringify(store.chatContacts)),
           onlineUserIds: store.currentUser ? [store.currentUser.id] : [],
         };
