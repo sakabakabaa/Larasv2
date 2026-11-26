@@ -10,30 +10,12 @@ import {
   Send,
 } from 'lucide-react';
 import { useLMS } from '../context/LMSContext';
-import { apiRequest } from '../utils/apiClient';
-
-interface SupportMessage {
-  id: string;
-  sender: 'guest' | 'lecturer';
-  senderName: string;
-  body: string;
-  createdAt: string;
-}
-
-interface SupportConversation {
-  id: string;
-  nim: string;
-  studentId: string;
-  studentName: string;
-  status: 'active' | 'held' | 'resolved';
-  assignedLecturerId: string | null;
-  assignedLecturerName: string | null;
-  unreadByLecturer: number;
-  unreadByGuest: number;
-  verifiedBy?: string | null;
-  updatedAt: string;
-  messages: SupportMessage[];
-}
+import {
+  api,
+  generateRequestId,
+  unwrapResult,
+  type SupportConversation,
+} from '../data/api';
 
 export const SupportInboxView: React.FC = () => {
   const { authUser, pushToast, refreshSupportUnread } = useLMS();
@@ -52,18 +34,15 @@ export const SupportInboxView: React.FC = () => {
     const userId = authUser?.id;
     if (!userId) return;
     try {
-      const data = await apiRequest<{
-        conversations: SupportConversation[];
-        maxActiveLimit: number;
-      }>('/api/support/inbox');
+      const data = unwrapResult(await api.support.listInbox());
       if (currentUserId.current !== userId) return;
       setConversations(data.conversations);
       setMaxLimit(data.maxActiveLimit);
       if (!selectedId && data.conversations[0]) {
         setSelectedId(data.conversations[0].id);
-        await apiRequest(`/api/support/inbox/${encodeURIComponent(data.conversations[0].id)}/action`, {
-          method: 'POST', body: { action: 'mark_read' },
-        }).catch(() => {});
+        await api.support
+          .inboxAction(data.conversations[0].id, 'mark_read', generateRequestId())
+          .catch(() => undefined);
       }
       refreshSupportUnread();
     } catch (err) {
@@ -93,10 +72,9 @@ export const SupportInboxView: React.FC = () => {
   const handleSelect = async (conv: SupportConversation) => {
     setSelectedId(conv.id);
     try {
-      await apiRequest(`/api/support/inbox/${encodeURIComponent(conv.id)}/action`, {
-        method: 'POST',
-        body: { action: 'mark_read' },
-      });
+      unwrapResult(
+        await api.support.inboxAction(conv.id, 'mark_read', generateRequestId())
+      );
       loadInbox();
     } catch { /* ignore */ }
   };
@@ -105,10 +83,9 @@ export const SupportInboxView: React.FC = () => {
     e.preventDefault();
     if (!selected || !replyText.trim()) return;
     try {
-      await apiRequest(`/api/support/inbox/${encodeURIComponent(selected.id)}/reply`, {
-        method: 'POST',
-        body: { body: replyText.trim() },
-      });
+      unwrapResult(
+        await api.support.inboxReply(selected.id, replyText.trim(), generateRequestId())
+      );
       setReplyText('');
       loadInbox();
       pushToast('Reply sent to student', 'success');
@@ -120,10 +97,9 @@ export const SupportInboxView: React.FC = () => {
   const handleAction = async (action: 'resolve' | 'claim' | 'release' | 'verify') => {
     if (!selected) return;
     try {
-      await apiRequest(`/api/support/inbox/${encodeURIComponent(selected.id)}/action`, {
-        method: 'POST',
-        body: { action },
-      });
+      unwrapResult(
+        await api.support.inboxAction(selected.id, action, generateRequestId())
+      );
       loadInbox();
       pushToast(
         action === 'resolve'
@@ -143,9 +119,8 @@ export const SupportInboxView: React.FC = () => {
   const handleIssueReset = async () => {
     if (!selected) return;
     try {
-      const data = await apiRequest<{ token: string; studentName: string }>(
-        `/api/support/inbox/${encodeURIComponent(selected.id)}/reset-link`,
-        { method: 'POST' }
+      const data = unwrapResult(
+        await api.support.inboxResetLink(selected.id, generateRequestId())
       );
       setResetTokenBanner(data);
       pushToast(`Issued one-time reset link for ${data.studentName}`, 'success');

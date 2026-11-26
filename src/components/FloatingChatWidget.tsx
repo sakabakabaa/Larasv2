@@ -19,53 +19,20 @@ import {
   X,
 } from 'lucide-react';
 import { useLMS } from '../context/LMSContext';
-import { apiRequest, getMemoryToken } from '../utils/apiClient';
+import {
+  api,
+  generateRequestId,
+  getMemoryToken,
+  isMockActive,
+  unwrapResult,
+  type ChatAttachment,
+  type ChatContact,
+  type ChatMessage,
+  type ChatThreadKind,
+  type ChatThreadView,
+} from '../data/api';
 
-export type ChatThreadKind = 'course' | 'dm' | 'guest';
-
-export interface ChatAttachment {
-  name: string;
-  mimeType: string;
-  sizeLabel: string;
-  dataUrl: string;
-}
-
-export interface ChatMessage {
-  id: string;
-  threadId: string;
-  senderId: string;
-  senderName: string;
-  senderRole: 'dosen' | 'mahasiswa' | 'guest';
-  body: string;
-  attachment?: ChatAttachment;
-  createdAt: string;
-}
-
-export interface ChatThreadView {
-  id: string;
-  kind: ChatThreadKind;
-  title: string;
-  subtitle: string;
-  courseId?: string;
-  courseCode?: string;
-  studentId?: string;
-  studentNim?: string;
-  participantIds: string[];
-  updatedAt: string;
-  updatedAtMs: number;
-  messages: ChatMessage[];
-  unreadCount: number;
-}
-
-interface ChatContact {
-  id: string;
-  name: string;
-  role: 'dosen' | 'mahasiswa';
-  nim?: string;
-  initials: string;
-  major?: string;
-  year?: string;
-}
+export type { ChatThreadKind, ChatAttachment, ChatMessage, ChatThreadView };
 
 interface ResetBannerState {
   threadId: string;
@@ -187,11 +154,7 @@ export const FloatingChatWidget: React.FC = () => {
   const fetchThreads = useCallback(async () => {
     if (!authUser) return;
     try {
-      const data = await apiRequest<{
-        threads: ChatThreadView[];
-        contacts: ChatContact[];
-        onlineUserIds: string[];
-      }>('/api/chat/threads');
+      const data = unwrapResult(await api.support.listChatThreads());
       setThreads(data.threads);
       setContacts(data.contacts);
       setOnlineUserIds(data.onlineUserIds);
@@ -205,9 +168,7 @@ export const FloatingChatWidget: React.FC = () => {
       prev.map((t) => (t.id === threadId && t.unreadCount > 0 ? { ...t, unreadCount: 0 } : t))
     );
     try {
-      await apiRequest(`/api/chat/threads/${encodeURIComponent(threadId)}/read`, {
-        method: 'POST',
-      });
+      unwrapResult(await api.support.markChatRead(threadId, generateRequestId()));
     } catch {
       // ignore network blips
     }
@@ -236,7 +197,7 @@ export const FloatingChatWidget: React.FC = () => {
 
   // Real-time WebSocket connection with exponential backoff + re-hydration
   useEffect(() => {
-    if (!authUser) return;
+    if (!authUser || isMockActive()) return;
 
     let cancelled = false;
     let ws: WebSocket | null = null;
@@ -433,10 +394,9 @@ export const FloatingChatWidget: React.FC = () => {
 
   const handleStartDm = async (contact: ChatContact) => {
     try {
-      const data = await apiRequest<{ thread: ChatThreadView }>('/api/chat/dm', {
-        method: 'POST',
-        body: { targetUserId: contact.id },
-      });
+      const data = unwrapResult(
+        await api.support.startDm(contact.id, generateRequestId())
+      );
       setThreads((prev) => mergeThreadList(prev, data.thread));
       setActiveThreadId(data.thread.id);
       setNewDmOpen(false);
@@ -482,15 +442,15 @@ export const FloatingChatWidget: React.FC = () => {
 
     setSending(true);
     try {
-      const data = await apiRequest<{ message: ChatMessage; thread: ChatThreadView }>(
-        `/api/chat/threads/${encodeURIComponent(activeThread.id)}/messages`,
-        {
-          method: 'POST',
-          body: {
+      const data = unwrapResult(
+        await api.support.sendChatMessage(
+          activeThread.id,
+          {
             body: text,
             attachment: pendingAttachment ?? undefined,
           },
-        }
+          generateRequestId()
+        )
       );
       setThreads((prev) => mergeThreadList(prev, { ...data.thread, unreadCount: 0 }));
       setDraftBody('');
@@ -506,16 +466,9 @@ export const FloatingChatWidget: React.FC = () => {
     if (!activeThread || role !== 'dosen' || issuingReset) return;
     setIssuingReset(true);
     try {
-      const data = await apiRequest<{
-        token: string;
-        expiresInMinutes: number;
-        studentName: string;
-        studentNim: string;
-        thread: ChatThreadView;
-      }>(`/api/chat/threads/${encodeURIComponent(activeThread.id)}/reset-link`, {
-        method: 'POST',
-        body: { postInChat },
-      });
+      const data = unwrapResult(
+        await api.support.sendChatResetLink(activeThread.id, postInChat, generateRequestId())
+      );
       setThreads((prev) => mergeThreadList(prev, { ...data.thread, unreadCount: 0 }));
       setResetBanner({
         threadId: activeThread.id,
@@ -555,14 +508,14 @@ export const FloatingChatWidget: React.FC = () => {
     if (!activeThread || !resetBanner || resetBanner.sentInChat) return;
     try {
       const url = `${window.location.origin}/?reset=${encodeURIComponent(resetBanner.token)}`;
-      const data = await apiRequest<{ message: ChatMessage; thread: ChatThreadView }>(
-        `/api/chat/threads/${encodeURIComponent(activeThread.id)}/messages`,
-        {
-          method: 'POST',
-          body: {
+      const data = unwrapResult(
+        await api.support.sendChatMessage(
+          activeThread.id,
+          {
             body: `Here is your one-time 30-minute password reset link for NIM ${resetBanner.studentNim}: ${url} (Token: ${resetBanner.token})`,
           },
-        }
+          generateRequestId()
+        )
       );
       setThreads((prev) => mergeThreadList(prev, { ...data.thread, unreadCount: 0 }));
       setResetBanner((prev) => (prev ? { ...prev, sentInChat: true } : prev));

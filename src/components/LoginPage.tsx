@@ -10,7 +10,14 @@ import {
   X,
 } from 'lucide-react';
 import { useLMS } from '../context/LMSContext';
-import { apiRequest } from '../utils/apiClient';
+import {
+  api,
+  generateRequestId,
+  unwrapResult,
+  type GuestAttachment,
+  type GuestMessage,
+  type GuestSession,
+} from '../data/api';
 import { UserRole } from '../types/lms';
 import { LarasLogo } from './LarasLogo';
 import { ThemeToggle } from './ThemeToggle';
@@ -18,24 +25,6 @@ import { ThemeToggle } from './ThemeToggle';
 interface LoginPageProps {
   initialResetToken?: string;
 }
-
-interface GuestAttachment {
-  name: string;
-  mimeType: string;
-  sizeLabel: string;
-  dataUrl: string;
-}
-
-interface GuestMessage {
-  id: string;
-  sender: 'guest' | 'lecturer';
-  senderName: string;
-  body: string;
-  attachment?: GuestAttachment;
-  createdAt: string;
-}
-
-interface GuestSession { ref: string; token: string }
 
 function newestGuestMessages(messages: GuestMessage[]) {
   return [...messages].sort((left, right) => Date.parse(left.createdAt) - Date.parse(right.createdAt)).slice(-100);
@@ -115,7 +104,9 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialResetToken }) => {
         } catch { /* storage can be blocked */ }
       }
       try {
-        const data = await apiRequest<{ status: string; messages: GuestMessage[] }>(`/api/support/guest/poll?ref=${encodeURIComponent(guestSession.ref)}`, { headers: { 'X-Support-Token': guestSession.token } });
+        const data = unwrapResult(
+          await api.support.guestPoll(guestSession.ref, guestSession.token)
+        );
         const known = new Set(guestMessagesRef.current.map((message) => message.id));
         const incoming = data.messages.filter((message) => !known.has(message.id));
         setGuestMessages((previous) => newestGuestMessages([...previous, ...data.messages]));
@@ -173,13 +164,9 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialResetToken }) => {
     setError('');
     setSubmitting(true);
     try {
-      const data = await apiRequest<{
-        message: string;
-        validMinutes: number;
-      }>('/api/auth/forgot-password', {
-        method: 'POST',
-        body: { email: forgotEmail },
-      });
+      const data = unwrapResult(
+        await api.auth.forgotPassword(forgotEmail, generateRequestId())
+      );
       setForgotInfo({ message: data.message });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to send reset link.');
@@ -193,10 +180,9 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialResetToken }) => {
     setError('');
     setSubmitting(true);
     try {
-      await apiRequest('/api/auth/reset-password', {
-        method: 'POST',
-        body: { token: resetToken, newPassword },
-      });
+      unwrapResult(
+        await api.auth.resetPassword(resetToken, newPassword, generateRequestId())
+      );
       pushToast('Password reset complete. Sign in with your new password.', 'success');
       setMode('login');
       setPassword('');
@@ -216,7 +202,9 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialResetToken }) => {
     try {
       let session = guestSession;
       if (!session) {
-        session = await apiRequest<GuestSession>('/api/support/guest/start', { method: 'POST', body: { nim: guestNim.trim(), message: text } });
+        session = unwrapResult(
+          await api.support.guestStart(guestNim.trim(), text, generateRequestId())
+        );
         setGuestSession(session);
         try { sessionStorage.setItem('laras-guest-support', JSON.stringify(session)); } catch { /* storage may be unavailable */ }
         const own = { id: `local-${Date.now()}`, sender: 'guest' as const, senderName: 'Guest', body: text, createdAt: new Date().toISOString() };
@@ -225,7 +213,9 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialResetToken }) => {
         setGuestNotice('Message received. A lecturer will reply here if the account is registered.');
         return;
       }
-      const data = await apiRequest<{ message: GuestMessage; statusNotice: string }>('/api/support/guest/message', { method: 'POST', body: { ...session, message: text } });
+      const data = unwrapResult(
+        await api.support.guestMessage(session, text, generateRequestId())
+      );
       const own = { ...data.message, sender: 'guest' as const };
       setGuestMessages((prev) => {
         const next = newestGuestMessages([...prev, own]);
