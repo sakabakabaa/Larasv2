@@ -36,9 +36,12 @@ import {
 import { resolvePathDeepLink, resolveRouteRedirect } from '../shared/navigation';
 import {
   ApiError,
+  Result,
   api,
   broadcastAuthChange,
+  err,
   generateRequestId,
+  ok,
   setMemoryToken,
   subscribeAuthSync,
   toApiError,
@@ -224,8 +227,9 @@ interface LMSContextValue {
   updateLiveSessionElements: (
     sessionId: string,
     elements: ActivityElement[],
-    saveVersionLabel?: string
-  ) => Promise<void>;
+    saveVersionLabel?: string,
+    requestId?: string
+  ) => Promise<Result<void>>;
   restoreLiveSessionVersion: (sessionId: string, versionId: string) => Promise<void>;
   publishLiveSession: (sessionId: string, status: LiveClassSession['status']) => Promise<void>;
   checkInLiveSession: (sessionId: string) => Promise<void>;
@@ -250,8 +254,9 @@ interface LMSContextValue {
       duration?: string;
       week?: number;
       saveVersionLabel?: string;
-    }
-  ) => Promise<void>;
+    },
+    requestId?: string
+  ) => Promise<Result<void>>;
   restoreLessonVersion: (lessonId: string, versionId: string) => Promise<void>;
   addAssignment: (courseId: string, input: NewAssignmentInput) => Promise<Assignment | null>;
   updateAssignmentElements: (
@@ -263,8 +268,9 @@ interface LMSContextValue {
       dueTime?: string;
       points?: number;
       saveVersionLabel?: string;
-    }
-  ) => Promise<void>;
+    },
+    requestId?: string
+  ) => Promise<Result<void>>;
   restoreAssignmentVersion: (assignmentId: string, versionId: string) => Promise<void>;
   submitAssignment: (
     assignmentId: string,
@@ -1234,14 +1240,19 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   );
 
   const updateLiveSessionElements = useCallback(
-    async (sessionId: string, elements: ActivityElement[], saveVersionLabel?: string) => {
+    async (
+      sessionId: string,
+      elements: ActivityElement[],
+      saveVersionLabel?: string,
+      requestId?: string
+    ): Promise<Result<void>> => {
       const prevSnapshot = liveSessions;
       try {
         const data = unwrapResult(
           await api.builder.updateLiveSessionElements(
             sessionId,
             { elements, saveVersionLabel },
-            generateRequestId()
+            requestId ?? generateRequestId()
           )
         );
         setLiveSessions((prev) =>
@@ -1255,15 +1266,14 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               : sess
           )
         );
-      } catch (err) {
+        return ok(undefined);
+      } catch (e) {
         setLiveSessions(prevSnapshot);
-        pushToast(
-          err instanceof Error ? err.message : 'Failed to save live class blocks.',
-          'error'
-        );
+        const apiErr = reportApiError(e);
+        return err(apiErr);
       }
     },
-    [liveSessions, pushToast]
+    [liveSessions, reportApiError]
   );
 
   const restoreLiveSessionVersion = useCallback(
@@ -1490,12 +1500,13 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         duration?: string;
         week?: number;
         saveVersionLabel?: string;
-      }
-    ) => {
+      },
+      requestId?: string
+    ): Promise<Result<void>> => {
       const prevSnapshot = lessons;
       try {
         const data = unwrapResult(
-          await api.builder.updateLessonElements(lessonId, { elements, meta }, generateRequestId())
+          await api.builder.updateLessonElements(lessonId, { elements, meta }, requestId ?? generateRequestId())
         );
         setLessons((prev) =>
           prev.map((les) =>
@@ -1513,12 +1524,14 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               : les
           )
         );
-      } catch (err) {
+        return ok(undefined);
+      } catch (e) {
         setLessons(prevSnapshot);
-        pushToast(err instanceof Error ? err.message : 'Failed to save lesson blocks.', 'error');
+        const apiErr = reportApiError(e);
+        return err(apiErr);
       }
     },
-    [lessons, pushToast]
+    [lessons, reportApiError]
   );
 
   const restoreLessonVersion = useCallback(
@@ -1572,15 +1585,16 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         dueTime?: string;
         points?: number;
         saveVersionLabel?: string;
-      }
-    ) => {
+      },
+      requestId?: string
+    ): Promise<Result<void>> => {
       const prevSnapshot = assignments;
       try {
         const data = unwrapResult(
           await api.builder.updateAssignmentElements(
             assignmentId,
             { elements, meta },
-            generateRequestId()
+            requestId ?? generateRequestId()
           )
         );
         if (data.assignment) {
@@ -1588,15 +1602,14 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             prev.map((asg) => (asg.id === assignmentId ? data.assignment : asg))
           );
         }
-      } catch (err) {
+        return ok(undefined);
+      } catch (e) {
         setAssignments(prevSnapshot);
-        pushToast(
-          err instanceof Error ? err.message : 'Failed to save assignment blocks.',
-          'error'
-        );
+        const apiErr = reportApiError(e);
+        return err(apiErr);
       }
     },
-    [assignments, pushToast]
+    [assignments, reportApiError]
   );
 
   const restoreAssignmentVersion = useCallback(

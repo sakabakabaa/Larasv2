@@ -10,6 +10,7 @@ import {
   CheckSquare,
   Columns2,
   Copy,
+  Download,
   Eye,
   FileText,
   FileUp,
@@ -67,7 +68,17 @@ import {
 import { checkPublishIssues, type BuilderElementLike } from '../shared/publishIssues';
 import { ActivityElementRenderer } from './ActivityElementRenderer';
 import { isSafeHttpUrl } from '../utils/formatters';
-import { api, generateRequestId, unwrapResult } from '../data/api';
+import { ApiError, Result, api, generateRequestId, getActiveMockMode, unwrapResult } from '../data/api';
+import {
+  ConflictDialog,
+  ConflictField,
+  ErrorState,
+  LoadingSkeleton,
+  NotFoundState,
+  OfflineBanner,
+  SaveStatus,
+  SaveStatusKind,
+} from './states';
 
 interface ActivityBuilderViewProps {
   courseId: string;
@@ -150,6 +161,10 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
     restoreAssignmentVersion,
     navigate,
     pushToast,
+    workspaceLoading,
+    workspaceError,
+    refreshWorkspace,
+    isOffline,
   } = useLMS();
 
   const course = getCourseById(courseId);
@@ -173,6 +188,45 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
     return [];
   }, [targetType, liveSession, lesson, assignment]);
 
+  const draftStorageKey = `alder:builder-draft:${targetType}:${resolvedId}`;
+  const [localElements, setLocalElements] = useState<ActivityElement[] | null>(null);
+  const baseElementsRef = useRef<ActivityElement[]>(hydratedInitial);
+  const pendingRequestIdRef = useRef<string | null>(null);
+  const [saveStatus, setSaveStatus] = useState<SaveStatusKind>(() =>
+    getActiveMockMode() === 'offline' ? 'offline' : 'saved'
+  );
+  const [queuedChanges, setQueuedChanges] = useState(0);
+  const [autosaveError, setAutosaveError] = useState<ApiError | null>(null);
+  const [conflictInfo, setConflictInfo] = useState<{
+    base: ActivityElement[];
+    yours: ActivityElement[];
+    theirs: ActivityElement[];
+  } | null>(null);
+  const [uploadProgress, setUploadProgress] = useState<number | null>(null);
+  const [uploadFileName, setUploadFileName] = useState<string | null>(null);
+  const [uploadError, setUploadError] = useState<string | null>(null);
+
+  useEffect(() => {
+    baseElementsRef.current = hydratedInitial;
+    try {
+      const raw = localStorage.getItem(draftStorageKey);
+      if (raw) {
+        const parsed = JSON.parse(raw) as { elements?: ActivityElement[]; queued?: number };
+        if (Array.isArray(parsed.elements)) {
+          setLocalElements(parsed.elements);
+          if (parsed.queued && parsed.queued > 0) {
+            setQueuedChanges(parsed.queued);
+            setSaveStatus(isOffline ? 'offline' : 'unsaved');
+          }
+          return;
+        }
+      }
+    } catch {
+      // ignore storage failure
+    }
+    setLocalElements(null);
+  }, [draftStorageKey, targetType, resolvedId]);
+
   // Persist initial hydration once for existing lessons/assignments without visual blocks
   const didHydrateRef = useRef<string | null>(null);
   useEffect(() => {
@@ -180,14 +234,14 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
     if (didHydrateRef.current === key) return;
     if (targetType === 'lesson' && lesson && (!lesson.elements || lesson.elements.length === 0)) {
       didHydrateRef.current = key;
-      updateLessonElements(lesson.id, hydratedInitial);
+      void updateLessonElements(lesson.id, hydratedInitial);
     } else if (
       targetType === 'assignment' &&
       assignment &&
       (!assignment.elements || assignment.elements.length === 0)
     ) {
       didHydrateRef.current = key;
-      updateAssignmentElements(assignment.id, hydratedInitial);
+      void updateAssignmentElements(assignment.id, hydratedInitial);
     } else {
       didHydrateRef.current = key;
     }
@@ -202,12 +256,13 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
   ]);
 
   const currentElements: ActivityElement[] = useMemo(() => {
+    if (localElements) return localElements;
     if (targetType === 'live_class' && liveSession) return liveSession.elements;
     if (targetType === 'lesson' && lesson) return lesson.elements ?? hydratedInitial;
     if (targetType === 'assignment' && assignment)
       return assignment.elements ?? hydratedInitial;
     return [];
-  }, [targetType, liveSession, lesson, assignment, hydratedInitial]);
+  }, [localElements, targetType, liveSession, lesson, assignment, hydratedInitial]);
 
   const versions: ActivityVersion[] = useMemo(() => {
     if (targetType === 'live_class' && liveSession) return liveSession.versions;
@@ -250,27 +305,150 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
   const [dropTarget, setDropTarget] = useState<DropTargetState | null>(null);
   const [bottomDropActive, setBottomDropActive] = useState(false);
 
-  // Unified save helper
+  const persistLocalDraft = useCallback(
+    (elements: ActivityElement[], queued: number) => {
+      try {
+        localStorage.setItem(
+          draftStorageKey,
+          JSON.stringify({ elements, queued, updatedAt: Date.now() })
+        );
+      } catch {
+        // ignore quota errors
+      }
+    },
+    [draftStorageKey]
+  );
+
+  const clearLocalDraft = useCallback(() => {
+    try {
+      localStorage.removeItem(draftStorageKey);
+    } catch {
+      // ignore
+    }
+  }, [draftStorageKey]);
+
+  // Unified save helper with offline queue, autosave error handling, and conflict detection
   const saveElements = useCallback(
-    (next: ActivityElement[], saveVersionLabel?: string) => {
+    async (next: ActivityElement[], saveVersionLabel?: string, reuseRequestId?: string) => {
+      setLocalElements(next);
+      const reqId = reuseRequestId ?? generateRequestId();
+      pendingRequestIdRef.current = reqId;
+
+      if (isOffline || (typeof navigator !== 'undefined' && navigator.onLine === false) || getActiveMockMode() === 'offline') {
+        const nextQueued = queuedChanges + 1;
+        setQueuedChanges(nextQueued);
+        setSaveStatus('offline');
+        setAutosaveError(null);
+        persistLocalDraft(next, nextQueued);
+        return;
+      }
+
+      setSaveStatus('saving');
+      setAutosaveError(null);
+
+      let result: Result<void> = { ok: true, data: undefined };
       if (targetType === 'live_class' && liveSession) {
-        updateLiveSessionElements(liveSession.id, next, saveVersionLabel);
+        result = await updateLiveSessionElements(liveSession.id, next, saveVersionLabel, reqId);
       } else if (targetType === 'lesson' && lesson) {
-        updateLessonElements(lesson.id, next, { saveVersionLabel });
+        result = await updateLessonElements(lesson.id, next, { saveVersionLabel }, reqId);
       } else if (targetType === 'assignment' && assignment) {
-        updateAssignmentElements(assignment.id, next, { saveVersionLabel });
+        result = await updateAssignmentElements(assignment.id, next, { saveVersionLabel }, reqId);
+      }
+
+      if (result.ok) {
+        pendingRequestIdRef.current = null;
+        baseElementsRef.current = next;
+        setQueuedChanges(0);
+        setSaveStatus('saved');
+        setAutosaveError(null);
+        clearLocalDraft();
+      } else {
+        const apiErr = result.error;
+        const nextQueued = Math.max(1, queuedChanges + 1);
+        setQueuedChanges(nextQueued);
+        persistLocalDraft(next, nextQueued);
+
+        if (apiErr.code === 'OFFLINE' || apiErr.code === 'NETWORK_ERROR') {
+          setSaveStatus('offline');
+        } else if (apiErr.code === 'CONFLICT') {
+          setSaveStatus('error');
+          setAutosaveError(apiErr);
+          const theirs = hydratedInitial.length > 0 ? hydratedInitial : baseElementsRef.current;
+          setConflictInfo({
+            base: baseElementsRef.current,
+            yours: next,
+            theirs,
+          });
+        } else {
+          setSaveStatus('error');
+          setAutosaveError(apiErr);
+        }
       }
     },
     [
-      targetType,
-      liveSession,
-      lesson,
       assignment,
-      updateLiveSessionElements,
-      updateLessonElements,
+      clearLocalDraft,
+      hydratedInitial,
+      isOffline,
+      lesson,
+      liveSession,
+      persistLocalDraft,
+      queuedChanges,
+      targetType,
       updateAssignmentElements,
+      updateLessonElements,
+      updateLiveSessionElements,
     ]
   );
+
+  // Detect edits from another tab via BroadcastChannel and replay queued changes when back online
+  useEffect(() => {
+    const channel =
+      typeof BroadcastChannel !== 'undefined'
+        ? new BroadcastChannel(`alder-builder:${targetType}:${resolvedId}`)
+        : null;
+    if (channel) {
+      channel.onmessage = (event) => {
+        if (event.data?.type === 'saved' && localElements) {
+          setConflictInfo({
+            base: baseElementsRef.current,
+            yours: localElements,
+            theirs: Array.isArray(event.data.elements)
+              ? (event.data.elements as ActivityElement[])
+              : hydratedInitial,
+          });
+        }
+      };
+    }
+    const onOnline = () => {
+      if (localElements && queuedChanges > 0) {
+        void saveElements(localElements, undefined, pendingRequestIdRef.current ?? undefined);
+      }
+    };
+    window.addEventListener('online', onOnline);
+    return () => {
+      channel?.close();
+      window.removeEventListener('online', onOnline);
+    };
+  }, [hydratedInitial, localElements, queuedChanges, resolvedId, saveElements, targetType]);
+
+  const handleDownloadBackup = useCallback(() => {
+    const payload = {
+      title: currentTitle,
+      targetType,
+      targetId: resolvedId,
+      exportedAt: new Date().toISOString(),
+      elements: currentElements,
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${(currentTitle || 'aktivitas').toLowerCase().replace(/[^a-z0-9]+/g, '-')}-salinan.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+    pushToast('Salinan aktivitas berhasil diunduh.', 'success');
+  }, [currentElements, currentTitle, pushToast, resolvedId, targetType]);
 
   // Commit with undo history snapshot
   const commitElements = useCallback(
@@ -714,12 +892,74 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
   // Media upload
   const handleMediaFileUpload = (file: File | undefined) => {
     if (!file || !selectedElement) return;
-    if (file.size > 20 * 1024 * 1024) {
-      pushToast('Media file exceeds the 20 MB limit.', 'error');
+    setUploadError(null);
+
+    const expectedPrefix =
+      selectedElement.type === 'image'
+        ? 'image/'
+        : selectedElement.type === 'audio'
+        ? 'audio/'
+        : 'video/';
+    const expectedLabel =
+      selectedElement.type === 'image'
+        ? 'gambar (JPG, PNG, WebP)'
+        : selectedElement.type === 'audio'
+        ? 'audio (MP3, WAV, M4A)'
+        : 'video (MP4, WebM)';
+
+    if (file.type && !file.type.startsWith(expectedPrefix)) {
+      const reason = `Jenis berkas tidak sesuai untuk blok ini. Unggah berkas ${expectedLabel}.`;
+      setUploadError(reason);
+      setUploadProgress(null);
+      setUploadFileName(file.name);
+      pushToast(reason, 'error');
       return;
     }
+
+    if (file.size > 20 * 1024 * 1024) {
+      const mb = (file.size / (1024 * 1024)).toFixed(1);
+      const reason = `Ukuran berkas terlalu besar (${mb} MB). Batas maksimal unggah adalah 20 MB.`;
+      setUploadError(reason);
+      setUploadProgress(null);
+      setUploadFileName(file.name);
+      pushToast(reason, 'error');
+      return;
+    }
+
+    const activeMock = getActiveMockMode();
+    if (isOffline || activeMock === 'offline') {
+      const reason = 'Koneksi terputus sehingga berkas gagal diunggah. Periksa internet Anda lalu coba lagi.';
+      setUploadError(reason);
+      setUploadProgress(null);
+      setUploadFileName(file.name);
+      pushToast(reason, 'error');
+      return;
+    }
+    if (activeMock === 'error') {
+      const reason = 'Server penyimpanan menolak unggahan ini. Coba ulang beberapa saat lagi.';
+      setUploadError(reason);
+      setUploadProgress(null);
+      setUploadFileName(file.name);
+      pushToast(reason, 'error');
+      return;
+    }
+
+    setUploadFileName(file.name);
+    setUploadProgress(15);
     const reader = new FileReader();
+    reader.onprogress = (ev) => {
+      if (ev.lengthComputable && ev.total > 0) {
+        setUploadProgress(Math.min(95, Math.max(15, Math.round((ev.loaded / ev.total) * 100))));
+      }
+    };
+    reader.onerror = () => {
+      const reason = 'Berkas tidak dapat dibaca dari perangkat Anda. Pilih berkas lain dan coba lagi.';
+      setUploadError(reason);
+      setUploadProgress(null);
+      pushToast(reason, 'error');
+    };
     reader.onload = () => {
+      setUploadProgress(100);
       updateSelectedElement(
         {
           mediaUrl: typeof reader.result === 'string' ? reader.result : undefined,
@@ -728,29 +968,31 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
         },
         true
       );
-      pushToast(`Attached ${file.name}`, 'success');
+      pushToast(`${file.name} berhasil dilampirkan`, 'success');
+      window.setTimeout(() => {
+        setUploadProgress(null);
+      }, 900);
     };
     reader.readAsDataURL(file);
   };
 
   // Save / Publish handler
   const handleSaveSnapshot = () => {
-    saveElements(
+    void saveElements(
       currentElements,
       `Saved ${currentElements.length} block${currentElements.length === 1 ? '' : 's'}`
     );
-    pushToast('Saved visual layout & version snapshot', 'success');
   };
 
-  const handlePublishLive = () => {
+  const handlePublishLive = async () => {
     if (prePublishReport.mustFix.length > 0) {
       setShowPrePublish(true);
-      pushToast('Fix accessibility or answer-key blockers before going live.', 'error');
+      pushToast('Selesaikan semua pemeriksaan wajib sebelum menerbitkan aktivitas.', 'error');
       return;
     }
     if (liveSession) {
-      saveElements(currentElements, 'Published Live');
-      publishLiveSession(liveSession.id, 'live');
+      await saveElements(currentElements, 'Published Live');
+      await publishLiveSession(liveSession.id, 'live');
       navigate({ view: 'live_class', courseId: course!.id, sessionId: liveSession.id });
     }
   };
@@ -776,21 +1018,36 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
     }
   };
 
+  if (workspaceLoading) {
+    return (
+      <div className="max-w-5xl mx-auto px-6 py-8">
+        <LoadingSkeleton variant="detail" label="Memuat studio aktivitas" />
+      </div>
+    );
+  }
+
+  if (workspaceError && !course) {
+    return (
+      <div className="max-w-3xl mx-auto px-6 py-10">
+        <ErrorState
+          title="Studio aktivitas gagal dimuat"
+          error={workspaceError}
+          onRetry={refreshWorkspace}
+        />
+      </div>
+    );
+  }
+
   // Fallback if target not found
   if (!course || (!liveSession && !lesson && !assignment)) {
     return (
-      <div className="max-w-4xl mx-auto px-6 py-12 text-center space-y-3">
-        <p className="text-sm font-medium text-[var(--text-ink-2)]">
-          This activity could not be found.
-        </p>
-        <button
-          type="button"
-          onClick={() => navigate({ view: 'kelas' })}
-          className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-[var(--brand-action)] text-white text-xs font-semibold"
-        >
-          <ArrowLeft className="w-3.5 h-3.5" />
-          Kembali ke Kelas
-        </button>
+      <div className="max-w-3xl mx-auto px-6 py-10">
+        <NotFoundState
+          title="Aktivitas tidak ditemukan"
+          description="Sesi, materi, atau tugas yang ingin Anda sunting sudah dihapus atau tidak tersedia lagi."
+          actionLabel="Kembali ke Kelas"
+          onBack={() => navigate({ view: 'kelas' })}
+        />
       </div>
     );
   }
@@ -986,10 +1243,23 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
               </div>
             )}
 
+            <SaveStatus
+              status={saveStatus}
+              pendingCount={queuedChanges}
+              onRetry={() => {
+                void saveElements(
+                  currentElements,
+                  undefined,
+                  pendingRequestIdRef.current ?? undefined
+                );
+              }}
+              className="hidden sm:inline-flex"
+            />
+
             <button
               type="button"
               onClick={() => setShowPrePublish(true)}
-              title="Pre-publish accessibility & answer-key checks"
+              title="Pemeriksaan wajib sebelum diterbitkan"
               className={`inline-flex items-center gap-1.5 h-8 px-2.5 rounded-xl border text-[11.5px] font-semibold transition-colors whitespace-nowrap ${
                 prePublishReport.mustFix.length > 0
                   ? 'border-[var(--semantic-danger)]/30 bg-[var(--semantic-danger-tint)] text-[var(--semantic-danger)] hover:bg-[var(--semantic-danger-tint)]/70'
@@ -997,7 +1267,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
               }`}
             >
               <ShieldCheck className="w-3.5 h-3.5" />
-              <span className="hidden xl:inline">Checks</span>
+              <span className="hidden xl:inline">Pemeriksaan</span>
               {prePublishReport.mustFix.length > 0 && (
                 <span className="font-mono-tabular">{prePublishReport.mustFix.length}</span>
               )}
@@ -1006,7 +1276,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
             <button
               type="button"
               onClick={() => setShowVersions(true)}
-              title="Version history"
+              title="Riwayat versi"
               className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[11.5px] font-semibold text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)] transition-colors whitespace-nowrap"
             >
               <History className="w-3.5 h-3.5" />
@@ -1021,21 +1291,82 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
               className="inline-flex items-center gap-1.5 h-8 px-3 rounded-xl bg-[var(--control-dark)] dark:bg-[var(--bg-surface-3)] dark:border dark:border-[var(--border-strong)] hover:bg-[var(--control-dark-hover)] dark:hover:bg-[var(--bg-surface-2)] text-[var(--on-control-dark)] text-[11.5px] font-semibold transition-colors whitespace-nowrap"
             >
               <Save className="w-3.5 h-3.5" />
-              <span>Save</span>
+              <span>Simpan</span>
             </button>
 
             {targetType === 'live_class' && liveSession && (
               <button
                 type="button"
                 onClick={handlePublishLive}
-                className="inline-flex items-center gap-1.5 h-8 px-3 rounded-xl bg-[var(--semantic-success-solid)] hover:bg-[var(--semantic-success-solid-hover)] text-[var(--on-success-solid)] text-[11.5px] font-semibold shadow-[0_6px_16px_rgba(34,197,94,0.28)] transition-colors whitespace-nowrap"
+                disabled={prePublishReport.mustFix.length > 0}
+                title={
+                  prePublishReport.mustFix.length > 0
+                    ? `Belum dapat diterbitkan: ada ${prePublishReport.mustFix.length} item pemeriksaan yang wajib dilengkapi.`
+                    : 'Terbitkan aktivitas ke kelas'
+                }
+                aria-disabled={prePublishReport.mustFix.length > 0}
+                className="inline-flex items-center gap-1.5 h-8 px-3 rounded-xl bg-[var(--semantic-success-solid)] hover:bg-[var(--semantic-success-solid-hover)] disabled:opacity-50 disabled:cursor-not-allowed text-[var(--on-success-solid)] text-[11.5px] font-semibold shadow-[0_6px_16px_rgba(34,197,94,0.28)] transition-colors whitespace-nowrap"
               >
                 <Play className="w-3.5 h-3.5" />
-                <span>Go Live</span>
+                <span>Terbitkan</span>
               </button>
             )}
           </div>
         </header>
+
+        {(isOffline || queuedChanges > 0 || saveStatus === 'offline') && (
+          <div className="px-3.5 py-2 border-b border-[var(--border-subtle)] bg-[var(--bg-canvas)] shrink-0">
+            <OfflineBanner
+              visible={isOffline || saveStatus === 'offline' || queuedChanges > 0}
+              queuedCount={queuedChanges}
+              onRetrySync={() => {
+                void saveElements(
+                  currentElements,
+                  undefined,
+                  pendingRequestIdRef.current ?? undefined
+                );
+              }}
+            />
+          </div>
+        )}
+
+        {autosaveError && (
+          <div
+            role="alert"
+            aria-live="assertive"
+            className="px-3.5 py-2.5 border-b border-[var(--semantic-danger)]/30 bg-[var(--semantic-danger-tint)] flex flex-wrap items-center justify-between gap-2 text-xs shrink-0"
+          >
+            <div className="flex items-center gap-2 text-[var(--semantic-danger)] font-medium">
+              <AlertTriangle className="w-4 h-4 shrink-0" aria-hidden="true" />
+              <span>
+                Penyimpanan otomatis gagal. Perubahan tetap tersimpan di peramban ini agar tidak hilang.
+              </span>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={handleDownloadBackup}
+                className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full border border-[var(--semantic-danger)]/40 bg-[var(--bg-surface)] text-[var(--text-ink)] font-semibold hover:bg-[var(--bg-surface-2)]"
+              >
+                <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                Unduh salinan
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  void saveElements(
+                    currentElements,
+                    undefined,
+                    pendingRequestIdRef.current ?? undefined
+                  );
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[var(--semantic-danger-solid)] text-[var(--on-danger-solid)] font-semibold"
+              >
+                Coba lagi
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* ============================================================
             3-PANE STUDIO WORKSPACE
@@ -1949,8 +2280,31 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                               />
                             </div>
                             <p className="text-[11px] font-mono-tabular text-[var(--text-ink-3)] truncate">
-                              {selectedElement.mediaName ?? 'No file attached'}
+                              {selectedElement.mediaName ?? 'Belum ada berkas terlampir'}
                             </p>
+                            {uploadProgress !== null && (
+                              <div className="space-y-1" role="progressbar" aria-valuenow={uploadProgress} aria-valuemin={0} aria-valuemax={100}>
+                                <div className="flex items-center justify-between text-[11px] text-[var(--text-ink-2)] font-medium">
+                                  <span className="truncate">{uploadFileName ?? 'Mengunggah berkas...'}</span>
+                                  <span className="font-mono-tabular shrink-0">{uploadProgress}%</span>
+                                </div>
+                                <div className="h-1.5 w-full rounded-full bg-[var(--bg-surface-3)] overflow-hidden">
+                                  <div
+                                    className="h-full bg-[var(--brand-action)] transition-all duration-200"
+                                    style={{ width: `${uploadProgress}%` }}
+                                  />
+                                </div>
+                              </div>
+                            )}
+                            {uploadError && (
+                              <div
+                                role="alert"
+                                className="p-2.5 rounded-xl bg-[var(--semantic-danger-tint)] border border-[var(--semantic-danger)]/35 text-[11px] text-[var(--semantic-danger)] flex items-start gap-2"
+                              >
+                                <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" aria-hidden="true" />
+                                <span>{uploadError}</span>
+                              </div>
+                            )}
                             {selectedElement.type === 'image' && (
                               <div>
                                 <label className="block font-semibold text-[var(--text-ink-2)] mb-1">
@@ -2563,70 +2917,101 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
         <div className="fixed inset-0 z-50 bg-[var(--scrim)] backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-[var(--bg-surface)] rounded-[24px] shadow-2xl max-w-lg w-full overflow-hidden">
             <div className="px-5 py-4 border-b border-[var(--border-subtle)] flex items-center justify-between">
-              <h3 className="text-sm font-bold text-[var(--text-ink)]">Pre-Publish Check</h3>
+              <h3 className="text-sm font-bold text-[var(--text-ink)]">Pemeriksaan Sebelum Terbit</h3>
               <button
                 type="button"
                 onClick={() => setShowPrePublish(false)}
+                aria-label="Tutup pemeriksaan sebelum terbit"
                 className="w-8 h-8 rounded-full bg-[var(--bg-canvas)] hover:bg-[var(--border-strong)]/70 flex items-center justify-center text-[var(--text-ink-3)]"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <div className="p-5 space-y-4 max-h-[65vh] overflow-y-auto text-xs">
+            <div className="p-5 space-y-4 max-h-[60vh] overflow-y-auto text-xs">
               <div className="space-y-2">
                 <p className="font-semibold text-[var(--semantic-danger)]">
-                  Must Fix ({prePublishReport.mustFix.length})
+                  Wajib diperbaiki ({prePublishReport.mustFix.length})
                 </p>
                 {prePublishReport.mustFix.length === 0 ? (
                   <p className="text-[var(--semantic-success)] flex items-center gap-1.5 font-medium">
                     <CheckCircle2 className="w-4 h-4 text-[var(--semantic-success)]" />
-                    Zero blockers - ready for students!
+                    Semua pemeriksaan wajib lolos dan siap diterbitkan untuk mahasiswa.
                   </p>
                 ) : (
                   prePublishReport.mustFix.map((m, idx) => (
-                    <button
+                    <div
                       key={idx}
-                      type="button"
-                      onClick={() => {
-                        setSelectedId(m.elementId);
-                        setShowRightPanel(true);
-                        setInspectorTab('content');
-                        setShowPrePublish(false);
-                      }}
-                      className="w-full text-left p-3 rounded-2xl bg-[var(--semantic-danger-tint)] border border-[var(--semantic-danger)]/30 hover:bg-[var(--semantic-danger-tint)]/70 transition-colors"
+                      className="p-3 rounded-2xl bg-[var(--semantic-danger-tint)] border border-[var(--semantic-danger)]/30 flex items-start justify-between gap-3"
                     >
-                      <p className="font-semibold text-[var(--semantic-danger)]">{m.title}</p>
-                      <p className="text-[var(--semantic-danger)] mt-0.5">{m.issue}</p>
-                    </button>
+                      <div className="min-w-0">
+                        <p className="font-semibold text-[var(--semantic-danger)]">{m.title}</p>
+                        <p className="text-[var(--semantic-danger)] mt-0.5">{m.issue}</p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedId(m.elementId);
+                          setShowRightPanel(true);
+                          setInspectorTab('content');
+                          setShowPrePublish(false);
+                        }}
+                        className="shrink-0 px-2.5 py-1 rounded-full bg-[var(--bg-surface)] border border-[var(--semantic-danger)]/40 text-[11px] font-semibold text-[var(--semantic-danger)] hover:bg-[var(--bg-surface-2)]"
+                      >
+                        Lompat ke blok
+                      </button>
+                    </div>
                   ))
                 )}
               </div>
 
               <div className="space-y-2">
                 <p className="font-semibold text-[var(--semantic-warning)]">
-                  Suggestions ({prePublishReport.suggestions.length})
+                  Saran tambahan ({prePublishReport.suggestions.length})
                 </p>
                 {prePublishReport.suggestions.length === 0 ? (
-                  <p className="text-[var(--text-ink-3)]">All pacing guides and explanations look complete.</p>
+                  <p className="text-[var(--text-ink-3)]">Semua panduan durasi dan penjelasan sudah lengkap.</p>
                 ) : (
                   prePublishReport.suggestions.map((s, idx) => (
-                    <button
+                    <div
                       key={idx}
-                      type="button"
-                      onClick={() => {
-                        setSelectedId(s.elementId);
-                        setShowRightPanel(true);
-                        setInspectorTab('grading');
-                        setShowPrePublish(false);
-                      }}
-                      className="w-full text-left p-3 rounded-2xl bg-[var(--semantic-warning-tint)] border border-[var(--semantic-warning)]/30 hover:bg-[var(--semantic-warning-tint)]/60 transition-colors"
+                      className="p-3 rounded-2xl bg-[var(--semantic-warning-tint)] border border-[var(--semantic-warning)]/30 flex items-start justify-between gap-3"
                     >
-                      <p className="font-semibold text-[var(--semantic-warning)]">{s.title}</p>
-                      <p className="text-[var(--semantic-warning)] mt-0.5">{s.tip}</p>
-                    </button>
+                      <div className="min-w-0">
+                        <p className="font-semibold text-[var(--semantic-warning)]">{s.title}</p>
+                        <p className="text-[var(--semantic-warning)] mt-0.5">{s.tip}</p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedId(s.elementId);
+                          setShowRightPanel(true);
+                          setInspectorTab('grading');
+                          setShowPrePublish(false);
+                        }}
+                        className="shrink-0 px-2.5 py-1 rounded-full bg-[var(--bg-surface)] border border-[var(--semantic-warning)]/40 text-[11px] font-semibold text-[var(--semantic-warning)] hover:bg-[var(--bg-surface-2)]"
+                      >
+                        Lompat ke blok
+                      </button>
+                    </div>
                   ))
                 )}
               </div>
+            </div>
+            <div className="px-5 py-3.5 border-t border-[var(--border-subtle)] bg-[var(--bg-surface-2)] flex flex-wrap items-center justify-between gap-2">
+              <p className="text-[11px] text-[var(--text-ink-2)]">
+                {prePublishReport.mustFix.length > 0
+                  ? `Terbitkan dinonaktifkan karena masih ada ${prePublishReport.mustFix.length} masalah wajib diperbaiki.`
+                  : 'Semua persyaratan terpenuhi dan siap diterbitkan.'}
+              </p>
+              <button
+                type="button"
+                onClick={handlePublishLive}
+                disabled={prePublishReport.mustFix.length > 0 || targetType !== 'live_class' || !liveSession}
+                className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full bg-[var(--semantic-success-solid)] text-[var(--on-success-solid)] text-xs font-semibold disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                <Play className="w-3.5 h-3.5" aria-hidden="true" />
+                Terbitkan
+              </button>
             </div>
           </div>
         </div>
@@ -2736,6 +3121,57 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
             </div>
           </div>
         </div>
+      )}
+
+      {conflictInfo && (
+        <ConflictDialog
+          open={Boolean(conflictInfo)}
+          title="Aktivitas diubah di sesi atau tab lain"
+          description="Terdapat perubahan berbeda antara draf Anda dan versi terbaru di server. Pilih perubahan yang ingin dipertahankan."
+          fields={(() => {
+            const ids = Array.from(
+              new Set([
+                ...conflictInfo.yours.map((e) => e.id),
+                ...conflictInfo.theirs.map((e) => e.id),
+              ])
+            );
+            const result: ConflictField[] = [];
+            ids.forEach((id, idx) => {
+              const baseEl = conflictInfo.base.find((e) => e.id === id);
+              const yoursEl = conflictInfo.yours.find((e) => e.id === id);
+              const theirsEl = conflictInfo.theirs.find((e) => e.id === id);
+              const blockName = yoursEl?.title ?? theirsEl?.title ?? `Blok ${idx + 1}`;
+              result.push({
+                id: `${id}::instruction`,
+                label: `${blockName} (Instruksi)`,
+                base: baseEl?.instruction ?? '',
+                yours: yoursEl?.instruction ?? '',
+                theirs: theirsEl?.instruction ?? '',
+              });
+              if ((yoursEl?.title ?? '') !== (theirsEl?.title ?? '')) {
+                result.push({
+                  id: `${id}::title`,
+                  label: `${blockName} (Judul)`,
+                  base: baseEl?.title ?? '',
+                  yours: yoursEl?.title ?? '',
+                  theirs: theirsEl?.title ?? '',
+                });
+              }
+            });
+            return result;
+          })()}
+          onCancel={() => setConflictInfo(null)}
+          onMergeAndSave={async (resolved) => {
+            const merged = conflictInfo.yours.map((el) => ({
+              ...el,
+              instruction: resolved[`${el.id}::instruction`] ?? el.instruction,
+              title: resolved[`${el.id}::title`] ?? el.title,
+            }));
+            setConflictInfo(null);
+            await saveElements(merged, 'Hasil penggabungan konflik');
+            pushToast('Perubahan berhasil digabungkan dan disimpan.', 'success');
+          }}
+        />
       )}
     </div>
   );
