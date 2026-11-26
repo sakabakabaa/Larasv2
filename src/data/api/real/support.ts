@@ -1,0 +1,139 @@
+import { swrCache } from '../cache';
+import { rawApiRequest, safeApiCall } from '../http';
+import { SupportApi, SupportConversation, ChatThreadView, paginateArray } from '../types';
+
+export function createRealSupportApi(): SupportApi {
+  return {
+    guestStart(nim, message, requestId) {
+      return safeApiCall(() =>
+        rawApiRequest('/api/support/guest/start', {
+          method: 'POST',
+          body: { nim, message },
+          requestId,
+        })
+      );
+    },
+    guestPoll(ref, token) {
+      return safeApiCall(() =>
+        rawApiRequest(`/api/support/guest/poll?ref=${encodeURIComponent(ref)}`, {
+          headers: { 'X-Support-Token': token },
+        })
+      );
+    },
+    guestMessage(session, message, requestId) {
+      return safeApiCall(() =>
+        rawApiRequest('/api/support/guest/message', {
+          method: 'POST',
+          body: { ...session, message },
+          requestId,
+        })
+      );
+    },
+    listInbox(params) {
+      return safeApiCall(async () => {
+        const res = await rawApiRequest<{
+          conversations: SupportConversation[];
+          maxActiveLimit: number;
+        }>('/api/support/inbox');
+        const paged = paginateArray(res.conversations ?? [], params);
+        return {
+          ...paged,
+          conversations: res.conversations ?? [],
+          maxActiveLimit: res.maxActiveLimit,
+        };
+      });
+    },
+    inboxAction(conversationId, action, requestId) {
+      return safeApiCall(async () => {
+        await rawApiRequest(`/api/support/inbox/${encodeURIComponent(conversationId)}/action`, {
+          method: 'POST',
+          body: { action },
+          requestId,
+        });
+        swrCache.invalidate('support:');
+        return { ok: true };
+      });
+    },
+    inboxReply(conversationId, body, requestId) {
+      return safeApiCall(async () => {
+        await rawApiRequest(`/api/support/inbox/${encodeURIComponent(conversationId)}/reply`, {
+          method: 'POST',
+          body: { body },
+          requestId,
+        });
+        swrCache.invalidate('support:');
+        return { ok: true };
+      });
+    },
+    inboxResetLink(conversationId, requestId) {
+      return safeApiCall(() =>
+        rawApiRequest(`/api/support/inbox/${encodeURIComponent(conversationId)}/reset-link`, {
+          method: 'POST',
+          requestId,
+        })
+      );
+    },
+    reportProblem(payload, requestId) {
+      return safeApiCall(async () => {
+        await rawApiRequest('/api/support/report', {
+          method: 'POST',
+          body: payload,
+          requestId,
+        });
+        return { ok: true };
+      });
+    },
+    listChatThreads(params) {
+      return safeApiCall(async () => {
+        const res = await rawApiRequest<{
+          threads: ChatThreadView[];
+          contacts: any[];
+          onlineUserIds: string[];
+        }>('/api/chat/threads');
+        const paged = paginateArray(res.threads ?? [], params);
+        return {
+          ...paged,
+          threads: res.threads ?? [],
+          contacts: res.contacts ?? [],
+          onlineUserIds: res.onlineUserIds ?? [],
+        };
+      });
+    },
+    markChatRead(threadId, requestId) {
+      return safeApiCall(async () => {
+        await rawApiRequest(`/api/chat/threads/${encodeURIComponent(threadId)}/read`, {
+          method: 'POST',
+          requestId,
+        });
+        return { ok: true };
+      });
+    },
+    startDm(targetUserId, requestId) {
+      return safeApiCall(() =>
+        rawApiRequest('/api/chat/dm', {
+          method: 'POST',
+          body: { targetUserId },
+          requestId,
+        })
+      );
+    },
+    sendChatMessage(threadId, payload, requestId) {
+      return safeApiCall(() =>
+        rawApiRequest(`/api/chat/threads/${encodeURIComponent(threadId)}/messages`, {
+          method: 'POST',
+          body: payload,
+          requestId,
+        })
+      );
+    },
+    sendChatResetLink(threadId, postInChat, requestId) {
+      return safeApiCall(() =>
+        rawApiRequest(`/api/chat/threads/${encodeURIComponent(threadId)}/reset-link`, {
+          method: 'POST',
+          body: { postInChat },
+          requestId,
+        })
+      );
+    },
+  };
+}
