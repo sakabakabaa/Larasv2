@@ -12,7 +12,6 @@ import { LinkedInChatWindow } from './chat/LinkedInChatWindow';
 import {
   DockedWindowState,
   FOCUS_RING,
-  ResetBannerState,
   ThreadDraft,
   TypingUser,
   getInitials,
@@ -43,8 +42,6 @@ export interface MessagingDockProps {
   sendingByThread: Record<string, boolean>;
   sendErrorByThread: Record<string, unknown | null>;
   sendCooldownMs: number;
-  issuingResetThreadId: string | null;
-  resetBanner: ResetBannerState | null;
   newDmOpen: boolean;
   isThreadCounterpartOnline: (thread: ChatThreadView) => boolean;
   renderThreadList: (openThreadIds: string[], collapseDock: () => void) => React.ReactNode;
@@ -55,10 +52,6 @@ export interface MessagingDockProps {
   onSend: (threadId: string) => void;
   onToggleReaction: (threadId: string, messageId: string, emoji: string) => void;
   onOpenLightbox: (att: ChatAttachment) => void;
-  onIssueResetLink: (threadId: string) => void;
-  onCopyResetLink: () => void;
-  onSendResetInChat: (threadId: string) => void;
-  onDismissResetBanner: () => void;
   onOpenCourse: (courseId: string) => void;
   onToastError: (msg: string) => void;
 }
@@ -99,8 +92,6 @@ export const MessagingDock = forwardRef<MessagingDockHandle, MessagingDockProps>
       sendingByThread,
       sendErrorByThread,
       sendCooldownMs,
-      issuingResetThreadId,
-      resetBanner,
       newDmOpen,
       isThreadCounterpartOnline,
       renderThreadList,
@@ -111,10 +102,6 @@ export const MessagingDock = forwardRef<MessagingDockHandle, MessagingDockProps>
       onSend,
       onToggleReaction,
       onOpenLightbox,
-      onIssueResetLink,
-      onCopyResetLink,
-      onSendResetInChat,
-      onDismissResetBanner,
       onOpenCourse,
       onToastError,
     },
@@ -227,8 +214,6 @@ export const MessagingDock = forwardRef<MessagingDockHandle, MessagingDockProps>
               sending={Boolean(sendingByThread[win.threadId])}
               sendError={sendErrorByThread[win.threadId] ?? null}
               sendCooldownMs={sendCooldownMs}
-              issuingReset={issuingResetThreadId === win.threadId}
-              resetBanner={resetBanner}
               onToggleMinimize={() => toggleMinimizeWindow(thread)}
               onToggleExpand={() => toggleExpandWindow(win.threadId)}
               onClose={() => closeThreadWindow(win.threadId)}
@@ -239,10 +224,6 @@ export const MessagingDock = forwardRef<MessagingDockHandle, MessagingDockProps>
                 onToggleReaction(win.threadId, messageId, emoji)
               }
               onOpenLightbox={onOpenLightbox}
-              onIssueResetLink={() => onIssueResetLink(win.threadId)}
-              onCopyResetLink={onCopyResetLink}
-              onSendResetInChat={() => onSendResetInChat(win.threadId)}
-              onDismissResetBanner={onDismissResetBanner}
               onOpenCourse={onOpenCourse}
               onToastError={onToastError}
             />

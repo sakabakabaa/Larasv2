@@ -13,7 +13,6 @@ import { ChatConversationBody } from './ChatConversationBody';
 import {
   DockedWindowState,
   FOCUS_RING,
-  ResetBannerState,
   ThreadDraft,
   TypingUser,
   getInitials,
@@ -30,8 +29,6 @@ interface LinkedInChatWindowProps {
   sending: boolean;
   sendError: unknown | null;
   sendCooldownMs: number;
-  issuingReset: boolean;
-  resetBanner: ResetBannerState | null;
   onToggleMinimize: () => void;
   onToggleExpand: () => void;
   onClose: () => void;
@@ -40,10 +37,6 @@ interface LinkedInChatWindowProps {
   onSend: () => void;
   onToggleReaction: (messageId: string, emoji: string) => void;
   onOpenLightbox: (att: ChatAttachment) => void;
-  onIssueResetLink: () => void;
-  onCopyResetLink: () => void;
-  onSendResetInChat: () => void;
-  onDismissResetBanner: () => void;
   onOpenCourse: (courseId: string) => void;
   onToastError: (msg: string) => void;
 }
@@ -59,8 +52,6 @@ export const LinkedInChatWindow: React.FC<LinkedInChatWindowProps> = ({
   sending,
   sendError,
   sendCooldownMs,
-  issuingReset,
-  resetBanner,
   onToggleMinimize,
   onToggleExpand,
   onClose,
@@ -69,10 +60,6 @@ export const LinkedInChatWindow: React.FC<LinkedInChatWindowProps> = ({
   onSend,
   onToggleReaction,
   onOpenLightbox,
-  onIssueResetLink,
-  onCopyResetLink,
-  onSendResetInChat,
-  onDismissResetBanner,
   onOpenCourse,
   onToastError,
 }) => {
@@ -199,17 +186,11 @@ export const LinkedInChatWindow: React.FC<LinkedInChatWindowProps> = ({
           sending={sending}
           sendError={sendError}
           sendCooldownMs={sendCooldownMs}
-          issuingReset={issuingReset}
-          resetBanner={resetBanner}
           onDraftChange={onDraftChange}
           onTypingChange={onTypingChange}
           onSend={onSend}
           onToggleReaction={onToggleReaction}
           onOpenLightbox={onOpenLightbox}
-          onIssueResetLink={onIssueResetLink}
-          onCopyResetLink={onCopyResetLink}
-          onSendResetInChat={onSendResetInChat}
-          onDismissResetBanner={onDismissResetBanner}
           onOpenCourse={onOpenCourse}
           onToastError={onToastError}
         />

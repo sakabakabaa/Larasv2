@@ -2,15 +2,20 @@ import React, { useState } from 'react';
 import { CheckCircle2, MessageCircle, Plus, Send } from 'lucide-react';
 import { useLMS } from '../context/LMSContext';
 import { Course } from '../types/lms';
+import { ForbiddenState } from './states';
 
 export const CourseQATab: React.FC<{ course: Course }> = ({ course }) => {
-  const { role, qaPosts, addQuestion, addReply, toggleVerifyReply } = useLMS();
+  const { role, qaPosts, addQuestion, addReply, toggleVerifyReply, navigate } = useLMS();
   const posts = qaPosts.filter((p) => p.courseId === course.id);
 
   const [askOpen, setAskOpen] = useState(false);
   const [title, setTitle] = useState('');
   const [body, setBody] = useState('');
   const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({});
+
+  if (role === 'admin') {
+    return <ForbiddenState onBack={() => navigate({ view: 'beranda' })} />;
+  }
 
   const handleAsk = (e: React.FormEvent) => {
     e.preventDefault();

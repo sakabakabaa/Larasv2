@@ -77,7 +77,7 @@ export const AccountGuards: React.FC = () => {
             </button>
           </div>
           <p className="text-sm text-[var(--text-ink-2)]">
-            Because your account was activated from the course roster (or reset by your lecturer),
+            Because your account was activated from the course roster (or reset by an administrator),
             please choose a new password before continuing.
           </p>
           {pwError && (

@@ -30,6 +30,7 @@ import { CourseFile, CourseFileKind, CourseFolder, FileTagColor } from '../types
 import { api, generateRequestId, unwrapResult } from '../data/api';
 import { FINDER_TAGS, getTagMeta, MacFileIcon, MacFolderIcon } from './FinderIcons';
 import { CourseFilesMobile, useIsDesktopLg } from './CourseFilesMobile';
+import { ForbiddenState } from './states';
 
 interface CourseFilesViewProps {
   filterCourseId?: string;
@@ -106,6 +107,7 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
     restoreFileVersion,
     toggleFileAIContext,
     setFileAISuggestions,
+    navigate,
     pushToast,
   } = useLMS();
 
@@ -591,6 +593,14 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
     : 'max-w-[1380px] mx-auto px-4 sm:px-6 py-5 space-y-4';
 
   const windowHeightClass = embedded ? 'min-h-[580px] h-[660px]' : 'min-h-[600px] h-[calc(100vh-7rem)]';
+
+  if (role === 'admin') {
+    return (
+      <div className="max-w-3xl mx-auto px-5 sm:px-8 pt-6">
+        <ForbiddenState onBack={() => navigate({ view: 'beranda' })} />
+      </div>
+    );
+  }
 
   if (!isDesktop) {
     return (

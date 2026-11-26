@@ -53,25 +53,37 @@ export const CommandPalette: React.FC = () => {
     const q = query.trim().toLowerCase();
     const out: SearchResult[] = [];
 
-    const navShortcuts: { id: string; label: string; meta: string; onSelect: () => void }[] = [
-      { id: 'nav-beranda', label: 'Beranda', meta: 'Ringkasan hari ini & tugas', onSelect: () => navigate({ view: 'beranda' }) },
-      { id: 'nav-kelas', label: 'Kelas', meta: 'Daftar mata kuliah', onSelect: () => navigate({ view: 'kelas' }) },
-      { id: 'nav-kalender', label: 'Kalender Jadwal', meta: 'Jadwal gabungan semua kelas', onSelect: () => navigate({ view: 'kelas', showCalendar: true }) },
-      { id: 'nav-tugas', label: 'Tugas', meta: 'Daftar tugas lintas kelas', onSelect: () => navigate({ view: 'tugas' }) },
-      ...(role === 'dosen'
+    const navShortcuts: { id: string; label: string; meta: string; onSelect: () => void }[] =
+      role === 'admin'
         ? [
+            { id: 'nav-beranda', label: 'Beranda', meta: 'Ringkasan operasional admin', onSelect: () => navigate({ view: 'beranda' }) },
+            { id: 'nav-dukungan', label: 'Dukungan', meta: 'Kotak masuk tiket bantuan & reset tamu', onSelect: () => navigate({ view: 'dukungan' }) },
+            { id: 'nav-pengguna', label: 'Pengguna', meta: 'Aktivasi roster NIM & direktori akun', onSelect: () => navigate({ view: 'pengguna' }) },
+            { id: 'nav-ai-providers', label: 'AI & Penyedia', meta: 'Konfigurasi provider, model, & routing AI', onSelect: () => navigate({ view: 'ai_providers' }) },
+            { id: 'nav-audit', label: 'Audit', meta: 'Log audit global seluruh platform', onSelect: () => navigate({ view: 'audit' }) },
+            { id: 'nav-galat', label: 'Galat', meta: 'Ringkasan telemetri & galat klien (P4)', onSelect: () => navigate({ view: 'galat' }) },
+            { id: 'nav-settings', label: 'Pengaturan', meta: 'Profil, bahasa, & keamanan akun', onSelect: () => navigate({ view: 'settings' }) },
+          ]
+        : role === 'dosen'
+        ? [
+            { id: 'nav-beranda', label: 'Beranda', meta: 'Ringkasan hari ini & tugas', onSelect: () => navigate({ view: 'beranda' }) },
+            { id: 'nav-kelas', label: 'Kelas', meta: 'Daftar mata kuliah', onSelect: () => navigate({ view: 'kelas' }) },
+            { id: 'nav-kalender', label: 'Kalender Jadwal', meta: 'Jadwal gabungan semua kelas', onSelect: () => navigate({ view: 'kelas', showCalendar: true }) },
+            { id: 'nav-tugas', label: 'Tugas', meta: 'Daftar tugas lintas kelas', onSelect: () => navigate({ view: 'tugas' }) },
             { id: 'nav-nilai', label: 'Perlu dinilai', meta: 'Antrean koreksi tugas dosen', onSelect: () => navigate({ view: 'tugas', tab: 'perlu_dinilai' }) },
             { id: 'nav-berkas', label: 'Berkas', meta: 'Pustaka materi & dokumen', onSelect: () => navigate({ view: 'berkas' }) },
-            { id: 'nav-inbox', label: 'Inbox', meta: 'Percakapan bantuan mahasiswa', onSelect: () => navigate({ view: 'inbox' }) },
             { id: 'nav-asisten', label: 'Asisten AI', meta: 'Buka panel Asisten draf RPS & tugas', onSelect: () => setAssistantOpen(true) },
             { id: 'nav-wawasan', label: 'Wawasan (Analitik & Riset)', meta: 'Analitik capaian & ekspor riset', onSelect: () => navigate({ view: 'wawasan' }) },
           ]
         : [
+            { id: 'nav-beranda', label: 'Beranda', meta: 'Ringkasan hari ini & tugas', onSelect: () => navigate({ view: 'beranda' }) },
+            { id: 'nav-kelas', label: 'Kelas', meta: 'Daftar mata kuliah', onSelect: () => navigate({ view: 'kelas' }) },
+            { id: 'nav-kalender', label: 'Kalender Jadwal', meta: 'Jadwal gabungan semua kelas', onSelect: () => navigate({ view: 'kelas', showCalendar: true }) },
+            { id: 'nav-tugas', label: 'Tugas', meta: 'Daftar tugas lintas kelas', onSelect: () => navigate({ view: 'tugas' }) },
             { id: 'nav-latihan', label: 'Latihan', meta: 'Latihan mandiri mahasiswa', onSelect: () => navigate({ view: 'latihan' }) },
             { id: 'nav-berkas', label: 'Berkas', meta: 'Pustaka materi & dokumen', onSelect: () => navigate({ view: 'berkas' }) },
             { id: 'nav-nilaisaya', label: 'Ringkasan Nilai', meta: 'Nilai tugas semua kelas', onSelect: () => navigate({ view: 'tugas', tab: 'nilai' }) },
-          ]),
-    ];
+          ];
 
     for (const item of navShortcuts) {
       if (!q || `${item.label} ${item.meta}`.toLowerCase().includes(q)) {
@@ -85,65 +97,67 @@ export const CommandPalette: React.FC = () => {
       }
     }
 
-    for (const c of courses) {
-      if (!q || `${c.code} ${c.title} ${c.semester}`.toLowerCase().includes(q)) {
-        out.push({
-          id: `c-${c.id}`,
-          label: `${c.code} · ${c.title}`,
-          meta: `${c.semester} · ${c.scheduleLabel}`,
-          kind: 'Kelas',
-          onSelect: () => navigate({ view: 'course', courseId: c.id, tab: 'ringkasan' }),
-        });
-      }
-    }
-
-    for (const ls of liveSessions) {
-      if (!q || ls.title.toLowerCase().includes(q)) {
-        out.push({
-          id: `ls-${ls.id}`,
-          label: ls.title,
-          meta: `${ls.scheduledDate} · ${ls.startTime} (${ls.status})`,
-          kind: 'Kelas Langsung',
-          onSelect: () => navigate({ view: 'live_class', courseId: ls.courseId, sessionId: ls.id }),
-        });
-      }
-    }
-
-    for (const a of assignments) {
-      if (!q || `${a.title} ${a.category}`.toLowerCase().includes(q)) {
-        out.push({
-          id: `a-${a.id}`,
-          label: a.title,
-          meta: `${a.category} · Due ${a.dueDate} · ${a.points} pts`,
-          kind: 'Tugas',
-          onSelect: () => navigate({ view: 'assignment', courseId: a.courseId, assignmentId: a.id }),
-        });
-      }
-    }
-
-    for (const l of lessons) {
-      if (!q || `${l.title} ${l.topic}`.toLowerCase().includes(q)) {
-        out.push({
-          id: `l-${l.id}`,
-          label: l.title,
-          meta: `Week ${l.week} · ${l.topic}`,
-          kind: 'Materi',
-          onSelect: () =>
-            navigate({ view: 'course', courseId: l.courseId, tab: 'ringkasan', openLessonId: l.id }),
-        });
-      }
-    }
-
-    if (role === 'dosen') {
-      for (const s of students) {
-        if (!q || `${s.name} ${s.nim} ${s.email}`.toLowerCase().includes(q)) {
+    if (role !== 'admin') {
+      for (const c of courses) {
+        if (!q || `${c.code} ${c.title} ${c.semester}`.toLowerCase().includes(q)) {
           out.push({
-            id: `s-${s.id}`,
-            label: `${s.name} (${s.nim})`,
-            meta: `${s.major} · Lang: ${s.language.toUpperCase()}`,
-            kind: 'Mahasiswa',
-            onSelect: () => navigate({ view: 'course', courseId: courses[0]?.id ?? 'crs-data', tab: 'mahasiswa' }),
+            id: `c-${c.id}`,
+            label: `${c.code} · ${c.title}`,
+            meta: `${c.semester} · ${c.scheduleLabel}`,
+            kind: 'Kelas',
+            onSelect: () => navigate({ view: 'course', courseId: c.id, tab: 'ringkasan' }),
           });
+        }
+      }
+
+      for (const ls of liveSessions) {
+        if (!q || ls.title.toLowerCase().includes(q)) {
+          out.push({
+            id: `ls-${ls.id}`,
+            label: ls.title,
+            meta: `${ls.scheduledDate} · ${ls.startTime} (${ls.status})`,
+            kind: 'Kelas Langsung',
+            onSelect: () => navigate({ view: 'live_class', courseId: ls.courseId, sessionId: ls.id }),
+          });
+        }
+      }
+
+      for (const a of assignments) {
+        if (!q || `${a.title} ${a.category}`.toLowerCase().includes(q)) {
+          out.push({
+            id: `a-${a.id}`,
+            label: a.title,
+            meta: `${a.category} · Due ${a.dueDate} · ${a.points} pts`,
+            kind: 'Tugas',
+            onSelect: () => navigate({ view: 'assignment', courseId: a.courseId, assignmentId: a.id }),
+          });
+        }
+      }
+
+      for (const l of lessons) {
+        if (!q || `${l.title} ${l.topic}`.toLowerCase().includes(q)) {
+          out.push({
+            id: `l-${l.id}`,
+            label: l.title,
+            meta: `Week ${l.week} · ${l.topic}`,
+            kind: 'Materi',
+            onSelect: () =>
+              navigate({ view: 'course', courseId: l.courseId, tab: 'ringkasan', openLessonId: l.id }),
+          });
+        }
+      }
+
+      if (role === 'dosen') {
+        for (const s of students) {
+          if (!q || `${s.name} ${s.nim} ${s.email}`.toLowerCase().includes(q)) {
+            out.push({
+              id: `s-${s.id}`,
+              label: `${s.name} (${s.nim})`,
+              meta: `${s.major} · Lang: ${s.language.toUpperCase()}`,
+              kind: 'Mahasiswa',
+              onSelect: () => navigate({ view: 'course', courseId: courses[0]?.id ?? 'crs-data', tab: 'mahasiswa' }),
+            });
+          }
         }
       }
     }
@@ -191,7 +205,11 @@ export const CommandPalette: React.FC = () => {
                 setSearchOpen(false);
               }
             }}
-            placeholder="Jump to a course, live class, tugas, lesson, or NIM..."
+            placeholder={
+              role === 'admin'
+                ? 'Cari halaman admin: Dukungan, Pengguna, AI, Audit...'
+                : 'Jump to a course, live class, tugas, lesson, or NIM...'
+            }
             className="flex-1 text-sm bg-transparent text-[var(--text-ink)] placeholder:text-[var(--text-ink-3)] focus:outline-none"
           />
           <button

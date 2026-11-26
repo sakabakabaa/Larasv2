@@ -15,6 +15,7 @@ const COURSE_TAB_LABELS: Record<CourseTab, string> = {
   mahasiswa: 'Mahasiswa',
   berkas: 'Berkas',
   nilai: 'Nilai',
+  audit: 'Log Aktivitas',
 };
 
 const SETTINGS_SECTION_LABELS: Record<SettingsSection, string> = {
@@ -106,8 +107,20 @@ export const BreadcrumbBar: React.FC = () => {
         list.push({ label: 'Berkas' });
         break;
 
-      case 'inbox':
-        list.push({ label: 'Inbox' });
+      case 'dukungan':
+        list.push({ label: 'Dukungan' });
+        break;
+
+      case 'pengguna':
+        list.push({ label: 'Pengguna' });
+        break;
+
+      case 'ai_providers':
+        list.push({ label: 'AI & Penyedia' });
+        break;
+
+      case 'galat':
+        list.push({ label: 'Galat' });
         break;
 
       case 'wawasan':
@@ -119,7 +132,7 @@ export const BreadcrumbBar: React.FC = () => {
         break;
 
       case 'audit':
-        list.push({ label: 'Log Aktivitas' });
+        list.push({ label: 'Audit' });
         break;
 
       case 'settings': {

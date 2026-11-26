@@ -14,6 +14,18 @@ export function createRealAuditApi(): AuditApi {
         return { ...paged, logs };
       });
     },
+    listForCourse(courseId, params) {
+      return safeApiCall(async () => {
+        const res = await swrCache.getOrFetch(`audit:course:${courseId}`, () =>
+          rawApiRequest<{ logs: AuditEntry[] }>(
+            `/api/courses/${encodeURIComponent(courseId)}/audit`
+          )
+        );
+        const logs = res.logs ?? [];
+        const paged = paginateArray(logs, params);
+        return { ...paged, logs };
+      });
+    },
     log(entry, requestId) {
       return safeApiCall(async () => {
         await rawApiRequest('/api/audit', {

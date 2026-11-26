@@ -2,7 +2,7 @@ import React from 'react';
 import { ArrowRight, CheckCircle2, ClipboardCheck, GraduationCap } from 'lucide-react';
 import { useLMS } from '../context/LMSContext';
 import { percentToLetter } from '../utils/formatters';
-import { EmptyState } from './states';
+import { EmptyState, ForbiddenState } from './states';
 
 export const GlobalGradesView: React.FC = () => {
   const {
@@ -14,6 +14,14 @@ export const GlobalGradesView: React.FC = () => {
     getNeedsGradingQueue,
     navigate,
   } = useLMS();
+
+  if (role === 'admin') {
+    return (
+      <div className="max-w-3xl mx-auto px-5 sm:px-8 pt-6">
+        <ForbiddenState onBack={() => navigate({ view: 'beranda' })} />
+      </div>
+    );
+  }
 
   const studentAverages = courses
     .map((c) => getCourseStudentAverage(c.id))

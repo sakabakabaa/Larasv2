@@ -4,22 +4,67 @@ import { MockStore } from './state';
 
 export function createMockAiApi(store: MockStore): AiApi {
   return {
+    status() {
+      return store.runQuery(() => {
+        if (!store.currentUser || (store.currentUser.role !== 'dosen' && store.currentUser.role !== 'admin')) {
+          throw new ApiError({
+            code: 'FORBIDDEN',
+            status: 403,
+            message: 'Lecturer or administrator access required.',
+          });
+        }
+        const defaultProvider =
+          store.aiProviders.find((p) => p.id === store.aiDefaultProviderId && p.active !== false) ??
+          store.aiProviders[0];
+        const resolveFeature = (key: keyof typeof store.aiRouting) => {
+          const choice = store.aiRouting[key];
+          const prov =
+            store.aiProviders.find((p) => p.id === choice.providerId && p.active !== false) ??
+            defaultProvider;
+          return {
+            providerName: prov?.name ?? 'Gemini (Server Env)',
+            model: choice.model || prov?.model || 'gemini-2.5-flash',
+            configured: Boolean(prov),
+          };
+        };
+        return {
+          configured: store.aiProviders.some((p) => p.active !== false),
+          geminiConfigured: true,
+          defaultProviderName: defaultProvider?.name ?? 'Gemini (Server Env)',
+          defaultModel: defaultProvider?.model ?? 'gemini-2.5-flash',
+          features: {
+            lecturerAssistant: resolveFeature('lecturerAssistant'),
+            gradingDraft: resolveFeature('gradingDraft'),
+            rpsAndActivity: resolveFeature('rpsAndActivity'),
+            studentAssistant: resolveFeature('studentAssistant'),
+            practiceAndQuiz: resolveFeature('practiceAndQuiz'),
+          },
+        };
+      });
+    },
     getSettings() {
-      return store.runQuery(() => ({
-        providers: JSON.parse(JSON.stringify(store.aiProviders)),
-        routing: JSON.parse(JSON.stringify(store.aiRouting)),
-        usage: { totalRequests: 12, estimatedTokens: 4800, byFeature: { lecturerAssistant: 5 } },
-        geminiConfigured: true,
-        defaultProviderId: store.aiDefaultProviderId,
-      }));
+      return store.runQuery(() => {
+        store.assertAdmin();
+        return {
+          providers: JSON.parse(JSON.stringify(store.aiProviders)),
+          routing: JSON.parse(JSON.stringify(store.aiRouting)),
+          usage: { totalRequests: 12, estimatedTokens: 4800, byFeature: { lecturerAssistant: 5 } },
+          geminiConfigured: true,
+          defaultProviderId: store.aiDefaultProviderId,
+        };
+      });
     },
     listProviderModels() {
-      return store.runQuery(() => ({
-        models: ['gemini-2.5-flash', 'gemini-2.5-pro'],
-      }));
+      return store.runQuery(() => {
+        store.assertAdmin();
+        return {
+          models: ['gemini-2.5-flash', 'gemini-2.5-pro'],
+        };
+      });
     },
     saveProvider(payload, requestId) {
       return store.runMutation('ai.saveProvider', requestId, () => {
+        store.assertAdmin();
         const provider = {
           id: `prov-${Date.now().toString(36)}`,
           name: payload.name,
@@ -27,13 +72,51 @@ export function createMockAiApi(store: MockStore): AiApi {
           baseUrl: payload.baseUrl,
           model: payload.model,
           apiKeyMasked: payload.apiKey ? `${payload.apiKey.slice(0, 4)}...mock` : null,
+          active: true,
         };
         store.aiProviders = [...store.aiProviders, provider];
         return { provider, providers: store.aiProviders };
       });
     },
+    updateProvider(providerId, patch, requestId) {
+      return store.runMutation('ai.updateProvider', requestId, () => {
+        store.assertAdmin();
+        const idx = store.aiProviders.findIndex((p) => p.id === providerId);
+        if (idx < 0) throw new ApiError({ code: 'NOT_FOUND', status: 404, message: 'Provider not found.' });
+        const existing = store.aiProviders[idx];
+        const updated = {
+          ...existing,
+          ...(patch.name !== undefined ? { name: patch.name } : {}),
+          ...(patch.baseUrl !== undefined ? { baseUrl: patch.baseUrl } : {}),
+          ...(patch.model !== undefined ? { model: patch.model } : {}),
+          ...(patch.apiKey !== undefined ? { apiKeyMasked: `${patch.apiKey.slice(0, 4)}...mock` } : {}),
+          ...(patch.active !== undefined ? { active: patch.active } : {}),
+        };
+        store.aiProviders = store.aiProviders.map((p, i) => (i === idx ? updated : p));
+        return { provider: updated, providers: store.aiProviders };
+      });
+    },
+    deleteProvider(providerId, requestId) {
+      return store.runMutation('ai.deleteProvider', requestId, () => {
+        store.assertAdmin();
+        if (providerId === 'builtin-gemini') {
+          throw new ApiError({ code: 'VALIDATION_ERROR', status: 400, message: 'Built-in Gemini provider cannot be deleted.' });
+        }
+        store.aiProviders = store.aiProviders.filter((p) => p.id !== providerId);
+        return { ok: true, providers: store.aiProviders };
+      });
+    },
+    testProvider(providerId, requestId) {
+      return store.runMutation('ai.testProvider', requestId, () => {
+        store.assertAdmin();
+        const prov = store.aiProviders.find((p) => p.id === providerId);
+        if (!prov) throw new ApiError({ code: 'NOT_FOUND', status: 404, message: 'Provider not found.' });
+        return { ok: true, models: [prov.model, 'gpt-4o-mini'], manualEntry: false };
+      });
+    },
     updateRouting(patch, requestId) {
       return store.runMutation('ai.updateRouting', requestId, () => {
+        store.assertAdmin();
         if (patch.routing) store.aiRouting = patch.routing;
         if (patch.defaultProviderId !== undefined) {
           store.aiDefaultProviderId = patch.defaultProviderId;
@@ -43,6 +126,7 @@ export function createMockAiApi(store: MockStore): AiApi {
     },
     lecturerAssistant(payload, requestId) {
       return store.runMutation('ai.lecturerAssistant', requestId, () => {
+        store.assertDosen();
         const courseFiles = store.workspace.files.filter(
           (f) => f.courseId === payload.courseId && f.attachedToAI && !f.trashed
         );
@@ -85,6 +169,7 @@ export function createMockAiApi(store: MockStore): AiApi {
     },
     draftEvaluation(payload, requestId) {
       return store.runMutation('ai.draftEvaluation', requestId, () => {
+        store.assertDosen();
         const sub = store.workspace.submissions.find((s) => s.id === payload.submissionId);
         const asg = sub
           ? store.workspace.assignments.find((a) => a.id === sub.assignmentId)
@@ -130,6 +215,7 @@ export function createMockAiApi(store: MockStore): AiApi {
     },
     fileSuggestions(payload, requestId) {
       return store.runMutation('ai.fileSuggestions', requestId, () => {
+        store.assertDosen();
         const courseFiles = store.workspace.files.filter(
           (f) => f.courseId === payload.courseId && f.attachedToAI && !f.trashed
         );
@@ -145,6 +231,7 @@ export function createMockAiApi(store: MockStore): AiApi {
     },
     studentHelp(payload, requestId) {
       return store.runMutation('ai.studentHelp', requestId, () => {
+        store.assertAcademic();
         const course = store.workspace.courses.find((c) => c.id === payload.courseId);
         const nextUsed = (course?.studentAILimits.usedToday ?? 0) + 1;
         if (course) {
@@ -176,6 +263,7 @@ export function createMockAiApi(store: MockStore): AiApi {
     },
     updateRecommendationStatus(recId, status, requestId) {
       return store.runMutation('ai.updateRecommendationStatus', requestId, () => {
+        store.assertDosen();
         const rec = store.workspace.recommendations.find((r) => r.id === recId);
         if (!rec) throw new ApiError({ code: 'NOT_FOUND', status: 404, message: 'Recommendation not found.' });
         rec.status = status;
@@ -184,6 +272,7 @@ export function createMockAiApi(store: MockStore): AiApi {
     },
     launchAgentTask(courseId, payload, requestId) {
       return store.runMutation('ai.launchAgentTask', requestId, () => {
+        store.assertDosen();
         const task: AgentTask = {
           id: `agt-${Date.now().toString(36)}`,
           title: payload.title,
@@ -199,6 +288,7 @@ export function createMockAiApi(store: MockStore): AiApi {
     },
     updateAgentTaskStatus(taskId, status, requestId) {
       return store.runMutation('ai.updateAgentTaskStatus', requestId, () => {
+        store.assertDosen();
         const task = store.workspace.agentTasks.find((t) => t.id === taskId);
         if (!task) throw new ApiError({ code: 'NOT_FOUND', status: 404, message: 'Agent task not found.' });
         task.status = status;

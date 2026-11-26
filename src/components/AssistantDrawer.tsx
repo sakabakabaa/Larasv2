@@ -29,7 +29,8 @@ export const AssistantDrawer: React.FC = () => {
   }, [assistantOpen, setAssistantOpen]);
 
   if (!assistantOpen) return null;
-  if (role !== 'dosen' && !studentAssistantEnabled) return null;
+  if (role === 'admin') return null;
+  if (role !== 'dosen' && !(role === 'mahasiswa' && studentAssistantEnabled)) return null;
 
   return (
     <div className="fixed inset-0 z-50 flex justify-end">
@@ -69,7 +70,11 @@ export const AssistantDrawer: React.FC = () => {
         </div>
 
         <div className="flex-1 overflow-y-auto">
-          {role === 'dosen' ? <AIStudioView embedded /> : <StudentPracticeView embedded />}
+          {role === 'dosen' ? (
+            <AIStudioView embedded />
+          ) : role === 'mahasiswa' ? (
+            <StudentPracticeView embedded />
+          ) : null}
         </div>
       </aside>
     </div>

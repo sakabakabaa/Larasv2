@@ -1,11 +1,12 @@
-export type NavUserRole = 'dosen' | 'mahasiswa';
+export type NavUserRole = 'admin' | 'dosen' | 'mahasiswa';
 
 export type CourseTab =
   | 'ringkasan'
   | 'jadwal'
   | 'mahasiswa'
   | 'berkas'
-  | 'nilai';
+  | 'nilai'
+  | 'audit';
 
 export type LegacyCourseTab =
   | CourseTab
@@ -15,7 +16,8 @@ export type LegacyCourseTab =
   | 'grades'
   | 'roster'
   | 'files'
-  | 'qa';
+  | 'qa'
+  | 'aktivitas';
 
 export type SettingsSection = 'profile' | 'security' | 'sessions';
 export type BuilderTargetType = 'live_class' | 'lesson' | 'assignment';
@@ -40,7 +42,6 @@ export type ActiveRoute =
     }
   | { view: 'assignment'; courseId: string; assignmentId: string; viaToken?: boolean }
   | { view: 'berkas'; courseId?: string }
-  | { view: 'inbox' }
   | { view: 'latihan'; courseId?: string }
   | { view: 'live_class'; courseId: string; sessionId: string }
   | {
@@ -51,6 +52,10 @@ export type ActiveRoute =
       targetId?: string;
     }
   | { view: 'wawasan'; tab?: 'analitik' | 'riset' }
+  | { view: 'dukungan' }
+  | { view: 'pengguna' }
+  | { view: 'ai_providers' }
+  | { view: 'galat' }
   | { view: 'settings'; section?: SettingsSection }
   | { view: 'help' }
   | { view: 'audit' };
@@ -68,6 +73,7 @@ export type LegacyRoute =
   | { view: 'analytics' }
   | { view: 'research' }
   | { view: 'support' }
+  | { view: 'inbox' }
   | {
       view: 'course';
       courseId: string;
@@ -76,14 +82,26 @@ export type LegacyRoute =
       qaFocus?: boolean;
     };
 
-export type PrimaryNavId = 'beranda' | 'kelas' | 'tugas' | 'berkas' | 'latihan';
+export type PrimaryNavId =
+  | 'beranda'
+  | 'kelas'
+  | 'tugas'
+  | 'berkas'
+  | 'latihan'
+  | 'dukungan'
+  | 'pengguna'
+  | 'audit';
+
 export type SidebarItemId =
   | PrimaryNavId
   | 'jadwal'
   | 'asisten'
-  | 'inbox'
   | 'analitik'
-  | 'riset';
+  | 'riset'
+  | 'ai_providers'
+  | 'galat'
+  | 'settings';
+
 export type UserMenuItemId = 'settings' | 'help' | 'audit';
 
 export interface NavItemSpec {
@@ -97,7 +115,7 @@ export interface SidebarItemSpec {
   label: string;
   route?: ActiveRoute;
   action?: 'open_assistant_panel';
-  badgeKey?: 'tugas' | 'inbox' | 'kelas';
+  badgeKey?: 'tugas' | 'dukungan' | 'kelas';
 }
 
 export interface SidebarSectionSpec {
@@ -138,6 +156,8 @@ export const COURSE_TAB_REDIRECT_MAP: Record<LegacyCourseTab, CourseTab> = {
   mahasiswa: 'mahasiswa',
   berkas: 'berkas',
   nilai: 'nilai',
+  audit: 'audit',
+  aktivitas: 'audit',
   overview: 'ringkasan',
   live: 'jadwal',
   roster: 'mahasiswa',
@@ -154,7 +174,8 @@ export const ROUTE_REDIRECT_MAP: Record<string, string> = {
   grading: 'tugas?tab=perlu_dinilai',
   grades: 'tugas',
   files: 'berkas',
-  support: 'inbox',
+  support: 'dukungan',
+  inbox: 'dukungan',
   analytics: 'wawasan',
   research: 'wawasan?tab=riset',
   ai_hub: 'beranda#asisten',
@@ -171,6 +192,35 @@ export function getSidebarSections(
   role: NavUserRole,
   options?: { studentAssistantEnabled?: boolean }
 ): SidebarSectionSpec[] {
+  if (role === 'admin') {
+    return [
+      {
+        id: 'top',
+        items: [{ id: 'beranda', label: 'Beranda', route: { view: 'beranda' } }],
+      },
+      {
+        id: 'operasional',
+        label: 'Operasional',
+        collapsible: true,
+        items: [
+          { id: 'dukungan', label: 'Dukungan', route: { view: 'dukungan' }, badgeKey: 'dukungan' },
+          { id: 'pengguna', label: 'Pengguna', route: { view: 'pengguna' } },
+        ],
+      },
+      {
+        id: 'sistem',
+        label: 'Sistem',
+        collapsible: true,
+        items: [
+          { id: 'ai_providers', label: 'AI & Penyedia', route: { view: 'ai_providers' } },
+          { id: 'audit', label: 'Audit', route: { view: 'audit' } },
+          { id: 'galat', label: 'Galat', route: { view: 'galat' } },
+          { id: 'settings', label: 'Pengaturan', route: { view: 'settings' } },
+        ],
+      },
+    ];
+  }
+
   if (role === 'dosen') {
     return [
       {
@@ -194,14 +244,6 @@ export function getSidebarSections(
         items: [
           { id: 'berkas', label: 'Berkas', route: { view: 'berkas' } },
           { id: 'asisten', label: 'Asisten', action: 'open_assistant_panel' },
-        ],
-      },
-      {
-        id: 'komunikasi',
-        label: 'Komunikasi',
-        collapsible: true,
-        items: [
-          { id: 'inbox', label: 'Inbox', route: { view: 'inbox' }, badgeKey: 'inbox' },
         ],
       },
       {
@@ -245,6 +287,14 @@ export function getSidebarSections(
 }
 
 export function getPrimaryNavItems(role: NavUserRole): NavItemSpec[] {
+  if (role === 'admin') {
+    return [
+      { id: 'beranda', label: 'Beranda', route: { view: 'beranda' } },
+      { id: 'dukungan', label: 'Dukungan', route: { view: 'dukungan' } },
+      { id: 'pengguna', label: 'Pengguna', route: { view: 'pengguna' } },
+      { id: 'audit', label: 'Audit', route: { view: 'audit' } },
+    ];
+  }
   if (role === 'dosen') {
     return [
       { id: 'beranda', label: 'Beranda', route: { view: 'beranda' } },
@@ -275,7 +325,7 @@ export function getHeaderUtilities(_role: NavUserRole): HeaderUtilitySpec {
 }
 
 export function getUserMenuItems(role: NavUserRole): UserMenuItemSpec[] {
-  if (role === 'dosen') {
+  if (role === 'admin') {
     return [
       {
         id: 'settings',
@@ -284,16 +334,16 @@ export function getUserMenuItems(role: NavUserRole): UserMenuItemSpec[] {
         route: { view: 'settings' },
       },
       {
+        id: 'audit',
+        label: 'Log Audit Global',
+        description: 'Riwayat seluruh aktivitas platform',
+        route: { view: 'audit' },
+      },
+      {
         id: 'help',
         label: 'Bantuan',
         description: 'Panduan singkat dan laporan kendala',
         route: { view: 'help' },
-      },
-      {
-        id: 'audit',
-        label: 'Log Aktivitas',
-        description: 'Riwayat akun, nilai, dan AI',
-        route: { view: 'audit' },
       },
     ];
   }
@@ -314,6 +364,9 @@ export function getUserMenuItems(role: NavUserRole): UserMenuItemSpec[] {
 }
 
 export function getCourseTabs(role: NavUserRole): CourseTabSpec[] {
+  if (role === 'admin') {
+    return [];
+  }
   const tabs: CourseTabSpec[] = [
     { id: 'ringkasan', label: 'Ringkasan' },
     { id: 'jadwal', label: 'Jadwal' },
@@ -322,12 +375,18 @@ export function getCourseTabs(role: NavUserRole): CourseTabSpec[] {
     tabs.push({ id: 'mahasiswa', label: 'Mahasiswa' });
   }
   tabs.push({ id: 'berkas', label: 'Berkas' }, { id: 'nilai', label: 'Nilai' });
+  if (role === 'dosen') {
+    tabs.push({ id: 'audit', label: 'Log Aktivitas' });
+  }
   return tabs;
 }
 
 export function resolveCourseTab(tab: LegacyCourseTab, role: NavUserRole): CourseTab {
+  if (role === 'admin') {
+    return 'ringkasan';
+  }
   const mapped = COURSE_TAB_REDIRECT_MAP[tab] ?? 'ringkasan';
-  if (mapped === 'mahasiswa' && role !== 'dosen') {
+  if ((mapped === 'mahasiswa' || mapped === 'audit') && role !== 'dosen') {
     return 'ringkasan';
   }
   return mapped;
@@ -338,13 +397,54 @@ export function resolveRouteRedirect(
   role: NavUserRole
 ): RouteResolution {
   switch (input.view) {
+    case 'login':
+    case 'beranda':
+    case 'settings':
+    case 'help':
+      return { route: input, openAssistantPanel: false };
+
     case 'home':
       return { route: { view: 'beranda' }, openAssistantPanel: false, redirectedFrom: 'home' };
 
+    case 'support':
+    case 'inbox':
+      if (role === 'admin') {
+        return {
+          route: { view: 'dukungan' },
+          openAssistantPanel: false,
+          redirectedFrom: input.view,
+        };
+      }
+      return {
+        route: { view: 'beranda' },
+        openAssistantPanel: false,
+        redirectedFrom: input.view,
+      };
+
+    case 'dukungan':
+    case 'pengguna':
+    case 'ai_providers':
+    case 'galat':
+    case 'audit':
+      if (role === 'admin') {
+        return { route: input, openAssistantPanel: false };
+      }
+      return {
+        route: { view: 'beranda' },
+        openAssistantPanel: false,
+        redirectedFrom: input.view,
+      };
+
     case 'courses':
+      if (role === 'admin') {
+        return { route: { view: 'beranda' }, openAssistantPanel: false, redirectedFrom: 'courses' };
+      }
       return { route: { view: 'kelas' }, openAssistantPanel: false, redirectedFrom: 'courses' };
 
     case 'calendar':
+      if (role === 'admin') {
+        return { route: { view: 'beranda' }, openAssistantPanel: false, redirectedFrom: 'calendar' };
+      }
       if (input.courseId) {
         return {
           route: { view: 'course', courseId: input.courseId, tab: 'jadwal' },
@@ -359,6 +459,9 @@ export function resolveRouteRedirect(
       };
 
     case 'grading':
+      if (role === 'admin') {
+        return { route: { view: 'beranda' }, openAssistantPanel: false, redirectedFrom: 'grading' };
+      }
       return {
         route:
           role === 'dosen'
@@ -375,6 +478,9 @@ export function resolveRouteRedirect(
       };
 
     case 'grades':
+      if (role === 'admin') {
+        return { route: { view: 'beranda' }, openAssistantPanel: false, redirectedFrom: 'grades' };
+      }
       if (input.courseId) {
         return {
           route: { view: 'course', courseId: input.courseId, tab: 'nilai' },
@@ -389,17 +495,13 @@ export function resolveRouteRedirect(
       };
 
     case 'files':
+      if (role === 'admin') {
+        return { route: { view: 'beranda' }, openAssistantPanel: false, redirectedFrom: 'files' };
+      }
       return {
         route: { view: 'berkas', courseId: input.courseId },
         openAssistantPanel: false,
         redirectedFrom: 'files',
-      };
-
-    case 'support':
-      return {
-        route: role === 'dosen' ? { view: 'inbox' } : { view: 'beranda' },
-        openAssistantPanel: false,
-        redirectedFrom: 'support',
       };
 
     case 'analytics':
@@ -417,19 +519,30 @@ export function resolveRouteRedirect(
       };
 
     case 'ai_hub':
-      return role === 'dosen'
-        ? {
-            route: { view: 'beranda' },
-            openAssistantPanel: true,
-            redirectedFrom: 'ai_hub',
-          }
-        : {
-            route: { view: 'latihan' },
-            openAssistantPanel: false,
-            redirectedFrom: 'ai_hub',
-          };
+      if (role === 'admin') {
+        return {
+          route: { view: 'ai_providers' },
+          openAssistantPanel: false,
+          redirectedFrom: 'ai_hub',
+        };
+      }
+      if (role === 'dosen') {
+        return {
+          route: { view: 'beranda' },
+          openAssistantPanel: true,
+          redirectedFrom: 'ai_hub',
+        };
+      }
+      return {
+        route: { view: 'latihan' },
+        openAssistantPanel: false,
+        redirectedFrom: 'ai_hub',
+      };
 
     case 'practice':
+      if (role === 'admin') {
+        return { route: { view: 'beranda' }, openAssistantPanel: false, redirectedFrom: 'practice' };
+      }
       return {
         route: { view: 'latihan', courseId: input.courseId },
         openAssistantPanel: false,
@@ -437,6 +550,13 @@ export function resolveRouteRedirect(
       };
 
     case 'course': {
+      if (role === 'admin') {
+        return {
+          route: { view: 'beranda' },
+          openAssistantPanel: false,
+          redirectedFrom: 'course',
+        };
+      }
       if (input.tab === 'assignments') {
         return {
           route: { view: 'tugas', tab: 'semua', courseId: input.courseId },
@@ -460,11 +580,23 @@ export function resolveRouteRedirect(
       };
     }
 
-    case 'inbox':
     case 'wawasan':
-    case 'audit':
     case 'builder':
-      if (role !== 'dosen') {
+      if (role === 'dosen') {
+        return { route: input, openAssistantPanel: false };
+      }
+      return {
+        route: { view: 'beranda' },
+        openAssistantPanel: false,
+        redirectedFrom: input.view,
+      };
+
+    case 'kelas':
+    case 'assignment':
+    case 'berkas':
+    case 'latihan':
+    case 'live_class':
+      if (role === 'admin') {
         return {
           route: { view: 'beranda' },
           openAssistantPanel: false,
@@ -474,16 +606,20 @@ export function resolveRouteRedirect(
       return { route: input, openAssistantPanel: false };
 
     case 'tugas':
-      if (input.tab === 'perlu_dinilai' && role !== 'dosen') {
+      if (role === 'admin') {
+        return {
+          route: { view: 'beranda' },
+          openAssistantPanel: false,
+          redirectedFrom: 'tugas',
+        };
+      }
+      if (input.tab === 'perlu_dinilai' && role === 'mahasiswa') {
         return {
           route: { view: 'tugas', tab: 'semua', courseId: input.courseId },
           openAssistantPanel: false,
           redirectedFrom: 'tugas:perlu_dinilai',
         };
       }
-      return { route: input, openAssistantPanel: false };
-
-    default:
       return { route: input, openAssistantPanel: false };
   }
 }
@@ -551,6 +687,18 @@ export function resolvePathDeepLink(
   }
   if (head === 'files' || head === 'berkas') {
     return resolveRouteRedirect({ view: 'files', courseId: second }, role);
+  }
+  if (head === 'dukungan') {
+    return resolveRouteRedirect({ view: 'dukungan' }, role);
+  }
+  if (head === 'pengguna') {
+    return resolveRouteRedirect({ view: 'pengguna' }, role);
+  }
+  if (head === 'ai-providers' || head === 'ai_providers') {
+    return resolveRouteRedirect({ view: 'ai_providers' }, role);
+  }
+  if (head === 'galat') {
+    return resolveRouteRedirect({ view: 'galat' }, role);
   }
   if (head === 'support' || head === 'inbox') {
     return resolveRouteRedirect({ view: 'support' }, role);

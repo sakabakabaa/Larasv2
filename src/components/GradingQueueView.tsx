@@ -56,7 +56,7 @@ import {
   formatIsoTimestamp,
   isSafeHttpUrl,
 } from '../utils/formatters';
-import { EmptyState, ErrorState } from './states';
+import { EmptyState, ErrorState, ForbiddenState } from './states';
 import { AiDraftReviewPanel } from './grading/AiDraftReviewPanel';
 import { GradeHistoryPanel } from './grading/GradeHistoryPanel';
 import {
@@ -105,6 +105,7 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
   initialSubmissionId,
 }) => {
   const {
+    role,
     courses,
     assignments,
     submissions,
@@ -124,6 +125,7 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
     flagAIMissedError,
     sendReminder,
     remindedKeys,
+    navigate,
     pushToast,
   } = useLMS();
 
@@ -185,7 +187,7 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
 
   // Fetch enrolled participants for active assignment
   useEffect(() => {
-    if (!activeAssignment) {
+    if (!activeAssignment || role !== 'dosen') {
       setEnrolledStudents([]);
       return;
     }
@@ -207,7 +209,7 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [activeAssignment?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [activeAssignment?.id, role]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const participantRows = useMemo<AssignmentParticipantRow[]>(() => {
     if (!activeAssignment) return [];
@@ -808,6 +810,14 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
   };
 
   const pendingFindingsForSelected = countDraftFindings(selectedSub?.aiDraft).pending;
+
+  if (role !== 'dosen') {
+    return (
+      <div className="max-w-3xl mx-auto px-5 sm:px-8 pt-6">
+        <ForbiddenState onBack={() => navigate({ view: 'beranda' })} />
+      </div>
+    );
+  }
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-5">

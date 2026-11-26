@@ -399,7 +399,7 @@ export interface ChatMessage {
   threadId: string;
   senderId: string;
   senderName: string;
-  senderRole: 'dosen' | 'mahasiswa' | 'guest';
+  senderRole: 'admin' | 'dosen' | 'mahasiswa' | 'guest';
   body: string;
   attachment?: ChatAttachment;
   reactions?: Record<string, string[]>;
@@ -427,7 +427,7 @@ export interface ChatThreadView {
 export interface ChatContact {
   id: string;
   name: string;
-  role: 'dosen' | 'mahasiswa';
+  role: 'admin' | 'dosen' | 'mahasiswa';
   nim?: string;
   initials: string;
   major?: string;
@@ -437,11 +437,12 @@ export interface ChatContact {
 export interface AIProviderConfig {
   id: string;
   name: string;
-  kind: 'gemini' | 'openai-compatible' | 'codex';
+  kind: 'gemini' | 'gemini-builtin' | 'openai-compatible' | 'codex';
   baseUrl?: string;
   model: string;
   apiKeyMasked?: string | null;
   isDefault?: boolean;
+  active?: boolean;
 }
 
 export interface AIFeatureRouting {
@@ -450,6 +451,22 @@ export interface AIFeatureRouting {
   rpsAndActivity: { providerId: string; model: string };
   studentAssistant: { providerId: string; model: string };
   practiceAndQuiz: { providerId: string; model: string };
+}
+
+export interface RedactedAiStatus {
+  configured: boolean;
+  geminiConfigured: boolean;
+  defaultProviderName: string;
+  defaultModel: string;
+  features: Record<
+    keyof AIFeatureRouting,
+    { providerName: string; model: string; configured: boolean }
+  >;
+}
+
+export interface RosterUsersResponse {
+  students: AuthUser[];
+  lecturers: AuthUser[];
 }
 
 export interface AISourceRef {
@@ -466,14 +483,18 @@ export interface AISettingsPayload {
   defaultProviderId?: string | null;
 }
 
+export type AuditCategory = 'auth' | 'roster' | 'grades' | 'ai' | 'support' | 'live_class' | 'admin';
+
 export interface AuditEntry {
   id: string;
   timestamp: string;
-  category: 'auth' | 'roster' | 'grades' | 'ai' | 'support';
+  category: AuditCategory;
   actorName: string;
   actorRole: string;
   action: string;
   target: string;
+  targetId?: string;
+  courseId?: string | null;
   details: string;
 }
 
@@ -603,15 +624,17 @@ export interface CoursesApi {
     lessonId: string,
     requestId: string
   ): Promise<Result<{ lessonId: string; completed: boolean }>>;
+  listStudents(courseId: string): Promise<Result<{ students: AuthUser[] }>>;
 }
 
 export interface RosterApi {
+  listUsers(): Promise<Result<RosterUsersResponse>>;
   listStatus(
-    params: PageParams & { courseId: string; page?: number; pageSize?: number; search?: string }
+    params: PageParams & { courseId?: string; page?: number; pageSize?: number; search?: string }
   ): Promise<Result<PaginatedRosterResponse>>;
   bulkActivate(
     payload: {
-      courseId: string;
+      courseId?: string;
       rows: ParsedRosterRow[];
       cursor: string | null;
       totalRows: number;
@@ -619,7 +642,7 @@ export interface RosterApi {
     requestId: string
   ): Promise<Result<RosterBatchResponse>>;
   verifyStatus(
-    payload: { courseId: string; nims: string[] },
+    payload: { courseId?: string; nims: string[] },
     requestId: string
   ): Promise<Result<{ statuses: VerifiedNimStatus[] }>>;
   reissuePasswords(
@@ -1059,6 +1082,7 @@ export interface SupportApi {
 }
 
 export interface AiApi {
+  status(): Promise<Result<RedactedAiStatus>>;
   getSettings(): Promise<Result<AISettingsPayload>>;
   listProviderModels(providerId: string): Promise<Result<{ models: string[] }>>;
   saveProvider(
@@ -1071,6 +1095,25 @@ export interface AiApi {
     },
     requestId: string
   ): Promise<Result<{ provider: AIProviderConfig; providers: AIProviderConfig[] }>>;
+  updateProvider(
+    providerId: string,
+    patch: {
+      name?: string;
+      baseUrl?: string;
+      model?: string;
+      apiKey?: string;
+      active?: boolean;
+    },
+    requestId: string
+  ): Promise<Result<{ provider: AIProviderConfig; providers: AIProviderConfig[] }>>;
+  deleteProvider(
+    providerId: string,
+    requestId: string
+  ): Promise<Result<{ ok: boolean; providers: AIProviderConfig[] }>>;
+  testProvider(
+    providerId: string,
+    requestId: string
+  ): Promise<Result<{ ok: boolean; models: string[]; manualEntry: boolean }>>;
   updateRouting(
     patch: { routing?: AIFeatureRouting; defaultProviderId?: string | null },
     requestId: string
@@ -1135,9 +1178,13 @@ export interface AnalyticsApi {
 
 export interface AuditApi {
   list(params?: PageParams): Promise<Result<PageResult<AuditEntry> & { logs: AuditEntry[] }>>;
+  listForCourse(
+    courseId: string,
+    params?: PageParams
+  ): Promise<Result<PageResult<AuditEntry> & { logs: AuditEntry[] }>>;
   log(
     entry: {
-      category: 'auth' | 'roster' | 'grades' | 'ai' | 'support';
+      category: AuditCategory;
       action: string;
       target: string;
       details: string;

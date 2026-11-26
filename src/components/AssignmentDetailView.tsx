@@ -23,6 +23,7 @@ import {
   getStudentAssignmentStatus,
 } from '../utils/formatters';
 import { VisualBlocksRenderer } from './VisualBlocksRenderer';
+import { ForbiddenState } from './states';
 
 interface AssignmentDetailViewProps {
   courseId: string;
@@ -62,6 +63,14 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
       if (timerRef.current) window.clearInterval(timerRef.current);
     };
   }, []);
+
+  if (authUser && role === 'admin') {
+    return (
+      <div className="max-w-3xl mx-auto px-5 sm:px-8 pt-6">
+        <ForbiddenState onBack={() => navigate({ view: 'beranda' })} />
+      </div>
+    );
+  }
 
   if (!course || !assignment) {
     return (

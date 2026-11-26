@@ -1,9 +1,11 @@
 import React, { useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   BarChart3,
   BookOpen,
   Calendar,
   ChevronDown,
+  Cpu,
   FileText,
   FlaskConical,
   FolderOpen,
@@ -12,7 +14,10 @@ import {
   LayoutDashboard,
   PanelLeftClose,
   PanelLeftOpen,
+  Settings,
+  Shield,
   Sparkles,
+  Users,
   X,
 } from 'lucide-react';
 import { useLMS } from '../context/LMSContext';
@@ -45,7 +50,12 @@ const SIDEBAR_ICONS: Record<SidebarItemId, React.FC<{ className?: string }>> = {
   tugas: FileText,
   berkas: FolderOpen,
   asisten: Sparkles,
-  inbox: Inbox,
+  dukungan: Inbox,
+  pengguna: Users,
+  ai_providers: Cpu,
+  audit: Shield,
+  galat: AlertTriangle,
+  settings: Settings,
   analitik: BarChart3,
   riset: FlaskConical,
   latihan: GraduationCap,
@@ -134,7 +144,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
     }
     if (id === 'berkas') return route.view === 'berkas';
     if (id === 'asisten') return assistantOpen;
-    if (id === 'inbox') return route.view === 'inbox';
+    if (id === 'dukungan') return route.view === 'dukungan';
+    if (id === 'pengguna') return route.view === 'pengguna';
+    if (id === 'ai_providers') return route.view === 'ai_providers';
+    if (id === 'audit') return route.view === 'audit';
+    if (id === 'galat') return route.view === 'galat';
+    if (id === 'settings') return route.view === 'settings';
     if (id === 'analitik') return route.view === 'wawasan' && route.tab !== 'riset';
     if (id === 'riset') return route.view === 'wawasan' && route.tab === 'riset';
     if (id === 'latihan') return route.view === 'latihan';
@@ -145,7 +160,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     if (badgeKey === 'tugas' && role === 'dosen' && needsGradingCount > 0) {
       return needsGradingCount;
     }
-    if (badgeKey === 'inbox' && role === 'dosen' && supportUnreadCount > 0) {
+    if (badgeKey === 'dukungan' && role === 'admin' && supportUnreadCount > 0) {
       return supportUnreadCount;
     }
     if (badgeKey === 'kelas' && role === 'mahasiswa' && unreadAnnouncements > 0) {

@@ -32,7 +32,6 @@ import { ChatConversationBody } from './chat/ChatConversationBody';
 import { MessagingDock, type MessagingDockHandle } from './MessagingDock';
 import {
   FOCUS_RING,
-  ResetBannerState,
   ThreadDraft,
   TypingUser,
   formatIndonesianChatTime,
@@ -78,7 +77,6 @@ export const FloatingChatWidget: React.FC = () => {
     setChatUnreadCount,
     openChatThreadId,
     setOpenChatThreadId,
-    supportUnreadCount,
   } = useLMS();
 
   const isDesktop = useIsDesktopLg();
@@ -105,8 +103,6 @@ export const FloatingChatWidget: React.FC = () => {
   const [sendingByThread, setSendingByThread] = useState<Record<string, boolean>>({});
   const [sendErrorByThread, setSendErrorByThread] = useState<Record<string, unknown | null>>({});
   const [sendCooldownMs, setSendCooldownMs] = useState(0);
-  const [issuingResetThreadId, setIssuingResetThreadId] = useState<string | null>(null);
-  const [resetBanner, setResetBanner] = useState<ResetBannerState | null>(null);
   const [lightboxImage, setLightboxImage] = useState<ChatAttachment | null>(null);
 
   const wsRef = useRef<WebSocket | null>(null);
@@ -156,7 +152,7 @@ export const FloatingChatWidget: React.FC = () => {
   }, []);
 
   const fetchThreads = useCallback(async () => {
-    if (!authUser) return;
+    if (!authUser || role === 'admin') return;
     setLoadingThreads(true);
     try {
       const data = unwrapResult(await api.support.listChatThreads());
@@ -169,7 +165,7 @@ export const FloatingChatWidget: React.FC = () => {
     } finally {
       setLoadingThreads(false);
     }
-  }, [authUser]);
+  }, [authUser, role]);
 
   const markThreadRead = useCallback(
     async (threadId: string) => {
@@ -213,6 +209,7 @@ export const FloatingChatWidget: React.FC = () => {
 
   // Honor external openChat(threadId?) calls from LMSContext (Dashboard quick action, Mobile header, etc.)
   useEffect(() => {
+    if (role === 'admin') return;
     if (!chatOpen && !openChatThreadId) return;
 
     if (isDesktop) {
@@ -234,6 +231,7 @@ export const FloatingChatWidget: React.FC = () => {
       }
     }
   }, [
+    role,
     chatOpen,
     openChatThreadId,
     isDesktop,
@@ -244,7 +242,7 @@ export const FloatingChatWidget: React.FC = () => {
 
   // Initial load & logout reset
   useEffect(() => {
-    if (authUser) {
+    if (authUser && role !== 'admin') {
       void fetchThreads();
     } else {
       setThreads([]);
@@ -258,11 +256,11 @@ export const FloatingChatWidget: React.FC = () => {
       setSendErrorByThread({});
       setSendCooldownMs(0);
     }
-  }, [authUser, fetchThreads]);
+  }, [authUser, role, fetchThreads]);
 
   // Real-time WebSocket connection with exponential backoff + re-hydration
   useEffect(() => {
-    if (!authUser || isMockActive()) return;
+    if (!authUser || role === 'admin' || isMockActive()) return;
 
     let cancelled = false;
     let ws: WebSocket | null = null;
@@ -688,72 +686,9 @@ export const FloatingChatWidget: React.FC = () => {
     }
   };
 
-  const handleIssueResetLink = async (threadId: string) => {
-    if (role !== 'dosen' || issuingResetThreadId) return;
-    setIssuingResetThreadId(threadId);
-    try {
-      const data = unwrapResult(
-        await api.support.sendChatResetLink(threadId, false, generateRequestId())
-      );
-      setThreads((prev) => mergeThreadList(prev, { ...data.thread, unreadCount: 0 }));
-      setResetBanner({
-        threadId,
-        token: data.token,
-        studentName: data.studentName,
-        studentNim: data.studentNim,
-        expiresInMinutes: data.expiresInMinutes,
-        copied: false,
-        sentInChat: false,
-      });
-      pushToast(`Tautan reset 30 menit dibuat untuk ${data.studentName}`, 'success');
-    } catch (err) {
-      pushToast(
-        err instanceof Error ? err.message : 'Tidak dapat membuat tautan reset kata sandi.',
-        'error'
-      );
-    } finally {
-      setIssuingResetThreadId(null);
-    }
-  };
+  if (!authUser || role === 'admin') return null;
 
-  const handleCopyResetLink = async () => {
-    if (!resetBanner) return;
-    const url = `${window.location.origin}/?reset=${encodeURIComponent(resetBanner.token)}`;
-    try {
-      await navigator.clipboard.writeText(url);
-      setResetBanner((prev) => (prev ? { ...prev, copied: true } : prev));
-      pushToast('Tautan reset disalin ke papan klip', 'success');
-    } catch {
-      pushToast('Gagal menyalin otomatis. Salin token secara manual.', 'info');
-    }
-  };
-
-  const handleSendResetInChat = async (threadId: string) => {
-    if (!resetBanner || resetBanner.threadId !== threadId || resetBanner.sentInChat) return;
-    try {
-      const url = `${window.location.origin}/?reset=${encodeURIComponent(resetBanner.token)}`;
-      const data = unwrapResult(
-        await api.support.sendChatMessage(
-          threadId,
-          {
-            body: `Berikut tautan reset kata sandi sekali pakai (berlaku ${resetBanner.expiresInMinutes} menit) untuk NIM ${resetBanner.studentNim}: ${url} (Token: ${resetBanner.token})`,
-          },
-          generateRequestId()
-        )
-      );
-      setThreads((prev) => mergeThreadList(prev, { ...data.thread, unreadCount: 0 }));
-      setResetBanner((prev) => (prev ? { ...prev, sentInChat: true } : prev));
-      pushToast('Tautan reset dikirim ke percakapan', 'success');
-    } catch (err) {
-      pushToast(
-        err instanceof Error ? err.message : 'Gagal mengirim tautan reset ke obrolan.',
-        'error'
-      );
-    }
-  };
-
-  if (!authUser) return null;
-
+  const chatRole: 'dosen' | 'mahasiswa' = role === 'dosen' ? 'dosen' : 'mahasiswa';
   const otherOnlineCount = onlineUserIds.filter((id) => id !== authUser.id).length;
   const mobileActiveThread = mobileThreadId
     ? threads.find((t) => t.id === mobileThreadId) ?? null
@@ -762,7 +697,7 @@ export const FloatingChatWidget: React.FC = () => {
   const renderThreadListContent = (
     mobileMode: boolean,
     openThreadIds: string[] = [],
-    onCollapseDock?: () => void
+    _onCollapseDock?: () => void
   ) => (
     <>
       {/* New Direct Message Picker */}
@@ -900,27 +835,6 @@ export const FloatingChatWidget: React.FC = () => {
               </button>
             );
           })}
-
-          {role === 'dosen' && (
-            <button
-              type="button"
-              onClick={() => {
-                if (!mobileMode) onCollapseDock?.();
-                else setChatOpen(false);
-                navigate({ view: 'inbox' });
-              }}
-              className={`${
-                mobileMode ? 'min-h-[38px] px-3 text-xs' : 'py-1 px-2 text-[11px]'
-              } rounded-lg font-medium text-[var(--text-ink-3)] hover:bg-[var(--bg-surface-2)] hover:text-[var(--text-ink)] transition-colors inline-flex items-center gap-1 whitespace-nowrap shrink-0 ${FOCUS_RING}`}
-            >
-              <span>Bantuan</span>
-              {supportUnreadCount > 0 && (
-                <span className="font-mono-tabular text-[10px] font-semibold text-[var(--semantic-danger)]">
-                  {supportUnreadCount}
-                </span>
-              )}
-            </button>
-          )}
         </div>
       </div>
 
@@ -1081,7 +995,7 @@ export const FloatingChatWidget: React.FC = () => {
         currentUserId={authUser.id}
         currentUserName={authUser.name}
         currentUserInitials={authUser.initials}
-        role={role}
+        role={chatRole}
         wsConnected={wsConnected}
         otherOnlineCount={otherOnlineCount}
         totalUnread={totalUnread}
@@ -1091,8 +1005,6 @@ export const FloatingChatWidget: React.FC = () => {
         sendingByThread={sendingByThread}
         sendErrorByThread={sendErrorByThread}
         sendCooldownMs={sendCooldownMs}
-        issuingResetThreadId={issuingResetThreadId}
-        resetBanner={resetBanner}
         newDmOpen={newDmOpen}
         isThreadCounterpartOnline={isThreadCounterpartOnline}
         renderThreadList={(openThreadIds, collapseDock) =>
@@ -1109,10 +1021,6 @@ export const FloatingChatWidget: React.FC = () => {
           void handleToggleReaction(threadId, messageId, emoji)
         }
         onOpenLightbox={(att) => setLightboxImage(att)}
-        onIssueResetLink={(threadId) => void handleIssueResetLink(threadId)}
-        onCopyResetLink={() => void handleCopyResetLink()}
-        onSendResetInChat={(threadId) => void handleSendResetInChat(threadId)}
-        onDismissResetBanner={() => setResetBanner(null)}
         onOpenCourse={(courseId) => navigate({ view: 'course', courseId, tab: 'ringkasan' })}
         onToastError={(msg) => pushToast(msg, 'error')}
       />
@@ -1187,15 +1095,13 @@ export const FloatingChatWidget: React.FC = () => {
               <ChatConversationBody
                 thread={mobileActiveThread}
                 currentUserId={authUser.id}
-                role={role}
+                role={chatRole}
                 mobile
                 draft={draftsByThread[mobileActiveThread.id] ?? EMPTY_DRAFT}
                 typingUsers={typingByThread[mobileActiveThread.id] ?? []}
                 sending={Boolean(sendingByThread[mobileActiveThread.id])}
                 sendError={sendErrorByThread[mobileActiveThread.id] ?? null}
                 sendCooldownMs={sendCooldownMs}
-                issuingReset={issuingResetThreadId === mobileActiveThread.id}
-                resetBanner={resetBanner}
                 onDraftChange={(next) =>
                   setDraftsByThread((prev) => ({ ...prev, [mobileActiveThread.id]: next }))
                 }
@@ -1205,10 +1111,6 @@ export const FloatingChatWidget: React.FC = () => {
                   void handleToggleReaction(mobileActiveThread.id, messageId, emoji)
                 }
                 onOpenLightbox={(att) => setLightboxImage(att)}
-                onIssueResetLink={() => void handleIssueResetLink(mobileActiveThread.id)}
-                onCopyResetLink={() => void handleCopyResetLink()}
-                onSendResetInChat={() => void handleSendResetInChat(mobileActiveThread.id)}
-                onDismissResetBanner={() => setResetBanner(null)}
                 onOpenCourse={(courseId) => {
                   setMobileThreadId(null);
                   setChatOpen(false);

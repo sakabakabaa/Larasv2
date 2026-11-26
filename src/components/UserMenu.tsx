@@ -56,9 +56,11 @@ export const UserMenu: React.FC<UserMenuProps> = ({
   if (!authUser) return null;
 
   const menuItems = getUserMenuItems(role);
-  const avatarSrc = role === 'dosen' ? LECTURER_AVATAR : STUDENT_AVATAR;
+  const avatarSrc = role === 'dosen' ? LECTURER_AVATAR : role === 'mahasiswa' ? STUDENT_AVATAR : null;
   const roleLabel =
-    role === 'dosen'
+    role === 'admin'
+      ? 'Administrator'
+      : role === 'dosen'
       ? 'Dosen'
       : currentStudent.year || currentStudent.major.split('&')[0].trim();
 
@@ -88,7 +90,7 @@ export const UserMenu: React.FC<UserMenuProps> = ({
           } ${open ? 'bg-[var(--bg-surface-2)]' : ''}`}
         >
           <span className="w-8 h-8 rounded-[10px] overflow-hidden bg-[var(--brand-tint)] text-[var(--brand-text)] font-semibold text-xs flex items-center justify-center shrink-0">
-            {!avatarFailed ? (
+            {avatarSrc && !avatarFailed ? (
               <img
                 src={avatarSrc}
                 alt={authUser.name}
@@ -126,7 +128,7 @@ export const UserMenu: React.FC<UserMenuProps> = ({
           }`}
         >
           <span className="w-7 h-7 rounded-full overflow-hidden bg-[var(--brand-tint)] text-[var(--brand-text)] font-semibold text-xs flex items-center justify-center shrink-0">
-            {!avatarFailed ? (
+            {avatarSrc && !avatarFailed ? (
               <img
                 src={avatarSrc}
                 alt={authUser.name}

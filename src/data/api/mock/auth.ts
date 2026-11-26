@@ -1,5 +1,5 @@
 import { ApiError, AuthApi } from '../types';
-import { MOCK_LECTURER_USER, MockStore, studentToAuthUser } from './state';
+import { MOCK_ADMIN_USER, MOCK_LECTURER_USER, MockStore, studentToAuthUser } from './state';
 
 export function createMockAuthApi(store: MockStore): AuthApi {
   return {
@@ -23,6 +23,13 @@ export function createMockAuthApi(store: MockStore): AuthApi {
         'auth.bootstrap',
         requestId,
         () => {
+          if (initialRole === 'admin') {
+            throw new ApiError({
+              code: 'VALIDATION_ERROR',
+              status: 400,
+              message: 'Admin accounts cannot be created via public bootstrap.',
+            });
+          }
           store.workspaceClaimed = true;
           const user =
             initialRole === 'dosen'
@@ -51,10 +58,16 @@ export function createMockAuthApi(store: MockStore): AuthApi {
               message: 'Identifier and password are required.',
             });
           }
+          const isAdminMatch =
+            clean === MOCK_ADMIN_USER.email.toLowerCase() || clean === 'admin';
           const stu = store.workspace.students.find(
             (s) => s.email.toLowerCase() === clean || s.nim.toLowerCase() === clean
           );
-          const user = stu ? studentToAuthUser(stu) : { ...MOCK_LECTURER_USER };
+          const user = isAdminMatch
+            ? { ...MOCK_ADMIN_USER }
+            : stu
+            ? studentToAuthUser(stu)
+            : { ...MOCK_LECTURER_USER };
           store.currentUser = user;
           return {
             token: 'mock-session-token',

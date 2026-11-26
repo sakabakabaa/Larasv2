@@ -171,6 +171,14 @@ export const TugasView: React.FC<TugasViewProps> = ({
     navigate({ view: 'assignment', courseId: created.courseId, assignmentId: created.id });
   };
 
+  if (role === 'admin') {
+    return (
+      <div className="max-w-3xl mx-auto px-5 sm:px-8 pt-6">
+        <ForbiddenState onBack={() => navigate({ view: 'beranda' })} />
+      </div>
+    );
+  }
+
   return (
     <div className="max-w-6xl mx-auto px-5 sm:px-8 pt-5 pb-12 space-y-6">
       <header className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">

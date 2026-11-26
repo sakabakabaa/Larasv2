@@ -16,8 +16,9 @@ import {
 import { useLMS } from '../context/LMSContext';
 import { useTheme } from '../context/ThemeContext';
 import { LanguageCode } from '../types/lms';
-import { api, generateRequestId, unwrapResult } from '../data/api';
+import { api, AuditEntry, generateRequestId, unwrapResult } from '../data/api';
 import { downloadTextFile } from '../utils/formatters';
+import { EmptyState, ErrorState, ForbiddenState, LoadingSkeleton } from './states';
 
 // ==========================================
 // 1. USER SETTINGS VIEW
@@ -97,7 +98,11 @@ export const UserSettingsView: React.FC<{
           <p className="text-xs font-medium text-[var(--text-ink-3)] mt-1">
             {authUser.email}
             {authUser.nim ? ` · NIM ${authUser.nim}` : ''} ·{' '}
-            {authUser.role === 'dosen' ? 'Lecturer' : 'Student'}
+            {authUser.role === 'admin'
+              ? 'Administrator'
+              : authUser.role === 'dosen'
+              ? 'Lecturer'
+              : 'Student'}
           </p>
         </div>
 
@@ -356,7 +361,7 @@ export const UserSettingsView: React.FC<{
 // 2. HELP & PROBLEM REPORT VIEW
 // ==========================================
 export const HelpReportView: React.FC = () => {
-  const { setTourOpen, pushToast } = useLMS();
+  const { role, setTourOpen, pushToast } = useLMS();
   const [category, setCategory] = useState('Live Class');
   const [summary, setSummary] = useState('');
   const [details, setDetails] = useState('');
@@ -391,14 +396,16 @@ export const HelpReportView: React.FC = () => {
             Help & Problem Report
           </h1>
         </div>
-        <button
-          type="button"
-          onClick={() => setTourOpen(true)}
-          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-medium border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)]"
-        >
-          <Compass className="w-3.5 h-3.5 text-[var(--brand-text)]" />
-          Replay Welcome Tour
-        </button>
+        {role !== 'admin' && (
+          <button
+            type="button"
+            onClick={() => setTourOpen(true)}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-medium border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)]"
+          >
+            <Compass className="w-3.5 h-3.5 text-[var(--brand-text)]" />
+            Replay Welcome Tour
+          </button>
+        )}
       </header>
 
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
@@ -417,7 +424,7 @@ export const HelpReportView: React.FC = () => {
             Need a password reset?
           </p>
           <p className="text-[var(--text-ink-2)] leading-relaxed">
-            Use &ldquo;Forgot password&rdquo; on the sign-in screen for a 30-minute link, or ask your lecturer for a one-time NIM reset link.
+            Use &ldquo;Forgot password&rdquo; on the sign-in screen for a 30-minute link, or contact an administrator via Bantuan Tamu for a one-time NIM reset link.
           </p>
         </div>
       </div>
@@ -476,31 +483,24 @@ export const HelpReportView: React.FC = () => {
 };
 
 // ==========================================
-// 3. LECTURER AUDIT LOGS VIEW
+// 3. ADMIN GLOBAL AUDIT LOGS VIEW
 // ==========================================
-interface AuditEntry {
-  id: string;
-  timestamp: string;
-  category: 'auth' | 'roster' | 'grades' | 'ai' | 'support';
-  actorName: string;
-  actorRole: string;
-  action: string;
-  target: string;
-  details: string;
-}
-
 export const AuditLogsView: React.FC = () => {
-  const { pushToast } = useLMS();
+  const { role, navigate, pushToast } = useLMS();
   const [logs, setLogs] = useState<AuditEntry[]>([]);
   const [catFilter, setCatFilter] = useState<string>('all');
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<unknown | null>(null);
 
   const loadLogs = async () => {
+    if (role !== 'admin') return;
     setLoading(true);
+    setLoadError(null);
     try {
       const data = unwrapResult(await api.audit.list());
       setLogs(data.logs);
     } catch (err) {
+      setLoadError(err);
       pushToast(err instanceof Error ? err.message : 'Could not load audit logs.', 'error');
     } finally {
       setLoading(false);
@@ -508,8 +508,20 @@ export const AuditLogsView: React.FC = () => {
   };
 
   useEffect(() => {
-    loadLogs();
-  }, []);
+    if (role !== 'admin') {
+      setLoading(false);
+      return;
+    }
+    void loadLogs();
+  }, [role]);
+
+  if (role !== 'admin') {
+    return (
+      <div className="max-w-3xl mx-auto px-5 sm:px-8 pt-6">
+        <ForbiddenState onBack={() => navigate({ view: 'beranda' })} />
+      </div>
+    );
+  }
 
   const visibleLogs = logs.filter((l) => catFilter === 'all' || l.category === catFilter);
 
@@ -527,13 +539,14 @@ export const AuditLogsView: React.FC = () => {
           </p>
           <h1 className="text-2xl font-semibold text-[var(--text-ink)] tracking-tight mt-1 flex items-center gap-2">
             <Shield className="w-6 h-6 text-[var(--brand-text)]" />
-            Audit Logs
+            Log Audit Global
           </h1>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <select
             value={catFilter}
             onChange={(e) => setCatFilter(e.target.value)}
+            aria-label="Filter kategori log audit"
             className="px-3 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-medium text-[var(--text-ink-2)]"
           >
             <option value="all">All categories</option>
@@ -542,13 +555,15 @@ export const AuditLogsView: React.FC = () => {
             <option value="grades">Grades & Overrides</option>
             <option value="ai">AI Tools & Settings</option>
             <option value="support">Support & Reports</option>
+            <option value="live_class">Live Classes</option>
+            <option value="admin">Admin Operations</option>
           </select>
           <button
             type="button"
-            onClick={loadLogs}
+            onClick={() => void loadLogs()}
             className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)]"
           >
-            <RefreshCw className="w-3.5 h-3.5" />
+            <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
             Refresh
           </button>
           <button
@@ -564,7 +579,26 @@ export const AuditLogsView: React.FC = () => {
 
       <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl overflow-hidden">
         {loading ? (
-          <p className="p-8 text-center text-xs text-[var(--text-ink-3)]">Loading audit events...</p>
+          <div className="p-4">
+            <LoadingSkeleton variant="list" count={5} label="Loading audit events..." />
+          </div>
+        ) : loadError && logs.length === 0 ? (
+          <div className="p-4">
+            <ErrorState
+              error={loadError}
+              contextLabel="log audit global"
+              onRetry={() => void loadLogs()}
+            />
+          </div>
+        ) : visibleLogs.length === 0 ? (
+          <div className="p-4">
+            <EmptyState
+              compact
+              icon={Shield}
+              title="Belum ada catatan audit"
+              description="Tidak ada aktivitas yang cocok dengan filter kategori saat ini."
+            />
+          </div>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">

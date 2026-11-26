@@ -988,7 +988,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialResetToken }) => {
                 </h2>
               </div>
               <p className="text-[11px] text-[var(--text-ink-3)] font-medium truncate">
-                Hubungi tim pengajar tanpa masuk akun
+                Hubungi tim dukungan tanpa masuk akun
               </p>
             </div>
             <button
@@ -1022,7 +1022,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialResetToken }) => {
             </div>
             {guestUnread > 0 && (
               <p className="text-[11px] font-medium text-[var(--brand-text)]">
-                {guestUnread} balasan baru dari pengajar
+                {guestUnread} balasan baru dari tim dukungan
               </p>
             )}
           </div>
@@ -1037,8 +1037,8 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialResetToken }) => {
                 </p>
                 <p className="text-[11px] text-[var(--text-ink-3)] leading-relaxed max-w-[260px] mx-auto">
                   {guestSession
-                    ? 'Balasan dari tim pengajar akan muncul di sini secara otomatis.'
-                    : 'Masukkan NIM dan tulis kendala Anda. Jika akun terdaftar, dosen dapat membalas langsung di sini.'}
+                    ? 'Balasan dari tim dukungan akan muncul di sini secara otomatis.'
+                    : 'Masukkan NIM dan tulis kendala Anda. Jika akun terdaftar, tim dukungan dapat membalas langsung di sini.'}
                 </p>
               </div>
             ) : (
@@ -1073,7 +1073,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialResetToken }) => {
                       )}
                       {!isOwn && (
                         <span className="text-[10px] font-medium text-[var(--brand-text)]">
-                          Dosen
+                          Dukungan
                         </span>
                       )}
                       <span className="text-[10px] text-[var(--text-ink-3)] font-mono-tabular">

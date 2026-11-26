@@ -23,6 +23,7 @@ import {
   ConflictDialog,
   ConflictField,
   ErrorState,
+  ForbiddenState,
   LoadingSkeleton,
   NotFoundState,
   OfflineBanner,
@@ -197,6 +198,14 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({ courseId, sessionI
     const saver = autosaverRef.current;
     if (saver && Number.isInteger(myAttempt.revision) && saver.getRevision() !== myAttempt.revision) saver.setRevision(myAttempt.revision ?? 0);
   }, [myAttempt?.revision, myAttempt?.submittedAt]);
+
+  if (role === 'admin') {
+    return (
+      <div className="max-w-3xl mx-auto px-5 sm:px-8 pt-6">
+        <ForbiddenState onBack={() => navigate({ view: 'beranda' })} />
+      </div>
+    );
+  }
 
   if (workspaceLoading && (!course || !session)) {
     return (

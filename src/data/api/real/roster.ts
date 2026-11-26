@@ -4,12 +4,15 @@ import { PaginatedRosterResponse, RosterApi } from '../types';
 
 export function createRealRosterApi(): RosterApi {
   return {
+    listUsers() {
+      return safeApiCall(() => rawApiRequest('/api/roster/users'));
+    },
     listStatus(params) {
       const searchParams = new URLSearchParams({
-        courseId: params.courseId,
         page: String(params.page ?? 1),
         pageSize: String(params.pageSize ?? params.limit ?? 25),
       });
+      if (params.courseId?.trim()) searchParams.set('courseId', params.courseId.trim());
       if (params.cursor) searchParams.set('cursor', params.cursor);
       if (params.search?.trim()) searchParams.set('search', params.search.trim());
       const key = `roster:${searchParams.toString()}`;

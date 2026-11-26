@@ -1,4 +1,4 @@
-export type UserRole = 'dosen' | 'mahasiswa';
+export type UserRole = 'admin' | 'dosen' | 'mahasiswa';
 export type LanguageCode = 'id' | 'en' | 'de';
 
 export interface AuthUser {
@@ -19,6 +19,8 @@ export interface AuthUser {
   welcomeTourSeen: boolean;
   activatedBy?: string;
   activatedAt?: string;
+  status?: 'active' | 'deactivated';
+  lastLoginAt?: string | null;
 }
 
 import type {

@@ -688,6 +688,14 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
 
   const featuredMobileCourse = heroCourse ?? courses[0];
 
+  if (role === 'admin') {
+    return (
+      <div className="max-w-3xl mx-auto px-5 sm:px-8 pt-6">
+        <ForbiddenState onBack={() => navigate({ view: 'beranda' })} />
+      </div>
+    );
+  }
+
   if (workspaceLoading && courses.length === 0) {
     return (
       <div className="max-w-6xl mx-auto px-5 sm:px-8 pt-5 pb-12">

@@ -147,5 +147,12 @@ export function createRealCoursesApi(): CoursesApi {
         return res;
       });
     },
+    listStudents(courseId) {
+      return safeApiCall(() =>
+        swrCache.getOrFetch(`course-students:${courseId}`, () =>
+          rawApiRequest(`/api/courses/${encodeURIComponent(courseId)}/students`)
+        )
+      );
+    },
   };
 }

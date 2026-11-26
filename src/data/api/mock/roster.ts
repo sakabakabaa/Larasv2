@@ -1,11 +1,24 @@
 import { AttendanceSession, StudentProfile } from '../../../types/lms';
 import { ApiError, RosterApi, RosterRowResult, RosterStatusItem } from '../types';
-import { MockStore } from './state';
+import { MOCK_LECTURER_USER, MockStore, studentToAuthUser } from './state';
 
 export function createMockRosterApi(store: MockStore): RosterApi {
   return {
+    listUsers() {
+      return store.runQuery(() => {
+        store.assertAdmin();
+        if (store.isEmptyMode()) {
+          return { students: [], lecturers: [] };
+        }
+        return {
+          students: store.workspace.students.map(studentToAuthUser),
+          lecturers: [{ ...MOCK_LECTURER_USER }],
+        };
+      });
+    },
     listStatus(params) {
       return store.runQuery(() => {
+        store.assertAdmin();
         if (store.isEmptyMode()) {
           return {
             items: [],
@@ -65,6 +78,7 @@ export function createMockRosterApi(store: MockStore): RosterApi {
     },
     bulkActivate(payload, requestId) {
       return store.runMutation('roster.bulkActivate', requestId, () => {
+        store.assertAdmin();
         const results: RosterRowResult[] = [];
         const activated: Partial<StudentProfile>[] = [];
         let created = 0;
@@ -174,48 +188,55 @@ export function createMockRosterApi(store: MockStore): RosterApi {
       });
     },
     verifyStatus(payload, requestId) {
-      return store.runMutation('roster.verifyStatus', requestId, () => ({
-        statuses: payload.nims.map((nim) => {
-          const match = store.workspace.students.find(
-            (s) => s.nim.toLowerCase() === nim.toLowerCase()
-          );
-          if (!match) {
+      return store.runMutation('roster.verifyStatus', requestId, () => {
+        store.assertAdmin();
+        return {
+          statuses: payload.nims.map((nim) => {
+            const match = store.workspace.students.find(
+              (s) => s.nim.toLowerCase() === nim.toLowerCase()
+            );
+            if (!match) {
+              return {
+                nim,
+                state: 'not_created' as const,
+                enrolledInScope: false,
+                canRetryCreate: true,
+                canReissuePassword: false,
+              };
+            }
             return {
-              nim,
-              state: 'not_created' as const,
-              enrolledInScope: false,
-              canRetryCreate: true,
-              canReissuePassword: false,
+              nim: match.nim,
+              state: match.mustChangePassword ? ('pending_first_login' as const) : ('active' as const),
+              studentId: match.id,
+              name: match.name,
+              email: match.email,
+              enrolledInScope: true,
+              canRetryCreate: false,
+              canReissuePassword: Boolean(match.mustChangePassword),
             };
-          }
-          return {
-            nim: match.nim,
-            state: match.mustChangePassword ? ('pending_first_login' as const) : ('active' as const),
-            studentId: match.id,
-            name: match.name,
-            email: match.email,
-            enrolledInScope: true,
-            canRetryCreate: false,
-            canReissuePassword: Boolean(match.mustChangePassword),
-          };
-        }),
-      }));
+          }),
+        };
+      });
     },
     reissuePasswords(studentIds, requestId) {
-      return store.runMutation('roster.reissuePasswords', requestId, () => ({
-        reissued: studentIds
-          .map((id) => store.workspace.students.find((s) => s.id === id))
-          .filter((s): s is StudentProfile => Boolean(s))
-          .map((s) => ({
-            nim: s.nim,
-            name: s.name,
-            email: s.email,
-            oneTimePassword: `Reissue-${s.nim.slice(-4)}`,
-          })),
-      }));
+      return store.runMutation('roster.reissuePasswords', requestId, () => {
+        store.assertAdmin();
+        return {
+          reissued: studentIds
+            .map((id) => store.workspace.students.find((s) => s.id === id))
+            .filter((s): s is StudentProfile => Boolean(s))
+            .map((s) => ({
+              nim: s.nim,
+              name: s.name,
+              email: s.email,
+              oneTimePassword: `Reissue-${s.nim.slice(-4)}`,
+            })),
+        };
+      });
     },
     reissueStudentPassword(studentId, requestId) {
       return store.runMutation('roster.reissueStudentPassword', requestId, () => {
+        store.assertAdmin();
         const stu = store.workspace.students.find((s) => s.id === studentId);
         if (!stu) throw new ApiError({ code: 'NOT_FOUND', status: 404, message: 'Student not found.' });
         return {
@@ -229,6 +250,7 @@ export function createMockRosterApi(store: MockStore): RosterApi {
     },
     updateStudentLanguage(studentId, language, requestId) {
       return store.runMutation('roster.updateStudentLanguage', requestId, () => {
+        store.assertAdmin();
         const stu = store.workspace.students.find((s) => s.id === studentId);
         if (!stu) throw new ApiError({ code: 'NOT_FOUND', status: 404, message: 'Student not found.' });
         stu.language = language;
@@ -237,6 +259,7 @@ export function createMockRosterApi(store: MockStore): RosterApi {
     },
     issueResetLink(studentId, requestId) {
       return store.runMutation('roster.issueResetLink', requestId, () => {
+        store.assertAdmin();
         const stu = store.workspace.students.find((s) => s.id === studentId);
         if (!stu) throw new ApiError({ code: 'NOT_FOUND', status: 404, message: 'Student not found.' });
         return {
@@ -249,6 +272,7 @@ export function createMockRosterApi(store: MockStore): RosterApi {
     },
     createAttendanceSession(courseId, input, requestId) {
       return store.runMutation('roster.createAttendanceSession', requestId, () => {
+        store.assertDosen();
         const session: AttendanceSession = {
           id: `att-sess-${Date.now().toString(36)}`,
           courseId,
@@ -262,6 +286,7 @@ export function createMockRosterApi(store: MockStore): RosterApi {
     },
     updateAttendanceStatus(sessionId, input, requestId) {
       return store.runMutation('roster.updateAttendanceStatus', requestId, () => {
+        store.assertDosen();
         const sess = store.workspace.attendance.find((a) => a.id === sessionId);
         if (!sess) throw new ApiError({ code: 'NOT_FOUND', status: 404, message: 'Attendance session not found.' });
         sess.records = { ...sess.records, [input.studentId]: input.status };

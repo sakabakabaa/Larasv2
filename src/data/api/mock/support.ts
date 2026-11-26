@@ -60,6 +60,7 @@ export function createMockSupportApi(store: MockStore): SupportApi {
     },
     listInbox(params) {
       return store.runQuery(() => {
+        store.assertAdmin();
         const items = store.isEmptyMode() ? [] : store.supportInbox;
         const paged = paginateArray(items, params);
         return {
@@ -71,25 +72,27 @@ export function createMockSupportApi(store: MockStore): SupportApi {
     },
     inboxAction(conversationId, action, requestId) {
       return store.runMutation('support.inboxAction', requestId, () => {
+        store.assertAdmin();
         const conv = store.supportInbox.find((c) => c.id === conversationId);
         if (!conv) throw new ApiError({ code: 'NOT_FOUND', status: 404, message: 'Conversation not found.' });
         if (action === 'mark_read') conv.unreadByLecturer = 0;
         else if (action === 'resolve') conv.status = 'resolved';
         else if (action === 'claim') conv.status = 'active';
         else if (action === 'release') conv.status = 'held';
-        else if (action === 'verify') conv.verifiedBy = store.currentUser?.id ?? 'lec-elena';
+        else if (action === 'verify') conv.verifiedBy = store.currentUser?.id ?? 'adm-1';
         conv.updatedAt = new Date().toISOString();
         return { ok: true };
       });
     },
     inboxReply(conversationId, body, requestId) {
       return store.runMutation('support.inboxReply', requestId, () => {
+        store.assertAdmin();
         const conv = store.supportInbox.find((c) => c.id === conversationId);
         if (!conv) throw new ApiError({ code: 'NOT_FOUND', status: 404, message: 'Conversation not found.' });
         conv.messages.push({
           id: `sup-msg-${Date.now().toString(36)}`,
           sender: 'lecturer',
-          senderName: store.currentUser?.name ?? 'Lecturer',
+          senderName: store.currentUser?.name ?? 'Administrator',
           body,
           createdAt: new Date().toISOString(),
         });
@@ -99,6 +102,7 @@ export function createMockSupportApi(store: MockStore): SupportApi {
     },
     inboxResetLink(conversationId, requestId) {
       return store.runMutation('support.inboxResetLink', requestId, () => {
+        store.assertAdmin();
         const conv = store.supportInbox.find((c) => c.id === conversationId);
         if (!conv) throw new ApiError({ code: 'NOT_FOUND', status: 404, message: 'Conversation not found.' });
         return {
@@ -112,6 +116,7 @@ export function createMockSupportApi(store: MockStore): SupportApi {
     },
     listChatThreads(params) {
       return store.runQuery(() => {
+        store.assertAcademic();
         const list = store.isEmptyMode() ? [] : store.chatThreads;
         const paged = paginateArray(list, params);
         return {
@@ -124,6 +129,7 @@ export function createMockSupportApi(store: MockStore): SupportApi {
     },
     markChatRead(threadId, requestId) {
       return store.runMutation('support.markChatRead', requestId, () => {
+        store.assertAcademic();
         const t = store.chatThreads.find((th) => th.id === threadId);
         const nowMs = Date.now();
         if (t) {
@@ -136,6 +142,7 @@ export function createMockSupportApi(store: MockStore): SupportApi {
     },
     startDm(targetUserId, requestId) {
       return store.runMutation('support.startDm', requestId, () => {
+        store.assertAcademic();
         const existing = store.chatThreads.find(
           (t) => t.kind === 'dm' && t.participantIds.includes(targetUserId)
         );
@@ -161,6 +168,7 @@ export function createMockSupportApi(store: MockStore): SupportApi {
     },
     sendChatMessage(threadId, payload, requestId) {
       return store.runMutation('support.sendChatMessage', requestId, () => {
+        store.assertAcademic();
         const thread = store.chatThreads.find((t) => t.id === threadId);
         if (!thread) throw new ApiError({ code: 'NOT_FOUND', status: 404, message: 'Thread not found.' });
         const nowMs = Date.now();
@@ -184,6 +192,7 @@ export function createMockSupportApi(store: MockStore): SupportApi {
     },
     toggleChatReaction(threadId, messageId, emoji, requestId) {
       return store.runMutation('support.toggleChatReaction', requestId, () => {
+        store.assertAcademic();
         const thread = store.chatThreads.find((t) => t.id === threadId);
         const msg = thread?.messages.find((m) => m.id === messageId);
         if (!msg) throw new ApiError({ code: 'NOT_FOUND', status: 404, message: 'Message not found.' });
@@ -199,6 +208,7 @@ export function createMockSupportApi(store: MockStore): SupportApi {
     },
     sendChatResetLink(threadId, _postInChat, requestId) {
       return store.runMutation('support.sendChatResetLink', requestId, () => {
+        store.assertAdmin();
         const thread = store.chatThreads.find((t) => t.id === threadId);
         if (!thread) throw new ApiError({ code: 'NOT_FOUND', status: 404, message: 'Thread not found.' });
         return {

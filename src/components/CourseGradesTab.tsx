@@ -42,6 +42,10 @@ export const CourseGradesTab: React.FC<{ course: Course }> = ({ course }) => {
   const [releaseError, setReleaseError] = useState<ApiError | null>(null);
   const pendingReleaseReqRef = useRef<string | null>(null);
 
+  if (role !== 'dosen' && role !== 'mahasiswa') {
+    return null;
+  }
+
   if (role === 'mahasiswa') {
     const avg = getCourseStudentAverage(course.id);
     const hasHiddenGraded = courseAsgs.some((asg) => {

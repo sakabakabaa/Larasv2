@@ -3,13 +3,14 @@ import { BarChart3, Download, FlaskConical, TrendingUp } from 'lucide-react';
 import { useLMS } from '../context/LMSContext';
 import { api, unwrapResult } from '../data/api';
 import { downloadTextFile, getEffectiveScore } from '../utils/formatters';
+import { ForbiddenState } from './states';
 
 interface AnalyticsResearchViewProps {
   initialTab?: 'analitik' | 'riset';
 }
 
 export const AnalyticsResearchView: React.FC<AnalyticsResearchViewProps> = ({ initialTab }) => {
-  const { courses, assignments, submissions, students, liveSessions, pushToast } = useLMS();
+  const { role, courses, assignments, submissions, students, liveSessions, navigate, pushToast } = useLMS();
   const [tab, setTab] = useState<'course' | 'personalization' | 'research'>(
     initialTab === 'riset' ? 'research' : 'course'
   );
@@ -180,6 +181,14 @@ export const AnalyticsResearchView: React.FC<AnalyticsResearchViewProps> = ({ in
       setExporting(false);
     }
   };
+
+  if (role !== 'dosen') {
+    return (
+      <div className="max-w-3xl mx-auto px-5 sm:px-8 pt-6">
+        <ForbiddenState onBack={() => navigate({ view: 'beranda' })} />
+      </div>
+    );
+  }
 
   return (
     <div className="max-w-6xl mx-auto px-5 sm:px-8 py-8 space-y-6">

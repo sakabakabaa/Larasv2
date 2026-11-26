@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import {
+  BookOpen,
   CheckCircle2,
   HelpCircle,
   Languages,
@@ -11,6 +12,7 @@ import {
 } from 'lucide-react';
 import { useLMS } from '../context/LMSContext';
 import { api, generateRequestId, unwrapResult } from '../data/api';
+import { EmptyState, ForbiddenState } from './states';
 
 type PracticeMode = 'assistant' | 'practice' | 'conversation' | 'speaking' | 'quiz';
 
@@ -31,8 +33,10 @@ export const StudentPracticeView: React.FC<{
 }) => {
   const {
     authUser,
+    role,
     courses,
     incrementStudentAIUsage,
+    navigate,
     pushToast,
   } = useLMS();
 
@@ -52,7 +56,28 @@ export const StudentPracticeView: React.FC<{
   const [quizAnswers, setQuizAnswers] = useState<Record<number, number>>({});
   const [quizChecked, setQuizChecked] = useState(false);
 
+  if (role === 'admin') {
+    return (
+      <div className="max-w-3xl mx-auto px-5 sm:px-8 pt-6">
+        <ForbiddenState onBack={() => navigate({ view: 'beranda' })} />
+      </div>
+    );
+  }
+
   const course = courses.find((c) => c.id === courseId) ?? courses[0];
+  if (!course) {
+    return (
+      <div className={embedded ? 'p-5' : 'max-w-3xl mx-auto px-5 sm:px-8 py-8'}>
+        <EmptyState
+          compact={embedded}
+          icon={BookOpen}
+          title="Belum ada kelas tersedia"
+          description="Anda belum terdaftar pada mata kuliah mana pun untuk latihan mandiri."
+        />
+      </div>
+    );
+  }
+
   const limits = course.studentAILimits;
   const limitReached = limits.usedToday >= limits.dailyMessageLimit;
 

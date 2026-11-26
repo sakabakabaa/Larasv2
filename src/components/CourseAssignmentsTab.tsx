@@ -138,6 +138,10 @@ export const CourseAssignmentsTab: React.FC<{ course: Course }> = ({ course }) =
 
   // Paper extraction & submission handled cleanly by PaperExtractModal
 
+  if (role === 'admin') {
+    return null;
+  }
+
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">

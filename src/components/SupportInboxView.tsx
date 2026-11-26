@@ -20,6 +20,7 @@ import {
 import {
   EmptyState,
   ErrorState,
+  ForbiddenState,
   LoadingSkeleton,
   OfflineBanner,
   SessionExpiredBanner,
@@ -29,7 +30,7 @@ import {
 } from './states';
 
 export const SupportInboxView: React.FC = () => {
-  const { authUser, pushToast, refreshSupportUnread } = useLMS();
+  const { authUser, role, navigate, pushToast, refreshSupportUnread } = useLMS();
   const [conversations, setConversations] = useState<SupportConversation[]>([]);
   const [maxLimit, setMaxLimit] = useState(3);
   const [selectedId, setSelectedId] = useState<string>('');
@@ -52,7 +53,7 @@ export const SupportInboxView: React.FC = () => {
 
   const loadInbox = useCallback(async (showSkeleton = false) => {
     const userId = authUser?.id;
-    if (!userId) return;
+    if (!userId || role !== 'admin') return;
     if (showSkeleton) setLoading(true);
     try {
       const data = unwrapResult(await api.support.listInbox());
@@ -93,7 +94,7 @@ export const SupportInboxView: React.FC = () => {
     } finally {
       if (currentUserId.current === userId) setLoading(false);
     }
-  }, [authUser?.id, refreshSupportUnread]);
+  }, [authUser?.id, role, refreshSupportUnread]);
 
   useEffect(() => {
     currentUserId.current = authUser?.id ?? null;
@@ -107,14 +108,14 @@ export const SupportInboxView: React.FC = () => {
     setPollFailures(0);
     setPollBackoffMs(0);
     setPollCountdownMs(0);
-    setLoading(Boolean(authUser?.id));
-    if (!authUser?.id) return;
+    setLoading(Boolean(authUser?.id && role === 'admin'));
+    if (!authUser?.id || role !== 'admin') return;
     void loadInbox(true);
-  }, [authUser?.id, loadInbox]);
+  }, [authUser?.id, role, loadInbox]);
 
   // Polling with exponential backoff when poll fails
   useEffect(() => {
-    if (!authUser?.id) return;
+    if (!authUser?.id || role !== 'admin') return;
     const delayMs = pollFailures > 0 ? Math.max(5000, pollBackoffMs) : 15000;
     const timer = window.setTimeout(() => {
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
@@ -224,6 +225,14 @@ export const SupportInboxView: React.FC = () => {
 
   const loadErrorCopy = loadError ? getErrorCopy(loadError, 'kotak masuk dukungan') : null;
   const actionErrorCopy = actionError ? getErrorCopy(actionError, 'aksi percakapan') : null;
+
+  if (role !== 'admin') {
+    return (
+      <div className="max-w-3xl mx-auto px-5 sm:px-8 pt-6">
+        <ForbiddenState onBack={() => navigate({ view: 'beranda' })} />
+      </div>
+    );
+  }
 
   return (
     <div className="max-w-6xl mx-auto px-5 sm:px-8 py-8 space-y-5">

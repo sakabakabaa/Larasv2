@@ -37,6 +37,7 @@ import {
 import { resolvePathDeepLink, resolveRouteRedirect } from '../shared/navigation';
 import {
   ApiError,
+  AuditCategory,
   BatchReleaseItemResult,
   Result,
   api,
@@ -416,7 +417,7 @@ interface LMSContextValue {
   toggleVerifyReply: (questionId: string, replyId: string) => Promise<void>;
   sendReminder: (assignmentId: string, studentId: string) => Promise<void>;
   logServerAudit: (
-    category: 'auth' | 'roster' | 'grades' | 'ai' | 'support',
+    category: AuditCategory,
     action: string,
     target: string,
     details: string
@@ -519,6 +520,9 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const role: UserRole = authUser?.role ?? 'mahasiswa';
 
   const currentStudent = useMemo<StudentProfile>(() => {
+    if (authUser?.role === 'admin') {
+      return FALLBACK_STUDENT;
+    }
     if (authUser?.role === 'mahasiswa') {
       const match = students.find(
         (s) => s.id === authUser.id || (authUser.nim && s.nim === authUser.nim)
@@ -628,7 +632,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const logServerAudit = useCallback(
     (
-      category: 'auth' | 'roster' | 'grades' | 'ai' | 'support',
+      category: AuditCategory,
       action: string,
       target: string,
       details: string
@@ -646,7 +650,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         .reduce((acc, c) => acc + c.unreadByLecturer, 0);
       setSupportUnreadCount(total);
     } catch {
-      // ignore if not lecturer
+      // ignore if not admin
     }
   }, []);
 
@@ -665,7 +669,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setAuthUser(data.user);
         setSessionExpiresAt(data.sessionExpiresAt ?? null);
         setSessionExpired(false);
-        if (!data.user.welcomeTourSeen) {
+        if (!data.user.welcomeTourSeen && data.user.role !== 'admin') {
           setTourOpen(true);
         }
         if (data.user.mustChangePassword) {
@@ -794,7 +798,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, [clearDomainState, pushToast, refreshSession]);
 
   useEffect(() => {
-    if (authUser?.role === 'dosen' && !authUser.mustChangePassword) {
+    if (authUser?.role === 'admin' && !authUser.mustChangePassword) {
       refreshSupportUnread();
     }
   }, [authUser, refreshSupportUnread]);
@@ -822,7 +826,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         clearDomainState();
       } else {
         await refreshWorkspace();
-        if (!data.user.welcomeTourSeen) setTourOpen(true);
+        if (!data.user.welcomeTourSeen && data.user.role !== 'admin') setTourOpen(true);
         const next = new URLSearchParams(window.location.search).get('next');
         const liveMatch = next?.match(/^\/app\/kelas-terjadwal\/([^/?#]+)\/([^/?#]+)/);
         if (liveMatch) {
@@ -866,7 +870,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         clearDomainState();
       } else {
         await refreshWorkspace();
-        if (!data.user.welcomeTourSeen) setTourOpen(true);
+        if (!data.user.welcomeTourSeen && data.user.role !== 'admin') setTourOpen(true);
         setRoute({ view: 'beranda' });
       }
       pushToast(`Workspace initialized · Signed in as ${data.user.name}`, 'success');
@@ -977,10 +981,14 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [announcements, pushToast]
   );
 
-  const openChat = useCallback((threadId?: string) => {
-    if (threadId) setOpenChatThreadId(threadId);
-    setChatOpen(true);
-  }, []);
+  const openChat = useCallback(
+    (threadId?: string) => {
+      if (role === 'admin') return;
+      if (threadId) setOpenChatThreadId(threadId);
+      setChatOpen(true);
+    },
+    [role]
+  );
 
   const navigate = useCallback(
     (next: LegacyRoute) => {

@@ -133,6 +133,10 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
     };
   }, [syllabusOpen, role, course.id, course.sections]);
 
+  if (role === 'admin') {
+    return null;
+  }
+
   const firstIncompleteId = courseLessons.find((l) => !l.completed)?.id;
 
   const handleAddLesson = async (e: React.FormEvent) => {

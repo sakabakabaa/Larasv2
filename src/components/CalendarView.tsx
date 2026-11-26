@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { Calendar as CalendarIcon, Clock, Radio } from 'lucide-react';
 import { useLMS } from '../context/LMSContext';
 import { api } from '../data/api';
+import { ForbiddenState } from './states';
 
 interface CalItem {
   id: string;
@@ -18,7 +19,7 @@ export const CalendarView: React.FC<{
   embedded?: boolean;
   filterCourseId?: string;
 }> = ({ embedded = false, filterCourseId }) => {
-  const { courses, assignments, exams, liveSessions, navigate } = useLMS();
+  const { role, courses, assignments, exams, liveSessions, navigate } = useLMS();
   const [viewMode, setViewMode] = useState<'week' | 'month'>('week');
   const [courseFilter, setCourseFilter] = useState<string>(filterCourseId ?? 'all');
   const effectiveCourseFilter = filterCourseId ?? courseFilter;
@@ -87,6 +88,14 @@ export const CalendarView: React.FC<{
     { iso: '2026-10-17', label: 'Sab, 17 Okt' },
     { iso: '2026-10-18', label: 'Min, 18 Okt' },
   ];
+
+  if (role === 'admin') {
+    return (
+      <div className="max-w-3xl mx-auto px-5 sm:px-8 pt-6">
+        <ForbiddenState onBack={() => navigate({ view: 'beranda' })} />
+      </div>
+    );
+  }
 
   return (
     <div className={embedded ? 'space-y-4' : 'max-w-6xl mx-auto px-5 sm:px-8 py-8 space-y-6'}>

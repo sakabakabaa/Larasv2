@@ -44,6 +44,21 @@ function deepClone<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T;
 }
 
+export const MOCK_ADMIN_USER: AuthUser = {
+  id: 'adm-1',
+  role: 'admin',
+  name: 'Admin LARAS',
+  email: 'admin@larasv2.test',
+  initials: 'AD',
+  language: 'id',
+  mustChangePassword: false,
+  emailVerified: true,
+  recoveryPromptDismissed: true,
+  welcomeTourSeen: true,
+  status: 'active',
+  lastLoginAt: null,
+};
+
 export const MOCK_LECTURER_USER: AuthUser = {
   id: 'lec-elena',
   role: 'dosen',
@@ -57,6 +72,8 @@ export const MOCK_LECTURER_USER: AuthUser = {
   recoveryEmailVerified: true,
   recoveryPromptDismissed: true,
   welcomeTourSeen: true,
+  status: 'active',
+  lastLoginAt: null,
 };
 
 export function studentToAuthUser(stu: (typeof STUDENTS)[number]): AuthUser {
@@ -74,6 +91,8 @@ export function studentToAuthUser(stu: (typeof STUDENTS)[number]): AuthUser {
     emailVerified: true,
     recoveryPromptDismissed: true,
     welcomeTourSeen: true,
+    status: 'active',
+    lastLoginAt: null,
   };
 }
 
@@ -87,21 +106,21 @@ export class MockStore {
   readonly auditLogs: AuditEntry[] = [];
   aiProviders: AIProviderConfig[] = [
     {
-      id: 'prov-gemini',
-      name: 'Gemini Default',
-      kind: 'gemini',
+      id: 'builtin-gemini',
+      name: 'Gemini (Server Env)',
+      kind: 'gemini-builtin',
       model: 'gemini-2.5-flash',
-      apiKeyMasked: 'AIza...mock',
       isDefault: true,
+      active: true,
     },
   ];
-  aiDefaultProviderId: string | null = 'prov-gemini';
+  aiDefaultProviderId: string | null = 'builtin-gemini';
   aiRouting: AIFeatureRouting = {
-    lecturerAssistant: { providerId: 'prov-gemini', model: 'gemini-2.5-flash' },
-    gradingDraft: { providerId: 'prov-gemini', model: 'gemini-2.5-flash' },
-    rpsAndActivity: { providerId: 'prov-gemini', model: 'gemini-2.5-flash' },
-    studentAssistant: { providerId: 'prov-gemini', model: 'gemini-2.5-flash' },
-    practiceAndQuiz: { providerId: 'prov-gemini', model: 'gemini-2.5-flash' },
+    lecturerAssistant: { providerId: 'builtin-gemini', model: 'gemini-2.5-flash' },
+    gradingDraft: { providerId: 'builtin-gemini', model: 'gemini-2.5-flash' },
+    rpsAndActivity: { providerId: 'builtin-gemini', model: 'gemini-2.5-flash' },
+    studentAssistant: { providerId: 'builtin-gemini', model: 'gemini-2.5-flash' },
+    practiceAndQuiz: { providerId: 'builtin-gemini', model: 'gemini-2.5-flash' },
   };
 
   workspaceClaimed = true;
@@ -194,16 +213,79 @@ export class MockStore {
       });
     }
 
-    this.auditLogs.push({
-      id: 'aud-mock-1',
-      timestamp: new Date().toISOString(),
-      category: 'auth',
-      actorName: MOCK_LECTURER_USER.name,
-      actorRole: 'dosen',
-      action: 'mock_session_init',
-      target: 'workspace',
-      details: 'Initialized in-memory mock workspace from seedData.',
-    });
+    this.auditLogs.push(
+      {
+        id: 'aud-mock-1',
+        timestamp: new Date().toISOString(),
+        category: 'auth',
+        actorName: MOCK_LECTURER_USER.name,
+        actorRole: 'dosen',
+        action: 'mock_session_init',
+        target: 'workspace',
+        details: 'Initialized in-memory mock workspace from seedData.',
+      },
+      {
+        id: 'aud-mock-2',
+        timestamp: new Date().toISOString(),
+        category: 'grades',
+        actorName: MOCK_LECTURER_USER.name,
+        actorRole: 'dosen',
+        action: 'Published Assignment Grades',
+        target: 'Week 2 · Linear Regression',
+        courseId: 'data-101',
+        details: 'Released feedback and grades for data-101.',
+      },
+      {
+        id: 'aud-mock-3',
+        timestamp: new Date().toISOString(),
+        category: 'admin',
+        actorName: MOCK_ADMIN_USER.name,
+        actorRole: 'admin',
+        action: 'Updated AI Model Routing',
+        target: 'Global Platform Settings',
+        courseId: 'data-101',
+        details: 'Configured default AI provider (admin-only visibility).',
+      }
+    );
+  }
+
+  assertAdmin(): void {
+    if (!this.currentUser) {
+      throw new ApiError({ code: 'UNAUTHORIZED', status: 401, message: 'Sign in required.' });
+    }
+    if (this.currentUser.role !== 'admin') {
+      throw new ApiError({
+        code: 'FORBIDDEN',
+        status: 403,
+        message: 'Administrator access required.',
+      });
+    }
+  }
+
+  assertDosen(): void {
+    if (!this.currentUser) {
+      throw new ApiError({ code: 'UNAUTHORIZED', status: 401, message: 'Sign in required.' });
+    }
+    if (this.currentUser.role !== 'dosen') {
+      throw new ApiError({
+        code: 'FORBIDDEN',
+        status: 403,
+        message: 'Lecturer access required.',
+      });
+    }
+  }
+
+  assertAcademic(): void {
+    if (!this.currentUser) {
+      throw new ApiError({ code: 'UNAUTHORIZED', status: 401, message: 'Sign in required.' });
+    }
+    if (this.currentUser.role !== 'dosen' && this.currentUser.role !== 'mahasiswa') {
+      throw new ApiError({
+        code: 'FORBIDDEN',
+        status: 403,
+        message: 'Course participant access required.',
+      });
+    }
   }
 
   getMode(): MockFailureMode {

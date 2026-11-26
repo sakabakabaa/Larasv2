@@ -9,8 +9,9 @@ import { CourseGradesTab } from './CourseGradesTab';
 import { CourseRosterTab } from './CourseRosterTab';
 import { CourseFilesView } from './CourseFilesView';
 import { CourseQATab } from './CourseQATab';
+import { CourseAuditTab } from './CourseAuditTab';
 import { CalendarView } from './CalendarView';
-import { ErrorState, LoadingSkeleton, NotFoundState } from './states';
+import { ErrorState, ForbiddenState, LoadingSkeleton, NotFoundState } from './states';
 
 interface CourseWorkspaceProps {
   courseId: string;
@@ -91,6 +92,14 @@ export const CourseWorkspace: React.FC<CourseWorkspaceProps> = ({
     }
     return d;
   }, [nodePositions]);
+
+  if (role === 'admin') {
+    return (
+      <div className="max-w-4xl mx-auto px-5 sm:px-8 pt-8 pb-12">
+        <ForbiddenState onBack={() => navigate({ view: 'beranda' })} />
+      </div>
+    );
+  }
 
   if (workspaceLoading && !course) {
     return (
@@ -176,7 +185,7 @@ export const CourseWorkspace: React.FC<CourseWorkspaceProps> = ({
               <ClipboardCheck className="w-4 h-4 shrink-0" />
               <span>Perlu Dinilai ({queueCount})</span>
             </button>
-          ) : (
+          ) : role === 'mahasiswa' ? (
             <button
               type="button"
               onClick={() => navigate({ view: 'latihan', courseId: course.id })}
@@ -185,7 +194,7 @@ export const CourseWorkspace: React.FC<CourseWorkspaceProps> = ({
               <Sparkles className="w-4 h-4 shrink-0" />
               <span>Latihan Mandiri</span>
             </button>
-          )}
+          ) : null}
         </div>
       </header>
 
@@ -503,6 +512,7 @@ export const CourseWorkspace: React.FC<CourseWorkspaceProps> = ({
         {activeTab === 'mahasiswa' && role === 'dosen' && <CourseRosterTab course={course} />}
         {activeTab === 'berkas' && <CourseFilesView filterCourseId={course.id} embedded />}
         {activeTab === 'nilai' && <CourseGradesTab course={course} />}
+        {activeTab === 'audit' && role === 'dosen' && <CourseAuditTab course={course} />}
       </div>
     </div>
   );

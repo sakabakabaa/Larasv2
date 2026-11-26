@@ -32,6 +32,10 @@ export const CourseLiveTab: React.FC<{ course: Course }> = ({ course }) => {
     navigate({ view: 'builder', courseId: course.id, sessionId: created.id });
   };
 
+  if (role === 'admin') {
+    return null;
+  }
+
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">

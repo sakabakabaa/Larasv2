@@ -6,7 +6,7 @@ export function createMockCoursesApi(store: MockStore): CoursesApi {
   return {
     getWorkspace() {
       return store.runQuery(() => {
-        if (store.isEmptyMode()) {
+        if (store.isEmptyMode() || store.currentUser?.role === 'admin') {
           return {
             courses: [],
             lessons: [],
@@ -31,11 +31,17 @@ export function createMockCoursesApi(store: MockStore): CoursesApi {
     },
     list(params) {
       return store.runQuery(() =>
-        paginateArray(store.isEmptyMode() ? [] : store.workspace.courses, params)
+        paginateArray(
+          store.isEmptyMode() || store.currentUser?.role === 'admin'
+            ? []
+            : store.workspace.courses,
+          params
+        )
       );
     },
     create(input, requestId) {
       return store.runMutation('courses.create', requestId, () => {
+        store.assertDosen();
         const course: Course = {
           id: `crs-${Date.now().toString(36)}`,
           code: input.code,
@@ -233,6 +239,7 @@ export function createMockCoursesApi(store: MockStore): CoursesApi {
     },
     toggleLessonComplete(lessonId, requestId) {
       return store.runMutation('courses.toggleLessonComplete', requestId, () => {
+        store.assertAcademic();
         const lesson = store.workspace.lessons.find((l) => l.id === lessonId);
         if (!lesson) throw new ApiError({ code: 'NOT_FOUND', status: 404, message: 'Lesson not found.' });
         lesson.completed = !lesson.completed;
@@ -240,6 +247,33 @@ export function createMockCoursesApi(store: MockStore): CoursesApi {
           ? lesson.studentsCompletedCount + 1
           : Math.max(0, lesson.studentsCompletedCount - 1);
         return { lessonId, completed: lesson.completed };
+      });
+    },
+    listStudents(courseId) {
+      return store.runQuery(() => {
+        store.assertDosen();
+        const course = store.workspace.courses.find((c) => c.id === courseId);
+        if (!course) throw new ApiError({ code: 'NOT_FOUND', status: 404, message: 'Course not found.' });
+        if (store.isEmptyMode()) return { students: [] };
+        return {
+          students: store.workspace.students.map((s) => ({
+            id: s.id,
+            role: 'mahasiswa' as const,
+            name: s.name,
+            email: s.email,
+            nim: s.nim,
+            major: s.major,
+            year: s.year,
+            initials: s.initials,
+            language: s.language,
+            mustChangePassword: Boolean(s.mustChangePassword),
+            emailVerified: true,
+            recoveryPromptDismissed: true,
+            welcomeTourSeen: true,
+            status: 'active' as const,
+            lastLoginAt: null,
+          })),
+        };
       });
     },
   };

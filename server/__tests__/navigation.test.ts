@@ -26,7 +26,6 @@ test('dosen sidebar sections, mobile nav, header utilities, and user menu match 
       { label: null, items: ['Beranda'] },
       { label: 'Mengajar', items: ['Kelas', 'Jadwal', 'Tugas'] },
       { label: 'Sumber', items: ['Berkas', 'Asisten'] },
-      { label: 'Komunikasi', items: ['Inbox'] },
       { label: 'Wawasan', items: ['Analitik', 'Research'] },
     ]
   );
@@ -48,7 +47,7 @@ test('dosen sidebar sections, mobile nav, header utilities, and user menu match 
   });
   assert.deepEqual(
     getUserMenuItems('dosen').map((item) => item.label),
-    ['Pengaturan', 'Bantuan', 'Log Aktivitas']
+    ['Pengaturan', 'Bantuan']
   );
 });
 
@@ -103,7 +102,7 @@ test('mahasiswa sidebar sections respect student assistant flag and hide lecture
 test('course tabs reflect role permissions and simplified tab set', () => {
   assert.deepEqual(
     getCourseTabs('dosen').map((t) => t.label),
-    ['Ringkasan', 'Jadwal', 'Mahasiswa', 'Berkas', 'Nilai']
+    ['Ringkasan', 'Jadwal', 'Mahasiswa', 'Berkas', 'Nilai', 'Log Aktivitas']
   );
   assert.deepEqual(
     getCourseTabs('mahasiswa').map((t) => t.label),
@@ -115,6 +114,9 @@ test('course tabs reflect role permissions and simplified tab set', () => {
   assert.equal(resolveCourseTab('roster', 'mahasiswa'), 'ringkasan');
   assert.equal(resolveCourseTab('files', 'dosen'), 'berkas');
   assert.equal(resolveCourseTab('grades', 'mahasiswa'), 'nilai');
+  assert.equal(resolveCourseTab('audit', 'dosen'), 'audit');
+  assert.equal(resolveCourseTab('aktivitas', 'dosen'), 'audit');
+  assert.equal(resolveCourseTab('audit', 'mahasiswa'), 'ringkasan');
   assert.equal(COURSE_TAB_REDIRECT_MAP.qa, 'ringkasan');
 });
 
@@ -155,7 +157,8 @@ test('legacy route redirect map resolves old routes for dosen and mahasiswa', ()
     view: 'berkas',
     courseId: undefined,
   });
-  assert.deepEqual(resolveRouteRedirect({ view: 'support' }, 'dosen').route, { view: 'inbox' });
+  assert.deepEqual(resolveRouteRedirect({ view: 'support' }, 'admin').route, { view: 'dukungan' });
+  assert.deepEqual(resolveRouteRedirect({ view: 'support' }, 'dosen').route, { view: 'beranda' });
   assert.deepEqual(resolveRouteRedirect({ view: 'support' }, 'mahasiswa').route, { view: 'beranda' });
   assert.deepEqual(resolveRouteRedirect({ view: 'analytics' }, 'dosen').route, {
     view: 'wawasan',

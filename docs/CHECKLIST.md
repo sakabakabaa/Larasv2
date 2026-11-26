@@ -243,7 +243,7 @@ Spec: [ADMIN-ROLE-PLAN.md](ADMIN-ROLE-PLAN.md)
 ### P1: Admin role, route re-scoping, and binary-role cleanup
 - [x] Add `admin` role, user status (`active` / `deactivated`), `last_login_at`, and `acted_by_admin_*` columns via Drizzle migration `0009` + first-admin bootstrap (`ADMIN_BOOTSTRAP_*` / `scripts/create-admin.ts`)
 - [x] Move `/api/roster/*`, `/api/chat/threads/:id/reset-link`, `/api/support/inbox*`, `/api/ai/settings`, `/api/ai/providers*`, `/api/ai/routing`, `GET /api/audit`, and `POST /api/audit` to `requireAdmin` (plus `GET /api/ai/status`, `GET /api/courses/:courseId/audit`, `GET /api/courses/:courseId/students`) and refactor `aiSettingsRepo` / `aiService` to global platform config
-- [ ] Eliminate binary `!== 'dosen'` fallbacks on server and client (35 files), isolate un-impersonated `admin` from grades/submissions (403), and wire Admin sidebar (`Beranda`, `Dukungan`, `Pengguna`, `AI & Penyedia`, `Audit`, `Galat`, `Pengaturan`)
+- [x] Eliminate binary `!== 'dosen'` fallbacks on server and client (35 files), isolate un-impersonated `admin` from grades/submissions (403), and wire Admin sidebar (`Beranda`, `Dukungan`, `Pengguna`, `AI & Penyedia`, `Audit`, `Galat`, `Pengaturan`)
 
 ### P2: Two-mode impersonation, step-up auth, and credential revert
 - [ ] Migration `0010` (`sessions` impersonation + `step_up_verified_at` columns, `credential_change_notices` 24h revert table) and `req.authActor` vs `req.authUser` split

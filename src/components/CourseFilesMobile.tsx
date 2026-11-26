@@ -547,6 +547,10 @@ export const CourseFilesMobile: React.FC<CourseFilesMobileProps> = ({
     ? 'w-full max-w-full overflow-x-hidden pb-28'
     : 'w-full max-w-full overflow-x-hidden px-4 pt-3 pb-28';
 
+  if (role === 'admin') {
+    return null;
+  }
+
   // Loading / Error States (Shared components)
   if (workspaceLoading && files.length === 0 && folders.length === 0) {
     return (

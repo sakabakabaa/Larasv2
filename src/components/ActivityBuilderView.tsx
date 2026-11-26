@@ -73,6 +73,7 @@ import {
   ConflictDialog,
   ConflictField,
   ErrorState,
+  ForbiddenState,
   LoadingSkeleton,
   NotFoundState,
   OfflineBanner,
@@ -147,6 +148,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
   const resolvedId = targetId ?? sessionId ?? '';
 
   const {
+    role,
     liveSessions,
     lessons,
     assignments,
@@ -254,6 +256,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
   // Persist initial hydration once for existing lessons/assignments without visual blocks
   const didHydrateRef = useRef<string | null>(null);
   useEffect(() => {
+    if (role !== 'dosen') return;
     const key = `${targetType}:${resolvedId}`;
     if (didHydrateRef.current === key) return;
     if (targetType === 'lesson' && lesson && (!lesson.elements || lesson.elements.length === 0)) {
@@ -270,6 +273,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
       didHydrateRef.current = key;
     }
   }, [
+    role,
     targetType,
     resolvedId,
     lesson,
@@ -1074,6 +1078,14 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
       navigate({ view: 'course', courseId, tab: 'jadwal' });
     }
   };
+
+  if (role !== 'dosen') {
+    return (
+      <div className="max-w-3xl mx-auto px-5 sm:px-8 pt-6">
+        <ForbiddenState onBack={() => navigate({ view: 'beranda' })} />
+      </div>
+    );
+  }
 
   if (workspaceLoading) {
     return (

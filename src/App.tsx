@@ -9,10 +9,13 @@ import {
   FileText,
   FolderOpen,
   Home,
+  Inbox,
   Menu,
   MessageCircle,
   Search,
+  Shield,
   Sparkles,
+  Users,
 } from 'lucide-react';
 import { LMSProvider, useLMS } from './context/LMSContext';
 import { ThemeProvider } from './context/ThemeContext';
@@ -32,12 +35,16 @@ import { CourseFilesView } from './components/CourseFilesView';
 import { StudentPracticeView } from './components/StudentPracticeView';
 import { AnalyticsResearchView } from './components/AnalyticsResearchView';
 import {
-  AuditLogsView,
   HelpReportView,
   UserSettingsView,
 } from './components/SettingsHelpAuditViews';
 import { FloatingChatWidget } from './components/FloatingChatWidget';
-import { SupportInboxView } from './components/SupportInboxView';
+import { AdminOverviewView } from './components/admin/AdminOverviewView';
+import { AdminSupportView } from './components/admin/AdminSupportView';
+import { AdminUsersView } from './components/admin/AdminUsersView';
+import { AdminAiProvidersView } from './components/admin/AdminAiProvidersView';
+import { AdminAuditView } from './components/admin/AdminAuditView';
+import { AdminPlaceholderView } from './components/admin/AdminPlaceholderView';
 import { CommandPalette } from './components/CommandPalette';
 import { ToastContainer } from './components/Toast';
 import { DevThemePage } from './components/DevThemePage';
@@ -62,6 +69,9 @@ const MOBILE_ICONS: Record<PrimaryNavId, React.FC<{ className?: string }>> = {
   tugas: FileText,
   berkas: FolderOpen,
   latihan: Sparkles,
+  dukungan: Inbox,
+  pengguna: Users,
+  audit: Shield,
 };
 
 const AppShell: React.FC = () => {
@@ -175,6 +185,9 @@ const AppShell: React.FC = () => {
     if (id === 'tugas') return route.view === 'tugas' || route.view === 'assignment';
     if (id === 'berkas') return route.view === 'berkas';
     if (id === 'latihan') return route.view === 'latihan';
+    if (id === 'dukungan') return route.view === 'dukungan';
+    if (id === 'pengguna') return route.view === 'pengguna';
+    if (id === 'audit') return route.view === 'audit';
     return false;
   };
 
@@ -220,7 +233,11 @@ const AppShell: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setSearchOpen(true)}
-                  aria-label="Cari kelas, materi, atau mahasiswa"
+                  aria-label={
+                    role === 'admin'
+                      ? 'Cari halaman admin'
+                      : 'Cari kelas, materi, atau mahasiswa'
+                  }
                   className="lg:hidden w-9 h-9 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] flex items-center justify-center text-[var(--text-ink-2)] hover:text-[var(--text-ink)] shrink-0"
                 >
                   <Search className="w-4 h-4" />
@@ -233,7 +250,11 @@ const AppShell: React.FC = () => {
                 >
                   <span className="inline-flex items-center gap-2 truncate">
                     <Search className="w-3.5 h-3.5 text-[var(--brand-text)] shrink-0" />
-                    <span className="truncate">Cari kelas, tugas, materi...</span>
+                    <span className="truncate">
+                      {role === 'admin'
+                        ? 'Cari dukungan, pengguna, audit...'
+                        : 'Cari kelas, tugas, materi...'}
+                    </span>
                   </span>
                   <kbd className="font-mono-tabular text-[10px] font-medium text-[var(--text-ink-3)] bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] rounded-md px-1.5 py-0.5 shrink-0">
                     ⌘K
@@ -242,37 +263,39 @@ const AppShell: React.FC = () => {
               </>
             )}
 
-            <button
-              type="button"
-              onClick={() => openChat()}
-              aria-label={
-                chatUnreadCount > 0
-                  ? `Buka chat (${chatUnreadCount} belum dibaca)`
-                  : 'Buka chat'
-              }
-              aria-expanded={chatOpen}
-              aria-haspopup="dialog"
-              title={
-                chatUnreadCount > 0
-                  ? `Buka chat (${chatUnreadCount} belum dibaca)`
-                  : 'Buka chat'
-              }
-              className={`lg:hidden relative inline-flex items-center justify-center w-9 h-9 rounded-xl border transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-action)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg-canvas)] ${
-                chatOpen
-                  ? 'border-[var(--brand-action)]/45 bg-[var(--brand-tint-soft)] text-[var(--brand-text)]'
-                  : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-ink-2)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)]'
-              }`}
-            >
-              <MessageCircle className="w-4 h-4" aria-hidden="true" />
-              {chatUnreadCount > 0 && (
-                <span
-                  aria-hidden="true"
-                  className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-[var(--brand-action)] text-[var(--on-brand)] text-[10px] font-bold font-mono-tabular leading-none inline-flex items-center justify-center shadow-xs"
-                >
-                  {chatUnreadCount > 99 ? '99+' : chatUnreadCount}
-                </span>
-              )}
-            </button>
+            {role !== 'admin' && (
+              <button
+                type="button"
+                onClick={() => openChat()}
+                aria-label={
+                  chatUnreadCount > 0
+                    ? `Buka chat (${chatUnreadCount} belum dibaca)`
+                    : 'Buka chat'
+                }
+                aria-expanded={chatOpen}
+                aria-haspopup="dialog"
+                title={
+                  chatUnreadCount > 0
+                    ? `Buka chat (${chatUnreadCount} belum dibaca)`
+                    : 'Buka chat'
+                }
+                className={`lg:hidden relative inline-flex items-center justify-center w-9 h-9 rounded-xl border transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-action)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg-canvas)] ${
+                  chatOpen
+                    ? 'border-[var(--brand-action)]/45 bg-[var(--brand-tint-soft)] text-[var(--brand-text)]'
+                    : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-ink-2)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)]'
+                }`}
+              >
+                <MessageCircle className="w-4 h-4" aria-hidden="true" />
+                {chatUnreadCount > 0 && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-[var(--brand-action)] text-[var(--on-brand)] text-[10px] font-bold font-mono-tabular leading-none inline-flex items-center justify-center shadow-xs"
+                  >
+                    {chatUnreadCount > 99 ? '99+' : chatUnreadCount}
+                  </span>
+                )}
+              </button>
+            )}
 
             {headerUtils.showThemeToggle && <ThemeToggle variant="icon" />}
 
@@ -302,64 +325,132 @@ const AppShell: React.FC = () => {
               <OfflineBanner onRetrySync={() => void refreshWorkspace()} />
             </div>
           )}
-          {route.view === 'beranda' && (
-            <HomeDashboard
-              focusActive={focusActive}
-              focusSeconds={focusSeconds}
-              onToggleFocus={handleToggleFocus}
-              onOpenMobileMenu={() => setMobileMenuOpen(true)}
-            />
-          )}
-          {route.view === 'kelas' && (
-            <CoursesDirectoryView initialShowCalendar={route.showCalendar} />
-          )}
-          {route.view === 'course' && (
-            <CourseWorkspace
-              courseId={route.courseId}
-              activeTab={route.tab}
-              openLessonId={route.openLessonId}
-              qaFocus={route.qaFocus}
-            />
-          )}
-          {route.view === 'tugas' && (
-            <TugasView
-              initialTab={route.tab}
-              initialCourseId={route.courseId}
-              initialAssignmentId={route.assignmentId}
-              initialSubmissionId={route.submissionId}
-            />
-          )}
-          {route.view === 'assignment' && (
-            <AssignmentDetailView
-              courseId={route.courseId}
-              assignmentId={route.assignmentId}
-              viaToken={route.viaToken}
-            />
-          )}
-          {route.view === 'berkas' && <CourseFilesView filterCourseId={route.courseId} />}
-          {route.view === 'inbox' &&
-            (role === 'dosen' ? (
-              <SupportInboxView />
+          {route.view === 'beranda' &&
+            (role === 'admin' ? (
+              <AdminOverviewView />
+            ) : (
+              <HomeDashboard
+                focusActive={focusActive}
+                focusSeconds={focusSeconds}
+                onToggleFocus={handleToggleFocus}
+                onOpenMobileMenu={() => setMobileMenuOpen(true)}
+              />
+            ))}
+          {route.view === 'kelas' &&
+            (role === 'admin' ? (
+              <div className="max-w-3xl mx-auto px-5 sm:px-8 pt-6">
+                <ForbiddenState onBack={() => navigate({ view: 'beranda' })} />
+              </div>
+            ) : (
+              <CoursesDirectoryView initialShowCalendar={route.showCalendar} />
+            ))}
+          {route.view === 'course' &&
+            (role === 'admin' ? (
+              <div className="max-w-3xl mx-auto px-5 sm:px-8 pt-6">
+                <ForbiddenState onBack={() => navigate({ view: 'beranda' })} />
+              </div>
+            ) : (
+              <CourseWorkspace
+                courseId={route.courseId}
+                activeTab={route.tab}
+                openLessonId={route.openLessonId}
+                qaFocus={route.qaFocus}
+              />
+            ))}
+          {route.view === 'tugas' &&
+            (role === 'admin' ? (
+              <div className="max-w-3xl mx-auto px-5 sm:px-8 pt-6">
+                <ForbiddenState onBack={() => navigate({ view: 'beranda' })} />
+              </div>
+            ) : (
+              <TugasView
+                initialTab={route.tab}
+                initialCourseId={route.courseId}
+                initialAssignmentId={route.assignmentId}
+                initialSubmissionId={route.submissionId}
+              />
+            ))}
+          {route.view === 'assignment' &&
+            (role === 'admin' ? (
+              <div className="max-w-3xl mx-auto px-5 sm:px-8 pt-6">
+                <ForbiddenState onBack={() => navigate({ view: 'beranda' })} />
+              </div>
+            ) : (
+              <AssignmentDetailView
+                courseId={route.courseId}
+                assignmentId={route.assignmentId}
+                viaToken={route.viaToken}
+              />
+            ))}
+          {route.view === 'berkas' &&
+            (role === 'admin' ? (
+              <div className="max-w-3xl mx-auto px-5 sm:px-8 pt-6">
+                <ForbiddenState onBack={() => navigate({ view: 'beranda' })} />
+              </div>
+            ) : (
+              <CourseFilesView filterCourseId={route.courseId} />
+            ))}
+          {route.view === 'dukungan' &&
+            (role === 'admin' ? (
+              <AdminSupportView />
             ) : (
               <div className="max-w-3xl mx-auto px-5 sm:px-8 pt-6">
                 <ForbiddenState onBack={() => navigate({ view: 'beranda' })} />
               </div>
             ))}
-          {route.view === 'latihan' && (
-            <StudentPracticeView initialCourseId={route.courseId} />
-          )}
-          {route.view === 'live_class' && (
-            <LiveClassView
-              courseId={route.courseId}
-              sessionId={route.sessionId}
-              onRequestReauth={() => {
-                setReauthIdentifier(authUser.email || authUser.nim || '');
-                setReauthPassword('');
-                setReauthError(null);
-                setReauthOpen(true);
-              }}
-            />
-          )}
+          {route.view === 'pengguna' &&
+            (role === 'admin' ? (
+              <AdminUsersView />
+            ) : (
+              <div className="max-w-3xl mx-auto px-5 sm:px-8 pt-6">
+                <ForbiddenState onBack={() => navigate({ view: 'beranda' })} />
+              </div>
+            ))}
+          {route.view === 'ai_providers' &&
+            (role === 'admin' ? (
+              <AdminAiProvidersView />
+            ) : (
+              <div className="max-w-3xl mx-auto px-5 sm:px-8 pt-6">
+                <ForbiddenState onBack={() => navigate({ view: 'beranda' })} />
+              </div>
+            ))}
+          {route.view === 'galat' &&
+            (role === 'admin' ? (
+              <AdminPlaceholderView
+                title="Galat & Telemetri Klien"
+                phaseLabel="Pemantauan Error Platform · Fase P4"
+                description="Log error klien teragregasi, pelacakan regresi, dan status kesehatan endpoint akan hadir pada Fase P4. Untuk sementara, pantau aktivitas sistem melalui Log Audit Global atau tiket di Dukungan."
+              />
+            ) : (
+              <div className="max-w-3xl mx-auto px-5 sm:px-8 pt-6">
+                <ForbiddenState onBack={() => navigate({ view: 'beranda' })} />
+              </div>
+            ))}
+          {route.view === 'latihan' &&
+            (role === 'admin' ? (
+              <div className="max-w-3xl mx-auto px-5 sm:px-8 pt-6">
+                <ForbiddenState onBack={() => navigate({ view: 'beranda' })} />
+              </div>
+            ) : (
+              <StudentPracticeView initialCourseId={route.courseId} />
+            ))}
+          {route.view === 'live_class' &&
+            (role === 'admin' ? (
+              <div className="max-w-3xl mx-auto px-5 sm:px-8 pt-6">
+                <ForbiddenState onBack={() => navigate({ view: 'beranda' })} />
+              </div>
+            ) : (
+              <LiveClassView
+                courseId={route.courseId}
+                sessionId={route.sessionId}
+                onRequestReauth={() => {
+                  setReauthIdentifier(authUser.email || authUser.nim || '');
+                  setReauthPassword('');
+                  setReauthError(null);
+                  setReauthOpen(true);
+                }}
+              />
+            ))}
           {route.view === 'builder' &&
             (role === 'dosen' ? (
               <ActivityBuilderView
@@ -385,8 +476,8 @@ const AppShell: React.FC = () => {
           )}
           {route.view === 'help' && <HelpReportView />}
           {route.view === 'audit' &&
-            (role === 'dosen' ? (
-              <AuditLogsView />
+            (role === 'admin' ? (
+              <AdminAuditView />
             ) : (
               <div className="max-w-3xl mx-auto px-5 sm:px-8 pt-6">
                 <ForbiddenState onBack={() => navigate({ view: 'beranda' })} />

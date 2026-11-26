@@ -4,6 +4,9 @@ import { AiApi } from '../types';
 
 export function createRealAiApi(): AiApi {
   return {
+    status() {
+      return safeApiCall(() => rawApiRequest('/api/ai/status'));
+    },
     getSettings() {
       return safeApiCall(() => rawApiRequest('/api/ai/settings'));
     },
@@ -24,6 +27,34 @@ export function createRealAiApi(): AiApi {
         swrCache.invalidate('ai-models:');
         return res;
       });
+    },
+    updateProvider(providerId, patch, requestId) {
+      return safeApiCall(async () => {
+        const res = await rawApiRequest<any>(
+          `/api/ai/providers/${encodeURIComponent(providerId)}`,
+          { method: 'PATCH', body: patch, requestId }
+        );
+        swrCache.invalidate('ai-models:');
+        return res;
+      });
+    },
+    deleteProvider(providerId, requestId) {
+      return safeApiCall(async () => {
+        const res = await rawApiRequest<any>(
+          `/api/ai/providers/${encodeURIComponent(providerId)}`,
+          { method: 'DELETE', requestId }
+        );
+        swrCache.invalidate('ai-models:');
+        return res;
+      });
+    },
+    testProvider(providerId, requestId) {
+      return safeApiCall(() =>
+        rawApiRequest(`/api/ai/providers/${encodeURIComponent(providerId)}/test`, {
+          method: 'POST',
+          requestId,
+        })
+      );
     },
     updateRouting(patch, requestId) {
       return safeApiCall(async () => {
