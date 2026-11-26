@@ -59,7 +59,7 @@ export const AnalyticsResearchView: React.FC<AnalyticsResearchViewProps> = ({ in
     for (const asg of assignments) {
       if (selectedCourseId !== 'all' && asg.courseId !== selectedCourseId) continue;
       const c = courses.find((cr) => cr.id === asg.courseId);
-      for (const err of asg.commonErrors) {
+      for (const err of asg.commonErrors ?? []) {
         out.push({ courseCode: c?.code ?? '', assignmentTitle: asg.title, error: err });
       }
     }

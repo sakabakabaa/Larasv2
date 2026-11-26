@@ -347,8 +347,9 @@ export function createMockGradingApi(store: MockStore): GradingApi {
           };
         }
         const asg = store.workspace.assignments.find((a) => a.id === sub.assignmentId);
-        if (asg && !asg.commonErrors.some((e) => e.toLowerCase() === errorNote.toLowerCase())) {
-          asg.commonErrors = [...asg.commonErrors, errorNote];
+        const existingErrors = asg?.commonErrors ?? [];
+        if (asg && !existingErrors.some((e) => e.toLowerCase() === errorNote.toLowerCase())) {
+          asg.commonErrors = [...existingErrors, errorNote];
         }
         return { submission: sub, commonErrors: asg?.commonErrors ?? [] };
       });

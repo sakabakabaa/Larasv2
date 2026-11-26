@@ -225,7 +225,7 @@ export interface Assignment {
   instructions: string[];
   rubric: RubricCriterion[];
   attachments: Attachment[];
-  commonErrors: string[];
+  commonErrors?: string[];
   elements?: ActivityElement[];
   versions?: ActivityVersion[];
   updatedAt?: string;
@@ -290,6 +290,7 @@ export interface PreviousGradeSnapshot {
   feedback?: string;
   gradedAt?: string;
   clearedAt: string;
+  wasReleased?: boolean;
 }
 
 export interface Submission {

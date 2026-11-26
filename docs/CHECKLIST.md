@@ -193,3 +193,12 @@ Source: read-through of /home/t3/laras (grading, gradebook, evaluation, schedule
 - Language-specific logic (CEFR, orthography/OCR guards, speaking transcripts, error taxonomy)
 - Dormant Laras code: scoring-evidence library (no caller), immutable course release (no UI)
 - Laras has no notifications on grade release and no late penalty, so both would be new here
+
+## Grading review fixes (2026-11-26)
+
+### Batch 1: security
+- [x] C1 `POST /api/submissions/:id/feedback-read` rejects student calls on unreleased grades with 409 and returns the student-masked submission view (lecturer owners keep working; cross-student/other-lecturer calls stay 403)
+- [x] H1 `POST /api/grades/release-batch` restricts to `submissionIds` even when empty (returning count 0), requires a scope (400 when omitted), and rejects non-array or non-string-array `submissionIds` with 400
+- [x] H2 `POST /api/assignments/:id/submit` masks student responses, clears draft annotations and old `aiDraft` on resubmit, and records `previousGradeSnapshot.wasReleased` so unreleased snapshots never appear to students
+- [x] M1 Student `/api/workspace` and public `/api/public/assignments/:token` payloads omit `assignments.commonErrors` while lecturer workspace keeps them
+- [x] M3 Student-facing submission mapping (`mapSubmissionRow(..., true)`) whitelists post-release fields (effective `score`, `feedback`, `rubricScores`, `released`, `status`, `revisions`, feedback-read fields, lecturer-authored/approved `annotations`) and strips `aiDraft`, `overrideScore`, `overrideReason`, and hashes across workspace, submit, and feedback-read

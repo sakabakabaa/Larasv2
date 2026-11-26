@@ -801,7 +801,9 @@ app.get('/api/workspace', requireAuth, async (req: AuthedRequest, res, next) => 
       enrolledStudents,
     ] = await Promise.all([
       coursesRepo.listLessonsForCourses(courseIds, user.id),
-      assignmentsRepo.listAssignmentsForCourses(courseIds),
+      assignmentsRepo.listAssignmentsForCourses(courseIds, {
+        includeLecturerInsights: user.role === 'dosen',
+      }),
       submissionsRepo.listSubmissionsForCourses(
         courseIds,
         user.role === 'mahasiswa' ? { studentId: user.id } : undefined
@@ -880,7 +882,9 @@ app.get('/api/workspace', requireAuth, async (req: AuthedRequest, res, next) => 
 // Public read-only assignment preview by publicToken (?tugas=...)
 app.get('/api/public/assignments/:token', async (req, res, next) => {
   try {
-    const asg = await assignmentsRepo.findAssignmentByPublicToken(String(req.params.token));
+    const asg = await assignmentsRepo.findAssignmentByPublicToken(String(req.params.token), {
+      includeLecturerInsights: false,
+    });
     if (!asg || !asg.published) {
       return res.status(404).json({ error: 'Assignment link not found.' });
     }
@@ -2101,6 +2105,7 @@ app.post('/api/assignments/:assignmentId/submit', requireAuth, async (req: Authe
       attachmentText: resolvedAttachmentText,
       linkUrl: linkUrl?.trim() || undefined,
       audioDurationSec,
+      maskForStudent: user.role !== 'dosen',
     });
     res.json({ submission });
   } catch (err) {
@@ -2324,25 +2329,54 @@ app.post('/api/grades/release-batch', requireAuth, requireDosen, async (req: Aut
       submissionIds,
       approvePendingFindings,
       continueOnError,
-    } = req.body as {
-      courseId?: string;
-      assignmentId?: string;
-      submissionIds?: string[];
+    } = (req.body ?? {}) as {
+      courseId?: unknown;
+      assignmentId?: unknown;
+      submissionIds?: unknown;
       approvePendingFindings?: boolean;
       continueOnError?: boolean;
     };
 
+    if (courseId !== undefined && (typeof courseId !== 'string' || !courseId.trim())) {
+      return res.status(400).json({ error: 'courseId must be a non-empty string.' });
+    }
+    if (assignmentId !== undefined && (typeof assignmentId !== 'string' || !assignmentId.trim())) {
+      return res.status(400).json({ error: 'assignmentId must be a non-empty string.' });
+    }
+    if (submissionIds !== undefined) {
+      if (
+        !Array.isArray(submissionIds) ||
+        submissionIds.some((id) => typeof id !== 'string' || !id.trim())
+      ) {
+        return res
+          .status(400)
+          .json({ error: 'submissionIds must be an array of non-empty submission IDs.' });
+      }
+    }
+
+    const cleanCourseId = typeof courseId === 'string' ? courseId.trim() : undefined;
+    const cleanAssignmentId = typeof assignmentId === 'string' ? assignmentId.trim() : undefined;
+    const cleanSubmissionIds = Array.isArray(submissionIds)
+      ? submissionIds.map((id) => id.trim())
+      : undefined;
+
+    if (!cleanCourseId && !cleanAssignmentId && cleanSubmissionIds === undefined) {
+      return res.status(400).json({
+        error: 'Provide submissionIds, assignmentId, or courseId to release grades.',
+      });
+    }
+
     const ownedCourses = await coursesRepo.listCoursesForLecturer(lecturer.id);
     const allowedCourseIds = ownedCourses.map((c) => c.id);
-    if (courseId && !allowedCourseIds.includes(courseId)) {
+    if (cleanCourseId && !allowedCourseIds.includes(cleanCourseId)) {
       return res.status(403).json({ error: 'You do not own this course.' });
     }
 
     const result = await gradesRepo.releaseBatchGradesAtomic({
       allowedCourseIds,
-      courseId,
-      assignmentId,
-      submissionIds: Array.isArray(submissionIds) ? submissionIds : undefined,
+      courseId: cleanCourseId,
+      assignmentId: cleanAssignmentId,
+      submissionIds: cleanSubmissionIds,
       approvePendingFindings: Boolean(approvePendingFindings),
       continueOnError: Boolean(continueOnError),
       releasedById: lecturer.id,
@@ -2628,8 +2662,16 @@ app.post('/api/submissions/:submissionId/feedback-read', requireAuth, async (req
       if (!check.ok) return res.status(check.status).json({ error: check.error });
     }
 
+    const isStudent = user.role !== 'dosen';
+    if (isStudent && !existing.released) {
+      return res.status(409).json({ error: 'Grade and feedback have not been released yet.' });
+    }
+
     const { actedOn } = req.body as { actedOn?: boolean };
-    const submission = await submissionsRepo.markSubmissionFeedbackRead(submissionId, actedOn);
+    const submission = await submissionsRepo.markSubmissionFeedbackRead(submissionId, actedOn, {
+      maskForStudent: isStudent,
+      requireReleased: isStudent,
+    });
     res.json({ submission });
   } catch (err) {
     next(err);

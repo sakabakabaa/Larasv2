@@ -593,11 +593,11 @@ export const CourseAssignmentsTab: React.FC<{ course: Course }> = ({ course }) =
                   <AlertCircle className="w-3.5 h-3.5 text-[var(--semantic-warning)]" />
                   Common errors observed
                 </p>
-                {insightsAsg.commonErrors.length === 0 ? (
+                {(insightsAsg.commonErrors ?? []).length === 0 ? (
                   <p className="text-xs text-[var(--text-ink-3)]">No recurring errors flagged yet.</p>
                 ) : (
                   <ul className="space-y-1.5">
-                    {insightsAsg.commonErrors.map((err, i) => (
+                    {(insightsAsg.commonErrors ?? []).map((err, i) => (
                       <li key={i} className="text-xs text-[var(--text-ink-2)] p-2.5 rounded-lg bg-[var(--bg-surface-2)] border border-[var(--border-subtle)]">
                         {err}
                       </li>

@@ -10,7 +10,11 @@ import type {
 } from '../../src/types/lms.ts';
 import { computeRubricHash } from '../../src/shared/gradingRules.ts';
 
-function mapAssignmentRow(row: typeof assignments.$inferSelect): Assignment {
+function mapAssignmentRow(
+  row: typeof assignments.$inferSelect,
+  options?: { includeLecturerInsights?: boolean }
+): Assignment {
+  const includeInsights = options?.includeLecturerInsights !== false;
   return {
     id: row.id,
     courseId: row.courseId,
@@ -26,7 +30,7 @@ function mapAssignmentRow(row: typeof assignments.$inferSelect): Assignment {
     instructions: row.instructions as string[],
     rubric: row.rubric as RubricCriterion[],
     attachments: row.attachments as Assignment['attachments'],
-    commonErrors: row.commonErrors as string[],
+    ...(includeInsights ? { commonErrors: row.commonErrors as string[] } : {}),
     elements: (row.elements as ActivityElement[] | null) ?? undefined,
     versions: (row.versions as ActivityVersion[] | null) ?? undefined,
     updatedAt: row.updatedAt.toISOString(),
@@ -34,7 +38,10 @@ function mapAssignmentRow(row: typeof assignments.$inferSelect): Assignment {
   };
 }
 
-export async function listAssignmentsForCourses(courseIds: string[]): Promise<Assignment[]> {
+export async function listAssignmentsForCourses(
+  courseIds: string[],
+  options?: { includeLecturerInsights?: boolean }
+): Promise<Assignment[]> {
   if (courseIds.length === 0) return [];
   const db = getDb();
   const rows = await db
@@ -42,7 +49,7 @@ export async function listAssignmentsForCourses(courseIds: string[]): Promise<As
     .from(assignments)
     .where(inArray(assignments.courseId, courseIds))
     .orderBy(desc(assignments.createdAt));
-  return rows.map(mapAssignmentRow);
+  return rows.map((row) => mapAssignmentRow(row, options));
 }
 
 export async function findAssignmentById(assignmentId: string): Promise<Assignment | null> {
@@ -55,14 +62,17 @@ export async function findAssignmentById(assignmentId: string): Promise<Assignme
   return row ? mapAssignmentRow(row) : null;
 }
 
-export async function findAssignmentByPublicToken(publicToken: string): Promise<Assignment | null> {
+export async function findAssignmentByPublicToken(
+  publicToken: string,
+  options?: { includeLecturerInsights?: boolean }
+): Promise<Assignment | null> {
   const db = getDb();
   const [row] = await db
     .select()
     .from(assignments)
     .where(eq(assignments.publicToken, publicToken))
     .limit(1);
-  return row ? mapAssignmentRow(row) : null;
+  return row ? mapAssignmentRow(row, options) : null;
 }
 
 export async function createAssignmentRecord(params: {

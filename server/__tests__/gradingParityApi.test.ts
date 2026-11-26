@@ -468,7 +468,7 @@ test('Milestone 1 Grading Parity API integration (G9, G1, G2, G3, G4, G5)', asyn
     assert.ok(histBody.history.length >= 3);
 
     // ---------------------------------------------------------
-    // G1: Resubmission clears & snapshots prior score/feedback + enforces allowedAttempts=2
+    // G1 + H2: Resubmission clears & snapshots prior score/feedback (masked for student, visible to lecturer) + enforces allowedAttempts=2
     // ---------------------------------------------------------
     const resub2 = await req(sessStu1.token, 'POST', '/api/assignments/gp-asg-a/submit', {
       mode: 'typed',
@@ -486,8 +486,22 @@ test('Milestone 1 Grading Parity API integration (G9, G1, G2, G3, G4, G5)', asyn
     assert.equal(resub2Body.submission.status, 'submitted');
     assert.equal(resub2Body.submission.score, undefined);
     assert.equal(resub2Body.submission.released, false);
-    assert.equal(resub2Body.submission.previousGradeSnapshot?.score, 88);
-    assert.equal(resub2Body.submission.previousGradeSnapshot?.overrideScore, 92);
+    assert.equal(resub2Body.submission.previousGradeSnapshot, undefined);
+
+    const lecPartAfterResub = await req(sessLecA.token, 'GET', '/api/assignments/gp-asg-a/participants');
+    assert.equal(lecPartAfterResub.status, 200);
+    const lecPartBody = (await lecPartAfterResub.json()) as {
+      participants: Array<{
+        student: { id: string };
+        submission: {
+          previousGradeSnapshot?: { score?: number; overrideScore?: number; wasReleased?: boolean };
+        } | null;
+      }>;
+    };
+    const stu1Part = lecPartBody.participants.find((p) => p.student.id === 'gp-stu-1');
+    assert.equal(stu1Part?.submission?.previousGradeSnapshot?.score, 88);
+    assert.equal(stu1Part?.submission?.previousGradeSnapshot?.overrideScore, 92);
+    assert.equal(stu1Part?.submission?.previousGradeSnapshot?.wasReleased, false);
 
     // 3rd attempt exceeds allowedAttempts (2) -> 409
     const resub3 = await req(sessStu1.token, 'POST', '/api/assignments/gp-asg-a/submit', {

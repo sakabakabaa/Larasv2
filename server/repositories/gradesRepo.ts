@@ -560,9 +560,36 @@ export async function releaseBatchGradesAtomic(params: {
     };
   }
 
-  if (params.submissionIds && params.submissionIds.length > BATCH_RELEASE_CAP) {
+  if (params.submissionIds !== undefined) {
+    if (
+      !Array.isArray(params.submissionIds) ||
+      params.submissionIds.some((id) => typeof id !== 'string' || !id.trim())
+    ) {
+      throw Object.assign(
+        new Error('submissionIds must be an array of non-empty submission IDs.'),
+        { status: 400 }
+      );
+    }
+    if (params.submissionIds.length === 0) {
+      return {
+        count: 0,
+        releasedIds: [],
+        submissions: [],
+        skippedCount: 0,
+        failedCount: 0,
+        capped: false,
+        results: [],
+      };
+    }
+    if (params.submissionIds.length > BATCH_RELEASE_CAP) {
+      throw Object.assign(
+        new Error(`Batch release is capped at ${BATCH_RELEASE_CAP} submissions per request.`),
+        { status: 400 }
+      );
+    }
+  } else if (!params.courseId && !params.assignmentId) {
     throw Object.assign(
-      new Error(`Batch release is capped at ${BATCH_RELEASE_CAP} submissions per request.`),
+      new Error('Provide submissionIds, assignmentId, or courseId to release grades.'),
       { status: 400 }
     );
   }
@@ -579,7 +606,7 @@ export async function releaseBatchGradesAtomic(params: {
     ];
     if (params.courseId) conditions.push(eq(submissions.courseId, params.courseId));
     if (params.assignmentId) conditions.push(eq(submissions.assignmentId, params.assignmentId));
-    if (params.submissionIds && params.submissionIds.length > 0) {
+    if (params.submissionIds !== undefined) {
       conditions.push(inArray(submissions.id, params.submissionIds));
     }
 

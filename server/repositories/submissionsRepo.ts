@@ -20,11 +20,68 @@ import {
   normalizeFindingSeverity,
 } from '../../src/shared/gradingRules.ts';
 
+function mapStudentPreviousSnapshot(
+  raw: PreviousGradeSnapshot | null
+): PreviousGradeSnapshot | undefined {
+  if (!raw || raw.wasReleased !== true) return undefined;
+  return {
+    score: raw.overrideScore ?? raw.score,
+    rubricScores: raw.rubricScores,
+    feedback: raw.feedback,
+    gradedAt: raw.gradedAt,
+    clearedAt: raw.clearedAt,
+    wasReleased: true,
+  };
+}
+
+function mapStudentAnnotations(raw: TextAnnotation[] | null | undefined): TextAnnotation[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.filter((ann) => {
+    const status = (ann as { status?: string }).status;
+    return !status || status === 'approved' || status === 'edited';
+  });
+}
+
 export function mapSubmissionRow(
   row: typeof submissions.$inferSelect,
-  maskUnreleasedForStudent = false
+  maskForStudent = false
 ): Submission {
-  const hideGrades = maskUnreleasedForStudent && !row.released;
+  if (!maskForStudent) {
+    return {
+      id: row.id,
+      assignmentId: row.assignmentId,
+      courseId: row.courseId,
+      studentId: row.studentId,
+      status: row.status as SubmissionStatus,
+      submittedAt: row.submittedAt ?? undefined,
+      submissionMode: (row.submissionMode as Submission['submissionMode']) ?? undefined,
+      textResponse: row.textResponse ?? undefined,
+      attachmentName: row.attachmentName ?? undefined,
+      attachmentText: row.attachmentText ?? undefined,
+      linkUrl: row.linkUrl ?? undefined,
+      audioDurationSec: row.audioDurationSec ?? undefined,
+      revisions: row.revisions as SubmissionRevision[],
+      score: row.score ?? undefined,
+      overrideScore: row.overrideScore ?? undefined,
+      overrideReason: row.overrideReason ?? undefined,
+      rubricScores: (row.rubricScores as Record<string, number> | null) ?? undefined,
+      annotations: row.annotations as TextAnnotation[],
+      feedback: row.feedback ?? undefined,
+      gradedAt: row.gradedAt ?? undefined,
+      released: row.released,
+      releasedAt: row.releasedAt
+        ? row.releasedAt.toISOString()
+        : (row.releasedAtLabel ?? undefined),
+      isLate: row.isLate,
+      aiDraft: (row.aiDraft as AIDraftEvaluation | null) ?? undefined,
+      previousGradeSnapshot:
+        (row.previousGradeSnapshot as PreviousGradeSnapshot | null) ?? undefined,
+      feedbackReadAt: row.feedbackReadAt ?? undefined,
+      feedbackActedOn: row.feedbackActedOn,
+    };
+  }
+
+  const isReleased = Boolean(row.released);
   return {
     id: row.id,
     assignmentId: row.assignmentId,
@@ -39,26 +96,25 @@ export function mapSubmissionRow(
     linkUrl: row.linkUrl ?? undefined,
     audioDurationSec: row.audioDurationSec ?? undefined,
     revisions: row.revisions as SubmissionRevision[],
-    score: hideGrades ? undefined : (row.score ?? undefined),
-    overrideScore: hideGrades ? undefined : (row.overrideScore ?? undefined),
-    overrideReason: hideGrades ? undefined : (row.overrideReason ?? undefined),
-    rubricScores: hideGrades
-      ? undefined
-      : ((row.rubricScores as Record<string, number> | null) ?? undefined),
-    annotations: hideGrades ? [] : (row.annotations as TextAnnotation[]),
-    feedback: hideGrades ? undefined : (row.feedback ?? undefined),
-    gradedAt: hideGrades ? undefined : (row.gradedAt ?? undefined),
-    released: row.released,
-    releasedAt: row.releasedAt
-      ? row.releasedAt.toISOString()
-      : (row.releasedAtLabel ?? undefined),
+    score: isReleased ? (row.overrideScore ?? row.score ?? undefined) : undefined,
+    rubricScores: isReleased
+      ? ((row.rubricScores as Record<string, number> | null) ?? undefined)
+      : undefined,
+    annotations: isReleased
+      ? mapStudentAnnotations(row.annotations as TextAnnotation[])
+      : [],
+    feedback: isReleased ? (row.feedback ?? undefined) : undefined,
+    gradedAt: isReleased ? (row.gradedAt ?? undefined) : undefined,
+    released: isReleased,
+    releasedAt: isReleased
+      ? row.releasedAt
+        ? row.releasedAt.toISOString()
+        : (row.releasedAtLabel ?? undefined)
+      : undefined,
     isLate: row.isLate,
-    aiDraft: hideGrades
-      ? undefined
-      : ((row.aiDraft as AIDraftEvaluation | null) ?? undefined),
-    previousGradeSnapshot: hideGrades
-      ? undefined
-      : ((row.previousGradeSnapshot as PreviousGradeSnapshot | null) ?? undefined),
+    previousGradeSnapshot: isReleased
+      ? mapStudentPreviousSnapshot(row.previousGradeSnapshot as PreviousGradeSnapshot | null)
+      : undefined,
     feedbackReadAt: row.feedbackReadAt ?? undefined,
     feedbackActedOn: row.feedbackActedOn,
   };
@@ -117,10 +173,12 @@ export async function upsertStudentSubmission(params: {
   linkUrl?: string;
   audioDurationSec?: number;
   now?: Date;
+  maskForStudent?: boolean;
 }): Promise<Submission> {
   const db = getDb();
   const now = params.now ?? new Date();
   const submittedAt = now.toISOString();
+  const maskForStudent = Boolean(params.maskForStudent);
 
   return await db.transaction(async (tx) => {
     const [asg] = await tx
@@ -181,6 +239,7 @@ export async function upsertStudentSubmission(params: {
             feedback: existing.feedback ?? undefined,
             gradedAt: existing.gradedAt ?? undefined,
             clearedAt: now.toISOString(),
+            wasReleased: Boolean(existing.released),
           }
         : ((existing.previousGradeSnapshot as PreviousGradeSnapshot | null) ?? null);
 
@@ -206,13 +265,15 @@ export async function upsertStudentSubmission(params: {
               ? params.audioDurationSec
               : existing.audioDurationSec,
           revisions: [...prevRevs, nextRev],
-          // G1: Resubmission clears and flags previous score and feedback
+          // G1 + H2: Resubmission clears previous score, feedback, draft annotations, and old AI draft
           score: hadPreviousGrade ? null : existing.score,
           overrideScore: hadPreviousGrade ? null : existing.overrideScore,
           overrideReason: hadPreviousGrade ? null : existing.overrideReason,
           rubricScores: hadPreviousGrade ? null : existing.rubricScores,
           feedback: hadPreviousGrade ? null : existing.feedback,
           gradedAt: hadPreviousGrade ? null : existing.gradedAt,
+          annotations: [],
+          aiDraft: null,
           released: false,
           releasedAt: null,
           releasedAtLabel: null,
@@ -222,7 +283,7 @@ export async function upsertStudentSubmission(params: {
         })
         .where(eq(submissions.id, existing.id))
         .returning();
-      return mapSubmissionRow(updated, false);
+      return mapSubmissionRow(updated, maskForStudent);
     }
 
     if (asg.allowedAttempts <= 0) {
@@ -268,7 +329,7 @@ export async function upsertStudentSubmission(params: {
       })
       .returning();
 
-    return mapSubmissionRow(created, false);
+    return mapSubmissionRow(created, maskForStudent);
   });
 }
 
@@ -580,24 +641,33 @@ export async function flagAiMissedErrorOnSubmission(
 
 export async function markSubmissionFeedbackRead(
   submissionId: string,
-  actedOn?: boolean
+  actedOn?: boolean,
+  options?: { maskForStudent?: boolean; requireReleased?: boolean }
 ): Promise<Submission | null> {
   const db = getDb();
-  const [existing] = await db
-    .select()
-    .from(submissions)
-    .where(eq(submissions.id, submissionId))
-    .limit(1);
-  if (!existing) return null;
+  return await db.transaction(async (tx) => {
+    const [existing] = await tx
+      .select()
+      .from(submissions)
+      .where(eq(submissions.id, submissionId))
+      .for('update');
+    if (!existing) return null;
 
-  const [updated] = await db
-    .update(submissions)
-    .set({
-      feedbackReadAt: existing.feedbackReadAt ?? new Date().toISOString(),
-      feedbackActedOn: actedOn ? true : existing.feedbackActedOn,
-      updatedAt: new Date(),
-    })
-    .where(eq(submissions.id, submissionId))
-    .returning();
-  return updated ? mapSubmissionRow(updated, false) : null;
+    if (options?.requireReleased && !existing.released) {
+      throw Object.assign(new Error('Grade and feedback have not been released yet.'), {
+        status: 409,
+      });
+    }
+
+    const [updated] = await tx
+      .update(submissions)
+      .set({
+        feedbackReadAt: existing.feedbackReadAt ?? new Date().toISOString(),
+        feedbackActedOn: actedOn ? true : existing.feedbackActedOn,
+        updatedAt: new Date(),
+      })
+      .where(eq(submissions.id, submissionId))
+      .returning();
+    return updated ? mapSubmissionRow(updated, Boolean(options?.maskForStudent)) : null;
+  });
 }
