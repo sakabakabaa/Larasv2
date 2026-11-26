@@ -57,7 +57,7 @@ export function createRealAuthApi(): AuthApi {
       return safeApiCall(() =>
         rawApiRequest('/api/auth/recovery-email', {
           method: 'POST',
-          body: { recoveryEmail },
+          body: { email: recoveryEmail },
           requestId,
         })
       );

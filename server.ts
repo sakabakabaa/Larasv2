@@ -540,8 +540,9 @@ app.post('/api/auth/reset-password', async (req, res, next) => {
 app.post('/api/auth/recovery-email', requireAuth, async (req: AuthedRequest, res, next) => {
   try {
     const user = req.authUser!;
-    const { email } = req.body as { email?: string };
-    const clean = (email ?? '').trim().toLowerCase();
+    const { email, recoveryEmail } = (req.body ?? {}) as { email?: unknown; recoveryEmail?: unknown };
+    const rawEmail = typeof email === 'string' ? email : typeof recoveryEmail === 'string' ? recoveryEmail : '';
+    const clean = rawEmail.trim().toLowerCase();
     if (!clean || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(clean)) {
       return res.status(400).json({ error: 'Enter a valid email address.' });
     }
