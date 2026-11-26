@@ -1090,7 +1090,7 @@ export interface AiApi {
     payload: { submissionId: string },
     requestId: string,
     signal?: AbortSignal
-  ): Promise<Result<{ draft?: boolean; output: string; modelUsed?: string; submission?: Submission }>>;
+  ): Promise<Result<{ draft?: boolean; output: string; modelUsed?: string; submission?: Submission; stale?: boolean }>>;
   fileSuggestions(
     payload: { courseId: string; mode: 'rps' | 'file'; fileId?: string },
     requestId: string

@@ -90,13 +90,14 @@ export async function gradeSubmissionRecord(params: {
       throw Object.assign(new Error('Assignment not found.'), { status: 404 });
     }
 
+    const requiresPublishReadiness = params.releaseNow || existing.released;
     const rubric = (asg.rubric as RubricCriterion[]) ?? [];
     const rubricValidation = validateRubricAndTotal({
       score: params.score,
       rubric,
       rubricScores: params.rubricScores,
       maxPoints: asg.points,
-      requireAllCriteria: params.releaseNow,
+      requireAllCriteria: requiresPublishReadiness,
     });
     if (!rubricValidation.ok) {
       throw Object.assign(new Error(rubricValidation.error || 'Invalid grade score.'), {
@@ -105,7 +106,7 @@ export async function gradeSubmissionRecord(params: {
     }
 
     const existingDraft = existing.aiDraft as AIDraftEvaluation | null;
-    if (params.releaseNow) {
+    if (requiresPublishReadiness) {
       const readiness = checkSubmissionPublishReadiness({
         submission: {
           score: params.score,
@@ -138,7 +139,7 @@ export async function gradeSubmissionRecord(params: {
     // G2: Saving a draft grade does NOT blindly mark the AI draft as approved.
     // Only mark approved on actual publish (when zero pending findings remain).
     const nextDraft =
-      params.releaseNow && existingDraft
+      requiresPublishReadiness && existingDraft
         ? { ...existingDraft, approved: true }
         : existingDraft;
 
@@ -239,6 +240,13 @@ export async function overrideSubmissionGradeRecord(params: {
       .for('update');
     if (!existing) return null;
 
+    if (existing.status !== 'graded' || existing.score === null || existing.score === undefined) {
+      throw Object.assign(
+        new Error('Submission must be graded before applying a score override.'),
+        { status: 409 }
+      );
+    }
+
     const [asg] = await tx
       .select()
       .from(assignments)
@@ -329,6 +337,12 @@ export async function releaseSingleSubmissionAtomic(params: {
         submission: mapSubmissionRow(existing, false),
         alreadyReleased: true,
       };
+    }
+
+    if (existing.status !== 'graded') {
+      throw Object.assign(new Error('Submission must be graded before releasing.'), {
+        status: 409,
+      });
     }
 
     const [asg] = await tx

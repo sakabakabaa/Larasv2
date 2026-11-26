@@ -202,3 +202,13 @@ Source: read-through of /home/t3/laras (grading, gradebook, evaluation, schedule
 - [x] H2 `POST /api/assignments/:id/submit` masks student responses, clears draft annotations and old `aiDraft` on resubmit, and records `previousGradeSnapshot.wasReleased` so unreleased snapshots never appear to students
 - [x] M1 Student `/api/workspace` and public `/api/public/assignments/:token` payloads omit `assignments.commonErrors` while lecturer workspace keeps them
 - [x] M3 Student-facing submission mapping (`mapSubmissionRow(..., true)`) whitelists post-release fields (effective `score`, `feedback`, `rubricScores`, `released`, `status`, `revisions`, feedback-read fields, lecturer-authored/approved `annotations`) and strips `aiDraft`, `overrideScore`, `overrideReason`, and hashes across workspace, submit, and feedback-read
+
+### Batch 2: integrity
+- [x] H3 `POST /api/submissions/:id/grade` runs full publish readiness checks (all criteria scored, sum match, non-stale AI draft, zero pending findings) before editing an already-released grade and audits before/after
+- [x] H4 `POST /api/submissions/:id/override` requires `graded` status (409 otherwise); release, republish, and batch release require `graded` status and still enforce all base rubric criteria even with an override
+- [x] H5 `POST /api/ai/draft-evaluation` and `setAiDraftOnSubmission` capture submission revision and content/rubric hashes before calling the model, stamp with captured metadata, and return `stale: true` if the row changed in flight
+- [x] M2 `validateNumericScore` and rubric criterion validation reject non-integers with 400 ("must be a whole number") across `/grade`, `/override`, and live-class `/grade`
+- [x] M4 `evaluateAiDraftStaleness` uses the assignment `updatedAt` fallback only when the AI draft lacks `rubricHash`, avoiding false staleness on title/meta edits
+- [x] M5 `mergeDraftPreservingLecturerDecisions` carries forward lecturer decisions and manual findings only when their quote still appears in the current submission text (including attachment text)
+- [x] M9 `upsertStudentSubmission` enforces `attemptsUsed >= allowedAttempts` consistently for first submit, resubmit, and lecturer on-behalf submit so `allowedAttempts: 0` blocks all attempts
+- [x] M10 `parseAssignmentDeadline` computes deadlines in the fixed course timezone (`Asia/Jakarta` / `LIVE_CLASS_TZ`) independent of `process.env.TZ` and parses `dueTime` strictly with 23:59 fallback

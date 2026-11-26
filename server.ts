@@ -65,6 +65,8 @@ import {
 } from './server/paperExtract.ts';
 import {
   computeLiveSessionMaxPoints,
+  computeRubricHash,
+  computeSubmissionContentHash,
   isAgentTaskTransitionAllowed,
   isRecommendationTransitionAllowed,
   normalizeFindingSeverity,
@@ -2195,7 +2197,7 @@ app.post('/api/submissions/:submissionId/grade', requireAuth, requireDosen, asyn
       target: `${existing.studentId} · ${existing.assignmentId}`,
       targetId: submissionId,
       courseId: existing.courseId,
-      details: `Before: ${JSON.stringify({ score: existing.score, overrideScore: existing.overrideScore })}. After: ${JSON.stringify({ score, overrideScore: existing.overrideScore })}. Reason: lecturer grading.`,
+      details: `Before: ${JSON.stringify({ score: existing.score, overrideScore: existing.overrideScore, rubricScores: existing.rubricScores ?? null })}. After: ${JSON.stringify({ score, overrideScore: existing.overrideScore, rubricScores: rubricScores ?? existing.rubricScores ?? null })}. Reason: lecturer grading.`,
     });
 
     res.json(result);
@@ -2554,10 +2556,23 @@ app.post('/api/submissions/:submissionId/ai-draft', requireAuth, requireDosen, a
 
     const { draft } = req.body as { draft?: AIDraftEvaluation };
     if (!draft) return res.status(400).json({ error: 'AI draft payload is required.' });
-    const submission = await submissionsRepo.setAiDraftOnSubmission(submissionId, draft, {
-      preserveDecisions: true,
+    const asg = await assignmentsRepo.findAssignmentById(existing.assignmentId);
+    const capturedRevision = Array.isArray(existing.revisions) ? existing.revisions.length : 0;
+    const capturedContentHash = computeSubmissionContentHash({
+      textResponse: existing.textResponse,
+      attachmentText: existing.attachmentText,
+      attachmentName: existing.attachmentName,
+      linkUrl: existing.linkUrl,
     });
-    res.json({ submission });
+    const capturedRubricHash = computeRubricHash(asg?.rubric ?? []);
+    const saved = await submissionsRepo.setAiDraftOnSubmission(submissionId, draft, {
+      preserveDecisions: true,
+      capturedRevision,
+      capturedContentHash,
+      capturedRubricHash,
+    });
+    if (!saved) return res.status(404).json({ error: 'Submission not found.' });
+    res.json({ submission: saved.submission, stale: saved.stale });
   } catch (err) {
     next(err);
   }
@@ -4125,6 +4140,17 @@ app.post('/api/ai/draft-evaluation', requireAuth, requireDosen, async (req: Auth
     return res.status(400).json({ error: 'Submission has no evaluable content.' });
   }
 
+  // Capture revision and hashes BEFORE calling the AI model so any concurrent resubmission
+  // or rubric edit while the request is in flight stamps the draft as stale rather than current.
+  const capturedRevision = Array.isArray(existing.revisions) ? existing.revisions.length : 0;
+  const capturedContentHash = computeSubmissionContentHash({
+    textResponse: existing.textResponse,
+    attachmentText: existing.attachmentText,
+    attachmentName: existing.attachmentName,
+    linkUrl: existing.linkUrl,
+  });
+  const capturedRubricHash = computeRubricHash(asg.rubric);
+
   const rubricSummary =
     asg.rubric.length > 0
       ? asg.rubric.map((r) => `- [${r.id}] ${r.title} (Max ${r.maxPoints} pts)`).join('\n')
@@ -4206,7 +4232,9 @@ app.post('/api/ai/draft-evaluation', requireAuth, requireDosen, async (req: Auth
 
     const draftPayload: AIDraftEvaluation = {
       generatedAt: new Date().toISOString(),
-      generatedForRevision: Array.isArray(existing.revisions) ? existing.revisions.length : 0,
+      generatedForRevision: capturedRevision,
+      contentHash: capturedContentHash,
+      rubricHash: capturedRubricHash,
       suggestedScore: clampedSuggested,
       summaryFeedback: (parsed.summaryFeedback ?? '').trim(),
       strengths: Array.isArray(parsed.strengths) ? parsed.strengths : [],
@@ -4217,11 +4245,19 @@ app.post('/api/ai/draft-evaluation', requireAuth, requireDosen, async (req: Auth
       missedErrors: [],
     };
 
-    const updatedSubmission = await submissionsRepo.setAiDraftOnSubmission(
+    const saved = await submissionsRepo.setAiDraftOnSubmission(
       existing.id,
       draftPayload,
-      { preserveDecisions: true }
+      {
+        preserveDecisions: true,
+        capturedRevision,
+        capturedContentHash,
+        capturedRubricHash,
+      }
     );
+    if (!saved) {
+      return res.status(404).json({ error: 'Submission not found.' });
+    }
 
     await auditRepo.appendAudit({
       category: 'ai',
@@ -4239,7 +4275,8 @@ app.post('/api/ai/draft-evaluation', requireAuth, requireDosen, async (req: Auth
       draft: true,
       output: result.text,
       modelUsed: result.modelUsed,
-      submission: updatedSubmission,
+      submission: saved.submission,
+      stale: saved.stale,
     });
   } catch (err) {
     res.status(502).json({ error: err instanceof Error ? err.message : 'Grading draft failed.' });

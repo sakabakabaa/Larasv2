@@ -297,7 +297,10 @@ export function createMockGradingApi(store: MockStore): GradingApi {
           contentHash: computeSubmissionContentHash(sub),
           rubricHash: computeRubricHash(asg?.rubric ?? []),
         };
-        sub.aiDraft = mergeDraftPreservingLecturerDecisions(sub.aiDraft, stamped);
+        sub.aiDraft = mergeDraftPreservingLecturerDecisions(sub.aiDraft, stamped, {
+          textResponse: sub.textResponse,
+          attachmentText: sub.attachmentText,
+        });
         return { submission: sub };
       });
     },

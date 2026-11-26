@@ -203,17 +203,19 @@ export async function upsertStudentSubmission(params: {
 
     const isLate = computeSubmissionIsLate(asg.dueDate, asg.dueTime, now);
 
-    if (existing) {
-      const prevRevs = (existing.revisions as SubmissionRevision[]) ?? [];
-      if (asg.allowedAttempts > 0 && prevRevs.length >= asg.allowedAttempts) {
-        throw Object.assign(
-          new Error(
-            `Maximum allowed attempts (${asg.allowedAttempts}) reached for this assignment.`
-          ),
-          { status: 409, code: 'max_attempts_reached' }
-        );
-      }
+    // Semantics: attemptsUsed >= allowedAttempts blocks any new attempt (first submit or
+    // resubmit, including lecturer on-behalf submits). Therefore allowedAttempts <= 0 means
+    // the assignment is closed to all new attempts in both branches.
+    const prevRevs = existing ? ((existing.revisions as SubmissionRevision[]) ?? []) : [];
+    if (prevRevs.length >= asg.allowedAttempts) {
+      const msg =
+        asg.allowedAttempts <= 0
+          ? 'Submissions are closed (0 attempts allowed).'
+          : `Maximum allowed attempts (${asg.allowedAttempts}) reached for this assignment.`;
+      throw Object.assign(new Error(msg), { status: 409, code: 'max_attempts_reached' });
+    }
 
+    if (existing) {
       const nextRev: SubmissionRevision = {
         version: prevRevs.length + 1,
         submittedAt,
@@ -284,13 +286,6 @@ export async function upsertStudentSubmission(params: {
         .where(eq(submissions.id, existing.id))
         .returning();
       return mapSubmissionRow(updated, maskForStudent);
-    }
-
-    if (asg.allowedAttempts <= 0) {
-      throw Object.assign(new Error('Submissions are closed (0 attempts allowed).'), {
-        status: 409,
-        code: 'max_attempts_reached',
-      });
     }
 
     const id = `sub-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
@@ -438,8 +433,13 @@ export async function deleteAnnotationOnSubmission(
 export async function setAiDraftOnSubmission(
   submissionId: string,
   draft: AIDraftEvaluation,
-  options?: { preserveDecisions?: boolean }
-): Promise<Submission | null> {
+  options?: {
+    preserveDecisions?: boolean;
+    capturedRevision?: number;
+    capturedContentHash?: string;
+    capturedRubricHash?: string;
+  }
+): Promise<{ submission: Submission; stale: boolean } | null> {
   const db = getDb();
   return await db.transaction(async (tx) => {
     const [existing] = await tx
@@ -456,13 +456,25 @@ export async function setAiDraftOnSubmission(
       .limit(1);
 
     const now = new Date();
-    const contentHash = computeSubmissionContentHash({
+    const currentRevision = Array.isArray(existing.revisions) ? existing.revisions.length : 0;
+    const currentContentHash = computeSubmissionContentHash({
       textResponse: existing.textResponse,
       attachmentText: existing.attachmentText,
       attachmentName: existing.attachmentName,
       linkUrl: existing.linkUrl,
     });
-    const rubricHash = computeRubricHash((asg?.rubric as RubricCriterion[] | undefined) ?? []);
+    const currentRubricHash = computeRubricHash(
+      (asg?.rubric as RubricCriterion[] | undefined) ?? []
+    );
+
+    const draftRevision =
+      options?.capturedRevision !== undefined ? options.capturedRevision : currentRevision;
+    const contentHash = options?.capturedContentHash ?? currentContentHash;
+    const rubricHash = options?.capturedRubricHash ?? currentRubricHash;
+    const stale =
+      draftRevision !== currentRevision ||
+      contentHash !== currentContentHash ||
+      rubricHash !== currentRubricHash;
 
     const normalizedFindings: AIDraftFinding[] | undefined = Array.isArray(draft.findings)
       ? draft.findings.map((f, idx) => ({
@@ -485,7 +497,7 @@ export async function setAiDraftOnSubmission(
     const stampedDraft: AIDraftEvaluation = {
       ...draft,
       generatedAt: now.toISOString(),
-      generatedForRevision: Array.isArray(existing.revisions) ? existing.revisions.length : 0,
+      generatedForRevision: draftRevision,
       contentHash,
       rubricHash,
       ...(normalizedFindings ? { findings: normalizedFindings } : {}),
@@ -494,7 +506,10 @@ export async function setAiDraftOnSubmission(
     const existingDraft = (existing.aiDraft as AIDraftEvaluation | null) ?? null;
     const finalDraft =
       options?.preserveDecisions !== false
-        ? mergeDraftPreservingLecturerDecisions(existingDraft, stampedDraft)
+        ? mergeDraftPreservingLecturerDecisions(existingDraft, stampedDraft, {
+            textResponse: existing.textResponse,
+            attachmentText: existing.attachmentText,
+          })
         : stampedDraft;
 
     const [updated] = await tx
@@ -502,7 +517,7 @@ export async function setAiDraftOnSubmission(
       .set({ aiDraft: finalDraft, updatedAt: now })
       .where(eq(submissions.id, submissionId))
       .returning();
-    return updated ? mapSubmissionRow(updated, false) : null;
+    return updated ? { submission: mapSubmissionRow(updated, false), stale } : null;
   });
 }
 

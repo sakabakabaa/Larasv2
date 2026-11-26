@@ -196,19 +196,19 @@ test('G2: regenerating draft preserves lecturer decisions and approved-only feed
 
 test('G1: computeSubmissionIsLate parses 24h and 12h AM/PM deadlines accurately', () => {
   assert.equal(
-    computeSubmissionIsLate('2026-05-10', '23:59', new Date(2026, 4, 10, 23, 0, 0)),
+    computeSubmissionIsLate('2026-05-10', '23:59', new Date('2026-05-10T23:00:00+07:00')),
     false
   );
   assert.equal(
-    computeSubmissionIsLate('2026-05-10', '23:59', new Date(2026, 4, 11, 0, 1, 0)),
+    computeSubmissionIsLate('2026-05-10', '23:59', new Date('2026-05-11T00:01:00+07:00')),
     true
   );
   assert.equal(
-    computeSubmissionIsLate('2026-05-10', '11:59 PM', new Date(2026, 4, 10, 22, 30, 0)),
+    computeSubmissionIsLate('2026-05-10', '11:59 PM', new Date('2026-05-10T22:30:00+07:00')),
     false
   );
   assert.equal(
-    computeSubmissionIsLate('2026-05-10', '11:59 PM', new Date(2026, 4, 11, 1, 0, 0)),
+    computeSubmissionIsLate('2026-05-10', '11:59 PM', new Date('2026-05-11T01:00:00+07:00')),
     true
   );
 });

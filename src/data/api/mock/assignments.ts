@@ -149,14 +149,18 @@ export function createMockAssignmentsApi(store: MockStore): AssignmentsApi {
         );
         const now = new Date().toISOString();
         const isLate = computeSubmissionIsLate(asg.dueDate, asg.dueTime);
+        const attemptsUsed = sub ? sub.revisions.length : 0;
+        if (attemptsUsed >= asg.allowedAttempts) {
+          throw new ApiError({
+            code: 'CONFLICT',
+            status: 409,
+            message:
+              asg.allowedAttempts <= 0
+                ? 'Submissions are closed (0 attempts allowed).'
+                : `Maximum allowed attempts (${asg.allowedAttempts}) reached.`,
+          });
+        }
         if (sub) {
-          if (asg.allowedAttempts > 0 && sub.revisions.length >= asg.allowedAttempts) {
-            throw new ApiError({
-              code: 'CONFLICT',
-              status: 409,
-              message: `Maximum allowed attempts (${asg.allowedAttempts}) reached.`,
-            });
-          }
           if (sub.status === 'graded' || sub.score !== undefined) {
             sub.previousGradeSnapshot = {
               score: sub.score,

@@ -93,8 +93,11 @@ export function evaluateAiDraftStaleness(params: {
     reasons.push('text_changed');
   }
 
-  if (draft.rubricHash && currentRubricHash && draft.rubricHash !== currentRubricHash) {
-    reasons.push('rubric_changed');
+  // Use assignment updatedAt fallback ONLY when the draft has no rubricHash; when rubricHash exists, compare hashes only.
+  if (draft.rubricHash) {
+    if (currentRubricHash && draft.rubricHash !== currentRubricHash) {
+      reasons.push('rubric_changed');
+    }
   } else if (params.rubricUpdatedAt) {
     const rubricMs =
       params.rubricUpdatedAt instanceof Date
@@ -120,6 +123,9 @@ export function validateNumericScore(
 ): ScoreValidationResult {
   if (typeof score !== 'number' || !Number.isFinite(score)) {
     return { ok: false, error: `${label} must be a valid number.` };
+  }
+  if (!Number.isInteger(score)) {
+    return { ok: false, error: `${label} must be a whole number.` };
   }
   if (score < 0 || score > maxPoints) {
     return {
@@ -165,6 +171,9 @@ export function validateRubricAndTotal(params: {
     const pts = supplied[key];
     if (typeof pts !== 'number' || !Number.isFinite(pts)) {
       return { ok: false, error: `Score for "${crit.title}" must be a valid number.` };
+    }
+    if (!Number.isInteger(pts)) {
+      return { ok: false, error: `Score for "${crit.title}" must be a whole number.` };
     }
     if (pts < 0 || pts > crit.maxPoints) {
       return {
@@ -264,13 +273,30 @@ function findingMatchKey(f: { quote?: string; comment?: string }): string {
  */
 export function mergeDraftPreservingLecturerDecisions(
   previous: AIDraftEvaluation | null | undefined,
-  incoming: AIDraftEvaluation
+  incoming: AIDraftEvaluation,
+  currentSubmissionText?:
+    | string
+    | { textResponse?: string | null; attachmentText?: string | null }
 ): AIDraftEvaluation {
   if (!previous) return incoming;
 
+  const hasTextContext = currentSubmissionText !== undefined;
+  const combinedText =
+    typeof currentSubmissionText === 'string'
+      ? currentSubmissionText
+      : currentSubmissionText
+      ? `${currentSubmissionText.textResponse ?? ''}\n${currentSubmissionText.attachmentText ?? ''}`
+      : '';
+  const normalizedCurrentText = combinedText.toLowerCase().replace(/\s+/g, ' ').trim();
+  const isQuoteInCurrentText = (quote?: string): boolean => {
+    if (!hasTextContext) return true;
+    const q = (quote ?? '').trim().toLowerCase().replace(/\s+/g, ' ');
+    return q.length > 0 && normalizedCurrentText.includes(q);
+  };
+
   const prevDecisions = new Map<string, AIDraftFinding>();
   for (const f of previous.findings ?? []) {
-    if (f.status !== 'pending') {
+    if (f.status !== 'pending' && isQuoteInCurrentText(f.quote)) {
       prevDecisions.set(findingMatchKey(f), f);
     }
   }
@@ -285,12 +311,15 @@ export function mergeDraftPreservingLecturerDecisions(
     };
   });
 
-  // Also carry forward manually edited/approved lecturer findings that the new AI run dropped
+  // Carry forward approved/edited findings (including lecturer-authored manual findings)
+  // that the new AI run omitted ONLY when their quote still appears as a substring of
+  // the current submission text (attachment text included); drop any whose quote no longer appears.
   const incomingKeys = new Set(mergedFindings.map((f) => findingMatchKey(f)));
   for (const prevF of previous.findings ?? []) {
     if (
       (prevF.status === 'approved' || prevF.status === 'edited') &&
-      !incomingKeys.has(findingMatchKey(prevF))
+      !incomingKeys.has(findingMatchKey(prevF)) &&
+      isQuoteInCurrentText(prevF.quote)
     ) {
       mergedFindings.push(prevF);
     }
@@ -342,10 +371,9 @@ export function checkSubmissionPublishReadiness(params: {
   const { submission, assignment } = params;
   const reasons: string[] = [];
 
-  const effectiveScore =
-    submission.overrideScore !== undefined && submission.overrideScore !== null
-      ? submission.overrideScore
-      : submission.score;
+  const hasOverride =
+    submission.overrideScore !== undefined && submission.overrideScore !== null;
+  const effectiveScore = hasOverride ? submission.overrideScore : submission.score;
 
   if (effectiveScore === undefined || effectiveScore === null || !Number.isFinite(effectiveScore)) {
     reasons.push('Score is not set.');
@@ -354,8 +382,18 @@ export function checkSubmissionPublishReadiness(params: {
     if (!scoreCheck.ok && scoreCheck.error) reasons.push(scoreCheck.error);
   }
 
+  // Override never waives the base grade or "all criteria scored" for the base grade.
+  if (hasOverride) {
+    if (submission.score === undefined || submission.score === null || !Number.isFinite(submission.score)) {
+      reasons.push('Base grade score must be set before releasing.');
+    } else {
+      const baseScoreCheck = validateNumericScore(submission.score, assignment.points, 'Base score');
+      if (!baseScoreCheck.ok && baseScoreCheck.error) reasons.push(baseScoreCheck.error);
+    }
+  }
+
   const rubric = assignment.rubric ?? [];
-  if (rubric.length > 0 && (submission.overrideScore === undefined || submission.overrideScore === null)) {
+  if (rubric.length > 0) {
     const baseScore = submission.score ?? Number.NaN;
     if (Number.isFinite(baseScore)) {
       const rubricCheck = validateRubricAndTotal({
@@ -366,19 +404,6 @@ export function checkSubmissionPublishReadiness(params: {
         requireAllCriteria: true,
       });
       if (!rubricCheck.ok && rubricCheck.error) reasons.push(rubricCheck.error);
-    }
-  } else if (rubric.length > 0 && submission.rubricScores && Object.keys(submission.rubricScores).length > 0) {
-    // Even with manual override, verify every criterion in rubric is scored within bounds
-    const missing = rubric.filter((c) => submission.rubricScores?.[c.id] === undefined);
-    if (missing.length > 0) {
-      reasons.push(`Missing score for rubric criteria: ${missing.map((c) => c.title).join(', ')}.`);
-    } else {
-      for (const c of rubric) {
-        const pts = submission.rubricScores[c.id];
-        if (typeof pts !== 'number' || !Number.isFinite(pts) || pts < 0 || pts > c.maxPoints) {
-          reasons.push(`Score for "${c.title}" must be between 0 and ${c.maxPoints}.`);
-        }
-      }
     }
   }
 
@@ -419,17 +444,82 @@ export function checkSubmissionPublishReadiness(params: {
   };
 }
 
+export const DEFAULT_COURSE_TIMEZONE = 'Asia/Jakarta';
+
+export function getCourseTimeZone(): string {
+  const envTz =
+    typeof process !== 'undefined' && process.env ? process.env.LIVE_CLASS_TZ : undefined;
+  return envTz && envTz.trim() ? envTz.trim() : DEFAULT_COURSE_TIMEZONE;
+}
+
+export function zonedDateTimeToUtc(
+  year: number,
+  month: number,
+  day: number,
+  hour: number,
+  minute: number,
+  timeZone = getCourseTimeZone()
+): Date | null {
+  const check = new Date(Date.UTC(year, month - 1, day));
+  if (
+    check.getUTCFullYear() !== year ||
+    check.getUTCMonth() !== month - 1 ||
+    check.getUTCDate() !== day
+  ) {
+    return null;
+  }
+
+  const desiredUtc = Date.UTC(year, month - 1, day, hour, minute);
+  let candidate = desiredUtc;
+  try {
+    const formatter = new Intl.DateTimeFormat('en-CA', {
+      timeZone,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      hourCycle: 'h23',
+    });
+    for (let i = 0; i < 3; i++) {
+      const parts = Object.fromEntries(
+        formatter.formatToParts(new Date(candidate)).map((part) => [part.type, part.value])
+      );
+      const represented = Date.UTC(
+        Number(parts.year),
+        Number(parts.month) - 1,
+        Number(parts.day),
+        Number(parts.hour),
+        Number(parts.minute)
+      );
+      const delta = desiredUtc - represented;
+      candidate += delta;
+      if (!delta) break;
+    }
+  } catch {
+    return null;
+  }
+  return new Date(candidate);
+}
+
 /**
- * Parses an assignment dueDate (YYYY-MM-DD) + dueTime ("23:59" or "11:59 PM")
- * and returns true when `now` is strictly after the deadline.
+ * Parses an assignment dueDate (YYYY-MM-DD) + dueTime ("HH:MM" or "h:mm AM/PM")
+ * in the fixed course timezone (Asia/Jakarta / LIVE_CLASS_TZ), independent of process TZ.
+ * Strictly validates hour/minute bounds; if dueTime is missing or unparseable, falls
+ * back to end of day 23:59 in the course timezone.
  */
-export function parseAssignmentDeadline(dueDate: string, dueTime?: string | null): Date | null {
+export function parseAssignmentDeadline(
+  dueDate: string,
+  dueTime?: string | null,
+  timeZone = getCourseTimeZone()
+): Date | null {
   const dateMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec((dueDate ?? '').trim());
   if (!dateMatch) return null;
   const year = Number(dateMatch[1]);
   const month = Number(dateMatch[2]);
   const day = Number(dateMatch[3]);
 
+  // Fallback for missing or unparseable dueTime: end of day 23:59 in course timezone.
   let hours = 23;
   let minutes = 59;
   const rawTime = (dueTime ?? '').trim();
@@ -437,19 +527,25 @@ export function parseAssignmentDeadline(dueDate: string, dueTime?: string | null
   const h24Match = /^(\d{1,2}):(\d{2})$/.exec(rawTime);
 
   if (ampmMatch) {
-    let h = Number(ampmMatch[1]);
-    minutes = Number(ampmMatch[2]);
-    const meridiem = ampmMatch[3].toUpperCase();
-    if (meridiem === 'PM' && h < 12) h += 12;
-    if (meridiem === 'AM' && h === 12) h = 0;
-    hours = h;
+    const h = Number(ampmMatch[1]);
+    const m = Number(ampmMatch[2]);
+    if (h >= 1 && h <= 12 && m >= 0 && m <= 59) {
+      const meridiem = ampmMatch[3].toUpperCase();
+      hours = (h % 12) + (meridiem === 'PM' ? 12 : 0);
+      minutes = m;
+    }
   } else if (h24Match) {
-    hours = Number(h24Match[1]);
-    minutes = Number(h24Match[2]);
+    const h = Number(h24Match[1]);
+    const m = Number(h24Match[2]);
+    if (h >= 0 && h <= 23 && m >= 0 && m <= 59) {
+      hours = h;
+      minutes = m;
+    }
   }
 
-  const dt = new Date(year, month - 1, day, hours, minutes, 59, 999);
-  return Number.isNaN(dt.getTime()) ? null : dt;
+  const minuteInstant = zonedDateTimeToUtc(year, month, day, hours, minutes, timeZone);
+  if (!minuteInstant) return null;
+  return new Date(minuteInstant.getTime() + 59_999);
 }
 
 export function computeSubmissionIsLate(
