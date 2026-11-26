@@ -720,12 +720,19 @@ app.get('/api/workspace', requireAuth, async (req: AuthedRequest, res, next) => 
   try {
     const user = req.authUser!;
 
-    const courses =
+    let courses =
       user.role === 'dosen'
         ? await coursesRepo.listCoursesForLecturer(user.id)
         : await coursesRepo.listCoursesByIds(
             await enrollmentsRepo.listEnrolledCourseIds(user.id)
           );
+
+    if (user.role === 'mahasiswa') {
+      courses = await Promise.all(courses.map(async (course) => ({
+        ...course,
+        studentAILimits: { ...course.studentAILimits, usedToday: await aiSettingsRepo.getStudentAiUsageToday(user.id, course.id) },
+      })));
+    }
 
     const courseIds = courses.map((c) => c.id);
 
@@ -937,19 +944,6 @@ app.patch('/api/courses/:courseId/ai-limits', requireAuth, requireDosen, async (
       details: `Enabled: ${limits.enabled}, Limit: ${limits.dailyMessageLimit}/day, Hints-only: ${limits.hintsOnly}.`,
     });
     res.json({ courseId, limits: savedLimits?.studentAILimits ?? limits });
-  } catch (err) {
-    next(err);
-  }
-});
-
-app.post('/api/courses/:courseId/ai-usage', requireAuth, async (req: AuthedRequest, res, next) => {
-  try {
-    const courseId = String(req.params.courseId);
-    const check = await assertUserCanAccessCourse(req.authUser!, courseId);
-    if (!check.ok) return res.status(check.status).json({ error: check.error });
-
-    const limits = await coursesRepo.incrementCourseStudentAiUsage(courseId);
-    res.json({ courseId, limits });
   } catch (err) {
     next(err);
   }
@@ -2999,7 +2993,7 @@ app.post('/api/ai/providers', requireAuth, requireDosen, async (req: AuthedReque
     const lecturer = req.authUser!;
     const { name, kind, baseUrl, model, apiKey } = req.body as {
       name?: string;
-      kind?: 'openai-compatible';
+      kind?: string;
       baseUrl?: string;
       model?: string;
       apiKey?: string;
@@ -3007,6 +3001,8 @@ app.post('/api/ai/providers', requireAuth, requireDosen, async (req: AuthedReque
     if (!name?.trim() || !model?.trim()) {
       return res.status(400).json({ error: 'Provider name and model are required.' });
     }
+    if (!['gemini-builtin', 'openai-compatible', 'codex'].includes(kind ?? '')) return res.status(400).json({ error: 'Provider kind is invalid.' });
+    if (kind !== 'openai-compatible') return res.status(400).json({ error: 'This provider kind cannot be added here.' });
     if (!apiKey?.trim()) return res.status(400).json({ error: 'Provider API key is required.' });
 
     let normalizedUrl: string | undefined;
@@ -3065,24 +3061,26 @@ app.get('/api/ai/providers/:id/models', requireAuth, requireDosen, async (req: A
     if (!provider || provider.kind !== 'openai-compatible' || !provider.baseUrl) return res.status(404).json({ error: 'Provider not found.' });
     const apiKey = await aiSettingsRepo.getAiProviderSecret(providerId, lecturerId);
     if (!apiKey) return res.json({ models: [], manualEntry: true, error: 'Provider API key is not configured.' });
-    const result = await fetchModelCatalog({ baseUrl: provider.baseUrl, apiKey });
+      const result = await fetchModelCatalog({ baseUrl: provider.baseUrl, apiKey, ownerId: lecturerId, providerId });
     res.json({ ...result, manualEntry: !result.ok });
   } catch {
     res.json({ ok: false, models: [], manualEntry: true });
   }
 });
 
-app.post('/api/ai/providers/:id/test', requireAuth, requireDosen, async (req: AuthedRequest, res) => {
-  const lecturerId = req.authUser!.id;
-  const limit = checkRateLimit(`ai-provider-test:${lecturerId}`, 10, 5 * 60 * 1000);
-  if (!limit.allowed) return res.status(429).json({ error: 'Too many provider tests. Try again shortly.' });
-  const state = await aiSettingsRepo.getAiSettingsState(lecturerId);
-  const provider = state.providers.find((item) => item.id === String(req.params.id));
-  if (!provider?.baseUrl) return res.status(404).json({ error: 'Provider not found.' });
-  const apiKey = await aiSettingsRepo.getAiProviderSecret(provider.id, lecturerId);
-  if (!apiKey) return res.status(400).json({ error: 'Provider API key is not configured.' });
-  const result = await fetchModelCatalog({ baseUrl: provider.baseUrl, apiKey });
-  return res.status(result.ok ? 200 : 502).json({ ok: result.ok, models: result.models, manualEntry: !result.ok });
+app.post('/api/ai/providers/:id/test', requireAuth, requireDosen, async (req: AuthedRequest, res, next) => {
+  try {
+    const lecturerId = req.authUser!.id;
+    const limit = checkRateLimit(`ai-provider-test:${lecturerId}`, 10, 5 * 60 * 1000);
+    if (!limit.allowed) return res.status(429).json({ error: 'Too many provider tests. Try again shortly.' });
+    const state = await aiSettingsRepo.getAiSettingsState(lecturerId);
+    const provider = state.providers.find((item) => item.id === String(req.params.id));
+    if (!provider?.baseUrl) return res.status(404).json({ error: 'Provider not found.' });
+    const apiKey = await aiSettingsRepo.getAiProviderSecret(provider.id, lecturerId);
+    if (!apiKey) return res.status(400).json({ error: 'Provider API key is not configured.' });
+    const result = await fetchModelCatalog({ baseUrl: provider.baseUrl, apiKey, ownerId: lecturerId, providerId: provider.id });
+    return res.status(result.ok ? 200 : 502).json({ ok: result.ok, models: result.models, manualEntry: !result.ok });
+  } catch (err) { next(err); }
 });
 
 app.patch('/api/ai/routing', requireAuth, requireDosen, async (req: AuthedRequest, res, next) => {
@@ -3091,7 +3089,16 @@ app.patch('/api/ai/routing', requireAuth, requireDosen, async (req: AuthedReques
       routing?: Partial<aiSettingsRepo.FeatureModelRouting>;
       defaultProviderId?: string | null;
     };
+    const validFeatures = ['lecturerAssistant', 'studentAssistant', 'gradingDraft', 'practiceAndQuiz', 'rpsAndActivity'];
+    if (!req.body || typeof req.body !== 'object' || Array.isArray(req.body)) return res.status(400).json({ error: 'Routing payload must be an object.' });
     if (!routing && defaultProviderId === undefined) return res.status(400).json({ error: 'Routing configuration required.' });
+    if (defaultProviderId !== undefined && defaultProviderId !== null && typeof defaultProviderId !== 'string') return res.status(400).json({ error: 'Default provider id is invalid.' });
+    if (routing !== undefined) {
+      if (!routing || typeof routing !== 'object' || Array.isArray(routing) || Object.keys(routing).some((key) => !validFeatures.includes(key))) return res.status(400).json({ error: 'Routing object is invalid.' });
+      for (const value of Object.values(routing)) {
+        if (!value || typeof value !== 'object' || Array.isArray(value) || typeof value.providerId !== 'string' || typeof value.model !== 'string' || Object.keys(value).some((key) => !['providerId', 'model'].includes(key))) return res.status(400).json({ error: 'Routing feature choice is invalid.' });
+      }
+    }
     if (defaultProviderId) {
       const state = await aiSettingsRepo.getAiSettingsState(req.authUser!.id);
       const provider = state.providers.find((item) => item.id === defaultProviderId);
@@ -3262,11 +3269,14 @@ app.post('/api/ai/student-help', requireAuth, async (req: AuthedRequest, res) =>
     hintsOnly?: boolean;
     courseId?: string;
   };
+  const allowedModes = new Set(['assistant', 'practice_hint', 'answer_check', 'conversation', 'speaking', 'generate_quiz']);
+  if (!mode || !allowedModes.has(mode)) return res.status(400).json({ error: 'Student AI mode is invalid.' });
   if (!prompt?.trim()) return res.status(400).json({ error: 'Prompt is required.' });
 
   const feature = mode === 'assistant' ? 'studentAssistant' : 'practiceAndQuiz';
   let serverHintsOnly = Boolean(hintsOnly);
   let aiOwnerId = user.id;
+  let usedToday: number | undefined;
 
   try {
     if (user.role === 'mahasiswa') {
@@ -3279,27 +3289,28 @@ app.post('/api/ai/student-help', requireAuth, async (req: AuthedRequest, res) =>
       aiOwnerId = course.lecturerId;
       const limits = course.studentAILimits as StudentAILimits;
       const requestedFeature = mode === 'assistant' ? 'assistant' : 'practice';
-      if (requestedFeature === 'assistant' && !limits.enabled) return res.status(403).json({ error: 'The course AI assistant is paused.' });
+      if (limits.enabled === false) return res.status(403).json({ error: 'Student AI is paused for this course.' });
       serverHintsOnly = Boolean(limits.hintsOnly);
       if (limits.allowedFeatures && !limits.allowedFeatures.includes(requestedFeature)) {
         return res.status(403).json({ error: 'This AI feature is not enabled for the course.' });
       }
-      const allowed = await aiSettingsRepo.reserveStudentAiMessage(user.id, courseId, limits.dailyMessageLimit);
-      if (!allowed) return res.status(429).json({ error: 'Daily AI message limit reached for this course.' });
+      const reserved = await aiSettingsRepo.reserveStudentAiMessage(user.id, courseId, limits.dailyMessageLimit);
+      if (reserved === null) return res.status(429).json({ error: 'Daily AI message limit reached for this course.' });
+      usedToday = reserved;
     }
 
     if (mode === 'generate_quiz') {
       const result = await generateTextWithAI({
         lecturerId: aiOwnerId,
         signal: disconnectSignal(res),
-        countRequest: user.role !== 'mahasiswa',
+        countRequest: true,
         feature,
         systemInstruction:
           'Generate a 3-question multiple-choice practice quiz directly from the provided course material. Include both the student language prompt and a German (Deutsch) translation line in promptDe. Output valid JSON.',
         prompt: `Student language: ${language || 'en'}\nCourse material:\n${courseContext || ''}\nTopic focus: ${prompt}`,
         jsonSchema: QUIZ_DRAFT_SCHEMA,
       });
-      return res.json({ output: result.text, modelUsed: result.modelUsed });
+      return res.json({ output: result.text, modelUsed: result.modelUsed, ...(usedToday === undefined ? {} : { usedToday }) });
     }
 
     const modeInstruction =
@@ -3318,13 +3329,13 @@ app.post('/api/ai/student-help', requireAuth, async (req: AuthedRequest, res) =>
     const result = await generateTextWithAI({
       lecturerId: aiOwnerId,
       signal: disconnectSignal(res),
-      countRequest: user.role !== 'mahasiswa',
+      countRequest: true,
       feature,
       systemInstruction: modeInstruction,
       prompt: `Course material:\n${courseContext || 'General course material'}\n\nStudent (${user.name}): ${prompt}`,
     });
 
-    res.json({ output: result.text, modelUsed: result.modelUsed });
+    res.json({ output: result.text, modelUsed: result.modelUsed, ...(usedToday === undefined ? {} : { usedToday }) });
   } catch (err) {
     res.status(502).json({ error: err instanceof Error ? err.message : 'AI request failed.' });
   }

@@ -31,6 +31,14 @@ interface AIFeatureRouting {
   practiceAndQuiz: { providerId: string; model: string };
 }
 
+const routingFeatures: (keyof AIFeatureRouting)[] = ['lecturerAssistant', 'gradingDraft', 'rpsAndActivity', 'studentAssistant', 'practiceAndQuiz'];
+const normalizeRouting = (value: Partial<AIFeatureRouting> | null | undefined): AIFeatureRouting => Object.fromEntries(
+  routingFeatures.map((key) => {
+    const choice = value?.[key];
+    return [key, { providerId: typeof choice?.providerId === 'string' ? choice.providerId : '', model: typeof choice?.model === 'string' ? choice.model : '' }];
+  }),
+) as unknown as AIFeatureRouting;
+
 interface ChatTurn {
   id: string;
   role: 'dosen' | 'ai';
@@ -88,17 +96,18 @@ export const AIStudioView: React.FC = () => {
     try {
       const data = await apiRequest<{
         providers: AIProviderConfig[];
-        routing: AIFeatureRouting;
+        routing: Partial<AIFeatureRouting> | null;
         usage: { totalRequests: number; estimatedTokens: number; byFeature: Record<string, number> };
         geminiConfigured: boolean;
         defaultProviderId?: string | null;
       }>('/api/ai/settings');
       setProviders(data.providers);
-      setRouting(data.routing);
+      const safeRouting = normalizeRouting(data.routing);
+      setRouting(safeRouting);
       setDefaultProviderId(data.defaultProviderId ?? null);
       setUsage(data.usage);
       setGeminiConfigured(data.geminiConfigured);
-      const selected = data.providers.find((provider) => provider.id === data.routing.lecturerAssistant.providerId);
+      const selected = data.providers.find((provider) => provider.id === safeRouting.lecturerAssistant.providerId);
       if (selected?.kind === 'openai-compatible') {
         const catalog = await apiRequest<{ models: string[] }>(`/api/ai/providers/${encodeURIComponent(selected.id)}/models`);
         setModelCatalog(catalog.models ?? []);

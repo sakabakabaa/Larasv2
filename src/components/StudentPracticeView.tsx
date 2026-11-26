@@ -54,11 +54,11 @@ export const StudentPracticeView: React.FC<{ initialCourseId?: string }> = ({
     apiMode: 'assistant' | 'practice_hint' | 'answer_check' | 'conversation' | 'speaking' | 'generate_quiz',
     promptText: string
   ) => {
-    if (!limits.enabled && apiMode === 'assistant') {
-      pushToast('Your lecturer has paused the Course AI Assistant for this course.', 'error');
+    if (!limits.enabled) {
+      pushToast('Your lecturer has paused student AI for this course.', 'error');
       return;
     }
-    if (limitReached && apiMode === 'assistant') {
+    if (limitReached) {
       pushToast(`Daily message limit (${limits.dailyMessageLimit}) reached for ${course.code}.`, 'error');
       return;
     }
@@ -70,7 +70,7 @@ export const StudentPracticeView: React.FC<{ initialCourseId?: string }> = ({
     }
 
     try {
-      const data = await apiRequest<{ output: string }>('/api/ai/student-help', {
+      const data = await apiRequest<{ output: string; usedToday?: number }>('/api/ai/student-help', {
         method: 'POST',
         body: {
           mode: apiMode,
@@ -94,7 +94,7 @@ export const StudentPracticeView: React.FC<{ initialCourseId?: string }> = ({
       } else {
         setMessages((prev) => [...prev, { id: `a-${Date.now()}`, sender: 'ai', text: data.output }]);
       }
-      incrementStudentAIUsage(course.id);
+      incrementStudentAIUsage(course.id, data.usedToday);
     } catch (err) {
       pushToast(err instanceof Error ? err.message : 'AI practice request failed.', 'error');
     } finally {

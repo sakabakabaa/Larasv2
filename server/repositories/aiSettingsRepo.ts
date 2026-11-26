@@ -155,14 +155,14 @@ export async function updateAiRoutingRecord(
     .values({
       id,
       routing: nextRouting,
-      defaultProviderId: defaultProviderId ?? current.defaultProviderId ?? null,
+      defaultProviderId: defaultProviderId === undefined ? current.defaultProviderId ?? null : defaultProviderId,
       usage: current.usage,
       createdAt: now,
       updatedAt: now,
     })
     .onConflictDoUpdate({
       target: aiSettingsTable.id,
-      set: { routing: nextRouting, defaultProviderId: defaultProviderId ?? current.defaultProviderId ?? null, updatedAt: now },
+      set: { routing: nextRouting, defaultProviderId: defaultProviderId === undefined ? current.defaultProviderId ?? null : defaultProviderId, updatedAt: now },
     });
 
   return nextRouting;
@@ -200,8 +200,8 @@ export async function incrementAiUsageRecord(
     });
 }
 
-export async function reserveStudentAiMessage(studentId: string, courseId: string, limit: number): Promise<boolean> {
-  if (!Number.isFinite(limit) || limit < 1) return false;
+export async function reserveStudentAiMessage(studentId: string, courseId: string, limit: number): Promise<number | null> {
+  if (!Number.isFinite(limit) || limit < 1) return null;
   const db = getDb();
   const now = new Date();
   const day = now.toISOString().slice(0, 10);
@@ -214,5 +214,14 @@ export async function reserveStudentAiMessage(studentId: string, courseId: strin
     set: { requests: sql`${aiUsageDaily.requests} + 1`, updatedAt: now },
     where: sql`${aiUsageDaily.requests} < ${limit}`,
   }).returning({ requests: aiUsageDaily.requests });
-  return rows.length > 0;
+  return rows[0]?.requests ?? null;
+}
+
+export async function getStudentAiUsageToday(studentId: string, courseId: string): Promise<number> {
+  const db = getDb();
+  const day = new Date().toISOString().slice(0, 10);
+  const [row] = await db.select({ requests: aiUsageDaily.requests }).from(aiUsageDaily).where(and(
+    eq(aiUsageDaily.lecturerId, studentId), eq(aiUsageDaily.feature, `student:${courseId}`), eq(aiUsageDaily.day, day),
+  )).limit(1);
+  return row?.requests ?? 0;
 }

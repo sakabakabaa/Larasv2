@@ -178,7 +178,7 @@ interface LMSContextValue {
   createCourse: (input: NewCourseInput) => Promise<Course | null>;
   updateCourseRPS: (courseId: string, sections: CourseSection[]) => Promise<void>;
   updateCourseAILimits: (courseId: string, limits: StudentAILimits) => Promise<void>;
-  incrementStudentAIUsage: (courseId: string) => Promise<void>;
+  incrementStudentAIUsage: (courseId: string, usedToday?: number) => void;
   syncStudentsFromRoster: (newStudents: Partial<StudentProfile>[]) => void;
   updateStudentLanguageLocal: (studentId: string, lang: LanguageCode) => void;
   updateAttendanceStatus: (
@@ -1011,26 +1011,12 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [courses, pushToast]
   );
 
-  const incrementStudentAIUsage = useCallback(
-    async (courseId: string) => {
-      const prevSnapshot = courses;
-      try {
-        const data = await apiRequest<{ courseId: string; limits: StudentAILimits | null }>(
-          `/api/courses/${encodeURIComponent(courseId)}/ai-usage`,
-          { method: 'POST' }
-        );
-        if (data.limits) {
-          setCourses((prev) =>
-            prev.map((c) => (c.id === courseId ? { ...c, studentAILimits: data.limits! } : c))
-          );
-        }
-      } catch (err) {
-        setCourses(prevSnapshot);
-        pushToast(err instanceof Error ? err.message : 'Failed to record AI usage.', 'error');
-      }
-    },
-    [courses, pushToast]
-  );
+  const incrementStudentAIUsage = useCallback((courseId: string, usedToday?: number) => {
+    setCourses((prev) => prev.map((course) => course.id === courseId ? {
+      ...course,
+      studentAILimits: { ...course.studentAILimits, usedToday: usedToday ?? course.studentAILimits.usedToday + 1 },
+    } : course));
+  }, []);
 
   const syncStudentsFromRoster = useCallback((newRows: Partial<StudentProfile>[]) => {
     setStudents((prev) => {

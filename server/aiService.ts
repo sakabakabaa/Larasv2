@@ -1,5 +1,6 @@
 import { GoogleGenAI, Type } from '@google/genai';
 import { fetchWithProviderGuard } from './ai/hostGuard.ts';
+import type { ProviderDnsLookup } from './ai/hostGuard.ts';
 import { resolveAiRoute } from './ai/routingResolver.ts';
 import {
   FeatureModelRouting,
@@ -38,8 +39,11 @@ const delay = (ms: number, signal?: AbortSignal) => new Promise<void>((resolve, 
 
 function transientAiError(error: unknown): boolean {
   const status = error && typeof error === 'object' && 'status' in error ? Number((error as { status?: unknown }).status) : 0;
-  return status === 429 || status >= 500 || !status;
+  if (error instanceof Error && /unsafe or unavailable|redirects are not allowed/i.test(error.message)) return false;
+  return status === 429 || status >= 500 || (!status && !(error instanceof Error && /4\d\d/.test(error.message)));
 }
+
+const requestSignal = (signal?: AbortSignal, timeoutMs = 30_000) => AbortSignal.any([...(signal ? [signal] : []), AbortSignal.timeout(timeoutMs)]);
 
 function getGeminiClient(signal?: AbortSignal): GoogleGenAI {
   const apiKey = process.env.GEMINI_API_KEY;
@@ -73,7 +77,7 @@ export async function generateTextWithAI(options: {
   lecturerId: string;
   signal?: AbortSignal;
   countRequest?: boolean;
-}): Promise<{ text: string; modelUsed: string; providerName: string }> {
+}, transportDeps: { fetch?: typeof fetch; lookup?: ProviderDnsLookup; timeoutMs?: number } = {}): Promise<{ text: string; modelUsed: string; providerName: string }> {
   const { providers, routing, defaultProviderId } = await getAiSettingsState(options.lecturerId);
   const route = routing[options.feature];
   const choice = resolveAiRoute({
@@ -84,17 +88,23 @@ export async function generateTextWithAI(options: {
   if ('error' in choice) throw new Error(choice.error);
   const provider = providers.find((p) => p.id === choice.providerId) ?? providers[0];
   if (!provider) throw new Error('No compatible AI provider is configured.');
+  const signal = requestSignal(options.signal, transportDeps.timeoutMs);
 
   if (provider.kind === 'openai-compatible' && provider.baseUrl) {
+    if (options.inlineAudioOrImage?.mimeType.startsWith('audio/')) throw new Error('This provider does not support inline audio input.');
     const apiKey = await getAiProviderSecret(provider.id, options.lecturerId);
     if (!apiKey) throw new Error(`API key for "${provider.name}" is not configured.`);
     const payload = JSON.stringify({
       model: choice.model || provider.model,
       messages: [
         { role: 'system', content: options.systemInstruction },
-        { role: 'user', content: options.prompt },
+        { role: 'user', content: options.inlineAudioOrImage ? [
+          { type: 'text', text: options.prompt },
+          { type: 'image_url', image_url: { url: `data:${options.inlineAudioOrImage.mimeType};base64,${options.inlineAudioOrImage.data}` } },
+        ] : options.prompt },
       ],
       max_tokens: 4096,
+      ...(options.jsonSchema ? { response_format: { type: 'json_schema', json_schema: { name: 'response', strict: true, schema: options.jsonSchema } } } : {}),
     });
     const providerEndpoint = /\/chat\/completions\/?$/.test(provider.baseUrl)
       ? provider.baseUrl
@@ -106,12 +116,9 @@ export async function generateTextWithAI(options: {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
           body: payload,
-          signal: options.signal,
-        });
-        if (!resp && attempt < 2) {
-          await delay(250 * 2 ** attempt, options.signal);
-          continue;
-        }
+          signal,
+        }, transportDeps);
+        if (!resp) throw new Error('Provider endpoint is unsafe or unavailable.');
         if (resp && (resp.status === 429 || resp.status >= 500) && attempt < 2) {
           await resp.body?.cancel();
           await delay(250 * 2 ** attempt, options.signal);
@@ -119,8 +126,8 @@ export async function generateTextWithAI(options: {
         }
         break;
       } catch (error) {
-        if (options.signal?.aborted || attempt === 2) throw error;
-        await delay(250 * 2 ** attempt, options.signal);
+        if (signal.aborted || attempt === 2 || !transientAiError(error)) throw error;
+        await delay(250 * 2 ** attempt, signal);
       }
     }
     if (!resp) throw new Error('Provider endpoint is unsafe or unavailable.');
@@ -135,8 +142,8 @@ export async function generateTextWithAI(options: {
     };
   }
 
-  const ai = getGeminiClient(options.signal);
-  const model = 'gemini-4-hydrogen';
+  const ai = getGeminiClient(signal);
+  const model = choice.model || provider.model;
 
   const contents = options.inlineAudioOrImage
     ? {
@@ -163,8 +170,8 @@ export async function generateTextWithAI(options: {
       });
       break;
     } catch (error) {
-      if (attempt >= 2 || options.signal?.aborted || !transientAiError(error)) throw error;
-      await delay(250 * 2 ** attempt, options.signal);
+      if (attempt >= 2 || signal.aborted || !transientAiError(error)) throw error;
+      await delay(250 * 2 ** attempt, signal);
     }
   }
 
