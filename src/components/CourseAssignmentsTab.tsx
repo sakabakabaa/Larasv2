@@ -335,7 +335,7 @@ export const CourseAssignmentsTab: React.FC<{ course: Course }> = ({ course }) =
                     <button
                       type="button"
                       onClick={() =>
-                        navigate({ view: 'grading', courseId: course.id, assignmentId: asg.id })
+                        navigate({ view: 'tugas', tab: 'perlu_dinilai', courseId: course.id, assignmentId: asg.id })
                       }
                       className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-md text-xs font-medium whitespace-nowrap ${
                         queueCount > 0

@@ -1,7 +1,7 @@
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Check, ChevronLeft, ClipboardCheck, Sparkles } from 'lucide-react';
 import { useLMS } from '../context/LMSContext';
-import { CourseTab } from '../types/lms';
+import { CourseTab, getCourseTabs } from '../shared/navigation';
 import { CourseOverviewTab } from './CourseOverviewTab';
 import { CourseLiveTab } from './CourseLiveTab';
 import { CourseAssignmentsTab } from './CourseAssignmentsTab';
@@ -9,17 +9,20 @@ import { CourseGradesTab } from './CourseGradesTab';
 import { CourseRosterTab } from './CourseRosterTab';
 import { CourseFilesView } from './CourseFilesView';
 import { CourseQATab } from './CourseQATab';
+import { CalendarView } from './CalendarView';
 
 interface CourseWorkspaceProps {
   courseId: string;
   activeTab: CourseTab;
   openLessonId?: string;
+  qaFocus?: boolean;
 }
 
 export const CourseWorkspace: React.FC<CourseWorkspaceProps> = ({
   courseId,
   activeTab,
   openLessonId,
+  qaFocus,
 }) => {
   const {
     role,
@@ -32,6 +35,16 @@ export const CourseWorkspace: React.FC<CourseWorkspaceProps> = ({
     getNeedsGradingQueue,
     navigate,
   } = useLMS();
+
+  const [ringkasanSection, setRingkasanSection] = useState<'materi' | 'tugas' | 'qa'>(
+    qaFocus ? 'qa' : 'materi'
+  );
+
+  useEffect(() => {
+    if (qaFocus) {
+      setRingkasanSection('qa');
+    }
+  }, [qaFocus]);
 
   const course = getCourseById(courseId);
 
@@ -46,13 +59,13 @@ export const CourseWorkspace: React.FC<CourseWorkspaceProps> = ({
   if (!course) {
     return (
       <div className="max-w-5xl mx-auto px-6 py-16 text-center space-y-4">
-        <p className="text-sm font-medium text-[var(--text-ink-2)]">Course not found.</p>
+        <p className="text-sm font-medium text-[var(--text-ink-2)]">Kelas tidak ditemukan.</p>
         <button
           type="button"
-          onClick={() => navigate({ view: 'courses' })}
+          onClick={() => navigate({ view: 'kelas' })}
           className="px-5 py-2.5 rounded-full text-sm font-semibold bg-[var(--brand-action)] text-white shadow-[0_8px_20px_rgba(37,99,235,0.28)]"
         >
-          Back to Courses
+          Kembali ke Kelas
         </button>
       </div>
     );
@@ -102,17 +115,10 @@ export const CourseWorkspace: React.FC<CourseWorkspaceProps> = ({
     return d;
   }, [nodePositions]);
 
-  const tabs: { id: CourseTab; label: string; badge?: number; dosenOnly?: boolean }[] = [
-    { id: 'overview', label: 'Lessons' },
-    { id: 'live', label: 'Live', badge: liveCount > 0 ? liveCount : undefined },
-    { id: 'assignments', label: 'Assignments' },
-    { id: 'grades', label: 'Grades' },
-    { id: 'files', label: 'Files' },
-    { id: 'qa', label: 'Q&A' },
-    { id: 'roster', label: 'People', dosenOnly: true },
-  ];
-
-  const visibleTabs = tabs.filter((t) => !t.dosenOnly || role === 'dosen');
+  const visibleTabs = getCourseTabs(role).map((t) => ({
+    ...t,
+    badge: t.id === 'jadwal' && liveCount > 0 ? liveCount : undefined,
+  }));
 
   return (
     <div className="max-w-6xl mx-auto px-5 sm:px-8 pt-5 pb-12 space-y-6">
@@ -121,8 +127,8 @@ export const CourseWorkspace: React.FC<CourseWorkspaceProps> = ({
         <div className="flex items-center gap-4 min-w-0">
           <button
             type="button"
-            onClick={() => navigate({ view: 'courses' })}
-            aria-label="Back to courses"
+            onClick={() => navigate({ view: 'kelas' })}
+            aria-label="Kembali ke daftar kelas"
             className="w-11 h-11 rounded-full bg-[var(--bg-surface)] shadow-[0_8px_22px_rgba(15,23,42,0.08)] hover:shadow-[0_10px_26px_rgba(15,23,42,0.12)] flex items-center justify-center text-[var(--text-ink-2)] hover:text-[var(--text-ink)] transition-all shrink-0"
           >
             <ChevronLeft className="w-5 h-5" />
@@ -142,20 +148,20 @@ export const CourseWorkspace: React.FC<CourseWorkspaceProps> = ({
           {role === 'dosen' ? (
             <button
               type="button"
-              onClick={() => navigate({ view: 'grading', courseId: course.id })}
+              onClick={() => navigate({ view: 'tugas', tab: 'perlu_dinilai', courseId: course.id })}
               className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full text-xs sm:text-sm font-semibold bg-[var(--brand-action)] hover:bg-[var(--brand-action-hover)] text-white shadow-[0_10px_24px_rgba(37,99,235,0.28)] transition-all whitespace-nowrap"
             >
               <ClipboardCheck className="w-4 h-4 shrink-0" />
-              <span>Grade Queue ({queueCount})</span>
+              <span>Perlu Dinilai ({queueCount})</span>
             </button>
           ) : (
             <button
               type="button"
-              onClick={() => navigate({ view: 'practice', courseId: course.id })}
+              onClick={() => navigate({ view: 'latihan', courseId: course.id })}
               className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full text-xs sm:text-sm font-semibold bg-[var(--brand-action)] hover:bg-[var(--brand-action-hover)] text-white shadow-[0_10px_24px_rgba(37,99,235,0.28)] transition-all whitespace-nowrap"
             >
               <Sparkles className="w-4 h-4 shrink-0" />
-              <span>AI Helper</span>
+              <span>Latihan Mandiri</span>
             </button>
           )}
         </div>
@@ -163,7 +169,7 @@ export const CourseWorkspace: React.FC<CourseWorkspaceProps> = ({
 
       {/* 2. Interactive Lesson Milestone Path */}
       <section className="bento-card relative overflow-hidden p-5 sm:p-7">
-        {/* Soft faded course cover backdrop (Mount Skyrock aesthetic) */}
+        {/* Soft faded course cover backdrop */}
         <div className="pointer-events-none absolute inset-0">
           <img
             src={course.coverImage}
@@ -172,8 +178,8 @@ export const CourseWorkspace: React.FC<CourseWorkspaceProps> = ({
             referrerPolicy="no-referrer"
             className="w-full h-full object-cover opacity-[0.22] scale-105"
           />
-          <div className="absolute inset-0 bg-gradient-to-r from-white via-white/80 to-white/45" />
-          <div className="absolute inset-0 bg-gradient-to-t from-white via-transparent to-white/75" />
+          <div className="absolute inset-0 bg-gradient-to-r from-[var(--bg-surface)] via-[var(--bg-surface)]/80 to-[var(--bg-surface)]/45" />
+          <div className="absolute inset-0 bg-gradient-to-t from-[var(--bg-surface)] via-transparent to-[var(--bg-surface)]/75" />
         </div>
 
         <div className="relative z-10 space-y-4">
@@ -264,7 +270,7 @@ export const CourseWorkspace: React.FC<CourseWorkspaceProps> = ({
                       navigate({
                         view: 'course',
                         courseId: course.id,
-                        tab: 'overview',
+                        tab: 'ringkasan',
                         openLessonId: lesson.id,
                       })
                     }
@@ -278,7 +284,7 @@ export const CourseWorkspace: React.FC<CourseWorkspaceProps> = ({
                         navigate({
                           view: 'course',
                           courseId: course.id,
-                          tab: 'overview',
+                          tab: 'ringkasan',
                           openLessonId: lesson.id,
                         });
                       }
@@ -330,7 +336,7 @@ export const CourseWorkspace: React.FC<CourseWorkspaceProps> = ({
                     navigate({
                       view: 'course',
                       courseId: course.id,
-                      tab: 'overview',
+                      tab: 'ringkasan',
                       openLessonId: lesson.id,
                     })
                   }
@@ -389,7 +395,7 @@ export const CourseWorkspace: React.FC<CourseWorkspaceProps> = ({
               ? `${classAvg}%`
               : studentAvg !== null
               ? `${studentAvg}%`
-              : '—'}
+              : '-'}
           </p>
         </div>
       </section>
@@ -433,16 +439,48 @@ export const CourseWorkspace: React.FC<CourseWorkspaceProps> = ({
       </nav>
 
       {/* 5. Active Tab Body */}
-      <div>
-        {activeTab === 'overview' && (
-          <CourseOverviewTab course={course} initialOpenLessonId={openLessonId} />
+      <div className="space-y-4">
+        {activeTab === 'ringkasan' && (
+          <>
+            <div className="inline-flex items-center gap-1.5 p-1 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)]">
+              {(
+                [
+                  { id: 'materi', label: 'Materi & RPS' },
+                  { id: 'tugas', label: 'Tugas Kelas' },
+                  { id: 'qa', label: 'Tanya Jawab' },
+                ] as const
+              ).map((sec) => (
+                <button
+                  key={sec.id}
+                  type="button"
+                  onClick={() => setRingkasanSection(sec.id)}
+                  className={`px-3.5 py-1.5 rounded-full text-xs font-semibold transition-colors ${
+                    ringkasanSection === sec.id
+                      ? 'bg-[var(--brand-tint)] text-[var(--brand-text)]'
+                      : 'text-[var(--text-ink-2)] hover:text-[var(--text-ink)]'
+                  }`}
+                >
+                  {sec.label}
+                </button>
+              ))}
+            </div>
+
+            {ringkasanSection === 'materi' && (
+              <CourseOverviewTab course={course} initialOpenLessonId={openLessonId} />
+            )}
+            {ringkasanSection === 'tugas' && <CourseAssignmentsTab course={course} />}
+            {ringkasanSection === 'qa' && <CourseQATab course={course} />}
+          </>
         )}
-        {activeTab === 'live' && <CourseLiveTab course={course} />}
-        {activeTab === 'assignments' && <CourseAssignmentsTab course={course} />}
-        {activeTab === 'grades' && <CourseGradesTab course={course} />}
-        {activeTab === 'roster' && role === 'dosen' && <CourseRosterTab course={course} />}
-        {activeTab === 'files' && <CourseFilesView filterCourseId={course.id} embedded />}
-        {activeTab === 'qa' && <CourseQATab course={course} />}
+        {activeTab === 'jadwal' && (
+          <div className="space-y-6">
+            <CourseLiveTab course={course} />
+            <CalendarView embedded filterCourseId={course.id} />
+          </div>
+        )}
+        {activeTab === 'mahasiswa' && role === 'dosen' && <CourseRosterTab course={course} />}
+        {activeTab === 'berkas' && <CourseFilesView filterCourseId={course.id} embedded />}
+        {activeTab === 'nilai' && <CourseGradesTab course={course} />}
       </div>
     </div>
   );

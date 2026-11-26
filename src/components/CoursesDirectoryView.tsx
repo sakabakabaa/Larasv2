@@ -1,6 +1,7 @@
-import React, { useMemo, useState } from 'react';
-import { BookOpen, Plus, Radio, Users, X } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { BookOpen, Calendar as CalendarIcon, LayoutGrid, Plus, Radio, Users, X } from 'lucide-react';
 import { useLMS } from '../context/LMSContext';
+import { CalendarView } from './CalendarView';
 
 const COVER_CHOICES = [
   {
@@ -25,7 +26,9 @@ const COVER_CHOICES = [
   },
 ];
 
-export const CoursesDirectoryView: React.FC = () => {
+export const CoursesDirectoryView: React.FC<{ initialShowCalendar?: boolean }> = ({
+  initialShowCalendar = false,
+}) => {
   const {
     role,
     courses,
@@ -38,6 +41,7 @@ export const CoursesDirectoryView: React.FC = () => {
     createCourse,
   } = useLMS();
 
+  const [showCalendar, setShowCalendar] = useState(initialShowCalendar);
   const [filterId, setFilterId] = useState<string>('all');
   const [createOpen, setCreateOpen] = useState(false);
   const [code, setCode] = useState('');
@@ -46,6 +50,10 @@ export const CoursesDirectoryView: React.FC = () => {
   const [scheduleLabel, setScheduleLabel] = useState('Mon, Wed · 09:00 AM');
   const [room, setRoom] = useState('Hall 204');
   const [coverIdx, setCoverIdx] = useState(0);
+
+  useEffect(() => {
+    setShowCalendar(Boolean(initialShowCalendar));
+  }, [initialShowCalendar]);
 
   const visibleCourses = useMemo(
     () => (filterId === 'all' ? courses : courses.filter((c) => c.id === filterId)),
@@ -69,29 +77,69 @@ export const CoursesDirectoryView: React.FC = () => {
     setCreateOpen(false);
     setCode('');
     setTitle('');
-    navigate({ view: 'course', courseId: created.id, tab: 'overview' });
+    navigate({ view: 'course', courseId: created.id, tab: 'ringkasan' });
   };
 
   return (
     <div className="max-w-6xl mx-auto px-5 sm:px-8 pt-5 pb-12 space-y-6">
       <header className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
-          <p className="text-xs font-semibold text-[var(--text-ink-3)]">Fall 2026 Term</p>
+          <p className="text-xs font-semibold text-[var(--text-ink-3)]">Semester Ganjil 2026</p>
           <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-[var(--text-ink)] mt-0.5">
-            {role === 'dosen' ? 'Courses You Teach' : 'Your Courses'}
+            {role === 'dosen' ? 'Kelas yang Anda Ajar' : 'Kelas Anda'}
           </h1>
         </div>
-        {role === 'dosen' && (
-          <button
-            type="button"
-            onClick={() => setCreateOpen(true)}
-            className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full text-sm font-semibold bg-[var(--brand-action)] hover:bg-[var(--brand-action-hover)] text-white shadow-[0_10px_24px_rgba(37,99,235,0.28)] transition-all whitespace-nowrap shrink-0"
+        <div className="flex flex-wrap items-center gap-2.5">
+          <div
+            role="group"
+            aria-label="Mode tampilan kelas"
+            className="inline-flex items-center gap-1 p-1 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)]"
           >
-            <Plus className="w-4 h-4 shrink-0" />
-            <span>New Course</span>
-          </button>
-        )}
+            <button
+              type="button"
+              onClick={() => setShowCalendar(false)}
+              aria-pressed={!showCalendar}
+              className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-semibold transition-colors whitespace-nowrap ${
+                !showCalendar
+                  ? 'bg-[var(--brand-action)] text-white'
+                  : 'text-[var(--text-ink-2)] hover:text-[var(--text-ink)]'
+              }`}
+            >
+              <LayoutGrid className="w-3.5 h-3.5" />
+              <span>Daftar Kelas</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowCalendar(true)}
+              aria-pressed={showCalendar}
+              className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-semibold transition-colors whitespace-nowrap ${
+                showCalendar
+                  ? 'bg-[var(--brand-action)] text-white'
+                  : 'text-[var(--text-ink-2)] hover:text-[var(--text-ink)]'
+              }`}
+            >
+              <CalendarIcon className="w-3.5 h-3.5" />
+              <span>Kalender</span>
+            </button>
+          </div>
+
+          {role === 'dosen' && (
+            <button
+              type="button"
+              onClick={() => setCreateOpen(true)}
+              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full text-sm font-semibold bg-[var(--brand-action)] hover:bg-[var(--brand-action-hover)] text-white shadow-[0_10px_24px_rgba(37,99,235,0.28)] transition-all whitespace-nowrap shrink-0"
+            >
+              <Plus className="w-4 h-4 shrink-0" />
+              <span>Kelas Baru</span>
+            </button>
+          )}
+        </div>
       </header>
+
+      {showCalendar ? (
+        <CalendarView embedded />
+      ) : (
+        <>
 
       {/* Horizontal Filter Pills */}
       <div className="flex items-center gap-2.5 overflow-x-auto no-scrollbar pb-1">
@@ -144,7 +192,7 @@ export const CoursesDirectoryView: React.FC = () => {
             <div
               key={course.id}
               onClick={() =>
-                navigate({ view: 'course', courseId: course.id, tab: 'overview' })
+                navigate({ view: 'course', courseId: course.id, tab: 'ringkasan' })
               }
               className="group bento-card p-4 hover:shadow-[0_18px_42px_rgba(15,23,42,0.1)] hover:-translate-y-0.5 transition-all cursor-pointer flex flex-col gap-4"
             >
@@ -162,12 +210,12 @@ export const CoursesDirectoryView: React.FC = () => {
                   {liveNow && (
                     <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-semibold bg-[var(--semantic-success-solid)] text-[var(--on-success-solid)] shadow-sm">
                       <Radio className="w-3 h-3" />
-                      Live Now
+                      Berlangsung
                     </span>
                   )}
                   {role === 'mahasiswa' && unread > 0 && (
                     <span className="px-3 py-1 rounded-full text-[11px] font-semibold bg-[var(--bg-surface)]/95 text-[var(--brand-text)] shadow-sm">
-                      {unread} new
+                      {unread} baru
                     </span>
                   )}
                 </div>
@@ -194,7 +242,7 @@ export const CoursesDirectoryView: React.FC = () => {
                     <span>{course.scheduleLabel}</span>
                     {role === 'mahasiswa' ? (
                       <span className="font-mono-tabular font-semibold text-[var(--text-ink)]">
-                        {avg !== null ? `Grade: ${avg}%` : `${prog.percent}% done`}
+                        {avg !== null ? `Nilai: ${avg}%` : `${prog.percent}% selesai`}
                       </span>
                     ) : (
                       <span className="inline-flex items-center gap-3 font-mono-tabular text-[var(--text-ink-3)]">
@@ -204,7 +252,7 @@ export const CoursesDirectoryView: React.FC = () => {
                         </span>
                         <span className="inline-flex items-center gap-1">
                           <BookOpen className="w-3.5 h-3.5 text-[var(--text-ink-3)]" />
-                          {course.sections.length} wks
+                          {course.sections.length} mgg
                         </span>
                       </span>
                     )}
@@ -227,36 +275,36 @@ export const CoursesDirectoryView: React.FC = () => {
                       type="button"
                       onClick={(e) => {
                         e.stopPropagation();
-                        navigate({ view: 'course', courseId: course.id, tab: 'live' });
+                        navigate({ view: 'course', courseId: course.id, tab: 'jadwal' });
                       }}
                       className="px-3 py-1.5 rounded-full text-xs font-semibold bg-[var(--bg-canvas)] text-[var(--text-ink-2)] hover:bg-[var(--brand-tint)] hover:text-[var(--brand-text)] transition-colors whitespace-nowrap"
                     >
-                      Live Class
+                      Jadwal
                     </button>
                     <button
                       type="button"
                       onClick={(e) => {
                         e.stopPropagation();
                         navigate({
-                          view: 'course',
+                          view: 'tugas',
+                          tab: 'semua',
                           courseId: course.id,
-                          tab: 'assignments',
                         });
                       }}
                       className="px-3 py-1.5 rounded-full text-xs font-semibold bg-[var(--bg-canvas)] text-[var(--text-ink-2)] hover:bg-[var(--brand-tint)] hover:text-[var(--brand-text)] transition-colors whitespace-nowrap"
                     >
-                      Assignments
+                      Tugas
                     </button>
                     {role === 'dosen' && (
                       <button
                         type="button"
                         onClick={(e) => {
                           e.stopPropagation();
-                          navigate({ view: 'course', courseId: course.id, tab: 'roster' });
+                          navigate({ view: 'course', courseId: course.id, tab: 'mahasiswa' });
                         }}
                         className="px-3 py-1.5 rounded-full text-xs font-semibold bg-[var(--bg-canvas)] text-[var(--text-ink-2)] hover:bg-[var(--brand-tint)] hover:text-[var(--brand-text)] transition-colors whitespace-nowrap"
                       >
-                        People
+                        Mahasiswa
                       </button>
                     )}
                   </div>
@@ -266,11 +314,11 @@ export const CoursesDirectoryView: React.FC = () => {
                       type="button"
                       onClick={(e) => {
                         e.stopPropagation();
-                        navigate({ view: 'grading', courseId: course.id });
+                        navigate({ view: 'tugas', tab: 'perlu_dinilai', courseId: course.id });
                       }}
                       className="px-3 py-1.5 rounded-full text-xs font-semibold bg-[var(--semantic-warning-tint)] text-[var(--semantic-warning)] hover:bg-[var(--semantic-warning-tint)] transition-colors whitespace-nowrap"
                     >
-                      Grade ({queueCount})
+                      Nilai ({queueCount})
                     </button>
                   )}
                 </div>
@@ -279,6 +327,8 @@ export const CoursesDirectoryView: React.FC = () => {
           );
         })}
       </div>
+        </>
+      )}
 
       {/* Create Course Modal */}
       {createOpen && (

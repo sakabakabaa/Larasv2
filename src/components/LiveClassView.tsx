@@ -166,7 +166,7 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({ courseId, sessionI
     return (
       <div className="max-w-4xl mx-auto px-6 py-10">
         <button
-          onClick={() => navigate({ view: 'home' })}
+          onClick={() => navigate({ view: 'beranda' })}
           className="inline-flex items-center gap-2 text-sm text-[var(--text-ink-2)] hover:text-[var(--text-ink)]"
         >
           <ArrowLeft className="w-4 h-4" />
@@ -246,7 +246,7 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({ courseId, sessionI
       <div className="max-w-6xl mx-auto px-5 sm:px-8 py-6 space-y-6">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <button
-            onClick={() => navigate({ view: 'course', courseId: course.id, tab: 'live' })}
+            onClick={() => navigate({ view: 'course', courseId: course.id, tab: 'jadwal' })}
             className="inline-flex items-center gap-1.5 text-sm font-medium text-[var(--text-ink-2)] hover:text-[var(--text-ink)]"
           >
             <ArrowLeft className="w-4 h-4" />
@@ -451,7 +451,7 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({ courseId, sessionI
     <div className="max-w-5xl mx-auto px-5 sm:px-8 py-6 space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <button
-          onClick={() => navigate({ view: 'course', courseId: course.id, tab: 'live' })}
+          onClick={() => navigate({ view: 'course', courseId: course.id, tab: 'jadwal' })}
           className="inline-flex items-center gap-1.5 text-sm font-medium text-[var(--text-ink-2)] hover:text-[var(--text-ink)]"
         >
           <ArrowLeft className="w-4 h-4" />

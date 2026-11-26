@@ -665,7 +665,7 @@ export const FloatingChatWidget: React.FC = () => {
               <button
                 key={tab.id}
                 type="button"
-                onClick={() => tab.id === 'guest' ? navigate({ view: 'support' }) : setFilterTab(tab.id)}
+                onClick={() => tab.id === 'guest' ? navigate({ view: 'inbox' }) : setFilterTab(tab.id)}
                 className={`flex-1 py-1 px-2 rounded-lg text-[11px] font-medium transition-colors flex items-center justify-center gap-1 whitespace-nowrap ${
                   active
                     ? 'bg-[var(--control-dark)] dark:bg-[var(--bg-surface-3)] dark:border dark:border-[var(--border-strong)] text-[var(--on-control-dark)]'
@@ -880,7 +880,7 @@ export const FloatingChatWidget: React.FC = () => {
                   navigate({
                     view: 'course',
                     courseId: activeThread.courseId!,
-                    tab: 'overview',
+                    tab: 'ringkasan',
                   });
                 }}
                 className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11.5px] font-medium text-[var(--text-ink-2)] bg-[var(--bg-surface-3)] hover:bg-[var(--border-strong)]/80 transition-colors"
@@ -1131,16 +1131,16 @@ export const FloatingChatWidget: React.FC = () => {
 
   return (
     <>
-      {/* Floating Chat Anchor Container */}
-      <div className="fixed bottom-20 right-4 lg:bottom-6 lg:right-6 z-40 flex flex-col items-end gap-3">
-        {chatOpen && (
+      {chatOpen && (
+        <div className="fixed inset-0 z-50 bg-[var(--scrim)] backdrop-blur-xs flex items-center justify-center p-4" onClick={() => setChatOpen(false)}>
           <section
             role="dialog"
             aria-label="LARAS Live Chat"
+            onClick={(e) => e.stopPropagation()}
             className={`bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl shadow-[0_22px_54px_rgba(15,23,42,0.18)] overflow-hidden flex transition-[width,height] duration-200 ${
               expanded
-                ? 'w-[680px] max-w-[calc(100vw-2.5rem)] h-[580px] max-h-[calc(100vh-6rem)]'
-                : 'w-[380px] sm:w-[412px] max-w-[calc(100vw-2rem)] h-[548px] max-h-[calc(100vh-7.5rem)]'
+                ? 'w-[760px] max-w-[calc(100vw-2rem)] h-[600px] max-h-[calc(100vh-4rem)]'
+                : 'w-[420px] max-w-[calc(100vw-2rem)] h-[560px] max-h-[calc(100vh-4rem)]'
             }`}
           >
             {expanded ? (
@@ -1154,37 +1154,8 @@ export const FloatingChatWidget: React.FC = () => {
               renderThreadListPane()
             )}
           </section>
-        )}
-
-        {/* Bottom-Right Floating Chat Launcher Button */}
-        <button
-          type="button"
-          onClick={() => setChatOpen(!chatOpen)}
-          aria-label={chatOpen ? 'Minimize live chat' : 'Open live chat'}
-          aria-expanded={chatOpen}
-          className="relative w-[54px] h-[54px] rounded-full bg-[var(--brand-action)] hover:bg-[var(--brand-action-hover)] text-white shadow-[0_12px_28px_rgba(179,38,30,0.34)] hover:shadow-[0_14px_34px_rgba(179,38,30,0.42)] flex items-center justify-center transition-all active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-action)] focus-visible:ring-offset-2"
-        >
-          {chatOpen ? (
-            <X className="w-5 h-5" />
-          ) : (
-            <MessageCircle className="w-5 h-5" />
-          )}
-
-          {/* Subtle Live Connection Dot */}
-          <span
-            className={`absolute bottom-0.5 right-0.5 w-3 h-3 rounded-full ring-2 ring-[var(--bg-surface)] ${
-              wsConnected ? 'bg-[var(--semantic-success-solid)]' : 'bg-[var(--semantic-warning-solid)]'
-            }`}
-          />
-
-          {/* Unread Count Badge */}
-          {!chatOpen && totalUnread > 0 && (
-            <span className="absolute -top-1 -right-1 min-w-[20px] h-5 px-1.5 rounded-full bg-[var(--semantic-danger-solid)] text-[var(--on-danger-solid)] text-[10.5px] font-bold font-mono-tabular flex items-center justify-center ring-2 ring-[var(--bg-surface)]">
-              {totalUnread > 99 ? '99+' : totalUnread}
-            </span>
-          )}
-        </button>
-      </div>
+        </div>
+      )}
 
       {/* Image Attachment Lightbox Modal */}
       {lightboxImage && (

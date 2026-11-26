@@ -6,7 +6,7 @@ interface SearchResult {
   id: string;
   label: string;
   meta: string;
-  kind: 'Course' | 'Live Class' | 'Tugas' | 'Lesson' | 'Student';
+  kind: 'Navigasi' | 'Kelas' | 'Kelas Langsung' | 'Tugas' | 'Materi' | 'Mahasiswa';
   onSelect: () => void;
 }
 
@@ -15,6 +15,7 @@ export const CommandPalette: React.FC = () => {
     role,
     searchOpen,
     setSearchOpen,
+    setAssistantOpen,
     courses,
     lessons,
     assignments,
@@ -52,14 +53,45 @@ export const CommandPalette: React.FC = () => {
     const q = query.trim().toLowerCase();
     const out: SearchResult[] = [];
 
+    const navShortcuts: { id: string; label: string; meta: string; onSelect: () => void }[] = [
+      { id: 'nav-beranda', label: 'Beranda', meta: 'Ringkasan hari ini & tugas', onSelect: () => navigate({ view: 'beranda' }) },
+      { id: 'nav-kelas', label: 'Kelas', meta: 'Daftar mata kuliah', onSelect: () => navigate({ view: 'kelas' }) },
+      { id: 'nav-kalender', label: 'Kalender Jadwal', meta: 'Jadwal gabungan semua kelas', onSelect: () => navigate({ view: 'kelas', showCalendar: true }) },
+      { id: 'nav-tugas', label: 'Tugas', meta: 'Daftar tugas lintas kelas', onSelect: () => navigate({ view: 'tugas' }) },
+      ...(role === 'dosen'
+        ? [
+            { id: 'nav-nilai', label: 'Perlu dinilai', meta: 'Antrean koreksi tugas dosen', onSelect: () => navigate({ view: 'tugas', tab: 'perlu_dinilai' }) },
+            { id: 'nav-berkas', label: 'Berkas', meta: 'Pustaka materi & dokumen', onSelect: () => navigate({ view: 'berkas' }) },
+            { id: 'nav-inbox', label: 'Inbox', meta: 'Percakapan bantuan mahasiswa', onSelect: () => navigate({ view: 'inbox' }) },
+            { id: 'nav-asisten', label: 'Asisten AI', meta: 'Buka panel Asisten draf RPS & tugas', onSelect: () => setAssistantOpen(true) },
+            { id: 'nav-wawasan', label: 'Wawasan (Analitik & Riset)', meta: 'Analitik capaian & ekspor riset', onSelect: () => navigate({ view: 'wawasan' }) },
+          ]
+        : [
+            { id: 'nav-latihan', label: 'Latihan', meta: 'Latihan mandiri mahasiswa', onSelect: () => navigate({ view: 'latihan' }) },
+            { id: 'nav-nilaisaya', label: 'Ringkasan Nilai', meta: 'Nilai tugas semua kelas', onSelect: () => navigate({ view: 'tugas', tab: 'nilai' }) },
+          ]),
+    ];
+
+    for (const item of navShortcuts) {
+      if (!q || `${item.label} ${item.meta}`.toLowerCase().includes(q)) {
+        out.push({
+          id: item.id,
+          label: item.label,
+          meta: item.meta,
+          kind: 'Navigasi',
+          onSelect: item.onSelect,
+        });
+      }
+    }
+
     for (const c of courses) {
       if (!q || `${c.code} ${c.title} ${c.semester}`.toLowerCase().includes(q)) {
         out.push({
           id: `c-${c.id}`,
           label: `${c.code} · ${c.title}`,
           meta: `${c.semester} · ${c.scheduleLabel}`,
-          kind: 'Course',
-          onSelect: () => navigate({ view: 'course', courseId: c.id, tab: 'overview' }),
+          kind: 'Kelas',
+          onSelect: () => navigate({ view: 'course', courseId: c.id, tab: 'ringkasan' }),
         });
       }
     }
@@ -70,7 +102,7 @@ export const CommandPalette: React.FC = () => {
           id: `ls-${ls.id}`,
           label: ls.title,
           meta: `${ls.scheduledDate} · ${ls.startTime} (${ls.status})`,
-          kind: 'Live Class',
+          kind: 'Kelas Langsung',
           onSelect: () => navigate({ view: 'live_class', courseId: ls.courseId, sessionId: ls.id }),
         });
       }
@@ -94,9 +126,9 @@ export const CommandPalette: React.FC = () => {
           id: `l-${l.id}`,
           label: l.title,
           meta: `Week ${l.week} · ${l.topic}`,
-          kind: 'Lesson',
+          kind: 'Materi',
           onSelect: () =>
-            navigate({ view: 'course', courseId: l.courseId, tab: 'overview', openLessonId: l.id }),
+            navigate({ view: 'course', courseId: l.courseId, tab: 'ringkasan', openLessonId: l.id }),
         });
       }
     }
@@ -108,22 +140,22 @@ export const CommandPalette: React.FC = () => {
             id: `s-${s.id}`,
             label: `${s.name} (${s.nim})`,
             meta: `${s.major} · Lang: ${s.language.toUpperCase()}`,
-            kind: 'Student',
-            onSelect: () => navigate({ view: 'course', courseId: courses[0]?.id ?? 'crs-data', tab: 'roster' }),
+            kind: 'Mahasiswa',
+            onSelect: () => navigate({ view: 'course', courseId: courses[0]?.id ?? 'crs-data', tab: 'mahasiswa' }),
           });
         }
       }
     }
 
     return out.slice(0, 12);
-  }, [query, courses, liveSessions, assignments, lessons, students, role, navigate]);
+  }, [query, courses, liveSessions, assignments, lessons, students, role, navigate, setAssistantOpen]);
 
   if (!searchOpen) return null;
 
   const iconFor = (kind: SearchResult['kind']) => {
-    if (kind === 'Course') return <BookOpen className="w-4 h-4 text-[var(--brand-text)] shrink-0" />;
-    if (kind === 'Live Class') return <Radio className="w-4 h-4 text-[var(--semantic-success)] shrink-0" />;
-    if (kind === 'Student') return <Users className="w-4 h-4 text-[var(--text-ink-3)] shrink-0" />;
+    if (kind === 'Kelas' || kind === 'Navigasi') return <BookOpen className="w-4 h-4 text-[var(--brand-text)] shrink-0" />;
+    if (kind === 'Kelas Langsung') return <Radio className="w-4 h-4 text-[var(--semantic-success)] shrink-0" />;
+    if (kind === 'Mahasiswa') return <Users className="w-4 h-4 text-[var(--text-ink-3)] shrink-0" />;
     return <ClipboardList className="w-4 h-4 text-[var(--text-ink-3)] shrink-0" />;
   };
 

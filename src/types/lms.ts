@@ -21,14 +21,23 @@ export interface AuthUser {
   activatedAt?: string;
 }
 
-export type CourseTab =
-  | 'overview'
-  | 'live'
-  | 'assignments'
-  | 'grades'
-  | 'roster'
-  | 'files'
-  | 'qa';
+import type {
+  ActiveRoute,
+  BuilderTargetType,
+  CourseTab,
+  LegacyCourseTab,
+  LegacyRoute,
+  SettingsSection,
+} from '../shared/navigation';
+
+export type {
+  ActiveRoute,
+  BuilderTargetType,
+  CourseTab,
+  LegacyCourseTab,
+  LegacyRoute,
+  SettingsSection,
+};
 
 export type LessonType = 'reading' | 'slides' | 'video' | 'lab';
 
@@ -448,36 +457,6 @@ export interface Course {
   sections: CourseSection[];
   studentAILimits: StudentAILimits;
 }
-
-export type SettingsSection = 'profile' | 'security' | 'sessions';
-
-export type BuilderTargetType = 'live_class' | 'lesson' | 'assignment';
-
-export type ActiveRoute =
-  | { view: 'login'; resetToken?: string }
-  | { view: 'home' }
-  | { view: 'courses' }
-  | { view: 'calendar' }
-  | { view: 'grades' }
-  | { view: 'course'; courseId: string; tab: CourseTab; openLessonId?: string }
-  | { view: 'assignment'; courseId: string; assignmentId: string; viaToken?: boolean }
-  | { view: 'live_class'; courseId: string; sessionId: string }
-  | {
-      view: 'builder';
-      courseId: string;
-      sessionId?: string;
-      targetType?: BuilderTargetType;
-      targetId?: string;
-    }
-  | { view: 'grading'; courseId?: string; assignmentId?: string; submissionId?: string }
-  | { view: 'files' }
-  | { view: 'ai_hub' }
-  | { view: 'practice'; courseId?: string }
-  | { view: 'analytics' }
-  | { view: 'support' }
-  | { view: 'settings'; section?: SettingsSection }
-  | { view: 'help' }
-  | { view: 'audit' };
 
 export interface ToastMessage {
   id: string;

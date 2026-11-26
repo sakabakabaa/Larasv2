@@ -21,6 +21,7 @@ import {
   FileTagColor,
   GradeReleaseRecord,
   LanguageCode,
+  LegacyRoute,
   Lesson,
   LessonType,
   LiveClassSession,
@@ -32,6 +33,7 @@ import {
   ToastMessage,
   UserRole,
 } from '../types/lms';
+import { resolvePathDeepLink, resolveRouteRedirect } from '../shared/navigation';
 import {
   api,
   broadcastAuthChange,
@@ -137,9 +139,11 @@ interface LMSContextValue {
 
   // Navigation & Search
   route: ActiveRoute;
-  navigate: (route: ActiveRoute) => void;
+  navigate: (route: LegacyRoute) => void;
   searchOpen: boolean;
   setSearchOpen: (open: boolean) => void;
+  assistantOpen: boolean;
+  setAssistantOpen: (open: boolean) => void;
   tourOpen: boolean;
   setTourOpen: (open: boolean) => void;
   chatOpen: boolean;
@@ -373,6 +377,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const [route, setRoute] = useState<ActiveRoute>({ view: 'login' });
   const [searchOpen, setSearchOpen] = useState(false);
+  const [assistantOpen, setAssistantOpen] = useState(false);
   const [tourOpen, setTourOpen] = useState(false);
   const [chatOpen, setChatOpen] = useState(false);
   const [openChatThreadId, setOpenChatThreadId] = useState<string | null>(null);
@@ -525,7 +530,17 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         if (data.user.mustChangePassword) {
           clearDomainState();
         } else {
-          setRoute((prev) => (prev.view === 'login' ? { view: 'home' } : prev));
+          const deep = resolvePathDeepLink(
+            window.location.pathname,
+            window.location.search,
+            data.user.role
+          );
+          if (deep) {
+            setRoute(deep.route);
+            if (deep.openAssistantPanel) setAssistantOpen(true);
+          } else {
+            setRoute((prev) => (prev.view === 'login' ? { view: 'beranda' } : prev));
+          }
           await refreshWorkspace();
         }
       } else {
@@ -667,8 +682,25 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         if (!data.user.welcomeTourSeen) setTourOpen(true);
         const next = new URLSearchParams(window.location.search).get('next');
         const liveMatch = next?.match(/^\/app\/kelas-terjadwal\/([^/?#]+)\/([^/?#]+)/);
-        if (liveMatch) setRoute({ view: 'live_class', courseId: decodeURIComponent(liveMatch[1]), sessionId: decodeURIComponent(liveMatch[2]) });
-        else setRoute({ view: 'home' });
+        if (liveMatch) {
+          setRoute({
+            view: 'live_class',
+            courseId: decodeURIComponent(liveMatch[1]),
+            sessionId: decodeURIComponent(liveMatch[2]),
+          });
+        } else {
+          const deep = resolvePathDeepLink(
+            window.location.pathname,
+            window.location.search,
+            data.user.role
+          );
+          if (deep && deep.route.view !== 'login') {
+            setRoute(deep.route);
+            if (deep.openAssistantPanel) setAssistantOpen(true);
+          } else {
+            setRoute({ view: 'beranda' });
+          }
+        }
       }
       pushToast(`Welcome back, ${data.user.name}`, 'success');
     },
@@ -692,7 +724,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       } else {
         await refreshWorkspace();
         if (!data.user.welcomeTourSeen) setTourOpen(true);
-        setRoute({ view: 'home' });
+        setRoute({ view: 'beranda' });
       }
       pushToast(`Workspace initialized · Signed in as ${data.user.name}`, 'success');
     },
@@ -707,6 +739,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setAuthUser(null);
     setSessionExpiresAt(null);
     setTourOpen(false);
+    setAssistantOpen(false);
     setChatOpen(false);
     setOpenChatThreadId(null);
     clearDomainState();
@@ -726,7 +759,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       pushToast('Password updated', 'success');
       if (wasForced && !data.user.mustChangePassword) {
         await refreshWorkspace();
-        setRoute({ view: 'home' });
+        setRoute({ view: 'beranda' });
         broadcastAuthChange('refresh', data.user.id);
       }
     },
@@ -807,14 +840,14 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, []);
 
   const navigate = useCallback(
-    (next: ActiveRoute) => {
-      if (next.view === 'help') {
-        setChatOpen(true);
-        return;
+    (next: LegacyRoute) => {
+      const resolved = resolveRouteRedirect(next, role);
+      setRoute(resolved.route);
+      if (resolved.openAssistantPanel) {
+        setAssistantOpen(true);
       }
-      setRoute(next);
-      if (next.view === 'course' && role === 'mahasiswa') {
-        void markCourseAnnouncementsRead(next.courseId);
+      if (resolved.route.view === 'course' && role === 'mahasiswa') {
+        void markCourseAnnouncementsRead(resolved.route.courseId);
       }
       window.scrollTo({ top: 0, behavior: 'auto' });
     },
@@ -2261,6 +2294,8 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     navigate,
     searchOpen,
     setSearchOpen,
+    assistantOpen,
+    setAssistantOpen,
     tourOpen,
     setTourOpen,
     chatOpen,

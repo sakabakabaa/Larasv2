@@ -1274,7 +1274,7 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
               /* ===================================================== */
               <div className="flex-1 overflow-auto">
                 <table className="w-full text-left text-xs border-collapse">
-                  <thead className="sticky top-0 z-10 bg-[var(--bg-surface-2)] border-b border-[var(--border-subtle)] text-[11px] font-medium text-[var(--text-ink-3)] select-none">
+                  <thead className="bg-[var(--bg-surface-2)] border-b border-[var(--border-subtle)] text-[11px] font-medium text-[var(--text-ink-3)] select-none">
                     <tr>
                       <th className="py-2 pl-4 pr-2 font-medium">
                         <button

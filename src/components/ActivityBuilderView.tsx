@@ -768,11 +768,11 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
 
   const handleBack = () => {
     if (targetType === 'lesson') {
-      navigate({ view: 'course', courseId, tab: 'overview' });
+      navigate({ view: 'course', courseId, tab: 'ringkasan' });
     } else if (targetType === 'assignment' && assignment) {
       navigate({ view: 'assignment', courseId, assignmentId: assignment.id });
     } else {
-      navigate({ view: 'course', courseId, tab: 'live' });
+      navigate({ view: 'course', courseId, tab: 'jadwal' });
     }
   };
 
@@ -785,11 +785,11 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
         </p>
         <button
           type="button"
-          onClick={() => navigate({ view: 'courses' })}
+          onClick={() => navigate({ view: 'kelas' })}
           className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-[var(--brand-action)] text-white text-xs font-semibold"
         >
           <ArrowLeft className="w-3.5 h-3.5" />
-          Back to Courses
+          Kembali ke Kelas
         </button>
       </div>
     );

@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import { useLMS } from '../context/LMSContext';
 import { Course, CourseSection, Lesson, LessonType } from '../types/lms';
+import { TERM_EXPLANATIONS } from '../shared/navigation';
 import { api, generateRequestId, unwrapResult } from '../data/api';
 import { downloadTextFile } from '../utils/formatters';
 import { VisualBlocksRenderer } from './VisualBlocksRenderer';
@@ -555,13 +556,18 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
                 <SlidersHorizontal className="w-4 h-4" />
               </span>
               <div className="min-w-0">
-                <h2 className="text-sm font-bold text-[var(--text-ink)] tracking-tight">
-                  Syllabus Plan & AI Settings
+                <h2
+                  className="text-sm font-bold text-[var(--text-ink)] tracking-tight"
+                  title={TERM_EXPLANATIONS.RPS}
+                >
+                  Rencana Semester (RPS) & Pengaturan AI
                 </h2>
                 <p className="text-xs text-[var(--text-ink-3)] truncate">
-                  {course.sections.length} weekly topics · {course.cpmkOutcomes.length} learning
-                  goals · Student AI Helper{' '}
-                  {course.studentAILimits.enabled ? 'On' : 'Off'}
+                  {TERM_EXPLANATIONS.RPS}
+                </p>
+                <p className="text-xs text-[var(--text-ink-3)] truncate mt-0.5">
+                  {course.sections.length} topik mingguan · {course.cpmkOutcomes.length} CPMK · Asisten Siswa{' '}
+                  {course.studentAILimits.enabled ? 'Aktif' : 'Nonaktif'}
                 </p>
               </div>
             </div>
@@ -609,12 +615,22 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
               <div className="overflow-x-auto rounded-xl border border-[var(--border-subtle)]">
                 <table className="w-full text-left text-xs">
                   <caption className="px-3 py-2 text-left font-semibold text-[var(--text-ink-2)]">
-                    CPL / CPMK Assessment Coverage
+                    Pemetaan Penilaian{' '}
+                    <abbr title={TERM_EXPLANATIONS.CPL} className="underline decoration-dotted cursor-help">
+                      CPL
+                    </abbr>{' '}
+                    /{' '}
+                    <abbr title={TERM_EXPLANATIONS.CPMK} className="underline decoration-dotted cursor-help">
+                      CPMK
+                    </abbr>
+                    <span className="block font-normal text-[11px] text-[var(--text-ink-3)] mt-0.5">
+                      {TERM_EXPLANATIONS.CPMK} {TERM_EXPLANATIONS.CPL}
+                    </span>
                   </caption>
                   <thead className="bg-[var(--bg-canvas)] text-[var(--text-ink-3)]">
                     <tr>
-                      <th className="px-3 py-2">CPMK</th>
-                      <th className="px-3 py-2">CPL</th>
+                      <th className="px-3 py-2" title={TERM_EXPLANATIONS.CPMK}>CPMK</th>
+                      <th className="px-3 py-2" title={TERM_EXPLANATIONS.CPL}>CPL</th>
                       <th className="px-3 py-2">Weeks</th>
                       <th className="px-3 py-2">Coverage</th>
                     </tr>

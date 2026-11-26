@@ -37,7 +37,7 @@ interface ChatTurn {
   sources?: AISourceRef[];
 }
 
-export const AIStudioView: React.FC = () => {
+export const AIStudioView: React.FC<{ embedded?: boolean }> = ({ embedded = false }) => {
   const {
     courses,
     recommendations,
@@ -241,14 +241,16 @@ export const AIStudioView: React.FC = () => {
   };
 
   return (
-    <div className="max-w-6xl mx-auto px-5 sm:px-8 py-8 space-y-6">
+    <div className={embedded ? 'p-5 space-y-5' : 'max-w-6xl mx-auto px-5 sm:px-8 py-8 space-y-6'}>
       <header className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-        <div>
-          <p className="text-xs font-medium uppercase tracking-wider text-[var(--text-ink-3)]">
-            Human-in-the-Loop Teaching Co-Pilot
-          </p>
-          <h1 className="text-2xl font-semibold text-[var(--text-ink)] tracking-tight mt-1">AI Studio</h1>
-        </div>
+        {!embedded && (
+          <div>
+            <p className="text-xs font-medium uppercase tracking-wider text-[var(--text-ink-3)]">
+              Human-in-the-Loop Teaching Co-Pilot
+            </p>
+            <h1 className="text-2xl font-semibold text-[var(--text-ink)] tracking-tight mt-1">Asisten AI</h1>
+          </div>
+        )}
 
         <div className="inline-flex rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-1 text-xs">
           {(

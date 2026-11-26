@@ -55,7 +55,7 @@ export const GlobalGradesView: React.FC = () => {
           return (
             <div
               key={course.id}
-              onClick={() => navigate({ view: 'course', courseId: course.id, tab: 'grades' })}
+              onClick={() => navigate({ view: 'course', courseId: course.id, tab: 'nilai' })}
               className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl p-5 hover:border-[var(--border-strong)] transition-colors cursor-pointer flex flex-col sm:flex-row sm:items-center justify-between gap-4"
             >
               <div className="flex items-center gap-3.5 min-w-0">
@@ -80,7 +80,7 @@ export const GlobalGradesView: React.FC = () => {
                 <div className="flex items-center gap-4 shrink-0">
                   <div className="text-right">
                     <p className="text-lg font-mono font-semibold text-[var(--text-ink)] tabular-nums">
-                      {avg !== null ? `${avg}%` : '—'}
+                      {avg !== null ? `${avg}%` : '-'}
                     </p>
                     <p className="text-xs text-[var(--text-ink-3)]">
                       {avg !== null ? percentToLetter(avg) : 'Pending'}
@@ -95,7 +95,7 @@ export const GlobalGradesView: React.FC = () => {
                       type="button"
                       onClick={(e) => {
                         e.stopPropagation();
-                        navigate({ view: 'grading', courseId: course.id });
+                        navigate({ view: 'tugas', tab: 'perlu_dinilai', courseId: course.id });
                       }}
                       className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-[var(--semantic-warning-tint)] text-[var(--semantic-warning)] border border-[var(--semantic-warning)]/30/80 hover:bg-[var(--semantic-warning-tint)] whitespace-nowrap"
                     >

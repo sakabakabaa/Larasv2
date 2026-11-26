@@ -11,19 +11,15 @@ import {
   FileText,
   FolderOpen,
   GraduationCap,
-  Menu,
   MessageCircle,
   Play,
   Plus,
   Radio,
   Search,
   Sparkles,
-  Wrench,
 } from 'lucide-react';
 import { useLMS } from '../context/LMSContext';
 import { api } from '../data/api';
-import { LECTURER_AVATAR, STUDENT_AVATAR } from './Sidebar';
-import { ThemeToggle } from './ThemeToggle';
 
 interface HomeDashboardProps {
   focusActive?: boolean;
@@ -69,7 +65,6 @@ const WEEKDAYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
 export const HomeDashboard: React.FC<HomeDashboardProps> = ({
   focusActive = false,
   focusSeconds = 0,
-  onOpenMobileMenu,
 }) => {
   const {
     authUser,
@@ -85,10 +80,12 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
     qaPosts,
     exams,
     students,
+    recommendations,
     currentStudent,
     navigate,
     openChat,
     setSearchOpen,
+    setAssistantOpen,
     getCourseById,
     getStudentSubmission,
     getCourseProgress,
@@ -100,8 +97,6 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
   } = useLMS();
 
   const firstName = (authUser?.name ?? 'User').split(' ')[0];
-  const avatarSrc = role === 'dosen' ? LECTURER_AVATAR : STUDENT_AVATAR;
-  const [avatarFailed, setAvatarFailed] = useState(false);
 
   // Live countdown seconds for the Cobalt Hero Card (starts at 38m 03s left in live class)
   const [countdownSec, setCountdownSec] = useState(38 * 60 + 3);
@@ -159,6 +154,10 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
   );
   const nextLiveClass = activeLiveSessions[0];
   const primaryCourse = courses[0];
+  const pendingDrafts = useMemo(
+    () => recommendations.filter((r) => r.status === 'pending'),
+    [recommendations]
+  );
 
   const gradingQueue = getNeedsGradingQueue();
 
@@ -270,7 +269,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
           title: ex.title,
           meta: `${c?.code ?? ''} · ${ex.time}`,
           kind: 'exam',
-          onClick: () => navigate({ view: 'course', courseId: ex.courseId, tab: 'overview' }),
+          onClick: () => navigate({ view: 'course', courseId: ex.courseId, tab: 'ringkasan' }),
         });
       }
     }
@@ -398,35 +397,10 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
     role === 'dosen'
       ? [
           {
-            id: 'grade',
-            label: 'Grade Now',
-            icon: ClipboardCheck,
-            featured: true,
-            onClick: () => navigate({ view: 'grading' }),
-          },
-          {
-            id: 'courses',
-            label: 'Courses',
-            icon: BookOpen,
-            onClick: () => navigate({ view: 'courses' }),
-          },
-          {
-            id: 'builder',
-            label: 'Builder',
-            icon: Wrench,
-            onClick: () =>
-              nextLiveClass
-                ? navigate({
-                    view: 'builder',
-                    courseId: nextLiveClass.courseId,
-                    sessionId: nextLiveClass.id,
-                  })
-                : navigate({ view: 'courses' }),
-          },
-          {
-            id: 'live',
-            label: 'Live Class',
+            id: 'start_class',
+            label: 'Mulai kelas',
             icon: Radio,
+            featured: true,
             onClick: () =>
               nextLiveClass
                 ? navigate({
@@ -434,25 +408,43 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                     courseId: nextLiveClass.courseId,
                     sessionId: nextLiveClass.id,
                   })
-                : navigate({ view: 'courses' }),
+                : navigate({ view: 'kelas' }),
           },
           {
-            id: 'files',
-            label: 'Files',
+            id: 'create_task',
+            label: 'Buat tugas',
+            icon: FileText,
+            onClick: () => navigate({ view: 'tugas' }),
+          },
+          {
+            id: 'grade',
+            label: gradingQueue.length > 0 ? `Nilai (${gradingQueue.length})` : 'Nilai jawaban',
+            icon: ClipboardCheck,
+            onClick: () => navigate({ view: 'tugas', tab: 'perlu_dinilai' }),
+          },
+          {
+            id: 'upload_files',
+            label: 'Unggah materi',
             icon: FolderOpen,
-            onClick: () => navigate({ view: 'files' }),
+            onClick: () => navigate({ view: 'berkas' }),
           },
           {
-            id: 'ai',
-            label: 'AI Studio',
+            id: 'review_drafts',
+            label: pendingDrafts.length > 0 ? `Draf (${pendingDrafts.length})` : 'Tinjau draf',
             icon: Sparkles,
-            onClick: () => navigate({ view: 'ai_hub' }),
+            onClick: () => setAssistantOpen(true),
           },
           {
-            id: 'analytics',
-            label: 'Analytics',
+            id: 'courses',
+            label: 'Kelas',
+            icon: BookOpen,
+            onClick: () => navigate({ view: 'kelas' }),
+          },
+          {
+            id: 'wawasan',
+            label: 'Wawasan',
             icon: BarChart3,
-            onClick: () => navigate({ view: 'analytics' }),
+            onClick: () => navigate({ view: 'wawasan' }),
           },
           {
             id: 'live_chat',
@@ -464,7 +456,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
       : [
           {
             id: 'continue',
-            label: 'Continue',
+            label: 'Lanjutkan',
             icon: Play,
             featured: true,
             onClick: () =>
@@ -472,20 +464,20 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                 ? navigate({
                     view: 'course',
                     courseId: nextIncompleteLesson.courseId,
-                    tab: 'overview',
+                    tab: 'ringkasan',
                     openLessonId: nextIncompleteLesson.id,
                   })
-                : navigate({ view: 'courses' }),
+                : navigate({ view: 'kelas' }),
           },
           {
             id: 'courses',
-            label: 'Courses',
+            label: 'Kelas',
             icon: BookOpen,
-            onClick: () => navigate({ view: 'courses' }),
+            onClick: () => navigate({ view: 'kelas' }),
           },
           {
             id: 'assignments',
-            label: 'Assignments',
+            label: 'Tugas',
             icon: FileText,
             onClick: () =>
               urgentAssignment
@@ -494,21 +486,17 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                     courseId: urgentAssignment.courseId,
                     assignmentId: urgentAssignment.id,
                   })
-                : navigate({
-                    view: 'course',
-                    courseId: primaryCourse?.id ?? 'data-101',
-                    tab: 'assignments',
-                  }),
+                : navigate({ view: 'tugas' }),
           },
           {
             id: 'grades',
-            label: 'Grades',
+            label: 'Nilai',
             icon: GraduationCap,
-            onClick: () => navigate({ view: 'grades' }),
+            onClick: () => navigate({ view: 'tugas', tab: 'nilai' }),
           },
           {
             id: 'live',
-            label: 'Live Class',
+            label: 'Jadwal',
             icon: Radio,
             onClick: () =>
               nextLiveClass
@@ -517,29 +505,35 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                     courseId: nextLiveClass.courseId,
                     sessionId: nextLiveClass.id,
                   })
-                : navigate({ view: 'calendar' }),
+                : navigate({ view: 'kelas', showCalendar: true }),
           },
           {
-            id: 'ai',
-            label: 'AI Helper',
+            id: 'practice',
+            label: 'Latihan',
             icon: Sparkles,
-            onClick: () => navigate({ view: 'practice' }),
+            onClick: () => navigate({ view: 'latihan' }),
           },
           {
-            id: 'files',
-            label: 'Files',
+            id: 'materials',
+            label: 'Berkas',
             icon: FolderOpen,
-            onClick: () => navigate({ view: 'files' }),
+            onClick: () =>
+              navigate({
+                view: 'course',
+                courseId: primaryCourse?.id ?? 'data-101',
+                tab: 'berkas',
+              }),
           },
           {
             id: 'questions',
-            label: 'Questions',
+            label: 'Tanya Jawab',
             icon: MessageCircle,
             onClick: () =>
               navigate({
                 view: 'course',
                 courseId: primaryCourse?.id ?? 'data-101',
-                tab: 'qa',
+                tab: 'ringkasan',
+                qaFocus: true,
               }),
           },
         ];
@@ -551,29 +545,29 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
     ? 'Study focus timer running'
     : role === 'dosen'
     ? nextLiveClass
-      ? `${nextLiveClass.title} · ${Object.keys(nextLiveClass.attempts).length}/${students.length} in class`
-      : `${gradingQueue.length} submissions waiting for review`
+      ? `Kelas berikutnya: ${nextLiveClass.title} · ${Object.keys(nextLiveClass.attempts).length}/${students.length} hadir`
+      : `${gradingQueue.length} perlu dinilai · ${pendingDrafts.length} draf AI`
     : nextLiveClass
-    ? `${Math.ceil(countdownSec / 60)} min left in ${heroCourse?.title ?? 'Live Class'}`
+    ? `${Math.ceil(countdownSec / 60)} menit lagi · ${heroCourse?.title ?? 'Kelas Langsung'}`
     : urgentAssignment
-    ? `Due soon: ${urgentAssignment.title}`
-    : 'All caught up for today';
+    ? `Segera dikumpulkan: ${urgentAssignment.title}`
+    : 'Semua tugas hari ini beres';
 
   const heroCtaLabel =
     role === 'dosen'
       ? gradingQueue.length > 0
-        ? `Start Grading (${gradingQueue.length})`
-        : 'Open Live Class'
+        ? `Perlu Dinilai (${gradingQueue.length})`
+        : 'Mulai Kelas'
       : nextLiveClass
-      ? 'Join Live Class'
+      ? 'Masuk Kelas'
       : urgentAssignment
-      ? 'Hand In Now'
-      : 'Browse Courses';
+      ? 'Kumpulkan Tugas'
+      : 'Lihat Kelas';
 
   const handleHeroCta = () => {
     if (role === 'dosen') {
       if (gradingQueue.length > 0) {
-        navigate({ view: 'grading' });
+        navigate({ view: 'tugas', tab: 'perlu_dinilai' });
       } else if (nextLiveClass) {
         navigate({
           view: 'live_class',
@@ -581,7 +575,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
           sessionId: nextLiveClass.id,
         });
       } else {
-        navigate({ view: 'courses' });
+        navigate({ view: 'kelas' });
       }
       return;
     }
@@ -602,7 +596,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
         assignmentId: urgentAssignment.id,
       });
     } else {
-      navigate({ view: 'courses' });
+      navigate({ view: 'kelas' });
     }
   };
 
@@ -671,51 +665,36 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
   return (
     <>
       {/* ================================================================
-          MOBILE AIRY CARD STACK (< lg) — Photo-Forward Reference Layout
+          MOBILE AIRY CARD STACK (< lg) - Photo-Forward Reference Layout
       ================================================================ */}
-      <div className="lg:hidden px-5 pt-5 pb-8 space-y-6">
-        {/* Top Row: Circular Avatar + Drawer Trigger */}
-        <div className="flex items-center justify-between">
-          <button
-            type="button"
-            onClick={() => navigate({ view: 'settings' })}
-            className="w-11 h-11 rounded-full overflow-hidden bg-[var(--brand-tint)] text-[var(--brand-text)] font-bold text-sm flex items-center justify-center shadow-[0_6px_18px_rgba(15,23,42,0.1)]"
-          >
-            {!avatarFailed ? (
-              <img
-                src={avatarSrc}
-                alt={authUser?.name ?? 'User'}
-                referrerPolicy="no-referrer"
-                onError={() => setAvatarFailed(true)}
-                className="w-full h-full object-cover"
-              />
-            ) : (
-              authUser?.initials ?? 'LR'
-            )}
-          </button>
-
-          <div className="flex items-center gap-2">
-            <ThemeToggle variant="icon" />
-            <button
-              type="button"
-              onClick={onOpenMobileMenu}
-              aria-label="Open menu"
-              className="w-9 h-9 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] flex items-center justify-center text-[var(--text-ink-2)] hover:text-[var(--text-ink)]"
-            >
-              <Menu className="w-5 h-5" />
-            </button>
-          </div>
-        </div>
-
+      <div className="lg:hidden px-5 pt-4 pb-8 space-y-5">
         {/* Warm 2-Line Greeting */}
         <div>
-          <h1 className="text-[26px] font-bold tracking-tight text-[var(--text-ink)] leading-[1.2]">
-            Hello {firstName}! <span aria-hidden="true">👋</span>
+          <h1 className="text-[24px] font-bold tracking-tight text-[var(--text-ink)] leading-[1.2]">
+            Halo, {firstName}
             <br />
             <span className="font-semibold text-[var(--text-ink-2)]">
-              {role === 'dosen' ? 'Ready for class?' : 'Ready to learn?'}
+              {role === 'dosen' ? 'Siap mengajar hari ini?' : 'Siap belajar hari ini?'}
             </span>
           </h1>
+          {role === 'dosen' && (
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => navigate({ view: 'tugas', tab: 'perlu_dinilai' })}
+                className="px-3 py-1.5 rounded-full text-xs font-semibold bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-ink)]"
+              >
+                Perlu dinilai: {gradingQueue.length}
+              </button>
+              <button
+                type="button"
+                onClick={() => setAssistantOpen(true)}
+                className="px-3 py-1.5 rounded-full text-xs font-semibold bg-[var(--brand-tint)] text-[var(--brand-text)]"
+              >
+                Draf AI: {pendingDrafts.length}
+              </button>
+            </div>
+          )}
         </div>
 
         {/* Floating White Search Bar */}
@@ -813,24 +792,25 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
         {/* 2-Column Visual Course Cards */}
         <section className="space-y-3">
           <div className="flex items-center justify-between">
-            <h2 className="text-base font-bold text-[var(--text-ink)] tracking-tight">Your Courses</h2>
+            <h2 className="text-base font-bold text-[var(--text-ink)] tracking-tight">Kelas Anda</h2>
             <button
               type="button"
-              onClick={() => navigate({ view: 'courses' })}
+              onClick={() => navigate({ view: 'kelas' })}
               className="text-xs font-semibold text-[var(--brand-text)]"
             >
-              See all
+              Semua kelas
             </button>
           </div>
           <div className="grid grid-cols-2 gap-3.5">
             {filteredCourses.map((course) => {
               const prog = getCourseProgress(course.id);
+              const queueCount = getNeedsGradingQueue(course.id).length;
               return (
                 <button
                   key={course.id}
                   type="button"
                   onClick={() =>
-                    navigate({ view: 'course', courseId: course.id, tab: 'overview' })
+                    navigate({ view: 'course', courseId: course.id, tab: 'ringkasan' })
                   }
                   className="bg-[var(--bg-surface)] rounded-[22px] p-2.5 shadow-[0_10px_26px_rgba(15,23,42,0.06)] text-left transition-transform active:scale-[0.98]"
                 >
@@ -842,13 +822,20 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                       className="w-full h-full object-cover"
                     />
                   </div>
-                  <div className="mt-2.5 px-1 flex items-center justify-between gap-2">
-                    <p className="text-xs font-bold text-[var(--text-ink)] truncate">
-                      {course.title}
+                  <div className="mt-2.5 px-1 space-y-0.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-xs font-bold text-[var(--text-ink)] truncate">
+                        {course.title}
+                      </p>
+                      <span className="font-mono-tabular text-[11px] font-semibold text-[var(--brand-text)] shrink-0">
+                        {prog.percent}%
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-[var(--text-ink-3)] truncate">
+                      {role === 'dosen' && queueCount > 0
+                        ? `${queueCount} perlu dinilai`
+                        : `${prog.completed}/${prog.total} modul selesai`}
                     </p>
-                    <span className="font-mono-tabular text-[11px] font-semibold text-[var(--brand-text)] shrink-0">
-                      {prog.percent}%
-                    </span>
                   </div>
                 </button>
               );
@@ -897,7 +884,70 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
       {/* ================================================================
           DESKTOP 3-COLUMN FLOATING BENTO DASHBOARD (lg+)
       ================================================================ */}
-      <div className="hidden lg:block w-full max-w-[1600px] mx-auto px-6 xl:px-8 pt-1 pb-8 space-y-6">
+      <div className="hidden lg:block w-full max-w-[1600px] mx-auto px-6 xl:px-8 pt-2 pb-8 space-y-5">
+        {role === 'dosen' && (
+          <div className="grid grid-cols-3 gap-4">
+            <button
+              type="button"
+              onClick={() =>
+                nextLiveClass
+                  ? navigate({ view: 'live_class', courseId: nextLiveClass.courseId, sessionId: nextLiveClass.id })
+                  : navigate({ view: 'kelas', showCalendar: true })
+              }
+              className="bento-card px-4 py-3 flex items-center justify-between gap-3 text-left hover:border-[var(--brand-action)]/40 transition-colors"
+            >
+              <div className="min-w-0">
+                <p className="text-[11px] font-semibold uppercase tracking-wide text-[var(--text-ink-3)]">
+                  Kelas Hari Ini
+                </p>
+                <p className="text-sm font-bold text-[var(--text-ink)] truncate mt-0.5">
+                  {nextLiveClass ? nextLiveClass.title : `${activeLiveSessions.length} sesi terjadwal`}
+                </p>
+              </div>
+              <span className="px-2.5 py-1 rounded-full text-[11px] font-semibold bg-[var(--brand-tint)] text-[var(--brand-text)] shrink-0">
+                {nextLiveClass ? 'Berikutnya' : 'Jadwal'}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => navigate({ view: 'tugas', tab: 'perlu_dinilai' })}
+              className="bento-card px-4 py-3 flex items-center justify-between gap-3 text-left hover:border-[var(--brand-action)]/40 transition-colors"
+            >
+              <div className="min-w-0">
+                <p className="text-[11px] font-semibold uppercase tracking-wide text-[var(--text-ink-3)]">
+                  Perlu Dinilai
+                </p>
+                <p className="text-sm font-bold text-[var(--text-ink)] truncate mt-0.5">
+                  {gradingQueue.length} jawaban menunggu koreksi
+                </p>
+              </div>
+              <span className="px-2.5 py-1 rounded-full text-[11px] font-mono-tabular font-bold bg-[var(--semantic-warning-tint)] text-[var(--semantic-warning)] shrink-0">
+                {gradingQueue.length}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setAssistantOpen(true)}
+              className="bento-card px-4 py-3 flex items-center justify-between gap-3 text-left hover:border-[var(--brand-action)]/40 transition-colors"
+            >
+              <div className="min-w-0">
+                <p className="text-[11px] font-semibold uppercase tracking-wide text-[var(--text-ink-3)]">
+                  Draf AI Menunggu Persetujuan
+                </p>
+                <p className="text-sm font-bold text-[var(--text-ink)] truncate mt-0.5">
+                  {pendingDrafts.length > 0
+                    ? `${pendingDrafts.length} draf siap ditinjau`
+                    : 'Buka Asisten AI'}
+                </p>
+              </div>
+              <span className="px-2.5 py-1 rounded-full text-[11px] font-mono-tabular font-bold bg-[var(--brand-tint)] text-[var(--brand-text)] shrink-0">
+                {pendingDrafts.length}
+              </span>
+            </button>
+          </div>
+        )}
         <div className="grid grid-cols-12 gap-5 items-stretch">
           {/* ==================== COLUMN 1: HERO + 2x4 TILES + TASKS ==================== */}
           <div className="col-span-12 lg:col-span-4 flex flex-col gap-5 lg:h-[748px]">
@@ -1059,7 +1109,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                             navigate({
                               view: 'course',
                               courseId: task.courseId!,
-                              tab: 'overview',
+                              tab: 'ringkasan',
                               openLessonId: task.id,
                             })
                           }
@@ -1121,10 +1171,10 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                   </h2>
                   <button
                     type="button"
-                    onClick={() => navigate({ view: 'calendar' })}
+                    onClick={() => navigate({ view: 'kelas', showCalendar: true })}
                     className="text-xs font-semibold text-[var(--brand-text)] hover:underline"
                   >
-                    Full calendar
+                    Kalender penuh
                   </button>
                 </div>
 
@@ -1356,7 +1406,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                                       navigate({
                                         view: 'course',
                                         courseId: ann.courseId,
-                                        tab: 'overview',
+                                        tab: 'ringkasan',
                                       })
                                     }
                                     className="w-full py-2.5 text-left group"
@@ -1381,7 +1431,11 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                                   <button
                                     key={f.id}
                                     type="button"
-                                    onClick={() => navigate({ view: 'files' })}
+                                    onClick={() =>
+                                      role === 'dosen'
+                                        ? navigate({ view: 'berkas' })
+                                        : navigate({ view: 'course', courseId: f.courseId, tab: 'berkas' })
+                                    }
                                     className="w-full py-2.5 text-left group flex items-center justify-between gap-2"
                                   >
                                     <div className="min-w-0">
@@ -1413,7 +1467,8 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                                       navigate({
                                         view: 'course',
                                         courseId: post.courseId,
-                                        tab: 'qa',
+                                        tab: 'ringkasan',
+                                        qaFocus: true,
                                       })
                                     }
                                     className="w-full py-2.5 text-left group"
@@ -1451,7 +1506,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                     navigate({
                       view: 'course',
                       courseId: primaryCourse?.id ?? 'data-101',
-                      tab: role === 'dosen' ? 'roster' : 'overview',
+                      tab: role === 'dosen' ? 'mahasiswa' : 'ringkasan',
                     })
                   }
                   className="text-[11px] font-semibold text-[var(--text-ink-3)] hover:text-[var(--brand-text)]"
@@ -1519,12 +1574,8 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                   onClick={() =>
                     navigate(
                       role === 'dosen'
-                        ? { view: 'grading' }
-                        : {
-                            view: 'course',
-                            courseId: primaryCourse?.id ?? 'data-101',
-                            tab: 'assignments',
-                          }
+                        ? { view: 'tugas', tab: 'perlu_dinilai' }
+                        : { view: 'tugas' }
                     )
                   }
                   className="text-[11px] font-semibold text-[var(--text-ink-3)] hover:text-[var(--brand-text)]"
@@ -1614,7 +1665,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                       key={row.id}
                       type="button"
                       onClick={() =>
-                        navigate({ view: 'course', courseId: row.id, tab: 'grades' })
+                        navigate({ view: 'course', courseId: row.id, tab: 'nilai' })
                       }
                       className="w-full text-left group space-y-1"
                     >
@@ -1645,11 +1696,15 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                 <button
                   type="button"
                   onClick={() =>
-                    navigate({ view: role === 'dosen' ? 'analytics' : 'grades' })
+                    navigate(
+                      role === 'dosen'
+                        ? { view: 'wawasan' }
+                        : { view: 'tugas', tab: 'nilai' }
+                    )
                   }
                   className="inline-flex items-center gap-1 text-xs font-semibold text-[var(--brand-text)] hover:underline"
                 >
-                  <span>{role === 'dosen' ? 'Open Analytics' : 'Full Grades'}</span>
+                  <span>{role === 'dosen' ? 'Buka Wawasan' : 'Semua Nilai'}</span>
                   <ArrowRight className="w-3.5 h-3.5" />
                 </button>
               </div>
@@ -1664,7 +1719,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
           <div className="flex flex-wrap items-center justify-between gap-4">
             <div className="flex flex-wrap items-center gap-3">
               <h2 className="text-lg font-bold text-[var(--text-ink)] tracking-tight mr-2">
-                Your Courses
+                Kelas Anda
               </h2>
               <button
                 type="button"
@@ -1675,7 +1730,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                     : 'bg-[var(--bg-surface)] text-[var(--text-ink-2)] shadow-[0_6px_18px_rgba(15,23,42,0.05)] hover:text-[var(--text-ink)]'
                 }`}
               >
-                All
+                Semua
               </button>
               {courses.map((course) => {
                 const active = courseFilterId === course.id;
@@ -1702,10 +1757,10 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
 
             <button
               type="button"
-              onClick={() => navigate({ view: 'courses' })}
+              onClick={() => navigate({ view: 'kelas' })}
               className="inline-flex items-center gap-1 text-xs font-semibold text-[var(--brand-text)] hover:underline whitespace-nowrap"
             >
-              <span>All courses</span>
+              <span>Semua kelas</span>
               <ArrowRight className="w-3.5 h-3.5" />
             </button>
           </div>
@@ -1714,12 +1769,18 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
             {filteredCourses.map((course) => {
               const prog = getCourseProgress(course.id);
               const queueCount = getNeedsGradingQueue(course.id).length;
+              const healthText =
+                role === 'dosen'
+                  ? queueCount > 0
+                    ? `${course.code} · ${queueCount} perlu dinilai`
+                    : `${course.code} · ${prog.percent}% selesai`
+                  : `${course.code} · ${prog.completed}/${prog.total} modul`;
               return (
                 <button
                   key={course.id}
                   type="button"
                   onClick={() =>
-                    navigate({ view: 'course', courseId: course.id, tab: 'overview' })
+                    navigate({ view: 'course', courseId: course.id, tab: 'ringkasan' })
                   }
                   className="group bg-[var(--bg-surface)] rounded-[24px] p-3.5 h-[244px] shadow-[0_12px_32px_rgba(15,23,42,0.06)] hover:shadow-[0_16px_38px_rgba(15,23,42,0.1)] hover:-translate-y-0.5 transition-all text-left flex flex-col justify-between"
                 >
@@ -1737,7 +1798,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                         {course.title}
                       </h3>
                       <p className="text-[11px] text-[var(--text-ink-3)] font-medium truncate mt-0.5">
-                        {course.code} · {course.scheduleLabel}
+                        {healthText}
                       </p>
                     </div>
                     <span className="font-mono-tabular text-sm font-bold text-[var(--brand-text)] shrink-0">

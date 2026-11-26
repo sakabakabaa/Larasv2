@@ -1,12 +1,26 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { BarChart3, Download, FlaskConical, TrendingUp } from 'lucide-react';
 import { useLMS } from '../context/LMSContext';
 import { downloadTextFile, getEffectiveScore } from '../utils/formatters';
 
-export const AnalyticsResearchView: React.FC = () => {
+interface AnalyticsResearchViewProps {
+  initialTab?: 'analitik' | 'riset';
+}
+
+export const AnalyticsResearchView: React.FC<AnalyticsResearchViewProps> = ({ initialTab }) => {
   const { courses, assignments, submissions, students, liveSessions, pushToast } = useLMS();
-  const [tab, setTab] = useState<'course' | 'personalization' | 'research'>('course');
+  const [tab, setTab] = useState<'course' | 'personalization' | 'research'>(
+    initialTab === 'riset' ? 'research' : 'course'
+  );
   const [selectedCourseId, setSelectedCourseId] = useState<string>('all');
+
+  useEffect(() => {
+    if (initialTab === 'riset') {
+      setTab('research');
+    } else if (initialTab === 'analitik') {
+      setTab((prev) => (prev === 'research' ? 'course' : prev));
+    }
+  }, [initialTab]);
 
   const filteredSubs = useMemo(
     () =>
@@ -101,10 +115,10 @@ export const AnalyticsResearchView: React.FC = () => {
       <header className="flex flex-col md:flex-row md:items-end justify-between gap-4">
         <div>
           <p className="text-xs font-medium uppercase tracking-wider text-[var(--text-ink-3)]">
-            Learning Outcomes & Institutional Research
+            Wawasan · Analitik & Riset
           </p>
           <h1 className="text-2xl font-semibold text-[var(--text-ink)] tracking-tight mt-1">
-            Analytics & Research
+            Wawasan Kelas & Riset
           </h1>
         </div>
 

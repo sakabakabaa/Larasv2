@@ -129,14 +129,14 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
           onClick={() =>
             navigate(
               authUser
-                ? { view: 'course', courseId: course.id, tab: 'assignments' }
+                ? { view: 'tugas', courseId: course.id }
                 : { view: 'login' }
             )
           }
           className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--text-ink-2)] hover:text-[var(--text-ink)]"
         >
           <ArrowLeft className="w-4 h-4" />
-          {authUser ? `Back to ${course.code} Assignments` : 'Sign in to LARAS'}
+          {authUser ? `Back to ${course.code} Tugas` : 'Sign in to LARAS'}
         </button>
 
         {viaToken && (
@@ -197,7 +197,7 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
             <button
               type="button"
               onClick={() =>
-                navigate({ view: 'grading', courseId: course.id, assignmentId: assignment.id })
+                navigate({ view: 'tugas', tab: 'perlu_dinilai', courseId: course.id, assignmentId: assignment.id })
               }
               className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-medium bg-[var(--brand-action)] text-white hover:bg-[var(--brand-action-hover)] whitespace-nowrap"
             >
