@@ -9,6 +9,6 @@ async function main() {
 }
 
 main().catch((err) => {
-  console.error('Migration failed:', err);
+  console.error('Migration failed.');
   process.exit(1);
 });

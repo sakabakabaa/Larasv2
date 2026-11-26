@@ -112,7 +112,7 @@ export function idempotencyMiddleware(
             statusCode: res.statusCode,
             responseBody: body,
           }).catch((err) => {
-            console.error('Failed to persist idempotency record:', err);
+            console.error('Failed to persist idempotency record.');
           }).finally(() => {
             if (inFlightRequests.get(flightKey) === flight) inFlightRequests.delete(flightKey);
           });
