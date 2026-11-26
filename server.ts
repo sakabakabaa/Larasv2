@@ -1556,6 +1556,10 @@ app.post('/api/builder/import-document', requireAuth, requireDosen, (req: Authed
       if (typeof contentBase64 !== 'string') {
         return res.status(400).json({ error: 'Document base64 content must be a string.' });
       }
+      const maxRawBase64Length = Math.ceil((MAX_IMPORT_BYTES * 4) / 3) + 65536;
+      if (contentBase64.length > maxRawBase64Length) {
+        return res.status(413).json({ error: 'Document exceeds the 1 MiB limit.' });
+      }
       const dataUrlMatch = /^data:([^;]+);base64,(.*)$/is.exec(contentBase64.trim());
       const cleanBase64 = (dataUrlMatch ? dataUrlMatch[2] : contentBase64).replace(/\s+/g, '');
       const effectiveMime = String(mimeType ?? (dataUrlMatch ? dataUrlMatch[1] : '')).toLowerCase().split(';')[0].trim();

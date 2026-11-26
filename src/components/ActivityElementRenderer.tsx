@@ -12,7 +12,8 @@ import {
   Volume2,
 } from 'lucide-react';
 import { ActivityElement } from '../types/lms';
-import { downloadTextFile, isSafeHttpUrl } from '../utils/formatters';
+import { isSafeBuilderUrl } from '../shared/publishIssues';
+import { downloadTextFile } from '../utils/formatters';
 
 interface ActivityElementRendererProps {
   element: ActivityElement;
@@ -138,7 +139,7 @@ export const ActivityElementRenderer: React.FC<ActivityElementRendererProps> = (
 
       {element.type === 'link_file' && (
         <div className="flex flex-wrap items-center gap-3">
-          {element.linkUrl && isSafeHttpUrl(element.linkUrl) && (
+          {element.linkUrl && isSafeBuilderUrl(element.linkUrl) && (
             <a
               href={element.linkUrl}
               target="_blank"
@@ -174,7 +175,7 @@ export const ActivityElementRenderer: React.FC<ActivityElementRendererProps> = (
 
       {element.type === 'image' && (
         <figure className="space-y-2">
-          {element.mediaUrl ? (
+          {element.mediaUrl && isSafeBuilderUrl(element.mediaUrl) ? (
             <img
               src={element.mediaUrl}
               alt={element.altText || element.title}
