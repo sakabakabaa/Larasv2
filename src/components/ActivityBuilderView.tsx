@@ -64,6 +64,7 @@ import {
   hydrateLessonToElements,
   makeElementId,
 } from '../data/builderCatalog';
+import { checkPublishIssues, type BuilderElementLike } from '../shared/publishIssues';
 import { ActivityElementRenderer } from './ActivityElementRenderer';
 import { isSafeHttpUrl } from '../utils/formatters';
 
@@ -609,28 +610,11 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
 
   // Pre-Publish Checks
   const prePublishReport = useMemo(() => {
-    const mustFix: { elementId: string; title: string; issue: string }[] = [];
+    const shared = checkPublishIssues(currentElements as unknown as BuilderElementLike[]);
+    const mustFix: { elementId: string; title: string; issue: string }[] = [...shared.mustFix];
     const suggestions: { elementId: string; title: string; tip: string }[] = [];
 
     for (const el of currentElements) {
-      if (el.type === 'image' && (!el.altText || !el.altText.trim())) {
-        mustFix.push({
-          elementId: el.id,
-          title: el.title,
-          issue: 'Missing alt text on image block (required for accessibility).',
-        });
-      }
-      if (
-        (el.type === 'image' || el.type === 'audio' || el.type === 'video') &&
-        !el.mediaUrl &&
-        !el.mediaName
-      ) {
-        mustFix.push({
-          elementId: el.id,
-          title: el.title,
-          issue: `Missing ${el.type} media file.`,
-        });
-      }
       if (el.type === 'link_file' && el.linkUrl && !isSafeHttpUrl(el.linkUrl)) {
         mustFix.push({
           elementId: el.id,
@@ -1810,7 +1794,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                               }
                               className="rounded text-[var(--brand-text)]"
                             />
-                            Show German translation line
+                            Show German main text
                           </label>
                           {selectedElement.showGerman && (
                             <input
@@ -1820,10 +1804,24 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                                   instructionDe: e.target.value,
                                 })
                               }
-                              placeholder="Deutsch Anweisung..."
+                              placeholder="German main text..."
                               className="w-full px-2.5 py-1.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs"
                             />
                           )}
+                          <input
+                            value={selectedElement.instructionId ?? ''}
+                            onChange={(e) => updateSelectedElement({ instructionId: e.target.value })}
+                            placeholder="Indonesian subtitle (optional)"
+                            aria-label="Indonesian subtitle"
+                            className="w-full px-2.5 py-1.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs"
+                          />
+                          <label className="inline-flex items-center gap-2 font-semibold text-[var(--text-ink-2)] cursor-pointer">
+                            <input type="checkbox" checked={selectedElement.showIndonesianSubtitle !== false} onChange={(e) => {
+                              const enabled = e.target.checked;
+                              commitElements(currentElements.map((element) => ({ ...element, showIndonesianSubtitle: enabled })));
+                            }} />
+                            Show subtitles for this activity
+                          </label>
                         </div>
 
                         {/* Type-Specific Content Editors */}

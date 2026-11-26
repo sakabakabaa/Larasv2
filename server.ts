@@ -71,6 +71,7 @@ import { eq } from 'drizzle-orm';
 import { getDb } from './server/db/client.ts';
 import { submissions as submissionRows } from './server/db/schema.ts';
 import { courseAnalytics, researchCsv } from './server/analytics.ts';
+import { checkPublishIssues, mergeDraftElements, validateBuilderText, type BuilderElementLike } from './src/shared/publishIssues.ts';
 
 const guestLimiter = new MemoryLimiter();
 
@@ -1282,6 +1283,8 @@ app.patch('/api/lessons/:lessonId/elements', requireAuth, requireDosen, async (r
     if (!Array.isArray(elements)) {
       return res.status(400).json({ error: 'Elements array is required.' });
     }
+    const textError = validateBuilderText(elements);
+    if (textError) return res.status(400).json({ error: textError });
     const updated = await coursesRepo.updateLessonBuilderElements(lessonId, elements, meta);
     res.json({
       lessonId,
@@ -1411,19 +1414,29 @@ app.patch('/api/live-sessions/:sessionId/elements', requireAuth, requireDosen, a
     const check = await assertLecturerOwnsCourse(req.authUser!, sess.courseId);
     if (!check.ok) return res.status(check.status).json({ error: check.error });
 
-    const { elements, saveVersionLabel } = req.body as {
+    const { elements, saveVersionLabel, baseRevision, baseElements } = req.body as {
       elements?: ActivityElement[];
       saveVersionLabel?: string;
+      baseRevision?: number;
+      baseElements?: ActivityElement[];
     };
     if (!Array.isArray(elements)) {
       return res.status(400).json({ error: 'Elements array is required.' });
+    }
+    const textError = validateBuilderText(elements);
+    if (textError) return res.status(400).json({ error: textError });
+    const revision = new Date(sess.updatedAt).getTime();
+    if (baseRevision !== undefined && baseRevision !== revision) {
+      if (!Array.isArray(baseElements)) return res.status(400).json({ error: 'baseElements are required for conflict resolution.' });
+      const merge = mergeDraftElements(baseElements as (ActivityElement & { id: string })[], (sess.elements ?? []) as (ActivityElement & { id: string })[], elements as (ActivityElement & { id: string })[]);
+      return res.status(409).json({ serverVersion: { revision, elements: sess.elements ?? [] }, clientVersion: { revision: baseRevision, elements }, merged: merge.conflicts.length ? null : merge.elements, conflicts: merge.conflicts });
     }
     const updated = await liveSessionsRepo.updateLiveSessionElementsRecord(
       sessionId,
       elements,
       saveVersionLabel
     );
-    res.json({ sessionId, elements: updated?.elements, versions: updated?.versions });
+    res.json({ sessionId, elements: updated?.elements, versions: updated?.versions, revision: updated?.updatedAt ? new Date(updated.updatedAt).getTime() : Date.now() });
   } catch (err) {
     next(err);
   }
@@ -1459,6 +1472,8 @@ app.post('/api/live-sessions/:sessionId/publish', requireAuth, requireDosen, asy
 
     const { status } = req.body as { status?: LiveClassSession['status'] };
     if (!status) return res.status(400).json({ error: 'Status is required.' });
+    const issues = checkPublishIssues((sess.elements ?? []) as unknown as BuilderElementLike[]);
+    if (status !== 'draft' && issues.mustFix.length) return res.status(422).json({ error: 'Activity has issues that must be fixed before publishing.', issues: issues.mustFix });
     const updated = await liveSessionsRepo.publishLiveSessionRecord(sessionId, status);
     res.json({ sessionId, status: updated?.status, joinWindowOpen: updated?.joinWindowOpen });
   } catch (err) {
@@ -1672,6 +1687,8 @@ app.patch('/api/assignments/:assignmentId/elements', requireAuth, requireDosen, 
     if (!Array.isArray(elements)) {
       return res.status(400).json({ error: 'Elements array is required.' });
     }
+    const textError = validateBuilderText(elements);
+    if (textError) return res.status(400).json({ error: textError });
     const updated = await assignmentsRepo.updateAssignmentBuilderElements(
       assignmentId,
       elements,

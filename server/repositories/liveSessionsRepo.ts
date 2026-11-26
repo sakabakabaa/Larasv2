@@ -222,9 +222,16 @@ export async function restoreLiveSessionVersionRecord(sessionId: string, version
   const ver = versions.find((v) => v.id === versionId);
   if (!ver) return null;
 
+  const restoredElements = JSON.parse(JSON.stringify(ver.elements));
+  const nowLabel = new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
+  const nextVersions: ActivityVersion[] = [
+    { id: `ver-${Date.now()}`, savedAt: `Today, ${nowLabel}`, label: `Restored: ${ver.label}`, elements: JSON.parse(JSON.stringify(restoredElements)) },
+    ...versions,
+  ];
+
   const [row] = await db
     .update(liveSessions)
-    .set({ elements: JSON.parse(JSON.stringify(ver.elements)), updatedAt: new Date() })
+    .set({ elements: restoredElements, versions: nextVersions, updatedAt: new Date() })
     .where(eq(liveSessions.id, sessionId))
     .returning();
   return row;

@@ -118,7 +118,9 @@ export interface ActivityElement {
   title: string;
   instruction: string;
   instructionDe: string;
+  instructionId?: string;
   showGerman: boolean;
+  showIndonesianSubtitle?: boolean;
   plannedMinutes?: number; // Informational only — never locks
   points: number;
   explanation?: string;

@@ -55,7 +55,7 @@ Legend: `[x]` present, `[~]` partial, `[ ]` not done. Update this file in the sa
 ### 6. Builder rules
 - [~] Alt text and issue checker (client only)
 - [ ] Server refuses publish with must-fix issues
-- [ ] German main text plus optional Indonesian subtitle, per element and per activity switch
+- [x] German main text plus optional Indonesian subtitle, per element and per activity switch
 - [ ] Draft merge on conflict
 - [~] Version restore routes
 - [ ] Document import
