@@ -219,3 +219,27 @@ export function formatAdminAccessEntryTitle(entry: {
   if (entry.action === 'reactivate') return 'Pengaktifan kembali akun';
   return formatRevertChangeKindLabel(entry.action);
 }
+
+export function shouldShowRecoveryEmailPrompt(params: {
+  user: { id: string; role: string; recoveryEmail?: string | null } | null | undefined;
+  impersonation: { active: boolean } | null | undefined;
+  isSnoozed: boolean;
+}): boolean {
+  if (!params.user) return false;
+  if (params.impersonation?.active) return false;
+  if (params.user.role !== 'mahasiswa') return false;
+  if (params.user.recoveryEmail) return false;
+  if (params.isSnoozed) return false;
+  return true;
+}
+
+export function shouldAutoOpenWelcomeTour(params: {
+  user: { role: string; welcomeTourSeen?: boolean } | null | undefined;
+  impersonation: { active: boolean } | null | undefined;
+}): boolean {
+  if (!params.user) return false;
+  if (params.impersonation?.active) return false;
+  if (params.user.role === 'admin') return false;
+  if (params.user.welcomeTourSeen) return false;
+  return true;
+}

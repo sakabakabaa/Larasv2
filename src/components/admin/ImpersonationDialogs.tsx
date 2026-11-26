@@ -282,7 +282,7 @@ export const StartImpersonationDialog: React.FC<{
   const [mode, setMode] = useState<'view' | 'full'>('view');
   const [reason, setReason] = useState('');
   const [ticketRef, setTicketRef] = useState('');
-  const [ttlMinutes, setTtlMinutes] = useState<number>(30);
+  const [ttlMinutes, setTtlMinutes] = useState<number>(15);
   const [confirmDeactivated, setConfirmDeactivated] = useState(false);
   const [adminPassword, setAdminPassword] = useState('');
   const [showPw, setShowPw] = useState(false);
@@ -294,7 +294,7 @@ export const StartImpersonationDialog: React.FC<{
       setMode('view');
       setReason('');
       setTicketRef('');
-      setTtlMinutes(30);
+      setTtlMinutes(15);
       setConfirmDeactivated(false);
       setAdminPassword('');
       setShowPw(false);
@@ -307,7 +307,7 @@ export const StartImpersonationDialog: React.FC<{
 
   const handleModeChange = (nextMode: 'view' | 'full') => {
     setMode(nextMode);
-    setTtlMinutes(nextMode === 'full' ? 15 : 30);
+    setTtlMinutes(15);
     setError(null);
   };
 

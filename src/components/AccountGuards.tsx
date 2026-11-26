@@ -1,12 +1,13 @@
 import React, { useState } from 'react';
 import { AlertCircle, KeyRound, LogOut, Mail, X } from 'lucide-react';
 import { useLMS } from '../context/LMSContext';
+import { shouldShowRecoveryEmailPrompt } from '../shared/impersonation';
 import { isRecoveryPromptSnoozed, snoozeRecoveryPrompt } from '../utils/recoverySnooze';
 import { LarasLogo } from './LarasLogo';
 import { ThemeToggle } from './ThemeToggle';
 
 export const AccountGuards: React.FC = () => {
-  const { authUser, changePassword, submitRecoveryEmail, logout } = useLMS();
+  const { authUser, impersonation, changePassword, submitRecoveryEmail, logout } = useLMS();
 
   const [newPw, setNewPw] = useState('');
   const [confirmPw, setConfirmPw] = useState('');
@@ -119,9 +120,9 @@ export const AccountGuards: React.FC = () => {
     );
   }
 
-  // 2. SKIPPABLE RECOVERY EMAIL PROMPT (Students — snoozes 3 days locally per user)
+  // 2. SKIPPABLE RECOVERY EMAIL PROMPT (Students — snoozes 3 days locally per user, suppressed when impersonating)
   const isSnoozed = snoozedLocally || isRecoveryPromptSnoozed(authUser.id);
-  if (authUser.role === 'mahasiswa' && !authUser.recoveryEmail && !isSnoozed) {
+  if (shouldShowRecoveryEmailPrompt({ user: authUser, impersonation, isSnoozed })) {
     const handleSkip = () => {
       snoozeRecoveryPrompt(authUser.id);
       setSnoozedLocally(true);

@@ -71,13 +71,25 @@ import * as liveSessionsRepo from './server/repositories/liveSessionsRepo.ts';
 import { liveAnswerIssue } from './src/utils/answerCompleteness.ts';
 import * as supportRepo from './server/repositories/supportRepo.ts';
 import * as guestSupportRepo from './server/repositories/guestSupportRepo.ts';
+import * as adminCrmRepo from './server/repositories/adminCrmRepo.ts';
 import * as auditRepo from './server/repositories/auditRepo.ts';
 import * as aiSettingsRepo from './server/repositories/aiSettingsRepo.ts';
 import { createGuestToken, createPhantomToken, hashGuestToken, hashNim, hashSupportIp, normalizeNim, verifyPhantomToken } from './server/support/crypto.ts';
 import { redactSecrets } from './server/support/redaction.ts';
 import { MemoryLimiter } from './server/support/limits.ts';
 import { padUnknownLatency, recordKnownLatency, type LatencyRoute } from './server/support/latency.ts';
-import { guestVisibleStatus, lecturerOwnsStudentThread, statusForNewThread } from './server/support/contracts.ts';
+import {
+  guestVisibleStatus,
+  isInAppReportCategory,
+  isPipelineStatus,
+  isTicketPriority,
+  isTicketSource,
+  lecturerOwnsStudentThread,
+  statusForNewThread,
+  type PipelineStatus,
+  type TicketPriority,
+  type TicketSource,
+} from './server/support/contracts.ts';
 import {
   DRAFT_ASSIGNMENT_SCHEMA,
   generateTextWithAI,
@@ -1056,6 +1068,19 @@ app.patch('/api/auth/settings', requireAuth, async (req: AuthedRequest, res, nex
         changedAtIso: new Date().toISOString(),
         reason: req.impersonation.reason,
         revertUrl,
+      });
+    }
+
+    if (result.changedFields.length > 0) {
+      await auditRepo.appendAudit({
+        category: 'auth',
+        actorId: result.user.id,
+        actorName: result.user.name,
+        actorRole: result.user.role,
+        action: 'Updated Profile Settings',
+        target: result.user.email,
+        targetId: result.user.id,
+        details: `Updated profile settings fields: ${result.changedFields.join(', ')}.`,
       });
     }
 
@@ -4748,10 +4773,24 @@ app.get('/api/support/guest/poll', async (req, res, next) => {
       return res.json({ status: 'open', messages: [] });
     }
     const rows = await guestSupportRepo.listMessages(thread.id);
-    const messages = rows.filter((m) => m.senderRole === 'lecturer').map((m) => ({ id: m.id, sender: 'lecturer', senderName: m.senderName, body: m.body, createdAt: m.createdAt.toISOString() }));
+    const messages = rows
+      .filter((m) => guestSupportRepo.isStaffSenderRole(m.senderRole))
+      .map((m) => ({
+        id: m.id,
+        sender: 'lecturer',
+        senderName: m.senderName,
+        body: m.body,
+        createdAt: m.createdAt.toISOString(),
+      }));
     recordKnownLatency('poll', performance.now() - started);
     guestResponse(res);
-    return res.json({ status: guestVisibleStatus(thread.status as 'open' | 'held' | 'resolved'), messages });
+    return res.json({
+      status: guestVisibleStatus(
+        thread.status as 'open' | 'held' | 'resolved',
+        thread.pipelineStatus as PipelineStatus
+      ),
+      messages,
+    });
   } catch (err) { next(err); }
 });
 
@@ -4773,7 +4812,7 @@ app.post('/api/support/guest/message', async (req, res, next) => {
       if (!validPhantom) return res.status(404).json({ error: 'Support session not found.' });
       return res.json({ message: { id: `gsm-${randomUUID()}`, sender: 'guest', senderName: 'Guest', body, createdAt: new Date().toISOString() }, statusNotice: 'Message received. A lecturer will reply here if the account is registered.' });
     }
-    if (thread.status === 'resolved') return res.status(409).json({ error: 'This conversation is resolved.' });
+    if (thread.status === 'resolved' || thread.pipelineStatus === 'selesai') return res.status(409).json({ error: 'This conversation is resolved.' });
     const messageRow = await guestSupportRepo.appendMessage(thread.id, { senderName: 'Guest', senderRole: 'guest', body });
     recordKnownLatency('message', performance.now() - started);
     guestResponse(res);
@@ -4792,8 +4831,9 @@ app.get('/api/support/inbox', requireAuth, requireAdmin, async (req: AuthedReque
     const conversations = await Promise.all(threads.map(async (thread) => {
       const readAt = await guestSupportRepo.getReadAt(thread.id, admin.id);
       const messages = await guestSupportRepo.listMessages(thread.id);
-      const unread = messages.filter((message) => message.senderRole === 'guest' && message.createdAt > readAt).length;
-      return { id: thread.ref, nim: userById.get(thread.studentId ?? '')?.nim ?? '', studentId: thread.studentId ?? '', studentName: userById.get(thread.studentId ?? '')?.name ?? 'Student', status: thread.status === 'open' ? 'active' : thread.status, verifiedBy: thread.verifiedBy, assignedLecturerId: null, assignedLecturerName: null, unreadByLecturer: unread, unreadByGuest: 0, updatedAt: thread.updatedAt.toISOString(), messages: messages.map((m) => ({ id: m.id, sender: m.senderRole === 'lecturer' ? 'lecturer' : 'guest', senderName: m.senderName, body: m.body, createdAt: m.createdAtLabel })) };
+      const unread = messages.filter((message) => !guestSupportRepo.isStaffSenderRole(message.senderRole) && message.createdAt > readAt).length;
+      const targetUserId = thread.linkedUserId ?? thread.studentId ?? '';
+      return { id: thread.ref, nim: userById.get(targetUserId)?.nim ?? '', studentId: targetUserId, studentName: userById.get(targetUserId)?.name ?? 'Student', status: thread.status === 'open' ? 'active' : thread.status, verifiedBy: thread.verifiedBy, assignedLecturerId: null, assignedLecturerName: null, unreadByLecturer: unread, unreadByGuest: 0, updatedAt: thread.updatedAt.toISOString(), messages: messages.map((m) => ({ id: m.id, sender: guestSupportRepo.isStaffSenderRole(m.senderRole) ? 'lecturer' : 'guest', senderName: m.senderName, body: m.body, createdAt: m.createdAtLabel })) };
     }));
     res.setHeader('Cache-Control', 'private, no-store');
     return res.json({ conversations, maxActiveLimit: 3 });
@@ -4819,9 +4859,10 @@ app.post('/api/support/inbox/:ref/reply', requireAuth, requireAdmin, async (req:
     const admin = req.authUser!;
     const thread = await guestSupportRepo.findThreadByRef(String(req.params.ref));
     if (!thread) return res.status(404).json({ error: 'Conversation not found.' });
-    const body = typeof req.body?.body === 'string' ? redactSecrets(req.body.body.trim()) : '';
+    const body = typeof req.body?.body === 'string' ? redactSecrets(req.body.body.trim(), 4000) : '';
     if (!body) return res.status(400).json({ error: 'Reply text is required.' });
-    await guestSupportRepo.appendMessage(thread.id, { senderId: admin.id, senderName: admin.name, senderRole: 'lecturer', body });
+    await guestSupportRepo.appendMessage(thread.id, { senderId: admin.id, senderName: admin.name, senderRole: 'admin', body });
+    await guestSupportRepo.markRead(thread.id, admin.id);
     return res.json({ ok: true });
   } catch (err) { next(err); }
 });
@@ -4838,6 +4879,170 @@ app.post('/api/support/inbox/:ref/reset-link', requireAuth, requireAdmin, async 
     res.setHeader('Cache-Control', 'private, no-store');
     return res.json({ token: record.token, expiresAt: record.expiresAt.toISOString(), studentName: student.name, nim: student.nim });
   } catch (err) { next(err); }
+});
+
+app.post('/api/support/report', requireAuth, async (req: AuthedRequest, res, next) => {
+  try {
+    const user = req.authUser!;
+    if (user.role !== 'dosen' && user.role !== 'mahasiswa') {
+      return res.status(403).json({ error: 'Hanya dosen dan mahasiswa yang dapat membuat laporan dukungan.' });
+    }
+    if (!isPlainObject(req.body)) {
+      return res.status(400).json({ error: 'Isi permintaan harus berupa objek JSON.' });
+    }
+    const rawCategory = req.body.category;
+    const rawSubject = typeof req.body.subject === 'string' ? req.body.subject.trim() : '';
+    const rawMessage =
+      typeof req.body.message === 'string'
+        ? req.body.message
+        : typeof req.body.body === 'string'
+          ? req.body.body
+          : '';
+    if (!isInAppReportCategory(rawCategory)) {
+      return res.status(400).json({ error: 'Kategori laporan tidak valid.' });
+    }
+    if (!rawSubject || [...rawSubject].length > 200) {
+      return res.status(400).json({ error: 'Subjek wajib diisi (maksimal 200 karakter).' });
+    }
+    if (!rawMessage.trim() || [...rawMessage].length > 4000) {
+      return res.status(400).json({ error: 'Pesan wajib diisi (maksimal 4000 karakter).' });
+    }
+
+    const cleanBody = redactSecrets(rawMessage.trim(), 4000);
+    if (!cleanBody) {
+      return res.status(400).json({ error: 'Pesan wajib diisi.' });
+    }
+
+    const rl = checkRateLimit(`support-report:${user.id}`, 5, 15 * 60 * 1000);
+    if (!rl.allowed) {
+      res.setHeader('Retry-After', String(rl.retryAfterSeconds));
+      return res.status(429).json({
+        error: `Terlalu banyak laporan dalam waktu singkat. Coba lagi dalam ${rl.retryAfterSeconds} detik.`,
+        retryAfterSeconds: rl.retryAfterSeconds,
+      });
+    }
+
+    const ticket = await guestSupportRepo.createInAppTicket({
+      authorId: user.id,
+      authorName: user.name,
+      authorRole: user.role,
+      category: rawCategory,
+      subject: rawSubject,
+      body: cleanBody,
+    });
+
+    await auditRepo.appendAudit({
+      category: 'support',
+      actorId: user.id,
+      actorName: user.name,
+      actorRole: user.role,
+      action: 'Created Support Report',
+      target: ticket.ref,
+      targetId: ticket.id,
+      details: `Created in-app support report (${rawCategory}): ${rawSubject.slice(0, 120)}`,
+    });
+
+    res.setHeader('Cache-Control', 'private, no-store');
+    return res.status(201).json({ ticket });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.get('/api/support/my-tickets', requireAuth, async (req: AuthedRequest, res, next) => {
+  try {
+    const user = req.authUser!;
+    if (user.role !== 'dosen' && user.role !== 'mahasiswa') {
+      return res.status(403).json({ error: 'Hanya dosen dan mahasiswa yang memiliki daftar tiket pribadi.' });
+    }
+    const tickets = await guestSupportRepo.listMyTickets(user.id);
+    res.setHeader('Cache-Control', 'private, no-store');
+    return res.json({ tickets });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.get('/api/support/my-tickets/:ref', requireAuth, async (req: AuthedRequest, res, next) => {
+  try {
+    const user = req.authUser!;
+    if (user.role !== 'dosen' && user.role !== 'mahasiswa') {
+      return res.status(403).json({ error: 'Hanya dosen dan mahasiswa yang dapat mengakses detail tiket pribadi.' });
+    }
+    const outcome = await guestSupportRepo.getMyTicketDetail(String(req.params.ref), user.id);
+    if (outcome.status !== 'ok') {
+      return res.status(outcome.status === 'not_found' ? 404 : 403).json({
+        error:
+          outcome.status === 'not_found'
+            ? 'Tiket tidak ditemukan.'
+            : 'Anda tidak memiliki akses ke tiket ini.',
+      });
+    }
+    res.setHeader('Cache-Control', 'private, no-store');
+    return res.json({ ticket: outcome.ticket });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.post('/api/support/my-tickets/:ref/messages', requireAuth, async (req: AuthedRequest, res, next) => {
+  try {
+    const user = req.authUser!;
+    if (user.role !== 'dosen' && user.role !== 'mahasiswa') {
+      return res.status(403).json({ error: 'Hanya dosen dan mahasiswa yang dapat membalas tiket pribadi.' });
+    }
+    const rl = checkRateLimit(`support-my-msg:${user.id}`, 30, 15 * 60 * 1000);
+    if (!rl.allowed) {
+      res.setHeader('Retry-After', String(rl.retryAfterSeconds));
+      return res.status(429).json({
+        error: `Terlalu banyak pesan. Coba lagi dalam ${rl.retryAfterSeconds} detik.`,
+        retryAfterSeconds: rl.retryAfterSeconds,
+      });
+    }
+    const ref = String(req.params.ref);
+    const thread = await guestSupportRepo.findThreadByRef(ref);
+    if (!thread) {
+      return res.status(404).json({ error: 'Tiket tidak ditemukan.' });
+    }
+    if (thread.source !== 'in_app' || thread.linkedUserId !== user.id) {
+      return res.status(403).json({ error: 'Anda tidak memiliki akses ke tiket ini.' });
+    }
+    if (thread.status === 'resolved' || thread.pipelineStatus === 'selesai') {
+      return res.status(409).json({ error: 'Tiket ini sudah selesai.' });
+    }
+    if (!isPlainObject(req.body)) {
+      return res.status(400).json({ error: 'Isi permintaan harus berupa objek JSON.' });
+    }
+    const rawMessage =
+      typeof req.body.message === 'string'
+        ? req.body.message
+        : typeof req.body.body === 'string'
+          ? req.body.body
+          : '';
+    if (!rawMessage.trim() || [...rawMessage].length > 4000) {
+      return res.status(400).json({ error: 'Pesan wajib diisi (maksimal 4000 karakter).' });
+    }
+    const cleanBody = redactSecrets(rawMessage.trim(), 4000);
+    if (!cleanBody) {
+      return res.status(400).json({ error: 'Pesan wajib diisi.' });
+    }
+
+    await guestSupportRepo.appendMessage(thread.id, {
+      senderId: user.id,
+      senderName: user.name,
+      senderRole: user.role,
+      body: cleanBody,
+    });
+
+    const outcome = await guestSupportRepo.getMyTicketDetail(ref, user.id);
+    if (outcome.status !== 'ok') {
+      return res.status(404).json({ error: 'Tiket tidak ditemukan.' });
+    }
+    res.setHeader('Cache-Control', 'private, no-store');
+    return res.json({ ticket: outcome.ticket });
+  } catch (err) {
+    next(err);
+  }
 });
 
 // ==========================================
@@ -6076,6 +6281,441 @@ app.post(
     }
   }
 );
+
+// ==========================================
+// 12. P3.2 ADMIN CRM, USER 360 & TICKET PIPELINE
+// ==========================================
+app.get('/api/admin/overview', requireAuth, requireAdmin, async (req: AuthedRequest, res, next) => {
+  try {
+    const overview = await adminCrmRepo.getAdminOverview(req.authUser!.id);
+    res.setHeader('Cache-Control', 'private, no-store');
+    return res.json(overview);
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.get('/api/admin/support/summary', requireAuth, requireAdmin, async (req: AuthedRequest, res, next) => {
+  try {
+    const summary = await guestSupportRepo.getAdminSupportSummary(req.authUser!.id);
+    res.setHeader('Cache-Control', 'private, no-store');
+    return res.json(summary);
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.get('/api/admin/users', requireAuth, requireAdmin, async (req: AuthedRequest, res, next) => {
+  try {
+    const rawRole = typeof req.query.role === 'string' && req.query.role.trim() ? req.query.role.trim() : undefined;
+    if (rawRole && rawRole !== 'admin' && rawRole !== 'dosen' && rawRole !== 'mahasiswa') {
+      return res.status(400).json({ error: 'Filter role tidak valid.' });
+    }
+    const rawStatus =
+      typeof req.query.status === 'string' && req.query.status.trim() ? req.query.status.trim() : undefined;
+    if (rawStatus && rawStatus !== 'active' && rawStatus !== 'deactivated') {
+      return res.status(400).json({ error: 'Filter status tidak valid.' });
+    }
+    const rawLastLogin =
+      typeof req.query.lastLogin === 'string' && req.query.lastLogin.trim()
+        ? req.query.lastLogin.trim()
+        : undefined;
+    if (
+      rawLastLogin &&
+      rawLastLogin !== 'never' &&
+      rawLastLogin !== '7d' &&
+      rawLastLogin !== '30d' &&
+      rawLastLogin !== 'older'
+    ) {
+      return res.status(400).json({ error: 'Filter lastLogin tidak valid.' });
+    }
+    const rawQuery =
+      typeof req.query.query === 'string'
+        ? req.query.query
+        : typeof req.query.q === 'string'
+          ? req.query.q
+          : undefined;
+    const rawCourseId =
+      typeof req.query.courseId === 'string' && req.query.courseId.trim()
+        ? req.query.courseId.trim()
+        : undefined;
+    const pageRaw = typeof req.query.page === 'string' ? Number.parseInt(req.query.page, 10) : 1;
+    const pageSizeRaw =
+      typeof req.query.pageSize === 'string' ? Number.parseInt(req.query.pageSize, 10) : 25;
+
+    const result = await adminCrmRepo.listAdminUsersDirectory({
+      query: rawQuery,
+      role: rawRole as adminCrmRepo.DirectoryRoleFilter | undefined,
+      status: rawStatus as adminCrmRepo.DirectoryStatusFilter | undefined,
+      courseId: rawCourseId,
+      lastLogin: rawLastLogin as adminCrmRepo.LastLoginFilter | undefined,
+      page: Number.isFinite(pageRaw) ? pageRaw : 1,
+      pageSize: Number.isFinite(pageSizeRaw) ? pageSizeRaw : 25,
+    });
+    res.setHeader('Cache-Control', 'private, no-store');
+    return res.json(result);
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.get('/api/admin/users/:userId', requireAuth, requireAdmin, async (req: AuthedRequest, res, next) => {
+  try {
+    const userId = String(req.params.userId ?? '').trim();
+    if (!userId) return res.status(400).json({ error: 'userId wajib diisi.' });
+    const data = await adminCrmRepo.getUser360(userId);
+    if (!data) return res.status(404).json({ error: 'Pengguna tidak ditemukan.' });
+    res.setHeader('Cache-Control', 'private, no-store');
+    return res.json(data);
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.get('/api/admin/tickets', requireAuth, requireAdmin, async (req: AuthedRequest, res, next) => {
+  try {
+    const rawStatus =
+      typeof req.query.status === 'string' && req.query.status.trim() ? req.query.status.trim() : undefined;
+    if (rawStatus && !isPipelineStatus(rawStatus)) {
+      return res.status(400).json({ error: 'Filter pipelineStatus tidak valid.' });
+    }
+    const rawSource =
+      typeof req.query.source === 'string' && req.query.source.trim() ? req.query.source.trim() : undefined;
+    if (rawSource && !isTicketSource(rawSource)) {
+      return res.status(400).json({ error: 'Filter source tidak valid.' });
+    }
+    const rawAssignee =
+      typeof req.query.assignee === 'string' && req.query.assignee.trim()
+        ? req.query.assignee.trim()
+        : undefined;
+    const rawQuery =
+      typeof req.query.query === 'string'
+        ? req.query.query
+        : typeof req.query.q === 'string'
+          ? req.query.q
+          : undefined;
+    const pageRaw = typeof req.query.page === 'string' ? Number.parseInt(req.query.page, 10) : 1;
+    const pageSizeRaw =
+      typeof req.query.pageSize === 'string' ? Number.parseInt(req.query.pageSize, 10) : 25;
+
+    const result = await guestSupportRepo.listAdminTickets({
+      status: rawStatus as PipelineStatus | undefined,
+      source: rawSource as TicketSource | undefined,
+      assignee: rawAssignee,
+      query: rawQuery,
+      page: Number.isFinite(pageRaw) ? pageRaw : 1,
+      pageSize: Number.isFinite(pageSizeRaw) ? pageSizeRaw : 25,
+      adminId: req.authUser!.id,
+    });
+    res.setHeader('Cache-Control', 'private, no-store');
+    return res.json(result);
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.get('/api/admin/tickets/:ref', requireAuth, requireAdmin, async (req: AuthedRequest, res, next) => {
+  try {
+    const ticket = await guestSupportRepo.getAdminTicketDetail(
+      String(req.params.ref),
+      req.authUser!.id
+    );
+    if (!ticket) return res.status(404).json({ error: 'Tiket tidak ditemukan.' });
+    res.setHeader('Cache-Control', 'private, no-store');
+    return res.json({ ticket });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.patch('/api/admin/tickets/:ref', requireAuth, requireAdmin, async (req: AuthedRequest, res, next) => {
+  try {
+    const admin = req.authUser!;
+    const ref = String(req.params.ref);
+    if (!isPlainObject(req.body)) {
+      return res.status(400).json({ error: 'Isi permintaan harus berupa objek JSON.' });
+    }
+    const body = req.body as {
+      pipelineStatus?: unknown;
+      assigneeId?: unknown;
+      category?: unknown;
+      subject?: unknown;
+      priority?: unknown;
+    };
+
+    const patch: {
+      pipelineStatus?: PipelineStatus;
+      assigneeId?: string | null;
+      category?: string | null;
+      subject?: string | null;
+      priority?: TicketPriority;
+    } = {};
+
+    if (body.pipelineStatus !== undefined) {
+      if (!isPipelineStatus(body.pipelineStatus)) {
+        return res.status(400).json({ error: 'Status pipeline tiket tidak valid.' });
+      }
+      patch.pipelineStatus = body.pipelineStatus;
+    }
+
+    if (body.priority !== undefined) {
+      if (!isTicketPriority(body.priority)) {
+        return res.status(400).json({ error: 'Prioritas tiket tidak valid.' });
+      }
+      patch.priority = body.priority;
+    }
+
+    if (body.assigneeId !== undefined) {
+      if (body.assigneeId === null || body.assigneeId === '') {
+        patch.assigneeId = null;
+      } else if (typeof body.assigneeId === 'string') {
+        const assignee = await usersRepo.findUserById(body.assigneeId.trim());
+        if (!assignee || assignee.role !== 'admin') {
+          return res.status(400).json({ error: 'Penanggung jawab tiket harus merupakan admin aktif.' });
+        }
+        patch.assigneeId = assignee.id;
+      } else {
+        return res.status(400).json({ error: 'assigneeId tidak valid.' });
+      }
+    }
+
+    if (body.subject !== undefined) {
+      if (body.subject === null) {
+        patch.subject = null;
+      } else if (typeof body.subject === 'string') {
+        const clean = body.subject.trim();
+        if ([...clean].length > 200) {
+          return res.status(400).json({ error: 'Subjek maksimal 200 karakter.' });
+        }
+        patch.subject = clean || null;
+      } else {
+        return res.status(400).json({ error: 'Subjek tidak valid.' });
+      }
+    }
+
+    if (body.category !== undefined) {
+      if (body.category === null) {
+        patch.category = null;
+      } else if (typeof body.category === 'string') {
+        const clean = body.category.trim();
+        if ([...clean].length > 80) {
+          return res.status(400).json({ error: 'Kategori maksimal 80 karakter.' });
+        }
+        patch.category = clean || null;
+      } else {
+        return res.status(400).json({ error: 'Kategori tidak valid.' });
+      }
+    }
+
+    if (Object.keys(patch).length === 0) {
+      return res.status(400).json({ error: 'Tidak ada perubahan yang dikirim.' });
+    }
+
+    const updated = await guestSupportRepo.updateTicketPipeline(ref, patch, admin.id);
+    if (!updated) return res.status(404).json({ error: 'Tiket tidak ditemukan.' });
+
+    await auditRepo.appendAudit({
+      category: 'support',
+      actorId: admin.id,
+      actorName: admin.name,
+      actorRole: 'admin',
+      action: 'Updated Support Ticket',
+      target: updated.ref,
+      targetId: updated.id,
+      details: `Updated ticket fields: ${Object.keys(patch).join(', ')} (pipeline=${updated.pipelineStatus}).`,
+    });
+
+    res.setHeader('Cache-Control', 'private, no-store');
+    return res.json({ ticket: updated });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.post('/api/admin/tickets/:ref/reply', requireAuth, requireAdmin, async (req: AuthedRequest, res, next) => {
+  try {
+    const admin = req.authUser!;
+    const ref = String(req.params.ref);
+    const thread = await guestSupportRepo.findThreadByRef(ref);
+    if (!thread) return res.status(404).json({ error: 'Tiket tidak ditemukan.' });
+    if (!isPlainObject(req.body)) {
+      return res.status(400).json({ error: 'Isi permintaan harus berupa objek JSON.' });
+    }
+    const rawBody =
+      typeof req.body.body === 'string'
+        ? req.body.body
+        : typeof req.body.message === 'string'
+          ? req.body.message
+          : '';
+    if (!rawBody.trim() || [...rawBody].length > 4000) {
+      return res.status(400).json({ error: 'Isi balasan wajib diisi (maksimal 4000 karakter).' });
+    }
+    const cleanBody = redactSecrets(rawBody.trim(), 4000);
+    if (!cleanBody) {
+      return res.status(400).json({ error: 'Isi balasan wajib diisi.' });
+    }
+
+    await guestSupportRepo.appendMessage(thread.id, {
+      senderId: admin.id,
+      senderName: admin.name,
+      senderRole: 'admin',
+      body: cleanBody,
+    });
+    await guestSupportRepo.markRead(thread.id, admin.id);
+
+    await auditRepo.appendAudit({
+      category: 'support',
+      actorId: admin.id,
+      actorName: admin.name,
+      actorRole: 'admin',
+      action: 'Replied to Support Ticket',
+      target: thread.ref,
+      targetId: thread.id,
+      details: 'Sent admin reply to support ticket.',
+    });
+
+    const ticket = await guestSupportRepo.getAdminTicketDetail(ref, admin.id);
+    res.setHeader('Cache-Control', 'private, no-store');
+    return res.json({ ticket });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.post('/api/admin/tickets/:ref/notes', requireAuth, requireAdmin, async (req: AuthedRequest, res, next) => {
+  try {
+    const admin = req.authUser!;
+    const rl = checkRateLimit(`admin-ticket-note:${admin.id}`, 60, 5 * 60 * 1000);
+    if (!rl.allowed) {
+      res.setHeader('Retry-After', String(rl.retryAfterSeconds));
+      return res.status(429).json({
+        error: `Terlalu banyak catatan internal dalam waktu singkat. Coba lagi dalam ${rl.retryAfterSeconds} detik.`,
+        retryAfterSeconds: rl.retryAfterSeconds,
+      });
+    }
+    const ref = String(req.params.ref);
+    const thread = await guestSupportRepo.findThreadByRef(ref);
+    if (!thread) return res.status(404).json({ error: 'Tiket tidak ditemukan.' });
+    if (!isPlainObject(req.body)) {
+      return res.status(400).json({ error: 'Isi permintaan harus berupa objek JSON.' });
+    }
+    const rawBody = typeof req.body.body === 'string' ? req.body.body : '';
+    if (!rawBody.trim() || [...rawBody].length > 4000) {
+      return res.status(400).json({ error: 'Catatan internal wajib diisi (maksimal 4000 karakter).' });
+    }
+    const cleanBody = redactSecrets(rawBody.trim(), 4000);
+    if (!cleanBody) {
+      return res.status(400).json({ error: 'Catatan internal wajib diisi.' });
+    }
+
+    const note = await guestSupportRepo.addInternalNote(thread.id, {
+      authorId: admin.id,
+      authorName: admin.name,
+      body: cleanBody,
+    });
+
+    await auditRepo.appendAudit({
+      category: 'support',
+      actorId: admin.id,
+      actorName: admin.name,
+      actorRole: 'admin',
+      action: 'Added Ticket Internal Note',
+      target: thread.ref,
+      targetId: thread.id,
+      details: `Added internal note (${note.id}).`,
+    });
+
+    res.setHeader('Cache-Control', 'private, no-store');
+    return res.status(201).json({ note });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.post('/api/admin/tickets/:ref/link-user', requireAuth, requireAdmin, async (req: AuthedRequest, res, next) => {
+  try {
+    const admin = req.authUser!;
+    const rl = checkRateLimit(`admin-ticket-link:${admin.id}`, 30, 5 * 60 * 1000);
+    if (!rl.allowed) {
+      res.setHeader('Retry-After', String(rl.retryAfterSeconds));
+      return res.status(429).json({
+        error: `Terlalu banyak permintaan penautan tiket. Coba lagi dalam ${rl.retryAfterSeconds} detik.`,
+        retryAfterSeconds: rl.retryAfterSeconds,
+      });
+    }
+    const ref = String(req.params.ref);
+    const thread = await guestSupportRepo.findThreadByRef(ref);
+    if (!thread) return res.status(404).json({ error: 'Tiket tidak ditemukan.' });
+    if (!isPlainObject(req.body)) {
+      return res.status(400).json({ error: 'Isi permintaan harus berupa objek JSON.' });
+    }
+
+    const { unlink, userId, nim, email } = req.body as {
+      unlink?: unknown;
+      userId?: unknown;
+      nim?: unknown;
+      email?: unknown;
+    };
+
+    if (unlink === true) {
+      const updated = await guestSupportRepo.linkTicketUser(ref, null, admin.id);
+      await auditRepo.appendAudit({
+        category: 'support',
+        actorId: admin.id,
+        actorName: admin.name,
+        actorRole: 'admin',
+        action: 'Unlinked Ticket User',
+        target: thread.ref,
+        targetId: thread.id,
+        details: 'Unlinked user from support ticket.',
+      });
+      res.setHeader('Cache-Control', 'private, no-store');
+      return res.json({ ticket: updated });
+    }
+
+    const cleanUserId = typeof userId === 'string' && userId.trim() ? userId.trim() : undefined;
+    const cleanNim = typeof nim === 'string' && nim.trim() ? normalizeNim(nim) : undefined;
+    const cleanEmail = typeof email === 'string' && email.trim() ? email.trim().toLowerCase() : undefined;
+
+    if (!cleanUserId && !cleanNim && !cleanEmail) {
+      return res.status(400).json({ error: 'Masukkan NIM, email, atau userId, atau pilih unlink: true.' });
+    }
+
+    const matches = await usersRepo.findUsersForTicketLink({
+      userId: cleanUserId,
+      nim: cleanNim,
+      email: cleanEmail,
+    });
+    if (matches.length === 0) {
+      return res.status(404).json({ error: 'Akun pengguna tidak ditemukan.' });
+    }
+    if (matches.length > 1) {
+      return res.status(409).json({
+        error: 'Pencarian cocok dengan lebih dari satu akun pengguna (ambigu).',
+        code: 'AMBIGUOUS_USER_MATCH',
+      });
+    }
+
+    const targetUser = matches[0];
+    const updated = await guestSupportRepo.linkTicketUser(ref, targetUser.id, admin.id);
+
+    await auditRepo.appendAudit({
+      category: 'support',
+      actorId: admin.id,
+      actorName: admin.name,
+      actorRole: 'admin',
+      action: 'Linked Ticket to User',
+      target: thread.ref,
+      targetId: targetUser.id,
+      details: `Linked support ticket ${thread.ref} to user ${targetUser.id} (${targetUser.role}).`,
+    });
+
+    res.setHeader('Cache-Control', 'private, no-store');
+    return res.json({ ticket: updated });
+  } catch (err) {
+    next(err);
+  }
+});
 
 // Centralized error handler (sanitizes unexpected DB errors so internals never leak)
 app.use('/api', (err: unknown, _req: Request, res: Response, _next: NextFunction) => {

@@ -35,7 +35,7 @@ import {
   UserRole,
 } from '../types/lms';
 import { resolvePathDeepLink, resolveRouteRedirect } from '../shared/navigation';
-import { isStepUpValid } from '../shared/impersonation';
+import { isStepUpValid, shouldAutoOpenWelcomeTour } from '../shared/impersonation';
 import {
   ApiError,
   AuditCategory,
@@ -727,9 +727,9 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setAuthUser(data.user);
         setSessionExpiresAt(data.sessionExpiresAt ?? null);
         setSessionExpired(false);
-        if (!nextImp && !data.user.welcomeTourSeen && data.user.role !== 'admin') {
+        if (shouldAutoOpenWelcomeTour({ user: data.user, impersonation: nextImp })) {
           setTourOpen(true);
-        } else if (nextImp) {
+        } else if (nextImp?.active) {
           setTourOpen(false);
         }
         if (data.user.mustChangePassword) {
@@ -972,7 +972,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         clearDomainState();
       } else {
         await refreshWorkspace();
-        if (!data.user.welcomeTourSeen && data.user.role !== 'admin') setTourOpen(true);
+        if (shouldAutoOpenWelcomeTour({ user: data.user, impersonation: null })) setTourOpen(true);
         const next = new URLSearchParams(window.location.search).get('next');
         const liveMatch = next?.match(/^\/app\/kelas-terjadwal\/([^/?#]+)\/([^/?#]+)/);
         if (liveMatch) {
@@ -1023,7 +1023,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         clearDomainState();
       } else {
         await refreshWorkspace();
-        if (!data.user.welcomeTourSeen && data.user.role !== 'admin') setTourOpen(true);
+        if (shouldAutoOpenWelcomeTour({ user: data.user, impersonation: null })) setTourOpen(true);
         setRoute({ view: 'beranda' });
       }
       pushToast(`Workspace initialized · Signed in as ${data.user.name}`, 'success');

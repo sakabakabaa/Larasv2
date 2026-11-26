@@ -798,14 +798,37 @@ export const chatThreadReads = pgTable(
 export const guestSupportThreads = pgTable('guest_support_threads', {
   id: text('id').primaryKey(),
   ref: text('ref').notNull().unique(),
-  tokenHash: text('token_hash').notNull(),
-  nimHash: text('nim_hash').notNull(),
-    ipHash: text('ip_hash'),
+  tokenHash: text('token_hash'),
+  nimHash: text('nim_hash'),
+  ipHash: text('ip_hash'),
   studentId: text('student_id').references(() => users.id, { onDelete: 'set null' }),
   status: text('status').notNull().default('open'),
   verifiedBy: text('verified_by'),
+  source: text('source').notNull().default('guest'),
+  pipelineStatus: text('pipeline_status').notNull().default('baru'),
+  assigneeId: text('assignee_id').references(() => users.id, { onDelete: 'set null' }),
+  category: text('category'),
+  subject: text('subject'),
+  priority: text('priority').notNull().default('normal'),
+  slaDueAt: timestamp('sla_due_at', { withTimezone: true }),
+  firstResponseAt: timestamp('first_response_at', { withTimezone: true }),
+  resolvedAt: timestamp('resolved_at', { withTimezone: true }),
+  linkedUserId: text('linked_user_id').references(() => users.id, { onDelete: 'set null' }),
+  linkedByAdminId: text('linked_by_admin_id').references(() => users.id, { onDelete: 'set null' }),
   ...timestamps,
-}, (table) => [index('guest_support_threads_student_id_idx').on(table.studentId), index('guest_support_threads_nim_hash_idx').on(table.nimHash), check('guest_support_threads_status_check', sql`${table.status} IN ('open', 'held', 'resolved')`)]);
+}, (table) => [
+  index('guest_support_threads_student_id_idx').on(table.studentId),
+  index('guest_support_threads_nim_hash_idx').on(table.nimHash),
+  index('guest_support_threads_pipeline_status_idx').on(table.pipelineStatus),
+  index('guest_support_threads_assignee_id_idx').on(table.assigneeId),
+  index('guest_support_threads_linked_user_id_idx').on(table.linkedUserId),
+  index('guest_support_threads_source_idx').on(table.source),
+  index('guest_support_threads_sla_due_at_idx').on(table.slaDueAt),
+  check('guest_support_threads_status_check', sql`${table.status} IN ('open', 'held', 'resolved')`),
+  check('guest_support_threads_source_check', sql`${table.source} IN ('guest', 'in_app')`),
+  check('guest_support_threads_pipeline_status_check', sql`${table.pipelineStatus} IN ('baru', 'ditangani', 'menunggu_pengguna', 'selesai')`),
+  check('guest_support_threads_priority_check', sql`${table.priority} IN ('low', 'normal', 'high', 'urgent')`),
+]);
 
 export const guestSupportMessages = pgTable('guest_support_messages', {
   id: text('id').primaryKey(),
@@ -818,7 +841,7 @@ export const guestSupportMessages = pgTable('guest_support_messages', {
   actedByAdminId: text('acted_by_admin_id'),
   actedByAdminName: text('acted_by_admin_name'),
   ...timestamps,
-}, (table) => [index('guest_support_messages_thread_id_idx').on(table.threadId), check('guest_support_messages_sender_role_check', sql`${table.senderRole} IN ('guest', 'lecturer', 'admin')`)]);
+}, (table) => [index('guest_support_messages_thread_id_idx').on(table.threadId), check('guest_support_messages_sender_role_check', sql`${table.senderRole} IN ('guest', 'lecturer', 'dosen', 'mahasiswa', 'admin')`)]);
 
 export const guestSupportReads = pgTable('guest_support_reads', {
   id: text('id').primaryKey(),
@@ -827,6 +850,18 @@ export const guestSupportReads = pgTable('guest_support_reads', {
   lastReadAt: timestamp('last_read_at', { withTimezone: true }).notNull().defaultNow(),
   ...timestamps,
 }, (table) => [uniqueIndex('guest_support_reads_thread_lecturer_uq').on(table.threadId, table.lecturerId)]);
+
+export const supportInternalNotes = pgTable('support_internal_notes', {
+  id: text('id').primaryKey(),
+  ticketId: text('ticket_id').notNull().references(() => guestSupportThreads.id, { onDelete: 'cascade' }),
+  authorId: text('author_id').references(() => users.id, { onDelete: 'set null' }),
+  authorName: text('author_name').notNull(),
+  body: text('body').notNull(),
+  ...timestamps,
+}, (table) => [
+  index('support_internal_notes_ticket_id_idx').on(table.ticketId),
+  index('support_internal_notes_created_at_idx').on(table.createdAt),
+]);
 
 export const supportEvents = pgTable('support_events', {
   id: text('id').primaryKey(),

@@ -7,7 +7,7 @@ const hasCredentialSignal = (value: string) => {
   return [...candidate].length >= 8 && /\p{L}/u.test(candidate) && (/[\p{N}]/u.test(candidate) || /[^\p{L}\p{N}\s.,;!?]/u.test(candidate));
 };
 
-export function redactSecrets(body: string): string {
+export function redactSecrets(body: string, maxLen = 1000): string {
   let normalized = body.normalize('NFKC').replace(/[\u00AD\u200B-\u200F\u202A-\u202E\u2060\uFEFF]/g, '');
   normalized = normalized.replace(/(?:\p{L}[ .-]){4,}\p{L}/gu, (value) => {
     const compact = value.replace(/[ .-]/g, '');
@@ -26,13 +26,13 @@ export function redactSecrets(body: string): string {
   });
   redacted = redacted.replace(/(?<![\p{L}\p{N}_])(?!(?:19|20)\d{2}(?!\d))(?!(?:[01]?\d|2[0-3]):[0-5]\d\b)\d{4,8}\b/gu, '[dihapus]');
   redacted = redacted.replace(/(?<![\p{L}\p{N}_])[\p{L}\p{N}._~+/-]{20,}(?![\p{L}\p{N}_])/gu, (candidate) => /\p{L}/u.test(candidate) && /\p{N}/u.test(candidate) ? '[dihapus]' : candidate);
-  if ([...redacted].length <= 1000) return redacted;
+  if ([...redacted].length <= maxLen) return redacted;
   const points = [...redacted];
-  const truncated = points.slice(0, 1000).join('');
+  const truncated = points.slice(0, maxLen).join('');
   const marker = '[dihapus]';
   if (truncated.includes(marker)) return truncated;
   for (let length = marker.length - 1; length > 0; length -= 1) {
-    if (truncated.endsWith(marker.slice(0, length))) return points.slice(0, 1000 - length).join('') + marker;
+    if (truncated.endsWith(marker.slice(0, length))) return points.slice(0, maxLen - length).join('') + marker;
   }
   return truncated;
 }

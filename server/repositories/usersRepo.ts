@@ -1,4 +1,4 @@
-import { eq, sql } from 'drizzle-orm';
+import { eq, or, sql } from 'drizzle-orm';
 import { getDb } from '../db/client.ts';
 import { appMeta, users } from '../db/schema.ts';
 import { ADMIN_BOOTSTRAP_MIN_PASSWORD_LEN, getServerConfig } from '../config.ts';
@@ -383,6 +383,33 @@ export async function findStudentByNim(nim: string): Promise<ServerUser | null> 
   return row ? mapUserRow(row) : null;
 }
 
+export async function findUsersForTicketLink(params: {
+  userId?: string;
+  nim?: string;
+  email?: string;
+}): Promise<ServerUser[]> {
+  const db = getDb();
+  const clauses = [];
+  if (params.userId?.trim()) {
+    clauses.push(eq(users.id, params.userId.trim()));
+  }
+  if (params.nim?.trim()) {
+    const cleanNim = params.nim.trim().toLowerCase();
+    clauses.push(sql`lower(${users.nim}) = ${cleanNim}`);
+  }
+  if (params.email?.trim()) {
+    const cleanEmail = params.email.trim().toLowerCase();
+    clauses.push(sql`lower(${users.email}) = ${cleanEmail}`);
+  }
+  if (clauses.length === 0) return [];
+  const rows = await db
+    .select()
+    .from(users)
+    .where(or(...clauses))
+    .limit(10);
+  return rows.map(mapUserRow);
+}
+
 export async function listAllUsers(): Promise<ServerUser[]> {
   const db = getDb();
   const rows = await db.select().from(users);
@@ -481,7 +508,7 @@ export async function updateUserSettings(
     recoveryPromptDismissed?: boolean;
     welcomeTourSeen?: boolean;
   }
-): Promise<{ user: ServerUser; recoveryEmailChanged: boolean } | null> {
+): Promise<{ user: ServerUser; recoveryEmailChanged: boolean; changedFields: string[] } | null> {
   const db = getDb();
   const [existing] = await db.select().from(users).where(eq(users.id, userId)).limit(1);
   if (!existing) return null;
@@ -490,12 +517,18 @@ export async function updateUserSettings(
     updatedAt: new Date(),
   };
   let recoveryEmailChanged = false;
+  const changedFields: string[] = [];
 
-  if (typeof patch.name === 'string' && patch.name.trim()) {
+  if (typeof patch.name === 'string' && patch.name.trim() && patch.name.trim() !== existing.name) {
     updateSet.name = patch.name.trim();
+    changedFields.push('name');
   }
-  if (patch.language === 'id' || patch.language === 'en' || patch.language === 'de') {
+  if (
+    (patch.language === 'id' || patch.language === 'en' || patch.language === 'de') &&
+    patch.language !== existing.language
+  ) {
     updateSet.language = patch.language;
+    changedFields.push('language');
   }
   if (patch.recoveryEmail !== undefined) {
     const nextEmail = patch.recoveryEmail ? patch.recoveryEmail.trim().toLowerCase() : null;
@@ -505,13 +538,22 @@ export async function updateUserSettings(
       // Changing recovery email always resets verification until confirmed by link
       updateSet.recoveryEmailVerified = false;
       recoveryEmailChanged = Boolean(nextEmail);
+      changedFields.push('recoveryEmail');
     }
   }
-  if (typeof patch.recoveryPromptDismissed === 'boolean') {
+  if (
+    typeof patch.recoveryPromptDismissed === 'boolean' &&
+    patch.recoveryPromptDismissed !== existing.recoveryPromptDismissed
+  ) {
     updateSet.recoveryPromptDismissed = patch.recoveryPromptDismissed;
+    changedFields.push('recoveryPromptDismissed');
   }
-  if (typeof patch.welcomeTourSeen === 'boolean') {
+  if (
+    typeof patch.welcomeTourSeen === 'boolean' &&
+    patch.welcomeTourSeen !== existing.welcomeTourSeen
+  ) {
     updateSet.welcomeTourSeen = patch.welcomeTourSeen;
+    changedFields.push('welcomeTourSeen');
   }
 
   const [row] = await db
@@ -519,5 +561,5 @@ export async function updateUserSettings(
     .set(updateSet)
     .where(eq(users.id, userId))
     .returning();
-  return row ? { user: mapUserRow(row), recoveryEmailChanged } : null;
+  return row ? { user: mapUserRow(row), recoveryEmailChanged, changedFields } : null;
 }
