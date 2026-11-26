@@ -56,7 +56,7 @@ Legend: `[x]` present, `[~]` partial, `[ ]` not done. Update this file in the sa
 - [x] Alt text and issue checker (shared client and server)
 - [x] Server refuses publish with must-fix issues
 - [x] German main text plus optional Indonesian subtitle, per element and per activity switch
-- [x] Draft merge on conflict
+- [x] Draft merge on conflict (client sends `baseRevision` and `baseElements`, deletion-aware merge, 409 resolution UI)
 - [x] Version restore routes
 - [x] Document import (pasted text and base64 .txt/.md; text only, .docx not supported because no docx dependency is in node_modules)
 
@@ -78,21 +78,21 @@ Legend: `[x]` present, `[~]` partial, `[ ]` not done. Update this file in the sa
 
 ### 9. Files and RPS
 - [~] Files repo, extraction fields, versions in UI, `rps` route
-- [x] Soft delete and restore
-- [x] AI retrieval limited to course context files, with sources shown
+- [x] Soft delete, restore, and audited permanent delete (trashed files stay visible only to owning lecturer Trash, hidden from students and AI)
+- [x] AI retrieval limited to course context files, with included-only sources and untrusted-data prompt delimiters
 - [x] RPS diff accept or reject, CPL/CPMK coverage view
 
 ### 10. Analytics, export, QA
 - [x] Server analytics with 5 min cache
-- [x] Research CSV export (pseudonymous with HMAC key, audited)
-- [x] Required secrets refuse start in production
+- [x] Research CSV export (UI downloads via `/api/courses/:courseId/research-export.csv`, HMAC-pseudonymous with dedicated `RESEARCH_EXPORT_KEY`, formula-safe, audited)
+- [x] Required secrets refuse start in production (including `RESEARCH_EXPORT_KEY`)
 - [x] Integration suite on a fresh database
 - [x] Repo-wide check: role and ownership on every endpoint, no secrets in logs (see docs/security-audit.md)
 
 ## UI-first prompts
 
 - [x] A. Simplified navigation (Beranda, Kelas, Tugas, Berkas, Inbox icon, Asisten panel, Wawasan in user menu), old routes redirect
-- [x] B. Typed data layer `src/data/api/` with mock and `?mock=` switches, no direct `seedData` imports or raw `fetch(` outside `src/data/api/`
+- [x] B. Typed data layer `src/data/api/` with mock and DEV-only `?mock=` switches, shared `rawTextRequest`/`rawApiRequest` transport, background SWR 401/403 surfacing, no direct `seedData` imports or raw `fetch(` outside `src/data/api/`
 - [x] C. Shared state components and the unhappy states for six flows
 
 ## Theme prompt

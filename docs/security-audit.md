@@ -68,6 +68,8 @@ Audited `server.ts` route registrations on 2026-11-26. Route-level auth and role
 | `POST /api/courses/:courseId/files` | Required | Lecturer | Course owner or enrolled member in handler | Pass |
 | `PATCH /api/files/:fileId` | Required | Lecturer | Resource ownership or membership in handler | Pass |
 | `DELETE /api/files/:fileId` | Required | Lecturer | Resource ownership or membership in handler | Pass |
+| `DELETE /api/files/:fileId/permanent` | Required | Lecturer | Resource ownership and trashed-only guard in handler | Pass |
+| `POST /api/files/:fileId/restore` | Required | Lecturer | Resource ownership or membership in handler | Pass |
 | `POST /api/files/empty-trash` | Required | Lecturer | Caller / role scope in handler | Pass |
 | `GET /api/files/:fileId/download-url` | Required | Handler checks role | Resource ownership or membership in handler | Pass |
 | `GET /api/files/signed/:token` | Capability token | N/A | Unforgeable token scope | Pass |
@@ -108,5 +110,7 @@ Audited `server.ts` route registrations on 2026-11-26. Route-level auth and role
 
 - `/api/health`, static discovery routes, password bootstrap/login/recovery/verification, public assignment links, signed download links, and guest support routes are intentionally unauthenticated. They use public health data, one-time/capability tokens, or guest-specific validation and rate controls where applicable.
 - `/api/roster/users` and `/api/roster/status` scope returned users to students enrolled in and lecturers of the caller's courses; remaining `/api/roster/*` endpoints require lecturer role and check `courseId` ownership when supplied.
-- Analytics and research export are limited to the owning lecturer's course. Each export creates a `grades` audit row before the response is sent. CSV student IDs are stable SHA-256 pseudonyms; names, emails, and NIMs are excluded.
+- Analytics and research export are limited to the owning lecturer's course, and the UI downloads research CSV/JSON exports through `/api/courses/:courseId/research-export.csv`. Each export creates a `grades` audit row before the response is sent. CSV student IDs use HMAC-SHA-256 pseudonyms keyed strictly with `RESEARCH_EXPORT_KEY` (required in production), exclude names/emails/NIMs, and neutralize formula-injection cells (including leading tabs, carriage returns, or spaces before `= + - @`).
+- Soft-deleted course files remain visible (with `trashed: true`) only to the owning lecturer in `/api/workspace` and `/api/courses/:courseId/files`, while remaining hidden from students, download URLs, and AI retrieval; `DELETE /api/files/:fileId/permanent` hard-deletes only already-trashed files owned by the caller, removes the storage object, and writes a `support` audit row.
+- `POST /api/ai/student-help` wraps course material and student input inside untrusted-data delimiters with an explicit instruction not to override system rules, and returns in `sources` only the files actually included in the prompt context.
 - Analytics are cached in process for five minutes by course and role. Data can remain stale for up to five minutes after writes; TTL expiry is the invalidation mechanism.
