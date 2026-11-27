@@ -126,7 +126,9 @@ Do **not** wrap the following in `t()`:
 - **German DaF learning content:** German lesson texts, reading passages, vocabulary, grammar examples, exercise prompts, and demo seed data (`src/data/*`, `*seed*`).
 - **User-generated content:** student submissions, lecturer grading comments, annotations, support/chat message bodies, uploaded filenames.
 - **Technical identifiers & formats:** NIMs, emails, ISO timestamps, URLs, API paths, HTTP verbs, CSS classes, `data-testid` attributes, storage keys, `console.*` logs, and standard acronyms (`NIM`, `RPS`, `CPL`, `CPMK`, `CSV`, `PDF`, `AI`).
-- **Do not touch `src/shared/navigation.ts` labels** until the dedicated navigation batch updates `server/__tests__/navigation.test.ts` together with the sidebar.
+- **Navigation labels use a `labelKey` pattern.** Items in `src/shared/navigation.ts` carry a catalog `labelKey` (a `TranslationKey`) that is translated at render time. The Indonesian `label` stays next to it only for tests and must equal the `id` catalog value. `server/__tests__/i18nNavigation.test.ts` enforces that.
+  - When you add a navigation item: add its `labelKey` to both `en.ts` and `id.ts`, and keep `label` identical to the `id` catalog value.
+  - Never translate the `id`, `route`, or `badgeKey` fields.
 
 ---
 

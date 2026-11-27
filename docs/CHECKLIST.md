@@ -272,6 +272,9 @@ Guide: [I18N-GUIDE.md](I18N-GUIDE.md)
 - [x] Conventions & migration guide (`docs/I18N-GUIDE.md`)
 - [x] Pilot migration (`LoginPage`, `ThemeToggle`, `Toast`, `src/components/states/*`, `LanguageSwitcher` — 0 scanner findings)
 - [x] Navigation labels (`src/shared/navigation.ts` + `navigation.test.ts`), sidebar/header user menu, command palette
+- [x] Batch 2: settings, help and audit screens (`SettingsHelpAuditViews` settings/help/audit views, `CourseAuditTab`, `SupportInboxView`), with `ErrorBoundary`, `LarasLogo` alt/aria and `utils/saveError.ts`
+- [x] Batch 2: chat (`FloatingChatWidget`, `MessagingDock`, `chat/ChatConversationBody`, `chat/LinkedInChatWindow`, `chat/chatShared`) and `AssistantDrawer`
+- [x] Batch 2: account guards (`AccountGuards` forced password change and recovery email prompt, `RevertCredentialPage`)
 - [ ] Shared dialogs, forms, and `FloatingChatWidget`
 - [ ] Lecturer screens (Beranda, Kelas, Tugas & grading workspace, Berkas, Activity builder, Live class, Jadwal, Analitik, Research, Asisten)
 - [ ] Student screens (Beranda, Kelas, Tugas, Latihan, Live class participant, Berkas)

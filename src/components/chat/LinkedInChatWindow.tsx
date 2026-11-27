@@ -9,6 +9,7 @@ import {
   X,
 } from 'lucide-react';
 import type { ChatAttachment, ChatThreadView } from '../../data/api';
+import { useT } from '../../i18n';
 import { ChatConversationBody } from './ChatConversationBody';
 import {
   DockedWindowState,
@@ -63,6 +64,7 @@ export const LinkedInChatWindow: React.FC<LinkedInChatWindowProps> = ({
   onOpenCourse,
   onToastError,
 }) => {
+  const t = useT();
   const { minimized, expanded } = windowState;
 
   const sizeClasses = minimized
@@ -73,7 +75,7 @@ export const LinkedInChatWindow: React.FC<LinkedInChatWindowProps> = ({
 
   return (
     <section
-      aria-label={`Percakapan dengan ${thread.title}`}
+      aria-label={t('chat.window.label', { title: thread.title })}
       className={`pointer-events-auto ${sizeClasses} bg-[var(--bg-surface)] border border-b-0 border-[var(--border-subtle)] rounded-t-xl shadow-lg flex flex-col overflow-hidden transition-[opacity,transform] duration-150`}
     >
       {/* Docked Window Header */}
@@ -86,7 +88,11 @@ export const LinkedInChatWindow: React.FC<LinkedInChatWindowProps> = ({
           type="button"
           onClick={onToggleMinimize}
           aria-expanded={!minimized}
-          aria-label={minimized ? `Buka obrolan ${thread.title}` : `Minimalkan obrolan ${thread.title}`}
+          aria-label={
+            minimized
+              ? t('chat.window.openThread', { title: thread.title })
+              : t('chat.window.minimizeThread', { title: thread.title })
+          }
           className={`flex-1 min-w-0 flex items-center gap-2 text-left rounded-lg py-0.5 -ml-0.5 pl-0.5 hover:bg-[var(--bg-surface-2)]/70 transition-colors ${FOCUS_RING}`}
         >
           <span
@@ -106,7 +112,7 @@ export const LinkedInChatWindow: React.FC<LinkedInChatWindowProps> = ({
             {online && (
               <span
                 className="absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full bg-[var(--semantic-success-solid)] ring-2 ring-[var(--bg-surface)]"
-                title="Aktif sekarang"
+                title={t('chat.presence.activeNow')}
               />
             )}
           </span>
@@ -125,9 +131,9 @@ export const LinkedInChatWindow: React.FC<LinkedInChatWindowProps> = ({
             {!minimized && (
               <span className="block text-[10.5px] text-[var(--text-ink-3)] truncate">
                 {typingUsers.length > 0
-                  ? 'Sedang mengetik…'
+                  ? t('chat.presence.typing')
                   : online
-                  ? `Aktif · ${thread.subtitle}`
+                  ? t('chat.presence.activeSubtitle', { subtitle: thread.subtitle })
                   : thread.subtitle}
               </span>
             )}
@@ -139,8 +145,12 @@ export const LinkedInChatWindow: React.FC<LinkedInChatWindowProps> = ({
             <button
               type="button"
               onClick={onToggleExpand}
-              title={expanded ? 'Perkecil jendela' : 'Perluas jendela'}
-              aria-label={expanded ? `Perkecil obrolan ${thread.title}` : `Perluas obrolan ${thread.title}`}
+              title={expanded ? t('chat.window.shrink') : t('chat.window.expand')}
+              aria-label={
+                expanded
+                  ? t('chat.window.shrinkThread', { title: thread.title })
+                  : t('chat.window.expandThread', { title: thread.title })
+              }
               className={`w-7 h-7 rounded-lg inline-flex items-center justify-center text-[var(--text-ink-3)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] transition-colors ${FOCUS_RING}`}
             >
               {expanded ? (
@@ -153,8 +163,12 @@ export const LinkedInChatWindow: React.FC<LinkedInChatWindowProps> = ({
           <button
             type="button"
             onClick={onToggleMinimize}
-            title={minimized ? 'Buka jendela' : 'Minimalkan jendela'}
-            aria-label={minimized ? `Buka obrolan ${thread.title}` : `Minimalkan obrolan ${thread.title}`}
+            title={minimized ? t('chat.window.open') : t('chat.window.minimize')}
+            aria-label={
+            minimized
+              ? t('chat.window.openThread', { title: thread.title })
+              : t('chat.window.minimizeThread', { title: thread.title })
+          }
             className={`w-7 h-7 rounded-lg inline-flex items-center justify-center text-[var(--text-ink-3)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] transition-colors ${FOCUS_RING}`}
           >
             {minimized ? (
@@ -166,8 +180,8 @@ export const LinkedInChatWindow: React.FC<LinkedInChatWindowProps> = ({
           <button
             type="button"
             onClick={onClose}
-            title="Tutup obrolan"
-            aria-label={`Tutup obrolan ${thread.title}`}
+            title={t('chat.window.close')}
+            aria-label={t('chat.window.closeThread', { title: thread.title })}
             className={`w-7 h-7 rounded-lg inline-flex items-center justify-center text-[var(--text-ink-3)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] transition-colors ${FOCUS_RING}`}
           >
             <X className="w-4 h-4" aria-hidden="true" />

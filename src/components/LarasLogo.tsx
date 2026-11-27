@@ -1,4 +1,5 @@
 import React from 'react';
+import { useT } from '../i18n';
 
 interface LarasLogoProps {
   variant?: 'full' | 'icon';
@@ -31,6 +32,8 @@ export const LarasLogo: React.FC<LarasLogoProps> = ({
   showTagline = true,
   className = '',
 }) => {
+  const t = useT();
+  const logoLabel = t('brand.logoLabel');
   const markPx = MARK_PX[size];
   const onDarkBrand = tone === 'dark' || tone === 'mono-white';
 
@@ -94,7 +97,7 @@ export const LarasLogo: React.FC<LarasLogoProps> = ({
   const lockup = (
     <img
       src={LOCKUP_SRC}
-      alt="LARAS Academic Workspace"
+      alt={logoLabel}
       style={{ height: LOCKUP_PX[size], width: 'auto' }}
       className="shrink-0"
       draggable={false}
@@ -104,7 +107,7 @@ export const LarasLogo: React.FC<LarasLogoProps> = ({
   let body: React.ReactNode;
   if (onDarkBrand) {
     body = (
-      <span role="img" aria-label="LARAS Academic Workspace">
+      <span role="img" aria-label={logoLabel}>
         <Markless light />
       </span>
     );
@@ -118,7 +121,7 @@ export const LarasLogo: React.FC<LarasLogoProps> = ({
         <span
           className="hidden dark:inline-flex"
           role="img"
-          aria-label="LARAS Academic Workspace"
+          aria-label={logoLabel}
         >
           <Markless light />
         </span>

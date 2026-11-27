@@ -1,21 +1,23 @@
 import type { ChatAttachment, ChatMessage, ChatThreadView } from '../../data/api';
+import type { TKey } from '../../i18n';
+import { t } from '../../i18n/store';
 
 export const QUICK_REACTIONS = ['👍', '❤️', '👏', '😂', '🎉', '🙏'] as const;
 
-export const EMOJI_GROUPS: { id: string; label: string; emojis: string[] }[] = [
+export const EMOJI_GROUPS: { id: string; labelKey: TKey; emojis: string[] }[] = [
   {
     id: 'umum',
-    label: 'Umum',
+    labelKey: 'chat.emoji.groupCommon',
     emojis: ['😊', '😄', '😅', '🙌', '👍', '👌', '🤝', '🙏', '❤️', '🔥', '✨', '🎉'],
   },
   {
     id: 'akademik',
-    label: 'Akademik',
+    labelKey: 'chat.emoji.groupAcademic',
     emojis: ['📚', '📝', '💻', '📊', '📈', '🎓', '📌', '✅', '⏳', '📅', '💡', '🔍'],
   },
   {
     id: 'apresiasi',
-    label: 'Apresiasi',
+    labelKey: 'chat.emoji.groupAppreciation',
     emojis: ['👏', '🌟', '🏆', '💯', '🚀', '💪', '🎯', '🫡', '😌', '🤔', '👀', '📣'],
   },
 ];
@@ -78,8 +80,8 @@ export function getInitials(label: string): string {
 
 export function formatIndonesianChatTime(raw: string): string {
   if (!raw) return '';
-  if (raw === 'Just now') return 'Baru saja';
-  return raw.replace(/^Today,\s*/i, '').replace(/^Yesterday,\s*/i, 'Kemarin, ');
+  if (raw === 'Just now') return t('chat.time.justNow');
+  return raw.replace(/^Today,\s*/i, '').replace(/^Yesterday,\s*/i, t('chat.time.yesterdayPrefix'));
 }
 
 export function isSafeImageAttachment(att?: ChatAttachment): boolean {
@@ -149,12 +151,12 @@ export function formatTypingSummary(typers: TypingUser[]): string {
   if (typers.length === 0) return '';
   if (typers.length === 1) {
     const firstName = typers[0].userName.split(/\s+/)[0] || typers[0].userName;
-    return `${firstName} sedang mengetik…`;
+    return t('chat.typing.one', { name: firstName });
   }
   if (typers.length === 2) {
     const a = typers[0].userName.split(/\s+/)[0];
     const b = typers[1].userName.split(/\s+/)[0];
-    return `${a} dan ${b} sedang mengetik…`;
+    return t('chat.typing.two', { first: a, second: b });
   }
-  return `${typers.length} orang sedang mengetik…`;
+  return t('chat.typing.many', { count: typers.length });
 }

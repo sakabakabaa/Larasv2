@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Download, RefreshCw, Shield } from 'lucide-react';
 import { useLMS } from '../context/LMSContext';
+import { useT } from '../i18n';
 import { Course } from '../types/lms';
 import { ApiError, AuditEntry, api, toApiError, unwrapResult } from '../data/api';
 import { downloadTextFile } from '../utils/formatters';
@@ -8,6 +9,7 @@ import { EmptyState, ErrorState, ForbiddenState, LoadingSkeleton } from './state
 
 export const CourseAuditTab: React.FC<{ course: Course }> = ({ course }) => {
   const { role, navigate, pushToast } = useLMS();
+  const t = useT();
   const [logs, setLogs] = useState<AuditEntry[]>([]);
   const [catFilter, setCatFilter] = useState<string>('all');
   const [loading, setLoading] = useState(true);
@@ -23,7 +25,7 @@ export const CourseAuditTab: React.FC<{ course: Course }> = ({ course }) => {
     } catch (err) {
       const apiErr = toApiError(err);
       setError(apiErr);
-      pushToast(apiErr.message || 'Gagal memuat log aktivitas kelas.', 'error');
+      pushToast(apiErr.message || t('courseAudit.loadFailed'), 'error');
     } finally {
       setLoading(false);
     }
@@ -46,7 +48,7 @@ export const CourseAuditTab: React.FC<{ course: Course }> = ({ course }) => {
       JSON.stringify(visibleLogs, null, 2),
       'application/json'
     );
-    pushToast('Log aktivitas kelas diekspor (JSON)', 'success');
+    pushToast(t('courseAudit.exported'), 'success');
   };
 
   return (
@@ -55,27 +57,27 @@ export const CourseAuditTab: React.FC<{ course: Course }> = ({ course }) => {
         <div>
           <h2 className="text-base font-semibold text-[var(--text-ink)] flex items-center gap-2">
             <Shield className="w-4 h-4 text-[var(--brand-text)]" aria-hidden="true" />
-            Log Aktivitas Kelas
+            {t('courseAudit.title')}
           </h2>
           <p className="text-xs text-[var(--text-ink-3)] mt-0.5">
-            Riwayat aktivitas baca-saja untuk {course.code} — {course.title}.
+            {t('courseAudit.subtitle', { code: course.code, title: course.title })}
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
           <select
-            aria-label="Filter kategori log aktivitas"
+            aria-label={t('courseAudit.filterAria')}
             value={catFilter}
             onChange={(e) => setCatFilter(e.target.value)}
             className="px-3 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-medium text-[var(--text-ink-2)]"
           >
-            <option value="all">Semua kategori</option>
-            <option value="grades">Nilai & Revisi</option>
-            <option value="live_class">Kelas Terjadwal</option>
-            <option value="ai">Alat AI Kelas</option>
-            <option value="roster">Mahasiswa & Kehadiran</option>
-            <option value="support">Laporan & Dukungan</option>
-            <option value="auth">Akses</option>
+            <option value="all">{t('audit.category.all')}</option>
+            <option value="grades">{t('courseAudit.cat.grades')}</option>
+            <option value="live_class">{t('courseAudit.cat.liveClass')}</option>
+            <option value="ai">{t('courseAudit.cat.ai')}</option>
+            <option value="roster">{t('courseAudit.cat.roster')}</option>
+            <option value="support">{t('courseAudit.cat.support')}</option>
+            <option value="auth">{t('courseAudit.cat.auth')}</option>
           </select>
           <button
             type="button"
@@ -83,7 +85,7 @@ export const CourseAuditTab: React.FC<{ course: Course }> = ({ course }) => {
             className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)]"
           >
             <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
-            Muat Ulang
+            {t('common.reload')}
           </button>
           <button
             type="button"
@@ -92,7 +94,7 @@ export const CourseAuditTab: React.FC<{ course: Course }> = ({ course }) => {
             className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[var(--brand-action)] text-white text-xs font-medium hover:bg-[var(--brand-action-hover)] disabled:opacity-50"
           >
             <Download className="w-3.5 h-3.5" aria-hidden="true" />
-            Ekspor JSON
+            {t('audit.exportJson')}
           </button>
         </div>
       </div>
@@ -100,26 +102,26 @@ export const CourseAuditTab: React.FC<{ course: Course }> = ({ course }) => {
       <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl overflow-hidden">
         {loading && logs.length === 0 ? (
           <div className="p-4">
-            <LoadingSkeleton variant="list" count={4} label="Memuat log aktivitas kelas..." />
+            <LoadingSkeleton variant="list" count={4} label={t('courseAudit.loading')} />
           </div>
         ) : error && logs.length === 0 ? (
           <div className="p-4">
-            <ErrorState error={error} contextLabel="log aktivitas kelas" onRetry={loadLogs} />
+            <ErrorState error={error} contextLabel={t('courseAudit.contextLabel')} onRetry={loadLogs} />
           </div>
         ) : visibleLogs.length === 0 ? (
           <div className="p-4">
             <EmptyState
               compact
               icon={Shield}
-              title="Belum ada aktivitas tercatat"
+              title={t('courseAudit.emptyTitle')}
               description={
                 catFilter === 'all'
-                  ? 'Aktivitas penilaian, kelas terjadwal, dan draf AI untuk kelas ini akan muncul di sini.'
-                  : 'Tidak ada catatan pada kategori yang dipilih.'
+                  ? t('courseAudit.emptyDescription')
+                  : t('courseAudit.emptyFiltered')
               }
               action={
                 catFilter !== 'all'
-                  ? { label: 'Tampilkan Semua', onClick: () => setCatFilter('all') }
+                  ? { label: t('courseAudit.showAll'), onClick: () => setCatFilter('all') }
                   : undefined
               }
             />
@@ -129,11 +131,11 @@ export const CourseAuditTab: React.FC<{ course: Course }> = ({ course }) => {
             <table className="w-full text-left text-xs">
               <thead className="bg-[var(--bg-surface-2)] border-b border-[var(--border-subtle)] text-[var(--text-ink-3)] uppercase tracking-wider text-[11px]">
                 <tr>
-                  <th className="py-3 px-4 font-medium">Waktu</th>
-                  <th className="py-3 px-4 font-medium">Kategori</th>
-                  <th className="py-3 px-4 font-medium">Aktor</th>
-                  <th className="py-3 px-4 font-medium">Aksi & Target</th>
-                  <th className="py-3 px-4 font-medium">Detail</th>
+                  <th className="py-3 px-4 font-medium">{t('audit.col.time')}</th>
+                  <th className="py-3 px-4 font-medium">{t('audit.col.category')}</th>
+                  <th className="py-3 px-4 font-medium">{t('audit.col.actor')}</th>
+                  <th className="py-3 px-4 font-medium">{t('audit.col.actionTarget')}</th>
+                  <th className="py-3 px-4 font-medium">{t('audit.col.details')}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[var(--border-subtle)]">

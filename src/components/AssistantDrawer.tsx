@@ -1,11 +1,13 @@
 import React, { useEffect, useMemo } from 'react';
 import { Sparkles, X } from 'lucide-react';
 import { useLMS } from '../context/LMSContext';
+import { useT } from '../i18n';
 import { AIStudioView } from './AIStudioView';
 import { StudentPracticeView } from './StudentPracticeView';
 
 export const AssistantDrawer: React.FC = () => {
   const { role, courses, assistantOpen, setAssistantOpen } = useLMS();
+  const t = useT();
 
   const studentAssistantEnabled = useMemo(
     () =>
@@ -42,7 +44,7 @@ export const AssistantDrawer: React.FC = () => {
       <aside
         role="dialog"
         aria-modal="true"
-        aria-label={role === 'dosen' ? 'Asisten AI Dosen' : 'Asisten AI Mahasiswa'}
+        aria-label={role === 'dosen' ? t('assistant.drawer.lecturerLabel') : t('assistant.drawer.studentLabel')}
         className="relative z-10 w-full max-w-2xl h-full bg-[var(--bg-canvas)] border-l border-[var(--border-subtle)] shadow-2xl flex flex-col overflow-hidden"
       >
         <div className="h-14 px-5 bg-[var(--bg-surface)] border-b border-[var(--border-subtle)] flex items-center justify-between gap-3 shrink-0">
@@ -51,18 +53,18 @@ export const AssistantDrawer: React.FC = () => {
               <Sparkles className="w-4 h-4" />
             </span>
             <div className="min-w-0">
-              <h2 className="text-sm font-bold text-[var(--text-ink)] truncate">Asisten</h2>
+              <h2 className="text-sm font-bold text-[var(--text-ink)] truncate">{t('assistant.drawer.title')}</h2>
               <p className="text-[11px] text-[var(--text-ink-3)] truncate">
                 {role === 'dosen'
-                  ? 'Semua hasil dibuat sebagai draf sampai Anda setujui'
-                  : 'Tanya materi kelas sesuai batas harian dari dosen'}
+                  ? t('assistant.drawer.lecturerHint')
+                  : t('assistant.drawer.studentHint')}
               </p>
             </div>
           </div>
           <button
             type="button"
             onClick={() => setAssistantOpen(false)}
-            aria-label="Tutup panel Asisten"
+            aria-label={t('assistant.drawer.close')}
             className="w-8 h-8 rounded-xl flex items-center justify-center text-[var(--text-ink-3)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] transition-colors"
           >
             <X className="w-4 h-4" />

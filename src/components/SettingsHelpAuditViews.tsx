@@ -92,9 +92,9 @@ export const UserSettingsView: React.FC<{
   if (!authUser) return null;
 
   const sections: { id: 'profile' | 'security' | 'sessions'; label: string }[] = [
-    { id: 'profile', label: 'Profile & Language' },
-    { id: 'security', label: 'Password & Security' },
-    { id: 'sessions', label: 'Active Session' },
+    { id: 'profile', label: t('settings.tab.profile') },
+    { id: 'security', label: t('settings.tab.security') },
+    { id: 'sessions', label: t('settings.tab.sessions') },
   ];
 
   const handleSaveProfile = async (e: React.FormEvent) => {
@@ -103,7 +103,7 @@ export const UserSettingsView: React.FC<{
     try {
       await updateUserSettings({ name, language, recoveryEmail });
     } catch (err) {
-      pushToast(err instanceof Error ? err.message : 'Failed to save settings.', 'error');
+      pushToast(err instanceof Error ? err.message : t('settings.saveFailed'), 'error');
     } finally {
       setSaving(false);
     }
@@ -114,7 +114,7 @@ export const UserSettingsView: React.FC<{
     try {
       await resendEmailVerification(purpose);
     } catch (err) {
-      pushToast(err instanceof Error ? err.message : 'Could not send verification link.', 'error');
+      pushToast(err instanceof Error ? err.message : t('settings.verifyFailed'), 'error');
     } finally {
       setSendingVerify(null);
     }
@@ -123,7 +123,7 @@ export const UserSettingsView: React.FC<{
   const handlePasswordSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (newPassword.length < 8) {
-      pushToast('New password must be at least 8 characters.', 'error');
+      pushToast(t('settings.passwordTooShort'), 'error');
       return;
     }
     try {
@@ -131,7 +131,7 @@ export const UserSettingsView: React.FC<{
       setCurrentPassword('');
       setNewPassword('');
     } catch (err) {
-      pushToast(err instanceof Error ? err.message : 'Could not change password.', 'error');
+      pushToast(err instanceof Error ? err.message : t('settings.passwordFailed'), 'error');
     }
   };
 
@@ -139,21 +139,21 @@ export const UserSettingsView: React.FC<{
     <div className="max-w-3xl mx-auto px-5 sm:px-8 pt-4 pb-10 space-y-6">
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold text-[var(--text-ink)] tracking-tight">Settings</h1>
+          <h1 className="text-2xl font-bold text-[var(--text-ink)] tracking-tight">{t('nav.item.settings')}</h1>
           <p className="text-xs font-medium text-[var(--text-ink-3)] mt-1">
             {authUser.email}
             {authUser.nim ? ` · NIM ${authUser.nim}` : ''} ·{' '}
             {authUser.role === 'admin'
-              ? 'Administrator'
+              ? t('auth.role.admin')
               : authUser.role === 'dosen'
-              ? 'Lecturer'
-              : 'Student'}
+              ? t('auth.role.lecturer')
+              : t('auth.role.student')}
           </p>
         </div>
 
         <div
           role="tablist"
-          aria-label="Settings sections"
+          aria-label={t('settings.sectionsLabel')}
           className="inline-flex items-center gap-1 p-1 rounded-2xl bg-[var(--bg-surface)] shadow-[0_8px_24px_rgba(15,23,42,0.06)]"
         >
           {sections.map((tab) => {
@@ -184,16 +184,16 @@ export const UserSettingsView: React.FC<{
           <div className="flex flex-wrap items-center justify-between gap-2 pb-4 border-b border-[var(--border-subtle)]">
             <div>
               <h2 className="text-sm font-semibold text-[var(--text-ink)]">
-                Profile & Instruction Language
+                {t('settings.profile.heading')}
               </h2>
               <p className="text-xs text-[var(--text-ink-3)] mt-0.5">
-                Update how your name appears in courses and choose your preferred instruction language.
+                {t('settings.profile.description')}
               </p>
             </div>
             {authUser.emailVerified ? (
               <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--semantic-success)]">
                 <CheckCircle2 className="w-3.5 h-3.5" />
-                Email Verified
+                {t('settings.emailVerified')}
               </span>
             ) : (
               <button
@@ -203,7 +203,7 @@ export const UserSettingsView: React.FC<{
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold bg-[var(--semantic-warning-tint)] text-[var(--semantic-warning)] hover:bg-[var(--semantic-warning-tint)] disabled:opacity-50 transition-colors"
               >
                 <MailCheck className="w-3.5 h-3.5" />
-                {sendingVerify === 'primary_email' ? 'Sending…' : 'Send Verification Link'}
+                {sendingVerify === 'primary_email' ? t('settings.sending') : t('settings.sendVerification')}
               </button>
             )}
           </div>
@@ -211,7 +211,7 @@ export const UserSettingsView: React.FC<{
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
               <label className="block text-xs font-medium text-[var(--text-ink-2)] mb-1.5">
-                Display name
+                {t('settings.displayName')}
               </label>
               <input
                 value={name}
@@ -221,7 +221,7 @@ export const UserSettingsView: React.FC<{
             </div>
             <div>
               <label className="block text-xs font-medium text-[var(--text-ink-2)] mb-1.5">
-                Preferred instruction language
+                {t('settings.instructionLanguage')}
               </label>
               <select
                 value={language}
@@ -238,13 +238,13 @@ export const UserSettingsView: React.FC<{
           <div className="space-y-1.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <label className="block text-xs font-medium text-[var(--text-ink-2)]">
-                Recovery email (must be verified by link before password resets)
+                {t('settings.recoveryLabel')}
               </label>
               {authUser.recoveryEmail &&
                 (authUser.recoveryEmailVerified ? (
                   <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[var(--semantic-success)]">
                     <CheckCircle2 className="w-3 h-3" />
-                    Verified
+                    {t('settings.verified')}
                   </span>
                 ) : (
                   <button
@@ -254,8 +254,8 @@ export const UserSettingsView: React.FC<{
                     className="text-[11px] font-semibold text-[var(--semantic-warning)] hover:opacity-80 disabled:opacity-50"
                   >
                     {sendingVerify === 'recovery_email'
-                      ? 'Sending link…'
-                      : 'Pending verification · Resend link'}
+                      ? t('settings.sendingLink')
+                      : t('settings.pendingResend')}
                   </button>
                 ))}
             </div>
@@ -284,9 +284,9 @@ export const UserSettingsView: React.FC<{
           {/* Workspace Appearance (System / Light / Dark) */}
           <div className="pt-4 border-t border-[var(--border-subtle)] flex flex-wrap items-center justify-between gap-3">
             <div>
-              <p className="text-xs font-semibold text-[var(--text-ink)]">Appearance</p>
+              <p className="text-xs font-semibold text-[var(--text-ink)]">{t('settings.appearance.title')}</p>
               <p className="text-[11px] text-[var(--text-ink-3)] mt-0.5">
-                Choose System, Light (default), or Dark theme per device across all open tabs.
+                {t('settings.appearance.description')}
               </p>
             </div>
             <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-[var(--bg-surface-2)] border border-[var(--border-subtle)]">
@@ -300,7 +300,7 @@ export const UserSettingsView: React.FC<{
                 }`}
               >
                 <Monitor className="w-3.5 h-3.5" />
-                <span>System</span>
+                <span>{t('settings.appearance.system')}</span>
               </button>
               <button
                 type="button"
@@ -312,7 +312,7 @@ export const UserSettingsView: React.FC<{
                 }`}
               >
                 <Sun className="w-3.5 h-3.5" />
-                <span>Light</span>
+                <span>{t('theme.lightShort')}</span>
               </button>
               <button
                 type="button"
@@ -324,7 +324,7 @@ export const UserSettingsView: React.FC<{
                 }`}
               >
                 <Moon className="w-3.5 h-3.5" />
-                <span>Dark</span>
+                <span>{t('theme.darkShort')}</span>
               </button>
             </div>
           </div>
@@ -335,7 +335,7 @@ export const UserSettingsView: React.FC<{
               disabled={saving}
               className="px-5 py-2.5 rounded-xl text-xs font-semibold btn-brand transition-colors disabled:opacity-50"
             >
-              {saving ? 'Saving...' : 'Save Preferences'}
+              {saving ? t('common.saving') : t('settings.savePreferences')}
             </button>
           </div>
         </form>
@@ -348,16 +348,16 @@ export const UserSettingsView: React.FC<{
             <div className="flex items-center gap-2 pb-4 border-b border-[var(--border-subtle)]">
               <KeyRound className="w-4 h-4 text-[var(--brand-text)]" />
               <div>
-                <h2 className="text-sm font-semibold text-[var(--text-ink)]">Change Password</h2>
+                <h2 className="text-sm font-semibold text-[var(--text-ink)]">{t('settings.password.heading')}</h2>
                 <p className="text-xs text-[var(--text-ink-3)] mt-0.5">
-                  Choose a strong password with at least 8 characters.
+                  {t('settings.password.hint')}
                 </p>
               </div>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
                 <label className="block text-xs font-medium text-[var(--text-ink-2)] mb-1.5">
-                  Current password
+                  {t('settings.password.current')}
                 </label>
                 <input
                   type="password"
@@ -369,7 +369,7 @@ export const UserSettingsView: React.FC<{
               </div>
               <div>
                 <label className="block text-xs font-medium text-[var(--text-ink-2)] mb-1.5">
-                  New password (min 8 chars)
+                  {t('settings.password.new')}
                 </label>
                 <input
                   type="password"
@@ -386,7 +386,7 @@ export const UserSettingsView: React.FC<{
                 type="submit"
                 className="px-5 py-2.5 rounded-full text-xs font-semibold bg-[var(--control-dark)] dark:border dark:border-[var(--border-strong)] text-[var(--on-control-dark)] hover:bg-[var(--control-dark-hover)] transition-colors"
               >
-                Update Password
+                {t('settings.password.update')}
               </button>
             </div>
           </form>
@@ -398,10 +398,10 @@ export const UserSettingsView: React.FC<{
                   <Shield className="w-4 h-4 text-[var(--brand-text)]" aria-hidden="true" />
                   <div>
                     <h2 id="admin-access-heading" className="text-sm font-semibold text-[var(--text-ink)]">
-                      Akses admin
+                      {t('settings.adminAccess.title')}
                     </h2>
                     <p className="text-xs text-[var(--text-ink-3)] mt-0.5">
-                      Catatan transparan setiap kali administrator mengakses atau mengubah kredensial akun Anda.
+                      {t('settings.adminAccess.description')}
                     </p>
                   </div>
                 </div>
@@ -415,24 +415,24 @@ export const UserSettingsView: React.FC<{
                     className={`w-3.5 h-3.5 ${adminAccessLoading ? 'animate-spin' : ''}`}
                     aria-hidden="true"
                   />
-                  <span>Muat Ulang</span>
+                  <span>{t('common.reload')}</span>
                 </button>
               </div>
 
               {adminAccessLoading && adminAccessEntries.length === 0 ? (
-                <LoadingSkeleton variant="list" count={3} label="Memuat riwayat akses admin..." />
+                <LoadingSkeleton variant="list" count={3} label={t('settings.adminAccess.loading')} />
               ) : adminAccessError && adminAccessEntries.length === 0 ? (
                 <ErrorState
                   error={adminAccessError}
-                  contextLabel="riwayat akses admin"
+                  contextLabel={t('settings.adminAccess.contextLabel')}
                   onRetry={() => void loadAdminAccess()}
                 />
               ) : adminAccessEntries.length === 0 ? (
                 <EmptyState
                   compact
                   icon={Shield}
-                  title="Belum ada akses administrator"
-                  description="Belum ada catatan akses administrator atau perubahan kredensial pada akun Anda."
+                  title={t('settings.adminAccess.emptyTitle')}
+                  description={t('settings.adminAccess.emptyDescription')}
                 />
               ) : (
                 <div className="divide-y divide-[var(--border-subtle)] rounded-xl border border-[var(--border-subtle)] overflow-hidden">
@@ -460,27 +460,27 @@ export const UserSettingsView: React.FC<{
                             {isFull && (
                               <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-[var(--semantic-danger-tint)] text-[var(--semantic-danger)]">
                                 <ShieldAlert className="w-3 h-3" aria-hidden="true" />
-                                Kendali penuh
+                                {t('impersonation.mode.full')}
                               </span>
                             )}
                             {isView && (
                               <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-[var(--semantic-warning-tint)] text-[var(--semantic-warning)]">
                                 <Eye className="w-3 h-3" aria-hidden="true" />
-                                Mode Lihat
+                                {t('impersonation.mode.view')}
                               </span>
                             )}
                             {entry.revertedAt && (
                               <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-[var(--semantic-success-tint)] text-[var(--semantic-success)]">
-                                Dipulihkan
+                                {t('settings.adminAccess.reverted')}
                               </span>
                             )}
                           </div>
                           <p className="text-[var(--text-ink-2)]">
-                            Oleh administrator: <strong className="font-medium">{entry.adminName}</strong>
+                            {t('settings.adminAccess.byAdmin')} <strong className="font-medium">{entry.adminName}</strong>
                           </p>
                           {entry.reason && (
                             <p className="text-[var(--text-ink-3)] leading-relaxed">
-                              Alasan: {entry.reason}
+                              {t('settings.adminAccess.reason')} {entry.reason}
                             </p>
                           )}
                         </div>
@@ -500,14 +500,13 @@ export const UserSettingsView: React.FC<{
       {/* Session Info */}
       {activeSection === 'sessions' && (
         <section className="bento-card p-6 text-xs text-[var(--text-ink-2)] space-y-2.5">
-          <h2 className="text-sm font-semibold text-[var(--text-ink)]">Active Session</h2>
+          <h2 className="text-sm font-semibold text-[var(--text-ink)]">{t('settings.tab.sessions')}</h2>
           <p className="leading-relaxed">
-            Long-lived 1-year session renews silently on activity and syncs sign-in and sign-out
-            across open browser tabs.
+            {t('settings.session.description')}
           </p>
           {sessionExpiresAt && (
             <p className="font-mono-tabular text-[var(--text-ink-3)] pt-1">
-              Current expiry:{' '}
+              {t('settings.session.expiry')}{' '}
               {new Date(sessionExpiresAt).toLocaleDateString('en-US', {
                 year: 'numeric',
                 month: 'long',
@@ -526,6 +525,7 @@ export const UserSettingsView: React.FC<{
 // ==========================================
 export const HelpReportView: React.FC = () => {
   const { role, navigate, setTourOpen, pushToast } = useLMS();
+  const t = useT();
   const availableCategories = REPORT_CATEGORY_OPTIONS.filter(
     (opt) => !opt.lecturerOnly || role === 'dosen'
   );
@@ -570,7 +570,7 @@ export const HelpReportView: React.FC = () => {
       const res = unwrapResult(await api.support.getMyTicket(ref));
       setSelectedTicket(res.ticket);
     } catch (err) {
-      pushToast(toApiError(err).message || 'Gagal memuat detail tiket.', 'error');
+      pushToast(toApiError(err).message || t('help.toast.detailFailed'), 'error');
     } finally {
       setDetailLoading(false);
     }
@@ -589,12 +589,12 @@ export const HelpReportView: React.FC = () => {
       );
       setSubject('');
       setMessage('');
-      pushToast(`Laporan dikirim (${res.ticket.ref})`, 'success');
+      pushToast(t('help.toast.reportSent', { ref: res.ticket.ref }), 'success');
       await loadMyTickets();
       setSelectedRef(res.ticket.ref);
       setSelectedTicket(res.ticket);
     } catch (err) {
-      pushToast(toApiError(err).message || 'Gagal mengirim laporan.', 'error');
+      pushToast(toApiError(err).message || t('help.toast.reportFailed'), 'error');
     } finally {
       setBusy(false);
     }
@@ -614,10 +614,10 @@ export const HelpReportView: React.FC = () => {
       );
       setSelectedTicket(res.ticket);
       setReplyText('');
-      pushToast('Balasan ditambahkan ke tiket Anda', 'success');
+      pushToast(t('help.toast.replyAdded'), 'success');
       await loadMyTickets();
     } catch (err) {
-      pushToast(toApiError(err).message || 'Gagal mengirim balasan.', 'error');
+      pushToast(toApiError(err).message || t('help.toast.replyFailed'), 'error');
     } finally {
       setReplyBusy(false);
     }
@@ -628,10 +628,10 @@ export const HelpReportView: React.FC = () => {
       <header className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <p className="text-xs font-medium uppercase tracking-wider text-[var(--text-ink-3)]">
-            Bantuan & Tiket Dukungan
+            {t('help.eyebrow')}
           </p>
           <h1 className="text-2xl font-semibold text-[var(--text-ink)] tracking-tight mt-1">
-            Bantuan & Laporkan Masalah
+            {t('help.title')}
           </h1>
         </div>
         {role !== 'admin' && (
@@ -641,7 +641,7 @@ export const HelpReportView: React.FC = () => {
             className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-medium border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)]"
           >
             <Compass className="w-3.5 h-3.5 text-[var(--brand-text)]" />
-            Putar Ulang Tur Pengenalan
+            {t('help.replayTour')}
           </button>
         )}
       </header>
@@ -650,19 +650,19 @@ export const HelpReportView: React.FC = () => {
         <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl p-4 space-y-1.5">
           <p className="font-semibold text-[var(--text-ink)] flex items-center gap-1.5">
             <HelpCircle className="w-4 h-4 text-[var(--brand-text)]" />
-            Koneksi terputus saat Kelas Langsung?
+            {t('help.faq.offlineTitle')}
           </p>
           <p className="text-[var(--text-ink-2)] leading-relaxed">
-            Setiap jawaban tersimpan otomatis di perangkat dan dipulihkan saat Anda membuka ulang tab atau tersambung kembali.
+            {t('help.faq.offlineBody')}
           </p>
         </div>
         <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl p-4 space-y-1.5">
           <p className="font-semibold text-[var(--text-ink)] flex items-center gap-1.5">
             <HelpCircle className="w-4 h-4 text-[var(--brand-text)]" />
-            Perlu reset kata sandi?
+            {t('help.faq.resetTitle')}
           </p>
           <p className="text-[var(--text-ink-2)] leading-relaxed">
-            Gunakan &ldquo;Lupa kata sandi&rdquo; di halaman masuk, atau hubungi administrator melalui Bantuan Tamu untuk tautan reset berbasis NIM.
+            {t('help.faq.resetBody')}
           </p>
         </div>
       </div>
@@ -671,10 +671,10 @@ export const HelpReportView: React.FC = () => {
         <section className="bento-card p-6 flex flex-wrap items-center justify-between gap-4">
           <div className="space-y-1">
             <h2 className="text-sm font-semibold text-[var(--text-ink)]">
-              Kelola tiket pengguna di Papan Dukungan Admin
+              {t('help.admin.title')}
             </h2>
             <p className="text-xs text-[var(--text-ink-2)]">
-              Anda masuk sebagai administrator. Gunakan Papan Dukungan untuk menanggapi laporan dosen dan mahasiswa.
+              {t('help.admin.body')}
             </p>
           </div>
           <button
@@ -682,7 +682,7 @@ export const HelpReportView: React.FC = () => {
             onClick={() => navigate({ view: 'dukungan' })}
             className="btn-brand px-4 py-2 rounded-xl text-xs font-semibold"
           >
-            Buka Papan Dukungan
+            {t('help.admin.open')}
           </button>
         </section>
       ) : (
@@ -691,14 +691,14 @@ export const HelpReportView: React.FC = () => {
             onSubmit={handleReport}
             className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl p-6 space-y-4"
           >
-            <h2 className="text-sm font-semibold text-[var(--text-ink)]">Laporkan masalah</h2>
+            <h2 className="text-sm font-semibold text-[var(--text-ink)]">{t('help.report.heading')}</h2>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div>
                 <label className="block text-xs font-medium text-[var(--text-ink-2)] mb-1">
-                  Kategori
+                  {t('help.report.category')}
                 </label>
                 <select
-                  aria-label="Kategori laporan"
+                  aria-label={t('help.report.categoryAria')}
                   value={category}
                   onChange={(e) => setCategory(e.target.value as InAppReportCategory)}
                   className="w-full px-3 py-2 rounded-lg border border-[var(--border-strong)] text-sm bg-[var(--bg-surface)] text-[var(--text-ink)]"
@@ -712,27 +712,27 @@ export const HelpReportView: React.FC = () => {
               </div>
               <div className="sm:col-span-2">
                 <label className="block text-xs font-medium text-[var(--text-ink-2)] mb-1">
-                  Subjek
+                  {t('help.report.subject')}
                 </label>
                 <input
                   required
                   value={subject}
                   onChange={(e) => setSubject(e.target.value)}
-                  placeholder="Ringkas kendala yang dialami"
+                  placeholder={t('help.report.subjectPlaceholder')}
                   className="w-full px-3 py-2 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] text-sm text-[var(--text-ink)]"
                 />
               </div>
             </div>
             <div>
               <label className="block text-xs font-medium text-[var(--text-ink-2)] mb-1">
-                Detail masalah
+                {t('help.report.detail')}
               </label>
               <textarea
                 rows={4}
                 required
                 value={message}
                 onChange={(e) => setMessage(e.target.value)}
-                placeholder="Sertakan kode kelas, aktivitas, atau langkah untuk mereproduksi kendala..."
+                placeholder={t('help.report.detailPlaceholder')}
                 className="w-full px-3 py-2 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] text-sm text-[var(--text-ink)]"
               />
             </div>
@@ -743,7 +743,7 @@ export const HelpReportView: React.FC = () => {
                 className="btn-brand inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold disabled:opacity-50"
               >
                 <Send className="w-3.5 h-3.5" />
-                {busy ? 'Mengirim...' : 'Kirim laporan'}
+                {busy ? t('common.sending') : t('help.report.submit')}
               </button>
             </div>
           </form>
@@ -752,7 +752,7 @@ export const HelpReportView: React.FC = () => {
             <div className="flex items-center justify-between gap-2">
               <h2 className="text-sm font-semibold text-[var(--text-ink)] flex items-center gap-2">
                 <Ticket className="w-4 h-4 text-[var(--brand-text)]" aria-hidden="true" />
-                Tiket saya
+                {t('help.tickets.heading')}
               </h2>
               <button
                 type="button"
@@ -764,35 +764,35 @@ export const HelpReportView: React.FC = () => {
                   className={`w-3.5 h-3.5 ${ticketsLoading ? 'animate-spin' : ''}`}
                   aria-hidden="true"
                 />
-                Muat ulang
+                {t('common.reload')}
               </button>
             </div>
 
             {ticketsLoading && tickets.length === 0 ? (
-              <LoadingSkeleton variant="list" count={3} label="Memuat daftar tiket Anda..." />
+              <LoadingSkeleton variant="list" count={3} label={t('help.tickets.loading')} />
             ) : ticketsError && tickets.length === 0 ? (
               <ErrorState
                 error={ticketsError}
-                contextLabel="tiket saya"
+                contextLabel={t('help.tickets.contextLabel')}
                 onRetry={() => void loadMyTickets()}
               />
             ) : tickets.length === 0 ? (
               <EmptyState
                 compact
                 icon={Ticket}
-                title="Belum ada tiket laporan"
-                description="Laporan yang Anda kirimkan melalui formulir di atas akan muncul beserta status penanganannya di sini."
+                title={t('help.tickets.emptyTitle')}
+                description={t('help.tickets.emptyDescription')}
               />
             ) : (
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-start">
                 <div className="divide-y divide-[var(--border-subtle)] border border-[var(--border-subtle)] rounded-xl overflow-hidden">
-                  {tickets.map((t) => {
-                    const active = selectedRef === t.ref;
+                  {tickets.map((ticket) => {
+                    const active = selectedRef === ticket.ref;
                     return (
                       <button
-                        key={t.id}
+                        key={ticket.id}
                         type="button"
-                        onClick={() => void loadTicketDetail(t.ref)}
+                        onClick={() => void loadTicketDetail(ticket.ref)}
                         className={`w-full p-3.5 text-left transition-colors space-y-1 ${
                           active
                             ? 'bg-[var(--brand-tint-soft)]'
@@ -801,24 +801,24 @@ export const HelpReportView: React.FC = () => {
                       >
                         <div className="flex items-center justify-between gap-2">
                           <span className="font-mono text-xs font-bold text-[var(--brand-text)]">
-                            {t.ref}
+                            {ticket.ref}
                           </span>
                           <span
                             className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${
-                              t.pipelineStatus === 'selesai'
+                              ticket.pipelineStatus === 'selesai'
                                 ? 'bg-[var(--semantic-success-tint)] text-[var(--semantic-success)]'
                                 : 'bg-[var(--semantic-info-tint)] text-[var(--semantic-info)]'
                             }`}
                           >
-                            {PIPELINE_LABEL_MAP[t.pipelineStatus]}
+                            {PIPELINE_LABEL_MAP[ticket.pipelineStatus]}
                           </span>
                         </div>
                         <p className="text-xs font-semibold text-[var(--text-ink)] truncate">
-                          {t.subject || 'Laporan masalah'}
+                          {ticket.subject || t('help.tickets.untitled')}
                         </p>
                         <p className="text-[11px] text-[var(--text-ink-3)] font-mono">
-                          Diperbarui{' '}
-                          {new Date(t.updatedAt).toLocaleString('id-ID', {
+                          {t('help.tickets.updated')}{' '}
+                          {new Date(ticket.updatedAt).toLocaleString('id-ID', {
                             day: 'numeric',
                             month: 'short',
                             hour: '2-digit',
@@ -833,10 +833,10 @@ export const HelpReportView: React.FC = () => {
                 <div className="border border-[var(--border-subtle)] rounded-xl p-4 space-y-3 bg-[var(--bg-surface-2)]/40">
                   {!selectedRef ? (
                     <p className="text-xs text-[var(--text-ink-3)] py-6 text-center">
-                      Pilih tiket di sebelah kiri untuk membaca balasan tim dukungan.
+                      {t('help.tickets.selectHint')}
                     </p>
                   ) : detailLoading && !selectedTicket ? (
-                    <LoadingSkeleton variant="list" count={2} label="Memuat percakapan tiket..." />
+                    <LoadingSkeleton variant="list" count={2} label={t('help.tickets.loadingThread')} />
                   ) : selectedTicket ? (
                     <>
                       <div className="flex items-start justify-between gap-2 border-b border-[var(--border-subtle)] pb-2.5">
@@ -845,7 +845,7 @@ export const HelpReportView: React.FC = () => {
                             {selectedTicket.ref}
                           </p>
                           <h3 className="text-sm font-semibold text-[var(--text-ink)]">
-                            {selectedTicket.subject || 'Laporan masalah'}
+                            {selectedTicket.subject || t('help.tickets.untitled')}
                           </h3>
                         </div>
                         <span className="px-2 py-0.5 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[10px] font-semibold text-[var(--text-ink-2)] shrink-0">
@@ -866,7 +866,7 @@ export const HelpReportView: React.FC = () => {
                             <div className="flex items-center justify-between gap-2 text-[11px]">
                               <span className="font-semibold text-[var(--text-ink)] flex items-center gap-1">
                                 <MessageSquare className="w-3 h-3 text-[var(--brand-text)]" aria-hidden="true" />
-                                {msg.sender === 'support' ? `${msg.senderName} (Dukungan)` : msg.senderName}
+                                {msg.sender === 'support' ? t('help.tickets.supportSender', { name: msg.senderName }) : msg.senderName}
                               </span>
                               <span className="font-mono text-[10px] text-[var(--text-ink-3)]">
                                 {new Date(msg.createdAt).toLocaleString('id-ID', {
@@ -886,7 +886,7 @@ export const HelpReportView: React.FC = () => {
 
                       {selectedTicket.pipelineStatus === 'selesai' ? (
                         <p className="text-[11px] text-[var(--text-ink-3)] bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-lg px-3 py-2">
-                          Tiket ini telah diselesaikan dan ditutup. Buat laporan baru jika membutuhkan bantuan tambahan.
+                          {t('help.tickets.closed')}
                         </p>
                       ) : (
                         <form onSubmit={handleReplyTicket} className="space-y-2">
@@ -894,7 +894,7 @@ export const HelpReportView: React.FC = () => {
                             rows={2}
                             value={replyText}
                             onChange={(e) => setReplyText(e.target.value)}
-                            placeholder="Tulis balasan tambahan untuk admin..."
+                            placeholder={t('help.tickets.replyPlaceholder')}
                             className="w-full px-3 py-2 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] text-xs text-[var(--text-ink)]"
                           />
                           <div className="flex justify-end">
@@ -904,7 +904,7 @@ export const HelpReportView: React.FC = () => {
                               className="btn-brand inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold disabled:opacity-50"
                             >
                               <Send className="w-3 h-3" aria-hidden="true" />
-                              {replyBusy ? 'Mengirim...' : 'Kirim balasan'}
+                              {replyBusy ? t('common.sending') : t('help.tickets.reply')}
                             </button>
                           </div>
                         </form>
@@ -926,6 +926,7 @@ export const HelpReportView: React.FC = () => {
 // ==========================================
 export const AuditLogsView: React.FC = () => {
   const { role, navigate, pushToast } = useLMS();
+  const t = useT();
   const [logs, setLogs] = useState<AuditEntry[]>([]);
   const [catFilter, setCatFilter] = useState<string>('all');
   const [loading, setLoading] = useState(true);
@@ -940,7 +941,7 @@ export const AuditLogsView: React.FC = () => {
       setLogs(data.logs);
     } catch (err) {
       setLoadError(err);
-      pushToast(err instanceof Error ? err.message : 'Gagal memuat log audit.', 'error');
+      pushToast(err instanceof Error ? err.message : t('audit.loadFailed'), 'error');
     } finally {
       setLoading(false);
     }
@@ -966,7 +967,7 @@ export const AuditLogsView: React.FC = () => {
 
   const handleExport = () => {
     downloadTextFile('larasv2_audit_logs.json', JSON.stringify(visibleLogs, null, 2), 'application/json');
-    pushToast('Log audit diekspor ke JSON', 'success');
+    pushToast(t('audit.exported'), 'success');
   };
 
   return (
@@ -974,29 +975,29 @@ export const AuditLogsView: React.FC = () => {
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <p className="text-xs font-medium uppercase tracking-wider text-[var(--text-ink-3)]">
-            Akuntabilitas & Kepatuhan
+            {t('audit.eyebrow')}
           </p>
           <h1 className="text-2xl font-semibold text-[var(--text-ink)] tracking-tight mt-1 flex items-center gap-2">
             <Shield className="w-6 h-6 text-[var(--brand-text)]" />
-            Log Audit Global
+            {t('audit.title')}
           </h1>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <select
             value={catFilter}
             onChange={(e) => setCatFilter(e.target.value)}
-            aria-label="Filter kategori log audit"
+            aria-label={t('audit.filterAria')}
             className="px-3 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-medium text-[var(--text-ink-2)]"
           >
-            <option value="all">Semua kategori</option>
-            <option value="auth">Akun & Autentikasi</option>
-            <option value="roster">Roster & Reset</option>
-            <option value="grades">Nilai & Penyesuaian</option>
-            <option value="ai">AI & Pengaturan</option>
-            <option value="support">Dukungan & Laporan</option>
-            <option value="live_class">Kelas Langsung</option>
-            <option value="admin">Operasi Admin</option>
-            <option value="impersonation">Penyamaran (Impersonation)</option>
+            <option value="all">{t('audit.category.all')}</option>
+            <option value="auth">{t('audit.category.auth')}</option>
+            <option value="roster">{t('audit.category.roster')}</option>
+            <option value="grades">{t('audit.category.grades')}</option>
+            <option value="ai">{t('audit.category.ai')}</option>
+            <option value="support">{t('audit.category.support')}</option>
+            <option value="live_class">{t('audit.category.liveClass')}</option>
+            <option value="admin">{t('audit.category.admin')}</option>
+            <option value="impersonation">{t('audit.category.impersonation')}</option>
           </select>
           <button
             type="button"
@@ -1004,7 +1005,7 @@ export const AuditLogsView: React.FC = () => {
             className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)]"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
-            Muat ulang
+            {t('common.reload')}
           </button>
           <button
             type="button"
@@ -1012,7 +1013,7 @@ export const AuditLogsView: React.FC = () => {
             className="btn-brand inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-medium"
           >
             <Download className="w-3.5 h-3.5" />
-            Export JSON
+            {t('audit.exportJson')}
           </button>
         </div>
       </header>
@@ -1020,13 +1021,13 @@ export const AuditLogsView: React.FC = () => {
       <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl overflow-hidden">
         {loading ? (
           <div className="p-4">
-            <LoadingSkeleton variant="list" count={5} label="Memuat catatan audit..." />
+            <LoadingSkeleton variant="list" count={5} label={t('audit.loading')} />
           </div>
         ) : loadError && logs.length === 0 ? (
           <div className="p-4">
             <ErrorState
               error={loadError}
-              contextLabel="log audit global"
+              contextLabel={t('audit.contextLabel')}
               onRetry={() => void loadLogs()}
             />
           </div>
@@ -1035,8 +1036,8 @@ export const AuditLogsView: React.FC = () => {
             <EmptyState
               compact
               icon={Shield}
-              title="Belum ada catatan audit"
-              description="Tidak ada aktivitas yang cocok dengan filter kategori saat ini."
+              title={t('audit.emptyTitle')}
+              description={t('audit.emptyDescription')}
             />
           </div>
         ) : (
@@ -1044,11 +1045,11 @@ export const AuditLogsView: React.FC = () => {
             <table className="w-full text-left text-xs min-w-[720px]">
               <thead className="bg-[var(--bg-surface-2)] border-b border-[var(--border-subtle)] text-[var(--text-ink-3)] uppercase tracking-wider text-[11px]">
                 <tr>
-                  <th className="py-3 px-4 font-medium">Waktu</th>
-                  <th className="py-3 px-4 font-medium">Kategori</th>
-                  <th className="py-3 px-4 font-medium">Aktor</th>
-                  <th className="py-3 px-4 font-medium">Aksi & Target</th>
-                  <th className="py-3 px-4 font-medium">Detail</th>
+                  <th className="py-3 px-4 font-medium">{t('audit.col.time')}</th>
+                  <th className="py-3 px-4 font-medium">{t('audit.col.category')}</th>
+                  <th className="py-3 px-4 font-medium">{t('audit.col.actor')}</th>
+                  <th className="py-3 px-4 font-medium">{t('audit.col.actionTarget')}</th>
+                  <th className="py-3 px-4 font-medium">{t('audit.col.details')}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[var(--border-subtle)]">
@@ -1071,7 +1072,7 @@ export const AuditLogsView: React.FC = () => {
                       <p className="font-medium text-[var(--text-ink)]">{log.actorName}</p>
                       {log.actedByAdminName && (
                         <span className="mt-0.5 inline-block px-1.5 py-0.5 rounded bg-[var(--semantic-warning-tint)] text-[var(--semantic-warning)] text-[10px] font-medium">
-                          oleh admin: {log.actedByAdminName}
+                          {t('audit.actedBy')} {log.actedByAdminName}
                         </span>
                       )}
                     </td>

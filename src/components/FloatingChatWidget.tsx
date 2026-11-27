@@ -10,6 +10,8 @@ import {
   X,
 } from 'lucide-react';
 import { useLMS } from '../context/LMSContext';
+import { useT } from '../i18n';
+import { t as tStatic } from '../i18n/store';
 import {
   api,
   generateRequestId,
@@ -79,6 +81,7 @@ export const FloatingChatWidget: React.FC = () => {
     setOpenChatThreadId,
   } = useLMS();
 
+  const t = useT();
   const isDesktop = useIsDesktopLg();
 
   const [threads, setThreads] = useState<ChatThreadView[]>([]);
@@ -359,7 +362,9 @@ export const FloatingChatWidget: React.FC = () => {
             } else if (!viewingNow && incomingMsg.senderId !== authUser.id) {
               const snippet =
                 incomingMsg.body ||
-                (incomingMsg.attachment ? `Mengirim ${incomingMsg.attachment.name}` : 'Pesan baru');
+                (incomingMsg.attachment
+                  ? tStatic('chat.snippet.attachment', { name: incomingMsg.attachment.name })
+                  : tStatic('chat.snippet.newMessage'));
               const preview = snippet.length > 56 ? `${snippet.slice(0, 56)}…` : snippet;
               pushToast(`${incomingMsg.senderName}: ${preview}`, 'info');
             }
@@ -420,7 +425,7 @@ export const FloatingChatWidget: React.FC = () => {
                     ...withoutUser,
                     {
                       userId,
-                      userName: userName || 'Seseorang',
+                      userName: userName || tStatic('chat.someone'),
                       expiresAt: Date.now() + 3500,
                     },
                   ],
@@ -581,7 +586,7 @@ export const FloatingChatWidget: React.FC = () => {
       }
     } catch (err) {
       pushToast(
-        err instanceof Error ? err.message : 'Tidak dapat memulai pesan langsung.',
+        err instanceof Error ? err.message : t('chat.dm.startFailed'),
         'error'
       );
     }
@@ -610,7 +615,7 @@ export const FloatingChatWidget: React.FC = () => {
       setDraftsByThread((prev) => ({ ...prev, [threadId]: EMPTY_DRAFT }));
     } catch (err) {
       setSendErrorByThread((prev) => ({ ...prev, [threadId]: err }));
-      const copy = getErrorCopy(err, 'mengirim pesan');
+      const copy = getErrorCopy(err, t('chat.sendContext'));
       if (copy.kind === 'rate_limited') {
         setSendCooldownMs(copy.retryAfterMs ?? 5000);
       }
@@ -680,7 +685,7 @@ export const FloatingChatWidget: React.FC = () => {
         )
       );
       pushToast(
-        err instanceof Error ? err.message : 'Gagal memperbarui reaksi pesan.',
+        err instanceof Error ? err.message : t('chat.reaction.failed'),
         'error'
       );
     }
@@ -705,7 +710,7 @@ export const FloatingChatWidget: React.FC = () => {
         <div className="p-3 bg-[var(--bg-surface-2)] border-b border-[var(--border-subtle)] space-y-2 shrink-0">
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs font-semibold text-[var(--text-ink)]">
-              {role === 'dosen' ? 'Kirim pesan ke mahasiswa' : 'Kirim pesan ke dosen'}
+              {role === 'dosen' ? t('chat.newDm.titleLecturer') : t('chat.newDm.titleStudent')}
             </span>
             <button
               type="button"
@@ -715,7 +720,7 @@ export const FloatingChatWidget: React.FC = () => {
               }}
               className={`text-xs font-medium text-[var(--text-ink-3)] hover:text-[var(--text-ink)] px-2 py-1 rounded-lg ${FOCUS_RING}`}
             >
-              Batal
+              {t('common.cancel')}
             </button>
           </div>
 
@@ -728,8 +733,8 @@ export const FloatingChatWidget: React.FC = () => {
               type="search"
               value={contactSearch}
               onChange={(e) => setContactSearch(e.target.value)}
-              placeholder={role === 'dosen' ? 'Cari nama atau NIM…' : 'Cari nama dosen…'}
-              aria-label="Cari kontak pesan baru"
+              placeholder={role === 'dosen' ? t('chat.newDm.searchStudents') : t('chat.newDm.searchLecturers')}
+              aria-label={t('chat.newDm.searchAria')}
               className={`w-full pl-8 pr-3 ${
                 mobileMode ? 'min-h-[44px] text-sm' : 'py-1.5 text-xs'
               } bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-lg text-[var(--text-ink)] placeholder:text-[var(--text-ink-3)] ${FOCUS_RING}`}
@@ -739,7 +744,7 @@ export const FloatingChatWidget: React.FC = () => {
           <div className={`${mobileMode ? 'max-h-56' : 'max-h-40'} overflow-y-auto space-y-1`}>
             {filteredContacts.length === 0 ? (
               <p className="text-xs text-[var(--text-ink-3)] py-3 text-center">
-                Kontak tidak ditemukan.
+                {t('chat.newDm.noContacts')}
               </p>
             ) : (
               filteredContacts.map((c) => {
@@ -764,7 +769,7 @@ export const FloatingChatWidget: React.FC = () => {
                         {c.name}
                       </span>
                       <span className="block text-[11px] text-[var(--text-ink-3)] truncate">
-                        {c.nim ? `NIM ${c.nim}` : 'Dosen Pengampu'}
+                        {c.nim ? `NIM ${c.nim}` : t('chat.newDm.lecturerFallback')}
                       </span>
                     </span>
                   </button>
@@ -786,8 +791,8 @@ export const FloatingChatWidget: React.FC = () => {
             type="search"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Cari pesan…"
-            aria-label="Cari pesan"
+            placeholder={t('chat.search.placeholder')}
+            aria-label={t('chat.search.label')}
             className={`w-full pl-8 pr-3 ${
               mobileMode ? 'min-h-[44px] text-sm' : 'h-8 text-xs'
             } bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] rounded-lg text-[var(--text-ink)] placeholder:text-[var(--text-ink-3)] focus:bg-[var(--bg-surface)] ${FOCUS_RING}`}
@@ -796,18 +801,18 @@ export const FloatingChatWidget: React.FC = () => {
 
         <div
           role="tablist"
-          aria-label="Filter percakapan"
+          aria-label={t('chat.filter.label')}
           className="flex items-center gap-1 overflow-x-auto no-scrollbar"
         >
           {(
             [
-              { id: 'fokus', label: 'Fokus' },
+              { id: 'fokus', label: t('chat.filter.focus') },
               {
                 id: 'belum_dibaca',
-                label: 'Belum dibaca',
+                label: t('chat.filter.unread'),
                 count: unreadThreadsCount,
               },
-              { id: 'mata_kuliah', label: 'Mata Kuliah' },
+              { id: 'mata_kuliah', label: t('chat.filter.courses') },
             ] as const
           ).map((tab) => {
             const active = filterTab === tab.id;
@@ -842,14 +847,14 @@ export const FloatingChatWidget: React.FC = () => {
       <div className="flex-1 overflow-y-auto divide-y divide-[var(--border-subtle)] bg-[var(--bg-surface)]">
         {loadingThreads && threads.length === 0 ? (
           <div className="p-3">
-            <LoadingSkeleton variant="list" count={4} label="Memuat percakapan…" />
+            <LoadingSkeleton variant="list" count={4} label={t('chat.loadingThreads')} />
           </div>
         ) : threadsError && threads.length === 0 ? (
           <div className="p-3">
             <ErrorState
               compact
               error={threadsError}
-              contextLabel="daftar pesan"
+              contextLabel={t('chat.threadListContext')}
               onRetry={() => void fetchThreads()}
             />
           </div>
@@ -860,26 +865,26 @@ export const FloatingChatWidget: React.FC = () => {
               icon={MessageCircle}
               title={
                 searchQuery
-                  ? 'Tidak ada pesan cocok'
+                  ? t('chat.empty.noMatch')
                   : filterTab === 'belum_dibaca'
-                  ? 'Semua pesan sudah dibaca'
-                  : 'Belum ada percakapan'
+                  ? t('chat.empty.allRead')
+                  : t('chat.empty.noConversations')
               }
               description={
                 searchQuery
-                  ? 'Coba kata kunci atau tab filter lainnya.'
+                  ? t('chat.empty.tryOther')
                   : filterTab === 'belum_dibaca'
-                  ? 'Tidak ada pesan baru yang menunggu balasan.'
-                  : 'Mulai percakapan baru dengan dosen atau mahasiswa.'
+                  ? t('chat.empty.noNew')
+                  : t('chat.empty.startNew')
               }
               action={
                 filterTab === 'belum_dibaca'
                   ? {
-                      label: 'Lihat Semua',
+                      label: t('chat.empty.viewAll'),
                       onClick: () => setFilterTab('fokus'),
                     }
                   : {
-                      label: 'Pesan Baru',
+                      label: t('messaging.dock.newMessage'),
                       onClick: () => setNewDmOpen(true),
                     }
               }
@@ -894,11 +899,11 @@ export const FloatingChatWidget: React.FC = () => {
               typers.length > 0
                 ? formatTypingSummary(typers)
                 : lastMsg
-                ? `${lastMsg.senderId === authUser.id ? 'Anda: ' : ''}${
+                ? `${lastMsg.senderId === authUser.id ? t('chat.preview.youPrefix') : ''}${
                     lastMsg.body ||
-                    (lastMsg.attachment ? `Lampiran: ${lastMsg.attachment.name}` : '')
+                    (lastMsg.attachment ? t('chat.preview.attachment', { name: lastMsg.attachment.name }) : '')
                   }`
-                : 'Belum ada pesan. Mulai menyapa.';
+                : t('chat.preview.empty');
             const online = isThreadCounterpartOnline(thread);
 
             return (
@@ -933,7 +938,7 @@ export const FloatingChatWidget: React.FC = () => {
                   {online && (
                     <span
                       className="absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full bg-[var(--semantic-success-solid)] ring-2 ring-[var(--bg-surface)]"
-                      title="Aktif sekarang"
+                      title={t('chat.presence.activeNow')}
                     />
                   )}
                 </span>
@@ -1033,7 +1038,7 @@ export const FloatingChatWidget: React.FC = () => {
         <div
           role="dialog"
           aria-modal="true"
-          aria-label="Pesan"
+          aria-label={t('messaging.dock.title')}
           className="lg:hidden fixed inset-0 top-[var(--impersonation-bar-h)] z-50 bg-[var(--bg-surface)] flex flex-col"
         >
           {mobileActiveThread ? (
@@ -1047,7 +1052,7 @@ export const FloatingChatWidget: React.FC = () => {
                       emitTyping(mobileActiveThread.id, false);
                       setMobileThreadId(null);
                     }}
-                    aria-label="Kembali ke daftar pesan"
+                    aria-label={t('chat.mobile.backToList')}
                     className={`min-w-[44px] min-h-[44px] rounded-xl inline-flex items-center justify-center text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] shrink-0 ${FOCUS_RING}`}
                   >
                     <ArrowLeft className="w-5 h-5" aria-hidden="true" />
@@ -1072,7 +1077,7 @@ export const FloatingChatWidget: React.FC = () => {
                       {(typingByThread[mobileActiveThread.id] ?? []).length > 0
                         ? formatTypingSummary(typingByThread[mobileActiveThread.id] ?? [])
                         : isThreadCounterpartOnline(mobileActiveThread)
-                        ? `Aktif sekarang · ${mobileActiveThread.subtitle}`
+                        ? t('chat.presence.activeNowWithSubtitle', { subtitle: mobileActiveThread.subtitle })
                         : mobileActiveThread.subtitle}
                     </p>
                   </div>
@@ -1085,7 +1090,7 @@ export const FloatingChatWidget: React.FC = () => {
                     setMobileThreadId(null);
                     setChatOpen(false);
                   }}
-                  aria-label="Tutup pesan"
+                  aria-label={t('chat.mobile.close')}
                   className={`min-w-[44px] min-h-[44px] rounded-xl inline-flex items-center justify-center text-[var(--text-ink-3)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] shrink-0 ${FOCUS_RING}`}
                 >
                   <X className="w-5 h-5" aria-hidden="true" />
@@ -1125,7 +1130,7 @@ export const FloatingChatWidget: React.FC = () => {
               <div className="h-[56px] px-3 bg-[var(--bg-surface)] border-b border-[var(--border-subtle)] flex items-center justify-between gap-2 shrink-0">
                 <div className="flex items-center gap-2 min-w-0">
                   <h2 className="text-base font-bold text-[var(--text-ink)] tracking-tight">
-                    Pesan
+                    {t('messaging.dock.title')}
                   </h2>
                   {totalUnread > 0 && (
                     <span className="min-w-[20px] h-[20px] px-1.5 rounded-full bg-[var(--brand-action)] text-[var(--on-brand)] font-mono-tabular text-[11px] font-semibold inline-flex items-center justify-center">
@@ -1138,7 +1143,7 @@ export const FloatingChatWidget: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => setNewDmOpen((v) => !v)}
-                    aria-label="Mulai pesan baru"
+                    aria-label={t('messaging.dock.startNew')}
                     className={`min-w-[44px] min-h-[44px] rounded-xl inline-flex items-center justify-center transition-colors ${
                       newDmOpen
                         ? 'bg-[var(--brand-action)] text-[var(--on-brand)]'
@@ -1150,7 +1155,7 @@ export const FloatingChatWidget: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => setChatOpen(false)}
-                    aria-label="Tutup pesan"
+                    aria-label={t('chat.mobile.close')}
                     className={`min-w-[44px] min-h-[44px] rounded-xl inline-flex items-center justify-center text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)] ${FOCUS_RING}`}
                   >
                     <X className="w-5 h-5" aria-hidden="true" />
@@ -1169,7 +1174,7 @@ export const FloatingChatWidget: React.FC = () => {
         <div
           role="dialog"
           aria-modal="true"
-          aria-label={`Pratinjau ${lightboxImage.name}`}
+          aria-label={t('chat.lightbox.label', { name: lightboxImage.name })}
           onClick={() => setLightboxImage(null)}
           className="fixed inset-0 top-[var(--impersonation-bar-h)] z-[70] bg-[var(--scrim)] backdrop-blur-xs flex items-center justify-center p-4"
         >
@@ -1188,12 +1193,12 @@ export const FloatingChatWidget: React.FC = () => {
                   className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[var(--bg-surface-2)] hover:bg-[var(--bg-surface-3)] text-xs font-medium text-[var(--text-ink)] ${FOCUS_RING}`}
                 >
                   <Download className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>Unduh</span>
+                  <span>{t('chat.lightbox.download')}</span>
                 </a>
                 <button
                   type="button"
                   onClick={() => setLightboxImage(null)}
-                  aria-label="Tutup pratinjau gambar"
+                  aria-label={t('chat.lightbox.close')}
                   className={`min-w-[36px] min-h-[36px] rounded-lg inline-flex items-center justify-center text-[var(--text-ink-3)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] ${FOCUS_RING}`}
                 >
                   <X className="w-4 h-4" aria-hidden="true" />

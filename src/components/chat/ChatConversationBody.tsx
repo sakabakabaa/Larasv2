@@ -13,7 +13,8 @@ import {
   X,
 } from 'lucide-react';
 import type { ChatAttachment, ChatThreadView } from '../../data/api';
-import { formatRetryAfterIndonesian, getErrorCopy } from '../states';
+import { useT } from '../../i18n';
+import { formatRetryAfter, getErrorCopy } from '../states';
 import {
   ALLOWED_FILE_MIMES,
   EMOJI_GROUPS,
@@ -67,6 +68,7 @@ export const ChatConversationBody: React.FC<ChatConversationBodyProps> = ({
   onOpenCourse,
   onToastError,
 }) => {
+  const t = useT();
   const [emojiPickerOpen, setEmojiPickerOpen] = useState(false);
   const [emojiGroupId, setEmojiGroupId] = useState(EMOJI_GROUPS[0].id);
   const [activeReactionMsgId, setActiveReactionMsgId] = useState<string | null>(null);
@@ -149,11 +151,11 @@ export const ChatConversationBody: React.FC<ChatConversationBodyProps> = ({
 
     const mime = file.type.toLowerCase();
     if (!ALLOWED_FILE_MIMES.has(mime)) {
-      onToastError('Format didukung: PNG, JPG, WebP, GIF, PDF, TXT, atau CSV.');
+      onToastError(t('chat.file.unsupported'));
       return;
     }
     if (file.size > MAX_FILE_BYTES) {
-      onToastError('Ukuran lampiran melebihi batas maksimum 5 MB.');
+      onToastError(t('chat.file.tooLarge'));
       return;
     }
 
@@ -206,7 +208,7 @@ export const ChatConversationBody: React.FC<ChatConversationBodyProps> = ({
             } rounded-lg text-[11.5px] font-medium text-[var(--text-ink-2)] bg-[var(--bg-surface-2)] hover:bg-[var(--bg-surface-3)] transition-colors whitespace-nowrap ${FOCUS_RING}`}
           >
             <BookOpen className="w-3.5 h-3.5 shrink-0 text-[var(--text-ink-3)]" aria-hidden="true" />
-            <span>Buka Kelas</span>
+            <span>{t('chat.openClass')}</span>
           </button>
         </div>
       )}
@@ -215,9 +217,9 @@ export const ChatConversationBody: React.FC<ChatConversationBodyProps> = ({
       <div className="flex-1 overflow-y-auto px-3.5 py-3 space-y-3">
         {thread.messages.length === 0 ? (
           <div className="py-10 text-center space-y-1">
-            <p className="text-xs font-semibold text-[var(--text-ink-2)]">Mulai percakapan</p>
+            <p className="text-xs font-semibold text-[var(--text-ink-2)]">{t('chat.empty.title')}</p>
             <p className="text-[11px] text-[var(--text-ink-3)] max-w-[240px] mx-auto">
-              Pesan tersinkronisasi secara real-time antara dosen dan mahasiswa.
+              {t('chat.empty.body')}
             </p>
           </div>
         ) : (
@@ -250,19 +252,19 @@ export const ChatConversationBody: React.FC<ChatConversationBodyProps> = ({
                   {!isOwn && msg.senderRole === 'admin' && (
                     <>
                       <span aria-hidden="true">·</span>
-                      <span className="font-medium text-[var(--brand-text)]">Admin</span>
+                      <span className="font-medium text-[var(--brand-text)]">{t('chat.sender.admin')}</span>
                     </>
                   )}
                   {!isOwn && msg.senderRole === 'dosen' && (
                     <>
                       <span aria-hidden="true">·</span>
-                      <span className="font-medium text-[var(--brand-text)]">Dosen</span>
+                      <span className="font-medium text-[var(--brand-text)]">{t('chat.sender.lecturer')}</span>
                     </>
                   )}
                   {!isOwn && msg.senderRole === 'guest' && (
                     <>
                       <span aria-hidden="true">·</span>
-                      <span className="font-medium text-[var(--semantic-warning)]">Tamu</span>
+                      <span className="font-medium text-[var(--semantic-warning)]">{t('chat.sender.guest')}</span>
                     </>
                   )}
                   <span className="font-mono-tabular">
@@ -315,7 +317,7 @@ export const ChatConversationBody: React.FC<ChatConversationBodyProps> = ({
                             className="inline-flex items-center gap-1 underline shrink-0"
                           >
                             <Download className="w-3 h-3" aria-hidden="true" />
-                            <span>Simpan</span>
+                            <span>{t('chat.saveImage')}</span>
                           </a>
                         </div>
                       </div>
@@ -352,8 +354,8 @@ export const ChatConversationBody: React.FC<ChatConversationBodyProps> = ({
                     onClick={() =>
                       setActiveReactionMsgId((prev) => (prev === msg.id ? null : msg.id))
                     }
-                    aria-label="Beri reaksi pada pesan"
-                    title="Beri reaksi"
+                    aria-label={t('chat.react.aria')}
+                    title={t('chat.react.title')}
                     className={`shrink-0 ${
                       mobile ? 'w-9 h-9' : 'w-7 h-7'
                     } rounded-full inline-flex items-center justify-center text-[var(--text-ink-3)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] transition-opacity ${
@@ -372,7 +374,7 @@ export const ChatConversationBody: React.FC<ChatConversationBodyProps> = ({
                 {reactionPickerVisible && (
                   <div
                     role="toolbar"
-                    aria-label="Pilih reaksi cepat"
+                    aria-label={t('chat.react.quickToolbar')}
                     className="mt-1 inline-flex items-center gap-0.5 px-1.5 py-1 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] shadow-sm"
                   >
                     {QUICK_REACTIONS.map((emoji) => {
@@ -385,7 +387,7 @@ export const ChatConversationBody: React.FC<ChatConversationBodyProps> = ({
                             onToggleReaction(msg.id, emoji);
                             setActiveReactionMsgId(null);
                           }}
-                          aria-label={`Reaksi ${emoji}`}
+                          aria-label={t('chat.react.emoji', { emoji })}
                           aria-pressed={reacted}
                           className={`${
                             mobile ? 'w-9 h-9 text-base' : 'w-7 h-7 text-sm'
@@ -412,7 +414,7 @@ export const ChatConversationBody: React.FC<ChatConversationBodyProps> = ({
                           key={emoji}
                           type="button"
                           onClick={() => onToggleReaction(msg.id, emoji)}
-                          aria-label={`Reaksi ${emoji}, ${users.length} orang`}
+                          aria-label={t('chat.react.emojiCount', { emoji, count: users.length })}
                           aria-pressed={reactedByMe}
                           className={`inline-flex items-center gap-1 px-2 ${
                             mobile ? 'min-h-[30px]' : 'py-0.5'
@@ -440,13 +442,13 @@ export const ChatConversationBody: React.FC<ChatConversationBodyProps> = ({
                           aria-hidden="true"
                         />
                         {isLastOwn && (
-                          <span className="font-medium text-[var(--brand-text)]">Dibaca</span>
+                          <span className="font-medium text-[var(--brand-text)]">{t('chat.receipt.read')}</span>
                         )}
                       </>
                     ) : (
                       <>
                         <Check className="w-3 h-3 text-[var(--text-ink-3)]" aria-hidden="true" />
-                        {isLastOwn && <span>Terkirim</span>}
+                        {isLastOwn && <span>{t('chat.receipt.sent')}</span>}
                       </>
                     )}
                   </div>
@@ -501,7 +503,7 @@ export const ChatConversationBody: React.FC<ChatConversationBodyProps> = ({
           <button
             type="button"
             onClick={() => onDraftChange({ ...draft, attachment: null })}
-            aria-label="Hapus lampiran"
+            aria-label={t('chat.attachment.remove')}
             className={`w-7 h-7 rounded-lg inline-flex items-center justify-center text-[var(--text-ink-3)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] shrink-0 ${FOCUS_RING}`}
           >
             <X className="w-4 h-4" aria-hidden="true" />
@@ -520,13 +522,13 @@ export const ChatConversationBody: React.FC<ChatConversationBodyProps> = ({
               <>
                 <Clock className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                 <span className="truncate">
-                  Terlalu cepat. Coba lagi dalam {formatRetryAfterIndonesian(sendCooldownMs)}.
+                  {t('chat.rateLimited', { duration: formatRetryAfter(sendCooldownMs, t) })}
                 </span>
               </>
             ) : (
               <>
                 <AlertTriangle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                <span className="truncate">{getErrorCopy(sendError, 'mengirim pesan').description}</span>
+                <span className="truncate">{getErrorCopy(sendError, t('chat.sendContext')).description}</span>
               </>
             )}
           </span>
@@ -551,8 +553,8 @@ export const ChatConversationBody: React.FC<ChatConversationBodyProps> = ({
         <button
           type="button"
           onClick={() => fileInputRef.current?.click()}
-          title="Lampirkan berkas atau gambar (maks 5 MB)"
-          aria-label="Lampirkan berkas atau gambar"
+          title={t('chat.attach.labelMax')}
+          aria-label={t('chat.attach.label')}
           className={`${iconBtnSize} rounded-xl inline-flex items-center justify-center text-[var(--text-ink-3)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] transition-colors shrink-0 ${FOCUS_RING}`}
         >
           <Paperclip className="w-4 h-4" aria-hidden="true" />
@@ -563,8 +565,8 @@ export const ChatConversationBody: React.FC<ChatConversationBodyProps> = ({
           <button
             type="button"
             onClick={() => setEmojiPickerOpen((v) => !v)}
-            title="Pilih emoji"
-            aria-label="Pilih emoji"
+            title={t('chat.emoji.pick')}
+            aria-label={t('chat.emoji.pick')}
             aria-expanded={emojiPickerOpen}
             className={`${iconBtnSize} rounded-xl inline-flex items-center justify-center transition-colors ${
               emojiPickerOpen
@@ -578,7 +580,7 @@ export const ChatConversationBody: React.FC<ChatConversationBodyProps> = ({
           {emojiPickerOpen && (
             <div
               role="dialog"
-              aria-label="Pemilih emoji"
+              aria-label={t('chat.emoji.pickerLabel')}
               className={`absolute bottom-full mb-2 left-0 z-50 ${
                 mobile ? 'w-[272px]' : 'w-[252px]'
               } rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] shadow-xl overflow-hidden`}
@@ -597,7 +599,7 @@ export const ChatConversationBody: React.FC<ChatConversationBodyProps> = ({
                           : 'text-[var(--text-ink-3)] hover:bg-[var(--bg-surface-2)] hover:text-[var(--text-ink)]'
                       } ${FOCUS_RING}`}
                     >
-                      {group.label}
+                      {t(group.labelKey)}
                     </button>
                   );
                 })}
@@ -608,7 +610,7 @@ export const ChatConversationBody: React.FC<ChatConversationBodyProps> = ({
                     key={emoji}
                     type="button"
                     onClick={() => handleInsertEmoji(emoji)}
-                    aria-label={`Sisipkan emoji ${emoji}`}
+                    aria-label={t('chat.emoji.insert', { emoji })}
                     className={`${
                       mobile ? 'h-10 text-lg' : 'h-8 text-base'
                     } rounded-lg inline-flex items-center justify-center hover:bg-[var(--bg-surface-2)] active:scale-95 transition-transform ${FOCUS_RING}`}
@@ -626,8 +628,8 @@ export const ChatConversationBody: React.FC<ChatConversationBodyProps> = ({
           type="text"
           value={draft.body}
           onChange={(e) => handleInputChange(e.target.value)}
-          placeholder="Ketik pesan…"
-          aria-label="Ketik pesan"
+          placeholder={t('chat.input.placeholder')}
+          aria-label={t('chat.input.label')}
           className={`flex-1 min-w-0 ${
             mobile ? 'min-h-[44px] text-sm' : 'h-9 text-[12.5px]'
           } px-3 rounded-xl bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] text-[var(--text-ink)] placeholder:text-[var(--text-ink-3)] focus:bg-[var(--bg-surface)] ${FOCUS_RING}`}
@@ -636,7 +638,7 @@ export const ChatConversationBody: React.FC<ChatConversationBodyProps> = ({
         <button
           type="submit"
           disabled={sending || sendCooldownMs > 0 || (!draft.body.trim() && !draft.attachment)}
-          aria-label="Kirim pesan"
+          aria-label={t('chat.send')}
           className={`${
             mobile ? 'min-w-[44px] min-h-[44px]' : 'w-9 h-9'
           } rounded-xl btn-brand inline-flex items-center justify-center disabled:opacity-40 transition-colors shrink-0 ${FOCUS_RING}`}

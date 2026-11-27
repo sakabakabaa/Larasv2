@@ -22,6 +22,7 @@ import {
   mapImpersonationErrorMessage,
   validateRevertTokenFormatClient,
 } from '../shared/impersonation';
+import { useT } from '../i18n';
 import { LarasLogo } from './LarasLogo';
 import { LoginWorldMapBackground } from './LoginWorldMapBackground';
 import { ThemeToggle } from './ThemeToggle';
@@ -32,6 +33,7 @@ interface RevertCredentialPageProps {
 }
 
 export const RevertCredentialPage: React.FC<RevertCredentialPageProps> = ({ token, onDone }) => {
+  const t = useT();
   const [loading, setLoading] = useState(true);
   const [preview, setPreview] = useState<RevertCredentialPreviewResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -133,13 +135,13 @@ export const RevertCredentialPage: React.FC<RevertCredentialPageProps> = ({ toke
                   className="text-[22px] leading-tight font-bold tracking-[-0.02em] text-[var(--text-ink)]"
                 >
                   {outcome
-                    ? 'Perubahan Akun Dipulihkan'
-                    : 'Pulihkan Perubahan Kredensial'}
+                    ? t('revert.outcome.title')
+                    : t('revert.title')}
                 </h1>
                 <p className="text-[13px] text-[var(--text-ink-2)] leading-relaxed max-w-[36ch] mx-auto">
                   {outcome
-                    ? 'Akun Anda telah dikembalikan ke kondisi sebelum perubahan administrator.'
-                    : 'Gunakan halaman ini jika Anda tidak mengenali atau tidak menyetujui perubahan kredensial yang dilakukan administrator.'}
+                    ? t('revert.outcome.body')
+                    : t('revert.body')}
                 </p>
               </div>
             </div>
@@ -147,7 +149,7 @@ export const RevertCredentialPage: React.FC<RevertCredentialPageProps> = ({ toke
             {loading ? (
               <div className="py-6 flex flex-col items-center justify-center gap-2.5 text-xs text-[var(--text-ink-2)]">
                 <Loader2 className="w-5 h-5 animate-spin text-[var(--brand-text)]" aria-hidden="true" />
-                <span>Memeriksa tautan pemulihan…</span>
+                <span>{t('revert.checking')}</span>
               </div>
             ) : outcome ? (
               <div className="space-y-4">
@@ -157,17 +159,17 @@ export const RevertCredentialPage: React.FC<RevertCredentialPageProps> = ({ toke
                 >
                   <p className="font-semibold text-[var(--semantic-success)] flex items-center gap-1.5">
                     <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden="true" />
-                    <span>Pemulihan berhasil dijalankan</span>
+                    <span>{t('revert.success')}</span>
                   </p>
                   <ul className="space-y-1 text-[var(--text-ink-2)] leading-relaxed list-disc pl-4">
                     <li>
-                      Jenis perubahan: <strong>{formatRevertChangeKindLabel(outcome.changeKind)}</strong>
+                      {t('revert.changeKind')} <strong>{formatRevertChangeKindLabel(outcome.changeKind)}</strong>
                     </li>
                     <li>
-                      Email pemulihan akun: <span className="font-mono">{outcome.maskedEmail}</span>
+                      {t('revert.maskedEmail')} <span className="font-mono">{outcome.maskedEmail}</span>
                     </li>
                     <li>
-                      Seluruh sesi aktif ({outcome.sessionsRevoked} sesi) dan sesi penyamaran yang berjalan telah dicabut demi keamanan.
+                      {t('revert.sessionsRevoked', { count: outcome.sessionsRevoked })}
                     </li>
                   </ul>
                 </div>
@@ -177,7 +179,7 @@ export const RevertCredentialPage: React.FC<RevertCredentialPageProps> = ({ toke
                   onClick={onDone}
                   className="w-full min-h-[46px] py-2.5 px-5 btn-brand text-sm font-semibold rounded-full inline-flex items-center justify-center gap-2 transition-all"
                 >
-                  <span>Masuk ke LARAS</span>
+                  <span>{t('revert.signIn')}</span>
                 </button>
               </div>
             ) : error ? (
@@ -190,7 +192,7 @@ export const RevertCredentialPage: React.FC<RevertCredentialPageProps> = ({ toke
                   <div className="space-y-1">
                     <p className="font-semibold">{error}</p>
                     {errorCode && (
-                      <p className="text-[11px] font-mono opacity-80">Kode: {errorCode}</p>
+                      <p className="text-[11px] font-mono opacity-80">{t('revert.code')} {errorCode}</p>
                     )}
                   </div>
                 </div>
@@ -202,7 +204,7 @@ export const RevertCredentialPage: React.FC<RevertCredentialPageProps> = ({ toke
                     className="flex-1 min-h-[44px] py-2.5 px-4 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-semibold text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] inline-flex items-center justify-center gap-1.5"
                   >
                     <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
-                    <span>Kembali ke LARAS</span>
+                    <span>{t('revert.backToLaras')}</span>
                   </button>
                   {errorCode !== 'INVALID_REVERT_TOKEN' &&
                     errorCode !== 'REVERT_TOKEN_USED' &&
@@ -213,7 +215,7 @@ export const RevertCredentialPage: React.FC<RevertCredentialPageProps> = ({ toke
                         onClick={() => void loadPreview()}
                         className="flex-1 min-h-[44px] py-2.5 px-4 rounded-full btn-brand text-xs font-semibold"
                       >
-                        Coba Lagi
+                        {t('common.retry')}
                       </button>
                     )}
                 </div>
@@ -222,23 +224,23 @@ export const RevertCredentialPage: React.FC<RevertCredentialPageProps> = ({ toke
               <div className="space-y-5">
                 <div className="p-4 rounded-2xl bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] space-y-2.5 text-xs">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-[var(--text-ink-3)]">Perubahan</span>
+                    <span className="text-[var(--text-ink-3)]">{t('revert.field.change')}</span>
                     <span className="font-semibold text-[var(--text-ink)]">
                       {formatRevertChangeKindLabel(preview.changeKind)}
                     </span>
                   </div>
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-[var(--text-ink-3)]">Akun terkait</span>
+                    <span className="text-[var(--text-ink-3)]">{t('revert.field.account')}</span>
                     <span className="font-mono text-[var(--text-ink)]">{preview.maskedEmail}</span>
                   </div>
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-[var(--text-ink-3)]">Waktu perubahan</span>
+                    <span className="text-[var(--text-ink-3)]">{t('revert.field.time')}</span>
                     <span className="text-[var(--text-ink-2)]">
                       {formatDateTime(preview.createdAt)}
                     </span>
                   </div>
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-[var(--text-ink-3)]">Batas pemulihan</span>
+                    <span className="text-[var(--text-ink-3)]">{t('revert.field.deadline')}</span>
                     <span className="text-[var(--text-ink-2)]">
                       {formatDateTime(preview.expiresAt)}
                     </span>
@@ -246,7 +248,7 @@ export const RevertCredentialPage: React.FC<RevertCredentialPageProps> = ({ toke
                 </div>
 
                 <p className="text-xs text-[var(--text-ink-2)] leading-relaxed bg-[var(--semantic-warning-tint)] border border-[var(--semantic-warning)]/25 rounded-xl p-3">
-                  Mengonfirmasi pemulihan akan mengembalikan kredensial sebelumnya, mengeluarkan semua sesi aktif pada akun ini, dan menghentikan akses penyamaran yang sedang berjalan.
+                  {t('revert.confirmNote')}
                 </p>
 
                 <div className="space-y-2">
@@ -258,7 +260,7 @@ export const RevertCredentialPage: React.FC<RevertCredentialPageProps> = ({ toke
                   >
                     {submitting && <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />}
                     <span>
-                      {submitting ? 'Memulihkan…' : 'Pulihkan Perubahan Sekarang'}
+                      {submitting ? t('revert.restoring') : t('revert.confirmButton')}
                     </span>
                   </button>
                   <button
@@ -267,7 +269,7 @@ export const RevertCredentialPage: React.FC<RevertCredentialPageProps> = ({ toke
                     onClick={onDone}
                     className="w-full py-2 text-xs font-medium text-[var(--text-ink-3)] hover:text-[var(--text-ink)]"
                   >
-                    Batalkan dan kembali
+                    {t('revert.cancel')}
                   </button>
                 </div>
               </div>
@@ -280,7 +282,7 @@ export const RevertCredentialPage: React.FC<RevertCredentialPageProps> = ({ toke
         data-map-keep
         className="relative z-10 w-full max-w-5xl mx-auto px-5 sm:px-8 pb-5 pt-2 text-center text-[11px] text-[var(--text-ink-3)]"
       >
-        LARAS · Pemulihan Keamanan Akun
+        {t('revert.footer')}
       </footer>
     </div>
   );

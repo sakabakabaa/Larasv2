@@ -11,6 +11,7 @@ import {
   Send,
 } from 'lucide-react';
 import { useLMS } from '../context/LMSContext';
+import { useT } from '../i18n';
 import {
   api,
   generateRequestId,
@@ -25,12 +26,13 @@ import {
   OfflineBanner,
   SessionExpiredBanner,
   computeRetryDelayMs,
-  formatRetryAfterIndonesian,
+  formatRetryAfter,
   getErrorCopy,
 } from './states';
 
 export const SupportInboxView: React.FC = () => {
   const { authUser, role, navigate, pushToast, refreshSupportUnread } = useLMS();
+  const t = useT();
   const [conversations, setConversations] = useState<SupportConversation[]>([]);
   const [maxLimit, setMaxLimit] = useState(3);
   const [selectedId, setSelectedId] = useState<string>('');
@@ -178,9 +180,9 @@ export const SupportInboxView: React.FC = () => {
       );
       setReplyText('');
       void loadInbox(false);
-      pushToast('Balasan terkirim ke mahasiswa', 'success');
+      pushToast(t('support.inbox.replySent'), 'success');
     } catch (err) {
-      applyActionFailure(err, 'mengirim balasan');
+      applyActionFailure(err, t('support.ctx.reply'));
     } finally {
       setSendingReply(false);
     }
@@ -196,16 +198,16 @@ export const SupportInboxView: React.FC = () => {
       void loadInbox(false);
       pushToast(
         action === 'resolve'
-          ? 'Percakapan ditandai selesai'
+          ? t('support.inbox.resolvedToast')
           : action === 'verify'
-          ? 'Tamu terverifikasi untuk percakapan ini'
+          ? t('support.inbox.verifiedToast')
           : action === 'claim'
-          ? 'Percakapan diambil dari antrean tertahan'
-          : 'Percakapan dikembalikan ke antrean tertahan',
+          ? t('support.inbox.claimedToast')
+          : t('support.inbox.returnedToast'),
         'success'
       );
     } catch (err) {
-      applyActionFailure(err, 'memperbarui status percakapan');
+      applyActionFailure(err, t('support.ctx.status'));
     }
   };
 
@@ -217,14 +219,14 @@ export const SupportInboxView: React.FC = () => {
         await api.support.inboxResetLink(selected.id, generateRequestId())
       );
       setResetTokenBanner(data);
-      pushToast(`Tautan atur ulang diterbitkan untuk ${data.studentName}`, 'success');
+      pushToast(t('support.inbox.resetIssuedFor', { name: data.studentName }), 'success');
     } catch (err) {
-      applyActionFailure(err, 'menerbitkan tautan atur ulang');
+      applyActionFailure(err, t('support.ctx.resetLink'));
     }
   };
 
-  const loadErrorCopy = loadError ? getErrorCopy(loadError, 'kotak masuk dukungan') : null;
-  const actionErrorCopy = actionError ? getErrorCopy(actionError, 'aksi percakapan') : null;
+  const loadErrorCopy = loadError ? getErrorCopy(loadError, t('support.inbox.contextLabel')) : null;
+  const actionErrorCopy = actionError ? getErrorCopy(actionError, t('support.ctx.action')) : null;
 
   if (role !== 'admin') {
     return (
@@ -239,10 +241,10 @@ export const SupportInboxView: React.FC = () => {
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <p className="text-xs font-medium uppercase tracking-wider text-[var(--text-ink-3)]">
-            Dukungan Mahasiswa Terverifikasi · Batas Aktif {activeList.length}/{maxLimit}
+            {t('support.inbox.eyebrow', { active: activeList.length, max: maxLimit })}
           </p>
           <h1 className="text-2xl font-semibold text-[var(--text-ink)] tracking-tight mt-1">
-            Kotak Masuk Dukungan
+            {t('support.inbox.title')}
           </h1>
         </div>
         <button
@@ -251,7 +253,7 @@ export const SupportInboxView: React.FC = () => {
           className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)]"
         >
           <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
-          Muat ulang
+          {t('common.reload')}
         </button>
       </header>
 
@@ -274,12 +276,12 @@ export const SupportInboxView: React.FC = () => {
             <Clock className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
             <div>
               <p className="font-semibold">
-                Pembaruan otomatis tertunda (jeda eksponensial percobaan ke-{pollFailures})
+                {t('support.inbox.pollDelayed', { attempt: pollFailures })}
               </p>
               <p className="text-[var(--text-ink-2)] mt-0.5">
                 {pollCountdownMs > 0
-                  ? `Mencoba menyambungkan kembali dalam ${formatRetryAfterIndonesian(pollCountdownMs)}. Perubahan yang Anda ketik tetap aman.`
-                  : 'Menghubungkan kembali ke server dukungan...'}
+                  ? t('support.inbox.retryingIn', { duration: formatRetryAfter(pollCountdownMs, t) })
+                  : t('support.inbox.reconnecting')}
               </p>
             </div>
           </div>
@@ -289,7 +291,7 @@ export const SupportInboxView: React.FC = () => {
             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-[var(--bg-surface)] border border-[var(--semantic-warning)]/40 text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)]"
           >
             <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
-            Coba sekarang
+            {t('support.inbox.retryNow')}
           </button>
         </div>
       )}
@@ -298,7 +300,7 @@ export const SupportInboxView: React.FC = () => {
         <div className="p-4 rounded-xl bg-[var(--semantic-success-tint)] border border-[var(--semantic-success)]/30 flex flex-wrap items-center justify-between gap-3 text-xs">
           <div>
             <p className="font-semibold text-[var(--semantic-success)]">
-              Tautan Atur Ulang Sekali Pakai Diterbitkan untuk {resetTokenBanner.studentName}
+              {t('support.inbox.resetIssuedFor', { name: resetTokenBanner.studentName })}
             </p>
             <p className="font-mono text-[var(--semantic-success)] mt-0.5 break-all">
               {`${window.location.origin}/?reset=${resetTokenBanner.token}`}
@@ -309,19 +311,19 @@ export const SupportInboxView: React.FC = () => {
             onClick={() => {
               const link = `${window.location.origin}/?reset=${resetTokenBanner.token}`;
               navigator.clipboard?.writeText(link);
-              setReplyText(`Berikut tautan atur ulang kata sandi sekali pakai Anda (berlaku 30 menit): ${link}`);
-              pushToast('Tautan disalin ke draf balasan', 'success');
+              setReplyText(t('support.inbox.resetReplyText', { link }));
+              pushToast(t('support.inbox.linkCopied'), 'success');
             }}
             className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--semantic-success)]/30 text-[var(--semantic-success)] font-medium"
           >
             <Copy className="w-3.5 h-3.5" />
-            Sisipkan ke Balasan
+            {t('support.inbox.insertReply')}
           </button>
         </div>
       )}
 
       {loading ? (
-        <LoadingSkeleton variant="chat" label="Memuat kotak masuk dukungan..." />
+        <LoadingSkeleton variant="chat" label={t('support.inbox.loading')} />
       ) : loadError && conversations.length === 0 ? (
         loadErrorCopy?.kind === 'expired' ? (
           <SessionExpiredBanner
@@ -333,17 +335,17 @@ export const SupportInboxView: React.FC = () => {
         ) : (
           <ErrorState
             error={loadError}
-            contextLabel="kotak masuk dukungan"
+            contextLabel={t('support.inbox.contextLabel')}
             onRetry={() => loadInbox(true)}
           />
         )
       ) : conversations.length === 0 ? (
         <EmptyState
           icon={LifeBuoy}
-          title="Kotak masuk dukungan masih kosong"
-          description="Belum ada pertanyaan atau permintaan bantuan dari mahasiswa maupun tamu saat ini."
+          title={t('support.inbox.emptyTitle')}
+          description={t('support.inbox.emptyDescription')}
           action={{
-            label: 'Muat ulang kotak masuk',
+            label: t('support.inbox.reloadInbox'),
             onClick: () => void loadInbox(true),
           }}
         />
@@ -353,18 +355,18 @@ export const SupportInboxView: React.FC = () => {
           <aside className="lg:col-span-4 bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl overflow-hidden divide-y divide-[var(--border-subtle)]">
             {(
               [
-                ['Percakapan Aktif', activeList],
-                ['Antrean Tertahan', heldList],
-                ['Selesai', resolvedList],
+                ['support.inbox.sectionActive', activeList],
+                ['support.inbox.sectionHeld', heldList],
+                ['support.inbox.sectionResolved', resolvedList],
               ] as const
             ).map(([label, list]) => (
               <div key={label}>
                 <div className="px-4 py-2 bg-[var(--bg-surface-2)] text-[11px] font-semibold uppercase tracking-wider text-[var(--text-ink-3)] flex items-center justify-between">
-                  <span>{label}</span>
+                  <span>{t(label)}</span>
                   <span className="font-mono">{list.length}</span>
                 </div>
                 {list.length === 0 ? (
-                  <p className="px-4 py-3 text-xs text-[var(--text-ink-3)]">Tidak ada percakapan</p>
+                  <p className="px-4 py-3 text-xs text-[var(--text-ink-3)]">{t('support.inbox.noConversations')}</p>
                 ) : (
                   list.map((conv) => (
                     <button
@@ -401,7 +403,7 @@ export const SupportInboxView: React.FC = () => {
             {!selected ? (
               <div className="flex-1 flex flex-col items-center justify-center p-10 text-center">
                 <LifeBuoy className="w-7 h-7 text-[var(--text-ink-3)]" />
-                <p className="text-sm font-medium text-[var(--text-ink)] mt-2">Pilih percakapan mahasiswa</p>
+                <p className="text-sm font-medium text-[var(--text-ink)] mt-2">{t('support.inbox.selectConversation')}</p>
               </div>
             ) : (
               <>
@@ -424,7 +426,7 @@ export const SupportInboxView: React.FC = () => {
                       </span>
                     </div>
                     <p className="text-xs text-[var(--text-ink-3)] mt-0.5">
-                      Assigned: {selected.assignedLecturerName ?? 'Unassigned (Held Queue)'}
+                      {t('support.inbox.assigned')} {selected.assignedLecturerName ?? t('support.inbox.unassigned')}
                     </p>
                   </div>
 
@@ -435,14 +437,14 @@ export const SupportInboxView: React.FC = () => {
                       className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium border border-[var(--border-subtle)] text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)] whitespace-nowrap"
                     >
                       <KeyRound className="w-3.5 h-3.5 text-[var(--brand-text)]" />
-                      Issue Reset Link
+                      {t('support.inbox.issueReset')}
                     </button> : <button
                       type="button"
                       onClick={() => handleAction('verify')}
                       className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium border border-[var(--border-subtle)] text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)] whitespace-nowrap"
                     >
                       <CheckCircle2 className="w-3.5 h-3.5 text-[var(--brand-text)]" />
-                      Verify Guest
+                      {t('support.inbox.verifyGuest')}
                     </button>}
                     {selected.status === 'held' && (
                       <button
@@ -451,7 +453,7 @@ export const SupportInboxView: React.FC = () => {
                         className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-[var(--brand-action)] text-white hover:bg-[var(--brand-action-hover)] whitespace-nowrap"
                       >
                         <Clock className="w-3.5 h-3.5" />
-                        Claim
+                        {t('support.inbox.claim')}
                       </button>
                     )}
                     {selected.status === 'active' && (
@@ -461,7 +463,7 @@ export const SupportInboxView: React.FC = () => {
                         className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium border border-[var(--border-subtle)] text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)] whitespace-nowrap"
                       >
                         <ArrowRightLeft className="w-3.5 h-3.5" />
-                        Return to Held Queue
+                        {t('support.inbox.returnToHeld')}
                       </button>
                     )}
                     {selected.status !== 'resolved' && (
@@ -471,7 +473,7 @@ export const SupportInboxView: React.FC = () => {
                         className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-[var(--semantic-success-solid)] text-[var(--on-success-solid)] hover:bg-[var(--semantic-success-solid-hover)] whitespace-nowrap"
                       >
                         <CheckCircle2 className="w-3.5 h-3.5" />
-                        Resolve
+                        {t('support.inbox.resolve')}
                       </button>
                     )}
                   </div>
@@ -505,11 +507,11 @@ export const SupportInboxView: React.FC = () => {
                     <AlertTriangle className="w-4 h-4 text-[var(--semantic-danger)] shrink-0 mt-0.5" aria-hidden="true" />
                     <div className="min-w-0 flex-1">
                       <p className="font-semibold text-[var(--semantic-danger)]">
-                        {actionErrorCopy?.title ?? 'Terlalu banyak permintaan dalam waktu singkat'}
+                        {actionErrorCopy?.title ?? t('support.inbox.rateLimitTitle')}
                       </p>
                       <p className="text-[var(--text-ink-2)] mt-0.5">
                         {rateLimitCooldownMs > 0
-                          ? `Batas pengiriman tercapai. Tunggu ${formatRetryAfterIndonesian(rateLimitCooldownMs)} sebelum mengirim balasan lagi. Teks balasan Anda tetap tersimpan.`
+                          ? t('support.inbox.rateLimitedDesc', { duration: formatRetryAfter(rateLimitCooldownMs, t) })
                           : actionErrorCopy?.description}
                       </p>
                     </div>
@@ -520,7 +522,7 @@ export const SupportInboxView: React.FC = () => {
                   <input
                     value={replyText}
                     onChange={(e) => setReplyText(e.target.value)}
-                    placeholder="Tulis balasan untuk mahasiswa..."
+                    placeholder={t('support.inbox.replyPlaceholder')}
                     className="flex-1 px-3.5 py-2 rounded-lg border border-[var(--border-strong)] text-sm"
                   />
                   <button
@@ -530,10 +532,10 @@ export const SupportInboxView: React.FC = () => {
                   >
                     <Send className="w-3.5 h-3.5" aria-hidden="true" />
                     {sendingReply
-                      ? 'Mengirim...'
+                      ? t('common.sending')
                       : rateLimitCooldownMs > 0
-                      ? `Tunggu ${formatRetryAfterIndonesian(rateLimitCooldownMs)}`
-                      : 'Kirim Balasan'}
+                      ? t('support.inbox.waitDuration', { duration: formatRetryAfter(rateLimitCooldownMs, t) })
+                      : t('support.inbox.sendReply')}
                   </button>
                 </form>
               </>

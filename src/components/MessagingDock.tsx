@@ -8,6 +8,7 @@ import React, {
 } from 'react';
 import { ChevronDown, ChevronUp, SquarePen } from 'lucide-react';
 import type { ChatAttachment, ChatThreadView } from '../data/api';
+import { useT } from '../i18n';
 import { LinkedInChatWindow } from './chat/LinkedInChatWindow';
 import {
   DockedWindowState,
@@ -107,6 +108,7 @@ export const MessagingDock = forwardRef<MessagingDockHandle, MessagingDockProps>
     },
     ref
   ) => {
+    const t = useT();
     const maxOpenWindows = useMaxOpenWindows();
 
     // Local state for the collapsible dock bar & active docked chat windows
@@ -195,7 +197,7 @@ export const MessagingDock = forwardRef<MessagingDockHandle, MessagingDockProps>
     return (
       <div
         className="hidden lg:flex fixed bottom-0 right-4 z-40 items-end gap-3 pointer-events-none max-w-[calc(100vw-2rem)]"
-        aria-label="Dok pesan"
+        aria-label={t('messaging.dock.label')}
       >
         {/* Active Docked Multi-Chat Windows (positioned to the left of the Pesan dock bar) */}
         {openWindows.map((win) => {
@@ -232,7 +234,7 @@ export const MessagingDock = forwardRef<MessagingDockHandle, MessagingDockProps>
 
         {/* Main Collapsible LinkedIn-Style "Pesan" Dock Bar (far right anchor) */}
         <aside
-          aria-label="Daftar Pesan"
+          aria-label={t('messaging.dock.list')}
           className={`pointer-events-auto w-[288px] ${
             dockExpanded ? 'h-[520px] max-h-[calc(100vh-5.5rem-var(--impersonation-bar-h))]' : 'h-[48px]'
           } bg-[var(--bg-surface)] border border-b-0 border-[var(--border-subtle)] rounded-t-xl shadow-lg flex flex-col overflow-hidden transition-[opacity,transform] duration-150`}
@@ -245,8 +247,12 @@ export const MessagingDock = forwardRef<MessagingDockHandle, MessagingDockProps>
               aria-expanded={dockExpanded}
               aria-label={
                 totalUnread > 0
-                  ? `${dockExpanded ? 'Lipat' : 'Buka'} Pesan (${totalUnread} belum dibaca)`
-                  : `${dockExpanded ? 'Lipat' : 'Buka'} Pesan`
+                  ? dockExpanded
+                    ? t('messaging.dock.collapseWithUnread', { count: totalUnread })
+                    : t('messaging.dock.expandWithUnread', { count: totalUnread })
+                  : dockExpanded
+                    ? t('messaging.dock.collapse')
+                    : t('messaging.dock.expand')
               }
               className={`flex-1 min-w-0 flex items-center gap-2.5 text-left rounded-lg py-1 -ml-1 pl-1 hover:bg-[var(--bg-surface-2)]/70 transition-colors ${FOCUS_RING}`}
             >
@@ -258,14 +264,14 @@ export const MessagingDock = forwardRef<MessagingDockHandle, MessagingDockProps>
                       ? 'bg-[var(--semantic-success-solid)]'
                       : 'bg-[var(--semantic-warning-solid)]'
                   }`}
-                  title={wsConnected ? 'Terhubung langsung' : 'Menyambung ulang'}
+                  title={wsConnected ? t('messaging.dock.connected') : t('messaging.dock.reconnecting')}
                 />
               </span>
 
               <span className="min-w-0 flex-1">
                 <span className="flex items-center gap-1.5">
                   <span className="text-[13px] font-semibold text-[var(--text-ink)] tracking-tight">
-                    Pesan
+                    {t('messaging.dock.title')}
                   </span>
                   {totalUnread > 0 && (
                     <span className="min-w-[18px] h-[18px] px-1.5 rounded-full bg-[var(--brand-action)] text-[var(--on-brand)] font-mono-tabular text-[10px] font-semibold inline-flex items-center justify-center shrink-0">
@@ -277,9 +283,9 @@ export const MessagingDock = forwardRef<MessagingDockHandle, MessagingDockProps>
                   <span className="block text-[10.5px] text-[var(--text-ink-3)] truncate">
                     {wsConnected
                       ? otherOnlineCount > 0
-                        ? `${otherOnlineCount} aktif sekarang`
-                        : 'Tersinkronisasi langsung'
-                      : 'Menyambung ulang…'}
+                        ? t('messaging.dock.activeCount', { count: otherOnlineCount })
+                        : t('messaging.dock.syncedLive')
+                      : t('messaging.dock.reconnectingEllipsis')}
                   </span>
                 )}
               </span>
@@ -292,8 +298,8 @@ export const MessagingDock = forwardRef<MessagingDockHandle, MessagingDockProps>
                   setDockExpanded(true);
                   onToggleNewDm();
                 }}
-                title="Pesan baru"
-                aria-label="Mulai pesan baru"
+                title={t('messaging.dock.newMessage')}
+                aria-label={t('messaging.dock.startNew')}
                 className={`w-7 h-7 rounded-lg inline-flex items-center justify-center transition-colors ${
                   newDmOpen && dockExpanded
                     ? 'bg-[var(--brand-action)] text-[var(--on-brand)]'
@@ -306,8 +312,8 @@ export const MessagingDock = forwardRef<MessagingDockHandle, MessagingDockProps>
               <button
                 type="button"
                 onClick={() => setDockExpanded((v) => !v)}
-                title={dockExpanded ? 'Lipat daftar pesan' : 'Buka daftar pesan'}
-                aria-label={dockExpanded ? 'Lipat daftar pesan' : 'Buka daftar pesan'}
+                title={dockExpanded ? t('messaging.dock.collapseList') : t('messaging.dock.expandList')}
+                aria-label={dockExpanded ? t('messaging.dock.collapseList') : t('messaging.dock.expandList')}
                 className={`w-7 h-7 rounded-lg inline-flex items-center justify-center text-[var(--text-ink-3)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] transition-colors ${FOCUS_RING}`}
               >
                 {dockExpanded ? (
