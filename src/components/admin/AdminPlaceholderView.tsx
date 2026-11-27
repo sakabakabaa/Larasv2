@@ -1,6 +1,7 @@
 import React from 'react';
 import { AlertTriangle, Inbox, Shield } from 'lucide-react';
 import { useLMS } from '../../context/LMSContext';
+import { useT } from '../../i18n';
 import { ForbiddenState } from '../states';
 
 export const AdminPlaceholderView: React.FC<{
@@ -9,6 +10,7 @@ export const AdminPlaceholderView: React.FC<{
   description: string;
 }> = ({ title, phaseLabel, description }) => {
   const { role, navigate } = useLMS();
+  const t = useT();
   if (role !== 'admin') {
     return (
       <div className="max-w-3xl mx-auto px-5 sm:px-8 pt-6">
@@ -42,7 +44,7 @@ export const AdminPlaceholderView: React.FC<{
             className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold bg-[var(--brand-action)] text-white hover:bg-[var(--brand-action-hover)]"
           >
             <Shield className="w-3.5 h-3.5" aria-hidden="true" />
-            Buka Log Audit Global
+            {t('adminPlaceholder.openAudit')}
           </button>
           <button
             type="button"
@@ -50,7 +52,7 @@ export const AdminPlaceholderView: React.FC<{
             className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)]"
           >
             <Inbox className="w-3.5 h-3.5" aria-hidden="true" />
-            Buka Dukungan
+            {t('adminPlaceholder.openSupport')}
           </button>
         </div>
       </div>

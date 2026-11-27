@@ -11,6 +11,7 @@ import {
   X,
 } from 'lucide-react';
 import { useLMS } from '../../context/LMSContext';
+import { useI18n, type TranslationKey } from '../../i18n';
 import { AuthUser, UserRole } from '../../types/lms';
 import {
   AdminUserDirectoryRowDTO,
@@ -30,6 +31,12 @@ import {
 import { EmptyState, ErrorState, ForbiddenState, LoadingSkeleton } from '../states';
 import { StartImpersonationDialog } from './ImpersonationDialogs';
 import { RosterManagerPanel } from './RosterManagerPanel';
+
+const ROLE_LABEL_KEYS: Readonly<Record<string, TranslationKey>> = {
+  mahasiswa: 'auth.role.student',
+  dosen: 'auth.role.lecturer',
+  admin: 'adminUsers.role.adminShort',
+};
 
 function directoryRowToAuthUser(row: AdminUserDirectoryRowDTO): AuthUser {
   const userRole: UserRole =
@@ -54,28 +61,9 @@ function directoryRowToAuthUser(row: AdminUserDirectoryRowDTO): AuthUser {
   };
 }
 
-function roleLabel(role: string): string {
-  if (role === 'mahasiswa') return 'Mahasiswa';
-  if (role === 'dosen') return 'Dosen';
-  if (role === 'admin') return 'Admin';
-  return role;
-}
-
-function formatLastLogin(iso: string | null): string {
-  if (!iso) return 'Belum pernah';
-  const ms = Date.parse(iso);
-  if (!Number.isFinite(ms)) return 'Belum pernah';
-  return new Date(ms).toLocaleString('id-ID', {
-    day: 'numeric',
-    month: 'short',
-    year: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-  });
-}
-
 export const AdminUsersView: React.FC = () => {
   const { role, navigate } = useLMS();
+  const { t, formatDateTime, formatNumber } = useI18n();
   const [tab, setTab] = useState<'directory' | 'roster'>('directory');
   const [filters, dispatch] = useReducer(adminUsersFilterReducer, INITIAL_ADMIN_USERS_FILTERS);
   const [searchInput, setSearchInput] = useState('');
@@ -86,6 +74,39 @@ export const AdminUsersView: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<ApiError | null>(null);
   const [impersonateTarget, setImpersonateTarget] = useState<AuthUser | null>(null);
+
+  const getRoleLabel = useCallback(
+    (userRole: string): string => {
+      const key = ROLE_LABEL_KEYS[userRole];
+      return key ? t(key) : userRole;
+    },
+    [t]
+  );
+
+  const getAccountStatusLabel = useCallback(
+    (u: AdminUserDirectoryRowDTO): string => {
+      if (u.status === 'deactivated') return t('adminUsers.status.deactivated');
+      if (!u.activated) return t('adminUsers.status.pending');
+      return t('adminUsers.status.active');
+    },
+    [t]
+  );
+
+  const formatLastLogin = useCallback(
+    (iso: string | null): string => {
+      if (!iso) return t('adminUsers.lastLogin.never');
+      const ms = Date.parse(iso);
+      if (!Number.isFinite(ms)) return t('adminUsers.lastLogin.never');
+      return formatDateTime(ms, {
+        day: 'numeric',
+        month: 'short',
+        year: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+      });
+    },
+    [formatDateTime, t]
+  );
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -155,20 +176,20 @@ export const AdminUsersView: React.FC = () => {
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <p className="text-xs font-medium uppercase tracking-wider text-[var(--text-ink-3)]">
-            Manajemen Akun & Roster
+            {t('adminUsers.eyebrow')}
           </p>
           <h1 className="text-2xl font-bold text-[var(--text-ink)] tracking-tight mt-1 flex items-center gap-2">
             <Users className="w-6 h-6 text-[var(--brand-text)]" aria-hidden="true" />
-            Pengguna
+            {t('nav.item.pengguna')}
           </h1>
           <p className="text-xs text-[var(--text-ink-2)] mt-1">
-            Direktori akun lintas peran, profil 360° pengguna, aktivasi massal NIM, dan dukungan penyamaran.
+            {t('adminUsers.subtitle')}
           </p>
         </div>
 
         <div
           role="tablist"
-          aria-label="Sub-halaman Pengguna"
+          aria-label={t('adminUsers.tabs.aria')}
           className="inline-flex rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-1"
         >
           <button
@@ -182,7 +203,7 @@ export const AdminUsersView: React.FC = () => {
                 : 'text-[var(--text-ink-2)] hover:text-[var(--text-ink)]'
             }`}
           >
-            Direktori
+            {t('adminUsers.tabs.directory')}
           </button>
           <button
             type="button"
@@ -195,7 +216,7 @@ export const AdminUsersView: React.FC = () => {
                 : 'text-[var(--text-ink-2)] hover:text-[var(--text-ink)]'
             }`}
           >
-            Aktivasi & Roster NIM
+            {t('adminUsers.tabs.roster')}
           </button>
         </div>
       </header>
@@ -214,53 +235,53 @@ export const AdminUsersView: React.FC = () => {
                 />
                 <input
                   type="text"
-                  aria-label="Cari pengguna"
+                  aria-label={t('adminUsers.filter.searchAria')}
                   value={searchInput}
                   onChange={(e) => setSearchInput(e.target.value)}
-                  placeholder="Cari nama, email, atau NIM..."
+                  placeholder={t('adminUsers.filter.searchPlaceholder')}
                   className="w-full pl-8 pr-3 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-2)]/60 text-xs text-[var(--text-ink)] placeholder:text-[var(--text-ink-3)] focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]"
                 />
               </div>
 
               <select
-                aria-label="Filter peran"
+                aria-label={t('adminUsers.filter.roleAria')}
                 value={filters.role}
                 onChange={(e) =>
                   dispatch({ type: 'setRole', role: e.target.value as '' | DirectoryRoleFilter })
                 }
                 className="px-3 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-medium text-[var(--text-ink-2)]"
               >
-                <option value="">Semua peran</option>
-                <option value="mahasiswa">Mahasiswa</option>
-                <option value="dosen">Dosen</option>
-                <option value="admin">Admin</option>
+                <option value="">{t('adminUsers.filter.roleAll')}</option>
+                <option value="mahasiswa">{t('auth.role.student')}</option>
+                <option value="dosen">{t('auth.role.lecturer')}</option>
+                <option value="admin">{t('adminUsers.role.adminShort')}</option>
               </select>
 
               <select
-                aria-label="Filter status akun"
+                aria-label={t('adminUsers.filter.statusAria')}
                 value={filters.status}
                 onChange={(e) =>
                   dispatch({ type: 'setStatus', status: e.target.value as '' | DirectoryStatusFilter })
                 }
                 className="px-3 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-medium text-[var(--text-ink-2)]"
               >
-                <option value="">Semua status</option>
-                <option value="active">Aktif</option>
-                <option value="pending">Belum aktivasi</option>
-                <option value="deactivated">Dinonaktifkan</option>
+                <option value="">{t('adminUsers.filter.statusAll')}</option>
+                <option value="active">{t('adminUsers.status.active')}</option>
+                <option value="pending">{t('adminUsers.status.pending')}</option>
+                <option value="deactivated">{t('adminUsers.status.deactivated')}</option>
               </select>
 
               <input
                 type="text"
-                aria-label="Filter ID kelas"
+                aria-label={t('adminUsers.filter.courseIdAria')}
                 value={courseInput}
                 onChange={(e) => setCourseInput(e.target.value)}
-                placeholder="ID kelas (mis. data-101)"
+                placeholder={t('adminUsers.filter.courseIdPlaceholder')}
                 className="w-40 px-3 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs text-[var(--text-ink)] placeholder:text-[var(--text-ink-3)]"
               />
 
               <select
-                aria-label="Filter login terakhir"
+                aria-label={t('adminUsers.filter.lastLoginAria')}
                 value={filters.lastLogin}
                 onChange={(e) =>
                   dispatch({
@@ -270,11 +291,11 @@ export const AdminUsersView: React.FC = () => {
                 }
                 className="px-3 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-medium text-[var(--text-ink-2)]"
               >
-                <option value="">Semua login</option>
-                <option value="never">Belum pernah login</option>
-                <option value="7d">7 hari terakhir</option>
-                <option value="30d">30 hari terakhir</option>
-                <option value="older">&gt; 30 hari lalu</option>
+                <option value="">{t('adminUsers.filter.lastLoginAll')}</option>
+                <option value="never">{t('adminUsers.filter.lastLoginNever')}</option>
+                <option value="7d">{t('adminUsers.filter.lastLogin7d')}</option>
+                <option value="30d">{t('adminUsers.filter.lastLogin30d')}</option>
+                <option value="older">{t('adminUsers.filter.lastLoginOlder')}</option>
               </select>
 
               {hasActiveFilter && (
@@ -288,7 +309,7 @@ export const AdminUsersView: React.FC = () => {
                   className="inline-flex items-center gap-1 px-2.5 py-2 rounded-xl text-xs font-medium text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)]"
                 >
                   <X className="w-3.5 h-3.5" aria-hidden="true" />
-                  Atur ulang
+                  {t('adminUsers.filter.reset')}
                 </button>
               )}
 
@@ -302,7 +323,7 @@ export const AdminUsersView: React.FC = () => {
                   className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`}
                   aria-hidden="true"
                 />
-                Muat ulang
+                {t('common.reload')}
               </button>
             </div>
           </div>
@@ -310,13 +331,13 @@ export const AdminUsersView: React.FC = () => {
           {/* Content */}
           {loading && users.length === 0 ? (
             <div className="p-4">
-              <LoadingSkeleton variant="list" count={6} label="Memuat direktori pengguna..." />
+              <LoadingSkeleton variant="list" count={6} label={t('adminUsers.loading')} />
             </div>
           ) : error && users.length === 0 ? (
             <div className="p-4">
               <ErrorState
                 error={error}
-                contextLabel="direktori pengguna"
+                contextLabel={t('adminUsers.contextLabel')}
                 onRetry={() => void loadDirectory()}
               />
             </div>
@@ -325,8 +346,8 @@ export const AdminUsersView: React.FC = () => {
               <EmptyState
                 compact
                 icon={ShieldCheck}
-                title="Tidak ada pengguna ditemukan"
-                description="Sesuaikan kata kunci pencarian atau filter untuk melihat akun lain."
+                title={t('adminUsers.emptyTitle')}
+                description={t('adminUsers.emptyDesc')}
               />
             </div>
           ) : (
@@ -336,13 +357,13 @@ export const AdminUsersView: React.FC = () => {
                 <table className="w-full text-left text-xs min-w-[780px]">
                   <thead className="bg-[var(--bg-surface-2)] border-b border-[var(--border-subtle)] text-[var(--text-ink-3)] uppercase tracking-wider text-[11px]">
                     <tr>
-                      <th className="py-3 px-4 font-medium">Nama & Email</th>
-                      <th className="py-3 px-4 font-medium">Peran</th>
-                      <th className="py-3 px-4 font-medium">NIM / Program</th>
-                      <th className="py-3 px-4 font-medium">Status</th>
-                      <th className="py-3 px-4 font-medium">Login Terakhir</th>
-                      <th className="py-3 px-4 font-medium text-center">Tiket</th>
-                      <th className="py-3 px-4 font-medium text-right">Aksi</th>
+                      <th className="py-3 px-4 font-medium">{t('adminUsers.col.nameEmail')}</th>
+                      <th className="py-3 px-4 font-medium">{t('adminUsers.col.role')}</th>
+                      <th className="py-3 px-4 font-medium">{t('adminUsers.col.nimProgram')}</th>
+                      <th className="py-3 px-4 font-medium">{t('adminUsers.col.status')}</th>
+                      <th className="py-3 px-4 font-medium">{t('adminUsers.col.lastLogin')}</th>
+                      <th className="py-3 px-4 font-medium text-center">{t('adminUsers.col.tickets')}</th>
+                      <th className="py-3 px-4 font-medium text-right">{t('rosterManager.col.actions')}</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[var(--border-subtle)]">
@@ -369,7 +390,7 @@ export const AdminUsersView: React.FC = () => {
                         </td>
                         <td className="py-3 px-4 whitespace-nowrap">
                           <span className="px-2 py-0.5 rounded-full bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] text-[11px] font-medium text-[var(--text-ink-2)]">
-                            {roleLabel(u.role)}
+                            {getRoleLabel(u.role)}
                           </span>
                         </td>
                         <td className="py-3 px-4">
@@ -405,11 +426,7 @@ export const AdminUsersView: React.FC = () => {
                                 : 'bg-[var(--semantic-success-tint)] text-[var(--semantic-success)]'
                             }`}
                           >
-                            {u.status === 'deactivated'
-                              ? 'Dinonaktifkan'
-                              : !u.activated
-                              ? 'Belum aktivasi'
-                              : 'Aktif'}
+                            {getAccountStatusLabel(u)}
                           </span>
                         </td>
                         <td className="py-3 px-4 font-mono text-[11px] text-[var(--text-ink-3)] whitespace-nowrap">
@@ -419,7 +436,7 @@ export const AdminUsersView: React.FC = () => {
                           {u.openTicketCount > 0 ? (
                             <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[var(--brand-tint)] text-[var(--brand-text)] font-mono text-[11px] font-semibold">
                               <Ticket className="w-3 h-3" aria-hidden="true" />
-                              {u.openTicketCount}
+                              {formatNumber(u.openTicketCount)}
                             </span>
                           ) : (
                             <span className="text-[var(--text-ink-3)]">0</span>
@@ -440,7 +457,7 @@ export const AdminUsersView: React.FC = () => {
                                   className="w-3.5 h-3.5 text-[var(--brand-text)]"
                                   aria-hidden="true"
                                 />
-                                <span>Masuk sebagai</span>
+                                <span>{t('adminUsers.action.impersonate')}</span>
                               </button>
                             )}
                             <button
@@ -487,24 +504,24 @@ export const AdminUsersView: React.FC = () => {
                             : 'bg-[var(--semantic-success-tint)] text-[var(--semantic-success)]'
                         }`}
                       >
-                        {u.status === 'deactivated'
-                          ? 'Dinonaktifkan'
-                          : !u.activated
-                          ? 'Belum aktivasi'
-                          : 'Aktif'}
+                        {getAccountStatusLabel(u)}
                       </span>
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2 text-[11px] text-[var(--text-ink-2)]">
                       <span className="px-2 py-0.5 rounded bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] font-medium">
-                        {roleLabel(u.role)}
+                        {getRoleLabel(u.role)}
                       </span>
-                      {u.nim && <span className="font-mono">NIM {u.nim}</span>}
+                      {u.nim && (
+                        <span className="font-mono">
+                          {t('impersonation.dialog.nimLabel', { nim: u.nim })}
+                        </span>
+                      )}
                       {u.program && <span>· {u.program}</span>}
                       {u.openTicketCount > 0 && (
                         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[var(--brand-tint)] text-[var(--brand-text)] font-mono font-semibold">
                           <Ticket className="w-3 h-3" aria-hidden="true" />
-                          {u.openTicketCount} tiket
+                          {t('adminUsers.ticketCount', { count: u.openTicketCount })}
                         </span>
                       )}
                     </div>
@@ -514,7 +531,7 @@ export const AdminUsersView: React.FC = () => {
                       onClick={(e) => e.stopPropagation()}
                     >
                       <span className="font-mono text-[11px] text-[var(--text-ink-3)]">
-                        Login: {formatLastLogin(u.lastLoginAt)}
+                        {t('adminUsers.mobile.loginPrefix')} {formatLastLogin(u.lastLoginAt)}
                       </span>
                       <div className="flex items-center gap-1.5">
                         {u.role !== 'admin' && (
@@ -524,7 +541,7 @@ export const AdminUsersView: React.FC = () => {
                             className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-[var(--text-ink)]"
                           >
                             <LogIn className="w-3.5 h-3.5 text-[var(--brand-text)]" aria-hidden="true" />
-                            <span>Masuk sebagai</span>
+                            <span>{t('adminUsers.action.impersonate')}</span>
                           </button>
                         )}
                       </div>
@@ -536,16 +553,19 @@ export const AdminUsersView: React.FC = () => {
               {/* Pagination Footer */}
               <div className="px-4 py-3 border-t border-[var(--border-subtle)] flex flex-wrap items-center justify-between gap-3 text-xs text-[var(--text-ink-2)]">
                 <p>
-                  Menampilkan <span className="font-mono font-semibold">{startIdx}</span>–
-                  <span className="font-mono font-semibold">{endIdx}</span> dari{' '}
-                  <span className="font-mono font-semibold">{total}</span> pengguna
+                  {t('adminUsers.pagination.showingPrefix')}{' '}
+                  <span className="font-mono font-semibold">{formatNumber(startIdx)}</span>–
+                  <span className="font-mono font-semibold">{formatNumber(endIdx)}</span>{' '}
+                  {t('adminUsers.pagination.of')}{' '}
+                  <span className="font-mono font-semibold">{formatNumber(total)}</span>{' '}
+                  {t('adminUsers.pagination.users', { count: total })}
                 </p>
 
                 <div className="flex flex-wrap items-center gap-2">
                   <label className="inline-flex items-center gap-1.5">
-                    <span className="text-[var(--text-ink-3)]">Per halaman:</span>
+                    <span className="text-[var(--text-ink-3)]">{t('adminUsers.pagination.perPage')}</span>
                     <select
-                      aria-label="Jumlah baris per halaman"
+                      aria-label={t('adminUsers.pagination.perPageAria')}
                       value={filters.pageSize}
                       onChange={(e) =>
                         dispatch({ type: 'setPageSize', pageSize: Number(e.target.value) })
@@ -565,7 +585,7 @@ export const AdminUsersView: React.FC = () => {
                       type="button"
                       disabled={filters.page <= 1 || loading}
                       onClick={() => dispatch({ type: 'setPage', page: filters.page - 1 })}
-                      aria-label="Halaman sebelumnya"
+                      aria-label={t('rosterManager.pagination.prevAria')}
                       className="p-1.5 rounded-lg border border-[var(--border-subtle)] disabled:opacity-40 hover:bg-[var(--bg-surface-2)]"
                     >
                       <ChevronLeft className="w-4 h-4" aria-hidden="true" />
@@ -577,7 +597,7 @@ export const AdminUsersView: React.FC = () => {
                       type="button"
                       disabled={filters.page >= totalPages || loading}
                       onClick={() => dispatch({ type: 'setPage', page: filters.page + 1 })}
-                      aria-label="Halaman berikutnya"
+                      aria-label={t('rosterManager.pagination.nextAria')}
                       className="p-1.5 rounded-lg border border-[var(--border-subtle)] disabled:opacity-40 hover:bg-[var(--bg-surface-2)]"
                     >
                       <ChevronRight className="w-4 h-4" aria-hidden="true" />

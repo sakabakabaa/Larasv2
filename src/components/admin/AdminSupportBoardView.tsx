@@ -37,26 +37,36 @@ import {
 } from '../../data/api';
 import {
   PIPELINE_COLUMNS,
-  PIPELINE_LABEL_MAP,
-  PRIORITY_LABEL_MAP,
-  SOURCE_LABEL_MAP,
+  PIPELINE_LABEL_KEYS,
+  PRIORITY_LABEL_KEYS,
+  SOURCE_LABEL_KEYS,
+  formatSlaRemaining,
   formatTicketAgeSince,
-  formatSlaRemainingIndonesian,
   getInitialsFromName,
   getPriorityBadgeClass,
   getSlaBadgeMeta,
   groupTicketsByPipeline,
 } from '../../shared/adminCrm';
+import { useI18n, type TranslationKey } from '../../i18n';
 import { EmptyState, ErrorState, ForbiddenState, LoadingSkeleton } from '../states';
 
 interface AdminSupportBoardViewProps {
   initialTicketRef?: string;
 }
 
+const SENDER_ROLE_LABEL_KEYS: Record<string, TranslationKey> = {
+  admin: 'adminUsers.role.adminShort',
+  dosen: 'auth.role.lecturer',
+  lecturer: 'auth.role.lecturer',
+  mahasiswa: 'auth.role.student',
+  guest: 'adminCrm.source.guest',
+};
+
 export const AdminSupportBoardView: React.FC<AdminSupportBoardViewProps> = ({
   initialTicketRef,
 }) => {
   const { role, navigate, pushToast, refreshSupportUnread } = useLMS();
+  const { t, formatDateTime, formatNumber } = useI18n();
 
   const [tickets, setTickets] = useState<AdminTicketSummaryDTO[]>([]);
   const [countsByStatus, setCountsByStatus] = useState<Record<PipelineStatus, number>>({
@@ -206,7 +216,7 @@ export const AdminSupportBoardView: React.FC<AdminSupportBoardViewProps> = ({
   const grouped = useMemo(() => groupTicketsByPipeline(tickets), [tickets]);
 
   const handlePipelineChange = async (ref: string, nextStatus: PipelineStatus) => {
-    const existing = tickets.find((t) => t.ref === ref);
+    const existing = tickets.find((ticket) => ticket.ref === ref);
     if (existing && existing.pipelineStatus === nextStatus) return;
     setPatching(true);
     try {
@@ -214,10 +224,13 @@ export const AdminSupportBoardView: React.FC<AdminSupportBoardViewProps> = ({
         await api.admin.updateTicket(ref, { pipelineStatus: nextStatus }, generateRequestId())
       );
       if (detail?.ref === ref) setDetail(res.ticket);
-      pushToast(`Tiket ${ref} dipindahkan ke ${PIPELINE_LABEL_MAP[nextStatus]}`, 'success');
+      pushToast(
+        t('adminSupport.toast.moved', { ref, status: t(PIPELINE_LABEL_KEYS[nextStatus]) }),
+        'success'
+      );
       await loadBoard();
     } catch (err) {
-      pushToast(toApiError(err).message || 'Gagal memperbarui status tiket.', 'error');
+      pushToast(toApiError(err).message || t('adminSupport.error.updateStatusFailed'), 'error');
     } finally {
       setPatching(false);
     }
@@ -233,10 +246,10 @@ export const AdminSupportBoardView: React.FC<AdminSupportBoardViewProps> = ({
         await api.admin.updateTicket(detail.ref, patch, generateRequestId())
       );
       setDetail(res.ticket);
-      pushToast('Detail tiket diperbarui', 'success');
+      pushToast(t('adminSupport.toast.updated'), 'success');
       await loadBoard();
     } catch (err) {
-      pushToast(toApiError(err).message || 'Gagal memperbarui tiket.', 'error');
+      pushToast(toApiError(err).message || t('adminSupport.error.updateFailed'), 'error');
     } finally {
       setPatching(false);
     }
@@ -252,10 +265,10 @@ export const AdminSupportBoardView: React.FC<AdminSupportBoardViewProps> = ({
       );
       setDetail(res.ticket);
       setReplyBody('');
-      pushToast('Balasan dikirim ke pengguna', 'success');
+      pushToast(t('adminSupport.toast.replySent'), 'success');
       await loadBoard();
     } catch (err) {
-      pushToast(toApiError(err).message || 'Gagal mengirim balasan.', 'error');
+      pushToast(toApiError(err).message || t('adminSupport.error.replyFailed'), 'error');
     } finally {
       setReplyBusy(false);
     }
@@ -279,10 +292,10 @@ export const AdminSupportBoardView: React.FC<AdminSupportBoardViewProps> = ({
           : prev
       );
       setNoteBody('');
-      pushToast('Catatan internal disimpan', 'success');
+      pushToast(t('adminSupport.toast.noteSaved'), 'success');
       await loadBoard();
     } catch (err) {
-      pushToast(toApiError(err).message || 'Gagal menyimpan catatan internal.', 'error');
+      pushToast(toApiError(err).message || t('adminSupport.error.noteFailed'), 'error');
     } finally {
       setNoteBusy(false);
     }
@@ -306,18 +319,16 @@ export const AdminSupportBoardView: React.FC<AdminSupportBoardViewProps> = ({
       );
       setDetail(res.ticket);
       setLinkValue('');
-      pushToast('Akun pengguna berhasil ditautkan ke tiket', 'success');
+      pushToast(t('adminSupport.toast.userLinked'), 'success');
       await loadBoard();
     } catch (err) {
       const apiErr = toApiError(err);
       if (apiErr.code === 'AMBIGUOUS_USER_MATCH' || apiErr.status === 409) {
-        setLinkError(
-          'Ditemukan lebih dari satu akun yang cocok. Gunakan email lengkap atau ID pengguna spesifik.'
-        );
+        setLinkError(t('adminSupport.error.linkAmbiguous'));
       } else if (apiErr.code === 'NOT_FOUND' || apiErr.status === 404) {
-        setLinkError('Akun pengguna dengan NIM, email, atau ID tersebut tidak ditemukan.');
+        setLinkError(t('adminSupport.error.linkNotFound'));
       } else {
-        setLinkError(apiErr.message || 'Gagal menautkan akun.');
+        setLinkError(apiErr.message || t('adminSupport.error.linkFailed'));
       }
     } finally {
       setLinkBusy(false);
@@ -333,10 +344,10 @@ export const AdminSupportBoardView: React.FC<AdminSupportBoardViewProps> = ({
         await api.admin.linkTicketUser(detail.ref, { unlink: true }, generateRequestId())
       );
       setDetail(res.ticket);
-      pushToast('Tautan akun dilepas', 'info');
+      pushToast(t('adminSupport.toast.userUnlinked'), 'info');
       await loadBoard();
     } catch (err) {
-      setLinkError(toApiError(err).message || 'Gagal melepas tautan akun.');
+      setLinkError(toApiError(err).message || t('adminSupport.error.unlinkFailed'));
     } finally {
       setLinkBusy(false);
     }
@@ -347,10 +358,10 @@ export const AdminSupportBoardView: React.FC<AdminSupportBoardViewProps> = ({
     setGuestActionBusy(true);
     try {
       unwrapResult(await api.support.inboxAction(detail.ref, 'verify', generateRequestId()));
-      pushToast('Identitas tamu ditandai terverifikasi', 'success');
+      pushToast(t('adminSupport.toast.guestVerified'), 'success');
       await loadTicketDetail(detail.ref);
     } catch (err) {
-      pushToast(toApiError(err).message || 'Gagal memverifikasi tamu.', 'error');
+      pushToast(toApiError(err).message || t('adminSupport.error.verifyGuestFailed'), 'error');
     } finally {
       setGuestActionBusy(false);
     }
@@ -367,7 +378,7 @@ export const AdminSupportBoardView: React.FC<AdminSupportBoardViewProps> = ({
           );
           const url = `${window.location.origin}/?reset=${encodeURIComponent(res.token)}`;
           setIssuedResetUrl(url);
-          pushToast(`Tautan reset untuk ${res.studentName} diterbitkan`, 'success');
+          pushToast(t('adminSupport.toast.resetLinkIssued', { name: res.studentName }), 'success');
           return;
         } catch (guestErr) {
           const apiErr = toApiError(guestErr);
@@ -382,12 +393,11 @@ export const AdminSupportBoardView: React.FC<AdminSupportBoardViewProps> = ({
         );
         const url = `${window.location.origin}/?reset=${encodeURIComponent(res.token)}`;
         setIssuedResetUrl(url);
-        pushToast(`Tautan reset untuk ${res.studentName} diterbitkan`, 'success');
+        pushToast(t('adminSupport.toast.resetLinkIssued', { name: res.studentName }), 'success');
       }
     } catch (err) {
       pushToast(
-        toApiError(err).message ||
-          'Verifikasi tamu dan tautkan akun mahasiswa terlebih dahulu.',
+        toApiError(err).message || t('adminSupport.error.resetRequiresVerifyLink'),
         'error'
       );
     } finally {
@@ -402,7 +412,7 @@ export const AdminSupportBoardView: React.FC<AdminSupportBoardViewProps> = ({
       setCopiedReset(true);
       window.setTimeout(() => setCopiedReset(false), 2000);
     } catch {
-      pushToast('Salin tautan secara manual.', 'info');
+      pushToast(t('adminSupport.toast.copyManual'), 'info');
     }
   };
 
@@ -420,14 +430,14 @@ export const AdminSupportBoardView: React.FC<AdminSupportBoardViewProps> = ({
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <p className="text-xs font-medium uppercase tracking-wider text-[var(--text-ink-3)]">
-            CRM Dukungan Terpadu
+            {t('adminSupport.eyebrow')}
           </p>
           <h1 className="text-2xl font-bold text-[var(--text-ink)] tracking-tight mt-1 flex items-center gap-2">
             <Inbox className="w-6 h-6 text-[var(--brand-text)]" aria-hidden="true" />
-            Dukungan
+            {t('nav.item.dukungan')}
           </h1>
           <p className="text-xs text-[var(--text-ink-2)] mt-1">
-            Kelola tiket tamu dan laporan dalam aplikasi pada 4 tahap alur kerja dengan pelacakan SLA dan catatan internal.
+            {t('adminSupport.subtitle')}
           </p>
         </div>
 
@@ -435,16 +445,21 @@ export const AdminSupportBoardView: React.FC<AdminSupportBoardViewProps> = ({
           {summary && (
             <div className="flex flex-wrap items-center gap-2 text-[11px] font-medium">
               <span className="px-2.5 py-1 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-ink-2)]">
-                Terbuka: <strong className="font-mono text-[var(--text-ink)]">{summary.openTickets}</strong>
+                {t('adminSupport.summary.open')}{' '}
+                <strong className="font-mono text-[var(--text-ink)]">
+                  {formatNumber(summary.openTickets)}
+                </strong>
               </span>
               {summary.breachedSlaCount > 0 && (
                 <span className="px-2.5 py-1 rounded-full bg-[var(--semantic-danger-tint)] text-[var(--semantic-danger)]">
-                  Lewat SLA: <strong className="font-mono">{summary.breachedSlaCount}</strong>
+                  {t('adminSupport.summary.breached')}{' '}
+                  <strong className="font-mono">{formatNumber(summary.breachedSlaCount)}</strong>
                 </span>
               )}
               {summary.warningSlaCount > 0 && (
                 <span className="px-2.5 py-1 rounded-full bg-[var(--semantic-warning-tint)] text-[var(--semantic-warning)]">
-                  Mendekati SLA: <strong className="font-mono">{summary.warningSlaCount}</strong>
+                  {t('adminSupport.summary.warning')}{' '}
+                  <strong className="font-mono">{formatNumber(summary.warningSlaCount)}</strong>
                 </span>
               )}
             </div>
@@ -456,14 +471,14 @@ export const AdminSupportBoardView: React.FC<AdminSupportBoardViewProps> = ({
             className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-semibold text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)] disabled:opacity-60"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} aria-hidden="true" />
-            Muat ulang
+            {t('common.reload')}
           </button>
         </div>
       </header>
 
       {/* Filters Bar */}
       <section
-        aria-label="Filter papan tiket"
+        aria-label={t('adminSupport.filter.sectionAria')}
         className="bento-card p-3.5 flex flex-wrap items-center gap-2.5"
       >
         <div className="relative flex-1 min-w-[200px]">
@@ -473,33 +488,33 @@ export const AdminSupportBoardView: React.FC<AdminSupportBoardViewProps> = ({
           />
           <input
             type="text"
-            aria-label="Cari tiket dukungan"
+            aria-label={t('adminSupport.filter.searchAria')}
             value={searchInput}
             onChange={(e) => setSearchInput(e.target.value)}
-            placeholder="Cari referensi tiket, subjek, atau nama..."
+            placeholder={t('adminSupport.filter.searchPlaceholder')}
             className="w-full pl-8 pr-3 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-2)]/60 text-xs text-[var(--text-ink)] placeholder:text-[var(--text-ink-3)] focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]"
           />
         </div>
 
         <select
-          aria-label="Filter sumber tiket"
+          aria-label={t('adminSupport.filter.sourceAria')}
           value={sourceFilter}
           onChange={(e) => setSourceFilter(e.target.value as 'all' | TicketSource)}
           className="px-3 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-medium text-[var(--text-ink-2)]"
         >
-          <option value="all">Semua sumber</option>
-          <option value="guest">Tamu</option>
-          <option value="in_app">Dalam aplikasi</option>
+          <option value="all">{t('adminSupport.filter.sourceAll')}</option>
+          <option value="guest">{t('adminCrm.source.guest')}</option>
+          <option value="in_app">{t('adminCrm.source.inApp')}</option>
         </select>
 
         <select
-          aria-label="Filter penanggung jawab"
+          aria-label={t('adminSupport.filter.assigneeAria')}
           value={assigneeFilter}
           onChange={(e) => setAssigneeFilter(e.target.value)}
           className="px-3 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-medium text-[var(--text-ink-2)]"
         >
-          <option value="all">Semua penanggung jawab</option>
-          <option value="unassigned">Belum ditugaskan</option>
+          <option value="all">{t('adminSupport.filter.assigneeAll')}</option>
+          <option value="unassigned">{t('adminSupport.unassigned')}</option>
           {admins.map((adm) => (
             <option key={adm.id} value={adm.id}>
               {adm.name}
@@ -518,16 +533,16 @@ export const AdminSupportBoardView: React.FC<AdminSupportBoardViewProps> = ({
             className="inline-flex items-center gap-1 px-2.5 py-2 rounded-xl text-xs font-medium text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)]"
           >
             <X className="w-3.5 h-3.5" aria-hidden="true" />
-            Atur ulang
+            {t('adminUsers.filter.reset')}
           </button>
         )}
       </section>
 
       {/* Board Area */}
       {loading && tickets.length === 0 ? (
-        <LoadingSkeleton variant="dashboard" label="Memuat papan tiket dukungan..." />
+        <LoadingSkeleton variant="dashboard" label={t('adminSupport.loading')} />
       ) : error && tickets.length === 0 ? (
-        <ErrorState error={error} contextLabel="papan dukungan" onRetry={() => void loadBoard()} />
+        <ErrorState error={error} contextLabel={t('adminSupport.contextLabel')} onRetry={() => void loadBoard()} />
       ) : (
         <>
           {/* Mobile Column Switcher */}
@@ -546,7 +561,7 @@ export const AdminSupportBoardView: React.FC<AdminSupportBoardViewProps> = ({
                       : 'bg-[var(--bg-surface)] text-[var(--text-ink-2)] border-[var(--border-subtle)]'
                   }`}
                 >
-                  {col.label} ({count})
+                  {t(col.labelKey)} ({formatNumber(count)})
                 </button>
               );
             })}
@@ -556,13 +571,14 @@ export const AdminSupportBoardView: React.FC<AdminSupportBoardViewProps> = ({
           <div className="grid grid-cols-1 lg:grid-cols-4 gap-4 items-start">
             {PIPELINE_COLUMNS.map((col) => {
               const colTickets = grouped[col.id];
+              const colLabel = t(col.labelKey);
               const isHiddenMobile = mobileColumn !== col.id;
               const isDropTarget = dragOverCol === col.id;
 
               return (
                 <section
                   key={col.id}
-                  aria-label={`Kolom ${col.label}`}
+                  aria-label={t('adminSupport.column.aria', { label: colLabel })}
                   onDragOver={(e) => {
                     e.preventDefault();
                     if (dragOverCol !== col.id) setDragOverCol(col.id);
@@ -589,10 +605,10 @@ export const AdminSupportBoardView: React.FC<AdminSupportBoardViewProps> = ({
                 >
                   <div className="px-4 py-3 border-b border-[var(--border-subtle)] flex items-center justify-between gap-2">
                     <h2 className="text-xs font-bold uppercase tracking-wider text-[var(--text-ink-2)]">
-                      {col.label}
+                      {colLabel}
                     </h2>
                     <span className="px-2 py-0.5 rounded-full bg-[var(--bg-surface-2)] font-mono text-[11px] font-semibold text-[var(--text-ink-2)]">
-                      {colTickets.length}
+                      {formatNumber(colTickets.length)}
                       {countsByStatus[col.id] !== colTickets.length && !debouncedQuery && sourceFilter === 'all' && assigneeFilter === 'all'
                         ? ''
                         : ''}
@@ -603,26 +619,26 @@ export const AdminSupportBoardView: React.FC<AdminSupportBoardViewProps> = ({
                     {colTickets.length === 0 ? (
                       <div className="py-8 px-3 text-center">
                         <p className="text-xs text-[var(--text-ink-3)]">
-                          Tidak ada tiket di tahap {col.label.toLowerCase()}.
+                          {t('adminSupport.column.empty', { stage: colLabel.toLowerCase() })}
                         </p>
                       </div>
                     ) : (
-                      colTickets.map((t) => {
-                        const sla = getSlaBadgeMeta(t.slaState);
-                        const activeCard = selectedRef === t.ref;
+                      colTickets.map((ticket) => {
+                        const sla = getSlaBadgeMeta(ticket.slaState, undefined, t);
+                        const activeCard = selectedRef === ticket.ref;
                         return (
                           <article
-                            key={t.id}
+                            key={ticket.id}
                             draggable
                             onDragStart={(e) => {
-                              setDraggedRef(t.ref);
-                              e.dataTransfer.setData('text/plain', t.ref);
+                              setDraggedRef(ticket.ref);
+                              e.dataTransfer.setData('text/plain', ticket.ref);
                             }}
                             onDragEnd={() => {
                               setDraggedRef(null);
                               setDragOverCol(null);
                             }}
-                            onClick={() => setSelectedRef(t.ref)}
+                            onClick={() => setSelectedRef(ticket.ref)}
                             className={`rounded-xl border p-3.5 cursor-pointer transition-all space-y-2.5 bg-[var(--bg-surface-2)]/50 hover:bg-[var(--bg-surface-2)] ${
                               activeCard
                                 ? 'border-[var(--brand-action)] ring-2 ring-[var(--brand-action)]/20'
@@ -632,48 +648,48 @@ export const AdminSupportBoardView: React.FC<AdminSupportBoardViewProps> = ({
                             <div className="flex items-start justify-between gap-2">
                               <div className="flex flex-wrap items-center gap-1.5 min-w-0">
                                 <span className="font-mono text-[11px] font-bold text-[var(--brand-text)]">
-                                  {t.ref}
+                                  {ticket.ref}
                                 </span>
                                 <span
                                   className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${
-                                    t.source === 'guest'
+                                    ticket.source === 'guest'
                                       ? 'bg-[var(--semantic-accent-tint)] text-[var(--semantic-accent)]'
                                       : 'bg-[var(--semantic-info-tint)] text-[var(--semantic-info)]'
                                   }`}
                                 >
-                                  {SOURCE_LABEL_MAP[t.source]}
+                                  {t(SOURCE_LABEL_KEYS[ticket.source])}
                                 </span>
                                 <span
                                   className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${getPriorityBadgeClass(
-                                    t.priority
+                                    ticket.priority
                                   )}`}
                                 >
-                                  {PRIORITY_LABEL_MAP[t.priority]}
+                                  {t(PRIORITY_LABEL_KEYS[ticket.priority])}
                                 </span>
                               </div>
-                              {t.unreadCount > 0 && (
+                              {ticket.unreadCount > 0 && (
                                 <span
-                                  title={`${t.unreadCount} pesan belum dibaca`}
+                                  title={t('adminOverview.kpi.unreadMessages', { count: ticket.unreadCount })}
                                   className="px-1.5 py-0.5 rounded-full bg-[var(--brand-action)] text-[var(--on-brand)] font-mono text-[10px] font-bold shrink-0"
                                 >
-                                  {t.unreadCount}
+                                  {formatNumber(ticket.unreadCount)}
                                 </span>
                               )}
                             </div>
 
                             <p className="text-xs font-semibold text-[var(--text-ink)] line-clamp-2 leading-snug">
-                              {t.subject || 'Tiket dukungan tanpa subjek'}
+                              {ticket.subject || t('adminSupport.card.noSubject')}
                             </p>
 
-                            {t.lastMessagePreview && (
+                            {ticket.lastMessagePreview && (
                               <p className="text-[11px] text-[var(--text-ink-3)] line-clamp-2">
-                                {t.lastMessagePreview}
+                                {ticket.lastMessagePreview}
                               </p>
                             )}
 
                             <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-[11px]">
                               <span className="text-[var(--text-ink-2)] truncate max-w-[150px]">
-                                {t.linkedUser ? t.linkedUser.name : 'Tamu belum tertaut'}
+                                {ticket.linkedUser ? ticket.linkedUser.name : t('adminSupport.card.unlinkedGuest')}
                               </span>
                               <span className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${sla.badgeClass}`}>
                                 {sla.label}
@@ -685,28 +701,28 @@ export const AdminSupportBoardView: React.FC<AdminSupportBoardViewProps> = ({
                               onClick={(e) => e.stopPropagation()}
                             >
                               <div className="flex items-center justify-between gap-2 min-w-0">
-                                {t.assignee ? (
+                                {ticket.assignee ? (
                                   <span className="inline-flex items-center gap-1 min-w-0 truncate">
                                     <span className="w-4 h-4 rounded-full bg-[var(--brand-tint)] text-[var(--brand-text)] font-bold text-[9px] inline-flex items-center justify-center shrink-0">
-                                      {getInitialsFromName(t.assignee.name)}
+                                      {getInitialsFromName(ticket.assignee.name)}
                                     </span>
-                                    <span className="truncate">{t.assignee.name}</span>
+                                    <span className="truncate">{ticket.assignee.name}</span>
                                   </span>
                                 ) : (
-                                  <span className="truncate">Belum ditugaskan</span>
+                                  <span className="truncate">{t('adminSupport.unassigned')}</span>
                                 )}
                                 <span className="shrink-0 whitespace-nowrap">
-                                  {formatTicketAgeSince(t.createdAt)}
+                                  {formatTicketAgeSince(ticket.createdAt, undefined, t)}
                                 </span>
                               </div>
 
                               <select
-                                aria-label={`Ubah status tiket ${t.ref}`}
-                                value={t.pipelineStatus}
+                                aria-label={t('adminSupport.card.changeStatusAria', { ref: ticket.ref })}
+                                value={ticket.pipelineStatus}
                                 disabled={patching}
                                 onChange={(e) =>
                                   void handlePipelineChange(
-                                    t.ref,
+                                    ticket.ref,
                                     e.target.value as PipelineStatus
                                   )
                                 }
@@ -714,7 +730,7 @@ export const AdminSupportBoardView: React.FC<AdminSupportBoardViewProps> = ({
                               >
                                 {PIPELINE_COLUMNS.map((opt) => (
                                   <option key={opt.id} value={opt.id}>
-                                    {opt.label}
+                                    {t(opt.labelKey)}
                                   </option>
                                 ))}
                               </select>
@@ -737,7 +753,7 @@ export const AdminSupportBoardView: React.FC<AdminSupportBoardViewProps> = ({
           className="fixed inset-0 top-[var(--impersonation-bar-h)] z-50 flex justify-end bg-[var(--scrim)]"
           role="dialog"
           aria-modal="true"
-          aria-label={`Detail tiket ${selectedRef}`}
+          aria-label={t('adminSupport.drawer.aria', { ref: selectedRef })}
           onMouseDown={(e) => {
             if (e.target === e.currentTarget) setSelectedRef(null);
           }}
@@ -750,35 +766,36 @@ export const AdminSupportBoardView: React.FC<AdminSupportBoardViewProps> = ({
                   <span className="font-mono text-xs font-bold text-[var(--brand-text)]">
                     {selectedRef}
                   </span>
-                  {detail && (
-                    <>
-                      <span
-                        className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${
-                          detail.source === 'guest'
-                            ? 'bg-[var(--semantic-accent-tint)] text-[var(--semantic-accent)]'
-                            : 'bg-[var(--semantic-info-tint)] text-[var(--semantic-info)]'
-                        }`}
-                      >
-                        {SOURCE_LABEL_MAP[detail.source]}
-                      </span>
-                      <span
-                        className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${
-                          getSlaBadgeMeta(detail.slaState).badgeClass
-                        }`}
-                      >
-                        {getSlaBadgeMeta(detail.slaState).label}
-                      </span>
-                    </>
-                  )}
+                  {detail && (() => {
+                    const detailSla = getSlaBadgeMeta(detail.slaState, undefined, t);
+                    return (
+                      <>
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${
+                            detail.source === 'guest'
+                              ? 'bg-[var(--semantic-accent-tint)] text-[var(--semantic-accent)]'
+                              : 'bg-[var(--semantic-info-tint)] text-[var(--semantic-info)]'
+                          }`}
+                        >
+                          {t(SOURCE_LABEL_KEYS[detail.source])}
+                        </span>
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${detailSla.badgeClass}`}
+                        >
+                          {detailSla.label}
+                        </span>
+                      </>
+                    );
+                  })()}
                 </div>
                 <h2 className="text-base font-bold text-[var(--text-ink)] truncate">
-                  {detail?.subject ?? 'Memuat detail tiket...'}
+                  {detail?.subject ?? t('adminSupport.drawer.loading')}
                 </h2>
                 {detail && (
                   <p className="text-[11px] text-[var(--text-ink-3)] flex items-center gap-1.5">
                     <Clock className="w-3 h-3 shrink-0" aria-hidden="true" />
                     <span>
-                      {formatSlaRemainingIndonesian(detail.slaDueAt, detail.pipelineStatus)}
+                      {formatSlaRemaining(detail.slaDueAt, detail.pipelineStatus, undefined, t)}
                     </span>
                   </p>
                 )}
@@ -787,7 +804,7 @@ export const AdminSupportBoardView: React.FC<AdminSupportBoardViewProps> = ({
               <button
                 type="button"
                 onClick={() => setSelectedRef(null)}
-                aria-label="Tutup panel tiket"
+                aria-label={t('adminSupport.drawer.closeAria')}
                 className="p-1.5 rounded-lg text-[var(--text-ink-3)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] shrink-0"
               >
                 <X className="w-4 h-4" aria-hidden="true" />
@@ -797,19 +814,19 @@ export const AdminSupportBoardView: React.FC<AdminSupportBoardViewProps> = ({
             {/* Drawer Body */}
             <div className="flex-1 overflow-y-auto p-5 space-y-5">
               {detailLoading && !detail ? (
-                <LoadingSkeleton variant="list" count={4} label="Memuat detail tiket..." />
+                <LoadingSkeleton variant="list" count={4} label={t('adminSupport.drawer.loading')} />
               ) : detailError && !detail ? (
                 <ErrorState
                   error={detailError}
-                  contextLabel="detail tiket"
+                  contextLabel={t('adminSupport.drawer.contextLabel')}
                   onRetry={() => void loadTicketDetail(selectedRef)}
                 />
               ) : !detail ? (
                 <EmptyState
                   compact
                   icon={Inbox}
-                  title="Tiket tidak ditemukan"
-                  description="Tiket ini mungkin telah dihapus atau referensinya tidak valid."
+                  title={t('adminSupport.drawer.notFoundTitle')}
+                  description={t('adminSupport.drawer.notFoundDesc')}
                 />
               ) : (
                 <>
@@ -817,10 +834,10 @@ export const AdminSupportBoardView: React.FC<AdminSupportBoardViewProps> = ({
                   <section className="grid grid-cols-1 sm:grid-cols-3 gap-3 p-3.5 rounded-xl bg-[var(--bg-surface-2)]/70 border border-[var(--border-subtle)] text-xs">
                     <div>
                       <label className="block text-[11px] font-medium text-[var(--text-ink-3)] mb-1">
-                        Status alur kerja
+                        {t('adminSupport.drawer.pipelineLabel')}
                       </label>
                       <select
-                        aria-label="Status alur kerja"
+                        aria-label={t('adminSupport.drawer.pipelineLabel')}
                         disabled={patching}
                         value={detail.pipelineStatus}
                         onChange={(e) =>
@@ -832,7 +849,7 @@ export const AdminSupportBoardView: React.FC<AdminSupportBoardViewProps> = ({
                       >
                         {PIPELINE_COLUMNS.map((c) => (
                           <option key={c.id} value={c.id}>
-                            {c.label}
+                            {t(c.labelKey)}
                           </option>
                         ))}
                       </select>
@@ -840,10 +857,10 @@ export const AdminSupportBoardView: React.FC<AdminSupportBoardViewProps> = ({
 
                     <div>
                       <label className="block text-[11px] font-medium text-[var(--text-ink-3)] mb-1">
-                        Prioritas
+                        {t('adminSupport.drawer.priorityLabel')}
                       </label>
                       <select
-                        aria-label="Prioritas tiket"
+                        aria-label={t('adminSupport.drawer.priorityAria')}
                         disabled={patching}
                         value={detail.priority}
                         onChange={(e) =>
@@ -855,7 +872,7 @@ export const AdminSupportBoardView: React.FC<AdminSupportBoardViewProps> = ({
                       >
                         {(['low', 'normal', 'high', 'urgent'] as TicketPriority[]).map((p) => (
                           <option key={p} value={p}>
-                            {PRIORITY_LABEL_MAP[p]}
+                            {t(PRIORITY_LABEL_KEYS[p])}
                           </option>
                         ))}
                       </select>
@@ -863,10 +880,10 @@ export const AdminSupportBoardView: React.FC<AdminSupportBoardViewProps> = ({
 
                     <div>
                       <label className="block text-[11px] font-medium text-[var(--text-ink-3)] mb-1">
-                        Penanggung jawab
+                        {t('adminSupport.drawer.assigneeLabel')}
                       </label>
                       <select
-                        aria-label="Penanggung jawab tiket"
+                        aria-label={t('adminSupport.drawer.assigneeAria')}
                         disabled={patching}
                         value={detail.assigneeId ?? ''}
                         onChange={(e) =>
@@ -876,7 +893,7 @@ export const AdminSupportBoardView: React.FC<AdminSupportBoardViewProps> = ({
                         }
                         className="w-full px-2.5 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs text-[var(--text-ink)]"
                       >
-                        <option value="">Belum ditugaskan</option>
+                        <option value="">{t('adminSupport.unassigned')}</option>
                         {admins.map((adm) => (
                           <option key={adm.id} value={adm.id}>
                             {adm.name}
@@ -891,7 +908,7 @@ export const AdminSupportBoardView: React.FC<AdminSupportBoardViewProps> = ({
                     <div className="flex items-center justify-between gap-2">
                       <h3 className="font-semibold text-[var(--text-ink)] flex items-center gap-1.5">
                         <Link2 className="w-3.5 h-3.5 text-[var(--brand-text)]" aria-hidden="true" />
-                        Akun pengguna tertaut
+                        {t('adminSupport.linker.heading')}
                       </h3>
                       {detail.linkedUser && (
                         <button
@@ -901,7 +918,7 @@ export const AdminSupportBoardView: React.FC<AdminSupportBoardViewProps> = ({
                           className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--text-ink-3)] hover:text-[var(--semantic-danger)]"
                         >
                           <Unlink className="w-3 h-3" aria-hidden="true" />
-                          Lepas tautan
+                          {t('adminErrors.drawer.unlink')}
                         </button>
                       )}
                     </div>
@@ -914,7 +931,9 @@ export const AdminSupportBoardView: React.FC<AdminSupportBoardViewProps> = ({
                           </p>
                           <p className="text-[11px] text-[var(--text-ink-3)]">
                             {detail.linkedUser.email}
-                            {detail.linkedUser.nim ? ` · NIM ${detail.linkedUser.nim}` : ''}
+                            {detail.linkedUser.nim
+                              ? ` · ${t('impersonation.dialog.nimLabel', { nim: detail.linkedUser.nim })}`
+                              : ''}
                             {detail.linkedUser.program ? ` · ${detail.linkedUser.program}` : ''}
                           </p>
                         </div>
@@ -927,14 +946,14 @@ export const AdminSupportBoardView: React.FC<AdminSupportBoardViewProps> = ({
                           }}
                           className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[11px] font-semibold text-[var(--brand-text)] hover:border-[var(--brand-action)]"
                         >
-                          <span>Profil 360°</span>
+                          <span>{t('adminSupport.linker.profile360')}</span>
                           <ExternalLink className="w-3 h-3" aria-hidden="true" />
                         </button>
                       </div>
                     ) : (
                       <form onSubmit={handleLinkUser} className="space-y-2.5">
                         <p className="text-[11px] text-[var(--text-ink-3)]">
-                          Tiket tamu ini belum terhubung ke akun pengguna. Tautkan berdasarkan NIM, email, atau ID pengguna.
+                          {t('adminSupport.linker.emptyHint')}
                         </p>
                         {linkError && (
                           <div
@@ -947,7 +966,7 @@ export const AdminSupportBoardView: React.FC<AdminSupportBoardViewProps> = ({
                         )}
                         <div className="flex flex-wrap gap-2">
                           <select
-                            aria-label="Jenis pengenal penautan"
+                            aria-label={t('adminSupport.linker.modeAria')}
                             value={linkMode}
                             onChange={(e) =>
                               setLinkMode(e.target.value as 'nim' | 'email' | 'userId')
@@ -955,8 +974,8 @@ export const AdminSupportBoardView: React.FC<AdminSupportBoardViewProps> = ({
                             className="px-2.5 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs text-[var(--text-ink-2)]"
                           >
                             <option value="nim">NIM</option>
-                            <option value="email">Email</option>
-                            <option value="userId">ID Pengguna</option>
+                            <option value="email">{t('adminSupport.linker.modeEmail')}</option>
+                            <option value="userId">{t('adminUser360.profile.userId')}</option>
                           </select>
                           <input
                             type="text"
@@ -964,10 +983,10 @@ export const AdminSupportBoardView: React.FC<AdminSupportBoardViewProps> = ({
                             onChange={(e) => setLinkValue(e.target.value)}
                             placeholder={
                               linkMode === 'email'
-                                ? 'nama@kampus.ac.id'
+                                ? t('adminSupport.linker.emailPlaceholder')
                                 : linkMode === 'userId'
-                                ? 'stu-maya'
-                                : 'Masukkan NIM...'
+                                ? t('adminSupport.linker.userIdPlaceholder')
+                                : t('adminSupport.linker.nimPlaceholder')
                             }
                             className="flex-1 min-w-[140px] px-3 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs text-[var(--text-ink)]"
                           />
@@ -976,7 +995,7 @@ export const AdminSupportBoardView: React.FC<AdminSupportBoardViewProps> = ({
                             disabled={linkBusy || !linkValue.trim()}
                             className="btn-brand px-3 py-1.5 rounded-lg text-xs font-semibold disabled:opacity-50"
                           >
-                            {linkBusy ? 'Menautkan...' : 'Tautkan akun'}
+                            {linkBusy ? t('adminSupport.linker.linking') : t('adminSupport.linker.linkBtn')}
                           </button>
                         </div>
                       </form>
@@ -1000,12 +1019,12 @@ export const AdminSupportBoardView: React.FC<AdminSupportBoardViewProps> = ({
                               {detail.verifiedBy ? (
                                 <>
                                   <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
-                                  <span>Tamu terverifikasi</span>
+                                  <span>{t('adminSupport.guest.verified')}</span>
                                 </>
                               ) : (
                                 <>
                                   <UserCheck className="w-3.5 h-3.5 text-[var(--brand-text)]" aria-hidden="true" />
-                                  <span>Verifikasi tamu</span>
+                                  <span>{t('adminSupport.guest.verifyBtn')}</span>
                                 </>
                               )}
                             </button>
@@ -1018,7 +1037,7 @@ export const AdminSupportBoardView: React.FC<AdminSupportBoardViewProps> = ({
                             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-[var(--text-ink)] hover:border-[var(--brand-action)] disabled:opacity-50"
                           >
                             <KeyRound className="w-3.5 h-3.5 text-[var(--brand-text)]" aria-hidden="true" />
-                            <span>Terbitkan tautan reset</span>
+                            <span>{t('adminSupport.guest.issueResetBtn')}</span>
                           </button>
                         </div>
 
@@ -1035,12 +1054,12 @@ export const AdminSupportBoardView: React.FC<AdminSupportBoardViewProps> = ({
                               {copiedReset ? (
                                 <>
                                   <Check className="w-3 h-3 text-[var(--semantic-success)]" aria-hidden="true" />
-                                  <span>Tersalin</span>
+                                  <span>{t('common.copied')}</span>
                                 </>
                               ) : (
                                 <>
                                   <Copy className="w-3 h-3" aria-hidden="true" />
-                                  <span>Salin</span>
+                                  <span>{t('common.copy')}</span>
                                 </>
                               )}
                             </button>
@@ -1056,7 +1075,9 @@ export const AdminSupportBoardView: React.FC<AdminSupportBoardViewProps> = ({
                       <div className="flex items-center justify-between gap-2">
                         <h3 className="text-xs font-semibold text-[var(--text-ink)] flex items-center gap-1.5">
                           <AlertTriangle className="w-3.5 h-3.5 text-[var(--semantic-warning)]" aria-hidden="true" />
-                          Galat tertaut ({detail.linkedErrors.length})
+                          {t('adminSupport.linkedErrors.heading', {
+                            count: formatNumber(detail.linkedErrors.length),
+                          })}
                         </h3>
                         <button
                           type="button"
@@ -1066,7 +1087,7 @@ export const AdminSupportBoardView: React.FC<AdminSupportBoardViewProps> = ({
                           }}
                           className="text-[11px] font-medium text-[var(--brand-text)] hover:underline"
                         >
-                          Buka semua galat
+                          {t('adminSupport.linkedErrors.viewAll')}
                         </button>
                       </div>
                       <ul className="space-y-1.5">
@@ -1097,7 +1118,7 @@ export const AdminSupportBoardView: React.FC<AdminSupportBoardViewProps> = ({
                                   </span>
                                 </div>
                                 <span className="font-mono text-[10px] text-[var(--text-ink-3)] shrink-0">
-                                  {formatTicketAgeSince(err.createdAt)}
+                                  {formatTicketAgeSince(err.createdAt, undefined, t)}
                                 </span>
                               </button>
                             </li>
@@ -1111,11 +1132,14 @@ export const AdminSupportBoardView: React.FC<AdminSupportBoardViewProps> = ({
                   <section className="space-y-2.5">
                     <h3 className="text-xs font-semibold text-[var(--text-ink)] flex items-center gap-1.5">
                       <MessageSquare className="w-3.5 h-3.5 text-[var(--brand-text)]" aria-hidden="true" />
-                      Percakapan ({detail.messages.length})
+                      {t('adminSupport.conversation.heading', {
+                        count: formatNumber(detail.messages.length),
+                      })}
                     </h3>
                     <div className="space-y-2.5">
                       {detail.messages.map((m) => {
                         const isStaff = m.senderRole === 'admin' || m.senderRole === 'lecturer';
+                        const senderRoleKey = SENDER_ROLE_LABEL_KEYS[m.senderRole];
                         return (
                           <div
                             key={m.id}
@@ -1129,16 +1153,16 @@ export const AdminSupportBoardView: React.FC<AdminSupportBoardViewProps> = ({
                               <div className="flex items-center gap-1.5 font-semibold text-[var(--text-ink)]">
                                 <span>{m.senderName}</span>
                                 <span className="px-1.5 py-0.5 rounded bg-[var(--bg-surface)] text-[10px] font-medium text-[var(--text-ink-3)] capitalize">
-                                  {m.senderRole}
+                                  {senderRoleKey ? t(senderRoleKey) : m.senderRole}
                                 </span>
                                 {m.actedByAdminName && (
                                   <span className="px-1.5 py-0.5 rounded bg-[var(--semantic-warning-tint)] text-[var(--semantic-warning)] text-[10px] font-medium">
-                                    oleh admin: {m.actedByAdminName}
+                                    {t('audit.actedBy')} {m.actedByAdminName}
                                   </span>
                                 )}
                               </div>
                               <span className="font-mono text-[10px] text-[var(--text-ink-3)]">
-                                {new Date(m.createdAt).toLocaleString('id-ID', {
+                                {formatDateTime(m.createdAt, {
                                   day: 'numeric',
                                   month: 'short',
                                   hour: '2-digit',
@@ -1159,7 +1183,7 @@ export const AdminSupportBoardView: React.FC<AdminSupportBoardViewProps> = ({
                         rows={3}
                         value={replyBody}
                         onChange={(e) => setReplyBody(e.target.value)}
-                        placeholder="Tulis balasan publik untuk pengguna..."
+                        placeholder={t('adminSupport.conversation.replyPlaceholder')}
                         className="w-full px-3 py-2 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] text-xs text-[var(--text-ink)] focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]"
                       />
                       <div className="flex justify-end">
@@ -1169,7 +1193,7 @@ export const AdminSupportBoardView: React.FC<AdminSupportBoardViewProps> = ({
                           className="btn-brand inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold disabled:opacity-50"
                         >
                           <Send className="w-3.5 h-3.5" aria-hidden="true" />
-                          <span>{replyBusy ? 'Mengirim...' : 'Kirim balasan'}</span>
+                          <span>{replyBusy ? t('common.sending') : t('adminSupport.conversation.sendReply')}</span>
                         </button>
                       </div>
                     </form>
@@ -1180,16 +1204,16 @@ export const AdminSupportBoardView: React.FC<AdminSupportBoardViewProps> = ({
                     <div className="flex items-center justify-between gap-2">
                       <h3 className="text-xs font-bold text-[var(--text-ink)] flex items-center gap-1.5">
                         <Lock className="w-3.5 h-3.5 text-[var(--semantic-warning)]" aria-hidden="true" />
-                        Catatan internal (tidak terlihat pengguna)
+                        {t('adminSupport.notes.heading')}
                       </h3>
                       <span className="font-mono text-[10px] text-[var(--text-ink-3)]">
-                        {detail.internalNotes.length} catatan
+                        {t('adminSupport.notes.count', { count: detail.internalNotes.length })}
                       </span>
                     </div>
 
                     {detail.internalNotes.length === 0 ? (
                       <p className="text-[11px] text-[var(--text-ink-3)]">
-                        Belum ada catatan internal untuk tiket ini.
+                        {t('adminSupport.notes.empty')}
                       </p>
                     ) : (
                       <div className="space-y-2">
@@ -1207,7 +1231,7 @@ export const AdminSupportBoardView: React.FC<AdminSupportBoardViewProps> = ({
                                 {note.authorName}
                               </span>
                               <span className="font-mono text-[10px] text-[var(--text-ink-3)]">
-                                {new Date(note.createdAt).toLocaleString('id-ID', {
+                                {formatDateTime(note.createdAt, {
                                   day: 'numeric',
                                   month: 'short',
                                   hour: '2-digit',
@@ -1228,7 +1252,7 @@ export const AdminSupportBoardView: React.FC<AdminSupportBoardViewProps> = ({
                         rows={2}
                         value={noteBody}
                         onChange={(e) => setNoteBody(e.target.value)}
-                        placeholder="Tambah catatan internal untuk tim admin..."
+                        placeholder={t('adminSupport.notes.placeholder')}
                         className="w-full px-3 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs text-[var(--text-ink)] focus:outline-none focus:ring-2 focus:ring-[var(--semantic-warning)]"
                       />
                       <div className="flex justify-end">
@@ -1237,7 +1261,7 @@ export const AdminSupportBoardView: React.FC<AdminSupportBoardViewProps> = ({
                           disabled={noteBusy || !noteBody.trim()}
                           className="px-3 py-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] text-xs font-semibold text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] disabled:opacity-50"
                         >
-                          {noteBusy ? 'Menyimpan...' : 'Simpan catatan internal'}
+                          {noteBusy ? t('common.saving') : t('adminSupport.notes.saveBtn')}
                         </button>
                       </div>
                     </form>

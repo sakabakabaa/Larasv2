@@ -9,6 +9,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { useLMS } from '../../context/LMSContext';
+import { useI18n, type TranslationKey } from '../../i18n';
 import {
   ApiError,
   api,
@@ -28,6 +29,14 @@ const routingFeatures: (keyof AIFeatureRouting)[] = [
   'practiceAndQuiz',
 ];
 
+const ROUTING_FEATURE_LABEL_KEYS: Readonly<Record<keyof AIFeatureRouting, TranslationKey>> = {
+  lecturerAssistant: 'aiSettings.routing.feature.lecturerAssistant',
+  gradingDraft: 'aiSettings.routing.feature.gradingDraft',
+  rpsAndActivity: 'aiSettings.routing.feature.rpsAndActivity',
+  studentAssistant: 'aiSettings.routing.feature.studentAssistant',
+  practiceAndQuiz: 'aiSettings.routing.feature.practiceAndQuiz',
+};
+
 const normalizeRouting = (
   value: Partial<AIFeatureRouting> | null | undefined
 ): AIFeatureRouting =>
@@ -46,6 +55,7 @@ const normalizeRouting = (
 
 export const AISettingsPanel: React.FC = () => {
   const { role, navigate, pushToast } = useLMS();
+  const { t, formatNumber } = useI18n();
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<ApiError | null>(null);
@@ -138,9 +148,9 @@ export const AISettingsPanel: React.FC = () => {
           setModelCatalog([]);
         }
       }
-      pushToast('Penyedia AI kustom disimpan', 'success');
+      pushToast(t('aiSettings.toast.providerSaved'), 'success');
     } catch (err) {
-      setProvError(err instanceof Error ? err.message : 'Gagal menambahkan penyedia.');
+      setProvError(err instanceof Error ? err.message : t('aiSettings.error.addProviderFailed'));
     }
   };
 
@@ -152,11 +162,16 @@ export const AISettingsPanel: React.FC = () => {
       );
       setProviders(data.providers);
       pushToast(
-        `${provider.name} ${nextActive ? 'diaktifkan' : 'dinonaktifkan'}`,
+        nextActive
+          ? t('aiSettings.toast.providerActivated', { name: provider.name })
+          : t('aiSettings.toast.providerDeactivated', { name: provider.name }),
         'success'
       );
     } catch (err) {
-      pushToast(err instanceof Error ? err.message : 'Gagal memperbarui status penyedia.', 'error');
+      pushToast(
+        err instanceof Error ? err.message : t('aiSettings.error.updateStatusFailed'),
+        'error'
+      );
     }
   };
 
@@ -168,11 +183,14 @@ export const AISettingsPanel: React.FC = () => {
         setModelCatalog(data.models);
       }
       pushToast(
-        `${provider.name} terhubung (${data.models?.length ?? 0} model ditemukan)`,
+        t('aiSettings.toast.providerConnected', {
+          name: provider.name,
+          count: data.models?.length ?? 0,
+        }),
         'success'
       );
     } catch (err) {
-      pushToast(err instanceof Error ? err.message : 'Uji koneksi penyedia gagal.', 'error');
+      pushToast(err instanceof Error ? err.message : t('aiSettings.error.testFailed'), 'error');
     } finally {
       setTestingId(null);
     }
@@ -183,9 +201,9 @@ export const AISettingsPanel: React.FC = () => {
     try {
       const data = unwrapResult(await api.ai.deleteProvider(provider.id, generateRequestId()));
       setProviders(data.providers);
-      pushToast(`Penyedia ${provider.name} dihapus`, 'success');
+      pushToast(t('aiSettings.toast.providerDeleted', { name: provider.name }), 'success');
     } catch (err) {
-      pushToast(err instanceof Error ? err.message : 'Gagal menghapus penyedia.', 'error');
+      pushToast(err instanceof Error ? err.message : t('aiSettings.error.deleteFailed'), 'error');
     }
   };
 
@@ -212,9 +230,9 @@ export const AISettingsPanel: React.FC = () => {
     setRouting(updated);
     try {
       unwrapResult(await api.ai.updateRouting({ routing: updated }, generateRequestId()));
-      pushToast('Routing model per fitur diperbarui', 'success');
+      pushToast(t('aiSettings.toast.routingUpdated'), 'success');
     } catch (err) {
-      pushToast(err instanceof Error ? err.message : 'Gagal memperbarui routing.', 'error');
+      pushToast(err instanceof Error ? err.message : t('aiSettings.error.routingFailed'), 'error');
     }
   };
 
@@ -229,7 +247,7 @@ export const AISettingsPanel: React.FC = () => {
     try {
       unwrapResult(await api.ai.updateRouting({ routing }, generateRequestId()));
     } catch (err) {
-      pushToast(err instanceof Error ? err.message : 'Gagal menyimpan model.', 'error');
+      pushToast(err instanceof Error ? err.message : t('aiSettings.error.saveModelFailed'), 'error');
     }
   };
 
@@ -238,51 +256,62 @@ export const AISettingsPanel: React.FC = () => {
     setDefaultProviderId(value);
     try {
       unwrapResult(await api.ai.updateRouting({ defaultProviderId: value }, generateRequestId()));
-      pushToast('Penyedia AI default diperbarui', 'success');
+      pushToast(t('aiSettings.toast.defaultProviderUpdated'), 'success');
     } catch (err) {
-      pushToast(err instanceof Error ? err.message : 'Gagal memperbarui penyedia default.', 'error');
+      pushToast(
+        err instanceof Error ? err.message : t('aiSettings.error.defaultProviderFailed'),
+        'error'
+      );
     }
   };
 
   if (loading && providers.length === 0) {
-    return <LoadingSkeleton variant="detail" label="Memuat konfigurasi AI..." />;
+    return <LoadingSkeleton variant="detail" label={t('aiSettings.loading')} />;
   }
 
   if (error && providers.length === 0) {
-    return <ErrorState error={error} contextLabel="pengaturan AI" onRetry={loadSettings} />;
+    return <ErrorState error={error} contextLabel={t('aiSettings.contextLabel')} onRetry={loadSettings} />;
   }
+
+  const savedOpenAiMaskedKey = providers.find(
+    (provider) => provider.kind === 'openai-compatible' && provider.apiKeyMasked
+  )?.apiKeyMasked;
 
   return (
     <div className="space-y-6">
       {/* Usage & Server Status */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl p-4">
-          <p className="text-xs text-[var(--text-ink-3)]">Mesin Terkelola Bawaan</p>
+          <p className="text-xs text-[var(--text-ink-3)]">{t('aiSettings.builtin.label')}</p>
           <p className="text-sm font-semibold text-[var(--text-ink)] mt-1 flex items-center gap-1.5">
             <CheckCircle2
               className={`w-4 h-4 ${
                 geminiConfigured ? 'text-[var(--semantic-success)]' : 'text-[var(--semantic-warning)]'
               }`}
             />
-            {geminiConfigured ? 'Gemini Server Aktif' : 'Kunci Lingkungan Server Belum Diatur'}
+            {geminiConfigured ? t('aiSettings.builtin.active') : t('aiSettings.builtin.notConfigured')}
           </p>
           <p className="text-[11px] text-[var(--text-ink-3)] mt-1">
-            Kredensial dikelola ketat di server melalui environment secrets.
+            {t('aiSettings.builtin.hint')}
           </p>
         </div>
         <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl p-4">
-          <p className="text-xs text-[var(--text-ink-3)]">Permintaan AI (Hari Ini)</p>
+          <p className="text-xs text-[var(--text-ink-3)]">{t('aiSettings.usage.requestsLabel')}</p>
           <p className="text-2xl font-mono font-semibold text-[var(--text-ink)] tabular-nums mt-1">
-            {usage?.totalRequests ?? 0}
+            {formatNumber(usage?.totalRequests ?? 0)}
           </p>
-          <p className="text-[11px] text-[var(--text-ink-3)] mt-0.5">Hari ini di seluruh fitur</p>
+          <p className="text-[11px] text-[var(--text-ink-3)] mt-0.5">
+            {t('aiSettings.usage.requestsHint')}
+          </p>
         </div>
         <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl p-4">
-          <p className="text-xs text-[var(--text-ink-3)]">Estimasi Token (Hari Ini)</p>
+          <p className="text-xs text-[var(--text-ink-3)]">{t('aiSettings.usage.tokensLabel')}</p>
           <p className="text-2xl font-mono font-semibold text-[var(--text-ink)] tabular-nums mt-1">
-            {(usage?.estimatedTokens ?? 0).toLocaleString()}
+            {formatNumber(usage?.estimatedTokens ?? 0)}
           </p>
-          <p className="text-[11px] text-[var(--text-ink-3)] mt-0.5">Estimasi dari permintaan tersimpan</p>
+          <p className="text-[11px] text-[var(--text-ink-3)] mt-0.5">
+            {t('aiSettings.usage.tokensHint')}
+          </p>
         </div>
       </div>
 
@@ -290,9 +319,11 @@ export const AISettingsPanel: React.FC = () => {
       <section className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl p-5 space-y-4">
         <div className="flex items-center justify-between gap-2">
           <div>
-            <h2 className="text-sm font-semibold text-[var(--text-ink)]">Penyedia AI Terdaftar</h2>
+            <h2 className="text-sm font-semibold text-[var(--text-ink)]">
+              {t('aiSettings.providers.heading')}
+            </h2>
             <p className="text-xs text-[var(--text-ink-3)] mt-0.5">
-              Aktifkan, uji koneksi, atau hapus endpoint penyedia kustom global.
+              {t('aiSettings.providers.subtitle')}
             </p>
           </div>
           <button
@@ -301,7 +332,7 @@ export const AISettingsPanel: React.FC = () => {
             className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-[var(--border-subtle)] text-xs text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)]"
           >
             <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
-            Muat Ulang
+            {t('common.reload')}
           </button>
         </div>
 
@@ -325,7 +356,7 @@ export const AISettingsPanel: React.FC = () => {
                     </span>
                     {defaultProviderId === provider.id && (
                       <span className="px-2 py-0.5 rounded bg-[var(--brand-tint)] text-[var(--brand-text)] text-[10px] font-semibold">
-                        Default
+                        {t('aiSettings.providers.badgeDefault')}
                       </span>
                     )}
                     <span
@@ -335,13 +366,17 @@ export const AISettingsPanel: React.FC = () => {
                           : 'bg-[var(--bg-surface-3)] text-[var(--text-ink-3)]'
                       }`}
                     >
-                      {isActive ? 'Aktif' : 'Nonaktif'}
+                      {isActive
+                        ? t('aiSettings.providers.statusActive')
+                        : t('aiSettings.providers.statusInactive')}
                     </span>
                   </div>
                   {(provider.baseUrl || provider.apiKeyMasked) && (
                     <p className="text-[11px] text-[var(--text-ink-3)] mt-0.5 font-mono truncate">
-                      {provider.baseUrl ?? 'Server managed'}
-                      {provider.apiKeyMasked ? ` · Key ${provider.apiKeyMasked}` : ''}
+                      {provider.baseUrl ?? t('aiSettings.providers.serverManaged')}
+                      {provider.apiKeyMasked
+                        ? t('aiSettings.providers.keySuffix', { masked: provider.apiKeyMasked })
+                        : ''}
                     </p>
                   )}
                 </div>
@@ -357,7 +392,7 @@ export const AISettingsPanel: React.FC = () => {
                       className={`w-3 h-3 ${testingId === provider.id ? 'animate-spin' : ''}`}
                       aria-hidden="true"
                     />
-                    Uji
+                    {t('aiSettings.providers.testBtn')}
                   </button>
                   <button
                     type="button"
@@ -365,17 +400,19 @@ export const AISettingsPanel: React.FC = () => {
                     className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[var(--border-subtle)] text-xs font-medium text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)]"
                   >
                     <Power className="w-3 h-3" aria-hidden="true" />
-                    {isActive ? 'Nonaktifkan' : 'Aktifkan'}
+                    {isActive
+                      ? t('aiSettings.providers.disableBtn')
+                      : t('aiSettings.providers.enableBtn')}
                   </button>
                   {!isBuiltin && (
                     <button
                       type="button"
                       onClick={() => void handleDeleteProvider(provider)}
-                      aria-label={`Hapus ${provider.name}`}
+                      aria-label={t('aiSettings.providers.deleteAria', { name: provider.name })}
                       className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[var(--semantic-danger)]/30 bg-[var(--semantic-danger-tint)] text-xs font-medium text-[var(--semantic-danger)] hover:opacity-90"
                     >
                       <Trash2 className="w-3 h-3" aria-hidden="true" />
-                      Hapus
+                      {t('aiSettings.providers.deleteBtn')}
                     </button>
                   )}
                 </div>
@@ -390,16 +427,20 @@ export const AISettingsPanel: React.FC = () => {
         <section className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl p-5 space-y-4">
           <div className="flex items-center gap-2">
             <Cpu className="w-4 h-4 text-[var(--brand-text)]" aria-hidden="true" />
-            <h2 className="text-sm font-semibold text-[var(--text-ink)]">Routing Model per Fitur</h2>
+            <h2 className="text-sm font-semibold text-[var(--text-ink)]">
+              {t('aiSettings.routing.heading')}
+            </h2>
           </div>
           <label className="grid grid-cols-[1fr_auto] items-center gap-3 text-xs">
-            <span className="font-medium text-[var(--text-ink-2)]">Penyedia default platform</span>
+            <span className="font-medium text-[var(--text-ink-2)]">
+              {t('aiSettings.routing.platformDefaultLabel')}
+            </span>
             <select
               value={defaultProviderId ?? ''}
               onChange={(e) => void handleDefaultProviderChange(e.target.value)}
               className="px-2.5 py-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] text-xs"
             >
-              <option value="">Default deployment</option>
+              <option value="">{t('aiSettings.routing.deploymentDefault')}</option>
               {providers.map((provider) => (
                 <option key={provider.id} value={provider.id}>
                   {provider.name} ({provider.model})
@@ -409,45 +450,40 @@ export const AISettingsPanel: React.FC = () => {
           </label>
           {routing && (
             <div className="space-y-3">
-              {(
-                [
-                  ['lecturerAssistant', 'Asisten & Alat Dosen'],
-                  ['gradingDraft', 'Draf Evaluasi Penilaian'],
-                  ['rpsAndActivity', 'Saran RPS & Berkas'],
-                  ['studentAssistant', 'Asisten AI Mahasiswa'],
-                  ['practiceAndQuiz', 'Generator Latihan & Kuis'],
-                ] as const
-              ).map(([key, label]) => (
-                <div
-                  key={key}
-                  className="grid grid-cols-1 sm:grid-cols-[1fr_auto_auto] items-center gap-2 text-xs"
-                >
-                  <span className="font-medium text-[var(--text-ink-2)]">{label}</span>
-                  <select
-                    value={routing[key].providerId}
-                    onChange={(e) => void handleRoutingChange(key, e.target.value)}
-                    className="px-2.5 py-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] text-xs"
+              {routingFeatures.map((key) => {
+                const featureLabel = t(ROUTING_FEATURE_LABEL_KEYS[key]);
+                return (
+                  <div
+                    key={key}
+                    className="grid grid-cols-1 sm:grid-cols-[1fr_auto_auto] items-center gap-2 text-xs"
                   >
-                    <option value="">Ikuti default platform</option>
-                    {providers.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.name} ({p.model})
-                      </option>
-                    ))}
-                  </select>
-                  <input
-                    role="combobox"
-                    aria-label={`${label} model ID`}
-                    aria-autocomplete="list"
-                    list="ai-model-catalog"
-                    value={routing[key].model}
-                    onChange={(e) => handleFeatureModelChange(key, e.target.value)}
-                    onBlur={() => void saveFeatureModel()}
-                    className="w-full sm:w-36 px-2.5 py-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] font-mono text-xs"
-                    placeholder="Model ID"
-                  />
-                </div>
-              ))}
+                    <span className="font-medium text-[var(--text-ink-2)]">{featureLabel}</span>
+                    <select
+                      value={routing[key].providerId}
+                      onChange={(e) => void handleRoutingChange(key, e.target.value)}
+                      className="px-2.5 py-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] text-xs"
+                    >
+                      <option value="">{t('aiSettings.routing.followDefault')}</option>
+                      {providers.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.name} ({p.model})
+                        </option>
+                      ))}
+                    </select>
+                    <input
+                      role="combobox"
+                      aria-label={t('aiSettings.routing.modelIdAria', { feature: featureLabel })}
+                      aria-autocomplete="list"
+                      list="ai-model-catalog"
+                      value={routing[key].model}
+                      onChange={(e) => handleFeatureModelChange(key, e.target.value)}
+                      onBlur={() => void saveFeatureModel()}
+                      className="w-full sm:w-36 px-2.5 py-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] font-mono text-xs"
+                      placeholder={t('aiSettings.routing.modelIdPlaceholder')}
+                    />
+                  </div>
+                );
+              })}
             </div>
           )}
         </section>
@@ -457,37 +493,37 @@ export const AISettingsPanel: React.FC = () => {
           <div className="flex items-center gap-2">
             <ShieldCheck className="w-4 h-4 text-[var(--brand-text)]" aria-hidden="true" />
             <h2 className="text-sm font-semibold text-[var(--text-ink)]">
-              Tambah Penyedia OpenAI-Compatible
+              {t('aiSettings.form.heading')}
             </h2>
           </div>
           <p className="text-xs text-[var(--text-ink-3)]">
-            Endpoint kustom wajib menggunakan host HTTPS publik. Jaringan privat, localhost, dan alamat metadata cloud ditolak otomatis.
+            {t('aiSettings.form.ssrfHint')}
           </p>
 
           <form onSubmit={handleAddProvider} className="space-y-3">
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <label className="block text-xs font-medium text-[var(--text-ink-2)] mb-1">
-                  Nama penyedia
+                  {t('aiSettings.form.nameLabel')}
                 </label>
                 <input
                   required
                   value={provName}
                   onChange={(e) => setProvName(e.target.value)}
-                  placeholder="University OpenAI Proxy"
+                  placeholder={t('aiSettings.form.namePlaceholder')}
                   className="w-full px-3 py-2 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] text-xs"
                 />
               </div>
               <div>
                 <label className="block text-xs font-medium text-[var(--text-ink-2)] mb-1">
-                  Jenis penyedia
+                  {t('aiSettings.form.kindLabel')}
                 </label>
                 <select
                   value={provKind}
                   onChange={(e) => setProvKind(e.target.value as 'openai-compatible')}
                   className="w-full px-3 py-2 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] text-xs"
                 >
-                  <option value="openai-compatible">OpenAI-Compatible HTTPS</option>
+                  <option value="openai-compatible">{t('aiSettings.form.kindOpenAi')}</option>
                 </select>
               </div>
             </div>
@@ -495,7 +531,7 @@ export const AISettingsPanel: React.FC = () => {
             {provKind === 'openai-compatible' && (
               <div>
                 <label className="block text-xs font-medium text-[var(--text-ink-2)] mb-1">
-                  URL HTTPS Dasar
+                  {t('aiSettings.form.baseUrlLabel')}
                 </label>
                 <input
                   required
@@ -510,7 +546,7 @@ export const AISettingsPanel: React.FC = () => {
             {provKind === 'openai-compatible' && (
               <div>
                 <label className="block text-xs font-medium text-[var(--text-ink-2)] mb-1">
-                  Kunci API
+                  {t('aiSettings.form.apiKeyLabel')}
                 </label>
                 <input
                   required
@@ -518,23 +554,25 @@ export const AISettingsPanel: React.FC = () => {
                   autoComplete="new-password"
                   value={provApiKey}
                   onChange={(e) => setProvApiKey(e.target.value)}
-                  placeholder="Disimpan terenkripsi di server"
+                  placeholder={t('aiSettings.form.apiKeyPlaceholder')}
                   className="w-full px-3 py-2 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] text-xs"
                 />
               </div>
             )}
 
             <div>
-              <label className="block text-xs font-medium text-[var(--text-ink-2)] mb-1">Model</label>
+              <label className="block text-xs font-medium text-[var(--text-ink-2)] mb-1">
+                {t('aiSettings.form.modelLabel')}
+              </label>
               <input
                 role="combobox"
-                aria-label="Cari atau masukkan ID model"
+                aria-label={t('aiSettings.form.modelAria')}
                 aria-autocomplete="list"
                 list="ai-model-catalog"
                 required
                 value={provModel}
                 onChange={(e) => setProvModel(e.target.value)}
-                placeholder="Cari model atau masukkan ID"
+                placeholder={t('aiSettings.form.modelPlaceholder')}
                 className="w-full px-3 py-2 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] font-mono text-xs"
               />
               <datalist id="ai-model-catalog">
@@ -542,15 +580,12 @@ export const AISettingsPanel: React.FC = () => {
                   <option key={model} value={model} />
                 ))}
               </datalist>
-              {providers.find((provider) => provider.kind === 'openai-compatible' && provider.apiKeyMasked)
-                ?.apiKeyMasked && (
-                <p className="mt-1 text-[11px] text-[var(--text-ink-3)]" aria-label="Saved API key masked hint">
-                  Kunci tersimpan:{' '}
-                  {
-                    providers.find(
-                      (provider) => provider.kind === 'openai-compatible' && provider.apiKeyMasked
-                    )?.apiKeyMasked
-                  }
+              {savedOpenAiMaskedKey && (
+                <p
+                  className="mt-1 text-[11px] text-[var(--text-ink-3)]"
+                  aria-label={t('aiSettings.form.savedKeyAria')}
+                >
+                  {t('aiSettings.form.savedKeyHint', { masked: savedOpenAiMaskedKey })}
                 </p>
               )}
             </div>
@@ -566,7 +601,7 @@ export const AISettingsPanel: React.FC = () => {
               type="submit"
               className="px-4 py-2 rounded-lg text-xs font-medium bg-[var(--brand-action)] text-white hover:bg-[var(--brand-action-hover)]"
             >
-              Validasi & Tambah Penyedia
+              {t('aiSettings.form.submitBtn')}
             </button>
           </form>
         </section>

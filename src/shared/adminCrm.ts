@@ -1,3 +1,9 @@
+import type { TranslationVars } from '../i18n/core';
+import type { TKey, TranslationKey } from '../i18n/locales/en';
+import { t as defaultT } from '../i18n/store';
+
+type TranslateLike = (key: TKey, vars?: TranslationVars) => string;
+
 export type PipelineStatus = 'baru' | 'ditangani' | 'menunggu_pengguna' | 'selesai';
 export type TicketPriority = 'low' | 'normal' | 'high' | 'urgent';
 export type TicketSource = 'guest' | 'in_app';
@@ -19,105 +25,233 @@ export const PIPELINE_STATUSES: readonly PipelineStatus[] = [
   'selesai',
 ] as const;
 
+export const PIPELINE_LABEL_KEYS: Readonly<Record<PipelineStatus, TranslationKey>> = {
+  baru: 'adminCrm.pipeline.baru',
+  ditangani: 'adminCrm.pipeline.ditangani',
+  menunggu_pengguna: 'adminCrm.pipeline.menungguPengguna',
+  selesai: 'adminCrm.pipeline.selesai',
+};
+
+export const PRIORITY_LABEL_KEYS: Readonly<Record<TicketPriority, TranslationKey>> = {
+  low: 'adminCrm.priority.low',
+  normal: 'adminCrm.priority.normal',
+  high: 'adminCrm.priority.high',
+  urgent: 'adminCrm.priority.urgent',
+};
+
+export const SOURCE_LABEL_KEYS: Readonly<Record<TicketSource, TranslationKey>> = {
+  guest: 'adminCrm.source.guest',
+  in_app: 'adminCrm.source.inApp',
+};
+
+export const REPORT_CATEGORY_LABEL_KEYS: Readonly<Record<InAppReportCategory, TranslationKey>> = {
+  akun: 'adminCrm.reportCategory.akun',
+  permintaan_roster: 'adminCrm.reportCategory.permintaanRoster',
+  masalah_teknis: 'adminCrm.reportCategory.masalahTeknis',
+  ai_assistant: 'adminCrm.reportCategory.aiAssistant',
+  lainnya: 'adminCrm.reportCategory.lainnya',
+};
+
 export interface PipelineColumnMeta {
   id: PipelineStatus;
-  label: string;
-  description: string;
+  labelKey: TranslationKey;
+  descriptionKey: TranslationKey;
+  readonly label: string;
+  readonly description: string;
 }
 
 export const PIPELINE_COLUMNS: readonly PipelineColumnMeta[] = [
   {
     id: 'baru',
-    label: 'Baru',
-    description: 'Tiket masuk & belum ditindaklanjuti',
+    labelKey: 'adminCrm.pipeline.baru',
+    descriptionKey: 'adminCrm.pipeline.baruDesc',
+    get label() {
+      return defaultT(this.labelKey);
+    },
+    get description() {
+      return defaultT(this.descriptionKey);
+    },
   },
   {
     id: 'ditangani',
-    label: 'Ditangani',
-    description: 'Sedang diproses tim administrator',
+    labelKey: 'adminCrm.pipeline.ditangani',
+    descriptionKey: 'adminCrm.pipeline.ditanganiDesc',
+    get label() {
+      return defaultT(this.labelKey);
+    },
+    get description() {
+      return defaultT(this.descriptionKey);
+    },
   },
   {
     id: 'menunggu_pengguna',
-    label: 'Menunggu pengguna',
-    description: 'Sudah dibalas, menunggu tanggapan pelapor',
+    labelKey: 'adminCrm.pipeline.menungguPengguna',
+    descriptionKey: 'adminCrm.pipeline.menungguPenggunaDesc',
+    get label() {
+      return defaultT(this.labelKey);
+    },
+    get description() {
+      return defaultT(this.descriptionKey);
+    },
   },
   {
     id: 'selesai',
-    label: 'Selesai',
-    description: 'Kendala telah dituntaskan',
+    labelKey: 'adminCrm.pipeline.selesai',
+    descriptionKey: 'adminCrm.pipeline.selesaiDesc',
+    get label() {
+      return defaultT(this.labelKey);
+    },
+    get description() {
+      return defaultT(this.descriptionKey);
+    },
   },
 ] as const;
 
 export const PIPELINE_LABEL_MAP: Record<PipelineStatus, string> = {
-  baru: 'Baru',
-  ditangani: 'Ditangani',
-  menunggu_pengguna: 'Menunggu pengguna',
-  selesai: 'Selesai',
+  get baru() {
+    return defaultT('adminCrm.pipeline.baru');
+  },
+  get ditangani() {
+    return defaultT('adminCrm.pipeline.ditangani');
+  },
+  get menunggu_pengguna() {
+    return defaultT('adminCrm.pipeline.menungguPengguna');
+  },
+  get selesai() {
+    return defaultT('adminCrm.pipeline.selesai');
+  },
 };
 
 export const PRIORITY_LABEL_MAP: Record<TicketPriority, string> = {
-  low: 'Rendah',
-  normal: 'Normal',
-  high: 'Tinggi',
-  urgent: 'Mendesak',
+  get low() {
+    return defaultT('adminCrm.priority.low');
+  },
+  get normal() {
+    return defaultT('adminCrm.priority.normal');
+  },
+  get high() {
+    return defaultT('adminCrm.priority.high');
+  },
+  get urgent() {
+    return defaultT('adminCrm.priority.urgent');
+  },
 };
 
 export const SOURCE_LABEL_MAP: Record<TicketSource, string> = {
-  guest: 'Tamu',
-  in_app: 'Dalam aplikasi',
+  get guest() {
+    return defaultT('adminCrm.source.guest');
+  },
+  get in_app() {
+    return defaultT('adminCrm.source.inApp');
+  },
 };
 
 export const REPORT_CATEGORY_OPTIONS: ReadonlyArray<{
   id: InAppReportCategory;
-  label: string;
+  labelKey: TranslationKey;
+  readonly label: string;
   lecturerOnly?: boolean;
 }> = [
-  { id: 'akun', label: 'Akun & Akses' },
-  { id: 'permintaan_roster', label: 'Permintaan Roster NIM', lecturerOnly: true },
-  { id: 'masalah_teknis', label: 'Masalah Teknis' },
-  { id: 'ai_assistant', label: 'Asisten AI' },
-  { id: 'lainnya', label: 'Lainnya' },
+  {
+    id: 'akun',
+    labelKey: 'adminCrm.reportCategory.akun',
+    get label() {
+      return defaultT(this.labelKey);
+    },
+  },
+  {
+    id: 'permintaan_roster',
+    labelKey: 'adminCrm.reportCategory.permintaanRoster',
+    get label() {
+      return defaultT(this.labelKey);
+    },
+    lecturerOnly: true,
+  },
+  {
+    id: 'masalah_teknis',
+    labelKey: 'adminCrm.reportCategory.masalahTeknis',
+    get label() {
+      return defaultT(this.labelKey);
+    },
+  },
+  {
+    id: 'ai_assistant',
+    labelKey: 'adminCrm.reportCategory.aiAssistant',
+    get label() {
+      return defaultT(this.labelKey);
+    },
+  },
+  {
+    id: 'lainnya',
+    labelKey: 'adminCrm.reportCategory.lainnya',
+    get label() {
+      return defaultT(this.labelKey);
+    },
+  },
 ] as const;
 
 export const REPORT_CATEGORY_LABEL_MAP: Record<string, string> = {
-  akun: 'Akun & Akses',
-  permintaan_roster: 'Permintaan Roster NIM',
-  masalah_teknis: 'Masalah Teknis',
-  ai_assistant: 'Asisten AI',
-  lainnya: 'Lainnya',
+  get akun() {
+    return defaultT('adminCrm.reportCategory.akun');
+  },
+  get permintaan_roster() {
+    return defaultT('adminCrm.reportCategory.permintaanRoster');
+  },
+  get masalah_teknis() {
+    return defaultT('adminCrm.reportCategory.masalahTeknis');
+  },
+  get ai_assistant() {
+    return defaultT('adminCrm.reportCategory.aiAssistant');
+  },
+  get lainnya() {
+    return defaultT('adminCrm.reportCategory.lainnya');
+  },
 };
 
 export interface SlaBadgeMeta {
   state: SlaState;
+  labelKey: TranslationKey;
   label: string;
   badgeClass: string;
 }
 
-export function getSlaBadgeMeta(slaState: SlaState, pipelineStatus?: PipelineStatus): SlaBadgeMeta {
+export function getSlaBadgeMeta(
+  slaState: SlaState,
+  pipelineStatus?: PipelineStatus,
+  tFn: TranslateLike = defaultT
+): SlaBadgeMeta {
   if (pipelineStatus === 'selesai') {
+    const labelKey: TranslationKey = 'adminCrm.pipeline.selesai';
     return {
       state: 'ok',
-      label: 'Selesai',
+      labelKey,
+      label: tFn(labelKey),
       badgeClass: 'bg-[var(--bg-surface-2)] text-[var(--text-ink-3)] border border-[var(--border-subtle)]',
     };
   }
   if (slaState === 'breached') {
+    const labelKey: TranslationKey = 'adminCrm.sla.breached';
     return {
       state: 'breached',
-      label: 'Lewat SLA',
+      labelKey,
+      label: tFn(labelKey),
       badgeClass: 'bg-[var(--semantic-danger-tint)] text-[var(--semantic-danger)] border border-[var(--semantic-danger)]/25',
     };
   }
   if (slaState === 'warning') {
+    const labelKey: TranslationKey = 'adminCrm.sla.warning';
     return {
       state: 'warning',
-      label: 'Dekat batas SLA',
+      labelKey,
+      label: tFn(labelKey),
       badgeClass: 'bg-[var(--semantic-warning-tint)] text-[var(--semantic-warning)] border border-[var(--semantic-warning)]/25',
     };
   }
+  const labelKey: TranslationKey = 'adminCrm.sla.ok';
   return {
     state: 'ok',
-    label: 'Dalam SLA',
+    labelKey,
+    label: tFn(labelKey),
     badgeClass: 'bg-[var(--semantic-success-tint)] text-[var(--semantic-success)] border border-[var(--semantic-success)]/25',
   };
 }
@@ -135,42 +269,55 @@ export function getPriorityBadgeClass(priority: TicketPriority): string {
   }
 }
 
-export function formatAgeMinutesIndonesian(ageMinutes: number): string {
+export function formatAgeMinutes(ageMinutes: number, tFn: TranslateLike = defaultT): string {
   const safe = Math.max(0, Math.floor(ageMinutes));
-  if (safe < 1) return 'Baru saja';
-  if (safe < 60) return `${safe} mnt`;
+  if (safe < 1) return tFn('chat.time.justNow');
+  if (safe < 60) return tFn('adminCrm.age.minutes', { minutes: safe });
   const hours = Math.floor(safe / 60);
   const remMins = safe % 60;
   if (hours < 24) {
-    return remMins > 0 ? `${hours} jam ${remMins} mnt` : `${hours} jam`;
+    return remMins > 0
+      ? tFn('adminCrm.age.hoursMinutes', { hours, minutes: remMins })
+      : tFn('adminCrm.age.hours', { hours });
   }
   const days = Math.floor(hours / 24);
   const remHours = hours % 24;
-  return remHours > 0 ? `${days} hr ${remHours} jam` : `${days} hari`;
+  return remHours > 0
+    ? tFn('adminCrm.age.daysHours', { days, hours: remHours })
+    : tFn('adminCrm.age.days', { count: days });
 }
 
-export function formatTicketAgeSince(iso: string, nowMs: number = Date.now()): string {
+export const formatAgeMinutesIndonesian = formatAgeMinutes;
+
+export function formatTicketAgeSince(
+  iso: string,
+  nowMs: number = Date.now(),
+  tFn: TranslateLike = defaultT
+): string {
   const parsed = Date.parse(iso);
   if (!Number.isFinite(parsed)) return '-';
   const mins = Math.max(0, Math.floor((nowMs - parsed) / 60_000));
-  return formatAgeMinutesIndonesian(mins);
+  return formatAgeMinutes(mins, tFn);
 }
 
-export function formatSlaRemainingIndonesian(
+export function formatSlaRemaining(
   slaDueAt: string | null,
   pipelineStatus: PipelineStatus,
-  nowMs: number = Date.now()
+  nowMs: number = Date.now(),
+  tFn: TranslateLike = defaultT
 ): string {
-  if (pipelineStatus === 'selesai') return 'Tuntas';
-  if (!slaDueAt) return 'Tanpa batas';
+  if (pipelineStatus === 'selesai') return tFn('adminCrm.sla.resolved');
+  if (!slaDueAt) return tFn('adminCrm.sla.noLimit');
   const dueMs = Date.parse(slaDueAt);
   if (!Number.isFinite(dueMs)) return '-';
   const diffMins = Math.round((dueMs - nowMs) / 60_000);
   if (diffMins <= 0) {
-    return `Terlambat ${formatAgeMinutesIndonesian(Math.abs(diffMins))}`;
+    return tFn('adminCrm.sla.overdue', { duration: formatAgeMinutes(Math.abs(diffMins), tFn) });
   }
-  return `Sisa ${formatAgeMinutesIndonesian(diffMins)}`;
+  return tFn('adminCrm.sla.remaining', { duration: formatAgeMinutes(diffMins, tFn) });
 }
+
+export const formatSlaRemainingIndonesian = formatSlaRemaining;
 
 export interface AdminUsersFilterState {
   query: string;

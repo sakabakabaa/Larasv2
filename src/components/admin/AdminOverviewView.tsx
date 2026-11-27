@@ -12,12 +12,25 @@ import {
   Users,
 } from 'lucide-react';
 import { useLMS } from '../../context/LMSContext';
+import { useI18n, type TranslationKey } from '../../i18n';
 import { AdminOverviewDTO, ApiError, api, toApiError, unwrapResult } from '../../data/api';
-import { formatAgeMinutesIndonesian } from '../../shared/adminCrm';
+import { formatAgeMinutes } from '../../shared/adminCrm';
 import { EmptyState, ErrorState, ForbiddenState, LoadingSkeleton } from '../states';
+
+const AUDIT_CATEGORY_KEYS: Record<string, TranslationKey> = {
+  auth: 'audit.category.auth',
+  roster: 'audit.category.roster',
+  grades: 'audit.category.grades',
+  ai: 'audit.category.ai',
+  support: 'audit.category.support',
+  live_class: 'audit.category.liveClass',
+  admin: 'audit.category.admin',
+  impersonation: 'audit.category.impersonation',
+};
 
 export const AdminOverviewView: React.FC = () => {
   const { authUser, role, navigate, refreshSupportUnread, setErrors24hCount } = useLMS();
+  const { t, formatDateTime, formatNumber } = useI18n();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<ApiError | null>(null);
   const [overview, setOverview] = useState<AdminOverviewDTO | null>(null);
@@ -55,13 +68,13 @@ export const AdminOverviewView: React.FC = () => {
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <p className="text-xs font-medium uppercase tracking-wider text-[var(--text-ink-3)]">
-            Konsol Administrator
+            {t('adminOverview.eyebrow')}
           </p>
           <h1 className="text-2xl sm:text-[28px] font-bold text-[var(--text-ink)] tracking-tight mt-1">
-            Selamat datang, {authUser?.name ?? 'Administrator'}
+            {t('adminOverview.welcome', { name: authUser?.name ?? t('auth.role.admin') })}
           </h1>
           <p className="text-xs sm:text-sm text-[var(--text-ink-2)] mt-1">
-            Ringkasan operasional platform: antrean tiket dukungan, aktivasi akun, status AI global, dan audit.
+            {t('adminOverview.subtitle')}
           </p>
         </div>
         <button
@@ -71,24 +84,24 @@ export const AdminOverviewView: React.FC = () => {
           className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-semibold text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)] disabled:opacity-60"
         >
           <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} aria-hidden="true" />
-          Muat Ulang Ringkasan
+          {t('adminOverview.reloadBtn')}
         </button>
       </header>
 
       {loading && !overview ? (
-        <LoadingSkeleton variant="dashboard" label="Memuat ringkasan admin..." />
+        <LoadingSkeleton variant="dashboard" label={t('adminOverview.loading')} />
       ) : error && !overview ? (
-        <ErrorState error={error} contextLabel="ringkasan admin" onRetry={() => void loadSummary()} />
+        <ErrorState error={error} contextLabel={t('adminOverview.contextLabel')} onRetry={() => void loadSummary()} />
       ) : !overview ? (
         <EmptyState
           icon={Shield}
-          title="Ringkasan tidak tersedia"
-          description="Tidak ada data operasional yang dapat dimuat saat ini."
+          title={t('adminOverview.emptyTitle')}
+          description={t('adminOverview.emptyDesc')}
         />
       ) : (
         <>
           <section
-            aria-label="Indikator utama operasional"
+            aria-label={t('adminOverview.kpi.sectionAria')}
             className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3.5"
           >
             <button
@@ -97,14 +110,16 @@ export const AdminOverviewView: React.FC = () => {
               className="bento-card p-4 text-left hover:border-[var(--brand-action)]/40 transition-colors"
             >
               <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-medium text-[var(--text-ink-3)]">Tiket terbuka</span>
+                <span className="text-xs font-medium text-[var(--text-ink-3)]">
+                  {t('adminOverview.kpi.openTickets')}
+                </span>
                 <Inbox className="w-4 h-4 text-[var(--brand-text)] shrink-0" aria-hidden="true" />
               </div>
               <p className="mt-2 text-2xl font-mono font-bold text-[var(--text-ink)] tabular-nums">
-                {overview.openTickets}
+                {formatNumber(overview.openTickets)}
               </p>
               <p className="mt-1 text-[11px] text-[var(--text-ink-3)] truncate">
-                {overview.unreadMessages} pesan belum dibaca
+                {t('adminOverview.kpi.unreadMessages', { count: overview.unreadMessages })}
               </p>
             </button>
 
@@ -121,19 +136,19 @@ export const AdminOverviewView: React.FC = () => {
             >
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-medium text-[var(--text-ink-3)]">
-                  Tiket tertua menunggu
+                  {t('adminOverview.kpi.oldestWaiting')}
                 </span>
                 <Clock className="w-4 h-4 text-[var(--semantic-warning)] shrink-0" aria-hidden="true" />
               </div>
               <p className="mt-2 text-xl font-mono font-bold text-[var(--text-ink)] tabular-nums truncate">
                 {overview.oldestWaitingTicket
-                  ? formatAgeMinutesIndonesian(overview.oldestWaitingTicket.ageMinutes)
-                  : 'Tidak ada'}
+                  ? formatAgeMinutes(overview.oldestWaitingTicket.ageMinutes, t)
+                  : t('adminOverview.kpi.none')}
               </p>
               <p className="mt-1 text-[11px] text-[var(--text-ink-3)] truncate">
                 {overview.oldestWaitingTicket
                   ? `${overview.oldestWaitingTicket.ref} · ${overview.oldestWaitingTicket.subject}`
-                  : 'Semua tiket telah direspons'}
+                  : t('adminOverview.kpi.allResponded')}
               </p>
             </button>
 
@@ -144,15 +159,19 @@ export const AdminOverviewView: React.FC = () => {
             >
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-medium text-[var(--text-ink-3)]">
-                  Pengguna belum aktivasi
+                  {t('adminOverview.kpi.notActivated')}
                 </span>
                 <UserCheck className="w-4 h-4 text-[var(--brand-text)] shrink-0" aria-hidden="true" />
               </div>
               <p className="mt-2 text-2xl font-mono font-bold text-[var(--text-ink)] tabular-nums">
-                {overview.notActivated}
+                {formatNumber(overview.notActivated)}
               </p>
               <p className="mt-1 text-[11px] text-[var(--text-ink-3)] truncate">
-                {overview.usersTotal} total · {overview.studentsTotal} mhs · {overview.lecturersTotal} dsn
+                {t('adminOverview.kpi.usersBreakdown', {
+                  total: formatNumber(overview.usersTotal),
+                  students: formatNumber(overview.studentsTotal),
+                  lecturers: formatNumber(overview.lecturersTotal),
+                })}
               </p>
             </button>
 
@@ -162,7 +181,9 @@ export const AdminOverviewView: React.FC = () => {
               className="bento-card p-4 text-left hover:border-[var(--brand-action)]/40 transition-colors"
             >
               <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-medium text-[var(--text-ink-3)]">Galat 24 jam</span>
+                <span className="text-xs font-medium text-[var(--text-ink-3)]">
+                  {t('adminOverview.kpi.errors24h')}
+                </span>
                 <AlertTriangle
                   className={`w-4 h-4 shrink-0 ${
                     overview.errors24h > 0
@@ -173,12 +194,12 @@ export const AdminOverviewView: React.FC = () => {
                 />
               </div>
               <p className="mt-2 text-2xl font-mono font-bold text-[var(--text-ink)] tabular-nums">
-                {overview.errors24h}
+                {formatNumber(overview.errors24h)}
               </p>
               <p className="mt-1 text-[11px] text-[var(--text-ink-3)] truncate">
                 {overview.errors24h > 0
-                  ? 'Lihat log server & klien 24 jam'
-                  : 'Tidak ada galat dalam 24 jam'}
+                  ? t('adminOverview.kpi.errors24hHint')
+                  : t('adminOverview.kpi.errors24hNone')}
               </p>
             </button>
 
@@ -189,7 +210,7 @@ export const AdminOverviewView: React.FC = () => {
             >
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-medium text-[var(--text-ink-3)]">
-                  Panggilan AI gagal
+                  {t('adminOverview.kpi.failedAi')}
                 </span>
                 <Sparkles
                   className={`w-4 h-4 shrink-0 ${
@@ -201,12 +222,12 @@ export const AdminOverviewView: React.FC = () => {
                 />
               </div>
               <p className="mt-2 text-2xl font-mono font-bold text-[var(--text-ink)] tabular-nums">
-                {overview.failedAiCalls24h}
+                {formatNumber(overview.failedAiCalls24h)}
               </p>
               <p className="mt-1 text-[11px] text-[var(--text-ink-3)] truncate">
                 {overview.failedAiCalls24h > 0
-                  ? 'Lihat rincian kegagalan AI 24 jam'
-                  : 'Semua panggilan AI berjalan normal'}
+                  ? t('adminOverview.kpi.failedAiHint')
+                  : t('adminOverview.kpi.failedAiNone')}
               </p>
             </button>
           </section>
@@ -216,7 +237,7 @@ export const AdminOverviewView: React.FC = () => {
               <div className="flex items-center justify-between gap-2">
                 <h2 className="text-sm font-semibold text-[var(--text-ink)] flex items-center gap-2">
                   <Cpu className="w-4 h-4 text-[var(--brand-text)]" aria-hidden="true" />
-                  Status AI & Tautan Cepat
+                  {t('adminOverview.aiCard.title')}
                 </h2>
                 <span
                   className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${
@@ -225,40 +246,44 @@ export const AdminOverviewView: React.FC = () => {
                       : 'bg-[var(--semantic-warning-tint)] text-[var(--semantic-warning)]'
                   }`}
                 >
-                  {overview.aiStatus.configured ? 'Aktif' : 'Belum aktif'}
+                  {overview.aiStatus.configured
+                    ? t('adminOverview.aiCard.active')
+                    : t('adminOverview.aiCard.inactive')}
                 </span>
               </div>
 
               <div className="p-3 rounded-xl bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] space-y-1">
                 <p className="text-[11px] uppercase tracking-wider text-[var(--text-ink-3)] font-medium">
-                  Penyedia Bawaan
+                  {t('adminOverview.aiCard.defaultProviderLabel')}
                 </p>
                 <p className="text-sm font-semibold text-[var(--text-ink)] truncate">
                   {overview.aiStatus.configured
-                    ? overview.aiStatus.defaultProvider || 'Penyedia default aktif'
-                    : 'Belum ada penyedia AI default'}
+                    ? overview.aiStatus.defaultProvider || t('adminOverview.aiCard.defaultProviderActive')
+                    : t('adminOverview.aiCard.noDefaultProvider')}
                 </p>
                 <p className="text-[11px] text-[var(--text-ink-2)]">
-                  Akun dinonaktifkan: <span className="font-mono font-semibold">{overview.deactivated}</span> · Admin:{' '}
-                  <span className="font-mono font-semibold">{overview.adminsTotal}</span>
+                  {t('adminOverview.aiCard.deactivatedLabel')}{' '}
+                  <span className="font-mono font-semibold">{formatNumber(overview.deactivated)}</span> ·{' '}
+                  {t('adminOverview.aiCard.adminsLabel')}{' '}
+                  <span className="font-mono font-semibold">{formatNumber(overview.adminsTotal)}</span>
                 </p>
               </div>
 
               <div className="space-y-1.5">
                 <p className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-ink-3)]">
-                  Tautan Cepat
+                  {t('adminOverview.quickLinks.title')}
                 </p>
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 gap-2">
                   {[
-                    { label: 'Kelola tiket dukungan', route: { view: 'dukungan' as const }, icon: Inbox },
-                    { label: 'Direktori pengguna & 360°', route: { view: 'pengguna' as const }, icon: Users },
-                    { label: 'Pengaturan AI & penyedia', route: { view: 'ai_providers' as const }, icon: Cpu },
-                    { label: 'Log audit global', route: { view: 'audit' as const }, icon: Shield },
+                    { key: 'dukungan', label: t('adminOverview.quickLinks.support'), route: { view: 'dukungan' as const }, icon: Inbox },
+                    { key: 'pengguna', label: t('adminOverview.quickLinks.users'), route: { view: 'pengguna' as const }, icon: Users },
+                    { key: 'ai_providers', label: t('adminOverview.quickLinks.ai'), route: { view: 'ai_providers' as const }, icon: Cpu },
+                    { key: 'audit', label: t('adminOverview.quickLinks.audit'), route: { view: 'audit' as const }, icon: Shield },
                   ].map((item) => {
                     const Icon = item.icon;
                     return (
                       <button
-                        key={item.label}
+                        key={item.key}
                         type="button"
                         onClick={() => navigate(item.route)}
                         className="w-full px-3 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:bg-[var(--bg-surface-2)] flex items-center justify-between gap-2 text-xs font-medium text-[var(--text-ink)] transition-colors"
@@ -278,14 +303,14 @@ export const AdminOverviewView: React.FC = () => {
             <section className="bento-card p-5 space-y-4 lg:col-span-2">
               <div className="flex items-center justify-between gap-2">
                 <h2 className="text-sm font-semibold text-[var(--text-ink)]">
-                  Aktivitas Audit Terbaru
+                  {t('adminOverview.recentAudit.title')}
                 </h2>
                 <button
                   type="button"
                   onClick={() => navigate({ view: 'audit' })}
                   className="inline-flex items-center gap-1 text-xs font-semibold text-[var(--brand-text)] hover:underline"
                 >
-                  Lihat Semua
+                  {t('adminOverview.recentAudit.viewAll')}
                   <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
                 </button>
               </div>
@@ -293,43 +318,46 @@ export const AdminOverviewView: React.FC = () => {
                 <EmptyState
                   compact
                   icon={Shield}
-                  title="Belum ada aktivitas audit"
-                  description="Perubahan konfigurasi, penyamaran, dan moderasi akan tampil di sini."
+                  title={t('adminOverview.recentAudit.emptyTitle')}
+                  description={t('adminOverview.recentAudit.emptyDesc')}
                 />
               ) : (
                 <div className="divide-y divide-[var(--border-subtle)]">
-                  {overview.recentAudit.map((log) => (
-                    <div key={log.id} className="py-2.5 flex items-start justify-between gap-3">
-                      <div className="min-w-0 space-y-0.5">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <p className="text-xs font-semibold text-[var(--text-ink)] truncate">
-                            {log.action} · {log.target}
+                  {overview.recentAudit.map((log) => {
+                    const categoryKey = AUDIT_CATEGORY_KEYS[log.category];
+                    return (
+                      <div key={log.id} className="py-2.5 flex items-start justify-between gap-3">
+                        <div className="min-w-0 space-y-0.5">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <p className="text-xs font-semibold text-[var(--text-ink)] truncate">
+                              {log.action} · {log.target}
+                            </p>
+                            {log.actedByAdminName && (
+                              <span className="px-1.5 py-0.5 rounded bg-[var(--semantic-warning-tint)] text-[var(--semantic-warning)] text-[10px] font-medium">
+                                {t('audit.actedBy')} {log.actedByAdminName}
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-[11px] text-[var(--text-ink-3)] truncate">
+                            {log.actorName} — {log.details}
                           </p>
-                          {log.actedByAdminName && (
-                            <span className="px-1.5 py-0.5 rounded bg-[var(--semantic-warning-tint)] text-[var(--semantic-warning)] text-[10px] font-medium">
-                              oleh admin: {log.actedByAdminName}
-                            </span>
-                          )}
                         </div>
-                        <p className="text-[11px] text-[var(--text-ink-3)] truncate">
-                          {log.actorName} — {log.details}
-                        </p>
+                        <div className="flex flex-col items-end gap-1 shrink-0">
+                          <span className="px-2 py-0.5 rounded bg-[var(--bg-surface-2)] font-mono text-[10px] uppercase text-[var(--text-ink-2)]">
+                            {categoryKey ? t(categoryKey) : log.category}
+                          </span>
+                          <span className="font-mono text-[10px] text-[var(--text-ink-3)]">
+                            {formatDateTime(log.timestamp, {
+                              day: 'numeric',
+                              month: 'short',
+                              hour: '2-digit',
+                              minute: '2-digit',
+                            })}
+                          </span>
+                        </div>
                       </div>
-                      <div className="flex flex-col items-end gap-1 shrink-0">
-                        <span className="px-2 py-0.5 rounded bg-[var(--bg-surface-2)] font-mono text-[10px] uppercase text-[var(--text-ink-2)]">
-                          {log.category}
-                        </span>
-                        <span className="font-mono text-[10px] text-[var(--text-ink-3)]">
-                          {new Date(log.timestamp).toLocaleString('id-ID', {
-                            day: 'numeric',
-                            month: 'short',
-                            hour: '2-digit',
-                            minute: '2-digit',
-                          })}
-                        </span>
-                      </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </section>

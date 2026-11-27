@@ -6,6 +6,10 @@ import { createMockSupportApi } from '../../src/data/api/mock/support.ts';
 import { MOCK_ADMIN_USER, MOCK_LECTURER_USER, MockStore } from '../../src/data/api/mock/state.ts';
 import {
   INITIAL_ADMIN_USERS_FILTERS,
+  PIPELINE_LABEL_MAP,
+  PRIORITY_LABEL_MAP,
+  REPORT_CATEGORY_OPTIONS,
+  SOURCE_LABEL_MAP,
   adminUsersFilterReducer,
   buildAdminTicketsQuery,
   buildAdminUsersQuery,
@@ -15,6 +19,7 @@ import {
   getSlaBadgeMeta,
   groupTicketsByPipeline,
 } from '../../src/shared/adminCrm.ts';
+import { resetI18nStore, setCurrentLocale } from '../../src/i18n/store.ts';
 import {
   resolvePathDeepLink,
   resolveRouteRedirect,
@@ -29,28 +34,63 @@ function setupMockCrm() {
 }
 
 test('adminCrm pure helpers format ages, SLA labels, queries, reducer state, and pipeline grouping', () => {
-  assert.equal(formatAgeMinutesIndonesian(0), 'Baru saja');
-  assert.equal(formatAgeMinutesIndonesian(42), '42 mnt');
-  assert.equal(formatAgeMinutesIndonesian(125), '2 jam 5 mnt');
-  assert.equal(formatAgeMinutesIndonesian(1500), '1 hr 1 jam');
+  try {
+    setCurrentLocale('id');
+    assert.equal(formatAgeMinutesIndonesian(0), 'Baru saja');
+    assert.equal(formatAgeMinutesIndonesian(42), '42 mnt');
+    assert.equal(formatAgeMinutesIndonesian(125), '2 jam 5 mnt');
+    assert.equal(formatAgeMinutesIndonesian(1500), '1 hr 1 jam');
 
-  assert.equal(getSlaBadgeMeta('ok').label, 'Dalam SLA');
-  assert.equal(getSlaBadgeMeta('warning').label, 'Dekat batas SLA');
-  assert.equal(getSlaBadgeMeta('breached').label, 'Lewat SLA');
+    assert.equal(getSlaBadgeMeta('ok').label, 'Dalam SLA');
+    assert.equal(getSlaBadgeMeta('warning').label, 'Dekat batas SLA');
+    assert.equal(getSlaBadgeMeta('breached').label, 'Lewat SLA');
+    assert.equal(PIPELINE_LABEL_MAP.baru, 'Baru');
+    assert.equal(PRIORITY_LABEL_MAP.urgent, 'Mendesak');
+    assert.equal(SOURCE_LABEL_MAP.in_app, 'Dalam aplikasi');
+    assert.equal(REPORT_CATEGORY_OPTIONS[0].label, 'Akun & Akses');
 
-  const now = Date.UTC(2026, 10, 26, 12, 0, 0);
-  assert.equal(
-    formatSlaRemainingIndonesian(new Date(now + 90 * 60_000).toISOString(), 'baru', now),
-    'Sisa 1 jam 30 mnt'
-  );
-  assert.equal(
-    formatSlaRemainingIndonesian(new Date(now - 35 * 60_000).toISOString(), 'ditangani', now),
-    'Terlambat 35 mnt'
-  );
-  assert.equal(
-    formatSlaRemainingIndonesian(new Date(now - 35 * 60_000).toISOString(), 'selesai', now),
-    'Tuntas'
-  );
+    const now = Date.UTC(2026, 10, 26, 12, 0, 0);
+    assert.equal(
+      formatSlaRemainingIndonesian(new Date(now + 90 * 60_000).toISOString(), 'baru', now),
+      'Sisa 1 jam 30 mnt'
+    );
+    assert.equal(
+      formatSlaRemainingIndonesian(new Date(now - 35 * 60_000).toISOString(), 'ditangani', now),
+      'Terlambat 35 mnt'
+    );
+    assert.equal(
+      formatSlaRemainingIndonesian(new Date(now - 35 * 60_000).toISOString(), 'selesai', now),
+      'Tuntas'
+    );
+
+    // Switching locale updates dynamic label maps and duration/SLA formatters
+    setCurrentLocale('en');
+    assert.equal(formatAgeMinutesIndonesian(0), 'Just now');
+    assert.equal(formatAgeMinutesIndonesian(42), '42m');
+    assert.equal(formatAgeMinutesIndonesian(125), '2h 5m');
+    assert.equal(formatAgeMinutesIndonesian(1500), '1d 1h');
+    assert.equal(getSlaBadgeMeta('ok').label, 'Within SLA');
+    assert.equal(getSlaBadgeMeta('warning').label, 'Near SLA limit');
+    assert.equal(getSlaBadgeMeta('breached').label, 'SLA breached');
+    assert.equal(PIPELINE_LABEL_MAP.baru, 'New');
+    assert.equal(PRIORITY_LABEL_MAP.urgent, 'Urgent');
+    assert.equal(SOURCE_LABEL_MAP.in_app, 'In-app');
+    assert.equal(REPORT_CATEGORY_OPTIONS[0].label, 'Account & Access');
+    assert.equal(
+      formatSlaRemainingIndonesian(new Date(now + 90 * 60_000).toISOString(), 'baru', now),
+      '1h 30m left'
+    );
+    assert.equal(
+      formatSlaRemainingIndonesian(new Date(now - 35 * 60_000).toISOString(), 'ditangani', now),
+      'Overdue 35m'
+    );
+    assert.equal(
+      formatSlaRemainingIndonesian(new Date(now - 35 * 60_000).toISOString(), 'selesai', now),
+      'Resolved'
+    );
+  } finally {
+    resetI18nStore();
+  }
 
   // Reducer resets page to 1 when filters/pageSize change
   let state = adminUsersFilterReducer(INITIAL_ADMIN_USERS_FILTERS, { type: 'setPage', page: 3 });

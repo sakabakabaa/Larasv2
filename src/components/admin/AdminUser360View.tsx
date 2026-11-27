@@ -21,12 +21,13 @@ import { useLMS } from '../../context/LMSContext';
 import { AuthUser, UserRole } from '../../types/lms';
 import { ApiError, User360DTO, api, toApiError, unwrapResult } from '../../data/api';
 import {
-  PIPELINE_LABEL_MAP,
+  PIPELINE_LABEL_KEYS,
+  PRIORITY_LABEL_KEYS,
   getInitialsFromName,
   getPriorityBadgeClass,
   getSlaBadgeMeta,
-  PRIORITY_LABEL_MAP,
 } from '../../shared/adminCrm';
+import { useI18n, type TranslationKey } from '../../i18n';
 import { EmptyState, ErrorState, ForbiddenState, LoadingSkeleton } from '../states';
 import {
   AdminAccountActionDialog,
@@ -37,6 +38,19 @@ import {
 interface AdminUser360ViewProps {
   userId: string;
 }
+
+const ROLE_LABEL_KEYS: Record<string, TranslationKey> = {
+  mahasiswa: 'auth.role.student',
+  dosen: 'auth.role.lecturer',
+  admin: 'auth.role.admin',
+};
+
+const ENROLMENT_STATUS_KEYS: Record<string, TranslationKey> = {
+  active: 'adminUser360.enrolmentStatus.active',
+  instructor: 'adminUser360.enrolmentStatus.instructor',
+  completed: 'adminUser360.enrolmentStatus.completed',
+  dropped: 'adminUser360.enrolmentStatus.dropped',
+};
 
 function user360ToAuthUser(data: User360DTO): AuthUser {
   const r = data.profile.role;
@@ -62,28 +76,9 @@ function user360ToAuthUser(data: User360DTO): AuthUser {
   };
 }
 
-function formatDateTimeId(iso: string | null | undefined, emptyLabel = '—'): string {
-  if (!iso) return emptyLabel;
-  const ms = Date.parse(iso);
-  if (!Number.isFinite(ms)) return emptyLabel;
-  return new Date(ms).toLocaleString('id-ID', {
-    day: 'numeric',
-    month: 'short',
-    year: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-  });
-}
-
-function roleChipLabel(role: string): string {
-  if (role === 'mahasiswa') return 'Mahasiswa';
-  if (role === 'dosen') return 'Dosen';
-  if (role === 'admin') return 'Administrator';
-  return role;
-}
-
 export const AdminUser360View: React.FC<AdminUser360ViewProps> = ({ userId }) => {
   const { authUser, role, navigate } = useLMS();
+  const { t, formatDateTime, formatNumber } = useI18n();
   const [data, setData] = useState<User360DTO | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<ApiError | null>(null);
@@ -139,6 +134,24 @@ export const AdminUser360View: React.FC<AdminUser360ViewProps> = ({ userId }) =>
     );
   }
 
+  const formatTimestamp = (iso: string | null | undefined, emptyLabel = '—'): string => {
+    if (!iso) return emptyLabel;
+    const ms = Date.parse(iso);
+    if (!Number.isFinite(ms)) return emptyLabel;
+    return formatDateTime(ms, {
+      day: 'numeric',
+      month: 'short',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+  };
+
+  const formatRoleLabel = (userRole: string): string => {
+    const key = ROLE_LABEL_KEYS[userRole];
+    return key ? t(key) : userRole;
+  };
+
   const targetAuthUser = data ? user360ToAuthUser(data) : null;
   const isSelf = Boolean(data && authUser && data.profile.id === authUser.id);
   const isAdminTarget = data?.profile.role === 'admin';
@@ -153,7 +166,7 @@ export const AdminUser360View: React.FC<AdminUser360ViewProps> = ({ userId }) =>
           className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--text-ink-2)] hover:text-[var(--brand-text)]"
         >
           <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
-          Kembali ke Direktori Pengguna
+          {t('adminUser360.backToDirectory')}
         </button>
 
         <button
@@ -163,24 +176,24 @@ export const AdminUser360View: React.FC<AdminUser360ViewProps> = ({ userId }) =>
           className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-medium text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)] disabled:opacity-60"
         >
           <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} aria-hidden="true" />
-          Muat Ulang
+          {t('common.reload')}
         </button>
       </div>
 
       {loading && !data ? (
-        <LoadingSkeleton variant="dashboard" label="Memuat profil 360° pengguna..." />
+        <LoadingSkeleton variant="dashboard" label={t('adminUser360.loading')} />
       ) : error && !data ? (
         <ErrorState
           error={error}
-          contextLabel="profil 360° pengguna"
+          contextLabel={t('adminUser360.contextLabel')}
           onRetry={() => void loadUser360()}
         />
       ) : !data ? (
         <EmptyState
           icon={ShieldAlert}
-          title="Pengguna tidak ditemukan"
-          description="Akun yang Anda cari tidak tersedia atau telah dihapus."
-          action={{ label: 'Kembali ke Pengguna', onClick: () => navigate({ view: 'pengguna' }) }}
+          title={t('adminUser360.notFoundTitle')}
+          description={t('adminUser360.notFoundDesc')}
+          action={{ label: t('adminUser360.backToUsers'), onClick: () => navigate({ view: 'pengguna' }) }}
         />
       ) : (
         <>
@@ -196,7 +209,7 @@ export const AdminUser360View: React.FC<AdminUser360ViewProps> = ({ userId }) =>
                     {data.profile.name}
                   </h1>
                   <span className="px-2.5 py-0.5 rounded-full bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] text-[11px] font-semibold text-[var(--text-ink-2)]">
-                    {roleChipLabel(data.profile.role)}
+                    {formatRoleLabel(data.profile.role)}
                   </span>
                   <span
                     className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold ${
@@ -208,15 +221,15 @@ export const AdminUser360View: React.FC<AdminUser360ViewProps> = ({ userId }) =>
                     }`}
                   >
                     {data.profile.status === 'deactivated'
-                      ? 'Dinonaktifkan'
+                      ? t('adminUsers.status.deactivated')
                       : !data.profile.activated
-                      ? 'Belum aktivasi'
-                      : 'Aktif'}
+                      ? t('adminUsers.status.pending')
+                      : t('adminUsers.status.active')}
                   </span>
                 </div>
                 <p className="text-xs sm:text-sm text-[var(--text-ink-2)] break-all">
                   {data.profile.email}
-                  {data.profile.nim ? ` · NIM ${data.profile.nim}` : ''}
+                  {data.profile.nim ? ` · ${t('impersonation.dialog.nimLabel', { nim: data.profile.nim })}` : ''}
                   {data.profile.program ? ` · ${data.profile.program}` : ''}
                 </p>
               </div>
@@ -230,19 +243,19 @@ export const AdminUser360View: React.FC<AdminUser360ViewProps> = ({ userId }) =>
                   className="btn-brand inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold"
                 >
                   <LogIn className="w-3.5 h-3.5" aria-hidden="true" />
-                  Masuk sebagai
+                  {t('adminUsers.action.impersonate')}
                 </button>
               ) : (
                 <span
                   title={
                     isSelf
-                      ? 'Tidak dapat menyamar sebagai akun Anda sendiri.'
-                      : 'Penyamaran akun administrator tidak diizinkan.'
+                      ? t('adminUser360.impersonate.selfTitle')
+                      : t('adminUser360.impersonate.adminTitle')
                   }
                   className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-[11px] font-medium text-[var(--text-ink-3)]"
                 >
                   <Lock className="w-3.5 h-3.5" aria-hidden="true" />
-                  {isSelf ? 'Akun Anda sendiri' : 'Admin tidak dapat disamar'}
+                  {isSelf ? t('adminUser360.impersonate.selfBadge') : t('adminUser360.impersonate.adminBadge')}
                 </span>
               )}
 
@@ -256,13 +269,13 @@ export const AdminUser360View: React.FC<AdminUser360ViewProps> = ({ userId }) =>
                     className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-semibold text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)]"
                   >
                     <MoreHorizontal className="w-4 h-4" aria-hidden="true" />
-                    <span>Aksi akun</span>
+                    <span>{t('adminUser360.accountMenu.button')}</span>
                   </button>
 
                   {menuOpen && (
                     <div
                       role="menu"
-                      aria-label={`Menu aksi akun ${data.profile.name}`}
+                      aria-label={t('adminUser360.accountMenu.aria', { name: data.profile.name })}
                       className="absolute right-0 top-full mt-1.5 z-40 w-56 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] shadow-xl py-1.5"
                     >
                       <button
@@ -275,7 +288,7 @@ export const AdminUser360View: React.FC<AdminUser360ViewProps> = ({ userId }) =>
                         className="w-full px-3.5 py-2 flex items-center gap-2 text-xs text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)]"
                       >
                         <Mail className="w-3.5 h-3.5 text-[var(--text-ink-3)]" aria-hidden="true" />
-                        <span>Ubah email login</span>
+                        <span>{t('adminUser360.accountMenu.changeEmail')}</span>
                       </button>
                       <button
                         type="button"
@@ -287,7 +300,7 @@ export const AdminUser360View: React.FC<AdminUser360ViewProps> = ({ userId }) =>
                         className="w-full px-3.5 py-2 flex items-center gap-2 text-xs text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)]"
                       >
                         <KeyRound className="w-3.5 h-3.5 text-[var(--text-ink-3)]" aria-hidden="true" />
-                        <span>Atur kata sandi</span>
+                        <span>{t('adminUser360.accountMenu.setPassword')}</span>
                       </button>
                       <button
                         type="button"
@@ -299,7 +312,7 @@ export const AdminUser360View: React.FC<AdminUser360ViewProps> = ({ userId }) =>
                         className="w-full px-3.5 py-2 flex items-center gap-2 text-xs text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)]"
                       >
                         <ShieldCheck className="w-3.5 h-3.5 text-[var(--text-ink-3)]" aria-hidden="true" />
-                        <span>Reset email pemulihan</span>
+                        <span>{t('adminUser360.accountMenu.resetRecovery')}</span>
                       </button>
                       <div className="my-1 border-t border-[var(--border-subtle)]" />
                       {data.profile.status === 'deactivated' ? (
@@ -313,7 +326,7 @@ export const AdminUser360View: React.FC<AdminUser360ViewProps> = ({ userId }) =>
                           className="w-full px-3.5 py-2 flex items-center gap-2 text-xs font-medium text-[var(--semantic-success)] hover:bg-[var(--semantic-success-tint)]"
                         >
                           <UserCheck className="w-3.5 h-3.5" aria-hidden="true" />
-                          <span>Aktifkan kembali akun</span>
+                          <span>{t('adminUser360.accountMenu.reactivate')}</span>
                         </button>
                       ) : (
                         <button
@@ -326,7 +339,7 @@ export const AdminUser360View: React.FC<AdminUser360ViewProps> = ({ userId }) =>
                           className="w-full px-3.5 py-2 flex items-center gap-2 text-xs font-medium text-[var(--semantic-danger)] hover:bg-[var(--semantic-danger-tint)]"
                         >
                           <UserMinus className="w-3.5 h-3.5" aria-hidden="true" />
-                          <span>Nonaktifkan akun</span>
+                          <span>{t('adminUser360.accountMenu.deactivate')}</span>
                         </button>
                       )}
                     </div>
@@ -343,54 +356,54 @@ export const AdminUser360View: React.FC<AdminUser360ViewProps> = ({ userId }) =>
           >
             <ShieldCheck className="w-4 h-4 text-[var(--semantic-info)] shrink-0 mt-0.5" aria-hidden="true" />
             <p className="leading-relaxed">
-              Nilai, tugas, dan konten kelas tidak ditampilkan di sini. Gunakan penyamaran untuk melihatnya (tercatat di log audit).
+              {t('adminUser360.privacyNotice')}
             </p>
           </div>
 
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
             {/* 1. Profil */}
             <section className="bento-card p-5 space-y-3">
-              <h2 className="text-sm font-semibold text-[var(--text-ink)]">Profil</h2>
+              <h2 className="text-sm font-semibold text-[var(--text-ink)]">{t('adminUser360.profile.heading')}</h2>
               <dl className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
                 <div>
-                  <dt className="text-[var(--text-ink-3)]">ID Pengguna</dt>
+                  <dt className="text-[var(--text-ink-3)]">{t('adminUser360.profile.userId')}</dt>
                   <dd className="font-mono text-[var(--text-ink)] mt-0.5 break-all">{data.profile.id}</dd>
                 </div>
                 <div>
-                  <dt className="text-[var(--text-ink-3)]">Bahasa Antarmuka</dt>
+                  <dt className="text-[var(--text-ink-3)]">{t('adminUser360.profile.language')}</dt>
                   <dd className="text-[var(--text-ink)] mt-0.5 uppercase font-mono">
                     {data.profile.language}
                   </dd>
                 </div>
                 <div>
-                  <dt className="text-[var(--text-ink-3)]">NIM / Identitas</dt>
+                  <dt className="text-[var(--text-ink-3)]">{t('adminUser360.profile.nimIdentity')}</dt>
                   <dd className="font-mono text-[var(--text-ink)] mt-0.5">
                     {data.profile.nim ?? '—'}
                   </dd>
                 </div>
                 <div>
-                  <dt className="text-[var(--text-ink-3)]">Program Studi</dt>
+                  <dt className="text-[var(--text-ink-3)]">{t('adminUser360.profile.program')}</dt>
                   <dd className="text-[var(--text-ink)] mt-0.5">
                     {data.profile.program ?? '—'}
                   </dd>
                 </div>
                 <div>
-                  <dt className="text-[var(--text-ink-3)]">Terdaftar Pada</dt>
+                  <dt className="text-[var(--text-ink-3)]">{t('adminUser360.profile.createdAt')}</dt>
                   <dd className="font-mono text-[var(--text-ink)] mt-0.5">
-                    {formatDateTimeId(data.profile.createdAt)}
+                    {formatTimestamp(data.profile.createdAt)}
                   </dd>
                 </div>
                 <div>
-                  <dt className="text-[var(--text-ink-3)]">Diaktivasi Pada</dt>
+                  <dt className="text-[var(--text-ink-3)]">{t('adminUser360.profile.activatedAt')}</dt>
                   <dd className="font-mono text-[var(--text-ink)] mt-0.5">
-                    {formatDateTimeId(data.profile.activatedAt, 'Belum aktivasi')}
+                    {formatTimestamp(data.profile.activatedAt, t('adminUsers.status.pending'))}
                   </dd>
                 </div>
                 {data.profile.deactivatedAt && (
                   <div className="sm:col-span-2">
-                    <dt className="text-[var(--semantic-danger)]">Dinonaktifkan Pada</dt>
+                    <dt className="text-[var(--semantic-danger)]">{t('adminUser360.profile.deactivatedAt')}</dt>
                     <dd className="font-mono text-[var(--semantic-danger)] mt-0.5">
-                      {formatDateTimeId(data.profile.deactivatedAt)}
+                      {formatTimestamp(data.profile.deactivatedAt)}
                     </dd>
                   </div>
                 )}
@@ -399,10 +412,10 @@ export const AdminUser360View: React.FC<AdminUser360ViewProps> = ({ userId }) =>
 
             {/* 2. Kesehatan akun */}
             <section className="bento-card p-5 space-y-3">
-              <h2 className="text-sm font-semibold text-[var(--text-ink)]">Kesehatan akun</h2>
+              <h2 className="text-sm font-semibold text-[var(--text-ink)]">{t('adminUser360.health.heading')}</h2>
               <div className="grid grid-cols-2 gap-3 text-xs">
                 <div className="p-3 rounded-xl bg-[var(--bg-surface-2)] border border-[var(--border-subtle)]">
-                  <p className="text-[var(--text-ink-3)]">Status aktivasi</p>
+                  <p className="text-[var(--text-ink-3)]">{t('adminUser360.health.activationStatus')}</p>
                   <p className="mt-1 font-semibold text-[var(--text-ink)] flex items-center gap-1.5">
                     <CheckCircle2
                       className={`w-3.5 h-3.5 ${
@@ -412,37 +425,41 @@ export const AdminUser360View: React.FC<AdminUser360ViewProps> = ({ userId }) =>
                       }`}
                       aria-hidden="true"
                     />
-                    {data.accountHealth.activated ? 'Sudah aktivasi' : 'Menunggu aktivasi'}
+                    {data.accountHealth.activated
+                      ? t('adminUser360.health.activated')
+                      : t('adminUser360.health.awaitingActivation')}
                   </p>
                 </div>
                 <div className="p-3 rounded-xl bg-[var(--bg-surface-2)] border border-[var(--border-subtle)]">
-                  <p className="text-[var(--text-ink-3)]">Sesi aktif</p>
+                  <p className="text-[var(--text-ink-3)]">{t('adminUser360.health.activeSessions')}</p>
                   <p className="mt-1 font-mono text-base font-bold text-[var(--text-ink)]">
-                    {data.accountHealth.activeSessionCount}
+                    {formatNumber(data.accountHealth.activeSessionCount)}
                   </p>
                 </div>
                 <div className="p-3 rounded-xl bg-[var(--bg-surface-2)] border border-[var(--border-subtle)]">
-                  <p className="text-[var(--text-ink-3)]">Email utama</p>
+                  <p className="text-[var(--text-ink-3)]">{t('adminUser360.health.primaryEmail')}</p>
                   <p className="mt-1 font-semibold text-[var(--text-ink)]">
-                    {data.accountHealth.emailVerified ? 'Terverifikasi' : 'Belum terverifikasi'}
+                    {data.accountHealth.emailVerified ? t('settings.verified') : t('adminUser360.health.unverified')}
                   </p>
                 </div>
                 <div className="p-3 rounded-xl bg-[var(--bg-surface-2)] border border-[var(--border-subtle)]">
-                  <p className="text-[var(--text-ink-3)]">Email pemulihan</p>
+                  <p className="text-[var(--text-ink-3)]">{t('adminUser360.health.recoveryEmail')}</p>
                   <p className="mt-1 font-semibold text-[var(--text-ink)]">
-                    {data.accountHealth.recoveryEmailVerified ? 'Terverifikasi' : 'Belum diatur'}
+                    {data.accountHealth.recoveryEmailVerified ? t('settings.verified') : t('adminUser360.health.notSet')}
                   </p>
                 </div>
               </div>
               <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs text-[var(--text-ink-2)]">
                 <span>
-                  Wajib ganti kata sandi:{' '}
+                  {t('adminUser360.health.mustChangePassword')}{' '}
                   <strong className="text-[var(--text-ink)]">
-                    {data.accountHealth.mustChangePassword ? 'Ya' : 'Tidak'}
+                    {data.accountHealth.mustChangePassword ? t('adminUser360.health.yes') : t('adminUser360.health.no')}
                   </strong>
                 </span>
                 <span className="font-mono text-[11px] text-[var(--text-ink-3)]">
-                  Login terakhir: {formatDateTimeId(data.accountHealth.lastLoginAt, 'Belum pernah')}
+                  {t('adminUser360.health.lastLogin', {
+                    time: formatTimestamp(data.accountHealth.lastLoginAt, t('adminUsers.lastLogin.never')),
+                  })}
                 </span>
               </div>
             </section>
@@ -452,35 +469,38 @@ export const AdminUser360View: React.FC<AdminUser360ViewProps> = ({ userId }) =>
               <div className="flex items-center justify-between gap-2">
                 <h2 className="text-sm font-semibold text-[var(--text-ink)] flex items-center gap-2">
                   <BookOpen className="w-4 h-4 text-[var(--brand-text)]" aria-hidden="true" />
-                  Pendaftaran kelas
+                  {t('adminUser360.enrolments.heading')}
                 </h2>
                 <span className="text-[11px] font-mono text-[var(--text-ink-3)]">
-                  {data.enrolments.length} kelas
+                  {t('adminUser360.enrolments.count', { count: data.enrolments.length })}
                 </span>
               </div>
               {data.enrolments.length === 0 ? (
                 <EmptyState
                   compact
                   icon={BookOpen}
-                  title="Belum terdaftar di kelas mana pun"
-                  description="Tidak ada pendaftaran kelas aktif untuk akun ini."
+                  title={t('adminUser360.enrolments.emptyTitle')}
+                  description={t('adminUser360.enrolments.emptyDesc')}
                 />
               ) : (
                 <div className="divide-y divide-[var(--border-subtle)]">
-                  {data.enrolments.map((enr) => (
-                    <div
-                      key={enr.courseId}
-                      className="py-2.5 flex items-center justify-between gap-3 text-xs"
-                    >
-                      <div className="min-w-0">
-                        <p className="font-semibold text-[var(--text-ink)] truncate">{enr.name}</p>
-                        <p className="font-mono text-[11px] text-[var(--text-ink-3)]">{enr.code}</p>
+                  {data.enrolments.map((enr) => {
+                    const statusKey = ENROLMENT_STATUS_KEYS[enr.status];
+                    return (
+                      <div
+                        key={enr.courseId}
+                        className="py-2.5 flex items-center justify-between gap-3 text-xs"
+                      >
+                        <div className="min-w-0">
+                          <p className="font-semibold text-[var(--text-ink)] truncate">{enr.name}</p>
+                          <p className="font-mono text-[11px] text-[var(--text-ink-3)]">{enr.code}</p>
+                        </div>
+                        <span className="px-2 py-0.5 rounded-full bg-[var(--bg-surface-2)] text-[11px] font-medium text-[var(--text-ink-2)] capitalize shrink-0">
+                          {statusKey ? t(statusKey) : enr.status}
+                        </span>
                       </div>
-                      <span className="px-2 py-0.5 rounded-full bg-[var(--bg-surface-2)] text-[11px] font-medium text-[var(--text-ink-2)] capitalize shrink-0">
-                        {enr.status}
-                      </span>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </section>
@@ -490,48 +510,48 @@ export const AdminUser360View: React.FC<AdminUser360ViewProps> = ({ userId }) =>
               <div className="flex items-center justify-between gap-2">
                 <h2 className="text-sm font-semibold text-[var(--text-ink)] flex items-center gap-2">
                   <Ticket className="w-4 h-4 text-[var(--brand-text)]" aria-hidden="true" />
-                  Tiket terbuka
+                  {t('adminOverview.kpi.openTickets')}
                 </h2>
                 <span className="text-[11px] font-mono text-[var(--text-ink-3)]">
-                  {data.openTickets.length} tiket
+                  {t('adminUsers.ticketCount', { count: data.openTickets.length })}
                 </span>
               </div>
               {data.openTickets.length === 0 ? (
                 <EmptyState
                   compact
                   icon={Ticket}
-                  title="Tidak ada tiket dukungan terbuka"
-                  description="Semua laporan pengguna ini telah selesai atau belum ada tiket."
+                  title={t('adminUser360.tickets.emptyTitle')}
+                  description={t('adminUser360.tickets.emptyDesc')}
                 />
               ) : (
                 <div className="divide-y divide-[var(--border-subtle)]">
-                  {data.openTickets.map((t) => {
-                    const sla = getSlaBadgeMeta(t.slaState);
+                  {data.openTickets.map((ticket) => {
+                    const sla = getSlaBadgeMeta(ticket.slaState, undefined, t);
                     return (
                       <button
-                        key={t.id}
+                        key={ticket.id}
                         type="button"
-                        onClick={() => navigate({ view: 'dukungan', ticketRef: t.ref })}
+                        onClick={() => navigate({ view: 'dukungan', ticketRef: ticket.ref })}
                         className="w-full py-2.5 text-left flex items-start justify-between gap-3 hover:bg-[var(--bg-surface-2)]/60 rounded-lg px-2 -mx-2 transition-colors"
                       >
                         <div className="min-w-0 space-y-1">
                           <div className="flex flex-wrap items-center gap-1.5">
                             <span className="font-mono text-[11px] font-semibold text-[var(--brand-text)]">
-                              {t.ref}
+                              {ticket.ref}
                             </span>
                             <span className="px-1.5 py-0.5 rounded bg-[var(--bg-surface-2)] text-[10px] font-medium text-[var(--text-ink-2)]">
-                              {PIPELINE_LABEL_MAP[t.pipelineStatus]}
+                              {t(PIPELINE_LABEL_KEYS[ticket.pipelineStatus])}
                             </span>
                             <span
                               className={`px-1.5 py-0.5 rounded text-[10px] font-medium ${getPriorityBadgeClass(
-                                t.priority
+                                ticket.priority
                               )}`}
                             >
-                              {PRIORITY_LABEL_MAP[t.priority]}
+                              {t(PRIORITY_LABEL_KEYS[ticket.priority])}
                             </span>
                           </div>
                           <p className="text-xs font-medium text-[var(--text-ink)] truncate">
-                            {t.subject || 'Tanpa subjek'}
+                            {ticket.subject || t('adminUser360.tickets.noSubject')}
                           </p>
                         </div>
                         <span className={`px-2 py-0.5 rounded-full text-[10px] font-semibold shrink-0 ${sla.badgeClass}`}>
@@ -549,18 +569,18 @@ export const AdminUser360View: React.FC<AdminUser360ViewProps> = ({ userId }) =>
               <div className="flex items-center justify-between gap-2">
                 <h2 className="text-sm font-semibold text-[var(--text-ink)] flex items-center gap-2">
                   <Activity className="w-4 h-4 text-[var(--brand-text)]" aria-hidden="true" />
-                  Timeline akses & keamanan
+                  {t('adminUser360.timeline.heading')}
                 </h2>
                 <span className="text-[11px] font-mono text-[var(--text-ink-3)]">
-                  {data.timeline.length} entri
+                  {t('adminUser360.entryCount', { count: data.timeline.length })}
                 </span>
               </div>
               {data.timeline.length === 0 ? (
                 <EmptyState
                   compact
                   icon={Activity}
-                  title="Belum ada riwayat akses atau keamanan"
-                  description="Peristiwa masuk, penyamaran, dan perubahan kredensial akan muncul di sini."
+                  title={t('adminUser360.timeline.emptyTitle')}
+                  description={t('adminUser360.timeline.emptyDesc')}
                 />
               ) : (
                 <div className="divide-y divide-[var(--border-subtle)] max-h-80 overflow-y-auto pr-1">
@@ -571,12 +591,12 @@ export const AdminUser360View: React.FC<AdminUser360ViewProps> = ({ userId }) =>
                           <span className="font-semibold text-[var(--text-ink)]">{ev.action}</span>
                           {ev.actedByAdminName && (
                             <span className="px-1.5 py-0.5 rounded bg-[var(--semantic-warning-tint)] text-[var(--semantic-warning)] text-[10px] font-medium">
-                              oleh admin: {ev.actedByAdminName}
+                              {t('audit.actedBy')} {ev.actedByAdminName}
                             </span>
                           )}
                         </div>
                         <span className="font-mono text-[10px] text-[var(--text-ink-3)] shrink-0">
-                          {formatDateTimeId(ev.timestamp)}
+                          {formatTimestamp(ev.timestamp)}
                         </span>
                       </div>
                       <p className="text-[11px] text-[var(--text-ink-2)] leading-relaxed">
@@ -593,18 +613,18 @@ export const AdminUser360View: React.FC<AdminUser360ViewProps> = ({ userId }) =>
               <div className="flex items-center justify-between gap-2">
                 <h2 className="text-sm font-semibold text-[var(--text-ink)] flex items-center gap-2">
                   <AlertTriangle className="w-4 h-4 text-[var(--brand-text)]" aria-hidden="true" />
-                  Galat terbaru
+                  {t('adminUser360.errors.heading')}
                 </h2>
                 <span className="text-[11px] font-mono text-[var(--text-ink-3)]">
-                  {data.recentErrors.length} entri
+                  {t('adminUser360.entryCount', { count: data.recentErrors.length })}
                 </span>
               </div>
               {data.recentErrors.length === 0 ? (
                 <EmptyState
                   compact
                   icon={AlertTriangle}
-                  title="Belum ada galat tercatat"
-                  description="Belum ada galat server atau klien yang terhubung dengan akun ini."
+                  title={t('adminUser360.errors.emptyTitle')}
+                  description={t('adminUser360.errors.emptyDesc')}
                 />
               ) : (
                 <div className="divide-y divide-[var(--border-subtle)] max-h-80 overflow-y-auto pr-1">
@@ -632,11 +652,13 @@ export const AdminUser360View: React.FC<AdminUser360ViewProps> = ({ userId }) =>
                             </span>
                           )}
                           <span className="px-1.5 py-0.5 rounded bg-[var(--bg-surface-2)] text-[10px] text-[var(--text-ink-3)]">
-                            {errItem.source === 'server' ? 'Server' : 'Klien'}
+                            {errItem.source === 'server'
+                              ? t('adminErrors.source.server')
+                              : t('adminErrors.source.client')}
                           </span>
                         </div>
                         <span className="font-mono text-[10px] text-[var(--text-ink-3)] shrink-0">
-                          {formatDateTimeId(errItem.createdAt)}
+                          {formatTimestamp(errItem.createdAt)}
                         </span>
                       </div>
                       <p className="font-mono text-[11px] text-[var(--brand-text)] truncate">
