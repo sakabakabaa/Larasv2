@@ -19,7 +19,7 @@ import {
 } from 'lucide-react';
 import { LMSProvider, useLMS } from './context/LMSContext';
 import { ThemeProvider } from './context/ThemeContext';
-import { I18nProvider } from './i18n';
+import { I18nProvider, useT } from './i18n';
 import { ThemeToggle } from './components/ThemeToggle';
 import { LoginPage } from './components/LoginPage';
 import { AccountGuards } from './components/AccountGuards';
@@ -106,6 +106,7 @@ const AppShell: React.FC = () => {
     refreshSession,
     refreshWorkspace,
   } = useLMS();
+  const t = useT();
   const [revertCredentialToken, setRevertCredentialToken] = useState<string | null>(() => {
     if (typeof window === 'undefined') return null;
     return extractRevertTokenFromSearch(window.location.search);
@@ -147,9 +148,9 @@ const AppShell: React.FC = () => {
     setFocusActive((prev) => {
       const next = !prev;
       if (next) {
-        pushToast('Timer belajar dimulai', 'info');
+        pushToast(t('app.focus.started'), 'info');
       } else {
-        pushToast(`Sesi fokus dijeda di ${formatFocusHMS(focusSeconds)}`, 'info');
+        pushToast(t('app.focus.paused', { time: formatFocusHMS(focusSeconds) }), 'info');
       }
       return next;
     });
@@ -187,7 +188,7 @@ const AppShell: React.FC = () => {
       <div className="min-h-screen bg-[var(--bg-canvas)] flex items-center justify-center">
         <div className="flex items-center gap-3 text-sm font-medium text-[var(--text-ink-2)]">
           <span className="w-4 h-4 rounded-full border-2 border-[var(--brand-action)] border-t-transparent animate-spin" />
-          Memuat LARAS...
+          {t('app.loading')}
         </div>
       </div>
     );
@@ -262,7 +263,7 @@ const AppShell: React.FC = () => {
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}
-              aria-label="Buka menu navigasi"
+              aria-label={t('nav.mobile.openMenu')}
               className="w-9 h-9 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] flex items-center justify-center text-[var(--text-ink-2)] hover:text-[var(--text-ink)] shrink-0"
             >
               <Menu className="w-4 h-4" />
@@ -270,7 +271,7 @@ const AppShell: React.FC = () => {
             <button
               type="button"
               onClick={() => navigate({ view: 'beranda' })}
-              aria-label="Beranda LARAS"
+              aria-label={t('nav.header.homeLaras')}
               className="flex items-center shrink-0"
             >
               <LarasLogo variant="icon" size="sm" />
@@ -289,8 +290,8 @@ const AppShell: React.FC = () => {
                   onClick={() => setSearchOpen(true)}
                   aria-label={
                     role === 'admin'
-                      ? 'Cari halaman admin'
-                      : 'Cari kelas, materi, atau mahasiswa'
+                      ? t('nav.header.searchAdmin')
+                      : t('nav.header.searchCourses')
                   }
                   className="lg:hidden w-9 h-9 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] flex items-center justify-center text-[var(--text-ink-2)] hover:text-[var(--text-ink)] shrink-0"
                 >
@@ -306,8 +307,8 @@ const AppShell: React.FC = () => {
                     <Search className="w-3.5 h-3.5 text-[var(--brand-text)] shrink-0" />
                     <span className="truncate">
                       {role === 'admin'
-                        ? 'Cari dukungan, pengguna, audit...'
-                        : 'Cari kelas, tugas, materi...'}
+                        ? t('nav.header.searchHintAdmin')
+                        : t('nav.header.searchHint')}
                     </span>
                   </span>
                   <kbd className="font-mono-tabular text-[10px] font-medium text-[var(--text-ink-3)] bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] rounded-md px-1.5 py-0.5 shrink-0">
@@ -323,15 +324,15 @@ const AppShell: React.FC = () => {
                 onClick={() => openChat()}
                 aria-label={
                   chatUnreadCount > 0
-                    ? `Buka chat (${chatUnreadCount} belum dibaca)`
-                    : 'Buka chat'
+                    ? t('nav.header.openChatUnread', { count: chatUnreadCount })
+                    : t('nav.header.openChat')
                 }
                 aria-expanded={chatOpen}
                 aria-haspopup="dialog"
                 title={
                   chatUnreadCount > 0
-                    ? `Buka chat (${chatUnreadCount} belum dibaca)`
-                    : 'Buka chat'
+                    ? t('nav.header.openChatUnread', { count: chatUnreadCount })
+                    : t('nav.header.openChat')
                 }
                 className={`lg:hidden relative inline-flex items-center justify-center w-9 h-9 rounded-xl border transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-action)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg-canvas)] ${
                   chatOpen
@@ -558,7 +559,7 @@ const AppShell: React.FC = () => {
               onSubmit={async (e) => {
                 e.preventDefault();
                 if (!reauthIdentifier.trim() || !reauthPassword) {
-                  setReauthError('Masukkan email atau NIM serta kata sandi Anda.');
+                  setReauthError(t('app.reauth.missingFields'));
                   return;
                 }
                 setReauthBusy(true);
@@ -567,9 +568,9 @@ const AppShell: React.FC = () => {
                   await login(reauthIdentifier.trim(), reauthPassword);
                   setSessionExpired(false);
                   setReauthOpen(false);
-                  pushToast('Sesi dipulihkan. Draf Anda siap dikirim.', 'success');
+                  pushToast(t('app.reauth.restored'), 'success');
                 } catch {
-                  setReauthError('Gagal masuk kembali. Periksa akun dan kata sandi Anda, lalu coba lagi.');
+                  setReauthError(t('app.reauth.failed'));
                 } finally {
                   setReauthBusy(false);
                 }
@@ -578,10 +579,10 @@ const AppShell: React.FC = () => {
             >
               <div>
                 <h2 id="reauth-dialog-title" className="text-base font-bold text-[var(--text-ink)]">
-                  Masuk kembali tanpa kehilangan draf
+                  {t('app.reauth.title')}
                 </h2>
                 <p className="text-xs text-[var(--text-ink-2)] mt-1">
-                  Pekerjaan yang sudah Anda ketik tetap tersimpan di perangkat ini.
+                  {t('app.reauth.description')}
                 </p>
               </div>
               {reauthError && (
@@ -592,7 +593,7 @@ const AppShell: React.FC = () => {
               <div className="space-y-3">
                 <div>
                   <label className="block text-xs font-semibold text-[var(--text-ink-2)] mb-1">
-                    Email atau NIM
+                    {t('auth.login.identifierLabel')}
                   </label>
                   <input
                     type="text"
@@ -603,7 +604,7 @@ const AppShell: React.FC = () => {
                 </div>
                 <div>
                   <label className="block text-xs font-semibold text-[var(--text-ink-2)] mb-1">
-                    Kata sandi
+                    {t('auth.login.passwordLabel')}
                   </label>
                   <input
                     type="password"
@@ -619,14 +620,14 @@ const AppShell: React.FC = () => {
                   onClick={() => setReauthOpen(false)}
                   className="px-4 py-2 rounded-xl text-xs font-semibold bg-[var(--bg-surface-2)] text-[var(--text-ink)]"
                 >
-                  Tutup
+                  {t('common.close')}
                 </button>
                 <button
                   type="submit"
                   disabled={reauthBusy}
                   className="btn-brand px-4 py-2 rounded-xl text-xs font-semibold disabled:opacity-60"
                 >
-                  {reauthBusy ? 'Memverifikasi...' : 'Masuk dan pulihkan'}
+                  {reauthBusy ? t('app.reauth.submitting') : t('app.reauth.submit')}
                 </button>
               </div>
             </form>
@@ -635,7 +636,7 @@ const AppShell: React.FC = () => {
 
         {/* Mobile Floating Bottom Pill Nav (< lg) */}
         <nav
-          aria-label="Navigasi seluler"
+          aria-label={t('nav.mobile.label')}
           className="lg:hidden fixed bottom-4 left-3 right-3 z-40 mx-auto max-w-xs bg-[var(--bg-surface)]/95 backdrop-blur-md border border-[var(--border-subtle)] rounded-full px-2 py-1.5 shadow-[var(--pill-shadow)] flex items-center justify-around gap-1"
         >
           {mobileNavSpecs.map((tab) => {
@@ -647,8 +648,8 @@ const AppShell: React.FC = () => {
                 type="button"
                 onClick={() => navigate(tab.route)}
                 aria-current={active ? 'page' : undefined}
-                aria-label={tab.label}
-                title={tab.label}
+                aria-label={t(tab.labelKey)}
+                title={t(tab.labelKey)}
                 className={`shrink-0 flex items-center justify-center w-11 h-11 rounded-full transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-action)] ${
                   active
                     ? 'btn-brand shadow-sm'

@@ -1,12 +1,24 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { BookOpen, ClipboardList, Radio, Search, Users, X } from 'lucide-react';
 import { useLMS } from '../context/LMSContext';
+import { useT, type TKey } from '../i18n';
+
+type SearchKind = 'navigation' | 'course' | 'liveClass' | 'assignment' | 'lesson' | 'student';
+
+const KIND_LABEL_KEYS: Record<SearchKind, TKey> = {
+  navigation: 'palette.kind.navigation',
+  course: 'palette.kind.course',
+  liveClass: 'palette.kind.liveClass',
+  assignment: 'palette.kind.assignment',
+  lesson: 'palette.kind.lesson',
+  student: 'palette.kind.student',
+};
 
 interface SearchResult {
   id: string;
   label: string;
   meta: string;
-  kind: 'Navigasi' | 'Kelas' | 'Kelas Langsung' | 'Tugas' | 'Materi' | 'Mahasiswa';
+  kind: SearchKind;
   onSelect: () => void;
 }
 
@@ -23,6 +35,7 @@ export const CommandPalette: React.FC = () => {
     students,
     navigate,
   } = useLMS();
+  const t = useT();
 
   const [query, setQuery] = useState('');
   const [selectedIdx, setSelectedIdx] = useState(0);
@@ -56,33 +69,33 @@ export const CommandPalette: React.FC = () => {
     const navShortcuts: { id: string; label: string; meta: string; onSelect: () => void }[] =
       role === 'admin'
         ? [
-            { id: 'nav-beranda', label: 'Beranda', meta: 'Ringkasan operasional admin', onSelect: () => navigate({ view: 'beranda' }) },
-            { id: 'nav-dukungan', label: 'Dukungan', meta: 'Kotak masuk tiket bantuan & reset tamu', onSelect: () => navigate({ view: 'dukungan' }) },
-            { id: 'nav-pengguna', label: 'Pengguna', meta: 'Aktivasi roster NIM & direktori akun', onSelect: () => navigate({ view: 'pengguna' }) },
-            { id: 'nav-ai-providers', label: 'AI & Penyedia', meta: 'Konfigurasi provider, model, & routing AI', onSelect: () => navigate({ view: 'ai_providers' }) },
-            { id: 'nav-audit', label: 'Audit', meta: 'Log audit global seluruh platform', onSelect: () => navigate({ view: 'audit' }) },
-            { id: 'nav-galat', label: 'Galat', meta: 'Pemantauan galat server, klien, & AI', onSelect: () => navigate({ view: 'galat' }) },
-            { id: 'nav-settings', label: 'Pengaturan', meta: 'Profil, bahasa, & keamanan akun', onSelect: () => navigate({ view: 'settings' }) },
+            { id: 'nav-beranda', label: t('nav.item.beranda'), meta: t('palette.meta.adminHome'), onSelect: () => navigate({ view: 'beranda' }) },
+            { id: 'nav-dukungan', label: t('nav.item.dukungan'), meta: t('palette.meta.support'), onSelect: () => navigate({ view: 'dukungan' }) },
+            { id: 'nav-pengguna', label: t('nav.item.pengguna'), meta: t('palette.meta.users'), onSelect: () => navigate({ view: 'pengguna' }) },
+            { id: 'nav-ai-providers', label: t('nav.item.aiProviders'), meta: t('palette.meta.aiProviders'), onSelect: () => navigate({ view: 'ai_providers' }) },
+            { id: 'nav-audit', label: t('nav.item.audit'), meta: t('palette.meta.audit'), onSelect: () => navigate({ view: 'audit' }) },
+            { id: 'nav-galat', label: t('nav.item.galat'), meta: t('palette.meta.errors'), onSelect: () => navigate({ view: 'galat' }) },
+            { id: 'nav-settings', label: t('nav.item.settings'), meta: t('palette.meta.settings'), onSelect: () => navigate({ view: 'settings' }) },
           ]
         : role === 'dosen'
         ? [
-            { id: 'nav-beranda', label: 'Beranda', meta: 'Ringkasan hari ini & tugas', onSelect: () => navigate({ view: 'beranda' }) },
-            { id: 'nav-kelas', label: 'Kelas', meta: 'Daftar mata kuliah', onSelect: () => navigate({ view: 'kelas' }) },
-            { id: 'nav-kalender', label: 'Kalender Jadwal', meta: 'Jadwal gabungan semua kelas', onSelect: () => navigate({ view: 'kelas', showCalendar: true }) },
-            { id: 'nav-tugas', label: 'Tugas', meta: 'Daftar tugas lintas kelas', onSelect: () => navigate({ view: 'tugas' }) },
-            { id: 'nav-nilai', label: 'Perlu dinilai', meta: 'Antrean koreksi tugas dosen', onSelect: () => navigate({ view: 'tugas', tab: 'perlu_dinilai' }) },
-            { id: 'nav-berkas', label: 'Berkas', meta: 'Pustaka materi & dokumen', onSelect: () => navigate({ view: 'berkas' }) },
-            { id: 'nav-asisten', label: 'Asisten AI', meta: 'Buka panel Asisten draf RPS & tugas', onSelect: () => setAssistantOpen(true) },
-            { id: 'nav-wawasan', label: 'Wawasan (Analitik & Riset)', meta: 'Analitik capaian & ekspor riset', onSelect: () => navigate({ view: 'wawasan' }) },
+            { id: 'nav-beranda', label: t('nav.item.beranda'), meta: t('palette.meta.homeToday'), onSelect: () => navigate({ view: 'beranda' }) },
+            { id: 'nav-kelas', label: t('nav.item.kelas'), meta: t('palette.meta.courses'), onSelect: () => navigate({ view: 'kelas' }) },
+            { id: 'nav-kalender', label: t('palette.item.calendar'), meta: t('palette.meta.calendarAll'), onSelect: () => navigate({ view: 'kelas', showCalendar: true }) },
+            { id: 'nav-tugas', label: t('nav.item.tugas'), meta: t('palette.meta.assignmentsAll'), onSelect: () => navigate({ view: 'tugas' }) },
+            { id: 'nav-nilai', label: t('nav.item.perluDinilai'), meta: t('palette.meta.needsGrading'), onSelect: () => navigate({ view: 'tugas', tab: 'perlu_dinilai' }) },
+            { id: 'nav-berkas', label: t('nav.item.berkas'), meta: t('palette.meta.files'), onSelect: () => navigate({ view: 'berkas' }) },
+            { id: 'nav-asisten', label: t('palette.item.assistant'), meta: t('palette.meta.assistant'), onSelect: () => setAssistantOpen(true) },
+            { id: 'nav-wawasan', label: t('palette.item.insights'), meta: t('palette.meta.insights'), onSelect: () => navigate({ view: 'wawasan' }) },
           ]
         : [
-            { id: 'nav-beranda', label: 'Beranda', meta: 'Ringkasan hari ini & tugas', onSelect: () => navigate({ view: 'beranda' }) },
-            { id: 'nav-kelas', label: 'Kelas', meta: 'Daftar mata kuliah', onSelect: () => navigate({ view: 'kelas' }) },
-            { id: 'nav-kalender', label: 'Kalender Jadwal', meta: 'Jadwal gabungan semua kelas', onSelect: () => navigate({ view: 'kelas', showCalendar: true }) },
-            { id: 'nav-tugas', label: 'Tugas', meta: 'Daftar tugas lintas kelas', onSelect: () => navigate({ view: 'tugas' }) },
-            { id: 'nav-latihan', label: 'Latihan', meta: 'Latihan mandiri mahasiswa', onSelect: () => navigate({ view: 'latihan' }) },
-            { id: 'nav-berkas', label: 'Berkas', meta: 'Pustaka materi & dokumen', onSelect: () => navigate({ view: 'berkas' }) },
-            { id: 'nav-nilaisaya', label: 'Ringkasan Nilai', meta: 'Nilai tugas semua kelas', onSelect: () => navigate({ view: 'tugas', tab: 'nilai' }) },
+            { id: 'nav-beranda', label: t('nav.item.beranda'), meta: t('palette.meta.homeToday'), onSelect: () => navigate({ view: 'beranda' }) },
+            { id: 'nav-kelas', label: t('nav.item.kelas'), meta: t('palette.meta.courses'), onSelect: () => navigate({ view: 'kelas' }) },
+            { id: 'nav-kalender', label: t('palette.item.calendar'), meta: t('palette.meta.calendarAll'), onSelect: () => navigate({ view: 'kelas', showCalendar: true }) },
+            { id: 'nav-tugas', label: t('nav.item.tugas'), meta: t('palette.meta.assignmentsAll'), onSelect: () => navigate({ view: 'tugas' }) },
+            { id: 'nav-latihan', label: t('nav.item.latihan'), meta: t('palette.meta.practice'), onSelect: () => navigate({ view: 'latihan' }) },
+            { id: 'nav-berkas', label: t('nav.item.berkas'), meta: t('palette.meta.files'), onSelect: () => navigate({ view: 'berkas' }) },
+            { id: 'nav-nilaisaya', label: t('palette.item.gradeSummary'), meta: t('palette.meta.gradeSummary'), onSelect: () => navigate({ view: 'tugas', tab: 'nilai' }) },
           ];
 
     for (const item of navShortcuts) {
@@ -91,7 +104,7 @@ export const CommandPalette: React.FC = () => {
           id: item.id,
           label: item.label,
           meta: item.meta,
-          kind: 'Navigasi',
+          kind: 'navigation',
           onSelect: item.onSelect,
         });
       }
@@ -104,7 +117,7 @@ export const CommandPalette: React.FC = () => {
             id: `c-${c.id}`,
             label: `${c.code} · ${c.title}`,
             meta: `${c.semester} · ${c.scheduleLabel}`,
-            kind: 'Kelas',
+            kind: 'course',
             onSelect: () => navigate({ view: 'course', courseId: c.id, tab: 'ringkasan' }),
           });
         }
@@ -116,7 +129,7 @@ export const CommandPalette: React.FC = () => {
             id: `ls-${ls.id}`,
             label: ls.title,
             meta: `${ls.scheduledDate} · ${ls.startTime} (${ls.status})`,
-            kind: 'Kelas Langsung',
+            kind: 'liveClass',
             onSelect: () => navigate({ view: 'live_class', courseId: ls.courseId, sessionId: ls.id }),
           });
         }
@@ -127,8 +140,8 @@ export const CommandPalette: React.FC = () => {
           out.push({
             id: `a-${a.id}`,
             label: a.title,
-            meta: `${a.category} · Due ${a.dueDate} · ${a.points} pts`,
-            kind: 'Tugas',
+            meta: t('palette.meta.assignment', { category: a.category, dueDate: a.dueDate, points: a.points }),
+            kind: 'assignment',
             onSelect: () => navigate({ view: 'assignment', courseId: a.courseId, assignmentId: a.id }),
           });
         }
@@ -139,8 +152,8 @@ export const CommandPalette: React.FC = () => {
           out.push({
             id: `l-${l.id}`,
             label: l.title,
-            meta: `Week ${l.week} · ${l.topic}`,
-            kind: 'Materi',
+            meta: t('palette.meta.lesson', { week: l.week, topic: l.topic }),
+            kind: 'lesson',
             onSelect: () =>
               navigate({ view: 'course', courseId: l.courseId, tab: 'ringkasan', openLessonId: l.id }),
           });
@@ -153,8 +166,8 @@ export const CommandPalette: React.FC = () => {
             out.push({
               id: `s-${s.id}`,
               label: `${s.name} (${s.nim})`,
-              meta: `${s.major} · Lang: ${s.language.toUpperCase()}`,
-              kind: 'Mahasiswa',
+              meta: t('palette.meta.student', { major: s.major, language: s.language.toUpperCase() }),
+              kind: 'student',
               onSelect: () => navigate({ view: 'course', courseId: courses[0]?.id ?? 'crs-data', tab: 'mahasiswa' }),
             });
           }
@@ -163,14 +176,14 @@ export const CommandPalette: React.FC = () => {
     }
 
     return out.slice(0, 12);
-  }, [query, courses, liveSessions, assignments, lessons, students, role, navigate, setAssistantOpen]);
+  }, [query, courses, liveSessions, assignments, lessons, students, role, navigate, setAssistantOpen, t]);
 
   if (!searchOpen) return null;
 
-  const iconFor = (kind: SearchResult['kind']) => {
-    if (kind === 'Kelas' || kind === 'Navigasi') return <BookOpen className="w-4 h-4 text-[var(--brand-text)] shrink-0" />;
-    if (kind === 'Kelas Langsung') return <Radio className="w-4 h-4 text-[var(--semantic-success)] shrink-0" />;
-    if (kind === 'Mahasiswa') return <Users className="w-4 h-4 text-[var(--text-ink-3)] shrink-0" />;
+  const iconFor = (kind: SearchKind) => {
+    if (kind === 'course' || kind === 'navigation') return <BookOpen className="w-4 h-4 text-[var(--brand-text)] shrink-0" />;
+    if (kind === 'liveClass') return <Radio className="w-4 h-4 text-[var(--semantic-success)] shrink-0" />;
+    if (kind === 'student') return <Users className="w-4 h-4 text-[var(--text-ink-3)] shrink-0" />;
     return <ClipboardList className="w-4 h-4 text-[var(--text-ink-3)] shrink-0" />;
   };
 
@@ -205,11 +218,7 @@ export const CommandPalette: React.FC = () => {
                 setSearchOpen(false);
               }
             }}
-            placeholder={
-              role === 'admin'
-                ? 'Cari halaman admin: Dukungan, Pengguna, AI, Audit...'
-                : 'Jump to a course, live class, tugas, lesson, or NIM...'
-            }
+            placeholder={role === 'admin' ? t('palette.placeholderAdmin') : t('palette.placeholder')}
             className="flex-1 text-sm bg-transparent text-[var(--text-ink)] placeholder:text-[var(--text-ink-3)] focus:outline-none"
           />
           <button
@@ -223,7 +232,7 @@ export const CommandPalette: React.FC = () => {
 
         <div className="max-h-80 overflow-y-auto divide-y divide-[var(--border-subtle)]">
           {results.length === 0 ? (
-            <p className="p-6 text-center text-xs text-[var(--text-ink-3)]">No matching results.</p>
+            <p className="p-6 text-center text-xs text-[var(--text-ink-3)]">{t('palette.empty')}</p>
           ) : (
             results.map((r, idx) => (
               <button
@@ -244,7 +253,7 @@ export const CommandPalette: React.FC = () => {
                     <p className="text-xs text-[var(--text-ink-3)] truncate">{r.meta}</p>
                   </div>
                 </div>
-                <span className="text-[11px] font-medium text-[var(--text-ink-3)] shrink-0">{r.kind}</span>
+                <span className="text-[11px] font-medium text-[var(--text-ink-3)] shrink-0">{t(KIND_LABEL_KEYS[r.kind])}</span>
               </button>
             ))
           )}

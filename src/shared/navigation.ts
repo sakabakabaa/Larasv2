@@ -1,3 +1,5 @@
+import type { TranslationKey } from '../i18n/locales/en';
+
 export type NavUserRole = 'admin' | 'dosen' | 'mahasiswa';
 
 export type CourseTab =
@@ -108,12 +110,14 @@ export type UserMenuItemId = 'settings' | 'help' | 'audit';
 export interface NavItemSpec {
   id: PrimaryNavId;
   label: string;
+  labelKey: TranslationKey;
   route: ActiveRoute;
 }
 
 export interface SidebarItemSpec {
   id: SidebarItemId;
   label: string;
+  labelKey: TranslationKey;
   route?: ActiveRoute;
   action?: 'open_assistant_panel';
   badgeKey?: 'tugas' | 'dukungan' | 'kelas' | 'galat';
@@ -122,6 +126,7 @@ export interface SidebarItemSpec {
 export interface SidebarSectionSpec {
   id: string;
   label?: string;
+  labelKey?: TranslationKey;
   collapsible?: boolean;
   items: SidebarItemSpec[];
 }
@@ -129,13 +134,16 @@ export interface SidebarSectionSpec {
 export interface UserMenuItemSpec {
   id: UserMenuItemId;
   label: string;
+  labelKey: TranslationKey;
   description: string;
+  descriptionKey: TranslationKey;
   route: ActiveRoute;
 }
 
 export interface CourseTabSpec {
   id: CourseTab;
   label: string;
+  labelKey: TranslationKey;
 }
 
 export interface HeaderUtilitySpec {
@@ -197,26 +205,28 @@ export function getSidebarSections(
     return [
       {
         id: 'top',
-        items: [{ id: 'beranda', label: 'Beranda', route: { view: 'beranda' } }],
+        items: [{ id: 'beranda', label: 'Beranda', labelKey: 'nav.item.beranda', route: { view: 'beranda' } }],
       },
       {
         id: 'operasional',
         label: 'Operasional',
+        labelKey: 'nav.admin.operations',
         collapsible: true,
         items: [
-          { id: 'dukungan', label: 'Dukungan', route: { view: 'dukungan' }, badgeKey: 'dukungan' },
-          { id: 'pengguna', label: 'Pengguna', route: { view: 'pengguna' } },
+          { id: 'dukungan', label: 'Dukungan', labelKey: 'nav.item.dukungan', route: { view: 'dukungan' }, badgeKey: 'dukungan' },
+          { id: 'pengguna', label: 'Pengguna', labelKey: 'nav.item.pengguna', route: { view: 'pengguna' } },
         ],
       },
       {
         id: 'sistem',
         label: 'Sistem',
+        labelKey: 'nav.admin.system',
         collapsible: true,
         items: [
-          { id: 'ai_providers', label: 'AI & Penyedia', route: { view: 'ai_providers' } },
-          { id: 'audit', label: 'Audit', route: { view: 'audit' } },
-          { id: 'galat', label: 'Galat', route: { view: 'galat' }, badgeKey: 'galat' },
-          { id: 'settings', label: 'Pengaturan', route: { view: 'settings' } },
+          { id: 'ai_providers', label: 'AI & Penyedia', labelKey: 'nav.item.aiProviders', route: { view: 'ai_providers' } },
+          { id: 'audit', label: 'Audit', labelKey: 'nav.item.audit', route: { view: 'audit' } },
+          { id: 'galat', label: 'Galat', labelKey: 'nav.item.galat', route: { view: 'galat' }, badgeKey: 'galat' },
+          { id: 'settings', label: 'Pengaturan', labelKey: 'nav.item.settings', route: { view: 'settings' } },
         ],
       },
     ];
@@ -226,34 +236,37 @@ export function getSidebarSections(
     return [
       {
         id: 'top',
-        items: [{ id: 'beranda', label: 'Beranda', route: { view: 'beranda' } }],
+        items: [{ id: 'beranda', label: 'Beranda', labelKey: 'nav.item.beranda', route: { view: 'beranda' } }],
       },
       {
         id: 'mengajar',
         label: 'Mengajar',
+        labelKey: 'nav.lecturer.teaching',
         collapsible: true,
         items: [
-          { id: 'kelas', label: 'Kelas', route: { view: 'kelas', showCalendar: false } },
-          { id: 'jadwal', label: 'Jadwal', route: { view: 'kelas', showCalendar: true } },
-          { id: 'tugas', label: 'Tugas', route: { view: 'tugas', tab: 'semua' }, badgeKey: 'tugas' },
+          { id: 'kelas', label: 'Kelas', labelKey: 'nav.item.kelas', route: { view: 'kelas', showCalendar: false } },
+          { id: 'jadwal', label: 'Jadwal', labelKey: 'nav.item.jadwal', route: { view: 'kelas', showCalendar: true } },
+          { id: 'tugas', label: 'Tugas', labelKey: 'nav.item.tugas', route: { view: 'tugas', tab: 'semua' }, badgeKey: 'tugas' },
         ],
       },
       {
         id: 'sumber',
         label: 'Sumber',
+        labelKey: 'nav.lecturer.sources',
         collapsible: true,
         items: [
-          { id: 'berkas', label: 'Berkas', route: { view: 'berkas' } },
-          { id: 'asisten', label: 'Asisten', action: 'open_assistant_panel' },
+          { id: 'berkas', label: 'Berkas', labelKey: 'nav.item.berkas', route: { view: 'berkas' } },
+          { id: 'asisten', label: 'Asisten', labelKey: 'nav.item.asisten', action: 'open_assistant_panel' },
         ],
       },
       {
         id: 'wawasan',
         label: 'Wawasan',
+        labelKey: 'nav.lecturer.insights',
         collapsible: true,
         items: [
-          { id: 'analitik', label: 'Analitik', route: { view: 'wawasan', tab: 'analitik' } },
-          { id: 'riset', label: 'Research', route: { view: 'wawasan', tab: 'riset' } },
+          { id: 'analitik', label: 'Analitik', labelKey: 'nav.item.analitik', route: { view: 'wawasan', tab: 'analitik' } },
+          { id: 'riset', label: 'Research', labelKey: 'nav.item.riset', route: { view: 'wawasan', tab: 'riset' } },
         ],
       },
     ];
@@ -262,17 +275,18 @@ export function getSidebarSections(
   const sections: SidebarSectionSpec[] = [
     {
       id: 'top',
-      items: [{ id: 'beranda', label: 'Beranda', route: { view: 'beranda' } }],
+      items: [{ id: 'beranda', label: 'Beranda', labelKey: 'nav.item.beranda', route: { view: 'beranda' } }],
     },
     {
       id: 'belajar',
       label: 'Belajar',
+      labelKey: 'nav.student.learning',
       collapsible: true,
       items: [
-        { id: 'kelas', label: 'Kelas', route: { view: 'kelas', showCalendar: false }, badgeKey: 'kelas' },
-        { id: 'tugas', label: 'Tugas', route: { view: 'tugas', tab: 'semua' } },
-        { id: 'latihan', label: 'Latihan', route: { view: 'latihan' } },
-        { id: 'berkas', label: 'Berkas', route: { view: 'berkas' } },
+        { id: 'kelas', label: 'Kelas', labelKey: 'nav.item.kelas', route: { view: 'kelas', showCalendar: false }, badgeKey: 'kelas' },
+        { id: 'tugas', label: 'Tugas', labelKey: 'nav.item.tugas', route: { view: 'tugas', tab: 'semua' } },
+        { id: 'latihan', label: 'Latihan', labelKey: 'nav.item.latihan', route: { view: 'latihan' } },
+        { id: 'berkas', label: 'Berkas', labelKey: 'nav.item.berkas', route: { view: 'berkas' } },
       ],
     },
   ];
@@ -280,7 +294,7 @@ export function getSidebarSections(
   if (options?.studentAssistantEnabled) {
     sections.push({
       id: 'asisten-section',
-      items: [{ id: 'asisten', label: 'Asisten', action: 'open_assistant_panel' }],
+      items: [{ id: 'asisten', label: 'Asisten', labelKey: 'nav.item.asisten', action: 'open_assistant_panel' }],
     });
   }
 
@@ -290,25 +304,25 @@ export function getSidebarSections(
 export function getPrimaryNavItems(role: NavUserRole): NavItemSpec[] {
   if (role === 'admin') {
     return [
-      { id: 'beranda', label: 'Beranda', route: { view: 'beranda' } },
-      { id: 'dukungan', label: 'Dukungan', route: { view: 'dukungan' } },
-      { id: 'pengguna', label: 'Pengguna', route: { view: 'pengguna' } },
-      { id: 'audit', label: 'Audit', route: { view: 'audit' } },
+      { id: 'beranda', label: 'Beranda', labelKey: 'nav.item.beranda', route: { view: 'beranda' } },
+      { id: 'dukungan', label: 'Dukungan', labelKey: 'nav.item.dukungan', route: { view: 'dukungan' } },
+      { id: 'pengguna', label: 'Pengguna', labelKey: 'nav.item.pengguna', route: { view: 'pengguna' } },
+      { id: 'audit', label: 'Audit', labelKey: 'nav.item.audit', route: { view: 'audit' } },
     ];
   }
   if (role === 'dosen') {
     return [
-      { id: 'beranda', label: 'Beranda', route: { view: 'beranda' } },
-      { id: 'kelas', label: 'Kelas', route: { view: 'kelas' } },
-      { id: 'tugas', label: 'Tugas', route: { view: 'tugas' } },
-      { id: 'berkas', label: 'Berkas', route: { view: 'berkas' } },
+      { id: 'beranda', label: 'Beranda', labelKey: 'nav.item.beranda', route: { view: 'beranda' } },
+      { id: 'kelas', label: 'Kelas', labelKey: 'nav.item.kelas', route: { view: 'kelas' } },
+      { id: 'tugas', label: 'Tugas', labelKey: 'nav.item.tugas', route: { view: 'tugas' } },
+      { id: 'berkas', label: 'Berkas', labelKey: 'nav.item.berkas', route: { view: 'berkas' } },
     ];
   }
   return [
-    { id: 'beranda', label: 'Beranda', route: { view: 'beranda' } },
-    { id: 'kelas', label: 'Kelas', route: { view: 'kelas' } },
-    { id: 'tugas', label: 'Tugas', route: { view: 'tugas' } },
-    { id: 'latihan', label: 'Latihan', route: { view: 'latihan' } },
+    { id: 'beranda', label: 'Beranda', labelKey: 'nav.item.beranda', route: { view: 'beranda' } },
+    { id: 'kelas', label: 'Kelas', labelKey: 'nav.item.kelas', route: { view: 'kelas' } },
+    { id: 'tugas', label: 'Tugas', labelKey: 'nav.item.tugas', route: { view: 'tugas' } },
+    { id: 'latihan', label: 'Latihan', labelKey: 'nav.item.latihan', route: { view: 'latihan' } },
   ];
 }
 
@@ -331,19 +345,25 @@ export function getUserMenuItems(role: NavUserRole): UserMenuItemSpec[] {
       {
         id: 'settings',
         label: 'Pengaturan',
+        labelKey: 'nav.userMenu.settings',
         description: 'Profil, bahasa, dan keamanan akun',
+        descriptionKey: 'nav.userMenu.settingsDescription',
         route: { view: 'settings' },
       },
       {
         id: 'audit',
         label: 'Log Audit Global',
+        labelKey: 'nav.userMenu.audit',
         description: 'Riwayat seluruh aktivitas platform',
+        descriptionKey: 'nav.userMenu.auditDescription',
         route: { view: 'audit' },
       },
       {
         id: 'help',
         label: 'Bantuan',
+        labelKey: 'nav.userMenu.help',
         description: 'Panduan singkat dan laporan kendala',
+        descriptionKey: 'nav.userMenu.helpDescription',
         route: { view: 'help' },
       },
     ];
@@ -352,13 +372,17 @@ export function getUserMenuItems(role: NavUserRole): UserMenuItemSpec[] {
     {
       id: 'settings',
       label: 'Pengaturan',
+      labelKey: 'nav.userMenu.settings',
       description: 'Profil, bahasa, dan keamanan akun',
+      descriptionKey: 'nav.userMenu.settingsDescription',
       route: { view: 'settings' },
     },
     {
       id: 'help',
       label: 'Bantuan',
+      labelKey: 'nav.userMenu.help',
       description: 'Panduan singkat dan laporan kendala',
+      descriptionKey: 'nav.userMenu.helpDescription',
       route: { view: 'help' },
     },
   ];
@@ -369,15 +393,15 @@ export function getCourseTabs(role: NavUserRole): CourseTabSpec[] {
     return [];
   }
   const tabs: CourseTabSpec[] = [
-    { id: 'ringkasan', label: 'Ringkasan' },
-    { id: 'jadwal', label: 'Jadwal' },
+    { id: 'ringkasan', label: 'Ringkasan', labelKey: 'nav.courseTab.ringkasan' },
+    { id: 'jadwal', label: 'Jadwal', labelKey: 'nav.courseTab.jadwal' },
   ];
   if (role === 'dosen') {
-    tabs.push({ id: 'mahasiswa', label: 'Mahasiswa' });
+    tabs.push({ id: 'mahasiswa', label: 'Mahasiswa', labelKey: 'nav.courseTab.mahasiswa' });
   }
-  tabs.push({ id: 'berkas', label: 'Berkas' }, { id: 'nilai', label: 'Nilai' });
+  tabs.push({ id: 'berkas', label: 'Berkas', labelKey: 'nav.courseTab.berkas' }, { id: 'nilai', label: 'Nilai', labelKey: 'nav.courseTab.nilai' });
   if (role === 'dosen') {
-    tabs.push({ id: 'audit', label: 'Log Aktivitas' });
+    tabs.push({ id: 'audit', label: 'Log Aktivitas', labelKey: 'nav.courseTab.audit' });
   }
   return tabs;
 }

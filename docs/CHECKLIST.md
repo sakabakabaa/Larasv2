@@ -271,7 +271,7 @@ Guide: [I18N-GUIDE.md](I18N-GUIDE.md)
 - [x] Tooling & tests (`npm run i18n:check`, `npm run i18n:scan` with `--json`, `server/__tests__/i18nEngine.test.ts`, `server/__tests__/i18nCatalogs.test.ts`)
 - [x] Conventions & migration guide (`docs/I18N-GUIDE.md`)
 - [x] Pilot migration (`LoginPage`, `ThemeToggle`, `Toast`, `src/components/states/*`, `LanguageSwitcher` — 0 scanner findings)
-- [ ] Navigation labels (`src/shared/navigation.ts` + `navigation.test.ts`), sidebar/header user menu, command palette
+- [x] Navigation labels (`src/shared/navigation.ts` + `navigation.test.ts`), sidebar/header user menu, command palette
 - [ ] Shared dialogs, forms, and `FloatingChatWidget`
 - [ ] Lecturer screens (Beranda, Kelas, Tugas & grading workspace, Berkas, Activity builder, Live class, Jadwal, Analitik, Research, Asisten)
 - [ ] Student screens (Beranda, Kelas, Tugas, Latihan, Live class participant, Berkas)

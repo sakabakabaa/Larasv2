@@ -21,6 +21,7 @@ import {
   X,
 } from 'lucide-react';
 import { useLMS } from '../context/LMSContext';
+import { useT } from '../i18n';
 import {
   getSidebarSections,
   SidebarItemId,
@@ -95,6 +96,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     setAssistantOpen,
   } = useLMS();
 
+  const t = useT();
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>(readCollapsedGroups);
 
   const needsGradingCount = getNeedsGradingQueue().length;
@@ -190,8 +192,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
           <button
             type="button"
             onClick={onToggleDesktop}
-            title="Buka sidebar navigasi (⌘\)"
-            aria-label="Buka sidebar navigasi"
+            title={t('nav.sidebar.openShortcut')}
+            aria-label={t('nav.sidebar.open')}
             aria-expanded={false}
             className="group/expand inline-flex items-center justify-center w-10 h-10 rounded-xl hover:bg-[var(--bg-surface-2)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-action)] transition-colors"
           >
@@ -206,7 +208,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               type="button"
               onClick={() => handleNavClick(() => navigate({ view: 'beranda' }))}
               className="flex items-center px-1 py-1 rounded-xl whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-action)]"
-              aria-label="Beranda LARAS Academic Workspace"
+              aria-label={t('nav.sidebar.brandHome')}
             >
               <LarasLogo variant="full" size="sm" showTagline={true} />
             </button>
@@ -215,8 +217,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
               <button
                 type="button"
                 onClick={onToggleDesktop}
-                title="Ciutkan sidebar navigasi (⌘\)"
-                aria-label="Ciutkan sidebar navigasi"
+                title={t('nav.sidebar.collapseShortcut')}
+                aria-label={t('nav.sidebar.collapse')}
                 aria-expanded={true}
                 className="hidden lg:inline-flex w-8 h-8 items-center justify-center rounded-xl text-[var(--text-ink-3)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-action)] transition-colors shrink-0"
               >
@@ -225,7 +227,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               <button
                 type="button"
                 onClick={onCloseMobile}
-                aria-label="Tutup menu navigasi"
+                aria-label={t('nav.sidebar.closeMenu')}
                 className="lg:hidden w-8 h-8 inline-flex items-center justify-center rounded-xl text-[var(--text-ink-2)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] shrink-0"
               >
                 <X className="w-4 h-4" />
@@ -237,7 +239,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
       {/* 2. Grouped Navigation */}
       <nav
-        aria-label="Navigasi utama"
+        aria-label={t('nav.sidebar.main')}
         className="flex-1 px-2.5 pt-3 pb-2 overflow-y-auto overflow-x-hidden"
       >
         {sections.map((section, sectionIdx) => {
@@ -253,14 +255,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 />
               )}
 
-              {sectionIdx > 0 && !collapsed && section.label && (
+              {sectionIdx > 0 && !collapsed && section.labelKey && (
                 <button
                   type="button"
                   onClick={() => toggleGroup(section.id)}
                   aria-expanded={!isGroupCollapsed}
                   className="w-full flex items-center justify-between px-3 pt-2.5 pb-1 text-[10.5px] font-semibold uppercase tracking-wider text-[var(--text-ink-3)] hover:text-[var(--text-ink-2)] transition-colors rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-action)]"
                 >
-                  <span className="truncate">{section.label}</span>
+                  <span className="truncate">{t(section.labelKey)}</span>
                   <ChevronDown
                     className={`w-3 h-3 shrink-0 transition-transform duration-150 ${
                       isGroupCollapsed ? '-rotate-90' : ''
@@ -269,7 +271,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 </button>
               )}
 
-              {sectionIdx > 0 && !collapsed && !section.label && (
+              {sectionIdx > 0 && !collapsed && !section.labelKey && (
                 <div
                   className="my-2 mx-2 border-t border-[var(--border-subtle)]"
                   aria-hidden="true"
@@ -282,6 +284,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     const Icon = SIDEBAR_ICONS[item.id];
                     const active = isItemActive(item.id);
                     const badge = badgeFor(item.badgeKey);
+                    const itemLabel = t(item.labelKey);
 
                     return (
                       <button
@@ -300,12 +303,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
                         aria-expanded={
                           item.action === 'open_assistant_panel' ? assistantOpen : undefined
                         }
-                        aria-label={item.label}
+                        aria-label={itemLabel}
                         title={
                           collapsed
                             ? badge !== undefined
-                              ? `${item.label} (${badge})`
-                              : item.label
+                              ? `${itemLabel} (${badge})`
+                              : itemLabel
                             : undefined
                         }
                         className={`w-full h-9 flex items-center rounded-xl text-[13.5px] transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-action)] ${
@@ -330,7 +333,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                         </span>
                         {!collapsed && (
                           <span className="flex-1 flex items-center justify-between gap-2 min-w-0">
-                            <span className="truncate">{item.label}</span>
+                            <span className="truncate">{itemLabel}</span>
                             {badge !== undefined && (
                               <span
                                 className={`px-1.5 py-0.5 rounded-full font-mono-tabular text-[10.5px] font-semibold leading-none shrink-0 ${

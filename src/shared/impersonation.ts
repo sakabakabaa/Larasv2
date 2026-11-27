@@ -1,3 +1,5 @@
+import { t } from '../i18n/store';
+
 export type ImpersonationMode = 'view' | 'full';
 
 export type CredentialChangeKind =
@@ -22,7 +24,7 @@ export function formatImpersonationCountdown(
 ): CountdownState {
   if (!expiresAtIso) {
     return {
-      text: 'Sisa 00:00',
+      text: t('impersonation.countdown', { time: '00:00' }),
       minutes: 0,
       seconds: 0,
       remainingSec: 0,
@@ -33,7 +35,7 @@ export function formatImpersonationCountdown(
   const expiresMs = Date.parse(expiresAtIso);
   if (!Number.isFinite(expiresMs)) {
     return {
-      text: 'Sisa 00:00',
+      text: t('impersonation.countdown', { time: '00:00' }),
       minutes: 0,
       seconds: 0,
       remainingSec: 0,
@@ -51,7 +53,7 @@ export function formatImpersonationCountdown(
   const milestone: '60s' | '10s' | null =
     remainingSec === 60 ? '60s' : remainingSec === 10 ? '10s' : null;
   return {
-    text: `Sisa ${mm}:${ss}`,
+    text: t('impersonation.countdown', { time: `${mm}:${ss}` }),
     minutes,
     seconds,
     remainingSec,
@@ -105,7 +107,7 @@ export function validateRevertTokenFormatClient(token: string): boolean {
 
 export function mapImpersonationErrorMessage(
   errorOrCode: unknown,
-  fallback = 'Permintaan tidak dapat diproses.'
+  fallback = t('impersonation.error.fallback')
 ): string {
   const code =
     typeof errorOrCode === 'string'
@@ -120,83 +122,83 @@ export function mapImpersonationErrorMessage(
 
   switch (code) {
     case 'PASSWORD_REQUIRED':
-      return 'Kata sandi administrator wajib diisi.';
+      return t('impersonation.error.passwordRequired');
     case 'INVALID_PASSWORD':
-      return 'Kata sandi administrator tidak sesuai.';
+      return t('impersonation.error.invalidPassword');
     case 'STEP_UP_RATE_LIMITED':
-      return rawMessage || 'Terlalu banyak percobaan verifikasi kata sandi. Coba lagi nanti.';
+      return rawMessage || t('impersonation.error.stepUpRateLimited');
     case 'STEP_UP_REQUIRED':
-      return 'Verifikasi ulang kata sandi administrator diperlukan untuk aksi ini.';
+      return t('impersonation.error.stepUpRequired');
     case 'CANNOT_IMPERSONATE_SELF':
-      return 'Anda tidak dapat menyamar sebagai akun Anda sendiri.';
+      return t('impersonation.error.cannotImpersonateSelf');
     case 'CANNOT_IMPERSONATE_ADMIN':
-      return 'Akun administrator lain tidak dapat disamar.';
+      return t('impersonation.error.cannotImpersonateAdmin');
     case 'TARGET_DEACTIVATED':
-      return 'Akun target sedang dinonaktifkan. Konfirmasi terlebih dahulu untuk melanjutkan.';
+      return t('impersonation.error.targetDeactivated');
     case 'IMPERSONATION_ALREADY_ACTIVE':
-      return 'Sesi penyamaran sudah aktif. Keluar terlebih dahulu sebelum berganti target.';
+      return t('impersonation.error.alreadyActive');
     case 'IMPERSONATION_RATE_LIMITED':
-      return rawMessage || 'Terlalu banyak permintaan penyamaran. Coba beberapa saat lagi.';
+      return rawMessage || t('impersonation.error.rateLimited');
     case 'IMPERSONATION_DISABLED':
-      return 'Fitur penyamaran sedang dinonaktifkan oleh konfigurasi server.';
+      return t('impersonation.error.disabled');
     case 'IMPERSONATION_EXPIRED':
     case 'IMPERSONATION_ENDED':
-      return 'Sesi penyamaran berakhir.';
+      return t('impersonation.error.ended');
     case 'IMPERSONATION_READ_ONLY':
-      return 'Mode Lihat: perubahan tidak diizinkan.';
+      return t('impersonation.error.readOnly');
     case 'IMPERSONATION_NOT_ACTIVE':
-      return 'Tidak ada sesi penyamaran yang aktif.';
+      return t('impersonation.error.notActive');
     case 'INVALID_REASON':
-      return 'Alasan wajib diisi minimal 5 karakter (maksimal 500 karakter).';
+      return t('impersonation.error.invalidReason');
     case 'TARGET_NOT_FOUND':
-      return 'Akun pengguna target tidak ditemukan.';
+      return t('impersonation.error.targetNotFound');
     case 'EMAIL_TAKEN':
-      return 'Alamat email tersebut sudah digunakan oleh akun lain.';
+      return t('impersonation.error.emailTaken');
     case 'EMAIL_UNCHANGED':
-      return 'Email baru sama dengan email saat ini.';
+      return t('impersonation.error.emailUnchanged');
     case 'INVALID_EMAIL':
-      return 'Format alamat email tidak valid.';
+      return t('impersonation.error.invalidEmail');
     case 'INVALID_REVERT_TOKEN':
-      return 'Format tautan pemulihan tidak valid atau terpotong.';
+      return t('impersonation.error.invalidRevertToken');
     case 'REVERT_TOKEN_INVALID':
-      return 'Tautan pemulihan tidak dikenali.';
+      return t('impersonation.error.revertTokenInvalid');
     case 'REVERT_TOKEN_USED':
-      return 'Tautan pemulihan sudah pernah digunakan sebelumnya.';
+      return t('impersonation.error.revertTokenUsed');
     case 'REVERT_TOKEN_EXPIRED':
-      return 'Tautan pemulihan sudah kedaluwarsa (berlaku 24 jam).';
+      return t('impersonation.error.revertTokenExpired');
     case 'REVERT_EMAIL_CONFLICT':
-      return 'Email sebelumnya kini digunakan oleh akun lain sehingga tidak dapat dipulihkan otomatis. Hubungi administrator.';
+      return t('impersonation.error.revertEmailConflict');
     case 'REVERT_RATE_LIMITED':
     case 'REVERT_TOKEN_RATE_LIMITED':
-      return rawMessage || 'Terlalu banyak percobaan pemulihan. Tunggu beberapa saat.';
+      return rawMessage || t('impersonation.error.revertRateLimited');
     case 'ADMIN_RATE_LIMITED':
-      return rawMessage || 'Terlalu banyak perubahan akun dalam waktu singkat. Coba lagi nanti.';
+      return rawMessage || t('impersonation.error.adminRateLimited');
     default:
       return rawMessage || fallback;
   }
 }
 
 export function formatRoleLabelIndonesian(role: 'admin' | 'dosen' | 'mahasiswa' | string): string {
-  if (role === 'admin') return 'Administrator';
-  if (role === 'dosen') return 'Dosen';
-  if (role === 'mahasiswa') return 'Mahasiswa';
+  if (role === 'admin') return t('auth.role.admin');
+  if (role === 'dosen') return t('auth.role.lecturer');
+  if (role === 'mahasiswa') return t('auth.role.student');
   return role;
 }
 
 export function formatRevertChangeKindLabel(changeKind: CredentialChangeKind | string): string {
   switch (changeKind) {
     case 'email':
-      return 'Perubahan email login';
+      return t('impersonation.change.email');
     case 'password':
-      return 'Pengaturan ulang kata sandi';
+      return t('impersonation.change.password');
     case 'deactivate':
-      return 'Penonaktifan akun';
+      return t('impersonation.change.deactivate');
     case 'recovery_reset':
-      return 'Reset email pemulihan';
+      return t('impersonation.change.recoveryReset');
     case 'recovery_email':
-      return 'Perubahan email pemulihan';
+      return t('impersonation.change.recoveryEmail');
     default:
-      return 'Perubahan kredensial akun';
+      return t('impersonation.change.default');
   }
 }
 
@@ -206,17 +208,17 @@ export function formatAdminAccessEntryTitle(entry: {
   mode?: 'view' | 'full' | null;
 }): string {
   if (entry.kind === 'impersonation') {
-    if (entry.action === 'Started Full Impersonation') return 'Menyamar dalam mode Kendali penuh';
-    if (entry.action === 'Upgraded Impersonation to Full') return 'Meningkatkan penyamaran ke Kendali penuh';
-    if (entry.action === 'Started View Impersonation') return 'Menyamar dalam Mode Lihat';
-    if (entry.action === 'Stopped Impersonation') return 'Mengakhiri sesi penyamaran';
+    if (entry.action === 'Started Full Impersonation') return t('impersonation.access.fullStarted');
+    if (entry.action === 'Upgraded Impersonation to Full') return t('impersonation.access.upgraded');
+    if (entry.action === 'Started View Impersonation') return t('impersonation.access.viewStarted');
+    if (entry.action === 'Stopped Impersonation') return t('impersonation.access.stopped');
     return entry.mode === 'full'
-      ? 'Menyamar dalam mode Kendali penuh'
+      ? t('impersonation.access.fullStarted')
       : entry.mode === 'view'
-      ? 'Menyamar dalam Mode Lihat'
-      : 'Akses penyamaran akun';
+      ? t('impersonation.access.viewStarted')
+      : t('impersonation.access.generic');
   }
-  if (entry.action === 'reactivate') return 'Pengaktifan kembali akun';
+  if (entry.action === 'reactivate') return t('impersonation.access.reactivated');
   return formatRevertChangeKindLabel(entry.action);
 }
 

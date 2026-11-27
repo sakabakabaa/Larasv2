@@ -8,6 +8,7 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import { useLMS } from '../context/LMSContext';
+import { useT } from '../i18n';
 import { getUserMenuItems, UserMenuItemId } from '../shared/navigation';
 import { LECTURER_AVATAR, STUDENT_AVATAR } from './Sidebar';
 
@@ -31,6 +32,7 @@ export const UserMenu: React.FC<UserMenuProps> = ({
   onAction,
 }) => {
   const { authUser, role, route, currentStudent, navigate, logout } = useLMS();
+  const t = useT();
   const [open, setOpen] = useState(false);
   const [avatarFailed, setAvatarFailed] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -59,9 +61,9 @@ export const UserMenu: React.FC<UserMenuProps> = ({
   const avatarSrc = role === 'dosen' ? LECTURER_AVATAR : role === 'mahasiswa' ? STUDENT_AVATAR : null;
   const roleLabel =
     role === 'admin'
-      ? 'Administrator'
+      ? t('auth.role.admin')
       : role === 'dosen'
-      ? 'Dosen'
+      ? t('auth.role.lecturer')
       : currentStudent.year || currentStudent.major.split('&')[0].trim();
 
   const isItemActive = (id: UserMenuItemId) => {
@@ -81,7 +83,7 @@ export const UserMenu: React.FC<UserMenuProps> = ({
           onClick={() => setOpen((v) => !v)}
           aria-expanded={open}
           aria-haspopup="menu"
-          aria-label="Menu pengguna"
+          aria-label={t('nav.userMenu.label')}
           title={collapsed ? `${authUser.name} (${roleLabel})` : undefined}
           className={`w-full flex items-center rounded-xl transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-action)] ${
             collapsed
@@ -122,7 +124,7 @@ export const UserMenu: React.FC<UserMenuProps> = ({
           onClick={() => setOpen((v) => !v)}
           aria-expanded={open}
           aria-haspopup="menu"
-          aria-label="Menu pengguna"
+          aria-label={t('nav.userMenu.label')}
           className={`inline-flex items-center gap-2 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] hover:border-[var(--border-strong)] transition-colors ${
             compact ? 'p-1' : 'pl-1.5 pr-3 py-1'
           }`}
@@ -158,7 +160,7 @@ export const UserMenu: React.FC<UserMenuProps> = ({
       {open && (
         <div
           role="menu"
-          aria-label="Menu pengguna"
+          aria-label={t('nav.userMenu.label')}
           className={`absolute z-50 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] shadow-xl py-2 ${
             isSidebar
               ? collapsed
@@ -201,10 +203,10 @@ export const UserMenu: React.FC<UserMenuProps> = ({
                   />
                   <span className="min-w-0">
                     <span className="block text-xs font-semibold leading-tight">
-                      {item.label}
+                      {t(item.labelKey)}
                     </span>
                     <span className="block text-[11px] text-[var(--text-ink-3)] leading-tight mt-0.5">
-                      {item.description}
+                      {t(item.descriptionKey)}
                     </span>
                   </span>
                 </button>
@@ -224,7 +226,7 @@ export const UserMenu: React.FC<UserMenuProps> = ({
               className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-semibold text-[var(--semantic-danger)] hover:bg-[var(--semantic-danger-tint)] transition-colors"
             >
               <LogOut className="w-4 h-4 shrink-0" />
-              <span>Keluar</span>
+              <span>{t('nav.userMenu.signOut')}</span>
             </button>
           </div>
         </div>

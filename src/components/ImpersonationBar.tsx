@@ -1,6 +1,7 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ArrowUpRight, Eye, LogOut, ShieldAlert } from 'lucide-react';
 import { useLMS } from '../context/LMSContext';
+import { useT } from '../i18n';
 import {
   formatImpersonationCountdown,
   formatRoleLabelIndonesian,
@@ -16,6 +17,7 @@ export const ImpersonationBar: React.FC = () => {
     refreshSession,
     setUpgradeImpersonationDialogOpen,
   } = useLMS();
+  const t = useT();
 
   const barRef = useRef<HTMLDivElement | null>(null);
   const [stopping, setStopping] = useState(false);
@@ -75,17 +77,20 @@ export const ImpersonationBar: React.FC = () => {
       lastAnnouncedKeyRef.current = '';
       return;
     }
-    const modeLabel = impersonation.mode === 'full' ? 'Kendali penuh' : 'Mode Lihat';
+    const modeLabel =
+      impersonation.mode === 'full' ? t('impersonation.mode.full') : t('impersonation.mode.view');
     const startKey = `start:${authUser.id}:${impersonation.mode}:${impersonation.expiresAt}`;
     if (!lastAnnouncedKeyRef.current.startsWith(startKey)) {
       lastAnnouncedKeyRef.current = startKey;
       setLiveAnnouncement(
-        `Anda sedang menyamar sebagai ${authUser.name} (${formatRoleLabelIndonesian(
-          authUser.role
-        )}) dalam ${modeLabel}.`
+        t('impersonation.announce.start', {
+          name: authUser.name,
+          role: formatRoleLabelIndonesian(authUser.role),
+          mode: modeLabel,
+        })
       );
     }
-  }, [isActive, impersonation, authUser]);
+  }, [isActive, impersonation, authUser, t]);
 
   useEffect(() => {
     if (!isActive || !impersonation) return;
@@ -95,12 +100,12 @@ export const ImpersonationBar: React.FC = () => {
         lastAnnouncedKeyRef.current = key;
         setLiveAnnouncement(
           countdown.milestone === '60s'
-            ? 'Sisa waktu penyamaran 1 menit.'
-            : 'Sisa waktu penyamaran 10 detik.'
+            ? t('impersonation.announce.oneMinute')
+            : t('impersonation.announce.tenSeconds')
         );
       }
     }
-  }, [isActive, impersonation, countdown.milestone]);
+  }, [isActive, impersonation, countdown.milestone, t]);
 
   // Auto-exit when countdown hits 00:00
   useEffect(() => {
@@ -138,7 +143,7 @@ export const ImpersonationBar: React.FC = () => {
     <div
       ref={barRef}
       role="region"
-      aria-label="Bilah sesi penyamaran akun"
+      aria-label={t('impersonation.bar.aria')}
       data-testid="impersonation-bar"
       className={`fixed top-0 left-0 right-0 z-[80] px-3 sm:px-5 py-2 border-b shadow-sm ${
         isFull
@@ -159,7 +164,7 @@ export const ImpersonationBar: React.FC = () => {
               <Eye className="w-4 h-4 shrink-0" aria-hidden="true" />
             )}
             <span>
-              Anda sedang menyamar sebagai{' '}
+              {t('impersonation.bar.prefix')}{' '}
               <strong className="font-bold">{authUser.name}</strong> ({roleLabel})
             </span>
           </span>
@@ -171,12 +176,12 @@ export const ImpersonationBar: React.FC = () => {
                 : 'bg-black/18 border-white/30 text-white'
             }`}
           >
-            {isFull ? 'Kendali penuh' : 'Mode Lihat'}
+            {isFull ? t('impersonation.mode.full') : t('impersonation.mode.view')}
           </span>
 
           <span
             className="inline-flex items-center font-mono-tabular font-semibold text-[11px] px-2 py-0.5 rounded-md bg-black/20 text-white"
-            aria-label={`Sisa waktu ${countdown.text}`}
+            aria-label={countdown.text}
           >
             {countdown.text}
           </span>
@@ -189,7 +194,7 @@ export const ImpersonationBar: React.FC = () => {
               onClick={() => setUpgradeImpersonationDialogOpen(true)}
               className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-white/18 hover:bg-white/28 text-white border border-white/30 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-1 focus-visible:ring-offset-black/40"
             >
-              <span>Ubah ke Kendali penuh</span>
+              <span>{t('impersonation.bar.upgrade')}</span>
               <ArrowUpRight className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
             </button>
           )}
@@ -200,7 +205,7 @@ export const ImpersonationBar: React.FC = () => {
             className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-[11px] font-bold bg-white text-neutral-900 hover:bg-white/90 disabled:opacity-60 transition-colors shadow-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-2 focus-visible:ring-offset-black/40"
           >
             <LogOut className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-            <span>{stopping ? 'Keluar…' : 'Keluar'}</span>
+            <span>{stopping ? t('impersonation.bar.exiting') : t('impersonation.bar.exit')}</span>
           </button>
         </div>
       </div>
