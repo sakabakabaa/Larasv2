@@ -7,9 +7,10 @@ import {
   SearchX,
   WifiOff,
 } from 'lucide-react';
+import { useT } from '../../i18n';
 import {
   computeRetryDelayMs,
-  formatRetryAfterIndonesian,
+  formatRetryAfter,
   getErrorCopy,
 } from './stateHelpers';
 
@@ -38,7 +39,8 @@ export const ErrorState: React.FC<ErrorStateProps> = ({
   compact = false,
   className = '',
 }) => {
-  const mapped = getErrorCopy(error, contextLabel);
+  const t = useT();
+  const mapped = getErrorCopy(error, contextLabel, t);
   const resolvedTitle = title ?? mapped.title;
   const resolvedDescription = description ?? mapped.description;
   const resolvedRetryAfterMs = explicitRetryAfterMs ?? mapped.retryAfterMs;
@@ -90,10 +92,11 @@ export const ErrorState: React.FC<ErrorStateProps> = ({
       ? Clock
       : AlertTriangle;
 
+  const waitDuration = cooldownMs > 0 ? formatRetryAfter(cooldownMs, t) : '';
   const buttonText = retrying
-    ? 'Mencoba ulang...'
+    ? t('common.retrying')
     : cooldownMs > 0
-    ? `Tunggu ${formatRetryAfterIndonesian(cooldownMs)}`
+    ? t('states.error.waitButton', { duration: waitDuration })
     : retryLabel ?? mapped.actionLabel;
 
   return (
@@ -118,7 +121,7 @@ export const ErrorState: React.FC<ErrorStateProps> = ({
           {cooldownMs > 0 && (
             <p className="mt-1.5 text-xs font-medium text-[var(--semantic-warning)] flex items-center gap-1.5">
               <Clock className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-              Anda dapat mencoba lagi dalam {formatRetryAfterIndonesian(cooldownMs)}.
+              {t('states.error.waitHint', { duration: waitDuration })}
             </p>
           )}
           {(onRetry || secondaryAction) && (

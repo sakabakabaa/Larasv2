@@ -17,6 +17,7 @@ import {
   X,
 } from 'lucide-react';
 import { useLMS } from '../context/LMSContext';
+import { useI18n, type TKey } from '../i18n';
 import {
   api,
   generateRequestId,
@@ -25,12 +26,13 @@ import {
   type GuestSession,
 } from '../data/api';
 import { UserRole } from '../types/lms';
+import { LanguageSwitcher } from './LanguageSwitcher';
 import { LarasLogo } from './LarasLogo';
 import { LoginWorldMapBackground } from './LoginWorldMapBackground';
 import { ThemeToggle } from './ThemeToggle';
 import {
   computeRetryDelayMs,
-  formatRetryAfterIndonesian,
+  formatRetryAfter,
   getErrorCopy,
 } from './states';
 
@@ -38,20 +40,27 @@ interface LoginPageProps {
   initialResetToken?: string;
 }
 
-const DEMO_ACCOUNTS = [
+interface DemoAccount {
+  readonly roleKey: TKey;
+  readonly name?: string;
+  readonly nameKey?: TKey;
+  readonly identifier: string;
+}
+
+const DEMO_ACCOUNTS: readonly DemoAccount[] = [
   {
-    roleLabel: 'Dosen',
+    roleKey: 'auth.role.lecturer',
     name: 'Dr. Elena Rostova',
     identifier: 'elena.rostova@larasv2.test',
   },
   {
-    roleLabel: 'Mahasiswa',
+    roleKey: 'auth.role.student',
     name: 'Maya Chen',
     identifier: '230610042',
   },
   {
-    roleLabel: 'Login Pertama',
-    name: 'Akun Wajib Ganti Sandi',
+    roleKey: 'auth.demo.firstLogin',
+    nameKey: 'auth.demo.mustChangePassword',
     identifier: '230610048',
   },
 ] as const;
@@ -62,17 +71,15 @@ function newestGuestMessages(messages: GuestMessage[]) {
     .slice(-100);
 }
 
-function formatGuestTimestamp(raw: string): string {
-  const parsed = Date.parse(raw);
-  if (Number.isNaN(parsed)) return raw;
-  return new Date(parsed).toLocaleTimeString('id-ID', {
-    hour: '2-digit',
-    minute: '2-digit',
-  });
-}
-
 export const LoginPage: React.FC<LoginPageProps> = ({ initialResetToken }) => {
   const { workspaceClaimed, login, bootstrapWorkspace, pushToast } = useLMS();
+  const { t, formatTime } = useI18n();
+
+  const formatGuestTimestamp = (raw: string): string => {
+    const parsed = Date.parse(raw);
+    if (Number.isNaN(parsed)) return raw;
+    return formatTime(parsed);
+  };
 
   const [mode, setMode] = useState<'login' | 'forgot' | 'reset'>(
     initialResetToken ? 'reset' : 'login'
@@ -237,7 +244,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialResetToken }) => {
         setGuestPollCountdownMs(0);
       } catch (err) {
         failures += 1;
-        const copy = getErrorCopy(err, 'memeriksa balasan dukungan');
+        const copy = getErrorCopy(err, t('auth.support.pollContext'), t);
         retryAfterFromErr = copy.retryAfterMs;
         setGuestPollFailures(failures);
       }
@@ -257,7 +264,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialResetToken }) => {
       stopped = true;
       window.clearTimeout(timer);
     };
-  }, [guestSession, supportOpen, guestStatus, guestPollTrigger]);
+  }, [guestSession, supportOpen, guestStatus, guestPollTrigger, t]);
 
   useEffect(() => {
     if (initialResetToken) {
@@ -291,7 +298,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialResetToken }) => {
     try {
       await bootstrapWorkspace(bootstrapPassword, bootstrapRole);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Pengaturan awal gagal. Silakan coba lagi.');
+      setError(err instanceof Error ? err.message : t('auth.bootstrap.errorFallback'));
     } finally {
       setSubmitting(false);
     }
@@ -304,11 +311,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialResetToken }) => {
     try {
       await login(identifier, password);
     } catch (err) {
-      setError(
-        err instanceof Error
-          ? err.message
-          : 'Gagal masuk. Periksa kembali email/NIM dan kata sandi Anda.'
-      );
+      setError(err instanceof Error ? err.message : t('auth.login.errorFallback'));
     } finally {
       setSubmitting(false);
     }
@@ -324,11 +327,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialResetToken }) => {
       );
       setForgotInfo({ message: data.message });
     } catch (err) {
-      setError(
-        err instanceof Error
-          ? err.message
-          : 'Tidak dapat mengirim tautan reset saat ini.'
-      );
+      setError(err instanceof Error ? err.message : t('auth.forgot.errorFallback'));
     } finally {
       setSubmitting(false);
     }
@@ -342,17 +341,12 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialResetToken }) => {
       unwrapResult(
         await api.auth.resetPassword(resetToken, newPassword, generateRequestId())
       );
-      pushToast(
-        'Kata sandi berhasil diperbarui. Silakan masuk dengan kata sandi baru Anda.',
-        'success'
-      );
+      pushToast(t('auth.reset.successToast'), 'success');
       switchMode('login');
       setPassword('');
       setNewPassword('');
     } catch (err) {
-      setError(
-        err instanceof Error ? err.message : 'Gagal memperbarui kata sandi. Periksa token Anda.'
-      );
+      setError(err instanceof Error ? err.message : t('auth.reset.errorFallback'));
     } finally {
       setSubmitting(false);
     }
@@ -387,7 +381,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialResetToken }) => {
         const own = {
           id: `local-${Date.now()}`,
           sender: 'guest' as const,
-          senderName: 'Anda',
+          senderName: t('common.you'),
           body: text,
           createdAt: new Date().toISOString(),
         };
@@ -401,13 +395,13 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialResetToken }) => {
           /* storage may be unavailable */
         }
         setGuestInput('');
-        setGuestNotice('Pesan diterima. Dosen akan membalas di sini jika akun terdaftar.');
+        setGuestNotice(t('auth.support.messageReceivedNotice'));
         return;
       }
       const data = unwrapResult(
         await api.support.guestMessage(session, text, generateRequestId())
       );
-      const own = { ...data.message, sender: 'guest' as const, senderName: 'Anda' };
+      const own = { ...data.message, sender: 'guest' as const, senderName: t('common.you') };
       setGuestMessages((prev) => {
         const next = newestGuestMessages([...prev, own]);
         try {
@@ -424,7 +418,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialResetToken }) => {
       setGuestNotice(data.statusNotice);
     } catch (err) {
       setGuestError(err);
-      const copy = getErrorCopy(err, 'pesan dukungan');
+      const copy = getErrorCopy(err, t('auth.support.messageContext'), t);
       if (copy.kind === 'rate_limited') {
         setGuestCooldownMs(copy.retryAfterMs ?? 5000);
       }
@@ -435,20 +429,20 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialResetToken }) => {
 
   const isBootstrapMode = !workspaceClaimed && mode === 'login';
   const headingText = isBootstrapMode
-    ? 'Atur Ruang Kerja LARAS'
+    ? t('auth.bootstrap.title')
     : mode === 'forgot'
-    ? 'Lupa Kata Sandi'
+    ? t('auth.forgot.title')
     : mode === 'reset'
-    ? 'Atur Ulang Kata Sandi'
-    : 'Masuk ke LARAS';
+    ? t('auth.reset.title')
+    : t('auth.login.title');
 
   const subtitleText = isBootstrapMode
-    ? 'Buat kata sandi awal untuk mengaktifkan akun Dosen dan Mahasiswa.'
+    ? t('auth.bootstrap.subtitle')
     : mode === 'forgot'
-    ? 'Masukkan email kampus atau pemulihan yang terverifikasi.'
+    ? t('auth.forgot.subtitle')
     : mode === 'reset'
-    ? 'Masukkan token reset 30 menit dan kata sandi baru Anda.'
-    : 'Gunakan email kampus atau NIM Anda.';
+    ? t('auth.reset.subtitle')
+    : t('auth.login.subtitle');
 
   return (
     <div className="relative min-h-screen ios-login-canvas text-[var(--text-ink)] flex flex-col justify-between overflow-hidden selection:bg-[var(--brand-tint)] selection:text-[var(--brand-text)]">
@@ -463,6 +457,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialResetToken }) => {
         <LarasLogo variant="full" size="sm" showTagline={false} />
 
         <div className="flex items-center gap-2 shrink-0">
+          <LanguageSwitcher variant="compact" />
           <ThemeToggle variant="icon" className="rounded-full min-w-[40px] min-h-[40px]" />
         </div>
       </header>
@@ -483,7 +478,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialResetToken }) => {
                   className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--text-ink-2)] hover:text-[var(--text-ink)] transition-colors py-1"
                 >
                   <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>Kembali ke masuk</span>
+                  <span>{t('auth.backToSignIn')}</span>
                 </button>
               </div>
             )}
@@ -524,11 +519,11 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialResetToken }) => {
               <form onSubmit={handleBootstrap} className="space-y-5">
                 <div className="space-y-2">
                   <span className="block text-xs font-medium text-[var(--text-ink-2)] text-center">
-                    Masuk pertama sebagai
+                    {t('auth.bootstrap.initialRoleLabel')}
                   </span>
                   <div
                     role="radiogroup"
-                    aria-label="Peran awal"
+                    aria-label={t('auth.bootstrap.initialRoleAria')}
                     className="grid grid-cols-2 gap-1 p-1 rounded-[16px] bg-[var(--bg-surface-2)] border border-[var(--border-subtle)]"
                   >
                     <button
@@ -542,8 +537,10 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialResetToken }) => {
                           : 'text-[var(--text-ink-2)] hover:text-[var(--text-ink)] border border-transparent'
                       }`}
                     >
-                      <p className="text-[13px] font-semibold">Dosen</p>
-                      <p className="text-[11px] text-[var(--text-ink-3)] truncate">Dr. Elena Rostova</p>
+                      <p className="text-[13px] font-semibold">{t('auth.role.lecturer')}</p>
+                      <p className="text-[11px] text-[var(--text-ink-3)] truncate">
+                        {DEMO_ACCOUNTS[0].name}
+                      </p>
                     </button>
                     <button
                       type="button"
@@ -556,9 +553,9 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialResetToken }) => {
                           : 'text-[var(--text-ink-2)] hover:text-[var(--text-ink)] border border-transparent'
                       }`}
                     >
-                      <p className="text-[13px] font-semibold">Mahasiswa</p>
+                      <p className="text-[13px] font-semibold">{t('auth.role.student')}</p>
                       <p className="text-[11px] text-[var(--text-ink-3)] font-mono-tabular truncate">
-                        230610042
+                        {DEMO_ACCOUNTS[1].identifier}
                       </p>
                     </button>
                   </div>
@@ -571,7 +568,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialResetToken }) => {
                         htmlFor="setup-pw"
                         className="block text-[11px] font-medium text-[var(--text-ink-3)]"
                       >
-                        Kata sandi ruang kerja (min. 8 karakter)
+                        {t('auth.bootstrap.passwordLabel')}
                       </label>
                       <input
                         id="setup-pw"
@@ -581,14 +578,18 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialResetToken }) => {
                         autoComplete="new-password"
                         value={bootstrapPassword}
                         onChange={(e) => setBootstrapPassword(e.target.value)}
-                        placeholder="Minimal 8 karakter"
+                        placeholder={t('auth.bootstrap.passwordPlaceholder')}
                         className="w-full mt-0.5 text-[15px] bg-transparent text-[var(--text-ink)] placeholder:text-[var(--text-ink-3)]"
                       />
                     </div>
                     <button
                       type="button"
                       onClick={() => setShowPassword((prev) => !prev)}
-                      aria-label={showPassword ? 'Sembunyikan kata sandi' : 'Tampilkan kata sandi'}
+                      aria-label={
+                        showPassword
+                          ? t('auth.login.hidePassword')
+                          : t('auth.login.showPassword')
+                      }
                       className="inline-flex items-center justify-center w-10 h-10 -mr-1.5 rounded-full text-[var(--text-ink-3)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-3)] transition-colors shrink-0"
                     >
                       {showPassword ? (
@@ -606,16 +607,16 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialResetToken }) => {
                   className="w-full min-h-[48px] py-3 px-5 btn-brand disabled:opacity-50 text-[15px] font-semibold rounded-full inline-flex items-center justify-center gap-2 transition-all active:scale-[0.99]"
                 >
                   {submitting && <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />}
-                  <span>{submitting ? 'Menyiapkan…' : 'Simpan & Masuk'}</span>
+                  <span>
+                    {submitting ? t('auth.bootstrap.submitting') : t('auth.bootstrap.submit')}
+                  </span>
                 </button>
 
                 <p className="text-[12px] text-[var(--text-ink-3)] text-center leading-relaxed">
-                  Kata sandi ini dienkripsi di server dan mengaktifkan akun{' '}
-                  <span className="font-mono-tabular text-[var(--text-ink-2)]">
-                    elena.rostova@larasv2.test
-                  </span>{' '}
-                  serta NIM{' '}
-                  <span className="font-mono-tabular text-[var(--text-ink-2)]">230610042</span>.
+                  {t('auth.bootstrap.hint', {
+                    email: DEMO_ACCOUNTS[0].identifier,
+                    nim: DEMO_ACCOUNTS[1].identifier,
+                  })}
                 </p>
               </form>
             ) : mode === 'login' ? (
@@ -627,7 +628,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialResetToken }) => {
                       htmlFor="login-id"
                       className="block text-[11px] font-medium text-[var(--text-ink-3)]"
                     >
-                      Email atau NIM
+                      {t('auth.login.identifierLabel')}
                     </label>
                     <input
                       id="login-id"
@@ -636,7 +637,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialResetToken }) => {
                       autoComplete="username"
                       value={identifier}
                       onChange={(e) => setIdentifier(e.target.value)}
-                      placeholder="nama@laraslernen.com atau 230610042"
+                      placeholder={t('auth.login.identifierPlaceholder')}
                       className="w-full mt-0.5 text-[15px] bg-transparent text-[var(--text-ink)] placeholder:text-[var(--text-ink-3)]"
                     />
                   </div>
@@ -649,7 +650,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialResetToken }) => {
                         htmlFor="login-pw"
                         className="block text-[11px] font-medium text-[var(--text-ink-3)]"
                       >
-                        Kata sandi
+                        {t('auth.login.passwordLabel')}
                       </label>
                       <input
                         ref={passwordInputRef}
@@ -659,14 +660,18 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialResetToken }) => {
                         autoComplete="current-password"
                         value={password}
                         onChange={(e) => setPassword(e.target.value)}
-                        placeholder="Masukkan kata sandi"
+                        placeholder={t('auth.login.passwordPlaceholder')}
                         className="w-full mt-0.5 text-[15px] bg-transparent text-[var(--text-ink)] placeholder:text-[var(--text-ink-3)]"
                       />
                     </div>
                     <button
                       type="button"
                       onClick={() => setShowPassword((prev) => !prev)}
-                      aria-label={showPassword ? 'Sembunyikan kata sandi' : 'Tampilkan kata sandi'}
+                      aria-label={
+                        showPassword
+                          ? t('auth.login.hidePassword')
+                          : t('auth.login.showPassword')
+                      }
                       className="inline-flex items-center justify-center w-10 h-10 -mr-1.5 rounded-full text-[var(--text-ink-3)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-3)] transition-colors shrink-0"
                     >
                       {showPassword ? (
@@ -684,7 +689,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialResetToken }) => {
                   className="w-full min-h-[48px] py-3 px-5 btn-brand disabled:opacity-50 text-[15px] font-semibold rounded-full inline-flex items-center justify-center gap-2 transition-all active:scale-[0.99]"
                 >
                   {submitting && <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />}
-                  <span>{submitting ? 'Memproses…' : 'Masuk'}</span>
+                  <span>{submitting ? t('auth.login.submitting') : t('auth.login.submit')}</span>
                 </button>
 
                 <div className="flex items-center justify-center gap-2.5 text-[13px] text-[var(--text-ink-3)] pt-0.5">
@@ -693,7 +698,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialResetToken }) => {
                     onClick={() => switchMode('forgot')}
                     className="font-medium text-[var(--brand-text)] hover:underline whitespace-nowrap"
                   >
-                    Lupa kata sandi?
+                    {t('auth.login.forgotLink')}
                   </button>
                   <span aria-hidden="true">·</span>
                   <button
@@ -701,7 +706,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialResetToken }) => {
                     onClick={() => switchMode('reset')}
                     className="font-medium text-[var(--text-ink-2)] hover:text-[var(--text-ink)] hover:underline whitespace-nowrap"
                   >
-                    Punya token reset?
+                    {t('auth.login.haveTokenLink')}
                   </button>
                 </div>
               </form>
@@ -714,7 +719,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialResetToken }) => {
                       htmlFor="forgot-email"
                       className="block text-[11px] font-medium text-[var(--text-ink-3)]"
                     >
-                      Alamat email terverifikasi
+                      {t('auth.forgot.emailLabel')}
                     </label>
                     <input
                       id="forgot-email"
@@ -723,7 +728,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialResetToken }) => {
                       autoComplete="email"
                       value={forgotEmail}
                       onChange={(e) => setForgotEmail(e.target.value)}
-                      placeholder="nama@laraslernen.com"
+                      placeholder={t('auth.forgot.emailPlaceholder')}
                       className="w-full mt-0.5 text-[15px] bg-transparent text-[var(--text-ink)] placeholder:text-[var(--text-ink-3)]"
                     />
                   </div>
@@ -735,7 +740,9 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialResetToken }) => {
                   className="w-full min-h-[48px] py-3 px-5 btn-brand disabled:opacity-50 text-[15px] font-semibold rounded-full inline-flex items-center justify-center gap-2 transition-all active:scale-[0.99]"
                 >
                   {submitting && <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />}
-                  <span>{submitting ? 'Mengirim…' : 'Kirim Tautan Reset'}</span>
+                  <span>
+                    {submitting ? t('auth.forgot.submitting') : t('auth.forgot.submit')}
+                  </span>
                 </button>
 
                 {forgotInfo && (
@@ -759,7 +766,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialResetToken }) => {
                       htmlFor="reset-tok"
                       className="block text-[11px] font-medium text-[var(--text-ink-3)]"
                     >
-                      Token reset (berlaku 30 menit)
+                      {t('auth.reset.tokenLabel')}
                     </label>
                     <input
                       id="reset-tok"
@@ -767,7 +774,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialResetToken }) => {
                       required
                       value={resetToken}
                       onChange={(e) => setResetToken(e.target.value)}
-                      placeholder="Tempel token reset di sini"
+                      placeholder={t('auth.reset.tokenPlaceholder')}
                       className="w-full mt-0.5 text-[13px] font-mono-tabular bg-transparent text-[var(--text-ink)] placeholder:text-[var(--text-ink-3)]"
                     />
                   </div>
@@ -780,7 +787,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialResetToken }) => {
                         htmlFor="reset-pw"
                         className="block text-[11px] font-medium text-[var(--text-ink-3)]"
                       >
-                        Kata sandi baru (min. 8 karakter)
+                        {t('auth.reset.newPasswordLabel')}
                       </label>
                       <input
                         id="reset-pw"
@@ -790,14 +797,18 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialResetToken }) => {
                         autoComplete="new-password"
                         value={newPassword}
                         onChange={(e) => setNewPassword(e.target.value)}
-                        placeholder="Minimal 8 karakter"
+                        placeholder={t('auth.bootstrap.passwordPlaceholder')}
                         className="w-full mt-0.5 text-[15px] bg-transparent text-[var(--text-ink)] placeholder:text-[var(--text-ink-3)]"
                       />
                     </div>
                     <button
                       type="button"
                       onClick={() => setShowPassword((prev) => !prev)}
-                      aria-label={showPassword ? 'Sembunyikan kata sandi' : 'Tampilkan kata sandi'}
+                      aria-label={
+                        showPassword
+                          ? t('auth.login.hidePassword')
+                          : t('auth.login.showPassword')
+                      }
                       className="inline-flex items-center justify-center w-10 h-10 -mr-1.5 rounded-full text-[var(--text-ink-3)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-3)] transition-colors shrink-0"
                     >
                       {showPassword ? (
@@ -815,7 +826,9 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialResetToken }) => {
                   className="w-full min-h-[48px] py-3 px-5 btn-brand disabled:opacity-50 text-[15px] font-semibold rounded-full inline-flex items-center justify-center gap-2 transition-all active:scale-[0.99]"
                 >
                   {submitting && <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />}
-                  <span>{submitting ? 'Memperbarui…' : 'Perbarui Kata Sandi'}</span>
+                  <span>
+                    {submitting ? t('auth.reset.submitting') : t('auth.reset.submit')}
+                  </span>
                 </button>
               </form>
             )}
@@ -831,7 +844,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialResetToken }) => {
                 onClick={() => setQuickFillOpen((prev) => !prev)}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium text-[var(--text-ink-3)] hover:text-[var(--text-ink-2)] transition-colors"
               >
-                <span>Akun uji coba</span>
+                <span>{t('auth.demo.toggle')}</span>
                 <ChevronDown
                   className={`w-3.5 h-3.5 transition-transform ${quickFillOpen ? 'rotate-180' : ''}`}
                   aria-hidden="true"
@@ -845,6 +858,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialResetToken }) => {
                 >
                   {DEMO_ACCOUNTS.map((acc) => {
                     const isSelected = identifier.trim().toLowerCase() === acc.identifier.toLowerCase();
+                    const displayName = acc.nameKey ? t(acc.nameKey) : acc.name ?? '';
                     return (
                       <button
                         key={acc.identifier}
@@ -858,14 +872,14 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialResetToken }) => {
                       >
                         <div className="min-w-0">
                           <p className="text-[13px] font-medium text-[var(--text-ink)] truncate">
-                            {acc.roleLabel} · {acc.name}
+                            {t(acc.roleKey)} · {displayName}
                           </p>
                           <p className="text-[11px] font-mono-tabular text-[var(--text-ink-3)] truncate">
                             {acc.identifier}
                           </p>
                         </div>
                         <span className="text-[11px] font-medium text-[var(--brand-text)] shrink-0">
-                          {isSelected ? 'Terpilih' : 'Isi'}
+                          {isSelected ? t('auth.demo.selected') : t('auth.demo.fill')}
                         </span>
                       </button>
                     );
@@ -886,7 +900,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialResetToken }) => {
         <span className="mx-1.5" aria-hidden="true">·</span>
         <span>laraslernen.com</span>
         <span className="mx-1.5" aria-hidden="true">·</span>
-        <span>Sesi aktif lintas tab</span>
+        <span>{t('auth.footer.crossTabSession')}</span>
       </footer>
 
       {/* =========================================
@@ -920,7 +934,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialResetToken }) => {
                 }}
                 className="text-left text-[13px] font-medium leading-snug text-[var(--text-ink)] hover:text-[var(--brand-text)] transition-colors rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-action)]"
               >
-                Ada kendala masuk? Hubungi bantuan.
+                {t('auth.support.promptBubble')}
               </button>
               <button
                 type="button"
@@ -929,7 +943,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialResetToken }) => {
                   e.stopPropagation();
                   dismissHelpPrompt();
                 }}
-                aria-label="Tutup pesan bantuan"
+                aria-label={t('auth.support.dismissPromptAria')}
                 className="w-6 h-6 rounded-full flex items-center justify-center text-[var(--text-ink-3)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-action)]"
               >
                 <X className="w-3.5 h-3.5" aria-hidden="true" />
@@ -947,15 +961,15 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialResetToken }) => {
             }}
             aria-label={
               guestUnread > 0
-                ? `Buka bantuan (${guestUnread} belum dibaca)`
-                : 'Buka bantuan'
+                ? t('auth.support.openUnreadAria', { count: guestUnread })
+                : t('auth.support.openAria')
             }
             aria-expanded={false}
             aria-haspopup="dialog"
             title={
               guestUnread > 0
-                ? `Buka bantuan (${guestUnread} belum dibaca)`
-                : 'Buka bantuan'
+                ? t('auth.support.openUnreadAria', { count: guestUnread })
+                : t('auth.support.openAria')
             }
             className="relative inline-flex items-center justify-center w-[52px] h-[52px] rounded-full btn-brand shadow-[0_14px_34px_rgba(179,38,30,0.32)] hover:shadow-[0_18px_40px_rgba(179,38,30,0.4)] hover:-translate-y-0.5 active:scale-95 transition-all shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-action)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg-canvas)]"
           >
@@ -976,7 +990,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialResetToken }) => {
         <section
           className="fixed bottom-5 right-5 sm:bottom-6 sm:right-6 z-50 w-[390px] max-w-[calc(100vw-2rem)] h-[520px] max-h-[calc(100vh-4rem)] bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl shadow-[0_22px_54px_rgba(15,23,42,0.18)] flex flex-col overflow-hidden"
           role="dialog"
-          aria-label="Bantuan Tamu LARAS"
+          aria-label={t('auth.support.dialogAria')}
         >
           {/* Chat Header (matches FloatingChatWidget) */}
           <div className="px-4 py-3 bg-[var(--bg-surface)] border-b border-[var(--border-subtle)] flex items-center justify-between gap-2 shrink-0">
@@ -984,17 +998,17 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialResetToken }) => {
               <div className="flex items-center gap-2">
                 <MessageCircle className="w-4 h-4 text-[var(--brand-text)] shrink-0" aria-hidden="true" />
                 <h2 className="text-[14px] font-semibold text-[var(--text-ink)] tracking-tight truncate">
-                  Bantuan
+                  {t('auth.support.title')}
                 </h2>
               </div>
               <p className="text-[11px] text-[var(--text-ink-3)] font-medium truncate">
-                Hubungi tim dukungan tanpa masuk akun
+                {t('auth.support.subtitle')}
               </p>
             </div>
             <button
               type="button"
               onClick={() => setSupportOpen(false)}
-              aria-label="Tutup chat Bantuan"
+              aria-label={t('auth.support.closeAria')}
               className="w-7 h-7 rounded-lg flex items-center justify-center text-[var(--text-ink-3)] hover:bg-[var(--bg-surface-3)] hover:text-[var(--text-ink)] transition-colors shrink-0"
             >
               <X className="w-4 h-4" aria-hidden="true" />
@@ -1009,20 +1023,20 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialResetToken }) => {
                 value={guestNim}
                 disabled={Boolean(guestSession)}
                 onChange={(e) => setGuestNim(e.target.value)}
-                aria-label="Nomor Induk Mahasiswa (NIM)"
-                placeholder="Masukkan NIM Anda (mis. 230610042)"
+                aria-label={t('auth.support.nimAria')}
+                placeholder={t('auth.support.nimPlaceholder')}
                 className="flex-1 min-w-0 text-xs font-mono-tabular bg-transparent text-[var(--text-ink)] placeholder:text-[var(--text-ink-3)] focus:outline-none disabled:opacity-70"
               />
               {guestSession && (
                 <Lock
                   className="w-3.5 h-3.5 text-[var(--text-ink-3)] shrink-0"
-                  aria-label="NIM terkunci untuk sesi ini"
+                  aria-label={t('auth.support.nimLockedAria')}
                 />
               )}
             </div>
             {guestUnread > 0 && (
               <p className="text-[11px] font-medium text-[var(--brand-text)]">
-                {guestUnread} balasan baru dari tim dukungan
+                {t('auth.support.unreadReplies', { count: guestUnread })}
               </p>
             )}
           </div>
@@ -1033,12 +1047,14 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialResetToken }) => {
               <div className="py-10 px-3 text-center space-y-1.5">
                 <MessageCircle className="w-6 h-6 text-[var(--border-strong)] mx-auto" aria-hidden="true" />
                 <p className="text-xs font-medium text-[var(--text-ink-2)]">
-                  {guestSession ? 'Percakapan bantuan siap' : 'Mulai percakapan bantuan'}
+                  {guestSession
+                    ? t('auth.support.emptyTitleReady')
+                    : t('auth.support.emptyTitleStart')}
                 </p>
                 <p className="text-[11px] text-[var(--text-ink-3)] leading-relaxed max-w-[260px] mx-auto">
                   {guestSession
-                    ? 'Balasan dari tim dukungan akan muncul di sini secara otomatis.'
-                    : 'Masukkan NIM dan tulis kendala Anda. Jika akun terdaftar, tim dukungan dapat membalas langsung di sini.'}
+                    ? t('auth.support.emptyDescReady')
+                    : t('auth.support.emptyDescStart')}
                 </p>
               </div>
             ) : (
@@ -1073,7 +1089,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialResetToken }) => {
                       )}
                       {!isOwn && (
                         <span className="text-[10px] font-medium text-[var(--brand-text)]">
-                          Dukungan
+                          {t('auth.support.staffBadge')}
                         </span>
                       )}
                       <span className="text-[10px] text-[var(--text-ink-3)] font-mono-tabular">
@@ -1129,8 +1145,13 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialResetToken }) => {
                   <Clock className="w-3.5 h-3.5 shrink-0 mt-0.5" aria-hidden="true" />
                   <span>
                     {guestPollCountdownMs > 0
-                      ? `Koneksi terganggu (percobaan ke-${guestPollFailures}). Memeriksa ulang dalam ${formatRetryAfterIndonesian(guestPollCountdownMs)}.`
-                      : `Mencoba menghubungkan ulang (percobaan ke-${guestPollFailures})…`}
+                      ? t('auth.support.pollRetrying', {
+                          attempt: guestPollFailures,
+                          duration: formatRetryAfter(guestPollCountdownMs, t),
+                        })
+                      : t('auth.support.pollReconnecting', {
+                          attempt: guestPollFailures,
+                        })}
                   </span>
                 </div>
                 <button
@@ -1139,7 +1160,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialResetToken }) => {
                   className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[var(--bg-surface)] border border-[var(--semantic-warning)]/35 text-[var(--text-ink)] font-medium shrink-0"
                 >
                   <RefreshCw className="w-3 h-3" aria-hidden="true" />
-                  <span>Coba lagi</span>
+                  <span>{t('common.retry')}</span>
                 </button>
               </div>
             )}
@@ -1151,7 +1172,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialResetToken }) => {
             )}
 
             {Boolean(guestError || guestCooldownMs > 0) && (() => {
-              const errCopy = getErrorCopy(guestError, 'pesan dukungan');
+              const errCopy = getErrorCopy(guestError, t('auth.support.messageContext'), t);
               return (
                 <div
                   role="alert"
@@ -1166,7 +1187,9 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialResetToken }) => {
                     <p className="font-semibold text-[var(--semantic-danger)]">{errCopy.title}</p>
                     <p className="text-[var(--text-ink-2)] mt-0.5">
                       {guestCooldownMs > 0
-                        ? `Batas pengiriman tercapai. Tunggu ${formatRetryAfterIndonesian(guestCooldownMs)} sebelum mengirim lagi. Pesan Anda tetap aman.`
+                        ? t('auth.support.rateLimitHint', {
+                            duration: formatRetryAfter(guestCooldownMs, t),
+                          })
                         : errCopy.description}
                     </p>
                   </div>
@@ -1188,8 +1211,8 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialResetToken }) => {
               disabled={guestStatus === 'resolved'}
               placeholder={
                 guestStatus === 'resolved'
-                  ? 'Percakapan telah diselesaikan'
-                  : 'Tulis pesan bantuan…'
+                  ? t('auth.support.composerResolvedPlaceholder')
+                  : t('auth.support.composerPlaceholder')
               }
               className="flex-1 min-w-0 px-3 py-2 text-xs bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] rounded-xl text-[var(--text-ink)] placeholder:text-[var(--text-ink-3)] focus:outline-none focus:bg-[var(--bg-surface)] focus:ring-2 focus:ring-[var(--brand-action)]/40 focus:border-[var(--brand-action)] disabled:opacity-60"
             />
@@ -1202,7 +1225,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialResetToken }) => {
                 guestSending ||
                 guestCooldownMs > 0
               }
-              aria-label="Kirim pesan bantuan"
+              aria-label={t('auth.support.sendAria')}
               className="h-8 px-2.5 rounded-xl btn-brand disabled:opacity-45 flex items-center justify-center gap-1 text-[11px] font-semibold transition-colors shrink-0"
             >
               {guestSending ? (
@@ -1212,7 +1235,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialResetToken }) => {
               )}
               {guestCooldownMs > 0 ? (
                 <span className="font-mono-tabular">
-                  {formatRetryAfterIndonesian(guestCooldownMs)}
+                  {formatRetryAfter(guestCooldownMs, t)}
                 </span>
               ) : null}
             </button>

@@ -1,5 +1,6 @@
 import React from 'react';
 import { ShieldAlert } from 'lucide-react';
+import { useT } from '../../i18n';
 
 export interface ForbiddenStateProps {
   title?: string;
@@ -10,12 +11,17 @@ export interface ForbiddenStateProps {
 }
 
 export const ForbiddenState: React.FC<ForbiddenStateProps> = ({
-  title = 'Akses tidak diizinkan',
-  description = 'Halaman atau fitur ini hanya tersedia untuk peran yang memiliki izin. Kembali ke halaman sebelumnya atau buka Beranda.',
-  actionLabel = 'Kembali ke Beranda',
+  title,
+  description,
+  actionLabel,
   onBack,
   className = '',
 }) => {
+  const t = useT();
+  const resolvedTitle = title ?? t('states.forbidden.title');
+  const resolvedDescription = description ?? t('states.forbidden.description');
+  const resolvedActionLabel = actionLabel ?? t('common.backToHome');
+
   return (
     <div
       role="alert"
@@ -26,10 +32,10 @@ export const ForbiddenState: React.FC<ForbiddenStateProps> = ({
         <ShieldAlert className="w-6 h-6" aria-hidden="true" />
       </div>
       <h2 className="text-base sm:text-lg font-semibold text-[var(--text-ink)]">
-        {title}
+        {resolvedTitle}
       </h2>
       <p className="mt-1.5 text-xs sm:text-sm text-[var(--text-ink-2)] max-w-md leading-relaxed">
-        {description}
+        {resolvedDescription}
       </p>
       {onBack && (
         <button
@@ -37,7 +43,7 @@ export const ForbiddenState: React.FC<ForbiddenStateProps> = ({
           onClick={onBack}
           className="mt-4 btn-brand px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold"
         >
-          {actionLabel}
+          {resolvedActionLabel}
         </button>
       )}
     </div>

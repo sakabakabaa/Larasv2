@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import { LMSProvider, useLMS } from './context/LMSContext';
 import { ThemeProvider } from './context/ThemeContext';
+import { I18nProvider } from './i18n';
 import { ThemeToggle } from './components/ThemeToggle';
 import { LoginPage } from './components/LoginPage';
 import { AccountGuards } from './components/AccountGuards';
@@ -680,15 +681,17 @@ export default function App() {
 
   return (
     <ThemeProvider>
-      {isDevThemeRoute ? (
-        <DevThemePage />
-      ) : (
-        <LMSProvider>
-          <ErrorBoundary>
-            <AppShell />
-          </ErrorBoundary>
-        </LMSProvider>
-      )}
+      <I18nProvider>
+        {isDevThemeRoute ? (
+          <DevThemePage />
+        ) : (
+          <LMSProvider>
+            <ErrorBoundary>
+              <AppShell />
+            </ErrorBoundary>
+          </LMSProvider>
+        )}
+      </I18nProvider>
     </ThemeProvider>
   );
 }

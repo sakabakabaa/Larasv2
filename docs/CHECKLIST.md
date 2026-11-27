@@ -261,3 +261,23 @@ Spec: [ADMIN-ROLE-PLAN.md](ADMIN-ROLE-PLAN.md)
 ## Demo content
 
 - [x] Demo/seed data is German language learning (DaF) content like original Laras
+
+## Internationalisation (i18n)
+
+Guide: [I18N-GUIDE.md](I18N-GUIDE.md)
+
+- [x] Dependency-free, type-safe i18n engine under `src/i18n/` (`en` master/fallback catalog, `id` default catalog, lazy-loadable `LOCALES` registry, pure `core.ts` + `Intl.*` formatters, `I18nProvider` / `useI18n` / `useT` + non-hook `t`, `localStorage` persistence + cross-tab sync)
+- [x] Accessible `LanguageSwitcher` (`compact` on LoginPage header next to `ThemeToggle`; `full` in `UserSettingsView`, kept separate from `users.language` instruction language)
+- [x] Tooling & tests (`npm run i18n:check`, `npm run i18n:scan` with `--json`, `server/__tests__/i18nEngine.test.ts`, `server/__tests__/i18nCatalogs.test.ts`)
+- [x] Conventions & migration guide (`docs/I18N-GUIDE.md`)
+- [x] Pilot migration (`LoginPage`, `ThemeToggle`, `Toast`, `src/components/states/*`, `LanguageSwitcher` — 0 scanner findings)
+- [ ] Navigation labels (`src/shared/navigation.ts` + `navigation.test.ts`), sidebar/header user menu, command palette
+- [ ] Shared dialogs, forms, and `FloatingChatWidget`
+- [ ] Lecturer screens (Beranda, Kelas, Tugas & grading workspace, Berkas, Activity builder, Live class, Jadwal, Analitik, Research, Asisten)
+- [ ] Student screens (Beranda, Kelas, Tugas, Latihan, Live class participant, Berkas)
+- [ ] Admin console (`src/components/admin/*`, `SettingsHelpAuditViews`, `DevThemePage`)
+- [ ] Date and number formatting migration in `src/utils/formatters.ts` (delegate to `src/i18n` `Intl` helpers)
+- [ ] Server-originated messages (stable error codes mapped to client i18n keys)
+- [ ] Server-side `users.ui_locale` preference column & sync (separate from `users.language` instruction language)
+- [ ] Additional UI languages (`de`, others) via one catalog file + one `LOCALES` entry
+

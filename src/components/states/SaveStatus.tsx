@@ -6,6 +6,7 @@ import {
   RefreshCw,
   WifiOff,
 } from 'lucide-react';
+import { useT } from '../../i18n';
 import { getSaveStatusCopy, SaveStatusKind } from './stateHelpers';
 
 export interface SaveStatusProps {
@@ -23,7 +24,8 @@ export const SaveStatus: React.FC<SaveStatusProps> = ({
   onRetry,
   className = '',
 }) => {
-  const copy = getSaveStatusCopy(status, pendingCount);
+  const t = useT();
+  const copy = getSaveStatusCopy(status, pendingCount, t);
 
   const toneClasses =
     copy.tone === 'success'
@@ -68,7 +70,7 @@ export const SaveStatus: React.FC<SaveStatusProps> = ({
           onClick={onRetry}
           className="ml-1 underline underline-offset-2 font-semibold hover:opacity-80"
         >
-          Coba lagi
+          {t('common.retry')}
         </button>
       )}
     </div>

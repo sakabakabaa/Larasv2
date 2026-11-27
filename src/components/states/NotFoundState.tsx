@@ -1,5 +1,6 @@
 import React from 'react';
 import { SearchX } from 'lucide-react';
+import { useT } from '../../i18n';
 
 export interface NotFoundStateProps {
   title?: string;
@@ -10,12 +11,17 @@ export interface NotFoundStateProps {
 }
 
 export const NotFoundState: React.FC<NotFoundStateProps> = ({
-  title = 'Halaman atau data tidak ditemukan',
-  description = 'Konten yang Anda buka mungkin telah dihapus, dipindahkan, atau tautannya sudah kedaluwarsa.',
-  actionLabel = 'Kembali ke Beranda',
+  title,
+  description,
+  actionLabel,
   onBack,
   className = '',
 }) => {
+  const t = useT();
+  const resolvedTitle = title ?? t('states.notFound.title');
+  const resolvedDescription = description ?? t('states.notFound.description');
+  const resolvedActionLabel = actionLabel ?? t('common.backToHome');
+
   return (
     <div
       role="status"
@@ -26,10 +32,10 @@ export const NotFoundState: React.FC<NotFoundStateProps> = ({
         <SearchX className="w-6 h-6" aria-hidden="true" />
       </div>
       <h2 className="text-base sm:text-lg font-semibold text-[var(--text-ink)]">
-        {title}
+        {resolvedTitle}
       </h2>
       <p className="mt-1.5 text-xs sm:text-sm text-[var(--text-ink-2)] max-w-md leading-relaxed">
-        {description}
+        {resolvedDescription}
       </p>
       {onBack && (
         <button
@@ -37,7 +43,7 @@ export const NotFoundState: React.FC<NotFoundStateProps> = ({
           onClick={onBack}
           className="mt-4 btn-brand px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold"
         >
-          {actionLabel}
+          {resolvedActionLabel}
         </button>
       )}
     </div>

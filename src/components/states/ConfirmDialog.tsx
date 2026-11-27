@@ -1,5 +1,6 @@
 import React from 'react';
 import { AlertTriangle } from 'lucide-react';
+import { useT } from '../../i18n';
 
 export interface ConfirmDialogProps {
   open: boolean;
@@ -19,14 +20,18 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
   title,
   itemName,
   description,
-  confirmLabel = 'Ya, lanjutkan',
-  cancelLabel = 'Batal',
+  confirmLabel,
+  cancelLabel,
   destructive = true,
   busy = false,
   onCancel,
   onConfirm,
 }) => {
+  const t = useT();
   if (!open) return null;
+
+  const resolvedConfirmLabel = confirmLabel ?? t('common.continue');
+  const resolvedCancelLabel = cancelLabel ?? t('common.cancel');
 
   return (
     <div
@@ -69,7 +74,7 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
             disabled={busy}
             className="px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold bg-[var(--bg-surface-2)] text-[var(--text-ink)] hover:bg-[var(--bg-surface-3)]"
           >
-            {cancelLabel}
+            {resolvedCancelLabel}
           </button>
           <button
             type="button"
@@ -79,7 +84,7 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
               destructive ? 'btn-danger-outline' : 'btn-brand'
             }`}
           >
-            {busy ? 'Memproses...' : confirmLabel}
+            {busy ? t('common.processing') : resolvedConfirmLabel}
           </button>
         </div>
       </div>

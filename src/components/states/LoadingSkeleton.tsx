@@ -1,4 +1,5 @@
 import React from 'react';
+import { useT } from '../../i18n';
 
 export type LoadingSkeletonVariant =
   | 'dashboard'
@@ -25,9 +26,11 @@ const Block: React.FC<{ className?: string }> = ({ className = '' }) => (
 export const LoadingSkeleton: React.FC<LoadingSkeletonProps> = ({
   variant = 'list',
   count = 4,
-  label = 'Memuat konten...',
+  label,
   className = '',
 }) => {
+  const t = useT();
+  const resolvedLabel = label ?? t('states.loading.default');
   const items = Array.from({ length: count });
 
   return (
@@ -35,10 +38,10 @@ export const LoadingSkeleton: React.FC<LoadingSkeletonProps> = ({
       role="status"
       aria-live="polite"
       aria-busy="true"
-      aria-label={label}
+      aria-label={resolvedLabel}
       className={`space-y-4 ${className}`}
     >
-      <span className="sr-only">{label}</span>
+      <span className="sr-only">{resolvedLabel}</span>
 
       {variant === 'dashboard' && (
         <div className="space-y-5">

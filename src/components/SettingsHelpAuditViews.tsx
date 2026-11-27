@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import { useLMS } from '../context/LMSContext';
 import { useTheme } from '../context/ThemeContext';
+import { useT } from '../i18n';
 import { LanguageCode } from '../types/lms';
 import {
   AdminAccessEntry,
@@ -37,6 +38,7 @@ import {
 } from '../shared/adminCrm';
 import { formatAdminAccessEntryTitle } from '../shared/impersonation';
 import { downloadTextFile } from '../utils/formatters';
+import { LanguageSwitcher } from './LanguageSwitcher';
 import { EmptyState, ErrorState, ForbiddenState, LoadingSkeleton } from './states';
 
 // ==========================================
@@ -55,6 +57,7 @@ export const UserSettingsView: React.FC<{
     pushToast,
   } = useLMS();
   const { theme, setTheme } = useTheme();
+  const t = useT();
   const [name, setName] = useState(authUser?.name ?? '');
   const [language, setLanguage] = useState<LanguageCode>(authUser?.language ?? 'en');
   const [recoveryEmail, setRecoveryEmail] = useState(authUser?.recoveryEmail ?? '');
@@ -263,6 +266,19 @@ export const UserSettingsView: React.FC<{
               placeholder="you@laraslernen.com"
               className="w-full px-3.5 py-2.5 rounded-xl bg-[var(--bg-surface-2)] text-[var(--text-ink)] border border-[var(--border-subtle)] text-sm focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]/40 focus:border-[var(--brand-action)]"
             />
+          </div>
+
+          {/* Interface Language (client-side UI locale, separate from instruction language) */}
+          <div className="pt-4 border-t border-[var(--border-subtle)] flex flex-wrap items-center justify-between gap-3">
+            <div className="max-w-md">
+              <p className="text-xs font-semibold text-[var(--text-ink)]">
+                {t('language.settings.title')}
+              </p>
+              <p className="text-[11px] text-[var(--text-ink-3)] mt-0.5 leading-relaxed">
+                {t('language.settings.description')}
+              </p>
+            </div>
+            <LanguageSwitcher variant="full" id="settings-interface-language" />
           </div>
 
           {/* Workspace Appearance (System / Light / Dark) */}

@@ -1,9 +1,11 @@
 import React from 'react';
 import { AlertCircle, CheckCircle2, Info, X } from 'lucide-react';
 import { useLMS } from '../context/LMSContext';
+import { useT } from '../i18n';
 
 export const ToastContainer: React.FC = () => {
   const { toasts, dismissToast } = useLMS();
+  const t = useT();
   if (toasts.length === 0) return null;
 
   return (
@@ -37,7 +39,7 @@ export const ToastContainer: React.FC = () => {
               type="button"
               onClick={() => dismissToast(toast.id)}
               className="opacity-70 hover:opacity-100 shrink-0"
-              aria-label="Dismiss notification"
+              aria-label={t('toast.dismiss')}
             >
               <X className="w-3.5 h-3.5" />
             </button>

@@ -14,7 +14,9 @@
     "db:generate": "drizzle-kit generate",
     "db:migrate": "tsx server/db/migrate.ts",
     "db:seed": "SEED_DB=true tsx server/db/seed.ts",
-    "admin:create": "tsx scripts/create-admin.ts"
+    "admin:create": "tsx scripts/create-admin.ts",
+    "i18n:check": "tsx scripts/i18n-check.ts",
+    "i18n:scan": "tsx scripts/i18n-scan.ts"
   },
   "dependencies": {
     "@electric-sql/pglite": "^0.6.0",

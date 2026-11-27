@@ -1,5 +1,6 @@
 import React from 'react';
 import { KeyRound, ShieldCheck } from 'lucide-react';
+import { useT } from '../../i18n';
 
 export interface SessionExpiredBannerProps {
   visible?: boolean;
@@ -18,6 +19,7 @@ export const SessionExpiredBanner: React.FC<SessionExpiredBannerProps> = ({
   reauthenticating = false,
   className = '',
 }) => {
+  const t = useT();
   if (!visible) return null;
 
   return (
@@ -32,18 +34,18 @@ export const SessionExpiredBanner: React.FC<SessionExpiredBannerProps> = ({
         </div>
         <div className="min-w-0">
           <p className="text-xs sm:text-sm font-semibold text-[var(--text-ink)]">
-            Sesi masuk Anda sudah berakhir
+            {t('states.sessionExpired.title')}
           </p>
           <p className="text-xs text-[var(--text-ink-2)] mt-0.5 leading-relaxed">
             {draftNote ??
               (hasDraft
-                ? 'Draf dan jawaban yang sudah Anda ketik tetap tersimpan aman di perangkat ini. Masuk kembali untuk memulihkan dan mengirim perubahan.'
-                : 'Masuk kembali untuk melanjutkan aktivitas Anda tanpa kehilangan halaman ini.')}
+                ? t('states.sessionExpired.withDraft')
+                : t('states.sessionExpired.withoutDraft'))}
           </p>
           {hasDraft && (
             <p className="mt-1 inline-flex items-center gap-1 text-[11px] font-medium text-[var(--semantic-success)]">
               <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" />
-              Draf tersimpan lokal
+              {t('states.sessionExpired.draftSavedLocal')}
             </p>
           )}
         </div>
@@ -55,7 +57,9 @@ export const SessionExpiredBanner: React.FC<SessionExpiredBannerProps> = ({
         disabled={reauthenticating}
         className="btn-brand px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold self-start sm:self-center shrink-0 disabled:opacity-60"
       >
-        {reauthenticating ? 'Membuka halaman masuk...' : 'Masuk kembali'}
+        {reauthenticating
+          ? t('states.sessionExpired.reauthenticating')
+          : t('states.sessionExpired.signInAgain')}
       </button>
     </div>
   );

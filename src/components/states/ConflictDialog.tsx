@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, Check, GitMerge, X } from 'lucide-react';
+import { useT } from '../../i18n';
 import {
   ConflictChoice,
   ConflictField,
@@ -19,13 +20,17 @@ export interface ConflictDialogProps {
 
 export const ConflictDialog: React.FC<ConflictDialogProps> = ({
   open,
-  title = 'Perubahan berkonflik ditemukan',
-  description = 'Item ini diperbarui di sesi atau perangkat lain saat Anda mengedit. Pilih versi yang ingin dipertahankan untuk setiap bagian.',
+  title,
+  description,
   fields,
   onCancel,
   onMergeAndSave,
   saving = false,
 }) => {
+  const t = useT();
+  const resolvedTitle = title ?? t('states.conflict.title');
+  const resolvedDescription = description ?? t('states.conflict.description');
+
   const { conflicting, autoMergeable } = useMemo(
     () => partitionConflictFields(fields),
     [fields]
@@ -75,17 +80,17 @@ export const ConflictDialog: React.FC<ConflictDialogProps> = ({
                 id="conflict-dialog-title"
                 className="text-base font-semibold text-[var(--text-ink)]"
               >
-                {title}
+                {resolvedTitle}
               </h2>
               <p className="text-xs text-[var(--text-ink-2)] mt-0.5 leading-relaxed">
-                {description}
+                {resolvedDescription}
               </p>
             </div>
           </div>
           <button
             type="button"
             onClick={onCancel}
-            aria-label="Tutup dialog konflik"
+            aria-label={t('states.conflict.closeAria')}
             className="p-1.5 rounded-lg text-[var(--text-ink-3)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)]"
           >
             <X className="w-4 h-4" />
@@ -100,7 +105,7 @@ export const ConflictDialog: React.FC<ConflictDialogProps> = ({
                 aria-hidden="true"
               />
               <span>
-                {autoMergeable.length} bagian tidak saling bertabrakan dan akan digabungkan otomatis.
+                {t('states.conflict.autoMergeable', { count: autoMergeable.length })}
               </span>
             </div>
           )}
@@ -108,7 +113,7 @@ export const ConflictDialog: React.FC<ConflictDialogProps> = ({
           {conflicting.length > 1 && (
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
               <span className="text-[var(--text-ink-2)] font-medium">
-                Pilihan cepat untuk sisanya:
+                {t('states.conflict.quickChoiceLabel')}
               </span>
               <div className="flex items-center gap-2">
                 <button
@@ -116,14 +121,14 @@ export const ConflictDialog: React.FC<ConflictDialogProps> = ({
                   onClick={() => handleAutoMergeAll('yours')}
                   className="px-2.5 py-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-[var(--text-ink)] hover:bg-[var(--bg-surface-3)] font-medium"
                 >
-                  Pilih semua versi Anda
+                  {t('states.conflict.pickAllYours')}
                 </button>
                 <button
                   type="button"
                   onClick={() => handleAutoMergeAll('theirs')}
                   className="px-2.5 py-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-[var(--text-ink)] hover:bg-[var(--bg-surface-3)] font-medium"
                 >
-                  Pilih semua versi terbaru
+                  {t('states.conflict.pickAllTheirs')}
                 </button>
               </div>
             </div>
@@ -131,7 +136,7 @@ export const ConflictDialog: React.FC<ConflictDialogProps> = ({
 
           {conflicting.length === 0 ? (
             <p className="text-sm text-[var(--text-ink-2)]">
-              Semua perubahan dapat digabungkan otomatis tanpa konflik manual.
+              {t('states.conflict.noManualConflicts')}
             </p>
           ) : (
             <div className="space-y-3">
@@ -160,17 +165,17 @@ export const ConflictDialog: React.FC<ConflictDialogProps> = ({
                       >
                         <div className="flex items-center justify-between gap-2 mb-1">
                           <span className="text-[11px] font-semibold text-[var(--brand-text)]">
-                            Versi Anda
+                            {t('states.conflict.yourVersion')}
                           </span>
                           {picked === 'yours' && (
                             <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[var(--brand-text)]">
                               <Check className="w-3.5 h-3.5" aria-hidden="true" />
-                              Dipilih
+                              {t('common.selected')}
                             </span>
                           )}
                         </div>
                         <p className="text-xs text-[var(--text-ink)] whitespace-pre-wrap break-words">
-                          {field.yours || '(Kosong)'}
+                          {field.yours || t('common.emptyValue')}
                         </p>
                       </button>
 
@@ -188,17 +193,17 @@ export const ConflictDialog: React.FC<ConflictDialogProps> = ({
                       >
                         <div className="flex items-center justify-between gap-2 mb-1">
                           <span className="text-[11px] font-semibold text-[var(--semantic-info)]">
-                            Versi terbaru di server
+                            {t('states.conflict.serverVersion')}
                           </span>
                           {picked === 'theirs' && (
                             <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[var(--semantic-info)]">
                               <Check className="w-3.5 h-3.5" aria-hidden="true" />
-                              Dipilih
+                              {t('common.selected')}
                             </span>
                           )}
                         </div>
                         <p className="text-xs text-[var(--text-ink)] whitespace-pre-wrap break-words">
-                          {field.theirs || '(Kosong)'}
+                          {field.theirs || t('common.emptyValue')}
                         </p>
                       </button>
                     </div>
@@ -215,7 +220,7 @@ export const ConflictDialog: React.FC<ConflictDialogProps> = ({
             onClick={onCancel}
             className="px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold bg-[var(--bg-surface-2)] text-[var(--text-ink)] hover:bg-[var(--bg-surface-3)]"
           >
-            Batal
+            {t('common.cancel')}
           </button>
           <button
             type="button"
@@ -224,7 +229,7 @@ export const ConflictDialog: React.FC<ConflictDialogProps> = ({
             className="btn-brand px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold inline-flex items-center gap-2 disabled:opacity-60"
           >
             <GitMerge className="w-4 h-4" aria-hidden="true" />
-            {saving ? 'Menyimpan...' : 'Gabungkan dan simpan'}
+            {saving ? t('common.saving') : t('states.conflict.mergeAndSave')}
           </button>
         </div>
       </div>

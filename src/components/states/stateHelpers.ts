@@ -1,4 +1,5 @@
 import type { ApiErrorCode } from '../../data/api/types';
+import { t as defaultT, type TranslateFn } from '../../i18n';
 
 export type ErrorCopyKind =
   | 'offline'
@@ -62,16 +63,26 @@ export function computeRetryDelayMs(
 }
 
 /**
- * Formats milliseconds into plain Indonesian duration text (no raw ms or error codes).
+ * Formats milliseconds into localized plain duration text (no raw ms or error codes).
  */
-export function formatRetryAfterIndonesian(ms: number): string {
-  if (!Number.isFinite(ms) || ms <= 0) return 'beberapa saat';
+export function formatRetryAfter(ms: number, tFn: TranslateFn = defaultT): string {
+  if (!Number.isFinite(ms) || ms <= 0) return tFn('states.retryAfter.moments');
   const seconds = Math.max(1, Math.ceil(ms / 1000));
   if (seconds < 60) {
-    return `${seconds} detik`;
+    return tFn('states.retryAfter.seconds', { count: seconds });
   }
   const minutes = Math.ceil(seconds / 60);
-  return `${minutes} menit`;
+  return tFn('states.retryAfter.minutes', { count: minutes });
+}
+
+/**
+ * Backwards-compatible alias for `formatRetryAfter`.
+ */
+export function formatRetryAfterIndonesian(
+  ms: number,
+  tFn: TranslateFn = defaultT
+): string {
+  return formatRetryAfter(ms, tFn);
 }
 
 function detectCodeFromError(error: unknown): { code: ApiErrorCode; retryAfterMs?: number } {
@@ -118,9 +129,13 @@ function detectCodeFromError(error: unknown): { code: ApiErrorCode; retryAfterMs
 }
 
 /**
- * Maps an error into plain Indonesian copy with no raw error codes or HTTP numbers.
+ * Maps an error into plain localized copy with no raw error codes or HTTP numbers.
  */
-export function getErrorCopy(error: unknown, contextLabel?: string): ErrorCopyResult {
+export function getErrorCopy(
+  error: unknown,
+  contextLabel?: string,
+  tFn: TranslateFn = defaultT
+): ErrorCopyResult {
   const { code, retryAfterMs } = detectCodeFromError(error);
   const subject = contextLabel?.trim();
 
@@ -129,70 +144,69 @@ export function getErrorCopy(error: unknown, contextLabel?: string): ErrorCopyRe
     case 'NETWORK_ERROR':
       return {
         kind: 'offline',
-        title: 'Koneksi internet terputus',
-        description:
-          'Periksa jaringan Wi-Fi atau seluler Anda, lalu coba lagi. Perubahan yang belum terkirim tetap aman.',
-        actionLabel: 'Coba lagi',
+        title: tFn('states.error.offline.title'),
+        description: tFn('states.error.offline.description'),
+        actionLabel: tFn('common.retry'),
         retryAfterMs,
       };
     case 'UNAUTHORIZED':
       return {
         kind: 'expired',
-        title: 'Sesi Anda telah berakhir',
-        description:
-          'Silakan masuk kembali untuk melanjutkan. Pekerjaan yang sudah Anda ketik tetap tersimpan di perangkat.',
-        actionLabel: 'Masuk kembali',
+        title: tFn('states.error.expired.title'),
+        description: tFn('states.error.expired.description'),
+        actionLabel: tFn('states.sessionExpired.signInAgain'),
         retryAfterMs,
       };
     case 'FORBIDDEN':
       return {
         kind: 'forbidden',
-        title: 'Anda tidak memiliki akses ke halaman ini',
-        description:
-          'Fitur atau data ini hanya dapat dibuka oleh akun dengan peran yang sesuai. Kembali ke beranda atau hubungi dosen pengampu.',
-        actionLabel: 'Kembali ke Beranda',
+        title: tFn('states.error.forbidden.title'),
+        description: tFn('states.error.forbidden.description'),
+        actionLabel: tFn('common.backToHome'),
       };
     case 'NOT_FOUND':
       return {
         kind: 'not_found',
-        title: subject ? `${subject} tidak ditemukan` : 'Data tidak ditemukan',
-        description:
-          'Konten yang Anda cari mungkin telah dihapus, dipindahkan, atau tautannya sudah tidak berlaku.',
-        actionLabel: 'Kembali ke Beranda',
+        title: subject
+          ? tFn('states.error.notFound.titleWithSubject', { subject })
+          : tFn('states.error.notFound.title'),
+        description: tFn('states.error.notFound.description'),
+        actionLabel: tFn('common.backToHome'),
       };
     case 'RATE_LIMITED': {
-      const waitText = retryAfterMs ? formatRetryAfterIndonesian(retryAfterMs) : 'beberapa saat';
+      const waitText = retryAfterMs
+        ? formatRetryAfter(retryAfterMs, tFn)
+        : tFn('states.retryAfter.moments');
       return {
         kind: 'rate_limited',
-        title: 'Terlalu banyak permintaan dalam waktu singkat',
-        description: `Tunggu ${waitText} sebelum mencoba lagi agar layanan tetap responsif.`,
-        actionLabel: 'Coba lagi',
+        title: tFn('states.error.rateLimited.title'),
+        description: tFn('states.error.rateLimited.description', { duration: waitText }),
+        actionLabel: tFn('common.retry'),
         retryAfterMs,
       };
     }
     case 'CONFLICT':
       return {
         kind: 'conflict',
-        title: 'Perubahan berkonflik dengan versi terbaru',
-        description:
-          'Data ini baru saja diperbarui dari perangkat atau tab lain. Bandingkan kedua versi sebelum menyimpan.',
-        actionLabel: 'Tinjau perbedaan',
+        title: tFn('states.error.conflict.title'),
+        description: tFn('states.error.conflict.description'),
+        actionLabel: tFn('states.error.conflict.action'),
       };
     case 'VALIDATION_ERROR':
       return {
         kind: 'validation',
-        title: 'Periksa kembali isian Anda',
-        description:
-          'Masih ada data yang belum sesuai atau melewati batas panjang yang diperbolehkan. Perbaiki isian yang ditandai lalu simpan ulang.',
-        actionLabel: 'Perbaiki isian',
+        title: tFn('states.error.validation.title'),
+        description: tFn('states.error.validation.description'),
+        actionLabel: tFn('states.error.validation.action'),
       };
     default:
       return {
         kind: 'server',
-        title: subject ? `Gagal memuat ${subject}` : 'Terjadi kendala saat memuat data',
-        description:
-          'Layanan sedang mengalami gangguan sementara. Tunggu sejenak lalu tekan tombol di bawah untuk mencoba lagi.',
-        actionLabel: 'Coba lagi',
+        title: subject
+          ? tFn('states.error.server.titleWithSubject', { subject })
+          : tFn('states.error.server.title'),
+        description: tFn('states.error.server.description'),
+        actionLabel: tFn('common.retry'),
         retryAfterMs,
       };
   }
@@ -200,13 +214,14 @@ export function getErrorCopy(error: unknown, contextLabel?: string): ErrorCopyRe
 
 export function getSaveStatusCopy(
   status: SaveStatusKind,
-  pendingCount = 0
+  pendingCount = 0,
+  tFn: TranslateFn = defaultT
 ): SaveStatusCopy {
   switch (status) {
     case 'saving':
       return {
-        label: 'Menyimpan...',
-        ariaLabel: 'Sedang menyimpan perubahan',
+        label: tFn('states.saveStatus.saving.label'),
+        ariaLabel: tFn('states.saveStatus.saving.aria'),
         tone: 'info',
         showRetry: false,
       };
@@ -214,34 +229,34 @@ export function getSaveStatusCopy(
       return {
         label:
           pendingCount > 0
-            ? `Menunggu koneksi (${pendingCount})`
-            : 'Menunggu koneksi',
+            ? tFn('states.saveStatus.offline.labelWithCount', { count: pendingCount })
+            : tFn('states.saveStatus.offline.label'),
         ariaLabel:
           pendingCount > 0
-            ? `Menunggu koneksi internet, ${pendingCount} perubahan dalam antrean`
-            : 'Menunggu koneksi internet',
+            ? tFn('states.saveStatus.offline.ariaWithCount', { count: pendingCount })
+            : tFn('states.saveStatus.offline.aria'),
         tone: 'warning',
         showRetry: true,
       };
     case 'unsaved':
       return {
-        label: 'Belum tersimpan',
-        ariaLabel: 'Perubahan belum tersimpan',
+        label: tFn('states.saveStatus.unsaved.label'),
+        ariaLabel: tFn('states.saveStatus.unsaved.aria'),
         tone: 'warning',
         showRetry: true,
       };
     case 'error':
       return {
-        label: 'Belum tersimpan',
-        ariaLabel: 'Gagal menyimpan perubahan, coba lagi',
+        label: tFn('states.saveStatus.error.label'),
+        ariaLabel: tFn('states.saveStatus.error.aria'),
         tone: 'danger',
         showRetry: true,
       };
     case 'saved':
     default:
       return {
-        label: 'Tersimpan',
-        ariaLabel: 'Semua perubahan tersimpan',
+        label: tFn('states.saveStatus.saved.label'),
+        ariaLabel: tFn('states.saveStatus.saved.aria'),
         tone: 'success',
         showRetry: false,
       };

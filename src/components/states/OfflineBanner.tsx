@@ -1,5 +1,6 @@
 import React from 'react';
 import { RefreshCw, WifiOff } from 'lucide-react';
+import { useT } from '../../i18n';
 
 export interface OfflineBannerProps {
   visible?: boolean;
@@ -18,13 +19,14 @@ export const OfflineBanner: React.FC<OfflineBannerProps> = ({
   message,
   className = '',
 }) => {
+  const t = useT();
   if (!visible) return null;
 
   const summary =
     message ??
     (queuedCount > 0
-      ? `Anda sedang offline. ${queuedCount} perubahan tersimpan di perangkat dan menunggu dikirim.`
-      : 'Anda sedang offline. Pekerjaan yang sudah diketik tetap tersimpan di perangkat ini.');
+      ? t('states.offline.summaryQueued', { count: queuedCount })
+      : t('states.offline.summaryEmpty'));
 
   return (
     <div
@@ -38,10 +40,10 @@ export const OfflineBanner: React.FC<OfflineBannerProps> = ({
         </div>
         <div className="min-w-0">
           <p className="text-xs sm:text-sm font-semibold text-[var(--text-ink)]">
-            Koneksi terputus
+            {t('states.offline.title')}
             {queuedCount > 0 && (
               <span className="ml-2 inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-[var(--bg-surface)] text-[var(--semantic-warning)] border border-[var(--semantic-warning)]/30 tabular-nums">
-                {queuedCount} menunggu
+                {t('states.offline.waitingBadge', { count: queuedCount })}
               </span>
             )}
           </p>
@@ -62,7 +64,7 @@ export const OfflineBanner: React.FC<OfflineBannerProps> = ({
             className={`w-3.5 h-3.5 ${retrying ? 'animate-spin' : ''}`}
             aria-hidden="true"
           />
-          {retrying ? 'Mengirim ulang...' : 'Coba kirim sekarang'}
+          {retrying ? t('states.offline.retrying') : t('states.offline.retryNow')}
         </button>
       )}
     </div>
