@@ -309,7 +309,11 @@ export const AdminErrorsView: React.FC<AdminErrorsViewProps> = ({
   const closeDrawer = () => {
     setSelectedId(null);
     if (typeof window !== 'undefined' && window.location.hash.startsWith('#/admin/galat/')) {
-      window.history.replaceState({}, '', `${window.location.pathname}${window.location.search}`);
+      window.history.replaceState(
+        window.history.state,
+        '',
+        `${window.location.pathname}${window.location.search}`
+      );
     }
   };
 
@@ -319,7 +323,7 @@ export const AdminErrorsView: React.FC<AdminErrorsViewProps> = ({
       const targetHash = `#/admin/galat/${encodeURIComponent(id)}`;
       if (window.location.hash !== targetHash) {
         window.history.replaceState(
-          {},
+          window.history.state,
           '',
           `${window.location.pathname}${window.location.search}${targetHash}`
         );

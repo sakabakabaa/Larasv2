@@ -35,7 +35,25 @@ import {
   ToastMessage,
   UserRole,
 } from '../types/lms';
-import { resolvePathDeepLink, resolveRouteRedirect } from '../shared/navigation';
+import { resolvePathDeepLink, resolveRouteRedirect, type NavUserRole } from '../shared/navigation';
+import {
+  canGoBackInHistory,
+  createEntryKey,
+  createHistoryState,
+  createScrollPositionStore,
+  getCurrentEntry,
+  getPreviousRoute,
+  isLarasHistoryState,
+  isSameRoute,
+  pushOrReplaceHistory,
+  resetHistory,
+  resolveBack,
+  routeToPath,
+  syncHistoryToPop,
+  type HistoryStackState,
+  type LarasHistoryState,
+  type ScrollPositionStore,
+} from '../shared/navigationHistory';
 import { isStepUpValid, shouldAutoOpenWelcomeTour } from '../shared/impersonation';
 import { formatApiErrorForToast } from '../shared/errorScrubbing';
 import { t } from '../i18n/store';
@@ -141,6 +159,31 @@ interface WorkspacePayload {
   remindedKeys: Record<string, boolean>;
 }
 
+export interface NavigationGuard {
+  isDirty: () => boolean;
+  confirmLeave?: () => Promise<boolean>;
+}
+
+function buildBrowserUrlForRoute(targetRoute: ActiveRoute): string {
+  const path = routeToPath(targetRoute);
+  if (typeof window === 'undefined') return path;
+  try {
+    const currentParams = new URLSearchParams(window.location.search);
+    const mockParam = currentParams.get('mock');
+    if (mockParam !== null) {
+      const qIdx = path.indexOf('?');
+      const base = qIdx >= 0 ? path.slice(0, qIdx) : path;
+      const sp = new URLSearchParams(qIdx >= 0 ? path.slice(qIdx) : '');
+      sp.set('mock', mockParam);
+      const qs = sp.toString();
+      return qs ? `${base}?${qs}` : base;
+    }
+  } catch {
+    // ignore URL parse error
+  }
+  return path;
+}
+
 interface LMSContextValue {
   // Auth & Session
   authUser: AuthUser | null;
@@ -187,7 +230,11 @@ interface LMSContextValue {
 
   // Navigation & Search
   route: ActiveRoute;
-  navigate: (route: LegacyRoute) => void;
+  navigate: (route: LegacyRoute, opts?: { replace?: boolean }) => void;
+  goBack: (fallback: LegacyRoute) => void;
+  canGoBack: boolean;
+  previousRoute: ActiveRoute | undefined;
+  registerNavigationGuard: (guard: NavigationGuard | null) => () => void;
   searchOpen: boolean;
   setSearchOpen: (open: boolean) => void;
   assistantOpen: boolean;
@@ -546,6 +593,123 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, [reportApiError]);
 
   const [route, setRoute] = useState<ActiveRoute>({ view: 'login' });
+  const historyStackRef = useRef<HistoryStackState>(createHistoryState({ view: 'login' }));
+  const didInitHistoryRef = useRef(false);
+  const [historyMeta, setHistoryMeta] = useState<{
+    canGoBack: boolean;
+    previousRoute: ActiveRoute | undefined;
+  }>({ canGoBack: false, previousRoute: undefined });
+  const scrollStoreRef = useRef<ScrollPositionStore | null>(null);
+  if (!scrollStoreRef.current) {
+    let storage: Storage | null = null;
+    try {
+      storage = typeof window !== 'undefined' ? window.sessionStorage : null;
+    } catch {
+      storage = null;
+    }
+    scrollStoreRef.current = createScrollPositionStore(storage);
+  }
+  const navigationGuardRef = useRef<NavigationGuard | null>(null);
+  const guardPromptInFlightRef = useRef(false);
+
+  const syncHistoryMeta = useCallback((stack: HistoryStackState) => {
+    historyStackRef.current = stack;
+    setHistoryMeta({
+      canGoBack: canGoBackInHistory(stack),
+      previousRoute: getPreviousRoute(stack),
+    });
+  }, []);
+
+  const resetRouteHistory = useCallback(
+    (targetRoute: ActiveRoute, opts?: { preserveCurrentUrl?: boolean }) => {
+      const freshRoute: ActiveRoute = { ...targetRoute };
+      const nextStack = resetHistory(freshRoute);
+      const entry = nextStack.entries[0];
+      syncHistoryMeta(nextStack);
+      setRoute(freshRoute);
+      scrollStoreRef.current?.clear();
+      if (typeof window !== 'undefined') {
+        const statePayload: LarasHistoryState = {
+          larasRoute: freshRoute,
+          idx: 0,
+          key: entry.key,
+        };
+        const targetUrl = opts?.preserveCurrentUrl
+          ? `${window.location.pathname}${window.location.search}${window.location.hash}`
+          : buildBrowserUrlForRoute(freshRoute);
+        try {
+          window.history.replaceState(statePayload, '', targetUrl);
+        } catch {
+          // ignore history errors in restricted environments
+        }
+      }
+    },
+    [syncHistoryMeta]
+  );
+
+  const registerNavigationGuard = useCallback((guard: NavigationGuard | null) => {
+    navigationGuardRef.current = guard;
+    return () => {
+      if (navigationGuardRef.current === guard) {
+        navigationGuardRef.current = null;
+      }
+    };
+  }, []);
+
+  const confirmLeaveIfDirty = useCallback(async (): Promise<boolean> => {
+    const guard = navigationGuardRef.current;
+    if (!guard || !guard.isDirty()) return true;
+    if (guardPromptInFlightRef.current) return false;
+    guardPromptInFlightRef.current = true;
+    try {
+      if (guard.confirmLeave) {
+        return await guard.confirmLeave();
+      }
+      if (typeof window !== 'undefined' && typeof window.confirm === 'function') {
+        return window.confirm(t('builder.leaveGuard.description'));
+      }
+      return true;
+    } finally {
+      guardPromptInFlightRef.current = false;
+    }
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    let prevRestoration: ScrollRestoration | undefined;
+    try {
+      if ('scrollRestoration' in window.history) {
+        prevRestoration = window.history.scrollRestoration;
+        window.history.scrollRestoration = 'manual';
+      }
+    } catch {
+      // ignore
+    }
+    let rafId: number | null = null;
+    const onScroll = () => {
+      if (rafId !== null) return;
+      rafId = window.requestAnimationFrame(() => {
+        rafId = null;
+        const currentEntry = getCurrentEntry(historyStackRef.current);
+        if (currentEntry) {
+          scrollStoreRef.current?.save(currentEntry.key, window.scrollY);
+        }
+      });
+    };
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => {
+      window.removeEventListener('scroll', onScroll);
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+      try {
+        if (prevRestoration && 'scrollRestoration' in window.history) {
+          window.history.scrollRestoration = prevRestoration;
+        }
+      } catch {
+        // ignore
+      }
+    };
+  }, []);
+
   const [searchOpen, setSearchOpen] = useState(false);
   const [assistantOpen, setAssistantOpen] = useState(false);
   const [tourOpen, setTourOpen] = useState(false);
@@ -752,7 +916,8 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
       if (data.authenticated && data.user) {
         clientErrorReporter.setAuthenticated(true);
-        if ((authUserIdRef.current && authUserIdRef.current !== data.user.id) || impChanged) {
+        const userChanged = Boolean(authUserIdRef.current && authUserIdRef.current !== data.user.id);
+        if (userChanged || impChanged) {
           swrCache.clear();
           clearGuestSupportSessionStorage();
           clearDomainState();
@@ -770,23 +935,33 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         if (data.user.mustChangePassword) {
           clearDomainState();
         } else {
-          const deep = resolvePathDeepLink(
-            window.location.pathname,
-            window.location.search,
-            data.user.role,
-            window.location.hash
-          );
-          if (deep) {
-            setRoute(deep.route);
-            if (deep.openAssistantPanel) setAssistantOpen(true);
+          const shouldReset = !didInitHistoryRef.current || userChanged || impChanged;
+          didInitHistoryRef.current = true;
+          if (shouldReset) {
+            const deep = resolvePathDeepLink(
+              window.location.pathname,
+              window.location.search,
+              data.user.role,
+              window.location.hash
+            );
+            if (deep && deep.route.view !== 'login') {
+              resetRouteHistory(deep.route);
+              if (deep.openAssistantPanel) setAssistantOpen(true);
+            } else {
+              resetRouteHistory({ view: 'beranda' });
+            }
           } else {
-            setRoute((prev) => (prev.view === 'login' ? { view: 'beranda' } : prev));
+            const currentEntry = getCurrentEntry(historyStackRef.current);
+            if (!currentEntry || currentEntry.route.view === 'login') {
+              resetRouteHistory({ view: 'beranda' });
+            }
           }
           setWorkspaceLoading(true);
           setAuthLoading(false);
           void refreshWorkspace();
         }
       } else {
+        const hadAuthedUser = Boolean(authUserIdRef.current);
         clientErrorReporter.setAuthenticated(false);
         clientErrorReporter.reset();
         authUserIdRef.current = null;
@@ -800,6 +975,11 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setSessionExpiresAt(null);
         setMemoryToken(null);
         clearDomainState();
+        if (hadAuthedUser) {
+          navigationGuardRef.current = null;
+          didInitHistoryRef.current = false;
+          resetRouteHistory({ view: 'login' });
+        }
       }
     } catch {
       clientErrorReporter.setAuthenticated(false);
@@ -816,7 +996,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     } finally {
       setAuthLoading(false);
     }
-  }, [clearDomainState, pushToast, refreshWorkspace]);
+  }, [clearDomainState, pushToast, refreshWorkspace, resetRouteHistory]);
 
   // Global handler for 409 IMPERSONATION_EXPIRED and 403 IMPERSONATION_READ_ONLY
   const lastReadOnlyToastAtRef = useRef(0);
@@ -844,14 +1024,18 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         pushToast(t('impersonation.error.ended'), 'error');
         broadcastImpersonationChange('expired', null, null);
         void refreshSession().finally(() => {
-          setRoute((prev) => (prev.view === 'login' ? prev : { view: 'pengguna' }));
+          navigationGuardRef.current = null;
+          const currentEntry = getCurrentEntry(historyStackRef.current);
+          if (!currentEntry || currentEntry.route.view !== 'login') {
+            resetRouteHistory({ view: 'pengguna' });
+          }
           window.setTimeout(() => {
             handlingImpExpiredRef.current = false;
           }, 800);
         });
       }
     });
-  }, [clearDomainState, pushToast, refreshSession]);
+  }, [clearDomainState, pushToast, refreshSession, resetRouteHistory]);
 
   // Initial session load + URL token handling (?tugas=<token>, ?reset=<token>, ?verifyEmail=<token>, ?view=login)
   useEffect(() => {
@@ -874,14 +1058,14 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           params.delete('verifyEmail');
           const nextSearch = params.toString();
           const cleanUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ''}${window.location.hash}`;
-          window.history.replaceState({}, '', cleanUrl);
+          window.history.replaceState(window.history.state, '', cleanUrl);
         }
       }
 
       await refreshSession();
 
       if (resetTok) {
-        setRoute({ view: 'login', resetToken: resetTok });
+        resetRouteHistory({ view: 'login', resetToken: resetTok });
       } else if (tugasTok) {
         try {
           const pub = unwrapResult(await api.assignments.getPublicByToken(tugasTok));
@@ -893,17 +1077,20 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           setAssignments((prev) =>
             prev.some((a) => a.id === pub.assignment.id) ? prev : [...prev, pub.assignment]
           );
-          setRoute({
-            view: 'assignment',
-            courseId: pub.assignment.courseId,
-            assignmentId: pub.assignment.id,
-            viaToken: true,
-          });
+          resetRouteHistory(
+            {
+              view: 'assignment',
+              courseId: pub.assignment.courseId,
+              assignmentId: pub.assignment.id,
+              viaToken: true,
+            },
+            { preserveCurrentUrl: true }
+          );
         } catch {
           pushToast(t('lms.toast.assignmentLinkInvalid'), 'error');
         }
       } else if (viewParam === 'login') {
-        setRoute({ view: 'login' });
+        resetRouteHistory({ view: 'login' });
       }
     };
 
@@ -929,7 +1116,9 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setChatOpen(false);
         setOpenChatThreadId(null);
         clearDomainState();
-        setRoute({ view: 'login' });
+        navigationGuardRef.current = null;
+        didInitHistoryRef.current = false;
+        resetRouteHistory({ view: 'login' });
         return;
       }
 
@@ -939,6 +1128,8 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         swrCache.clear();
         clearGuestSupportSessionStorage();
         authUserIdRef.current = null;
+        didInitHistoryRef.current = false;
+        navigationGuardRef.current = null;
         setAuthUser(null);
         setSessionExpiresAt(null);
         setMemoryToken(null);
@@ -953,6 +1144,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       swrCache.clear();
       clearGuestSupportSessionStorage();
       clearDomainState();
+      navigationGuardRef.current = null;
       setChatOpen(false);
       setOpenChatThreadId(null);
       setSearchOpen(false);
@@ -963,9 +1155,9 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
       void refreshSession().then(() => {
         if (ev.type === 'start' || ev.type === 'upgrade') {
-          setRoute({ view: 'beranda' });
+          resetRouteHistory({ view: 'beranda' });
         } else if (ev.type === 'stop' || ev.type === 'expired') {
-          setRoute({ view: 'pengguna' });
+          resetRouteHistory({ view: 'pengguna' });
         }
       });
     });
@@ -975,31 +1167,13 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       unsubAuth();
       unsubImp();
     };
-  }, [clearDomainState, pushToast, refreshSession]);
+  }, [clearDomainState, pushToast, refreshSession, resetRouteHistory]);
 
   useEffect(() => {
     if (authUser?.role === 'admin' && !authUser.mustChangePassword) {
       refreshSupportUnread();
     }
   }, [authUser, refreshSupportUnread]);
-
-  useEffect(() => {
-    if (typeof window === 'undefined' || !authUser || authUser.mustChangePassword) return;
-    const onHashChange = () => {
-      if (!window.location.hash.startsWith('#/')) return;
-      const deep = resolvePathDeepLink(
-        window.location.pathname,
-        window.location.search,
-        authUser.role,
-        window.location.hash
-      );
-      if (deep && deep.route.view !== 'login') {
-        setRoute({ ...deep.route });
-      }
-    };
-    window.addEventListener('hashchange', onHashChange);
-    return () => window.removeEventListener('hashchange', onHashChange);
-  }, [authUser]);
 
   const login = useCallback(
     async (identifier: string, password: string) => {
@@ -1034,10 +1208,12 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       } else {
         await refreshWorkspace();
         if (shouldAutoOpenWelcomeTour({ user: data.user, impersonation: null })) setTourOpen(true);
+        navigationGuardRef.current = null;
+        didInitHistoryRef.current = true;
         const next = new URLSearchParams(window.location.search).get('next');
         const liveMatch = next?.match(/^\/app\/kelas-terjadwal\/([^/?#]+)\/([^/?#]+)/);
         if (liveMatch) {
-          setRoute({
+          resetRouteHistory({
             view: 'live_class',
             courseId: decodeURIComponent(liveMatch[1]),
             sessionId: decodeURIComponent(liveMatch[2]),
@@ -1050,16 +1226,16 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             window.location.hash
           );
           if (deep && deep.route.view !== 'login') {
-            setRoute(deep.route);
+            resetRouteHistory(deep.route);
             if (deep.openAssistantPanel) setAssistantOpen(true);
           } else {
-            setRoute({ view: 'beranda' });
+            resetRouteHistory({ view: 'beranda' });
           }
         }
       }
       pushToast(t('lms.toast.welcomeBack', { name: data.user.name }), 'success');
     },
-    [clearDomainState, pushToast, refreshWorkspace]
+    [clearDomainState, pushToast, refreshWorkspace, resetRouteHistory]
   );
 
   const bootstrapWorkspace = useCallback(
@@ -1088,11 +1264,13 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       } else {
         await refreshWorkspace();
         if (shouldAutoOpenWelcomeTour({ user: data.user, impersonation: null })) setTourOpen(true);
-        setRoute({ view: 'beranda' });
+        navigationGuardRef.current = null;
+        didInitHistoryRef.current = true;
+        resetRouteHistory({ view: 'beranda' });
       }
       pushToast(t('lms.toast.workspaceInitialized', { name: data.user.name }), 'success');
     },
-    [clearDomainState, pushToast, refreshWorkspace]
+    [clearDomainState, pushToast, refreshWorkspace, resetRouteHistory]
   );
 
   const logout = useCallback(async () => {
@@ -1117,9 +1295,11 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setOpenChatThreadId(null);
     clearDomainState();
     broadcastAuthChange('logout', null);
-    setRoute({ view: 'login' });
+    navigationGuardRef.current = null;
+    didInitHistoryRef.current = false;
+    resetRouteHistory({ view: 'login' });
     pushToast(t('lms.toast.signedOut'), 'info');
-  }, [clearDomainState, pushToast]);
+  }, [clearDomainState, pushToast, resetRouteHistory]);
 
   const verifyStepUp = useCallback(async (password: string): Promise<StepUpResponse> => {
     const res = unwrapResult(await api.admin.stepUp(password, generateRequestId()));
@@ -1175,8 +1355,9 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setChatOpen(false);
       setOpenChatThreadId(null);
       broadcastImpersonationChange('start', res.user.id, res.impersonation.mode);
+      navigationGuardRef.current = null;
       if (!res.user.mustChangePassword) {
-        setRoute({ view: 'beranda' });
+        resetRouteHistory({ view: 'beranda' });
         await refreshWorkspace();
       }
       pushToast(
@@ -1191,7 +1372,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       );
       return res;
     },
-    [clearDomainState, pushToast, refreshWorkspace]
+    [clearDomainState, pushToast, refreshWorkspace, resetRouteHistory]
   );
 
   const upgradeImpersonation = useCallback(
@@ -1241,12 +1422,13 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setChatOpen(false);
       setOpenChatThreadId(null);
       broadcastImpersonationChange('stop', null, null);
-      setRoute({ view: 'pengguna' });
+      navigationGuardRef.current = null;
+      resetRouteHistory({ view: 'pengguna' });
       await refreshWorkspace();
       pushToast(t('lms.toast.impersonationStopped'), 'info');
       return res;
     },
-    [clearDomainState, pushToast, refreshWorkspace]
+    [clearDomainState, pushToast, refreshWorkspace, resetRouteHistory]
   );
 
   const changePassword = useCallback(
@@ -1260,11 +1442,11 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       pushToast(t('lms.toast.passwordUpdated'), 'success');
       if (wasForced && !data.user.mustChangePassword) {
         await refreshWorkspace();
-        setRoute({ view: 'beranda' });
+        resetRouteHistory({ view: 'beranda' });
         broadcastAuthChange('refresh', data.user.id);
       }
     },
-    [authUser?.mustChangePassword, pushToast, refreshWorkspace]
+    [authUser?.mustChangePassword, pushToast, refreshWorkspace, resetRouteHistory]
   );
 
   const submitRecoveryEmail = useCallback(
@@ -1344,42 +1526,258 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [role]
   );
 
-  const navigate = useCallback(
-    (next: LegacyRoute) => {
+  const commitNavigation = useCallback(
+    (next: LegacyRoute, opts?: { replace?: boolean }) => {
       const resolved = resolveRouteRedirect(next, role);
-      // Fresh object on every navigation: nav specs reuse constant route objects, and
-      // views that re-sync local state on navigation need to see a new identity.
-      setRoute({ ...resolved.route });
+      const freshRoute: ActiveRoute = { ...resolved.route };
+
       if (typeof window !== 'undefined') {
-        if (resolved.route.view === 'admin_user') {
-          const targetHash = `#/admin/pengguna/${encodeURIComponent(resolved.route.userId)}`;
-          if (window.location.hash !== targetHash) {
-            window.history.replaceState({}, '', `${window.location.pathname}${window.location.search}${targetHash}`);
-          }
-        } else if (resolved.route.view === 'dukungan' && resolved.route.ticketRef) {
-          const targetHash = `#/admin/dukungan/${encodeURIComponent(resolved.route.ticketRef)}`;
-          if (window.location.hash !== targetHash) {
-            window.history.replaceState({}, '', `${window.location.pathname}${window.location.search}${targetHash}`);
-          }
-        } else if (resolved.route.view === 'galat' && resolved.route.errorId) {
-          const targetHash = `#/admin/galat/${encodeURIComponent(resolved.route.errorId)}`;
-          if (window.location.hash !== targetHash) {
-            window.history.replaceState({}, '', `${window.location.pathname}${window.location.search}${targetHash}`);
-          }
-        } else if (window.location.hash.startsWith('#/admin/')) {
-          window.history.replaceState({}, '', `${window.location.pathname}${window.location.search}`);
+        const currentEntry = getCurrentEntry(historyStackRef.current);
+        if (currentEntry) {
+          scrollStoreRef.current?.save(currentEntry.key, window.scrollY);
         }
       }
+
+      const transition = pushOrReplaceHistory(historyStackRef.current, freshRoute, {
+        replace: opts?.replace,
+      });
+      syncHistoryMeta(transition.state);
+
+      // Fresh object on every navigation: nav specs reuse constant route objects, and
+      // views that re-sync local state on navigation need to see a new identity.
+      setRoute(freshRoute);
+
+      if (typeof window !== 'undefined') {
+        const statePayload: LarasHistoryState = {
+          larasRoute: freshRoute,
+          idx: transition.idx,
+          key: transition.entry.key,
+        };
+        const targetUrl = buildBrowserUrlForRoute(freshRoute);
+        try {
+          if (transition.mode === 'replace') {
+            window.history.replaceState(statePayload, '', targetUrl);
+          } else {
+            window.history.pushState(statePayload, '', targetUrl);
+          }
+        } catch {
+          // ignore history errors in restricted environments
+        }
+      }
+
       if (resolved.openAssistantPanel) {
         setAssistantOpen(true);
       }
       if (resolved.route.view === 'course' && role === 'mahasiswa') {
         void markCourseAnnouncementsRead(resolved.route.courseId);
       }
-      window.scrollTo({ top: 0, behavior: 'auto' });
+      if (typeof window !== 'undefined') {
+        window.scrollTo({ top: 0, behavior: 'auto' });
+      }
     },
-    [role, markCourseAnnouncementsRead]
+    [role, markCourseAnnouncementsRead, syncHistoryMeta]
   );
+
+  const navigate = useCallback(
+    (next: LegacyRoute, opts?: { replace?: boolean }) => {
+      const resolved = resolveRouteRedirect(next, role);
+      const currentEntry = getCurrentEntry(historyStackRef.current);
+      const leavingDirtyView =
+        Boolean(navigationGuardRef.current?.isDirty()) &&
+        (!currentEntry || !isSameRoute(currentEntry.route, resolved.route));
+
+      if (leavingDirtyView) {
+        void confirmLeaveIfDirty().then((allowed) => {
+          if (allowed) {
+            commitNavigation(next, opts);
+          }
+        });
+        return;
+      }
+      commitNavigation(next, opts);
+    },
+    [role, confirmLeaveIfDirty, commitNavigation]
+  );
+
+  const goBack = useCallback(
+    (fallback: LegacyRoute) => {
+      const currentIdx = historyStackRef.current.index;
+      const decision = resolveBack(currentIdx, fallback);
+      if (decision.action === 'pop' && typeof window !== 'undefined') {
+        window.history.back();
+        return;
+      }
+      navigate(fallback, { replace: true });
+    },
+    [navigate]
+  );
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+
+    const applyPoppedTarget = (
+      rawRoute: ActiveRoute,
+      targetIdx: number,
+      targetKey: string | undefined,
+      hadValidState: boolean
+    ) => {
+      const currentRole: NavUserRole = authUser ? authUser.role : 'mahasiswa';
+      let effectiveRoute = rawRoute;
+      let wasRedirected = false;
+
+      if (!authUser) {
+        if (
+          effectiveRoute.view !== 'login' &&
+          !(effectiveRoute.view === 'assignment' && effectiveRoute.viaToken)
+        ) {
+          effectiveRoute = { view: 'login' };
+          wasRedirected = true;
+        }
+      } else {
+        const resolved = resolveRouteRedirect(effectiveRoute, currentRole);
+        if (!isSameRoute(resolved.route, effectiveRoute) || resolved.redirectedFrom) {
+          wasRedirected = true;
+        }
+        effectiveRoute = resolved.route;
+        if (resolved.openAssistantPanel) {
+          setAssistantOpen(true);
+        }
+      }
+
+      const freshRoute: ActiveRoute = { ...effectiveRoute };
+      const nextStack = hadValidState
+        ? syncHistoryToPop(historyStackRef.current, targetIdx, freshRoute, targetKey)
+        : pushOrReplaceHistory(historyStackRef.current, freshRoute, {
+            replace: false,
+            key: targetKey,
+          }).state;
+      const nextEntry = getCurrentEntry(nextStack);
+      syncHistoryMeta(nextStack);
+      setRoute(freshRoute);
+
+      if (wasRedirected || !hadValidState) {
+        const statePayload: LarasHistoryState = {
+          larasRoute: freshRoute,
+          idx: nextStack.index,
+          key: nextEntry?.key ?? createEntryKey(),
+        };
+        try {
+          window.history.replaceState(statePayload, '', buildBrowserUrlForRoute(freshRoute));
+        } catch {
+          // ignore
+        }
+      }
+
+      if (freshRoute.view === 'course' && authUser?.role === 'mahasiswa') {
+        void markCourseAnnouncementsRead(freshRoute.courseId);
+      }
+
+      const restoreKey = nextEntry?.key ?? targetKey;
+      const savedScroll = restoreKey ? scrollStoreRef.current?.read(restoreKey) : undefined;
+      if (typeof savedScroll === 'number') {
+        window.requestAnimationFrame(() => {
+          window.scrollTo({ top: savedScroll, behavior: 'auto' });
+        });
+      } else {
+        window.scrollTo({ top: 0, behavior: 'auto' });
+      }
+    };
+
+    const onPopState = (event: PopStateEvent) => {
+      if (authUser?.mustChangePassword) return;
+
+      const prevEntry = getCurrentEntry(historyStackRef.current);
+      const prevIdx = historyStackRef.current.index;
+
+      let poppedRoute: ActiveRoute | null = null;
+      let targetIdx = 0;
+      let targetKey: string | undefined;
+      let hadValidState = false;
+
+      if (isLarasHistoryState(event.state)) {
+        poppedRoute = event.state.larasRoute;
+        targetIdx = event.state.idx;
+        targetKey = event.state.key;
+        hadValidState = true;
+      } else if (authUser) {
+        const deep = resolvePathDeepLink(
+          window.location.pathname,
+          window.location.search,
+          authUser.role,
+          window.location.hash
+        );
+        if (deep && deep.route.view !== 'login') {
+          poppedRoute = deep.route;
+        } else {
+          poppedRoute = { view: 'beranda' };
+        }
+      } else {
+        poppedRoute = { view: 'login' };
+      }
+
+      if (!poppedRoute) return;
+
+      if (
+        navigationGuardRef.current?.isDirty() &&
+        prevEntry &&
+        !isSameRoute(prevEntry.route, poppedRoute)
+      ) {
+        const repushPrevEntry = () => {
+          const restoreState: LarasHistoryState = {
+            larasRoute: prevEntry.route,
+            idx: prevIdx,
+            key: prevEntry.key,
+          };
+          try {
+            window.history.pushState(restoreState, '', buildBrowserUrlForRoute(prevEntry.route));
+          } catch {
+            // ignore
+          }
+        };
+
+        if (guardPromptInFlightRef.current) {
+          repushPrevEntry();
+          return;
+        }
+
+        void confirmLeaveIfDirty().then((allowed) => {
+          if (allowed) {
+            applyPoppedTarget(poppedRoute!, targetIdx, targetKey, hadValidState);
+          } else {
+            repushPrevEntry();
+          }
+        });
+        return;
+      }
+
+      applyPoppedTarget(poppedRoute, targetIdx, targetKey, hadValidState);
+    };
+
+    const onHashChange = () => {
+      if (!authUser || authUser.mustChangePassword) return;
+      if (!window.location.hash.startsWith('#/')) return;
+      const deep = resolvePathDeepLink(
+        window.location.pathname,
+        window.location.search,
+        authUser.role,
+        window.location.hash
+      );
+      if (deep && deep.route.view !== 'login') {
+        const currentEntry = getCurrentEntry(historyStackRef.current);
+        if (currentEntry && isSameRoute(currentEntry.route, deep.route)) {
+          return;
+        }
+        applyPoppedTarget(deep.route, historyStackRef.current.index, undefined, false);
+      }
+    };
+
+    window.addEventListener('popstate', onPopState);
+    window.addEventListener('hashchange', onHashChange);
+    return () => {
+      window.removeEventListener('popstate', onPopState);
+      window.removeEventListener('hashchange', onHashChange);
+    };
+  }, [authUser, confirmLeaveIfDirty, markCourseAnnouncementsRead, syncHistoryMeta]);
 
   const getCourseById = useCallback(
     (courseId: string) => courses.find((c) => c.id === courseId),
@@ -3237,6 +3635,10 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     stopImpersonation,
     route,
     navigate,
+    goBack,
+    canGoBack: historyMeta.canGoBack,
+    previousRoute: historyMeta.previousRoute,
+    registerNavigationGuard,
     searchOpen,
     setSearchOpen,
     assistantOpen,

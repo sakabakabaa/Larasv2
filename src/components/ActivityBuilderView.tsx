@@ -56,6 +56,7 @@ import {
   ActivityElementType,
   ActivityVersion,
   BuilderTargetType,
+  LegacyRoute,
 } from '../types/lms';
 import {
   BUILDER_TEMPLATES,
@@ -83,6 +84,7 @@ import {
 } from './motion';
 import { ApiError, Result, api, generateRequestId, getActiveMockMode, unwrapResult } from '../data/api';
 import {
+  ConfirmDialog,
   ConflictDialog,
   ConflictField,
   ErrorState,
@@ -289,6 +291,8 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
     updateAssignmentElements,
     restoreAssignmentVersion,
     navigate,
+    goBack,
+    registerNavigationGuard,
     pushToast,
     workspaceLoading,
     workspaceError,
@@ -338,6 +342,45 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
   const [uploadProgress, setUploadProgress] = useState<number | null>(null);
   const [uploadFileName, setUploadFileName] = useState<string | null>(null);
   const [uploadError, setUploadError] = useState<string | null>(null);
+  const [leaveConfirmOpen, setLeaveConfirmOpen] = useState(false);
+  const leaveConfirmResolverRef = useRef<((allowed: boolean) => void) | null>(null);
+  const hasUnsavedChanges =
+    queuedChanges > 0 ||
+    saveStatus === 'unsaved' ||
+    saveStatus === 'saving' ||
+    saveStatus === 'error' ||
+    Boolean(autosaveError) ||
+    Boolean(conflictInfo);
+  const dirtyRef = useRef(hasUnsavedChanges);
+  dirtyRef.current = hasUnsavedChanges;
+
+  const resolveLeaveConfirm = useCallback((allowed: boolean) => {
+    setLeaveConfirmOpen(false);
+    const resolver = leaveConfirmResolverRef.current;
+    leaveConfirmResolverRef.current = null;
+    resolver?.(allowed);
+  }, []);
+
+  useEffect(() => {
+    const unregister = registerNavigationGuard({
+      isDirty: () => dirtyRef.current,
+      confirmLeave: () =>
+        new Promise<boolean>((resolve) => {
+          if (leaveConfirmResolverRef.current) {
+            leaveConfirmResolverRef.current(false);
+          }
+          leaveConfirmResolverRef.current = resolve;
+          setLeaveConfirmOpen(true);
+        }),
+    });
+    return () => {
+      unregister();
+      if (leaveConfirmResolverRef.current) {
+        leaveConfirmResolverRef.current(false);
+        leaveConfirmResolverRef.current = null;
+      }
+    };
+  }, [registerNavigationGuard]);
 
   useEffect(() => {
     baseElementsRef.current = hydratedInitial;
@@ -498,6 +541,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
       overrideBase?: { revision?: number; elements?: ActivityElement[] }
     ) => {
       setLocalElements(next);
+      dirtyRef.current = true;
       const reqId = reuseRequestId ?? generateRequestId();
       pendingRequestIdRef.current = reqId;
 
@@ -530,6 +574,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
 
       if (result.ok) {
         pendingRequestIdRef.current = null;
+        dirtyRef.current = false;
         const savedData = result.data;
         baseElementsRef.current = savedData?.elements ?? next;
         if (savedData?.revision !== undefined) {
@@ -1210,13 +1255,13 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
   };
 
   const handleBack = () => {
-    if (targetType === 'lesson') {
-      navigate({ view: 'course', courseId, tab: 'ringkasan' });
-    } else if (targetType === 'assignment' && assignment) {
-      navigate({ view: 'assignment', courseId, assignmentId: assignment.id });
-    } else {
-      navigate({ view: 'course', courseId, tab: 'jadwal' });
-    }
+    const fallback: LegacyRoute =
+      targetType === 'lesson'
+        ? { view: 'course', courseId, tab: 'ringkasan' }
+        : targetType === 'assignment' && assignment
+        ? { view: 'assignment', courseId, assignmentId: assignment.id }
+        : { view: 'course', courseId, tab: 'jadwal' };
+    goBack(fallback);
   };
 
   if (role !== 'dosen') {
@@ -1255,7 +1300,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
           title={t('builder.notFound.title')}
           description={t('builder.notFound.description')}
           actionLabel={t('builder.notFound.action')}
-          onBack={() => navigate({ view: 'kelas' })}
+          onBack={() => goBack({ view: 'kelas' })}
         />
       </div>
     );
@@ -3637,6 +3682,18 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
             }}
           />
         )}
+
+        <ConfirmDialog
+          open={leaveConfirmOpen}
+          title={t('builder.leaveGuard.title')}
+          itemName={currentTitle}
+          description={t('builder.leaveGuard.description')}
+          confirmLabel={t('builder.leaveGuard.confirm')}
+          cancelLabel={t('builder.leaveGuard.cancel')}
+          destructive={false}
+          onCancel={() => resolveLeaveConfirm(false)}
+          onConfirm={() => resolveLeaveConfirm(true)}
+        />
     </div>
   );
 };

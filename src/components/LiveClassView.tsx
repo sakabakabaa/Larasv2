@@ -313,6 +313,7 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({
     publishLiveSession,
     updateAttendanceStatus,
     navigate,
+    goBack,
     pushToast,
     workspaceLoading,
     workspaceError,
@@ -625,9 +626,11 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({
           <button
             type="button"
             onClick={() =>
-              course
-                ? navigate({ view: 'course', courseId: course.id, tab: 'jadwal' })
-                : navigate({ view: 'beranda' })
+              goBack(
+                course
+                  ? { view: 'course', courseId: course.id, tab: 'jadwal' }
+                  : { view: 'beranda' }
+              )
             }
             className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-sm font-medium border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)]"
           >
@@ -653,7 +656,7 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({
         session={session}
         students={students}
         linkedAttendance={linkedAttendance}
-        onBackToCourse={() => navigate({ view: 'course', courseId: course.id, tab: 'jadwal' })}
+        onBackToCourse={() => goBack({ view: 'course', courseId: course.id, tab: 'jadwal' })}
         onEditInBuilder={() =>
           navigate({ view: 'builder', courseId: course.id, sessionId: session.id })
         }
@@ -693,7 +696,7 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({
         session={session}
         attempt={myAttempt}
         showSubtitles
-        onBackToSchedule={() => navigate({ view: 'course', courseId: course.id, tab: 'jadwal' })}
+        onBackToSchedule={() => goBack({ view: 'course', courseId: course.id, tab: 'jadwal' })}
         onGoToMaterials={() => navigate({ view: 'course', courseId: course.id, tab: 'ringkasan' })}
       />
     );
@@ -711,7 +714,7 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({
       <div className="max-w-3xl mx-auto px-4 sm:px-6 py-6 space-y-5 overflow-x-hidden">
         <button
           type="button"
-          onClick={() => navigate({ view: 'course', courseId: course.id, tab: 'jadwal' })}
+          onClick={() => goBack({ view: 'course', courseId: course.id, tab: 'jadwal' })}
           className="inline-flex items-center gap-1.5 text-sm font-medium text-[var(--text-ink-2)] hover:text-[var(--text-ink)]"
         >
           <ArrowLeft className="w-4 h-4" />
@@ -1003,7 +1006,7 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({
         <div className="flex items-center gap-2.5 min-w-0">
           <button
             type="button"
-            onClick={() => navigate({ view: 'course', courseId: course.id, tab: 'jadwal' })}
+            onClick={() => goBack({ view: 'course', courseId: course.id, tab: 'jadwal' })}
             aria-label={t('liveClass.backToCourse', { code: course.code })}
             className="p-1.5 rounded-lg text-[var(--text-ink-2)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] shrink-0"
           >

@@ -139,7 +139,7 @@ const AppShell: React.FC = () => {
         },
         'revertCredential'
       );
-      window.history.replaceState({}, '', cleanedUrl);
+      window.history.replaceState(window.history.state, '', cleanedUrl);
     }
   }, []);
 

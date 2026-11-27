@@ -54,6 +54,7 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
     submitAssignment,
     markFeedbackRead,
     navigate,
+    goBack,
   } = useLMS();
   const t = useT();
 
@@ -88,7 +89,7 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
         <p className="text-sm text-[var(--text-ink-2)]">{t('assignmentDetail.notFound')}</p>
         <button
           type="button"
-          onClick={() => navigate({ view: authUser ? 'home' : 'login' })}
+          onClick={() => goBack({ view: authUser ? 'home' : 'login' })}
           className="mt-4 px-4 py-2 rounded-lg text-xs font-medium bg-[var(--brand-action)] text-white"
         >
           {t('assignmentDetail.goBack')}
@@ -146,11 +147,9 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
         <button
           type="button"
           onClick={() =>
-            navigate(
-              authUser
-                ? { view: 'tugas', courseId: course.id }
-                : { view: 'login' }
-            )
+            authUser
+              ? goBack({ view: 'tugas', courseId: course.id })
+              : navigate({ view: 'login' })
           }
           className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--text-ink-2)] hover:text-[var(--text-ink)]"
         >

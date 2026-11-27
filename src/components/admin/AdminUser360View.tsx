@@ -78,7 +78,7 @@ function user360ToAuthUser(data: User360DTO): AuthUser {
 }
 
 export const AdminUser360View: React.FC<AdminUser360ViewProps> = ({ userId }) => {
-  const { authUser, role, navigate } = useLMS();
+  const { authUser, role, navigate, goBack } = useLMS();
   const { t, formatDateTime, formatNumber } = useI18n();
   const [data, setData] = useState<User360DTO | null>(null);
   const [loading, setLoading] = useState(true);
@@ -163,7 +163,7 @@ export const AdminUser360View: React.FC<AdminUser360ViewProps> = ({ userId }) =>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <button
           type="button"
-          onClick={() => navigate({ view: 'pengguna' })}
+          onClick={() => goBack({ view: 'pengguna' })}
           className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--text-ink-2)] hover:text-[var(--brand-text)]"
         >
           <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
@@ -194,7 +194,7 @@ export const AdminUser360View: React.FC<AdminUser360ViewProps> = ({ userId }) =>
           icon={ShieldAlert}
           title={t('adminUser360.notFoundTitle')}
           description={t('adminUser360.notFoundDesc')}
-          action={{ label: t('adminUser360.backToUsers'), onClick: () => navigate({ view: 'pengguna' }) }}
+          action={{ label: t('adminUser360.backToUsers'), onClick: () => goBack({ view: 'pengguna' }) }}
         />
       ) : (
         <>

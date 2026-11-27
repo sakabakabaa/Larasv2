@@ -53,6 +53,7 @@ export const CourseWorkspace: React.FC<CourseWorkspaceProps> = ({
     getCourseStudentAverage,
     getNeedsGradingQueue,
     navigate,
+    goBack,
   } = useLMS();
   const { t, locale } = useI18n();
   const displayLocale: 'id' | 'en' = locale === 'en' ? 'en' : 'id';
@@ -120,7 +121,7 @@ export const CourseWorkspace: React.FC<CourseWorkspaceProps> = ({
           onRetry={refreshWorkspace}
           secondaryAction={{
             label: t('courseWs.backToCourses'),
-            onClick: () => navigate({ view: 'kelas' }),
+            onClick: () => goBack({ view: 'kelas' }),
           }}
         />
       </div>
@@ -134,7 +135,7 @@ export const CourseWorkspace: React.FC<CourseWorkspaceProps> = ({
           title={t('courseWs.notFound')}
           description={t('courseWs.notFoundDesc')}
           actionLabel={t('courseWs.backToCourses')}
-          onBack={() => navigate({ view: 'kelas' })}
+          onBack={() => goBack({ view: 'kelas' })}
         />
       </div>
     );
@@ -204,7 +205,7 @@ export const CourseWorkspace: React.FC<CourseWorkspaceProps> = ({
         <div className="flex items-start sm:items-center gap-3 min-w-0">
           <button
             type="button"
-            onClick={() => navigate({ view: 'kelas' })}
+            onClick={() => goBack({ view: 'kelas' })}
             aria-label={t('courseWs.backToList')}
             className="w-9 h-9 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:bg-[var(--bg-surface-2)] flex items-center justify-center text-[var(--text-ink-2)] hover:text-[var(--text-ink)] transition-colors shrink-0 mt-0.5 sm:mt-0"
           >

@@ -723,12 +723,19 @@ export function resolvePathDeepLink(
   hash = ''
 ): RouteResolution | null {
   const cleanPath = pathname.replace(/\/+$/, '') || '/';
-  const cleanHash = hash.replace(/^#/, '').split('?')[0].replace(/\/+$/, '');
-  const params = new URLSearchParams(search);
+  const rawHash = hash.replace(/^#/, '');
+  const hashQueryIdx = rawHash.indexOf('?');
+  const cleanHash = (hashQueryIdx >= 0 ? rawHash.slice(0, hashQueryIdx) : rawHash).replace(/\/+$/, '');
+  const hashSearch = hashQueryIdx >= 0 ? rawHash.slice(hashQueryIdx) : '';
+  const params = new URLSearchParams(cleanHash.startsWith('/') && hashSearch ? hashSearch : search);
   const viewParam = params.get('view');
 
   if (viewParam === 'login') {
-    return { route: { view: 'login', resetToken: params.get('reset') ?? undefined }, openAssistantPanel: false };
+    const resetToken = params.get('reset') ?? undefined;
+    return {
+      route: resetToken ? { view: 'login', resetToken } : { view: 'login' },
+      openAssistantPanel: false,
+    };
   }
 
   const target = cleanHash.startsWith('/') ? cleanHash : viewParam ? `/${viewParam}` : cleanPath;
@@ -738,6 +745,14 @@ export function resolvePathDeepLink(
   const head = segments[0].toLowerCase();
   const second = segments[1] ? decodeURIComponent(segments[1]) : undefined;
   const third = segments[2] ? decodeURIComponent(segments[2]) : undefined;
+
+  if (head === 'login') {
+    const resetToken = params.get('reset') ?? undefined;
+    return {
+      route: resetToken ? { view: 'login', resetToken } : { view: 'login' },
+      openAssistantPanel: false,
+    };
+  }
 
   if (head === 'admin') {
     const sub = second?.toLowerCase();
@@ -758,9 +773,16 @@ export function resolvePathDeepLink(
       return resolveRouteRedirect({ view: 'ai_providers' }, role);
     }
     if (sub === 'galat') {
-      return third
-        ? resolveRouteRedirect({ view: 'galat', errorId: third }, role)
-        : resolveRouteRedirect({ view: 'galat' }, role);
+      const rawPreset = params.get('preset');
+      const preset = rawPreset === '24h' || rawPreset === 'ai' ? rawPreset : undefined;
+      return resolveRouteRedirect(
+        {
+          view: 'galat',
+          ...(third ? { errorId: third } : {}),
+          ...(preset ? { preset } : {}),
+        },
+        role
+      );
     }
     if (sub === 'audit') {
       return resolveRouteRedirect({ view: 'audit' }, role);
@@ -775,8 +797,14 @@ export function resolvePathDeepLink(
   }
   if (head === 'courses') {
     if (second) {
+      const openLessonId = params.get('lesson') ?? undefined;
       return resolveRouteRedirect(
-        { view: 'course', courseId: second, tab: (third as LegacyCourseTab) || 'materi' },
+        {
+          view: 'course',
+          courseId: second,
+          tab: (third as LegacyCourseTab) || 'materi',
+          openLessonId,
+        },
         role
       );
     }
@@ -784,8 +812,14 @@ export function resolvePathDeepLink(
   }
   if (head === 'kelas') {
     if (second) {
+      const openLessonId = params.get('lesson') ?? undefined;
       return resolveRouteRedirect(
-        { view: 'course', courseId: second, tab: (third as LegacyCourseTab) || 'materi' },
+        {
+          view: 'course',
+          courseId: second,
+          tab: (third as LegacyCourseTab) || 'materi',
+          openLessonId,
+        },
         role
       );
     }
@@ -798,7 +832,8 @@ export function resolvePathDeepLink(
     if (second) {
       return resolveRouteRedirect({ view: 'course', courseId: second, tab: 'jadwal' }, role);
     }
-    return resolveRouteRedirect({ view: 'jadwal' }, role);
+    const courseId = params.get('courseId') ?? undefined;
+    return resolveRouteRedirect(courseId ? { view: 'jadwal', courseId } : { view: 'jadwal' }, role);
   }
   if (head === 'calendar' || head === 'kalender' || head === 'schedule') {
     return resolveRouteRedirect({ view: 'calendar', courseId: second }, role);
@@ -810,10 +845,63 @@ export function resolvePathDeepLink(
     return resolveRouteRedirect({ view: 'grades', courseId: second }, role);
   }
   if (head === 'tugas' || head === 'assignments') {
-    const tab = params.get('tab') === 'perlu_dinilai' ? 'perlu_dinilai' : 'semua';
-    return resolveRouteRedirect({ view: 'tugas', tab, courseId: second }, role);
+    const rawTab = params.get('tab');
+    const tab: 'semua' | 'perlu_dinilai' | 'nilai' =
+      rawTab === 'perlu_dinilai' ? 'perlu_dinilai' : rawTab === 'nilai' ? 'nilai' : 'semua';
+    const assignmentId = params.get('assignmentId') ?? undefined;
+    const submissionId = params.get('submissionId') ?? undefined;
+    return resolveRouteRedirect(
+      {
+        view: 'tugas',
+        tab,
+        ...(second ? { courseId: second } : {}),
+        ...(assignmentId ? { assignmentId } : {}),
+        ...(submissionId ? { submissionId } : {}),
+      },
+      role
+    );
   }
-  if (head === 'files' || head === 'berkas') {
+  if (head === 'assignment' && second && third) {
+    const viaToken = params.get('viaToken') === '1';
+    return resolveRouteRedirect(
+      {
+        view: 'assignment',
+        courseId: second,
+        assignmentId: third,
+        ...(viaToken ? { viaToken: true } : {}),
+      },
+      role
+    );
+  }
+  if ((head === 'live-class' || head === 'live_class' || head === 'kelas-terjadwal') && second && third) {
+    return resolveRouteRedirect(
+      { view: 'live_class', courseId: second, sessionId: third },
+      role
+    );
+  }
+  if (head === 'builder' && second) {
+    const sessionId = params.get('sessionId') ?? undefined;
+    const rawTargetType = params.get('targetType');
+    const targetType: BuilderTargetType | undefined =
+      rawTargetType === 'live_class' || rawTargetType === 'lesson' || rawTargetType === 'assignment'
+        ? rawTargetType
+        : undefined;
+    const targetId = params.get('targetId') ?? undefined;
+    return resolveRouteRedirect(
+      {
+        view: 'builder',
+        courseId: second,
+        ...(sessionId ? { sessionId } : {}),
+        ...(targetType ? { targetType } : {}),
+        ...(targetId ? { targetId } : {}),
+      },
+      role
+    );
+  }
+  if (head === 'berkas') {
+    return resolveRouteRedirect(second ? { view: 'berkas', courseId: second } : { view: 'berkas' }, role);
+  }
+  if (head === 'files') {
     return resolveRouteRedirect({ view: 'files', courseId: second }, role);
   }
   if (head === 'dukungan') {
@@ -830,9 +918,16 @@ export function resolvePathDeepLink(
     return resolveRouteRedirect({ view: 'ai_providers' }, role);
   }
   if (head === 'galat') {
-    return second
-      ? resolveRouteRedirect({ view: 'galat', errorId: second }, role)
-      : resolveRouteRedirect({ view: 'galat' }, role);
+    const rawPreset = params.get('preset');
+    const preset = rawPreset === '24h' || rawPreset === 'ai' ? rawPreset : undefined;
+    return resolveRouteRedirect(
+      {
+        view: 'galat',
+        ...(second ? { errorId: second } : {}),
+        ...(preset ? { preset } : {}),
+      },
+      role
+    );
   }
   if (head === 'support' || head === 'inbox') {
     return resolveRouteRedirect({ view: 'support' }, role);
@@ -850,11 +945,19 @@ export function resolvePathDeepLink(
   if (head === 'ai' || head === 'ai_hub' || head === 'assistant' || head === 'asisten') {
     return resolveRouteRedirect({ view: 'ai_hub' }, role);
   }
-  if (head === 'practice' || head === 'latihan') {
+  if (head === 'latihan') {
+    return resolveRouteRedirect(second ? { view: 'latihan', courseId: second } : { view: 'latihan' }, role);
+  }
+  if (head === 'practice') {
     return resolveRouteRedirect({ view: 'practice', courseId: second }, role);
   }
   if (head === 'settings' || head === 'pengaturan') {
-    return resolveRouteRedirect({ view: 'settings' }, role);
+    const rawSection = second ?? params.get('section') ?? undefined;
+    const section: SettingsSection | undefined =
+      rawSection === 'profile' || rawSection === 'security' || rawSection === 'sessions'
+        ? rawSection
+        : undefined;
+    return resolveRouteRedirect(section ? { view: 'settings', section } : { view: 'settings' }, role);
   }
   if (head === 'help' || head === 'bantuan') {
     return resolveRouteRedirect({ view: 'help' }, role);
