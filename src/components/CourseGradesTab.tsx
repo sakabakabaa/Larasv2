@@ -5,12 +5,13 @@ import { ApiError, generateRequestId } from '../data/api';
 import { Course, GradeReleaseAction, Submission } from '../types/lms';
 import { formatIsoTimestamp, getEffectiveScore, percentToLetter } from '../utils/formatters';
 import { ErrorState } from './states';
+import { useT, type TKey } from '../i18n';
 
-const RELEASE_ACTION_LABEL: Record<GradeReleaseAction, string> = {
-  publish: 'Terbit',
-  republish: 'Terbit Ulang',
-  unrelease: 'Batal Terbit',
-  post_release_edit: 'Edit Pasca-Terbit',
+const RELEASE_ACTION_KEY: Record<GradeReleaseAction, TKey> = {
+  publish: 'courseGrades.release.publish',
+  republish: 'courseGrades.release.republish',
+  unrelease: 'courseGrades.release.unrelease',
+  post_release_edit: 'courseGrades.release.postReleaseEdit',
 };
 
 export const CourseGradesTab: React.FC<{ course: Course }> = ({ course }) => {
@@ -26,6 +27,7 @@ export const CourseGradesTab: React.FC<{ course: Course }> = ({ course }) => {
     overrideSubmissionGrade,
     navigate,
   } = useLMS();
+  const t = useT();
 
   const courseAsgs = assignments.filter((a) => a.courseId === course.id);
   const courseHistory = releaseHistory.filter((h) => h.courseId === course.id);
@@ -61,9 +63,9 @@ export const CourseGradesTab: React.FC<{ course: Course }> = ({ course }) => {
           >
             <Lock className="w-4 h-4 text-[var(--semantic-info)] shrink-0 mt-0.5" aria-hidden="true" />
             <div>
-              <p className="font-semibold text-[var(--text-ink)]">Sebagian nilai masih disembunyikan</p>
+              <p className="font-semibold text-[var(--text-ink)]">{t('courseGrades.hiddenTitle')}</p>
               <p className="text-[var(--text-ink-2)] mt-0.5">
-                Nilai tugas yang masih dalam peninjauan dosen tidak akan ditampilkan sampai dosen menerbitkannya.
+                {t('courseGrades.hiddenDesc')}
               </p>
             </div>
           </div>
@@ -72,10 +74,10 @@ export const CourseGradesTab: React.FC<{ course: Course }> = ({ course }) => {
         <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
             <p className="text-xs font-medium uppercase tracking-wider text-[var(--text-ink-3)]">
-              Nilai yang Sudah Diterbitkan
+              {t('courseGrades.published')}
             </p>
             <p className="text-3xl font-mono font-semibold text-[var(--text-ink)] tabular-nums mt-1">
-              {avg !== null ? `${avg}% (${percentToLetter(avg)})` : 'Menunggu rilis'}
+              {avg !== null ? `${avg}% (${percentToLetter(avg)})` : t('courseGrades.awaitingRelease')}
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
@@ -95,10 +97,10 @@ export const CourseGradesTab: React.FC<{ course: Course }> = ({ course }) => {
           <table className="w-full text-left text-xs">
             <thead className="bg-[var(--bg-surface-2)] border-b border-[var(--border-subtle)] text-[var(--text-ink-3)] uppercase tracking-wider text-[11px]">
               <tr>
-                <th className="py-3 px-4 font-medium">Tugas</th>
-                <th className="py-3 px-4 font-medium">Kategori</th>
-                <th className="py-3 px-4 font-medium">Nilai</th>
-                <th className="py-3 px-4 font-medium">Umpan Balik</th>
+                <th className="py-3 px-4 font-medium">{t('courseGrades.colAssignment')}</th>
+                <th className="py-3 px-4 font-medium">{t('courseGrades.colCategory')}</th>
+                <th className="py-3 px-4 font-medium">{t('courseGrades.colScore')}</th>
+                <th className="py-3 px-4 font-medium">{t('courseGrades.colFeedback')}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[var(--border-subtle)]">
@@ -122,7 +124,7 @@ export const CourseGradesTab: React.FC<{ course: Course }> = ({ course }) => {
                       ) : sub?.status === 'submitted' || (sub?.status === 'graded' && !sub.released) ? (
                         <span className="inline-flex items-center gap-1 text-[var(--text-ink-3)] font-sans">
                           <Clock className="w-3 h-3" aria-hidden="true" />
-                          Tersembunyi hingga dirilis
+                          {t('courseGrades.hiddenUntilReleased')}
                         </span>
                       ) : (
                         <span className="text-[var(--text-ink-3)]">-</span>
@@ -132,12 +134,12 @@ export const CourseGradesTab: React.FC<{ course: Course }> = ({ course }) => {
                       {visible && sub?.feedback ? (
                         sub.feedbackActedOn ? (
                           <span className="text-[var(--semantic-success)] font-medium inline-flex items-center gap-1">
-                            <CheckCircle2 className="w-3.5 h-3.5" /> Dibaca & ditindaklanjuti
+                            <CheckCircle2 className="w-3.5 h-3.5" /> {t('courseGrades.readActed')}
                           </span>
                         ) : sub.feedbackReadAt ? (
-                          <span className="text-[var(--brand-text)]">Sudah dibaca</span>
+                          <span className="text-[var(--brand-text)]">{t('courseGrades.read')}</span>
                         ) : (
-                          <span className="text-[var(--semantic-warning)] font-medium">Belum dibaca</span>
+                          <span className="text-[var(--semantic-warning)] font-medium">{t('courseGrades.unread')}</span>
                         )
                       ) : (
                         <span className="text-[var(--text-ink-3)]">-</span>
@@ -191,7 +193,7 @@ export const CourseGradesTab: React.FC<{ course: Course }> = ({ course }) => {
       {releaseError && (
         <ErrorState
           error={releaseError}
-          title="Gagal menerbitkan nilai kelas"
+          title={t('courseGrades.releaseFailed')}
           onRetry={handleReleaseCourseGrades}
         />
       )}
@@ -201,15 +203,15 @@ export const CourseGradesTab: React.FC<{ course: Course }> = ({ course }) => {
         <div className="flex flex-wrap items-center gap-6">
           <div>
             <p className="text-[11px] uppercase tracking-wider text-[var(--text-ink-3)] font-medium">
-              Feedback Uptake
+              {t('courseGrades.feedbackUptake')}
             </p>
             <p className="text-xl font-mono font-semibold text-[var(--text-ink)] tabular-nums mt-0.5">
-              {feedbackReadPct}% read
+              {t('courseGrades.percentRead', { pct: feedbackReadPct })}
             </p>
           </div>
           <div>
             <p className="text-[11px] uppercase tracking-wider text-[var(--text-ink-3)] font-medium">
-              Draf Belum Dirilis
+              {t('courseGrades.unreleasedDrafts')}
             </p>
             <p className="text-xl font-mono font-semibold text-[var(--brand-text)] tabular-nums mt-0.5">
               {unreleasedInCourse}
@@ -235,7 +237,7 @@ export const CourseGradesTab: React.FC<{ course: Course }> = ({ course }) => {
             className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-medium bg-[var(--semantic-success-solid)] text-[var(--on-success-solid)] hover:bg-[var(--semantic-success-solid-hover)] disabled:opacity-50 whitespace-nowrap shrink-0"
           >
             <Send className="w-3.5 h-3.5" />
-            {releasing ? 'Menerbitkan...' : `Terbitkan Semua Nilai (${unreleasedInCourse})`}
+            {releasing ? t('courseGrades.publishing') : t('courseGrades.publishAll', { count: unreleasedInCourse })}
           </button>
         )}
       </div>
@@ -246,14 +248,14 @@ export const CourseGradesTab: React.FC<{ course: Course }> = ({ course }) => {
           <table className="w-full text-left text-xs">
             <thead className="bg-[var(--bg-surface-2)] border-b border-[var(--border-subtle)] text-[var(--text-ink-3)] uppercase tracking-wider text-[11px]">
               <tr>
-                <th className="py-3 px-4 font-medium">Student (NIM)</th>
+                <th className="py-3 px-4 font-medium">{t('courseGrades.colStudent')}</th>
                 {courseAsgs.map((a) => (
                   <th key={a.id} className="py-3 px-3 font-medium whitespace-nowrap">
                     {a.title.slice(0, 22)}
                     {a.title.length > 22 ? '…' : ''}
                   </th>
                 ))}
-                <th className="py-3 px-4 font-medium text-right">Course Avg</th>
+                <th className="py-3 px-4 font-medium text-right">{t('courseGrades.colCourseAvg')}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[var(--border-subtle)]">
@@ -285,12 +287,12 @@ export const CourseGradesTab: React.FC<{ course: Course }> = ({ course }) => {
                               </span>
                               {!sub.released && (
                                 <span className="text-[10px] px-1.5 py-0.5 rounded bg-[var(--brand-tint)] text-[var(--brand-text)]">
-                                  Draft
+                                  {t('courseGrades.draftBadge')}
                                 </span>
                               )}
                               {sub.overrideScore !== undefined && (
                                 <span
-                                  title={`Override reason: ${sub.overrideReason}`}
+                                  title={t('courseGrades.overrideReasonTitle', { reason: sub.overrideReason ?? '' })}
                                   className="text-[10px] px-1.5 py-0.5 rounded bg-[var(--semantic-warning-tint)] text-[var(--semantic-warning)]"
                                 >
                                   OVR
@@ -298,7 +300,7 @@ export const CourseGradesTab: React.FC<{ course: Course }> = ({ course }) => {
                               )}
                               <button
                                 type="button"
-                                title="Manual grade override with reason"
+                                title={t('courseGrades.overrideTitle')}
                                 onClick={() => {
                                   setOverrideTarget({
                                     sub,
@@ -314,7 +316,7 @@ export const CourseGradesTab: React.FC<{ course: Course }> = ({ course }) => {
                               </button>
                             </div>
                           ) : sub?.status === 'submitted' ? (
-                            <span className="text-[var(--semantic-warning)]">Needs grade</span>
+                            <span className="text-[var(--semantic-warning)]">{t('courseGrades.needsGrade')}</span>
                           ) : (
                             <span className="text-[var(--text-ink-3)]">-</span>
                           )}
@@ -336,14 +338,13 @@ export const CourseGradesTab: React.FC<{ course: Course }> = ({ course }) => {
       <section className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl p-5 space-y-3">
         <h3 className="text-sm font-semibold text-[var(--text-ink)] flex items-center gap-2">
           <History className="w-4 h-4 text-[var(--text-ink-3)]" />
-          Grade Release & Publication History
+          {t('courseGrades.historyTitle')}
         </h3>
         {courseHistory.length === 0 ? (
-          <p className="text-xs text-[var(--text-ink-3)]">No release events logged for this course yet.</p>
+          <p className="text-xs text-[var(--text-ink-3)]">{t('courseGrades.historyEmpty')}</p>
         ) : (
           <div className="divide-y divide-[var(--border-subtle)]">
             {courseHistory.map((h) => {
-              const actionLabel = RELEASE_ACTION_LABEL[h.action ?? 'publish'];
               const actionCls =
                 h.action === 'unrelease'
                   ? 'bg-[var(--semantic-danger-tint)] text-[var(--semantic-danger)]'
@@ -357,10 +358,10 @@ export const CourseGradesTab: React.FC<{ course: Course }> = ({ course }) => {
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-1.5">
                       <span className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${actionCls}`}>
-                        {actionLabel}
+                        {t(RELEASE_ACTION_KEY[h.action ?? 'publish'])}
                       </span>
                       <p className="text-[var(--text-ink-2)]">
-                        <strong>{h.assignmentTitle}</strong> · {h.count} nilai oleh {h.releasedBy}
+                        <strong>{h.assignmentTitle}</strong> · {t('courseGrades.releasedBy', { count: h.count, by: h.releasedBy })}
                       </p>
                     </div>
                     {h.details && (
@@ -382,7 +383,7 @@ export const CourseGradesTab: React.FC<{ course: Course }> = ({ course }) => {
         <div className="fixed inset-0 top-[var(--impersonation-bar-h)] z-50 bg-[var(--scrim)] backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl shadow-xl max-w-md w-full p-5 space-y-4">
             <div className="flex items-center justify-between">
-              <h3 className="text-sm font-semibold text-[var(--text-ink)]">Manual Grade Override</h3>
+              <h3 className="text-sm font-semibold text-[var(--text-ink)]">{t('courseGrades.overrideHeading')}</h3>
               <button
                 type="button"
                 onClick={() => setOverrideTarget(null)}
@@ -395,7 +396,7 @@ export const CourseGradesTab: React.FC<{ course: Course }> = ({ course }) => {
             <form onSubmit={handleSaveOverride} className="space-y-3">
               <div>
                 <label className="block text-xs font-medium text-[var(--text-ink-2)] mb-1">
-                  Override score (max {overrideTarget.maxPoints})
+                  {t('courseGrades.overrideScore', { max: overrideTarget.maxPoints })}
                 </label>
                 <input
                   type="number"
@@ -408,14 +409,14 @@ export const CourseGradesTab: React.FC<{ course: Course }> = ({ course }) => {
               </div>
               <div>
                 <label className="block text-xs font-medium text-[var(--text-ink-2)] mb-1">
-                  Alasan perubahan (wajib, tercatat di log audit)
+                  {t('courseGrades.overrideReasonLabel')}
                 </label>
                 <textarea
                   required
                   rows={2}
                   value={overrideReason}
                   onChange={(e) => setOverrideReason(e.target.value)}
-                  placeholder="e.g., Medical extension approved; re-scored question 3 manually."
+                  placeholder={t('courseGrades.overrideReasonPlaceholder')}
                   className="w-full px-3 py-2 rounded-lg border border-[var(--border-strong)] text-sm"
                 />
               </div>
@@ -425,13 +426,13 @@ export const CourseGradesTab: React.FC<{ course: Course }> = ({ course }) => {
                   onClick={() => setOverrideTarget(null)}
                   className="px-3.5 py-2 rounded-lg text-xs text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-3)]"
                 >
-                  Cancel
+                  {t('common.cancel')}
                 </button>
                 <button
                   type="submit"
                   className="px-4 py-2 rounded-lg text-xs font-medium bg-[var(--brand-action)] text-white hover:bg-[var(--brand-action-hover)]"
                 >
-                  Save Override
+                  {t('courseGrades.saveOverride')}
                 </button>
               </div>
             </form>

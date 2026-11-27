@@ -3,6 +3,7 @@ import { ArrowRight, Calendar, Plus, Radio, Users, Wrench } from 'lucide-react';
 import { useLMS } from '../context/LMSContext';
 import { Course } from '../types/lms';
 import { api } from '../data/api';
+import { useT } from '../i18n';
 
 export const CourseLiveTab: React.FC<{ course: Course }> = ({ course }) => {
   const {
@@ -14,6 +15,7 @@ export const CourseLiveTab: React.FC<{ course: Course }> = ({ course }) => {
     checkInLiveSession,
     navigate,
   } = useLMS();
+  const t = useT();
 
   const [creating, setCreating] = useState(false);
   const [title, setTitle] = useState('');
@@ -40,11 +42,11 @@ export const CourseLiveTab: React.FC<{ course: Course }> = ({ course }) => {
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="text-base font-semibold text-[var(--text-ink)]">Scheduled Live Classes</h2>
+          <h2 className="text-base font-semibold text-[var(--text-ink)]">{t('courseLive.title')}</h2>
           <p className="text-xs text-[var(--text-ink-3)] mt-0.5">
             {role === 'dosen'
-              ? 'Build interactive live classes with 15 activity types, bilingual German lines, and live student mirroring.'
-              : 'Check in during the join window, work through activities in any order with automatic saving, and review results.'}
+              ? t('courseLive.introLecturer')
+              : t('courseLive.introStudent')}
           </p>
         </div>
         {role === 'dosen' && (
@@ -54,7 +56,7 @@ export const CourseLiveTab: React.FC<{ course: Course }> = ({ course }) => {
             className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-medium bg-[var(--brand-action)] text-white hover:bg-[var(--brand-action-hover)] whitespace-nowrap shrink-0"
           >
             <Plus className="w-4 h-4" />
-            Schedule Live Class
+            {t('courseLive.schedule')}
           </button>
         )}
       </div>
@@ -65,7 +67,7 @@ export const CourseLiveTab: React.FC<{ course: Course }> = ({ course }) => {
           className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl p-4 grid grid-cols-1 sm:grid-cols-4 gap-3 items-end"
         >
           <div className="sm:col-span-2">
-            <label className="block text-xs font-medium text-[var(--text-ink-2)] mb-1">Session title</label>
+            <label className="block text-xs font-medium text-[var(--text-ink-2)] mb-1">{t('courseLive.sessionTitle')}</label>
             <input
               required
               value={title}
@@ -75,7 +77,7 @@ export const CourseLiveTab: React.FC<{ course: Course }> = ({ course }) => {
             />
           </div>
           <div>
-            <label className="block text-xs font-medium text-[var(--text-ink-2)] mb-1">Date & start time</label>
+            <label className="block text-xs font-medium text-[var(--text-ink-2)] mb-1">{t('courseLive.dateTime')}</label>
             <div className="flex gap-1.5">
               <input
                 type="date"
@@ -96,14 +98,14 @@ export const CourseLiveTab: React.FC<{ course: Course }> = ({ course }) => {
               type="submit"
               className="flex-1 py-2 rounded-lg text-xs font-medium bg-[var(--brand-action)] text-white hover:bg-[var(--brand-action-hover)] whitespace-nowrap"
             >
-              Open Builder
+              {t('courseLive.openBuilder')}
             </button>
             <button
               type="button"
               onClick={() => setCreating(false)}
               className="px-3 py-2 rounded-lg text-xs text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-3)]"
             >
-              Cancel
+              {t('common.cancel')}
             </button>
           </div>
         </form>
@@ -112,14 +114,14 @@ export const CourseLiveTab: React.FC<{ course: Course }> = ({ course }) => {
       {courseSessions.length === 0 ? (
         <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl p-10 text-center">
           <Radio className="w-7 h-7 text-[var(--text-ink-3)] mx-auto" />
-          <p className="text-sm font-medium text-[var(--text-ink)] mt-2">No live classes scheduled for {course.code}</p>
+          <p className="text-sm font-medium text-[var(--text-ink)] mt-2">{t('courseLive.emptyForCourse', { code: course.code })}</p>
           {role === 'dosen' && (
             <button
               type="button"
               onClick={() => setCreating(true)}
               className="mt-3 px-4 py-2 rounded-lg text-xs font-medium bg-[var(--brand-action)] text-white hover:bg-[var(--brand-action-hover)]"
             >
-              + Schedule Live Class
+              {t('courseLive.scheduleFirst')}
             </button>
           )}
         </div>
@@ -150,15 +152,19 @@ export const CourseLiveTab: React.FC<{ course: Course }> = ({ course }) => {
                     >
                       {session.status === 'live' && <span className="w-1.5 h-1.5 rounded-full bg-[var(--semantic-success)]" />}
                       {session.status === 'live'
-                        ? 'Live · Join Window Open'
-                        : session.status.charAt(0).toUpperCase() + session.status.slice(1)}
+                        ? t('courseLive.statusLive')
+                        : session.status === 'draft'
+                        ? t('courseLive.status.draft')
+                        : session.status === 'scheduled'
+                        ? t('courseLive.status.scheduled')
+                        : t('courseLive.status.completed')}
                     </span>
                     <span className="text-xs font-mono text-[var(--text-ink-3)] tabular-nums inline-flex items-center gap-1">
                       <Calendar className="w-3.5 h-3.5" />
                       {session.scheduledDate} · {session.startTime}
                     </span>
                     <span className="text-xs text-[var(--text-ink-3)] tabular-nums">
-                      {session.elements.length} activities · {totalPoints} pts
+                      {t('courseLive.activities', { count: session.elements.length, points: totalPoints })}
                     </span>
                   </div>
                   <h3 className="text-base font-semibold text-[var(--text-ink)] truncate">{session.title}</h3>
@@ -167,13 +173,15 @@ export const CourseLiveTab: React.FC<{ course: Course }> = ({ course }) => {
                     {role === 'dosen' && (
                       <span className="inline-flex items-center gap-1 text-[var(--text-ink-2)] font-medium tabular-nums">
                         <Users className="w-3.5 h-3.5 text-[var(--text-ink-3)]" />
-                        {checkedInCount}/{students.length} checked in
+                        {t('courseLive.checkedIn', { checked: checkedInCount, total: students.length })}
                       </span>
                     )}
                     {role === 'mahasiswa' && myAttempt?.submittedAt && (
                       <span className="text-[var(--semantic-success)] font-medium tabular-nums">
-                        Submitted at {myAttempt.submittedAt}
-                        {myAttempt.score !== undefined ? ` · Score: ${myAttempt.score}/${totalPoints}` : ''}
+                        {t('courseLive.submittedAt', { time: myAttempt.submittedAt })}
+                        {myAttempt.score !== undefined
+                          ? ` ${t('courseLive.score', { score: myAttempt.score, total: totalPoints })}`
+                          : ''}
                       </span>
                     )}
                   </p>
@@ -190,7 +198,7 @@ export const CourseLiveTab: React.FC<{ course: Course }> = ({ course }) => {
                         className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-medium border border-[var(--border-subtle)] text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)] whitespace-nowrap shrink-0"
                       >
                         <Wrench className="w-3.5 h-3.5" />
-                        Edit in Builder
+                        {t('courseLive.editBuilder')}
                       </button>
                       <button
                         type="button"
@@ -199,7 +207,7 @@ export const CourseLiveTab: React.FC<{ course: Course }> = ({ course }) => {
                         }
                         className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-medium bg-[var(--brand-action)] text-white hover:bg-[var(--brand-action-hover)] whitespace-nowrap shrink-0"
                       >
-                        Monitor Live
+                        {t('courseLive.monitor')}
                         <ArrowRight className="w-3.5 h-3.5" />
                       </button>
                     </>
@@ -216,12 +224,12 @@ export const CourseLiveTab: React.FC<{ course: Course }> = ({ course }) => {
                       className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-medium bg-[var(--brand-action)] text-white hover:bg-[var(--brand-action-hover)] disabled:opacity-40 whitespace-nowrap shrink-0"
                     >
                       {myAttempt?.submittedAt
-                        ? 'View Results'
+                        ? t('courseLive.viewResults')
                         : myAttempt
-                        ? 'Continue Activity'
+                        ? t('courseLive.continueActivity')
                         : session.status === 'live' && session.joinWindowOpen
-                        ? 'Check In & Start'
-                        : 'Open Preview'}
+                        ? t('courseLive.checkInStart')
+                        : t('courseLive.openPreview')}
                       <ArrowRight className="w-3.5 h-3.5" />
                     </button>
                   )}

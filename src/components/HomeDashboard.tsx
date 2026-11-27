@@ -22,6 +22,7 @@ import {
 } from 'lucide-react';
 import { useLMS } from '../context/LMSContext';
 import { api } from '../data/api';
+import { useI18n, type TKey } from '../i18n';
 import {
   formatFocusHMS,
   formatFullDate,
@@ -61,22 +62,11 @@ function formatHMS(totalSec: number): { hhmm: string; ss: string } {
   };
 }
 
-const MONTH_NAMES = [
-  'January',
-  'February',
-  'March',
-  'April',
-  'May',
-  'June',
-  'July',
-  'August',
-  'September',
-  'October',
-  'November',
-  'December',
-];
-
-const WEEKDAYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
+const TASK_FILTER_KEY: Record<'all' | 'pending' | 'done', TKey> = {
+  all: 'homeDash.filter.all',
+  pending: 'homeDash.filter.pending',
+  done: 'homeDash.filter.done',
+};
 
 export const HomeDashboard: React.FC<HomeDashboardProps> = ({
   focusActive = false,
@@ -115,6 +105,11 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
     workspaceError,
     refreshWorkspace,
   } = useLMS();
+  const { t, formatDate } = useI18n();
+  // 2026-01-04 is a Sunday: a fixed reference week gives locale-aware weekday labels
+  const weekdayLabels = [0, 1, 2, 3, 4, 5, 6].map((i) =>
+    formatDate(new Date(2026, 0, 4 + i), { weekday: 'short' })
+  );
 
   const firstName = greetingName(authUser?.name);
 
@@ -142,8 +137,8 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
       id: 'ct-1',
       title:
         role === 'dosen'
-          ? 'Review midterm rubric weights with TAs'
-          : 'Review lecture notes before Friday quiz',
+          ? t('homeDash.defaultTaskRubric')
+          : t('homeDash.defaultTaskQuiz'),
       done: false,
     },
   ]);
@@ -206,21 +201,23 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
         id: l.id,
         kind: 'lesson' as const,
         title: l.title,
-        subtitle: c ? `${c.code} · Week ${l.week}` : `Week ${l.week}`,
+        subtitle: c
+          ? `${c.code} · ${t('homeDash.weekLabel', { week: l.week })}`
+          : t('homeDash.weekLabel', { week: l.week }),
         done: l.completed,
         courseId: l.courseId,
       };
     });
-    const extras = customTasks.map((t) => ({
-      id: t.id,
+    const extras = customTasks.map((ct) => ({
+      id: ct.id,
       kind: 'custom' as const,
-      title: t.title,
-      subtitle: 'Personal task',
-      done: t.done,
+      title: ct.title,
+      subtitle: t('homeDash.personalTask'),
+      done: ct.done,
       courseId: undefined,
     }));
     return [...lessonTasks, ...extras];
-  }, [lessons, customTasks, getCourseById]);
+  }, [lessons, customTasks, getCourseById, t]);
 
   const filteredTasks = useMemo(() => {
     if (taskFilter === 'pending') return unifiedTasks.filter((t) => !t.done);
@@ -247,7 +244,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
     ]);
     setNewTaskText('');
     setAddingTask(false);
-    pushToast('Task added', 'success');
+    pushToast(t('homeDash.toastTaskAdded'), 'success');
   };
 
   // Build calendar events for the selected month from assignments, exams, and live sessions
@@ -276,7 +273,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
           day,
           dateIso: asg.dueDate,
           title: `${asg.title}`,
-          meta: `${c?.code ?? ''} · Due ${asg.dueTime}`,
+          meta: `${c?.code ?? ''} · ${t('homeDash.dueAt', { time: asg.dueTime })}`,
           kind: 'assignment',
           onClick: () =>
             navigate({ view: 'assignment', courseId: asg.courseId, assignmentId: asg.id }),
@@ -309,7 +306,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
           day,
           dateIso: ls.scheduledDate,
           title: ls.title,
-          meta: `${c?.code ?? ''} · Live at ${ls.startTime}`,
+          meta: `${c?.code ?? ''} · ${t('homeDash.liveAt', { time: ls.startTime })}`,
           kind: 'live',
           onClick: () =>
             navigate({ view: 'live_class', courseId: ls.courseId, sessionId: ls.id }),
@@ -318,7 +315,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
     }
 
     return items.sort((a, b) => a.day - b.day);
-  }, [assignments, exams, liveSessions, calYear, calMonth, getCourseById, navigate]);
+  }, [assignments, exams, liveSessions, calYear, calMonth, getCourseById, navigate, t]);
 
   const eventDaysSet = useMemo(() => new Set(monthEvents.map((e) => e.day)), [monthEvents]);
 
@@ -385,11 +382,11 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
         primaryCount: graded,
         total,
         centerLabel: `${graded} of ${total}`,
-        centerSub: 'graded',
+        centerSub: t('homeDash.seg.centerGraded'),
         segments: [
-          { label: 'Graded', count: graded, color: 'var(--semantic-success)' },
-          { label: 'To Grade', count: submitted, color: 'var(--semantic-accent)' },
-          { label: 'Pending', count: upcoming, color: 'var(--semantic-warning)' },
+          { label: t('homeDash.seg.graded'), count: graded, color: 'var(--semantic-success)' },
+          { label: t('homeDash.seg.toGrade'), count: submitted, color: 'var(--semantic-accent)' },
+          { label: t('homeDash.seg.pending'), count: upcoming, color: 'var(--semantic-warning)' },
         ],
       };
     }
@@ -408,14 +405,14 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
       primaryCount: done,
       total,
       centerLabel: `${done} of ${total}`,
-      centerSub: 'done',
+      centerSub: t('homeDash.seg.centerDone'),
       segments: [
-        { label: 'Graded', count: graded, color: 'var(--semantic-success)' },
-        { label: 'Submitted', count: submitted, color: 'var(--semantic-accent)' },
-        { label: 'Upcoming', count: upcoming, color: 'var(--semantic-warning)' },
+        { label: t('homeDash.seg.graded'), count: graded, color: 'var(--semantic-success)' },
+        { label: t('homeDash.seg.submitted'), count: submitted, color: 'var(--semantic-accent)' },
+        { label: t('homeDash.seg.upcoming'), count: upcoming, color: 'var(--semantic-warning)' },
       ],
     };
-  }, [role, submissions, assignments, getStudentSubmission]);
+  }, [role, submissions, assignments, getStudentSubmission, t]);
 
   // Quick-Action 2x4 tiles
   const nextIncompleteLesson = lessons.find((l) => !l.completed) ?? lessons[0];
@@ -424,7 +421,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
       ? [
           {
             id: 'start_class',
-            label: 'Mulai kelas',
+            label: t('homeDash.tile.startClass'),
             icon: Radio,
             featured: true,
             onClick: () =>
@@ -438,43 +435,49 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
           },
           {
             id: 'create_task',
-            label: 'Buat tugas',
+            label: t('homeDash.tile.createTask'),
             icon: FileText,
             onClick: () => navigate({ view: 'tugas' }),
           },
           {
             id: 'grade',
-            label: gradingQueue.length > 0 ? `Nilai (${gradingQueue.length})` : 'Nilai jawaban',
+            label:
+              gradingQueue.length > 0
+                ? t('homeDash.tile.gradeCount', { count: gradingQueue.length })
+                : t('homeDash.tile.gradeAnswers'),
             icon: ClipboardCheck,
             onClick: () => navigate({ view: 'tugas', tab: 'perlu_dinilai' }),
           },
           {
             id: 'upload_files',
-            label: 'Unggah materi',
+            label: t('homeDash.tile.uploadMaterials'),
             icon: FolderOpen,
             onClick: () => navigate({ view: 'berkas' }),
           },
           {
             id: 'review_drafts',
-            label: pendingDrafts.length > 0 ? `Draf (${pendingDrafts.length})` : 'Tinjau draf',
+            label:
+              pendingDrafts.length > 0
+                ? t('homeDash.tile.draftCount', { count: pendingDrafts.length })
+                : t('homeDash.tile.reviewDrafts'),
             icon: Sparkles,
             onClick: () => setAssistantOpen(true),
           },
           {
             id: 'courses',
-            label: 'Kelas',
+            label: t('homeDash.tile.courses'),
             icon: BookOpen,
             onClick: () => navigate({ view: 'kelas' }),
           },
           {
             id: 'wawasan',
-            label: 'Wawasan',
+            label: t('homeDash.tile.insights'),
             icon: BarChart3,
             onClick: () => navigate({ view: 'wawasan' }),
           },
           {
             id: 'live_chat',
-            label: 'Live Chat',
+            label: t('homeDash.tile.liveChat'),
             icon: MessageCircle,
             onClick: () => openChat(),
           },
@@ -482,7 +485,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
       : [
           {
             id: 'continue',
-            label: 'Lanjutkan',
+            label: t('homeDash.tile.continue'),
             icon: Play,
             featured: true,
             onClick: () =>
@@ -497,13 +500,13 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
           },
           {
             id: 'courses',
-            label: 'Kelas',
+            label: t('homeDash.tile.courses'),
             icon: BookOpen,
             onClick: () => navigate({ view: 'kelas' }),
           },
           {
             id: 'assignments',
-            label: 'Tugas',
+            label: t('homeDash.tile.assignments'),
             icon: FileText,
             onClick: () =>
               urgentAssignment
@@ -516,13 +519,13 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
           },
           {
             id: 'grades',
-            label: 'Nilai',
+            label: t('homeDash.tile.grades'),
             icon: GraduationCap,
             onClick: () => navigate({ view: 'tugas', tab: 'nilai' }),
           },
           {
             id: 'live',
-            label: 'Jadwal',
+            label: t('homeDash.tile.schedule'),
             icon: Radio,
             onClick: () =>
               nextLiveClass
@@ -535,13 +538,13 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
           },
           {
             id: 'practice',
-            label: 'Latihan',
+            label: t('homeDash.tile.practice'),
             icon: Sparkles,
             onClick: () => navigate({ view: 'latihan' }),
           },
           {
             id: 'materials',
-            label: 'Berkas',
+            label: t('homeDash.tile.files'),
             icon: FolderOpen,
             onClick: () =>
               navigate({
@@ -552,7 +555,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
           },
           {
             id: 'questions',
-            label: 'Tanya Jawab',
+            label: t('homeDash.tile.qa'),
             icon: MessageCircle,
             onClick: () =>
               navigate({
@@ -568,27 +571,34 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
   const heroTime = focusActive ? formatHMS(focusSeconds) : formatHMS(countdownSec);
   const heroCourse = nextLiveClass ? getCourseById(nextLiveClass.courseId) : primaryCourse;
   const heroSubtitle = focusActive
-    ? 'Study focus timer running'
+    ? t('homeDash.focusRunning')
     : role === 'dosen'
     ? nextLiveClass
-      ? `Kelas berikutnya: ${nextLiveClass.title} · ${Object.keys(nextLiveClass.attempts).length}/${students.length} hadir`
-      : `${gradingQueue.length} perlu dinilai · ${pendingDrafts.length} draf AI`
+      ? t('homeDash.nextClass', {
+          title: nextLiveClass.title,
+          present: Object.keys(nextLiveClass.attempts).length,
+          total: students.length,
+        })
+      : t('homeDash.lecturerQueue', { grading: gradingQueue.length, drafts: pendingDrafts.length })
     : nextLiveClass
-    ? `${Math.ceil(countdownSec / 60)} menit lagi · ${heroCourse?.title ?? 'Kelas Langsung'}`
+    ? t('homeDash.minutesLeft', {
+        minutes: Math.ceil(countdownSec / 60),
+        course: heroCourse?.title ?? t('homeDash.liveClassFallback'),
+      })
     : urgentAssignment
-    ? `Segera dikumpulkan: ${urgentAssignment.title}`
-    : 'Semua tugas hari ini beres';
+    ? t('homeDash.dueSoon', { title: urgentAssignment.title })
+    : t('homeDash.allDone');
 
   const heroCtaLabel =
     role === 'dosen'
       ? gradingQueue.length > 0
-        ? `Perlu Dinilai (${gradingQueue.length})`
-        : 'Mulai Kelas'
+        ? t('homeDash.cta.grade', { count: gradingQueue.length })
+        : t('homeDash.cta.startClass')
       : nextLiveClass
-      ? 'Masuk Kelas'
+      ? t('homeDash.cta.joinClass')
       : urgentAssignment
-      ? 'Kumpulkan Tugas'
-      : 'Lihat Kelas';
+      ? t('homeDash.cta.hand')
+      : t('homeDash.cta.viewCourses');
 
   const handleHeroCta = () => {
     if (role === 'dosen') {
@@ -699,7 +709,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
   if (workspaceLoading && courses.length === 0) {
     return (
       <div className="max-w-6xl mx-auto px-5 sm:px-8 pt-5 pb-12">
-        <LoadingSkeleton variant="dashboard" label="Memuat beranda Anda..." />
+        <LoadingSkeleton variant="dashboard" label={t('homeDash.loading')} />
       </div>
     );
   }
@@ -710,11 +720,11 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
         {workspaceError.code === 'FORBIDDEN' ? (
           <ForbiddenState onBack={() => navigate({ view: 'kelas' })} />
         ) : workspaceError.code === 'NOT_FOUND' ? (
-          <NotFoundState onBack={() => void refreshWorkspace()} actionLabel="Muat ulang beranda" />
+          <NotFoundState onBack={() => void refreshWorkspace()} actionLabel={t('homeDash.reloadHome')} />
         ) : (
           <ErrorState
             error={workspaceError}
-            contextLabel="beranda"
+            contextLabel={t('homeDash.contextLabel')}
             onRetry={refreshWorkspace}
           />
         )}
@@ -751,18 +761,18 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
           </div>
         </div>
         <p className="text-sm text-[var(--text-ink-2)]">
-          {role === 'dosen' ? 'Belum ada kelas aktif atau jadwal hari ini.' : 'Belum ada kelas yang diikuti semester ini.'}
+          {role === 'dosen' ? t('homeDash.noActiveClass') : t('homeDash.noEnrolledClass')}
         </p>
         <EmptyState
-          title="Belum ada kelas yang terdaftar"
+          title={t('homeDash.emptyTitle')}
           description={
             role === 'dosen'
-              ? 'Buat kelas pertama Anda di daftar kelas untuk mulai mengatur jadwal hari ini, tugas, dan materi.'
-              : 'Anda belum terdaftar di kelas mana pun, sehingga jadwal kelas hari ini masih kosong.'
+              ? t('homeDash.emptyLecturer')
+              : t('homeDash.emptyStudent')
           }
           icon={BookOpen}
           action={{
-            label: role === 'dosen' ? 'Buat atau Lihat Kelas' : 'Lihat Daftar Kelas',
+            label: role === 'dosen' ? t('homeDash.emptyCreateOrView') : t('homeDash.emptyViewList'),
             onClick: () => navigate({ view: 'kelas' }),
           }}
         />
@@ -802,7 +812,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
             <span>{formatFullDate(now)}</span>
           </div>
           <p className="text-sm font-medium text-[var(--text-ink-2)]">
-            {role === 'dosen' ? 'Siap mengajar hari ini?' : 'Siap belajar hari ini?'}
+            {role === 'dosen' ? t('homeDash.readyTeach') : t('homeDash.readyLearn')}
           </p>
           {role === 'dosen' && (
             <div className="pt-1.5 flex flex-wrap items-center gap-2">
@@ -811,14 +821,14 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                 onClick={() => navigate({ view: 'tugas', tab: 'perlu_dinilai' })}
                 className="px-3 py-1.5 rounded-full text-xs font-semibold bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-ink)]"
               >
-                Perlu dinilai: {gradingQueue.length}
+                {t('homeDash.gradePill', { count: gradingQueue.length })}
               </button>
               <button
                 type="button"
                 onClick={() => setAssistantOpen(true)}
                 className="px-3 py-1.5 rounded-full text-xs font-semibold bg-[var(--brand-tint)] text-[var(--brand-text)]"
               >
-                Draf AI: {pendingDrafts.length}
+                {t('homeDash.draftPill', { count: pendingDrafts.length })}
               </button>
             </div>
           )}
@@ -831,7 +841,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
           className="w-full flex items-center justify-between pl-5 pr-2 py-2 rounded-[20px] bg-[var(--bg-surface)] shadow-[0_10px_28px_rgba(15,23,42,0.06)] text-left"
         >
           <span className="text-sm text-[var(--text-ink-3)] truncate">
-            Search courses, lessons, or tasks...
+            {t('homeDash.searchPlaceholder')}
           </span>
           <span className="w-10 h-10 rounded-[14px] bg-[var(--bg-canvas)] flex items-center justify-center text-[var(--text-ink-2)] shrink-0">
             <Search className="w-4 h-4" />
@@ -849,7 +859,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                 : 'bg-[var(--bg-surface)] text-[var(--text-ink-2)] shadow-[0_6px_18px_rgba(15,23,42,0.05)]'
             }`}
           >
-            All Courses
+            {t('homeDash.allCourses')}
           </button>
           {courses.map((c) => {
             const active = courseFilterId === c.id;
@@ -891,7 +901,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                 {nextLiveClass ? `${heroTime.hhmm}` : `${getCourseProgress(featuredMobileCourse.id).percent}%`}
               </span>
               <span className="text-[11px] font-semibold text-[var(--semantic-success)]">
-                {nextLiveClass ? 'LIVE' : 'DONE'}
+                {nextLiveClass ? 'LIVE' : t('homeDash.doneBadge')}
               </span>
             </div>
 
@@ -919,13 +929,13 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
         {/* 2-Column Visual Course Cards */}
         <section className="space-y-3">
           <div className="flex items-center justify-between">
-            <h2 className="text-base font-bold text-[var(--text-ink)] tracking-tight">Kelas Anda</h2>
+            <h2 className="text-base font-bold text-[var(--text-ink)] tracking-tight">{t('homeDash.yourCourses')}</h2>
             <button
               type="button"
               onClick={() => navigate({ view: 'kelas' })}
               className="text-xs font-semibold text-[var(--brand-text)]"
             >
-              Semua kelas
+              {t('homeDash.allCoursesLink')}
             </button>
           </div>
           <div className="grid grid-cols-2 gap-3.5">
@@ -960,8 +970,8 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                     </div>
                     <p className="text-[11px] text-[var(--text-ink-3)] truncate">
                       {role === 'dosen' && queueCount > 0
-                        ? `${queueCount} perlu dinilai`
-                        : `${prog.completed}/${prog.total} modul selesai`}
+                        ? t('homeDash.needsGradingCount', { count: queueCount })
+                        : t('homeDash.modulesDone', { done: prog.completed, total: prog.total })}
                     </p>
                   </div>
                 </button>
@@ -973,9 +983,9 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
         {/* Compact Mobile Tasks */}
         <section className="bento-card p-5 space-y-3">
           <div className="flex items-center justify-between">
-            <h2 className="text-base font-bold text-[var(--text-ink)] tracking-tight">My Tasks</h2>
+            <h2 className="text-base font-bold text-[var(--text-ink)] tracking-tight">{t('homeDash.myTasks')}</h2>
             <span className="text-xs font-mono-tabular font-semibold text-[var(--brand-text)]">
-              {unifiedTasks.filter((t) => !t.done).length} left
+              {t('homeDash.leftCount', { count: unifiedTasks.filter((task) => !task.done).length })}
             </span>
           </div>
           <div className="divide-y divide-[var(--border-subtle)]">
@@ -1051,18 +1061,18 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
             >
               <div className="min-w-0">
                 <p className="text-[11px] font-semibold uppercase tracking-wide text-[var(--text-ink-3)]">
-                  Kelas Hari Ini
+                  {t('homeDash.classToday')}
                 </p>
                 <p className="text-sm font-bold text-[var(--text-ink)] truncate mt-0.5">
                   {nextLiveClass
                     ? nextLiveClass.title
                     : activeLiveSessions.length > 0
-                    ? `${activeLiveSessions.length} sesi terjadwal`
-                    : 'Tidak ada kelas hari ini'}
+                    ? t('homeDash.sessionsScheduled', { count: activeLiveSessions.length })
+                    : t('homeDash.noClassToday')}
                 </p>
               </div>
               <span className="px-2.5 py-1 rounded-full text-[11px] font-semibold bg-[var(--brand-tint)] text-[var(--brand-text)] shrink-0">
-                {nextLiveClass ? 'Berikutnya' : 'Jadwal'}
+                {nextLiveClass ? t('homeDash.next') : t('homeDash.scheduleBadge')}
               </span>
             </button>
 
@@ -1073,10 +1083,10 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
             >
               <div className="min-w-0">
                 <p className="text-[11px] font-semibold uppercase tracking-wide text-[var(--text-ink-3)]">
-                  Perlu Dinilai
+                  {t('homeDash.needsGrading')}
                 </p>
                 <p className="text-sm font-bold text-[var(--text-ink)] truncate mt-0.5">
-                  {gradingQueue.length} jawaban menunggu koreksi
+                  {t('homeDash.answersWaiting', { count: gradingQueue.length })}
                 </p>
               </div>
               <span className="px-2.5 py-1 rounded-full text-[11px] font-mono-tabular font-bold bg-[var(--semantic-warning-tint)] text-[var(--semantic-warning)] shrink-0">
@@ -1091,12 +1101,12 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
             >
               <div className="min-w-0">
                 <p className="text-[11px] font-semibold uppercase tracking-wide text-[var(--text-ink-3)]">
-                  Draf AI Menunggu Persetujuan
+                  {t('homeDash.aiDraftsWaiting')}
                 </p>
                 <p className="text-sm font-bold text-[var(--text-ink)] truncate mt-0.5">
                   {pendingDrafts.length > 0
-                    ? `${pendingDrafts.length} draf siap ditinjau`
-                    : 'Buka Asisten AI'}
+                    ? t('homeDash.draftsReady', { count: pendingDrafts.length })
+                    : t('homeDash.openAssistant')}
                 </p>
               </div>
               <span className="px-2.5 py-1 rounded-full text-[11px] font-mono-tabular font-bold bg-[var(--brand-tint)] text-[var(--brand-text)] shrink-0">
@@ -1164,7 +1174,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
 
             {/* 2. 2×4 Floating Quick-Action Icon Tiles (static height: 178px) */}
             <section
-              aria-label="Quick actions"
+              aria-label={t('homeDash.quickActions')}
               className="grid grid-cols-4 grid-rows-2 gap-2.5 h-[178px] shrink-0"
             >
               {quickActionTiles.map((tile) => {
@@ -1201,7 +1211,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
             <section className="bento-card p-5 flex-1 min-h-0 flex flex-col">
               <div className="flex items-center justify-between gap-2 shrink-0 pb-3">
                 <h2 className="text-[15px] font-bold text-[var(--text-ink)] tracking-tight">
-                  My Tasks
+                  {t('homeDash.myTasks')}
                 </h2>
                 <div className="flex items-center gap-1">
                   {(['all', 'pending', 'done'] as const).map((tab) => {
@@ -1217,7 +1227,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                             : 'text-[var(--text-ink-3)] hover:text-[var(--text-ink)] border border-[var(--border-subtle)]'
                         }`}
                       >
-                        {tab}
+                        {t(TASK_FILTER_KEY[tab])}
                       </button>
                     );
                   })}
@@ -1227,7 +1237,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
               <div className="divide-y divide-[var(--border-subtle)] flex-1 min-h-0 overflow-y-auto pr-1">
                 {filteredTasks.length === 0 ? (
                   <p className="py-6 text-center text-xs text-[var(--text-ink-3)] font-medium">
-                    No {taskFilter === 'done' ? 'completed' : 'pending'} tasks.
+                    {taskFilter === 'done' ? t('homeDash.noDone') : t('homeDash.noPending')}
                   </p>
                 ) : (
                   filteredTasks.map((task) => (
@@ -1272,7 +1282,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                           }
                           className="text-[11px] font-medium text-[var(--text-ink-3)] hover:text-[var(--brand-text)] shrink-0 whitespace-nowrap"
                         >
-                          Open
+                          {t('homeDash.open')}
                         </button>
                       )}
                     </div>
@@ -1293,14 +1303,14 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                           setNewTaskText('');
                         }
                       }}
-                      placeholder="Write a quick task..."
+                      placeholder={t('homeDash.taskPlaceholder')}
                       className="flex-1 px-3 py-1.5 rounded-xl bg-[var(--bg-canvas)] text-xs text-[var(--text-ink-2)] placeholder:text-[var(--text-ink-3)] focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]/40"
                     />
                     <button
                       type="submit"
                       className="px-3 py-1.5 rounded-xl bg-[var(--brand-action)] text-white text-xs font-semibold hover:bg-[var(--brand-action-hover)] whitespace-nowrap"
                     >
-                      Add
+                      {t('homeDash.add')}
                     </button>
                   </form>
                 ) : (
@@ -1310,7 +1320,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                     className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--text-ink-3)] hover:text-[var(--brand-text)] transition-colors"
                   >
                     <Plus className="w-3.5 h-3.5" />
-                    <span>New task</span>
+                    <span>{t('homeDash.newTask')}</span>
                   </button>
                 )}
               </div>
@@ -1324,14 +1334,14 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
               <div className="px-4 pt-3.5 pb-2.5 shrink-0 flex flex-col gap-2">
                 <div className="flex items-center justify-between shrink-0">
                   <h2 className="text-[15px] font-bold text-[var(--text-ink)] tracking-tight">
-                    Events & Deadlines
+                    {t('homeDash.eventsTitle')}
                   </h2>
                   <button
                     type="button"
                     onClick={() => navigate({ view: 'kelas', showCalendar: true })}
                     className="text-xs font-semibold text-[var(--brand-text)] hover:underline"
                   >
-                    Kalender penuh
+                    {t('homeDash.fullCalendar')}
                   </button>
                 </div>
 
@@ -1340,18 +1350,18 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                   <button
                     type="button"
                     onClick={() => shiftMonth(-1)}
-                    aria-label="Previous month"
+                    aria-label={t('homeDash.prevMonth')}
                     className="p-0.5 rounded-lg text-[var(--text-ink-3)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-3)]"
                   >
                     <ChevronLeft className="w-4 h-4" />
                   </button>
                   <span className="text-xs font-semibold text-[var(--text-ink-2)] min-w-[106px] text-center">
-                    {MONTH_NAMES[calMonth]} {calYear}
+                    {formatDate(new Date(calYear, calMonth, 1), { month: 'long', year: 'numeric' })}
                   </span>
                   <button
                     type="button"
                     onClick={() => shiftMonth(1)}
-                    aria-label="Next month"
+                    aria-label={t('homeDash.nextMonth')}
                     className="p-0.5 rounded-lg text-[var(--text-ink-3)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-3)]"
                   >
                     <ChevronRight className="w-4 h-4" />
@@ -1361,7 +1371,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                 {/* Compact Day Grid */}
                 <div>
                   <div className="grid grid-cols-7 text-center mb-1">
-                    {WEEKDAYS.map((d) => (
+                    {weekdayLabels.map((d) => (
                       <span
                         key={d}
                         className="text-[10.5px] font-medium text-[var(--text-ink-3)] lowercase"
@@ -1408,7 +1418,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                   [
                     {
                       id: 'events' as const,
-                      label: 'EVENTS',
+                      label: t('homeDash.card.events'),
                       count: visibleEvents.length,
                       cardBg: 'bg-[var(--semantic-warning-tint)]',
                       borderCls: 'border-[var(--semantic-warning)]/30',
@@ -1419,7 +1429,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                     },
                     {
                       id: 'announcements' as const,
-                      label: 'ANNOUNCEMENTS',
+                      label: t('homeDash.card.announcements'),
                       count: announcements.length,
                       cardBg: 'bg-[var(--semantic-success-tint)]',
                       borderCls: 'border-[var(--semantic-success)]/30',
@@ -1430,7 +1440,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                     },
                     {
                       id: 'materials' as const,
-                      label: 'NEW MATERIALS',
+                      label: t('homeDash.card.materials'),
                       count: recentFiles.length,
                       cardBg: 'bg-[var(--semantic-info-tint)]',
                       borderCls: 'border-[var(--semantic-info)]/30',
@@ -1441,7 +1451,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                     },
                     {
                       id: 'feed' as const,
-                      label: 'CLASS FEED',
+                      label: t('homeDash.card.feed'),
                       count: qaPosts.length,
                       cardBg: 'bg-[var(--bg-surface)]',
                       borderCls: 'border-[var(--brand-action)]/25',
@@ -1511,20 +1521,20 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                                 {selectedDay !== null && (
                                   <div className="flex items-center justify-between text-[11px] text-[var(--text-ink-3)] px-1 pb-0.5">
                                     <span>
-                                      Showing {MONTH_NAMES[calMonth]} {selectedDay}
+                                      {t('homeDash.showing', { date: formatDate(new Date(calYear, calMonth, selectedDay), { month: 'long', day: 'numeric' }) })}
                                     </span>
                                     <button
                                       type="button"
                                       onClick={() => setSelectedDay(null)}
                                       className="text-[var(--brand-text)] font-semibold hover:underline"
                                     >
-                                      Show all
+                                      {t('homeDash.showAll')}
                                     </button>
                                   </div>
                                 )}
                                 {visibleEvents.length === 0 ? (
                                   <p className="py-3 text-center text-xs text-[var(--semantic-warning)]/80">
-                                    No scheduled items on this day.
+                                    {t('homeDash.noItemsDay')}
                                   </p>
                                 ) : (
                                   visibleEvents.map((ev, idx) => (
@@ -1566,7 +1576,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                             {card.id === 'announcements' &&
                               (recentAnnouncements.length === 0 ? (
                                 <p className="py-3 text-xs text-[var(--semantic-success)]/70">
-                                  No announcements yet.
+                                  {t('homeDash.noAnnouncements')}
                                 </p>
                               ) : (
                                 recentAnnouncements.map((ann) => (
@@ -1595,7 +1605,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                             {card.id === 'materials' &&
                               (recentFiles.length === 0 ? (
                                 <p className="py-3 text-xs text-[var(--brand-text)]/70">
-                                  No materials uploaded yet.
+                                  {t('homeDash.noMaterials')}
                                 </p>
                               ) : (
                                 recentFiles.map((f) => (
@@ -1627,7 +1637,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                             {card.id === 'feed' &&
                               (recentFeed.length === 0 ? (
                                 <p className="py-3 text-xs text-[var(--text-ink-3)]">
-                                  No class discussions yet.
+                                  {t('homeDash.noDiscussions')}
                                 </p>
                               ) : (
                                 recentFeed.map((post) => (
@@ -1648,7 +1658,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                                       {post.title}
                                     </p>
                                     <p className="text-[11px] text-[var(--text-ink-3)] truncate mt-0.5">
-                                      {post.authorName} · {post.replies.length} replies
+                                      {post.authorName} · {t('homeDash.replies', { count: post.replies.length })}
                                     </p>
                                   </button>
                                 ))
@@ -1669,7 +1679,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
             <section className="bento-card p-5 h-[228px] shrink-0 flex flex-col justify-between">
               <div className="flex items-center justify-between">
                 <h2 className="text-[15px] font-bold text-[var(--text-ink)] tracking-tight">
-                  {role === 'dosen' ? 'Class Attendance' : 'My Attendance'}
+                  {role === 'dosen' ? t('homeDash.classAttendance') : t('homeDash.myAttendance')}
                 </h2>
                 <button
                   type="button"
@@ -1682,7 +1692,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                   }
                   className="text-[11px] font-semibold text-[var(--text-ink-3)] hover:text-[var(--brand-text)]"
                 >
-                  Details
+                  {t('homeDash.details')}
                 </button>
               </div>
 
@@ -1718,14 +1728,14 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                 <div className="mt-2.5 w-full flex items-center justify-center gap-6 text-xs font-medium text-[var(--text-ink-2)]">
                   <span className="inline-flex items-center gap-1.5">
                     <span className="w-3 h-3 rounded-full border-[3px] border-[var(--semantic-success-solid)] bg-[var(--bg-surface)]" />
-                    <span>Present</span>
+                    <span>{t('homeDash.present')}</span>
                     <span className="font-mono-tabular text-[var(--text-ink-3)]">
                       ({attendanceStats.present})
                     </span>
                   </span>
                   <span className="inline-flex items-center gap-1.5">
                     <span className="w-3 h-3 rounded-full border-[3px] border-[var(--border-strong)] bg-[var(--bg-surface)]" />
-                    <span>Absent</span>
+                    <span>{t('homeDash.absent')}</span>
                     <span className="font-mono-tabular text-[var(--text-ink-3)]">
                       ({attendanceStats.absent})
                     </span>
@@ -1738,7 +1748,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
             <section className="bento-card p-5 h-[228px] shrink-0 flex flex-col justify-between">
               <div className="flex items-center justify-between">
                 <h2 className="text-[15px] font-bold text-[var(--text-ink)] tracking-tight">
-                  {role === 'dosen' ? 'Grading Progress' : 'Assignments Progress'}
+                  {role === 'dosen' ? t('homeDash.gradingProgress') : t('homeDash.assignmentsProgress')}
                 </h2>
                 <button
                   type="button"
@@ -1751,7 +1761,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                   }
                   className="text-[11px] font-semibold text-[var(--text-ink-3)] hover:text-[var(--brand-text)]"
                 >
-                  Open
+                  {t('homeDash.open')}
                 </button>
               </div>
 
@@ -1815,7 +1825,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
             <section className="bento-card p-5 flex-1 min-h-0 flex flex-col">
               <div className="flex items-center justify-between gap-2 shrink-0 pb-3">
                 <h2 className="text-[15px] font-bold text-[var(--text-ink)] tracking-tight">
-                  Course Performance
+                  {t('homeDash.coursePerformance')}
                 </h2>
                 <button
                   type="button"
@@ -1824,7 +1834,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                   }
                   className="px-3 py-1 rounded-full bg-[var(--bg-canvas)] hover:bg-[var(--brand-tint)] text-[11px] font-semibold text-[var(--text-ink-2)] hover:text-[var(--brand-text)] transition-colors whitespace-nowrap"
                 >
-                  {perfPeriod === 'term' ? 'This Term' : 'Completion'}
+                  {perfPeriod === 'term' ? t('homeDash.thisTerm') : t('homeDash.completion')}
                 </button>
               </div>
 
@@ -1875,7 +1885,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                   }
                   className="inline-flex items-center gap-1 text-xs font-semibold text-[var(--brand-text)] hover:underline"
                 >
-                  <span>{role === 'dosen' ? 'Buka Wawasan' : 'Semua Nilai'}</span>
+                  <span>{role === 'dosen' ? t('homeDash.openInsights') : t('homeDash.allGrades')}</span>
                   <ArrowRight className="w-3.5 h-3.5" />
                 </button>
               </div>
@@ -1890,7 +1900,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
           <div className="flex flex-wrap items-center justify-between gap-4">
             <div className="flex flex-wrap items-center gap-3">
               <h2 className="text-lg font-bold text-[var(--text-ink)] tracking-tight mr-2">
-                Kelas Anda
+                {t('homeDash.yourCourses')}
               </h2>
               <button
                 type="button"
@@ -1901,7 +1911,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                     : 'bg-[var(--bg-surface)] text-[var(--text-ink-2)] shadow-[0_6px_18px_rgba(15,23,42,0.05)] hover:text-[var(--text-ink)]'
                 }`}
               >
-                Semua
+                {t('homeDash.all')}
               </button>
               {courses.map((course) => {
                 const active = courseFilterId === course.id;
@@ -1931,7 +1941,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
               onClick={() => navigate({ view: 'kelas' })}
               className="inline-flex items-center gap-1 text-xs font-semibold text-[var(--brand-text)] hover:underline whitespace-nowrap"
             >
-              <span>Semua kelas</span>
+              <span>{t('homeDash.allCoursesLink')}</span>
               <ArrowRight className="w-3.5 h-3.5" />
             </button>
           </div>
@@ -1943,9 +1953,9 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
               const healthText =
                 role === 'dosen'
                   ? queueCount > 0
-                    ? `${course.code} · ${queueCount} perlu dinilai`
-                    : `${course.code} · ${prog.percent}% selesai`
-                  : `${course.code} · ${prog.completed}/${prog.total} modul`;
+                    ? t('homeDash.healthGrading', { code: course.code, count: queueCount })
+                    : t('homeDash.healthDone', { code: course.code, percent: prog.percent })
+                  : t('homeDash.healthModules', { code: course.code, done: prog.completed, total: prog.total });
               return (
                 <button
                   key={course.id}
@@ -1974,7 +1984,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                     </div>
                     <span className="font-mono-tabular text-sm font-bold text-[var(--brand-text)] shrink-0">
                       {role === 'dosen' && queueCount > 0
-                        ? `${queueCount} due`
+                        ? t('homeDash.dueCount', { count: queueCount })
                         : `${prog.percent}%`}
                     </span>
                   </div>

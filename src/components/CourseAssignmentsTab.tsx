@@ -19,6 +19,16 @@ import {
 } from '../utils/formatters';
 import { api, generateRequestId, unwrapResult } from '../data/api';
 import { PaperExtractModal } from './grading/GradingModals';
+import { useT, type TKey } from '../i18n';
+
+const CATEGORY_KEY: Record<string, TKey> = {
+  Assignments: 'courseAsg.category.assignments',
+  Quizzes: 'courseAsg.category.quizzes',
+  Labs: 'courseAsg.category.labs',
+  Essays: 'courseAsg.category.essays',
+  Midterm: 'courseAsg.category.midterm',
+  Final: 'courseAsg.category.final',
+};
 
 export const CourseAssignmentsTab: React.FC<{ course: Course }> = ({ course }) => {
   const {
@@ -34,6 +44,7 @@ export const CourseAssignmentsTab: React.FC<{ course: Course }> = ({ course }) =
     navigate,
     pushToast,
   } = useLMS();
+  const t = useT();
 
   const courseAssignments = assignments.filter((a) => a.courseId === course.id);
 
@@ -103,9 +114,9 @@ export const CourseAssignmentsTab: React.FC<{ course: Course }> = ({ course }) =
         setPoints(parsed.rubric.reduce((acc, r) => acc + (r.maxPoints || 0), 0) || points);
       }
       setAiDraftSources(data.sources ?? []);
-      pushToast('AI draft populated — review and edit before publishing', 'info');
+      pushToast(t('courseAsg.toastAiPopulated'), 'info');
     } catch (err) {
-      pushToast(err instanceof Error ? err.message : 'AI assignment drafting failed.', 'error');
+      pushToast(err instanceof Error ? err.message : t('courseAsg.toastAiFailed'), 'error');
     } finally {
       setAiDrafting(false);
     }
@@ -146,9 +157,9 @@ export const CourseAssignmentsTab: React.FC<{ course: Course }> = ({ course }) =
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="text-base font-semibold text-[var(--text-ink)]">Assignments (Tugas)</h2>
+          <h2 className="text-base font-semibold text-[var(--text-ink)]">{t('courseAsg.title')}</h2>
           <p className="text-xs text-[var(--text-ink-3)] mt-0.5 tabular-nums">
-            {courseAssignments.length} published in {course.code}
+            {t('courseAsg.published', { count: courseAssignments.length, code: course.code })}
           </p>
         </div>
         {role === 'dosen' && (
@@ -181,7 +192,7 @@ export const CourseAssignmentsTab: React.FC<{ course: Course }> = ({ course }) =
               className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold bg-[var(--bg-surface)] border border-[var(--border-subtle)] hover:border-[var(--brand-action)]/50 text-[var(--text-ink-2)] hover:text-[var(--brand-text)] transition-colors whitespace-nowrap"
             >
               <LayoutGrid className="w-3.5 h-3.5 text-[var(--brand-text)]" />
-              Visual Builder
+              {t('courseAsg.visualBuilder')}
             </button>
             <button
               type="button"
@@ -189,7 +200,7 @@ export const CourseAssignmentsTab: React.FC<{ course: Course }> = ({ course }) =
               className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-medium bg-[var(--brand-action)] text-white hover:bg-[var(--brand-action-hover)] whitespace-nowrap"
             >
               <Plus className="w-4 h-4" />
-              New Assignment
+              {t('courseAsg.newAssignment')}
             </button>
           </div>
         )}
@@ -197,14 +208,14 @@ export const CourseAssignmentsTab: React.FC<{ course: Course }> = ({ course }) =
 
       {courseAssignments.length === 0 ? (
         <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl p-10 text-center">
-          <p className="text-sm text-[var(--text-ink-2)]">No assignments yet.</p>
+          <p className="text-sm text-[var(--text-ink-2)]">{t('courseAsg.empty')}</p>
           {role === 'dosen' && (
             <button
               type="button"
               onClick={() => setCreateOpen(true)}
               className="mt-3 px-4 py-2 rounded-lg text-xs font-medium bg-[var(--brand-action)] text-white"
             >
-              + New Assignment
+              {t('courseAsg.newAssignmentPlus')}
             </button>
           )}
         </div>
@@ -230,13 +241,16 @@ export const CourseAssignmentsTab: React.FC<{ course: Course }> = ({ course }) =
                 <div className="min-w-0 space-y-1">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="px-2 py-0.5 rounded bg-[var(--bg-surface-3)] text-[var(--text-ink-2)] text-[11px] font-medium">
-                      {asg.category}
+                      {t(CATEGORY_KEY[asg.category])}
                     </span>
                     <h3 className="text-sm font-semibold text-[var(--text-ink)] truncate">{asg.title}</h3>
                   </div>
                   <p className="text-xs text-[var(--text-ink-3)] tabular-nums">
-                    Due {formatDueLabel(asg.dueDate, asg.dueTime)} · {asg.points} pts ·{' '}
-                    {asg.allowedAttempts} attempt{asg.allowedAttempts > 1 ? 's' : ''} allowed
+                    {t('courseAsg.dueLine', {
+                      due: formatDueLabel(asg.dueDate, asg.dueTime),
+                      points: asg.points,
+                      attempts: t('courseAsg.attemptsAllowed', { count: asg.allowedAttempts }),
+                    })}
                   </p>
                 </div>
 
@@ -250,7 +264,7 @@ export const CourseAssignmentsTab: React.FC<{ course: Course }> = ({ course }) =
                       {status.label}
                     </span>
                     <span className="text-xs font-medium text-[var(--brand-text)] whitespace-nowrap">
-                      {sub?.status === 'submitted' || sub?.status === 'graded' ? 'View →' : 'Hand In →'}
+                      {sub?.status === 'submitted' || sub?.status === 'graded' ? t('courseAsg.view') : t('courseAsg.handIn')}
                     </span>
                   </div>
                 ) : (
@@ -259,7 +273,7 @@ export const CourseAssignmentsTab: React.FC<{ course: Course }> = ({ course }) =
                     onClick={(e) => e.stopPropagation()}
                   >
                     <span className="text-xs font-mono text-[var(--text-ink-2)] tabular-nums mr-1">
-                      {submittedCount}/{students.length} handed in
+                      {t('courseAsg.handedIn', { submitted: submittedCount, total: students.length })}
                     </span>
                     <button
                       type="button"
@@ -271,24 +285,24 @@ export const CourseAssignmentsTab: React.FC<{ course: Course }> = ({ course }) =
                           targetId: asg.id,
                         })
                       }
-                      title="Open in Visual Builder"
+                      title={t('courseAsg.openBuilder')}
                       className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md text-xs font-semibold bg-[var(--brand-tint)] text-[var(--brand-text)] hover:bg-[var(--brand-tint)] whitespace-nowrap transition-colors"
                     >
                       <LayoutGrid className="w-3.5 h-3.5" />
-                      Builder
+                      {t('courseAsg.builder')}
                     </button>
                     <button
                       type="button"
                       onClick={() => {
                         const url = `${window.location.origin}/?tugas=${asg.publicToken}`;
                         navigator.clipboard?.writeText(url);
-                        pushToast(`Copied public token link (?tugas=${asg.publicToken})`, 'success');
+                        pushToast(t('courseAsg.copied', { token: asg.publicToken }), 'success');
                       }}
-                      title="Copy tokenized direct link"
+                      title={t('courseAsg.copyLink')}
                       className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md text-xs font-medium border border-[var(--border-subtle)] text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)] whitespace-nowrap"
                     >
                       <Copy className="w-3.5 h-3.5" />
-                      Link
+                      {t('courseAsg.link')}
                     </button>
                     <button
                       type="button"
@@ -296,7 +310,7 @@ export const CourseAssignmentsTab: React.FC<{ course: Course }> = ({ course }) =
                       className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md text-xs font-medium border border-[var(--border-subtle)] text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)] whitespace-nowrap"
                     >
                       <FileScan className="w-3.5 h-3.5" />
-                      Paper Scan
+                      {t('courseAsg.paperScan')}
                     </button>
                     <button
                       type="button"
@@ -304,7 +318,7 @@ export const CourseAssignmentsTab: React.FC<{ course: Course }> = ({ course }) =
                       className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md text-xs font-medium border border-[var(--border-subtle)] text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)] whitespace-nowrap"
                     >
                       <BarChart2 className="w-3.5 h-3.5" />
-                      Insights
+                      {t('courseAsg.insights')}
                     </button>
                     <button
                       type="button"
@@ -318,7 +332,7 @@ export const CourseAssignmentsTab: React.FC<{ course: Course }> = ({ course }) =
                       }`}
                     >
                       <ClipboardCheck className="w-3.5 h-3.5" />
-                      {queueCount > 0 ? `Grade (${queueCount})` : 'Review'}
+                      {queueCount > 0 ? t('courseAsg.grade', { count: queueCount }) : t('courseAsg.review')}
                     </button>
                   </div>
                 )}
@@ -333,7 +347,7 @@ export const CourseAssignmentsTab: React.FC<{ course: Course }> = ({ course }) =
         <div className="fixed inset-0 top-[var(--impersonation-bar-h)] z-50 bg-[var(--scrim)] backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl shadow-xl max-w-2xl w-full max-h-[90vh] flex flex-col overflow-hidden">
             <div className="px-6 py-4 border-b border-[var(--border-subtle)] flex items-center justify-between">
-              <h3 className="text-base font-semibold text-[var(--text-ink)]">New Assignment (Tugas)</h3>
+              <h3 className="text-base font-semibold text-[var(--text-ink)]">{t('courseAsg.newModalTitle')}</h3>
               <button
                 type="button"
                 onClick={() => setCreateOpen(false)}
@@ -348,7 +362,7 @@ export const CourseAssignmentsTab: React.FC<{ course: Course }> = ({ course }) =
               <div className="p-3.5 rounded-xl bg-[var(--brand-tint-soft)] border border-[var(--brand-action)]/25/80 space-y-2">
                 <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--text-ink)]">
                   <Sparkles className="w-3.5 h-3.5" />
-                  Draft with AI & Suggest Rubric (Editable before publishing)
+                  {t('courseAsg.aiStrip')}
                 </div>
                 <div className="flex gap-2">
                   <input
@@ -363,19 +377,19 @@ export const CourseAssignmentsTab: React.FC<{ course: Course }> = ({ course }) =
                     onClick={handleAiDraftAssignment}
                     className="px-3.5 py-1.5 rounded-lg text-xs font-medium bg-[var(--brand-action)] text-white hover:bg-[var(--brand-action-hover)] disabled:opacity-50 whitespace-nowrap"
                   >
-                    {aiDrafting ? 'Drafting...' : 'AI Draft & Rubric'}
+                    {aiDrafting ? t('courseAsg.drafting') : t('courseAsg.aiDraft')}
                   </button>
                 </div>
                 {aiDraftSources.length > 0 && (
                   <p className="text-[11px] text-[var(--text-ink-3)]">
-                    Sources: {aiDraftSources.map((s) => s.fileName).join(', ')}
+                    {t('courseAsg.sources', { files: aiDraftSources.map((s) => s.fileName).join(', ') })}
                   </p>
                 )}
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div className="sm:col-span-2">
-                  <label className="block text-xs font-medium text-[var(--text-ink-2)] mb-1">Title</label>
+                  <label className="block text-xs font-medium text-[var(--text-ink-2)] mb-1">{t('courseAsg.fieldTitle')}</label>
                   <input
                     required
                     value={title}
@@ -385,25 +399,25 @@ export const CourseAssignmentsTab: React.FC<{ course: Course }> = ({ course }) =
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-[var(--text-ink-2)] mb-1">Category</label>
+                  <label className="block text-xs font-medium text-[var(--text-ink-2)] mb-1">{t('courseAsg.fieldCategory')}</label>
                   <select
                     value={category}
                     onChange={(e) => setCategory(e.target.value as AssignmentCategory)}
                     className="w-full px-3 py-2 rounded-lg border border-[var(--border-strong)] text-sm"
                   >
-                    <option value="Assignments">Assignments</option>
-                    <option value="Quizzes">Quizzes</option>
-                    <option value="Labs">Labs</option>
-                    <option value="Essays">Essays</option>
-                    <option value="Midterm">Midterm</option>
-                    <option value="Final">Final</option>
+                    <option value="Assignments">{t('courseAsg.category.assignments')}</option>
+                    <option value="Quizzes">{t('courseAsg.category.quizzes')}</option>
+                    <option value="Labs">{t('courseAsg.category.labs')}</option>
+                    <option value="Essays">{t('courseAsg.category.essays')}</option>
+                    <option value="Midterm">{t('courseAsg.category.midterm')}</option>
+                    <option value="Final">{t('courseAsg.category.final')}</option>
                   </select>
                 </div>
               </div>
 
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                 <div>
-                  <label className="block text-xs font-medium text-[var(--text-ink-2)] mb-1">Due date</label>
+                  <label className="block text-xs font-medium text-[var(--text-ink-2)] mb-1">{t('courseAsg.fieldDueDate')}</label>
                   <input
                     type="date"
                     value={dueDate}
@@ -412,7 +426,7 @@ export const CourseAssignmentsTab: React.FC<{ course: Course }> = ({ course }) =
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-[var(--text-ink-2)] mb-1">Due time</label>
+                  <label className="block text-xs font-medium text-[var(--text-ink-2)] mb-1">{t('courseAsg.fieldDueTime')}</label>
                   <input
                     value={dueTime}
                     onChange={(e) => setDueTime(e.target.value)}
@@ -420,7 +434,7 @@ export const CourseAssignmentsTab: React.FC<{ course: Course }> = ({ course }) =
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-[var(--text-ink-2)] mb-1">Points</label>
+                  <label className="block text-xs font-medium text-[var(--text-ink-2)] mb-1">{t('courseAsg.fieldPoints')}</label>
                   <input
                     type="number"
                     min={1}
@@ -430,7 +444,7 @@ export const CourseAssignmentsTab: React.FC<{ course: Course }> = ({ course }) =
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-[var(--text-ink-2)] mb-1">Attempts</label>
+                  <label className="block text-xs font-medium text-[var(--text-ink-2)] mb-1">{t('courseAsg.fieldAttempts')}</label>
                   <input
                     type="number"
                     min={1}
@@ -443,38 +457,38 @@ export const CourseAssignmentsTab: React.FC<{ course: Course }> = ({ course }) =
               </div>
 
               <div>
-                <label className="block text-xs font-medium text-[var(--text-ink-2)] mb-1">Brief</label>
+                <label className="block text-xs font-medium text-[var(--text-ink-2)] mb-1">{t('courseAsg.fieldBrief')}</label>
                 <textarea
                   rows={2}
                   value={brief}
                   onChange={(e) => setBrief(e.target.value)}
-                  placeholder="Short overview of what students should submit..."
+                  placeholder={t('courseAsg.briefPlaceholder')}
                   className="w-full px-3 py-2 rounded-lg border border-[var(--border-strong)] text-sm"
                 />
               </div>
 
               <div>
                 <label className="block text-xs font-medium text-[var(--text-ink-2)] mb-1">
-                  Step-by-step instructions (one per line)
+                  {t('courseAsg.fieldInstructions')}
                 </label>
                 <textarea
                   rows={3}
                   value={instructionsText}
                   onChange={(e) => setInstructionsText(e.target.value)}
-                  placeholder={'Explain your methodology.\nAttach supporting figures or code.'}
+                  placeholder={t('courseAsg.instructionsPlaceholder')}
                   className="w-full px-3 py-2 rounded-lg border border-[var(--border-strong)] text-sm"
                 />
               </div>
 
               <div className="space-y-2">
                 <div className="flex items-center justify-between">
-                  <label className="text-xs font-medium text-[var(--text-ink-2)]">Rubric criteria</label>
+                  <label className="text-xs font-medium text-[var(--text-ink-2)]">{t('courseAsg.rubric')}</label>
                   <button
                     type="button"
                     onClick={() => setCriteria((prev) => [...prev, { title: 'New Criterion', maxPoints: 20 }])}
                     className="text-xs font-medium text-[var(--brand-text)] hover:underline"
                   >
-                    + Add Criterion
+                    {t('courseAsg.addCriterion')}
                   </button>
                 </div>
                 {criteria.map((c, idx) => (
@@ -518,13 +532,13 @@ export const CourseAssignmentsTab: React.FC<{ course: Course }> = ({ course }) =
                   onClick={() => setCreateOpen(false)}
                   className="px-4 py-2 rounded-lg text-xs text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-3)]"
                 >
-                  Cancel
+                  {t('common.cancel')}
                 </button>
                 <button
                   type="submit"
                   className="px-4 py-2 rounded-lg text-xs font-medium bg-[var(--brand-action)] text-white hover:bg-[var(--brand-action-hover)]"
                 >
-                  Publish Assignment
+                  {t('courseAsg.publish')}
                 </button>
               </div>
             </form>
@@ -565,7 +579,7 @@ export const CourseAssignmentsTab: React.FC<{ course: Course }> = ({ course }) =
             <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl shadow-xl max-w-md w-full p-6 space-y-4">
               <div className="flex items-start justify-between gap-2">
                 <div>
-                  <p className="text-xs font-mono text-[var(--brand-text)]">Assignment Insights</p>
+                  <p className="text-xs font-mono text-[var(--brand-text)]">{t('courseAsg.insightsTitle')}</p>
                   <h3 className="text-base font-semibold text-[var(--text-ink)] mt-0.5">{insightsAsg.title}</h3>
                 </div>
                 <button
@@ -580,25 +594,25 @@ export const CourseAssignmentsTab: React.FC<{ course: Course }> = ({ course }) =
               <div className="grid grid-cols-3 gap-2.5 text-center">
                 <div className="p-3 rounded-lg bg-[var(--bg-surface-2)] border border-[var(--border-subtle)]">
                   <p className="text-lg font-mono font-semibold text-[var(--text-ink)] tabular-nums">{rate}%</p>
-                  <p className="text-[11px] text-[var(--text-ink-3)]">Submitted</p>
+                  <p className="text-[11px] text-[var(--text-ink-3)]">{t('courseAsg.submitted')}</p>
                 </div>
                 <div className="p-3 rounded-lg bg-[var(--semantic-warning-tint)] border border-[var(--semantic-warning)]/30/80">
                   <p className="text-lg font-mono font-semibold text-[var(--semantic-warning)] tabular-nums">{late.length}</p>
-                  <p className="text-[11px] text-[var(--semantic-warning)]">Late</p>
+                  <p className="text-[11px] text-[var(--semantic-warning)]">{t('courseAsg.late')}</p>
                 </div>
                 <div className="p-3 rounded-lg bg-[var(--semantic-danger-tint)] border border-[var(--semantic-danger)]/30/80">
                   <p className="text-lg font-mono font-semibold text-[var(--semantic-danger)] tabular-nums">{Math.max(0, missing)}</p>
-                  <p className="text-[11px] text-[var(--semantic-danger)]">Missing</p>
+                  <p className="text-[11px] text-[var(--semantic-danger)]">{t('courseAsg.missing')}</p>
                 </div>
               </div>
 
               <div className="space-y-2">
                 <p className="text-xs font-semibold text-[var(--text-ink-2)] flex items-center gap-1.5">
                   <AlertCircle className="w-3.5 h-3.5 text-[var(--semantic-warning)]" />
-                  Common errors observed
+                  {t('courseAsg.commonErrors')}
                 </p>
                 {(insightsAsg.commonErrors ?? []).length === 0 ? (
-                  <p className="text-xs text-[var(--text-ink-3)]">No recurring errors flagged yet.</p>
+                  <p className="text-xs text-[var(--text-ink-3)]">{t('courseAsg.noErrors')}</p>
                 ) : (
                   <ul className="space-y-1.5">
                     {(insightsAsg.commonErrors ?? []).map((err, i) => (
@@ -616,7 +630,7 @@ export const CourseAssignmentsTab: React.FC<{ course: Course }> = ({ course }) =
                   onClick={() => setInsightsAsg(null)}
                   className="px-4 py-2 rounded-lg text-xs font-medium bg-[var(--brand-action)] text-white"
                 >
-                  Close
+                  {t('common.close')}
                 </button>
               </div>
             </div>

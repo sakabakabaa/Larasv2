@@ -23,6 +23,7 @@ import { TERM_EXPLANATIONS } from '../shared/navigation';
 import { api, generateRequestId, unwrapResult } from '../data/api';
 import { downloadTextFile } from '../utils/formatters';
 import { VisualBlocksRenderer } from './VisualBlocksRenderer';
+import { useT } from '../i18n';
 
 interface CourseOverviewTabProps {
   course: Course;
@@ -46,6 +47,7 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
     navigate,
     pushToast,
   } = useLMS();
+  const t = useT();
 
   const courseLessons = useMemo(
     () =>
@@ -223,7 +225,7 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
       setRpsDiffChanges(data.changes);
       setRpsDecisions(Object.fromEntries(data.changes.map((c) => [c.id, 'accept'])));
     } catch (err) {
-      pushToast(err instanceof Error ? err.message : 'Could not compute RPS diff.', 'error');
+      pushToast(err instanceof Error ? err.message : t('courseOv.diffFailed'), 'error');
     }
   };
 
@@ -275,7 +277,7 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
       setAiSyllabusSources(data.sources ?? []);
     } catch (err) {
       pushToast(
-        err instanceof Error ? err.message : 'AI syllabus suggestion failed.',
+        err instanceof Error ? err.message : t('courseOv.aiFailed'),
         'error'
       );
     } finally {
@@ -286,20 +288,20 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
   const lessonTypeMeta = (type: LessonType) => {
     if (type === 'video') {
       return {
-        label: 'Video',
+        label: t('courseOv.type.video'),
         icon: <PlayCircle className="w-4 h-4 text-[var(--brand-text)]" />,
         bg: 'bg-[var(--brand-tint)] text-[var(--brand-text)]',
       };
     }
     if (type === 'slides') {
       return {
-        label: 'Slides',
+        label: t('courseOv.type.slides'),
         icon: <Presentation className="w-4 h-4 text-[var(--semantic-accent)]" />,
         bg: 'bg-[var(--semantic-accent-tint)] text-[var(--semantic-accent)]',
       };
     }
     return {
-      label: type === 'lab' ? 'Lab' : 'Reading',
+      label: type === 'lab' ? t('courseOv.type.lab') : t('courseOv.type.reading'),
       icon: <FileText className="w-4 h-4 text-[var(--text-ink-2)]" />,
       bg: 'bg-[var(--bg-surface-3)] text-[var(--text-ink-2)]',
     };
@@ -312,7 +314,7 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
         <div className="flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
             <h2 className="text-lg font-bold text-[var(--text-ink)] tracking-tight">
-              Lessons & Materials
+              {t('courseOv.lessonsTitle')}
             </h2>
             <span className="font-mono-tabular text-xs font-semibold text-[var(--text-ink-3)]">
               {courseLessons.length}
@@ -344,7 +346,7 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
                 className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold bg-[var(--bg-surface)] border border-[var(--border-subtle)] hover:border-[var(--brand-action)]/50 text-[var(--text-ink-2)] hover:text-[var(--brand-text)] shadow-[var(--pill-shadow)] transition-all whitespace-nowrap"
               >
                 <LayoutGrid className="w-3.5 h-3.5 text-[var(--brand-text)]" />
-                <span>Visual Builder</span>
+                <span>{t('courseOv.visualBuilder')}</span>
               </button>
               <button
                 type="button"
@@ -352,7 +354,7 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
                 className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-semibold bg-[var(--brand-action)] hover:bg-[var(--brand-action-hover)] text-white shadow-[0_8px_20px_rgba(37,99,235,0.25)] transition-all whitespace-nowrap"
               >
                 <Plus className="w-3.5 h-3.5" />
-                <span>Add Lesson</span>
+                <span>{t('courseOv.addLesson')}</span>
               </button>
             </div>
           )}
@@ -361,14 +363,14 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
         {courseLessons.length === 0 ? (
           <div className="bento-card p-10 text-center space-y-3">
             <BookOpen className="w-7 h-7 text-[var(--text-ink-3)] opacity-50 mx-auto" />
-            <p className="text-sm font-semibold text-[var(--text-ink-2)]">No lessons yet</p>
+            <p className="text-sm font-semibold text-[var(--text-ink-2)]">{t('courseOv.noLessons')}</p>
             {role === 'dosen' && (
               <button
                 type="button"
                 onClick={() => setAddLessonOpen(true)}
                 className="px-4 py-2 rounded-full text-xs font-semibold bg-[var(--brand-action)] text-white"
               >
-                + Add Lesson
+                {t('courseOv.addLessonPlus')}
               </button>
             )}
           </div>
@@ -395,7 +397,7 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
                         </span>
                         <div>
                           <p className="text-[11px] font-semibold text-[var(--text-ink-3)]">
-                            Week {lesson.week} · {meta.label}
+                            {t('courseOv.weekType', { week: lesson.week, type: meta.label })}
                           </p>
                           <p className="text-[11px] font-mono-tabular text-[var(--text-ink-3)]">
                             {lesson.duration}
@@ -405,15 +407,15 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
 
                       {lesson.completed ? (
                         <span className="px-3 py-1 rounded-full text-[11px] font-semibold bg-[var(--semantic-success-tint)] text-[var(--semantic-success)] whitespace-nowrap">
-                          Done
+                          {t('courseOv.done')}
                         </span>
                       ) : isCurrent ? (
                         <span className="px-3 py-1 rounded-full text-[11px] font-semibold bg-[var(--semantic-warning-tint)] text-[var(--semantic-warning)] whitespace-nowrap">
-                          Up Next
+                          {t('courseOv.upNext')}
                         </span>
                       ) : (
                         <span className="px-3 py-1 rounded-full text-[11px] font-semibold bg-[var(--bg-surface-3)] text-[var(--text-ink-3)] whitespace-nowrap">
-                          Upcoming
+                          {t('courseOv.upcoming')}
                         </span>
                       )}
                     </div>
@@ -449,11 +451,11 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
                         ) : (
                           <Circle className="w-4 h-4" />
                         )}
-                        <span>{lesson.completed ? 'Completed' : 'Mark complete'}</span>
+                        <span>{lesson.completed ? t('courseOv.completed') : t('courseOv.markComplete')}</span>
                       </button>
                     ) : (
                       <span className="text-xs font-mono-tabular text-[var(--text-ink-3)]">
-                        {lesson.studentsCompletedCount}/{course.enrolledCount} read
+                        {t('courseOv.readCount', { read: lesson.studentsCompletedCount, total: course.enrolledCount })}
                       </span>
                     )}
 
@@ -473,11 +475,11 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
                           className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[var(--brand-tint)] hover:bg-[var(--brand-tint)] text-[var(--brand-text)] text-[11px] font-semibold transition-colors whitespace-nowrap"
                         >
                           <LayoutGrid className="w-3 h-3" />
-                          <span>Builder</span>
+                          <span>{t('courseOv.builder')}</span>
                         </button>
                       )}
                       <span className="text-xs font-semibold text-[var(--brand-text)]">
-                        Open lesson →
+                        {t('courseOv.openLesson')}
                       </span>
                     </div>
                   </div>
@@ -496,7 +498,7 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
               <Megaphone className="w-4 h-4" />
             </span>
             <h2 className="text-base font-bold text-[var(--text-ink)] tracking-tight">
-              Announcements
+              {t('courseOv.announcements')}
             </h2>
           </div>
 
@@ -507,7 +509,7 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
               className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold bg-[var(--brand-tint)] text-[var(--brand-text)] hover:bg-[var(--brand-tint)] transition-colors whitespace-nowrap"
             >
               <Plus className="w-3.5 h-3.5" />
-              <span>Post Update</span>
+              <span>{t('courseOv.postUpdate')}</span>
             </button>
           )}
         </div>
@@ -521,7 +523,7 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
               required
               value={annTitle}
               onChange={(e) => setAnnTitle(e.target.value)}
-              placeholder="Announcement title"
+              placeholder={t('courseOv.annTitlePlaceholder')}
               className="w-full px-3.5 py-2.5 rounded-xl bg-[var(--bg-surface)] text-sm text-[var(--text-ink)] focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]/40"
             />
             <textarea
@@ -529,7 +531,7 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
               rows={2}
               value={annBody}
               onChange={(e) => setAnnBody(e.target.value)}
-              placeholder="Write a concise update for the class..."
+              placeholder={t('courseOv.annBodyPlaceholder')}
               className="w-full px-3.5 py-2.5 rounded-xl bg-[var(--bg-surface)] text-sm text-[var(--text-ink)] focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]/40"
             />
             <div className="flex justify-end gap-2">
@@ -538,13 +540,13 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
                 onClick={() => setAnnOpen(false)}
                 className="px-3.5 py-1.5 rounded-full text-xs font-medium text-[var(--text-ink-3)] hover:bg-[var(--bg-surface)]"
               >
-                Cancel
+                {t('common.cancel')}
               </button>
               <button
                 type="submit"
                 className="px-4 py-1.5 rounded-full text-xs font-semibold bg-[var(--brand-action)] text-white hover:bg-[var(--brand-action-hover)]"
               >
-                Publish
+                {t('courseOv.publish')}
               </button>
             </div>
           </form>
@@ -552,7 +554,7 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
 
         <div className="divide-y divide-[var(--border-subtle)]">
           {courseAnnouncements.length === 0 ? (
-            <p className="py-3 text-xs text-[var(--text-ink-3)]">No announcements yet.</p>
+            <p className="py-3 text-xs text-[var(--text-ink-3)]">{t('courseOv.noAnnouncements')}</p>
           ) : (
             courseAnnouncements.map((a) => (
               <div key={a.id} className="py-3.5 first:pt-1 last:pb-1">
@@ -584,19 +586,22 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
                   className="text-sm font-bold text-[var(--text-ink)] tracking-tight"
                   title={TERM_EXPLANATIONS.RPS}
                 >
-                  Rencana Semester (RPS) & Pengaturan AI
+                  {t('courseOv.rpsTitle')}
                 </h2>
                 <p className="text-xs text-[var(--text-ink-3)] truncate">
                   {TERM_EXPLANATIONS.RPS}
                 </p>
                 <p className="text-xs text-[var(--text-ink-3)] truncate mt-0.5">
-                  {course.sections.length} topik mingguan · {course.cpmkOutcomes.length} CPMK · Asisten Siswa{' '}
-                  {course.studentAILimits.enabled ? 'Aktif' : 'Nonaktif'}
+                  {t('courseOv.summary', {
+                    topics: course.sections.length,
+                    cpmk: course.cpmkOutcomes.length,
+                    status: course.studentAILimits.enabled ? t('courseOv.active') : t('courseOv.inactive'),
+                  })}
                 </p>
               </div>
             </div>
             <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[var(--bg-canvas)] text-xs font-semibold text-[var(--text-ink-2)] shrink-0">
-              <span>{syllabusOpen ? 'Hide' : 'Manage'}</span>
+              <span>{syllabusOpen ? t('courseOv.hide') : t('courseOv.manage')}</span>
               {syllabusOpen ? (
                 <ChevronUp className="w-3.5 h-3.5" />
               ) : (
@@ -615,7 +620,7 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
                   className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold bg-[var(--bg-canvas)] text-[var(--text-ink-2)] hover:bg-[var(--border-strong)]/70 whitespace-nowrap"
                 >
                   <Upload className="w-3.5 h-3.5" />
-                  <span>Import Outline</span>
+                  <span>{t('courseOv.importOutline')}</span>
                 </button>
                 <button
                   type="button"
@@ -624,7 +629,7 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
                   className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold bg-[var(--semantic-accent-tint)] text-[var(--semantic-accent)] hover:opacity-90 disabled:opacity-50 whitespace-nowrap"
                 >
                   <Sparkles className="w-3.5 h-3.5" />
-                  <span>{aiSyllabusBusy ? 'Drafting...' : 'AI Suggestions'}</span>
+                  <span>{aiSyllabusBusy ? t('courseOv.drafting') : t('courseOv.aiSuggestions')}</span>
                 </button>
                 <button
                   type="button"
@@ -632,14 +637,14 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
                   className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold bg-[var(--brand-action)] text-white hover:bg-[var(--brand-action-hover)] whitespace-nowrap"
                 >
                   <Plus className="w-3.5 h-3.5" />
-                  <span>Add Week</span>
+                  <span>{t('courseOv.addWeek')}</span>
                 </button>
               </div>
 
               <div className="overflow-x-auto rounded-xl border border-[var(--border-subtle)]">
                 <table className="w-full text-left text-xs">
                   <caption className="px-3 py-2 text-left font-semibold text-[var(--text-ink-2)]">
-                    Pemetaan Penilaian{' '}
+                    {t('courseOv.mappingCaption')}{' '}
                     <abbr title={TERM_EXPLANATIONS.CPL} className="underline decoration-dotted cursor-help">
                       CPL
                     </abbr>{' '}
@@ -655,8 +660,8 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
                     <tr>
                       <th className="px-3 py-2" title={TERM_EXPLANATIONS.CPMK}>CPMK</th>
                       <th className="px-3 py-2" title={TERM_EXPLANATIONS.CPL}>CPL</th>
-                      <th className="px-3 py-2">Weeks</th>
-                      <th className="px-3 py-2">Coverage</th>
+                      <th className="px-3 py-2">{t('courseOv.weeks')}</th>
+                      <th className="px-3 py-2">{t('courseOv.coverage')}</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -684,7 +689,7 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
                         <th className="px-3 py-2 font-medium">{row.code}</th>
                         <td className="px-3 py-2">{row.cplCode}</td>
                         <td className="px-3 py-2 font-mono-tabular">
-                          {row.sections.length > 0 ? row.sections.map((s) => `W${s.week}`).join(', ') : '-'}
+                          {row.sections.length > 0 ? row.sections.map((s) => t('courseOv.weekShort', { week: s.week })).join(', ') : '-'}
                         </td>
                         <td className="px-3 py-2">
                           <span
@@ -694,7 +699,7 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
                                 : 'bg-[var(--semantic-warning-tint)] text-[var(--semantic-warning)]'
                             }`}
                           >
-                            {row.assessed ? 'Assessed' : 'No assessment'}
+                            {row.assessed ? t('courseOv.assessed') : t('courseOv.noAssessment')}
                           </span>
                         </td>
                       </tr>
@@ -706,7 +711,7 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
               {importSyllabusOpen && (
                 <div className="p-4 rounded-2xl bg-[var(--bg-canvas)] space-y-2.5">
                   <label className="block text-xs font-semibold text-[var(--text-ink-2)]">
-                    Paste weekly topics (one per line: Title | Topic | Optional assessment)
+                    {t('courseOv.importLabel')}
                   </label>
                   <textarea
                     rows={3}
@@ -726,28 +731,28 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
                       }}
                       className="px-3 py-1.5 rounded-full text-xs text-[var(--text-ink-3)]"
                     >
-                      Cancel
+                      {t('common.cancel')}
                     </button>
                     <button
                       type="button"
                       onClick={handlePreviewRpsDiff}
                       className="px-3.5 py-1.5 rounded-full text-xs font-semibold bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-ink-2)]"
                     >
-                      Preview Diff
+                      {t('courseOv.previewDiff')}
                     </button>
                     <button
                       type="button"
                       onClick={handleImportSyllabus}
                       className="px-4 py-1.5 rounded-full text-xs font-semibold bg-[var(--brand-action)] text-white"
                     >
-                      Import
+                      {t('courseOv.import')}
                     </button>
                   </div>
 
                   {rpsDiffChanges.length > 0 && (
                     <div className="pt-2 border-t border-[var(--border-subtle)] space-y-2">
                       <p className="text-xs font-semibold text-[var(--text-ink)]">
-                        Review RPS Diff ({rpsDiffChanges.length} change{rpsDiffChanges.length === 1 ? '' : 's'})
+                        {t('courseOv.reviewDiff', { count: rpsDiffChanges.length })}
                       </p>
                       {rpsDiffChanges.map((change) => (
                         <div
@@ -756,11 +761,13 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
                         >
                           <div className="min-w-0">
                             <p className="font-semibold text-[var(--text-ink)] truncate">
-                              {change.after ? `W${change.after.week}: ${change.after.title}` : `Remove: ${change.before?.title}`}
+                              {change.after
+                                ? `${t('courseOv.weekShort', { week: change.after.week })}: ${change.after.title}`
+                                : t('courseOv.removeChange', { title: change.before?.title ?? '' })}
                             </p>
                             {change.before && change.after && (
                               <p className="text-[11px] text-[var(--text-ink-3)] truncate">
-                                Was: {change.before.title} · {change.before.topic}
+                                {t('courseOv.was', { title: change.before.title, topic: change.before.topic })}
                               </p>
                             )}
                           </div>
@@ -774,7 +781,7 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
                                   : 'bg-[var(--bg-canvas)] text-[var(--text-ink-3)]'
                               }`}
                             >
-                              Accept
+                              {t('courseOv.accept')}
                             </button>
                             <button
                               type="button"
@@ -785,7 +792,7 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
                                   : 'bg-[var(--bg-canvas)] text-[var(--text-ink-3)]'
                               }`}
                             >
-                              Reject
+                              {t('courseOv.reject')}
                             </button>
                           </div>
                         </div>
@@ -796,7 +803,7 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
                           onClick={handleApplyRpsDiff}
                           className="px-4 py-1.5 rounded-full text-xs font-semibold bg-[var(--brand-action)] text-white"
                         >
-                          Apply Decisions
+                          {t('courseOv.applyDecisions')}
                         </button>
                       </div>
                     </div>
@@ -813,13 +820,13 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
                     required
                     value={weekTitle}
                     onChange={(e) => setWeekTitle(e.target.value)}
-                    placeholder="Week title"
+                    placeholder={t('courseOv.weekTitlePlaceholder')}
                     className="px-3 py-2 rounded-xl bg-[var(--bg-surface)] text-xs"
                   />
                   <input
                     value={weekTopic}
                     onChange={(e) => setWeekTopic(e.target.value)}
-                    placeholder="Key concepts"
+                    placeholder={t('courseOv.keyConceptsPlaceholder')}
                     className="px-3 py-2 rounded-xl bg-[var(--bg-surface)] text-xs"
                   />
                   <select
@@ -838,14 +845,14 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
                       type="submit"
                       className="flex-1 py-2 rounded-xl text-xs font-semibold bg-[var(--brand-action)] text-white"
                     >
-                      Save
+                      {t('common.save')}
                     </button>
                     <button
                       type="button"
                       onClick={() => setAddingWeek(false)}
                       className="px-2.5 py-2 rounded-xl text-xs text-[var(--text-ink-3)]"
                     >
-                      Cancel
+                      {t('common.cancel')}
                     </button>
                   </div>
                 </form>
@@ -855,14 +862,14 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
                 <div className="p-4 rounded-2xl bg-[var(--brand-tint-soft)] space-y-2">
                   <div className="flex items-center justify-between">
                     <span className="text-xs font-bold text-[var(--brand-900)]">
-                      AI Syllabus Suggestions
+                      {t('courseOv.aiSuggestionsTitle')}
                     </span>
                     <button
                       type="button"
                       onClick={() => setAiSyllabusDraft(null)}
                       className="text-xs font-semibold text-[var(--brand-text)]"
                     >
-                      Close
+                      {t('common.close')}
                     </button>
                   </div>
                   <p className="text-xs text-[var(--text-ink-2)] whitespace-pre-wrap leading-relaxed">
@@ -870,7 +877,7 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
                   </p>
                   {aiSyllabusSources.length > 0 && (
                     <p className="text-[11px] text-[var(--text-ink-3)] pt-1 border-t border-[var(--border-subtle)]">
-                      Sources: {aiSyllabusSources.map((s) => s.fileName).join(', ')}
+                      {t('courseOv.sources', { files: aiSyllabusSources.map((s) => s.fileName).join(', ') })}
                     </p>
                   )}
                 </div>
@@ -885,7 +892,7 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
                   >
                     <div className="flex items-start gap-3 min-w-0">
                       <span className="font-mono-tabular font-bold text-[var(--brand-text)] shrink-0">
-                        W{sec.week}
+                        {t('courseOv.weekShort', { week: sec.week })}
                       </span>
                       <div className="min-w-0">
                         <p className="font-semibold text-[var(--text-ink)]">{sec.title}</p>
@@ -902,9 +909,9 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
               {/* Student AI Helper Settings */}
               <div className="p-4 rounded-2xl bg-[var(--bg-canvas)] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div>
-                  <p className="text-xs font-bold text-[var(--text-ink)]">Student AI Helper Limits</p>
+                  <p className="text-xs font-bold text-[var(--text-ink)]">{t('courseOv.aiLimitsTitle')}</p>
                   <p className="text-[11px] text-[var(--text-ink-3)]">
-                    Choose which student AI tools are available and set the daily cap.
+                    {t('courseOv.aiLimitsDesc')}
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-4 text-xs">
@@ -920,7 +927,7 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
                       }
                       className="rounded text-[var(--brand-text)]"
                     />
-                    Enabled
+                    {t('courseOv.enabled')}
                   </label>
                   {(['assistant', 'practice'] as const).map((feature) => (
                     <label key={feature} className="inline-flex items-center gap-2 text-[var(--text-ink-2)] font-medium cursor-pointer">
@@ -936,7 +943,7 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
                         }}
                         className="rounded text-[var(--brand-text)]"
                       />
-                      {feature === 'assistant' ? 'Assistant' : 'Practice & quiz'}
+                      {feature === 'assistant' ? t('courseOv.featureAssistant') : t('courseOv.featurePractice')}
                     </label>
                   ))}
                   <label className="inline-flex items-center gap-2 text-[var(--text-ink-2)] font-medium cursor-pointer">
@@ -951,10 +958,10 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
                       }
                       className="rounded text-[var(--brand-text)]"
                     />
-                    Hints-Only
+                    {t('courseOv.hintsOnly')}
                   </label>
                   <label className="inline-flex items-center gap-1.5 text-[var(--text-ink-2)]">
-                    Daily cap:
+                    {t('courseOv.dailyCap')}
                     <input
                       type="number"
                       min={1}
@@ -996,8 +1003,11 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
             <div className="px-6 py-5 border-b border-[var(--border-subtle)] flex items-center justify-between gap-3">
               <div className="min-w-0">
                 <p className="text-xs font-semibold text-[var(--brand-text)]">
-                  Week {selectedLesson.week} · {selectedLesson.topic} ·{' '}
-                  {selectedLesson.duration}
+                  {t('courseOv.lessonMeta', {
+                    week: selectedLesson.week,
+                    topic: selectedLesson.topic,
+                    duration: selectedLesson.duration,
+                  })}
                 </p>
                 <h3 className="text-lg font-bold text-[var(--text-ink)] truncate mt-0.5">
                   {selectedLesson.title}
@@ -1020,13 +1030,13 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
                     className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[var(--brand-tint)] hover:bg-[var(--brand-tint)] text-[var(--brand-text)] text-xs font-semibold transition-colors whitespace-nowrap"
                   >
                     <LayoutGrid className="w-3.5 h-3.5" />
-                    <span>Edit in Visual Builder</span>
+                    <span>{t('courseOv.editVisual')}</span>
                   </button>
                 )}
                 <button
                   type="button"
                   onClick={closeLessonModal}
-                  aria-label="Close lesson"
+                  aria-label={t('courseOv.closeLesson')}
                   className="w-9 h-9 rounded-full bg-[var(--bg-canvas)] hover:bg-[var(--border-strong)]/70 flex items-center justify-center text-[var(--text-ink-3)]"
                 >
                   <X className="w-4 h-4" />
@@ -1045,7 +1055,7 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
 
                   {selectedLesson.slides && selectedLesson.slides.length > 0 && (
                     <div className="space-y-2.5 pt-2">
-                      <p className="text-xs font-bold text-[var(--text-ink-3)]">Slide Deck Highlights</p>
+                      <p className="text-xs font-bold text-[var(--text-ink-3)]">{t('courseOv.slideHighlights')}</p>
                       {selectedLesson.slides.map((sl, idx) => (
                         <div key={idx} className="p-4 rounded-2xl bg-[var(--bg-canvas)]">
                           <p className="font-bold text-[var(--text-ink)] text-xs">{sl.title}</p>
@@ -1063,7 +1073,7 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
 
               {selectedLesson.attachments.length > 0 && (
                 <div className="pt-2 space-y-2">
-                  <p className="text-xs font-bold text-[var(--text-ink-3)]">Downloads</p>
+                  <p className="text-xs font-bold text-[var(--text-ink-3)]">{t('courseOv.downloads')}</p>
                   {selectedLesson.attachments.map((att) => (
                     <button
                       key={att.id}
@@ -1099,11 +1109,11 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
                   }`}
                 >
                   <CheckCircle2 className="w-4 h-4" />
-                  <span>{selectedLesson.completed ? 'Completed' : 'Mark as Complete'}</span>
+                  <span>{selectedLesson.completed ? t('courseOv.completed') : t('courseOv.markAsComplete')}</span>
                 </button>
               ) : (
                 <span className="text-xs font-mono-tabular text-[var(--text-ink-3)]">
-                  {selectedLesson.studentsCompletedCount} students completed
+                  {t('courseOv.studentsCompleted', { count: selectedLesson.studentsCompletedCount })}
                 </span>
               )}
               <button
@@ -1111,7 +1121,7 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
                 onClick={closeLessonModal}
                 className="px-4 py-2 rounded-full text-xs font-semibold bg-[var(--bg-canvas)] text-[var(--text-ink-2)] hover:bg-[var(--border-strong)]/70"
               >
-                Close
+                {t('common.close')}
               </button>
             </div>
           </div>
@@ -1123,11 +1133,11 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
         <div className="fixed inset-0 top-[var(--impersonation-bar-h)] z-50 bg-[var(--scrim)] backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-[var(--bg-surface)] rounded-[28px] shadow-2xl max-w-lg w-full overflow-hidden">
             <div className="px-6 py-5 border-b border-[var(--border-subtle)] flex items-center justify-between">
-              <h3 className="text-base font-bold text-[var(--text-ink)]">Add Lesson</h3>
+              <h3 className="text-base font-bold text-[var(--text-ink)]">{t('courseOv.addLesson')}</h3>
               <button
                 type="button"
                 onClick={() => setAddLessonOpen(false)}
-                aria-label="Close"
+                aria-label={t('common.close')}
                 className="w-8 h-8 rounded-full bg-[var(--bg-canvas)] flex items-center justify-center text-[var(--text-ink-3)]"
               >
                 <X className="w-4 h-4" />
@@ -1136,7 +1146,7 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
             <form onSubmit={handleAddLesson} className="p-6 space-y-4">
               <div>
                 <label className="block text-xs font-semibold text-[var(--text-ink-2)] mb-1">
-                  Lesson title
+                  {t('courseOv.lessonTitle')}
                 </label>
                 <input
                   required
@@ -1149,7 +1159,7 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
               <div className="grid grid-cols-3 gap-3">
                 <div>
                   <label className="block text-xs font-semibold text-[var(--text-ink-2)] mb-1">
-                    Week
+                    {t('courseOv.week')}
                   </label>
                   <input
                     type="number"
@@ -1162,22 +1172,22 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
                 </div>
                 <div>
                   <label className="block text-xs font-semibold text-[var(--text-ink-2)] mb-1">
-                    Type
+                    {t('courseOv.type')}
                   </label>
                   <select
                     value={newLessonType}
                     onChange={(e) => setNewLessonType(e.target.value as LessonType)}
                     className="w-full px-3 py-2 rounded-xl bg-[var(--bg-canvas)] text-sm"
                   >
-                    <option value="reading">Reading</option>
-                    <option value="slides">Slides</option>
-                    <option value="video">Video</option>
-                    <option value="lab">Lab</option>
+                    <option value="reading">{t('courseOv.type.reading')}</option>
+                    <option value="slides">{t('courseOv.type.slides')}</option>
+                    <option value="video">{t('courseOv.type.video')}</option>
+                    <option value="lab">{t('courseOv.type.lab')}</option>
                   </select>
                 </div>
                 <div>
                   <label className="block text-xs font-semibold text-[var(--text-ink-2)] mb-1">
-                    Duration
+                    {t('courseOv.duration')}
                   </label>
                   <input
                     value={newLessonDuration}
@@ -1188,7 +1198,7 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
               </div>
               <div>
                 <label className="block text-xs font-semibold text-[var(--text-ink-2)] mb-1">
-                  Topic
+                  {t('courseOv.topic')}
                 </label>
                 <input
                   value={newLessonTopic}
@@ -1199,13 +1209,13 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
               </div>
               <div>
                 <label className="block text-xs font-semibold text-[var(--text-ink-2)] mb-1">
-                  Lesson content
+                  {t('courseOv.lessonContent')}
                 </label>
                 <textarea
                   rows={4}
                   value={newLessonContent}
                   onChange={(e) => setNewLessonContent(e.target.value)}
-                  placeholder="Write reading notes or lab steps..."
+                  placeholder={t('courseOv.contentPlaceholder')}
                   className="w-full px-3.5 py-2.5 rounded-xl bg-[var(--bg-canvas)] text-sm"
                 />
               </div>
@@ -1215,13 +1225,13 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
                   onClick={() => setAddLessonOpen(false)}
                   className="px-4 py-2 rounded-full text-xs font-semibold text-[var(--text-ink-3)] hover:bg-[var(--bg-surface-3)]"
                 >
-                  Cancel
+                  {t('common.cancel')}
                 </button>
                 <button
                   type="submit"
                   className="px-5 py-2 rounded-full text-xs font-semibold bg-[var(--brand-action)] text-white hover:bg-[var(--brand-action-hover)]"
                 >
-                  Publish Lesson
+                  {t('courseOv.publishLesson')}
                 </button>
               </div>
             </form>

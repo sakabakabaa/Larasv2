@@ -15,6 +15,26 @@ import {
   type RedactedAiStatus,
 } from '../data/api';
 import { ForbiddenState } from './states';
+import { useT, type TKey } from '../i18n';
+
+const TASK_STATUS_KEY: Record<string, TKey> = {
+  running: 'aiStudio.taskStatus.running',
+  awaiting_approval: 'aiStudio.taskStatus.awaiting_approval',
+  approved: 'aiStudio.taskStatus.approved',
+  discarded: 'aiStudio.taskStatus.discarded',
+};
+
+const REC_KIND_KEY: Record<string, TKey> = {
+  student_support: 'aiStudio.recKind.student_support',
+  topic_revision: 'aiStudio.recKind.topic_revision',
+  grading_alert: 'aiStudio.recKind.grading_alert',
+};
+
+const REC_STATUS_KEY: Record<string, TKey> = {
+  pending: 'aiStudio.recStatus.pending',
+  approved: 'aiStudio.recStatus.approved',
+  dismissed: 'aiStudio.recStatus.dismissed',
+};
 
 interface ChatTurn {
   id: string;
@@ -37,6 +57,7 @@ export const AIStudioView: React.FC<{ embedded?: boolean }> = ({ embedded = fals
     updateAgentTaskStatus,
     pushToast,
   } = useLMS();
+  const t = useT();
 
   const [activeTab, setActiveTab] = useState<'assistant' | 'agents'>('assistant');
   const [selectedCourseId, setSelectedCourseId] = useState(courses[0]?.id ?? 'crs-data');
@@ -50,7 +71,7 @@ export const AIStudioView: React.FC<{ embedded?: boolean }> = ({ embedded = fals
     {
       id: 'init-1',
       role: 'ai',
-      text: 'Asisten AI Dosen siap digunakan. Pilih mata kuliah dan alat bantu (Draft RPS, Draft Tugas, Ringkas Hasil, atau Obrolan). Semua hasil dibuat sebagai draf yang perlu persetujuan Anda sebelum terlihat oleh mahasiswa.',
+      text: t('aiStudio.intro'),
       modelUsed: 'gemini-4-hydrogen',
     },
   ]);
@@ -110,8 +131,8 @@ export const AIStudioView: React.FC<{ embedded?: boolean }> = ({ embedded = fals
         },
       ]);
     } catch (err) {
-      const errMsg = err instanceof Error ? err.message : 'Permintaan AI gagal.';
-      setTurns((prev) => [...prev, { id: `e-${Date.now()}`, role: 'ai', text: `Error: ${errMsg}` }]);
+      const errMsg = err instanceof Error ? err.message : t('aiStudio.requestFailed');
+      setTurns((prev) => [...prev, { id: `e-${Date.now()}`, role: 'ai', text: t('aiStudio.errorTurn', { message: errMsg }) }]);
       pushToast(errMsg, 'error');
     } finally {
       setBusy(false);
@@ -124,7 +145,7 @@ export const AIStudioView: React.FC<{ embedded?: boolean }> = ({ embedded = fals
     launchAgentTask(
       selectedCourseId,
       agentTitle.trim(),
-      'Paket draf disiapkan dari berkas kelas terlampir dan pengumpulan mahasiswa terbaru. Siap untuk ditinjau dosen.'
+      t('aiStudio.agentSummary')
     );
     setAgentTitle('');
   };
@@ -136,10 +157,10 @@ export const AIStudioView: React.FC<{ embedded?: boolean }> = ({ embedded = fals
           {!embedded && (
             <div>
               <p className="text-xs font-medium uppercase tracking-wider text-[var(--text-ink-3)]">
-                Human-in-the-Loop Teaching Co-Pilot
+                {t('aiStudio.eyebrow')}
               </p>
               <h1 className="text-2xl font-semibold text-[var(--text-ink)] tracking-tight mt-1">
-                Asisten AI
+                {t('aiStudio.heading')}
               </h1>
             </div>
           )}
@@ -153,8 +174,8 @@ export const AIStudioView: React.FC<{ embedded?: boolean }> = ({ embedded = fals
               />
               <span>
                 {aiStatus.configured
-                  ? `AI aktif · ${aiStatus.defaultProviderName} (${aiStatus.defaultModel})`
-                  : 'AI tidak aktif · Hubungi Administrator'}
+                  ? t('aiStudio.aiActive', { provider: aiStatus.defaultProviderName, model: aiStatus.defaultModel })
+                  : t('aiStudio.aiInactive')}
               </span>
             </div>
           )}
@@ -163,8 +184,8 @@ export const AIStudioView: React.FC<{ embedded?: boolean }> = ({ embedded = fals
         <div className="inline-flex rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-1 text-xs">
           {(
             [
-              { id: 'assistant', label: 'Asisten Dosen', icon: Sparkles },
-              { id: 'agents', label: 'Agen & Rekomendasi', icon: Bot },
+              { id: 'assistant', labelKey: 'aiStudio.tabAssistant', icon: Sparkles },
+              { id: 'agents', labelKey: 'aiStudio.tabAgents', icon: Bot },
             ] as const
           ).map((tab) => {
             const Icon = tab.icon;
@@ -180,7 +201,7 @@ export const AIStudioView: React.FC<{ embedded?: boolean }> = ({ embedded = fals
                 }`}
               >
                 <Icon className="w-3.5 h-3.5" aria-hidden="true" />
-                {tab.label}
+                {t(tab.labelKey)}
               </button>
             );
           })}
@@ -199,17 +220,17 @@ export const AIStudioView: React.FC<{ embedded?: boolean }> = ({ embedded = fals
               >
                 {courses.map((c) => (
                   <option key={c.id} value={c.id}>
-                    Konteks: {c.code} · {c.title}
+                    {t('aiStudio.contextOption', { code: c.code, title: c.title })}
                   </option>
                 ))}
               </select>
 
               {(
                 [
-                  { id: 'chat', label: 'Obrolan Umum' },
-                  { id: 'draft_rps', label: 'Alat: Draft RPS' },
-                  { id: 'draft_assignment', label: 'Alat: Draft Tugas' },
-                  { id: 'summarize_results', label: 'Alat: Ringkas Kelas' },
+                  { id: 'chat', labelKey: 'aiStudio.toolChat' },
+                  { id: 'draft_rps', labelKey: 'aiStudio.toolRps' },
+                  { id: 'draft_assignment', labelKey: 'aiStudio.toolAssignment' },
+                  { id: 'summarize_results', labelKey: 'aiStudio.toolSummary' },
                 ] as const
               ).map((tool) => (
                 <button
@@ -222,40 +243,40 @@ export const AIStudioView: React.FC<{ embedded?: boolean }> = ({ embedded = fals
                       : 'bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)]'
                   }`}
                 >
-                  {tool.label}
+                  {t(tool.labelKey)}
                 </button>
               ))}
             </div>
             <span className="text-[11px] text-[var(--text-ink-3)]">
-              Tercatat di Log Aktivitas Kelas
+              {t('aiStudio.loggedNote')}
             </span>
           </div>
 
           <div className="p-5 space-y-4 max-h-[55vh] overflow-y-auto">
-            {turns.map((t) => (
+            {turns.map((turn) => (
               <div
-                key={t.id}
+                key={turn.id}
                 className={`p-4 rounded-xl text-sm ${
-                  t.role === 'dosen'
+                  turn.role === 'dosen'
                     ? 'bg-[var(--brand-tint-soft)] border border-[var(--brand-action)]/25 ml-8'
                     : 'bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] mr-8'
                 }`}
               >
                 <div className="flex items-center justify-between gap-2 text-[11px] text-[var(--text-ink-3)] mb-1.5">
                   <span className="font-semibold text-[var(--text-ink-2)]">
-                    {t.role === 'dosen' ? 'Anda (Dosen)' : 'Asisten LARAS (Draf)'}
+                    {turn.role === 'dosen' ? t('aiStudio.roleLecturer') : t('aiStudio.roleAi')}
                   </span>
                   <span className="font-mono">
-                    {t.toolAction ? `${t.toolAction} · ` : ''}
-                    {t.modelUsed ?? ''}
+                    {turn.toolAction ? `${turn.toolAction} · ` : ''}
+                    {turn.modelUsed ?? ''}
                   </span>
                 </div>
                 <p className="text-[var(--text-ink-2)] whitespace-pre-wrap leading-relaxed text-xs sm:text-sm">
-                  {t.text}
+                  {turn.text}
                 </p>
-                {t.sources && t.sources.length > 0 && (
+                {turn.sources && turn.sources.length > 0 && (
                   <p className="mt-2 pt-2 border-t border-[var(--border-subtle)] text-[11px] text-[var(--text-ink-3)]">
-                    Sumber: {t.sources.map((s) => s.fileName).join(', ')}
+                    {t('aiStudio.sources', { files: turn.sources.map((s) => s.fileName).join(', ') })}
                   </p>
                 )}
               </div>
@@ -266,7 +287,7 @@ export const AIStudioView: React.FC<{ embedded?: boolean }> = ({ embedded = fals
             <input
               value={prompt}
               onChange={(e) => setPrompt(e.target.value)}
-              placeholder={`Tanya Asisten Dosen (${toolAction.replace('_', ' ')})...`}
+              placeholder={t('aiStudio.promptPlaceholder', { tool: toolAction.replace('_', ' ') })}
               className="flex-1 px-3.5 py-2.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] text-sm focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]/40 focus:border-[var(--brand-action)]"
             />
             <button
@@ -275,7 +296,7 @@ export const AIStudioView: React.FC<{ embedded?: boolean }> = ({ embedded = fals
               className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-lg text-sm font-medium bg-[var(--brand-action)] text-white hover:bg-[var(--brand-action-hover)] disabled:opacity-50 whitespace-nowrap"
             >
               <Send className="w-4 h-4" aria-hidden="true" />
-              {busy ? 'Menyusun...' : 'Kirim'}
+              {busy ? t('aiStudio.composing') : t('aiStudio.send')}
             </button>
           </form>
         </div>
@@ -286,9 +307,9 @@ export const AIStudioView: React.FC<{ embedded?: boolean }> = ({ embedded = fals
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
           <section className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl p-5 space-y-4">
             <div>
-              <h2 className="text-base font-semibold text-[var(--text-ink)]">Tugas Agen Latar Belakang</h2>
+              <h2 className="text-base font-semibold text-[var(--text-ink)]">{t('aiStudio.agentsTitle')}</h2>
               <p className="text-xs text-[var(--text-ink-3)] mt-0.5">
-                Mulai tugas penyusunan bertahap; tinjau dan setujui atau buang setelah selesai.
+                {t('aiStudio.agentsDesc')}
               </p>
             </div>
 
@@ -296,7 +317,7 @@ export const AIStudioView: React.FC<{ embedded?: boolean }> = ({ embedded = fals
               <input
                 value={agentTitle}
                 onChange={(e) => setAgentTitle(e.target.value)}
-                placeholder="mis. Susun paket latihan dwibahasa dari slide Minggu 4"
+                placeholder={t('aiStudio.agentPlaceholder')}
                 className="flex-1 px-3 py-2 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] text-xs"
               />
               <button
@@ -304,7 +325,7 @@ export const AIStudioView: React.FC<{ embedded?: boolean }> = ({ embedded = fals
                 className="inline-flex items-center gap-1 px-3.5 py-2 rounded-lg text-xs font-medium bg-[var(--brand-action)] text-white hover:bg-[var(--brand-action-hover)] whitespace-nowrap"
               >
                 <Play className="w-3.5 h-3.5" aria-hidden="true" />
-                Mulai Tugas
+                {t('aiStudio.startTask')}
               </button>
             </form>
 
@@ -322,7 +343,7 @@ export const AIStudioView: React.FC<{ embedded?: boolean }> = ({ embedded = fals
                           : 'bg-[var(--brand-tint)] text-[var(--brand-text)]'
                       }`}
                     >
-                      {task.status.replace('_', ' ')}
+                      {t(TASK_STATUS_KEY[task.status])}
                     </span>
                   </div>
                   <p className="text-xs text-[var(--text-ink-2)]">{task.summary}</p>
@@ -333,14 +354,14 @@ export const AIStudioView: React.FC<{ embedded?: boolean }> = ({ embedded = fals
                         onClick={() => updateAgentTaskStatus(task.id, 'approved')}
                         className="px-3 py-1 rounded-md text-xs font-medium bg-[var(--brand-action)] text-white hover:bg-[var(--brand-action-hover)]"
                       >
-                        Setujui Draf
+                        {t('aiStudio.approveDraft')}
                       </button>
                       <button
                         type="button"
                         onClick={() => updateAgentTaskStatus(task.id, 'discarded')}
                         className="px-3 py-1 rounded-md text-xs font-medium border border-[var(--border-subtle)] text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)]"
                       >
-                        Buang
+                        {t('aiStudio.discard')}
                       </button>
                     </div>
                   )}
@@ -351,9 +372,9 @@ export const AIStudioView: React.FC<{ embedded?: boolean }> = ({ embedded = fals
 
           <section className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl p-5 space-y-4">
             <div>
-              <h2 className="text-base font-semibold text-[var(--text-ink)]">Rekomendasi Pengajaran AI</h2>
+              <h2 className="text-base font-semibold text-[var(--text-ink)]">{t('aiStudio.recommendationsTitle')}</h2>
               <p className="text-xs text-[var(--text-ink-3)] mt-0.5">
-                Mahasiswa yang ditandai membutuhkan dukungan dan topik yang perlu pendalaman.
+                {t('aiStudio.recommendationsDesc')}
               </p>
             </div>
             <div className="space-y-3">
@@ -361,9 +382,9 @@ export const AIStudioView: React.FC<{ embedded?: boolean }> = ({ embedded = fals
                 <div key={rec.id} className="p-4 rounded-xl border border-[var(--border-subtle)] space-y-2">
                   <div className="flex items-center justify-between gap-2">
                     <span className="px-2 py-0.5 rounded bg-[var(--semantic-warning-tint)] text-[var(--semantic-warning)] text-[11px] font-medium">
-                      {rec.kind.replace('_', ' ')}
+                      {t(REC_KIND_KEY[rec.kind])}
                     </span>
-                    <span className="text-xs text-[var(--text-ink-3)] capitalize">{rec.status}</span>
+                    <span className="text-xs text-[var(--text-ink-3)] capitalize">{t(REC_STATUS_KEY[rec.status])}</span>
                   </div>
                   <p className="text-sm font-medium text-[var(--text-ink)]">{rec.title}</p>
                   <p className="text-xs text-[var(--text-ink-2)]">{rec.detail}</p>
@@ -374,14 +395,14 @@ export const AIStudioView: React.FC<{ embedded?: boolean }> = ({ embedded = fals
                         onClick={() => updateRecommendationStatus(rec.id, 'approved')}
                         className="px-3 py-1 rounded-md text-xs font-medium bg-[var(--control-dark)] dark:border dark:border-[var(--border-strong)] text-[var(--on-control-dark)] hover:bg-[var(--control-dark-hover)]"
                       >
-                        Setujui & Terapkan
+                        {t('aiStudio.approveApply')}
                       </button>
                       <button
                         type="button"
                         onClick={() => updateRecommendationStatus(rec.id, 'dismissed')}
                         className="px-3 py-1 rounded-md text-xs font-medium border border-[var(--border-subtle)] text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)]"
                       >
-                        Abaikan
+                        {t('aiStudio.dismiss')}
                       </button>
                     </div>
                   )}

@@ -3,6 +3,7 @@ import { Calendar as CalendarIcon, Clock, Radio } from 'lucide-react';
 import { useLMS } from '../context/LMSContext';
 import { api } from '../data/api';
 import { ForbiddenState } from './states';
+import { useI18n } from '../i18n';
 
 interface CalItem {
   id: string;
@@ -20,6 +21,7 @@ export const CalendarView: React.FC<{
   filterCourseId?: string;
 }> = ({ embedded = false, filterCourseId }) => {
   const { role, courses, assignments, exams, liveSessions, navigate } = useLMS();
+  const { t, formatDate } = useI18n();
   const [viewMode, setViewMode] = useState<'week' | 'month'>('week');
   const [courseFilter, setCourseFilter] = useState<string>(filterCourseId ?? 'all');
   const effectiveCourseFilter = filterCourseId ?? courseFilter;
@@ -36,7 +38,7 @@ export const CalendarView: React.FC<{
         id: ls.id,
         date: ls.scheduledDate,
         time: ls.startTime,
-        title: `Live Class: ${ls.title}`,
+        title: t('calendar.liveClassItem', { title: ls.title }),
         courseCode: c.code,
         accentColor: c.accentColor,
         kind: 'live_class',
@@ -52,7 +54,7 @@ export const CalendarView: React.FC<{
         id: asg.id,
         date: asg.dueDate,
         time: asg.dueTime,
-        title: `Tenggat: ${asg.title}`,
+        title: t('calendar.deadlineItem', { title: asg.title }),
         courseCode: c.code,
         accentColor: c.accentColor,
         kind: 'assignment',
@@ -68,7 +70,7 @@ export const CalendarView: React.FC<{
         id: ex.id,
         date: ex.date,
         time: ex.time,
-        title: `Ujian: ${ex.title} (${ex.room})`,
+        title: t('calendar.examItem', { title: ex.title, room: ex.room }),
         courseCode: c.code,
         accentColor: c.accentColor,
         kind: 'exam',
@@ -77,17 +79,20 @@ export const CalendarView: React.FC<{
     }
 
     return out.sort((a, b) => a.date.localeCompare(b.date));
-  }, [courses, assignments, exams, liveSessions, effectiveCourseFilter, navigate]);
+  }, [courses, assignments, exams, liveSessions, effectiveCourseFilter, navigate, t]);
 
   const weekDays = [
-    { iso: '2026-10-12', label: 'Sen, 12 Okt' },
-    { iso: '2026-10-13', label: 'Sel, 13 Okt' },
-    { iso: '2026-10-14', label: 'Rab, 14 Okt' },
-    { iso: '2026-10-15', label: 'Kam, 15 Okt' },
-    { iso: '2026-10-16', label: 'Jum, 16 Okt' },
-    { iso: '2026-10-17', label: 'Sab, 17 Okt' },
-    { iso: '2026-10-18', label: 'Min, 18 Okt' },
-  ];
+    '2026-10-12',
+    '2026-10-13',
+    '2026-10-14',
+    '2026-10-15',
+    '2026-10-16',
+    '2026-10-17',
+    '2026-10-18',
+  ].map((iso) => ({
+    iso,
+    label: formatDate(`${iso}T00:00:00`, { weekday: 'short', day: 'numeric', month: 'short' }),
+  }));
 
   if (role === 'admin') {
     return (
@@ -103,11 +108,11 @@ export const CalendarView: React.FC<{
         <div>
           {!embedded && (
             <p className="text-xs font-medium uppercase tracking-wider text-[var(--text-ink-3)]">
-              Kalender Akademik
+              {t('calendar.eyebrow')}
             </p>
           )}
           <h2 className={`${embedded ? 'text-base font-semibold' : 'text-2xl font-semibold mt-1'} tracking-tight text-[var(--text-ink)]`}>
-            Jadwal kelas & tenggat tugas
+            {t('calendar.heading')}
           </h2>
         </div>
 
@@ -118,7 +123,7 @@ export const CalendarView: React.FC<{
               onChange={(e) => setCourseFilter(e.target.value)}
               className="px-3 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-medium text-[var(--text-ink-2)]"
             >
-              <option value="all">Semua kelas</option>
+              <option value="all">{t('calendar.allCourses')}</option>
               {courses.map((c) => (
                 <option key={c.id} value={c.id}>
                   {c.code}
@@ -135,7 +140,7 @@ export const CalendarView: React.FC<{
                 viewMode === 'week' ? 'bg-[var(--brand-action)] text-white' : 'text-[var(--text-ink-2)]'
               }`}
             >
-              Minggu Ini
+              {t('calendar.thisWeek')}
             </button>
             <button
               type="button"
@@ -144,7 +149,7 @@ export const CalendarView: React.FC<{
                 viewMode === 'month' ? 'bg-[var(--brand-action)] text-white' : 'text-[var(--text-ink-2)]'
               }`}
             >
-              Semua Mendatang
+              {t('calendar.allUpcoming')}
             </button>
           </div>
         </div>
@@ -172,7 +177,7 @@ export const CalendarView: React.FC<{
                 </div>
 
                 {dayItems.length === 0 ? (
-                  <p className="text-xs text-[var(--text-ink-3)] py-2">No scheduled items</p>
+                  <p className="text-xs text-[var(--text-ink-3)] py-2">{t('calendar.empty')}</p>
                 ) : (
                   <div className="space-y-2">
                     {dayItems.map((it) => (
@@ -234,7 +239,11 @@ export const CalendarView: React.FC<{
                     : 'bg-[var(--bg-surface-3)] text-[var(--text-ink-2)] border border-[var(--border-subtle)]'
                 }`}
               >
-                {it.kind === 'live_class' ? 'Live Class' : it.kind === 'exam' ? 'Exam' : 'Tugas'}
+                {it.kind === 'live_class'
+                  ? t('calendar.kind.live')
+                  : it.kind === 'exam'
+                  ? t('calendar.kind.exam')
+                  : t('calendar.kind.assignment')}
               </span>
             </button>
           ))}

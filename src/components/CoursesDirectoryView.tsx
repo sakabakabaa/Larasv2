@@ -9,6 +9,7 @@ import {
   LoadingSkeleton,
   NotFoundState,
 } from './states';
+import { useT } from '../i18n';
 
 const COVER_CHOICES = [
   {
@@ -50,6 +51,7 @@ export const CoursesDirectoryView: React.FC<{ initialShowCalendar?: boolean }> =
     workspaceError,
     refreshWorkspace,
   } = useLMS();
+  const t = useT();
 
   const [showCalendar, setShowCalendar] = useState(initialShowCalendar);
   const [filterId, setFilterId] = useState<string>('all');
@@ -102,15 +104,15 @@ export const CoursesDirectoryView: React.FC<{ initialShowCalendar?: boolean }> =
     <div className="max-w-6xl mx-auto px-5 sm:px-8 pt-5 pb-12 space-y-6">
       <header className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
-          <p className="text-xs font-semibold text-[var(--text-ink-3)]">Semester Ganjil 2026</p>
+          <p className="text-xs font-semibold text-[var(--text-ink-3)]">{t('coursesDir.semester')}</p>
           <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-[var(--text-ink)] mt-0.5">
-            {role === 'dosen' ? 'Kelas yang Anda Ajar' : 'Kelas Anda'}
+            {role === 'dosen' ? t('coursesDir.titleLecturer') : t('coursesDir.titleStudent')}
           </h1>
         </div>
         <div className="flex flex-wrap items-center gap-2.5">
           <div
             role="group"
-            aria-label="Mode tampilan kelas"
+            aria-label={t('coursesDir.viewMode')}
             className="inline-flex items-center gap-1 p-1 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)]"
           >
             <button
@@ -124,7 +126,7 @@ export const CoursesDirectoryView: React.FC<{ initialShowCalendar?: boolean }> =
               }`}
             >
               <LayoutGrid className="w-3.5 h-3.5" />
-              <span>Daftar Kelas</span>
+              <span>{t('coursesDir.list')}</span>
             </button>
             <button
               type="button"
@@ -137,7 +139,7 @@ export const CoursesDirectoryView: React.FC<{ initialShowCalendar?: boolean }> =
               }`}
             >
               <CalendarIcon className="w-3.5 h-3.5" />
-              <span>Kalender</span>
+              <span>{t('coursesDir.calendar')}</span>
             </button>
           </div>
 
@@ -148,23 +150,23 @@ export const CoursesDirectoryView: React.FC<{ initialShowCalendar?: boolean }> =
               className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full text-sm font-semibold bg-[var(--brand-action)] hover:bg-[var(--brand-action-hover)] text-white shadow-[0_10px_24px_rgba(37,99,235,0.28)] transition-all whitespace-nowrap shrink-0"
             >
               <Plus className="w-4 h-4 shrink-0" />
-              <span>Kelas Baru</span>
+              <span>{t('coursesDir.newCourse')}</span>
             </button>
           )}
         </div>
       </header>
 
       {workspaceLoading && courses.length === 0 ? (
-        <LoadingSkeleton variant="course-list" count={4} label="Memuat daftar kelas..." />
+        <LoadingSkeleton variant="course-list" count={4} label={t('coursesDir.loading')} />
       ) : workspaceError && courses.length === 0 ? (
         workspaceError.code === 'FORBIDDEN' ? (
           <ForbiddenState onBack={() => navigate({ view: 'beranda' })} />
         ) : workspaceError.code === 'NOT_FOUND' ? (
-          <NotFoundState onBack={() => void refreshWorkspace()} actionLabel="Muat ulang kelas" />
+          <NotFoundState onBack={() => void refreshWorkspace()} actionLabel={t('coursesDir.reloadCourses')} />
         ) : (
           <ErrorState
             error={workspaceError}
-            contextLabel="daftar kelas"
+            contextLabel={t('coursesDir.contextLabel')}
             onRetry={refreshWorkspace}
           />
         )
@@ -172,17 +174,17 @@ export const CoursesDirectoryView: React.FC<{ initialShowCalendar?: boolean }> =
         <CalendarView embedded />
       ) : courses.length === 0 ? (
         <EmptyState
-          title="Belum ada kelas yang tersedia"
+          title={t('coursesDir.emptyTitle')}
           description={
             role === 'dosen'
-              ? 'Tambahkan kelas pertama Anda untuk mulai mengatur RPS, jadwal, dan daftar mahasiswa.'
-              : 'Anda belum terdaftar pada kelas mana pun untuk semester ini.'
+              ? t('coursesDir.emptyLecturer')
+              : t('coursesDir.emptyStudent')
           }
           icon={BookOpen}
           action={
             role === 'dosen'
-              ? { label: 'Buat Kelas Baru', onClick: () => setCreateOpen(true) }
-              : { label: 'Kembali ke Beranda', onClick: () => navigate({ view: 'beranda' }) }
+              ? { label: t('coursesDir.emptyCreate'), onClick: () => setCreateOpen(true) }
+              : { label: t('common.backToHome'), onClick: () => navigate({ view: 'beranda' }) }
           }
         />
       ) : (
@@ -199,7 +201,7 @@ export const CoursesDirectoryView: React.FC<{ initialShowCalendar?: boolean }> =
               : 'bg-[var(--bg-surface)] text-[var(--text-ink-2)] shadow-[0_6px_18px_rgba(15,23,42,0.05)] hover:text-[var(--text-ink)]'
           }`}
         >
-          All ({courses.length})
+          {t('coursesDir.all', { count: courses.length })}
         </button>
         {courses.map((course) => {
           const active = filterId === course.id;
@@ -228,10 +230,10 @@ export const CoursesDirectoryView: React.FC<{ initialShowCalendar?: boolean }> =
       {visibleCourses.length === 0 ? (
         <EmptyState
           compact
-          title="Tidak ada kelas yang cocok dengan filter"
-          description="Pilih filter semua kelas untuk melihat kembali daftar kelas Anda."
+          title={t('coursesDir.noMatchTitle')}
+          description={t('coursesDir.noMatchDesc')}
           icon={BookOpen}
-          action={{ label: 'Tampilkan semua kelas', onClick: () => setFilterId('all') }}
+          action={{ label: t('coursesDir.showAll'), onClick: () => setFilterId('all') }}
         />
       ) : (
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
@@ -266,12 +268,12 @@ export const CoursesDirectoryView: React.FC<{ initialShowCalendar?: boolean }> =
                   {liveNow && (
                     <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-semibold bg-[var(--semantic-success-solid)] text-[var(--on-success-solid)] shadow-sm">
                       <Radio className="w-3 h-3" />
-                      Berlangsung
+                      {t('coursesDir.live')}
                     </span>
                   )}
                   {role === 'mahasiswa' && unread > 0 && (
                     <span className="px-3 py-1 rounded-full text-[11px] font-semibold bg-[var(--bg-surface)]/95 text-[var(--brand-text)] shadow-sm">
-                      {unread} baru
+                      {t('coursesDir.newCount', { count: unread })}
                     </span>
                   )}
                 </div>
@@ -298,7 +300,7 @@ export const CoursesDirectoryView: React.FC<{ initialShowCalendar?: boolean }> =
                     <span>{course.scheduleLabel}</span>
                     {role === 'mahasiswa' ? (
                       <span className="font-mono-tabular font-semibold text-[var(--text-ink)]">
-                        {avg !== null ? `Nilai: ${avg}%` : `${prog.percent}% selesai`}
+                        {avg !== null ? t('coursesDir.gradeAvg', { avg }) : t('coursesDir.percentDone', { percent: prog.percent })}
                       </span>
                     ) : (
                       <span className="inline-flex items-center gap-3 font-mono-tabular text-[var(--text-ink-3)]">
@@ -308,7 +310,7 @@ export const CoursesDirectoryView: React.FC<{ initialShowCalendar?: boolean }> =
                         </span>
                         <span className="inline-flex items-center gap-1">
                           <BookOpen className="w-3.5 h-3.5 text-[var(--text-ink-3)]" />
-                          {course.sections.length} mgg
+                          {t('coursesDir.weeks', { count: course.sections.length })}
                         </span>
                       </span>
                     )}
@@ -335,7 +337,7 @@ export const CoursesDirectoryView: React.FC<{ initialShowCalendar?: boolean }> =
                       }}
                       className="px-3 py-1.5 rounded-full text-xs font-semibold bg-[var(--bg-canvas)] text-[var(--text-ink-2)] hover:bg-[var(--brand-tint)] hover:text-[var(--brand-text)] transition-colors whitespace-nowrap"
                     >
-                      Jadwal
+                      {t('coursesDir.schedule')}
                     </button>
                     <button
                       type="button"
@@ -349,7 +351,7 @@ export const CoursesDirectoryView: React.FC<{ initialShowCalendar?: boolean }> =
                       }}
                       className="px-3 py-1.5 rounded-full text-xs font-semibold bg-[var(--bg-canvas)] text-[var(--text-ink-2)] hover:bg-[var(--brand-tint)] hover:text-[var(--brand-text)] transition-colors whitespace-nowrap"
                     >
-                      Tugas
+                      {t('coursesDir.assignments')}
                     </button>
                     {role === 'dosen' && (
                       <button
@@ -360,7 +362,7 @@ export const CoursesDirectoryView: React.FC<{ initialShowCalendar?: boolean }> =
                         }}
                         className="px-3 py-1.5 rounded-full text-xs font-semibold bg-[var(--bg-canvas)] text-[var(--text-ink-2)] hover:bg-[var(--brand-tint)] hover:text-[var(--brand-text)] transition-colors whitespace-nowrap"
                       >
-                        Mahasiswa
+                        {t('coursesDir.students')}
                       </button>
                     )}
                   </div>
@@ -374,7 +376,7 @@ export const CoursesDirectoryView: React.FC<{ initialShowCalendar?: boolean }> =
                       }}
                       className="px-3 py-1.5 rounded-full text-xs font-semibold bg-[var(--semantic-warning-tint)] text-[var(--semantic-warning)] hover:bg-[var(--semantic-warning-tint)] transition-colors whitespace-nowrap"
                     >
-                      Nilai ({queueCount})
+                      {t('coursesDir.grading', { count: queueCount })}
                     </button>
                   )}
                 </div>
@@ -392,11 +394,11 @@ export const CoursesDirectoryView: React.FC<{ initialShowCalendar?: boolean }> =
         <div className="fixed inset-0 top-[var(--impersonation-bar-h)] z-50 bg-[var(--scrim)] backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-[var(--bg-surface)] rounded-[28px] shadow-2xl max-w-lg w-full overflow-hidden">
             <div className="px-6 py-5 border-b border-[var(--border-subtle)] flex items-center justify-between">
-              <h2 className="text-base font-bold text-[var(--text-ink)]">Create New Course</h2>
+              <h2 className="text-base font-bold text-[var(--text-ink)]">{t('coursesDir.createHeading')}</h2>
               <button
                 type="button"
                 onClick={() => setCreateOpen(false)}
-                aria-label="Close"
+                aria-label={t('common.close')}
                 className="w-8 h-8 rounded-full bg-[var(--bg-canvas)] flex items-center justify-center text-[var(--text-ink-3)]"
               >
                 <X className="w-4 h-4" />
@@ -406,7 +408,7 @@ export const CoursesDirectoryView: React.FC<{ initialShowCalendar?: boolean }> =
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
                   <label className="block text-xs font-semibold text-[var(--text-ink-2)] mb-1">
-                    Course code
+                    {t('coursesDir.code')}
                   </label>
                   <input
                     required
@@ -418,7 +420,7 @@ export const CoursesDirectoryView: React.FC<{ initialShowCalendar?: boolean }> =
                 </div>
                 <div className="sm:col-span-2">
                   <label className="block text-xs font-semibold text-[var(--text-ink-2)] mb-1">
-                    Course title
+                    {t('coursesDir.courseTitle')}
                   </label>
                   <input
                     required
@@ -433,7 +435,7 @@ export const CoursesDirectoryView: React.FC<{ initialShowCalendar?: boolean }> =
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
                   <label className="block text-xs font-semibold text-[var(--text-ink-2)] mb-1">
-                    Term
+                    {t('coursesDir.term')}
                   </label>
                   <input
                     value={semester}
@@ -443,7 +445,7 @@ export const CoursesDirectoryView: React.FC<{ initialShowCalendar?: boolean }> =
                 </div>
                 <div>
                   <label className="block text-xs font-semibold text-[var(--text-ink-2)] mb-1">
-                    Schedule
+                    {t('coursesDir.scheduleLabel')}
                   </label>
                   <input
                     value={scheduleLabel}
@@ -453,7 +455,7 @@ export const CoursesDirectoryView: React.FC<{ initialShowCalendar?: boolean }> =
                 </div>
                 <div>
                   <label className="block text-xs font-semibold text-[var(--text-ink-2)] mb-1">
-                    Room
+                    {t('coursesDir.room')}
                   </label>
                   <input
                     value={room}
@@ -465,7 +467,7 @@ export const CoursesDirectoryView: React.FC<{ initialShowCalendar?: boolean }> =
 
               <div>
                 <label className="block text-xs font-semibold text-[var(--text-ink-2)] mb-2">
-                  Cover photo
+                  {t('coursesDir.cover')}
                 </label>
                 <div className="grid grid-cols-4 gap-2.5">
                   {COVER_CHOICES.map((ch, idx) => (
@@ -494,13 +496,13 @@ export const CoursesDirectoryView: React.FC<{ initialShowCalendar?: boolean }> =
                   onClick={() => setCreateOpen(false)}
                   className="px-4 py-2 rounded-full text-xs font-semibold text-[var(--text-ink-3)] hover:bg-[var(--bg-surface-3)]"
                 >
-                  Cancel
+                  {t('common.cancel')}
                 </button>
                 <button
                   type="submit"
                   className="px-5 py-2 rounded-full text-xs font-semibold bg-[var(--brand-action)] text-white hover:bg-[var(--brand-action-hover)]"
                 >
-                  Create Course
+                  {t('coursesDir.create')}
                 </button>
               </div>
             </form>

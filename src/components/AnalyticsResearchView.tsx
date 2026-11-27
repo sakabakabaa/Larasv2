@@ -4,6 +4,7 @@ import { useLMS } from '../context/LMSContext';
 import { api, unwrapResult } from '../data/api';
 import { downloadTextFile, getEffectiveScore } from '../utils/formatters';
 import { ForbiddenState } from './states';
+import { useT } from '../i18n';
 
 interface AnalyticsResearchViewProps {
   initialTab?: 'analitik' | 'riset';
@@ -11,6 +12,7 @@ interface AnalyticsResearchViewProps {
 
 export const AnalyticsResearchView: React.FC<AnalyticsResearchViewProps> = ({ initialTab }) => {
   const { role, courses, assignments, submissions, students, liveSessions, navigate, pushToast } = useLMS();
+  const t = useT();
   const [tab, setTab] = useState<'course' | 'personalization' | 'research'>(
     initialTab === 'riset' ? 'research' : 'course'
   );
@@ -99,8 +101,8 @@ export const AnalyticsResearchView: React.FC<AnalyticsResearchViewProps> = ({ in
     if (courses.length === 1) return courses[0].id;
     pushToast(
       courses.length === 0
-        ? 'No courses available to export.'
-        : 'Select a specific course to export research data.',
+        ? t('analytics.noCoursesExport')
+        : t('analytics.selectCourseExport'),
       'info'
     );
     return null;
@@ -154,9 +156,9 @@ export const AnalyticsResearchView: React.FC<AnalyticsResearchViewProps> = ({ in
     try {
       const csv = unwrapResult(await api.analytics.exportResearchCsv(targetCourseId));
       downloadTextFile(`research-${targetCourseId}.csv`, csv, 'text/csv;charset=utf-8');
-      pushToast('Exported anonymized research CSV', 'success');
+      pushToast(t('analytics.exportedCsv'), 'success');
     } catch (err) {
-      pushToast(err instanceof Error ? err.message : 'Failed to export research CSV.', 'error');
+      pushToast(err instanceof Error ? err.message : t('analytics.exportCsvFailed'), 'error');
     } finally {
       setExporting(false);
     }
@@ -174,9 +176,9 @@ export const AnalyticsResearchView: React.FC<AnalyticsResearchViewProps> = ({ in
         JSON.stringify({ exportedAt: new Date().toISOString(), courseId: targetCourseId, cohortSize: rows.length, data: rows }, null, 2),
         'application/json'
       );
-      pushToast('Exported anonymized research JSON', 'success');
+      pushToast(t('analytics.exportedJson'), 'success');
     } catch (err) {
-      pushToast(err instanceof Error ? err.message : 'Failed to export research JSON.', 'error');
+      pushToast(err instanceof Error ? err.message : t('analytics.exportJsonFailed'), 'error');
     } finally {
       setExporting(false);
     }
@@ -195,10 +197,10 @@ export const AnalyticsResearchView: React.FC<AnalyticsResearchViewProps> = ({ in
       <header className="flex flex-col md:flex-row md:items-end justify-between gap-4">
         <div>
           <p className="text-xs font-medium uppercase tracking-wider text-[var(--text-ink-3)]">
-            Wawasan · Analitik & Riset
+            {t('analytics.eyebrow')}
           </p>
           <h1 className="text-2xl font-semibold text-[var(--text-ink)] tracking-tight mt-1">
-            Wawasan Kelas & Riset
+            {t('analytics.heading')}
           </h1>
         </div>
 
@@ -208,7 +210,7 @@ export const AnalyticsResearchView: React.FC<AnalyticsResearchViewProps> = ({ in
             onChange={(e) => setSelectedCourseId(e.target.value)}
             className="px-3 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-medium text-[var(--text-ink-2)]"
           >
-            <option value="all">All courses</option>
+            <option value="all">{t('analytics.allCourses')}</option>
             {courses.map((c) => (
               <option key={c.id} value={c.id}>
                 {c.code}
@@ -219,23 +221,23 @@ export const AnalyticsResearchView: React.FC<AnalyticsResearchViewProps> = ({ in
           <div className="inline-flex rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-1 text-xs">
             {(
               [
-                { id: 'course', label: 'Course Analytics', icon: BarChart3 },
-                { id: 'personalization', label: 'Practice & Uptake', icon: TrendingUp },
-                { id: 'research', label: 'Research Export', icon: FlaskConical },
+                { id: 'course', labelKey: 'analytics.tab.course', icon: BarChart3 },
+                { id: 'personalization', labelKey: 'analytics.tab.practice', icon: TrendingUp },
+                { id: 'research', labelKey: 'analytics.tab.research', icon: FlaskConical },
               ] as const
-            ).map((t) => {
-              const Icon = t.icon;
+            ).map((def) => {
+              const Icon = def.icon;
               return (
                 <button
-                  key={t.id}
+                  key={def.id}
                   type="button"
-                  onClick={() => setTab(t.id)}
+                  onClick={() => setTab(def.id)}
                   className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-md font-medium whitespace-nowrap ${
-                    tab === t.id ? 'bg-[var(--brand-action)] text-white' : 'text-[var(--text-ink-2)] hover:text-[var(--text-ink)]'
+                    tab === def.id ? 'bg-[var(--brand-action)] text-white' : 'text-[var(--text-ink-2)] hover:text-[var(--text-ink)]'
                   }`}
                 >
                   <Icon className="w-3.5 h-3.5" />
-                  {t.label}
+                  {t(def.labelKey)}
                 </button>
               );
             })}
@@ -246,7 +248,7 @@ export const AnalyticsResearchView: React.FC<AnalyticsResearchViewProps> = ({ in
       {/* Top KPI Strip */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl p-5">
-          <p className="text-xs text-[var(--text-ink-3)]">Submission Participation</p>
+          <p className="text-xs text-[var(--text-ink-3)]">{t('analytics.kpi.participation')}</p>
           <p className="text-3xl font-mono font-semibold text-[var(--text-ink)] tabular-nums mt-1">
             {participationPct}%
           </p>
@@ -255,7 +257,7 @@ export const AnalyticsResearchView: React.FC<AnalyticsResearchViewProps> = ({ in
           </div>
         </div>
         <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl p-5">
-          <p className="text-xs text-[var(--text-ink-3)]">Average Graded Score</p>
+          <p className="text-xs text-[var(--text-ink-3)]">{t('analytics.kpi.avgScore')}</p>
           <p className="text-3xl font-mono font-semibold text-[var(--text-ink)] tabular-nums mt-1">
             {avgScorePct}%
           </p>
@@ -264,7 +266,7 @@ export const AnalyticsResearchView: React.FC<AnalyticsResearchViewProps> = ({ in
           </div>
         </div>
         <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl p-5">
-          <p className="text-xs text-[var(--text-ink-3)]">Feedback Uptake (Read / Acted On)</p>
+          <p className="text-xs text-[var(--text-ink-3)]">{t('analytics.kpi.feedbackUptake')}</p>
           <p className="text-3xl font-mono font-semibold text-[var(--text-ink)] tabular-nums mt-1">
             {feedbackUptakePct}%
           </p>
@@ -277,7 +279,7 @@ export const AnalyticsResearchView: React.FC<AnalyticsResearchViewProps> = ({ in
       {tab === 'course' && (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
           <section className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl p-5 space-y-4">
-            <h2 className="text-base font-semibold text-[var(--text-ink)]">Course Score Trends</h2>
+            <h2 className="text-base font-semibold text-[var(--text-ink)]">{t('analytics.scoreTrends')}</h2>
             <div className="space-y-3">
               {courses.map((c) => {
                 const cGraded = submissions.filter(
@@ -298,7 +300,7 @@ export const AnalyticsResearchView: React.FC<AnalyticsResearchViewProps> = ({ in
                         {c.code} · {c.title}
                       </span>
                       <span className="font-mono font-semibold text-[var(--text-ink-2)] tabular-nums">
-                        {mean > 0 ? `${mean}%` : 'No grades'}
+                        {mean > 0 ? `${mean}%` : t('analytics.noGrades')}
                       </span>
                     </div>
                     <div className="h-2 rounded-full bg-[var(--bg-surface-3)] overflow-hidden">
@@ -314,9 +316,9 @@ export const AnalyticsResearchView: React.FC<AnalyticsResearchViewProps> = ({ in
           </section>
 
           <section className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl p-5 space-y-3">
-            <h2 className="text-base font-semibold text-[var(--text-ink)]">Struggling Topics & Common Errors</h2>
+            <h2 className="text-base font-semibold text-[var(--text-ink)]">{t('analytics.strugglingTitle')}</h2>
             {strugglingTopics.length === 0 ? (
-              <p className="text-xs text-[var(--text-ink-3)]">No struggling topics flagged yet.</p>
+              <p className="text-xs text-[var(--text-ink-3)]">{t('analytics.strugglingEmpty')}</p>
             ) : (
               <div className="space-y-2.5">
                 {strugglingTopics.map((item, i) => (
@@ -337,17 +339,17 @@ export const AnalyticsResearchView: React.FC<AnalyticsResearchViewProps> = ({ in
         <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl overflow-hidden">
           <div className="px-5 py-4 border-b border-[var(--border-subtle)]">
             <h2 className="text-base font-semibold text-[var(--text-ink)]">
-              Practice Usage & Feedback Uptake by Student
+              {t('analytics.practiceByStudent')}
             </h2>
           </div>
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
               <thead className="bg-[var(--bg-surface-2)] border-b border-[var(--border-subtle)] text-[var(--text-ink-3)] uppercase tracking-wider text-[11px]">
                 <tr>
-                  <th className="py-3 px-4 font-medium">Student (NIM)</th>
-                  <th className="py-3 px-4 font-medium">Language</th>
-                  <th className="py-3 px-4 font-medium">Practice Sessions</th>
-                  <th className="py-3 px-4 font-medium">Feedback Uptake</th>
+                  <th className="py-3 px-4 font-medium">{t('analytics.colStudent')}</th>
+                  <th className="py-3 px-4 font-medium">{t('analytics.colLanguage')}</th>
+                  <th className="py-3 px-4 font-medium">{t('analytics.colPractice')}</th>
+                  <th className="py-3 px-4 font-medium">{t('analytics.colFeedback')}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[var(--border-subtle)]">
@@ -357,7 +359,7 @@ export const AnalyticsResearchView: React.FC<AnalyticsResearchViewProps> = ({ in
                       {s.name} <span className="font-mono text-[var(--text-ink-3)]">({s.nim})</span>
                     </td>
                     <td className="py-3 px-4 font-mono">{s.language.toUpperCase()}</td>
-                    <td className="py-3 px-4 font-mono tabular-nums">{s.practiceSessionsCount} sessions</td>
+                    <td className="py-3 px-4 font-mono tabular-nums">{t('analytics.sessions', { count: s.practiceSessionsCount })}</td>
                     <td className="py-3 px-4">
                       <div className="flex items-center gap-2">
                         <div className="w-24 h-1.5 rounded-full bg-[var(--bg-surface-3)] overflow-hidden">
@@ -384,10 +386,10 @@ export const AnalyticsResearchView: React.FC<AnalyticsResearchViewProps> = ({ in
           <div className="px-5 py-4 border-b border-[var(--border-subtle)] flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2 className="text-base font-semibold text-[var(--text-ink)]">
-                Anonymized Research Dataset Export
+                {t('analytics.researchTitle')}
               </h2>
               <p className="text-xs text-[var(--text-ink-3)] mt-0.5">
-                Student names, emails, and NIM numbers are replaced with study IDs before export.
+                {t('analytics.researchDesc')}
               </p>
             </div>
             <div className="flex items-center gap-2">
@@ -398,7 +400,7 @@ export const AnalyticsResearchView: React.FC<AnalyticsResearchViewProps> = ({ in
                 className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-medium bg-[var(--brand-action)] text-white hover:bg-[var(--brand-action-hover)] disabled:opacity-50 whitespace-nowrap"
               >
                 <Download className="w-3.5 h-3.5" />
-                Export CSV
+                {t('analytics.exportCsv')}
               </button>
               <button
                 type="button"
@@ -407,7 +409,7 @@ export const AnalyticsResearchView: React.FC<AnalyticsResearchViewProps> = ({ in
                 className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-medium border border-[var(--border-subtle)] text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)] disabled:opacity-50 whitespace-nowrap"
               >
                 <Download className="w-3.5 h-3.5" />
-                Export JSON
+                {t('analytics.exportJson')}
               </button>
             </div>
           </div>
@@ -416,13 +418,13 @@ export const AnalyticsResearchView: React.FC<AnalyticsResearchViewProps> = ({ in
             <table className="w-full text-left text-xs">
               <thead className="bg-[var(--bg-surface-2)] border-b border-[var(--border-subtle)] text-[var(--text-ink-3)] uppercase tracking-wider text-[11px]">
                 <tr>
-                  <th className="py-3 px-4 font-medium">Participant ID</th>
-                  <th className="py-3 px-4 font-medium">Lang</th>
-                  <th className="py-3 px-4 font-medium">Live Check-Ins</th>
-                  <th className="py-3 px-4 font-medium">Submissions</th>
-                  <th className="py-3 px-4 font-medium">Mean Score</th>
-                  <th className="py-3 px-4 font-medium">Practice</th>
-                  <th className="py-3 px-4 font-medium">Feedback Uptake</th>
+                  <th className="py-3 px-4 font-medium">{t('analytics.colParticipant')}</th>
+                  <th className="py-3 px-4 font-medium">{t('analytics.colLang')}</th>
+                  <th className="py-3 px-4 font-medium">{t('analytics.colLiveCheckIns')}</th>
+                  <th className="py-3 px-4 font-medium">{t('analytics.colSubmissions')}</th>
+                  <th className="py-3 px-4 font-medium">{t('analytics.colMeanScore')}</th>
+                  <th className="py-3 px-4 font-medium">{t('analytics.colPracticeShort')}</th>
+                  <th className="py-3 px-4 font-medium">{t('analytics.colFeedback')}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[var(--border-subtle)] font-mono tabular-nums">

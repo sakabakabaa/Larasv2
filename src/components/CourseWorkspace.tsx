@@ -12,6 +12,7 @@ import { CourseQATab } from './CourseQATab';
 import { CourseAuditTab } from './CourseAuditTab';
 import { CalendarView } from './CalendarView';
 import { ErrorState, ForbiddenState, LoadingSkeleton, NotFoundState } from './states';
+import { useT } from '../i18n';
 
 interface CourseWorkspaceProps {
   courseId: string;
@@ -40,6 +41,7 @@ export const CourseWorkspace: React.FC<CourseWorkspaceProps> = ({
     getNeedsGradingQueue,
     navigate,
   } = useLMS();
+  const t = useT();
 
   const [ringkasanSection, setRingkasanSection] = useState<'materi' | 'tugas' | 'qa'>(
     qaFocus ? 'qa' : 'materi'
@@ -104,7 +106,7 @@ export const CourseWorkspace: React.FC<CourseWorkspaceProps> = ({
   if (workspaceLoading && !course) {
     return (
       <div className="max-w-6xl mx-auto px-5 sm:px-8 pt-5 pb-12">
-        <LoadingSkeleton variant="detail" label="Memuat ruang kelas..." />
+        <LoadingSkeleton variant="detail" label={t('courseWs.loading')} />
       </div>
     );
   }
@@ -114,9 +116,9 @@ export const CourseWorkspace: React.FC<CourseWorkspaceProps> = ({
       <div className="max-w-4xl mx-auto px-5 sm:px-8 pt-8 pb-12">
         <ErrorState
           error={workspaceError}
-          contextLabel="ruang kelas"
+          contextLabel={t('courseWs.contextLabel')}
           onRetry={refreshWorkspace}
-          secondaryAction={{ label: 'Kembali ke Kelas', onClick: () => navigate({ view: 'kelas' }) }}
+          secondaryAction={{ label: t('courseWs.backToCourses'), onClick: () => navigate({ view: 'kelas' }) }}
         />
       </div>
     );
@@ -126,9 +128,9 @@ export const CourseWorkspace: React.FC<CourseWorkspaceProps> = ({
     return (
       <div className="max-w-4xl mx-auto px-5 sm:px-8 pt-8 pb-12">
         <NotFoundState
-          title="Kelas tidak ditemukan"
-          description="Kelas yang Anda buka tidak tersedia atau sudah dihapus."
-          actionLabel="Kembali ke Kelas"
+          title={t('courseWs.notFound')}
+          description={t('courseWs.notFoundDesc')}
+          actionLabel={t('courseWs.backToCourses')}
           onBack={() => navigate({ view: 'kelas' })}
         />
       </div>
@@ -146,9 +148,9 @@ export const CourseWorkspace: React.FC<CourseWorkspaceProps> = ({
   // First incomplete lesson is the active pulsing amber node
   const currentLessonIdx = courseLessons.findIndex((l) => !l.completed);
 
-  const visibleTabs = getCourseTabs(role).map((t) => ({
-    ...t,
-    badge: t.id === 'jadwal' && liveCount > 0 ? liveCount : undefined,
+  const visibleTabs = getCourseTabs(role).map((spec) => ({
+    ...spec,
+    badge: spec.id === 'jadwal' && liveCount > 0 ? liveCount : undefined,
   }));
 
   return (
@@ -159,7 +161,7 @@ export const CourseWorkspace: React.FC<CourseWorkspaceProps> = ({
           <button
             type="button"
             onClick={() => navigate({ view: 'kelas' })}
-            aria-label="Kembali ke daftar kelas"
+            aria-label={t('courseWs.backToList')}
             className="w-11 h-11 rounded-full bg-[var(--bg-surface)] shadow-[0_8px_22px_rgba(15,23,42,0.08)] hover:shadow-[0_10px_26px_rgba(15,23,42,0.12)] flex items-center justify-center text-[var(--text-ink-2)] hover:text-[var(--text-ink)] transition-all shrink-0"
           >
             <ChevronLeft className="w-5 h-5" />
@@ -183,7 +185,7 @@ export const CourseWorkspace: React.FC<CourseWorkspaceProps> = ({
               className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full text-xs sm:text-sm font-semibold bg-[var(--brand-action)] hover:bg-[var(--brand-action-hover)] text-white shadow-[0_10px_24px_rgba(37,99,235,0.28)] transition-all whitespace-nowrap"
             >
               <ClipboardCheck className="w-4 h-4 shrink-0" />
-              <span>Perlu Dinilai ({queueCount})</span>
+              <span>{t('courseWs.needsGrading', { count: queueCount })}</span>
             </button>
           ) : role === 'mahasiswa' ? (
             <button
@@ -192,7 +194,7 @@ export const CourseWorkspace: React.FC<CourseWorkspaceProps> = ({
               className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full text-xs sm:text-sm font-semibold bg-[var(--brand-action)] hover:bg-[var(--brand-action-hover)] text-white shadow-[0_10px_24px_rgba(37,99,235,0.28)] transition-all whitespace-nowrap"
             >
               <Sparkles className="w-4 h-4 shrink-0" />
-              <span>Latihan Mandiri</span>
+              <span>{t('courseWs.selfPractice')}</span>
             </button>
           ) : null}
         </div>
@@ -216,24 +218,24 @@ export const CourseWorkspace: React.FC<CourseWorkspaceProps> = ({
         <div className="relative z-10 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <p className="text-xs font-semibold text-[var(--text-ink-3)]">Learning Path</p>
+              <p className="text-xs font-semibold text-[var(--text-ink-3)]">{t('courseWs.learningPath')}</p>
               <h2 className="text-base sm:text-lg font-bold text-[var(--text-ink)] tracking-tight">
-                {courseLessons.length} Weekly Milestones
+                {t('courseWs.milestones', { count: courseLessons.length })}
               </h2>
             </div>
 
             <div className="flex items-center gap-4 text-[11px] font-medium text-[var(--text-ink-3)]">
               <span className="inline-flex items-center gap-1.5">
                 <span className="w-2.5 h-2.5 rounded-full bg-[var(--semantic-success)]" />
-                Done
+                {t('courseWs.legendDone')}
               </span>
               <span className="inline-flex items-center gap-1.5">
                 <span className="w-2.5 h-2.5 rounded-full bg-[var(--semantic-warning)]" />
-                Current
+                {t('courseWs.legendCurrent')}
               </span>
               <span className="inline-flex items-center gap-1.5">
                 <span className="w-2.5 h-2.5 rounded-full bg-[var(--border-strong)]" />
-                Up Next
+                {t('courseWs.legendNext')}
               </span>
             </div>
           </div>
@@ -244,7 +246,7 @@ export const CourseWorkspace: React.FC<CourseWorkspaceProps> = ({
               viewBox="0 0 720 180"
               className="w-full min-w-[540px] h-44 select-none"
               role="group"
-              aria-label="Course lesson milestone path"
+              aria-label={t('courseWs.pathLabel')}
             >
               <defs>
                 <linearGradient id="larasv2PathGrad" x1="0%" y1="0%" x2="100%" y2="0%">
@@ -308,7 +310,7 @@ export const CourseWorkspace: React.FC<CourseWorkspaceProps> = ({
                     className="cursor-pointer group"
                     role="button"
                     tabIndex={0}
-                    aria-label={`Week ${lesson.week}: ${lesson.title}`}
+                    aria-label={t('courseWs.nodeLabel', { week: lesson.week, title: lesson.title })}
                     onKeyDown={(e) => {
                       if (e.key === 'Enter' || e.key === ' ') {
                         e.preventDefault();
@@ -338,7 +340,7 @@ export const CourseWorkspace: React.FC<CourseWorkspaceProps> = ({
                       textAnchor="middle"
                       className="fill-[var(--text-ink)] text-[11px] font-semibold"
                     >
-                      Week {lesson.week}
+                      {t('courseWs.week', { week: lesson.week })}
                     </text>
                     <text
                       y={y < 85 ? -10 : 46}
@@ -388,7 +390,7 @@ export const CourseWorkspace: React.FC<CourseWorkspaceProps> = ({
                       }`}
                     />
                   )}
-                  <span>W{lesson.week}</span>
+                  <span>{t('courseWs.weekShort', { week: lesson.week })}</span>
                   <span className="max-w-[140px] truncate font-medium">
                     {lesson.title}
                   </span>
@@ -402,7 +404,7 @@ export const CourseWorkspace: React.FC<CourseWorkspaceProps> = ({
       {/* 3. 3-Column Floating Mini-Stat Tiles */}
       <section className="grid grid-cols-3 gap-3 sm:gap-5">
         <div className="bg-[var(--bg-surface)] rounded-[22px] px-4 py-4 sm:px-6 sm:py-5 shadow-[0_10px_28px_rgba(15,23,42,0.06)]">
-          <p className="text-[11px] sm:text-xs font-medium text-[var(--text-ink-3)]">Progress</p>
+          <p className="text-[11px] sm:text-xs font-medium text-[var(--text-ink-3)]">{t('courseWs.progress')}</p>
           <p className="mt-1 font-mono-tabular text-lg sm:text-2xl font-bold text-[var(--text-ink)]">
             {prog.percent}%
           </p>
@@ -410,16 +412,16 @@ export const CourseWorkspace: React.FC<CourseWorkspaceProps> = ({
 
         <div className="bg-[var(--bg-surface)] rounded-[22px] px-4 py-4 sm:px-6 sm:py-5 shadow-[0_10px_28px_rgba(15,23,42,0.06)]">
           <p className="text-[11px] sm:text-xs font-medium text-[var(--text-ink-3)]">
-            {role === 'dosen' ? 'Submissions' : 'Lessons Left'}
+            {role === 'dosen' ? t('courseWs.submissions') : t('courseWs.lessonsLeft')}
           </p>
           <p className="mt-1 font-mono-tabular text-lg sm:text-2xl font-bold text-[var(--text-ink)]">
-            {role === 'dosen' ? `${queueCount} due` : `${remainingLessons} left`}
+            {role === 'dosen' ? t('courseWs.dueCount', { count: queueCount }) : t('courseWs.leftCount', { count: remainingLessons })}
           </p>
         </div>
 
         <div className="bg-[var(--bg-surface)] rounded-[22px] px-4 py-4 sm:px-6 sm:py-5 shadow-[0_10px_28px_rgba(15,23,42,0.06)]">
           <p className="text-[11px] sm:text-xs font-medium text-[var(--text-ink-3)]">
-            {role === 'dosen' ? 'Class Avg' : 'Current Grade'}
+            {role === 'dosen' ? t('courseWs.classAvg') : t('courseWs.currentGrade')}
           </p>
           <p className="mt-1 font-mono-tabular text-lg sm:text-2xl font-bold text-[var(--text-ink)]">
             {role === 'dosen'
@@ -433,7 +435,7 @@ export const CourseWorkspace: React.FC<CourseWorkspaceProps> = ({
 
       {/* 4. Pill Tab Switcher */}
       <nav
-        aria-label="Course sections"
+        aria-label={t('courseWs.sectionsLabel')}
         className="flex items-center gap-2 overflow-x-auto no-scrollbar py-1"
       >
         {visibleTabs.map((tab) => {
@@ -452,7 +454,7 @@ export const CourseWorkspace: React.FC<CourseWorkspaceProps> = ({
                   : 'bg-[var(--bg-surface)] text-[var(--text-ink-2)] hover:text-[var(--text-ink)] shadow-[0_6px_18px_rgba(15,23,42,0.05)]'
               }`}
             >
-              <span>{tab.label}</span>
+              <span>{t(tab.labelKey)}</span>
               {tab.badge !== undefined && (
                 <span
                   className={`px-1.5 py-0.5 rounded-full text-[10px] font-mono-tabular font-bold ${
@@ -476,9 +478,9 @@ export const CourseWorkspace: React.FC<CourseWorkspaceProps> = ({
             <div className="inline-flex items-center gap-1.5 p-1 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)]">
               {(
                 [
-                  { id: 'materi', label: 'Materi & RPS' },
-                  { id: 'tugas', label: 'Tugas Kelas' },
-                  { id: 'qa', label: 'Tanya Jawab' },
+                  { id: 'materi', labelKey: 'courseWs.sec.materi' },
+                  { id: 'tugas', labelKey: 'courseWs.sec.tugas' },
+                  { id: 'qa', labelKey: 'courseWs.sec.qa' },
                 ] as const
               ).map((sec) => (
                 <button
@@ -491,7 +493,7 @@ export const CourseWorkspace: React.FC<CourseWorkspaceProps> = ({
                       : 'text-[var(--text-ink-2)] hover:text-[var(--text-ink)]'
                   }`}
                 >
-                  {sec.label}
+                  {t(sec.labelKey)}
                 </button>
               ))}
             </div>
