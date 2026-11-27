@@ -950,9 +950,9 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
   const handleSaveOverride = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedSub || !activeAssignment || !overrideReason.trim()) return;
-    const check = validateNumericScore(overrideScore, activeAssignment.points, 'Skor override');
+    const check = validateNumericScore(overrideScore, activeAssignment.points, 'Override score');
     if (!check.ok) {
-      pushToast(check.error ?? t('gradingQueue.toast.overrideInvalid'), 'error');
+      pushToast(check.error ? localizeMessage(check.error) : t('gradingQueue.toast.overrideInvalid'), 'error');
       return;
     }
     const res = await overrideSubmissionGrade(selectedSub.id, overrideScore, overrideReason.trim());

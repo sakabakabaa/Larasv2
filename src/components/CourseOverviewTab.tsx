@@ -19,7 +19,7 @@ import {
 } from 'lucide-react';
 import { useLMS } from '../context/LMSContext';
 import { Course, CourseSection, Lesson, LessonType } from '../types/lms';
-import { TERM_EXPLANATIONS } from '../shared/navigation';
+import { TERM_EXPLANATION_KEYS } from '../shared/navigation';
 import { api, generateRequestId, unwrapResult } from '../data/api';
 import { downloadTextFile } from '../utils/formatters';
 import { VisualBlocksRenderer } from './VisualBlocksRenderer';
@@ -584,12 +584,12 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
               <div className="min-w-0">
                 <h2
                   className="text-sm font-bold text-[var(--text-ink)] tracking-tight"
-                  title={TERM_EXPLANATIONS.RPS}
+                  title={t(TERM_EXPLANATION_KEYS.RPS)}
                 >
                   {t('courseOv.rpsTitle')}
                 </h2>
                 <p className="text-xs text-[var(--text-ink-3)] truncate">
-                  {TERM_EXPLANATIONS.RPS}
+                  {t(TERM_EXPLANATION_KEYS.RPS)}
                 </p>
                 <p className="text-xs text-[var(--text-ink-3)] truncate mt-0.5">
                   {t('courseOv.summary', {
@@ -645,21 +645,21 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
                 <table className="w-full text-left text-xs">
                   <caption className="px-3 py-2 text-left font-semibold text-[var(--text-ink-2)]">
                     {t('courseOv.mappingCaption')}{' '}
-                    <abbr title={TERM_EXPLANATIONS.CPL} className="underline decoration-dotted cursor-help">
+                    <abbr title={t(TERM_EXPLANATION_KEYS.CPL)} className="underline decoration-dotted cursor-help">
                       CPL
                     </abbr>{' '}
                     /{' '}
-                    <abbr title={TERM_EXPLANATIONS.CPMK} className="underline decoration-dotted cursor-help">
+                    <abbr title={t(TERM_EXPLANATION_KEYS.CPMK)} className="underline decoration-dotted cursor-help">
                       CPMK
                     </abbr>
                     <span className="block font-normal text-[11px] text-[var(--text-ink-3)] mt-0.5">
-                      {TERM_EXPLANATIONS.CPMK} {TERM_EXPLANATIONS.CPL}
+                      {t(TERM_EXPLANATION_KEYS.CPMK)} {t(TERM_EXPLANATION_KEYS.CPL)}
                     </span>
                   </caption>
                   <thead className="bg-[var(--bg-canvas)] text-[var(--text-ink-3)]">
                     <tr>
-                      <th className="px-3 py-2" title={TERM_EXPLANATIONS.CPMK}>CPMK</th>
-                      <th className="px-3 py-2" title={TERM_EXPLANATIONS.CPL}>CPL</th>
+                      <th className="px-3 py-2" title={t(TERM_EXPLANATION_KEYS.CPMK)}>CPMK</th>
+                      <th className="px-3 py-2" title={t(TERM_EXPLANATION_KEYS.CPL)}>CPL</th>
                       <th className="px-3 py-2">{t('courseOv.weeks')}</th>
                       <th className="px-3 py-2">{t('courseOv.coverage')}</th>
                     </tr>

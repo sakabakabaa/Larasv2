@@ -1,5 +1,7 @@
 import { Assignment, Submission } from '../types/lms';
 import { api } from '../data/api';
+import { formatDate, formatDateTime, formatNumber, formatTime } from '../i18n/core';
+import { getCurrentLocale, t } from '../i18n/store';
 import {
   computeRubricHash,
   computeSubmissionContentHash,
@@ -14,17 +16,25 @@ export function daysBetween(isoA: string, isoB: string): number {
 
 export function formatDueLabel(dueDate: string, dueTime?: string): string {
   const diff = daysBetween(api.schedule.getTodayIso(), dueDate);
-  if (diff === 0) return dueTime ? `Today, ${dueTime}` : 'Due Today';
-  if (diff === 1) return dueTime ? `Tomorrow, ${dueTime}` : 'Due Tomorrow';
-  if (diff === -1) return 'Yesterday';
-  if (diff < -1) return `${Math.abs(diff)} days ago`;
-  if (diff <= 6) {
-    const d = new Date(dueDate + 'T00:00:00');
-    const weekday = d.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
-    return dueTime ? `${weekday}, ${dueTime}` : weekday;
+  if (diff === 0) {
+    return dueTime
+      ? t('formatters.due.todayWithTime', { time: dueTime })
+      : t('formatters.due.today');
   }
+  if (diff === 1) {
+    return dueTime
+      ? t('formatters.due.tomorrowWithTime', { time: dueTime })
+      : t('formatters.due.tomorrow');
+  }
+  if (diff === -1) return t('formatters.due.yesterday');
+  if (diff < -1) return t('formatters.due.daysAgo', { count: Math.abs(diff) });
+  const locale = getCurrentLocale();
   const d = new Date(dueDate + 'T00:00:00');
-  return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+  if (diff <= 6) {
+    const weekday = formatDate(d, locale, { weekday: 'short', month: 'short', day: 'numeric' });
+    return dueTime ? t('formatters.due.dateWithTime', { date: weekday, time: dueTime }) : weekday;
+  }
+  return formatDate(d, locale, { month: 'short', day: 'numeric' });
 }
 
 export interface StatusDisplay {
@@ -44,26 +54,29 @@ export function getStudentAssignmentStatus(
   // Students only see grades after lecturer releases them
   const effScore = getEffectiveScore(submission);
   if (submission?.status === 'graded' && submission.released && effScore !== undefined) {
-    const pct = Math.round((effScore / assignment.points) * 100);
-    return { label: `Graded: ${pct}%`, tone: 'emerald' };
+    const pct = formatNumber(Math.round((effScore / assignment.points) * 100), getCurrentLocale());
+    return { label: t('formatters.status.graded', { pct }), tone: 'emerald' };
   }
   if (submission?.status === 'submitted' || (submission?.status === 'graded' && !submission.released)) {
-    return { label: 'Submitted', tone: 'emerald' };
+    return { label: t('formatters.status.submitted'), tone: 'emerald' };
   }
   const diff = daysBetween(api.schedule.getTodayIso(), assignment.dueDate);
   if (submission?.status === 'missing' || diff < 0) {
-    return { label: 'Missing', tone: 'rose' };
+    return { label: t('formatters.status.missing'), tone: 'rose' };
   }
   if (diff === 0) {
-    return { label: 'Due Today', tone: 'amber' };
+    return { label: t('formatters.due.today'), tone: 'amber' };
   }
   if (diff === 1) {
-    return { label: 'Due Tomorrow', tone: 'amber' };
+    return { label: t('formatters.due.tomorrow'), tone: 'amber' };
   }
   if (diff <= 5) {
-    return { label: `Due in ${diff} days`, tone: 'slate' };
+    return { label: t('formatters.status.dueInDays', { count: diff }), tone: 'slate' };
   }
-  return { label: `Due ${formatDueLabel(assignment.dueDate)}`, tone: 'slate' };
+  return {
+    label: t('formatters.status.dueDate', { date: formatDueLabel(assignment.dueDate) }),
+    tone: 'slate',
+  };
 }
 
 export function isAiDraftStale(submission: Submission, assignment?: Assignment | null): boolean {
@@ -91,7 +104,7 @@ export function formatIsoTimestamp(isoOrLabel: string | undefined | null): strin
   if (!isoOrLabel) return '—';
   const parsed = Date.parse(isoOrLabel);
   if (!Number.isFinite(parsed)) return isoOrLabel;
-  return new Date(parsed).toLocaleString('id-ID', {
+  return formatDateTime(parsed, getCurrentLocale(), {
     day: 'numeric',
     month: 'short',
     year: 'numeric',
@@ -150,21 +163,20 @@ export function downloadTextFile(filename: string, content: string, mime = 'text
 
 export function getGreeting(date: Date): string {
   const hour = date.getHours();
-  if (hour < 12) return 'Selamat pagi';
-  if (hour < 17) return 'Selamat siang';
-  return 'Selamat malam';
+  if (hour < 12) return t('formatters.greeting.morning');
+  if (hour < 17) return t('formatters.greeting.afternoon');
+  return t('formatters.greeting.evening');
 }
 
 export function formatLiveClock(date: Date): string {
-  return date.toLocaleTimeString('en-US', {
+  return formatTime(date, getCurrentLocale(), {
     hour: 'numeric',
     minute: '2-digit',
-    hour12: true,
   });
 }
 
 export function formatFullDate(date: Date): string {
-  return date.toLocaleDateString('en-GB', {
+  return formatDate(date, getCurrentLocale(), {
     weekday: 'long',
     day: 'numeric',
     month: 'short',
@@ -186,7 +198,7 @@ const NAME_TITLES = new Set(['dr', 'drs', 'dra', 'prof', 'ir', 'h', 'hj', 'mr', 
 /** Name used in greetings: keeps leading titles but only the first real name ("Dr. Elena Rostova" becomes "Dr. Elena"). */
 export function greetingName(fullName: string | undefined | null): string {
   const parts = (fullName ?? '').trim().split(/\s+/).filter(Boolean);
-  if (!parts.length) return 'User';
+  if (!parts.length) return t('formatters.greeting.fallbackName');
   const out: string[] = [];
   for (const part of parts) {
     out.push(part);

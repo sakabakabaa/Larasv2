@@ -368,7 +368,7 @@ export const CourseAssignmentsTab: React.FC<{ course: Course }> = ({ course }) =
                   <input
                     value={aiTopicPrompt}
                     onChange={(e) => setAiTopicPrompt(e.target.value)}
-                    placeholder="e.g., Schreiben: Eine Einladung formulieren (A2)"
+                    placeholder={t('courseAsg.aiTopicPlaceholder')}
                     className="flex-1 px-3 py-1.5 rounded-lg border border-[var(--brand-action)]/25 bg-[var(--bg-surface)] text-xs"
                   />
                   <button

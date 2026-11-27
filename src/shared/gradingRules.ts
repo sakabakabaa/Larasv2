@@ -475,6 +475,9 @@ export type GradingIssueCode =
   | 'baseScoreInvalid'
   | 'baseScoreNotWhole'
   | 'baseScoreOutOfRange'
+  | 'overrideScoreInvalid'
+  | 'overrideScoreNotWhole'
+  | 'overrideScoreOutOfRange'
   | 'criterionScoreInvalid'
   | 'criterionScoreNotWhole'
   | 'criterionScoreOutOfRange'
@@ -505,6 +508,9 @@ const PATTERN_GRADING_ISSUES: ReadonlyArray<readonly [RegExp, GradingIssueCode, 
   [/^Base score must be a valid number\.$/, 'baseScoreInvalid', []],
   [/^Base score must be a whole number\.$/, 'baseScoreNotWhole', []],
   [/^Base score must be between 0 and (.+)\.$/, 'baseScoreOutOfRange', ['max']],
+  [/^Override score must be a valid number\.$/, 'overrideScoreInvalid', []],
+  [/^Override score must be a whole number\.$/, 'overrideScoreNotWhole', []],
+  [/^Override score must be between 0 and (.+)\.$/, 'overrideScoreOutOfRange', ['max']],
   [/^Score for "(.*)" must be a valid number\.$/, 'criterionScoreInvalid', ['title']],
   [/^Score for "(.*)" must be a whole number\.$/, 'criterionScoreNotWhole', ['title']],
   [/^Score for "(.*)" must be between 0 and (.+)\.$/, 'criterionScoreOutOfRange', ['title', 'max']],

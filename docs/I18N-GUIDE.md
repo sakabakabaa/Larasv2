@@ -118,16 +118,19 @@ The pilot did not need a `<Trans>` component. Follow this rule:
 
 ---
 
-## 5. What Must NOT Be Translated
+## 5. What Must NOT Be Translated (Intentionally Untranslated)
 
 Do **not** wrap the following in `t()`:
+- **Developer-only tools:** `src/components/DevThemePage.tsx` (internal token/theme matrix) and `src/utils/contrast.ts` (WCAG contrast verification pairs).
 - **Brand & domain names:** `LARAS`, `laraslernen.com`, `Larasv2`.
+- **Stored default values written to the database:** e.g. default rubric criterion names (`Conceptual Rigor`, `Analysis & Clarity`, `Ketepatan Konsep`, `Analisis & Kejelasan`, `New Criterion`), auto-generated DB titles (`Interactive Assignment N`, `Week N Interactive Lesson`, `Imported paragraph N`, `... (Copy)`), and default semester values.
 - **Database / curriculum content:** course titles, module titles, assignment prompts, rubric criterion names stored in the DB.
-- **German DaF learning content:** German lesson texts, reading passages, vocabulary, grammar examples, exercise prompts, and demo seed data (`src/data/*`, `*seed*`).
+- **German DaF learning content & demo/seed data:** German lesson texts, reading passages, vocabulary, grammar examples, DaF course cover labels/placeholders (`Deutsch A1 (Grundstufe)`, `Übung 3: Nebensätze mit weil & dass`, etc.), and seed/demo fixtures (`src/data/*`, `*seed*`).
 - **User-generated content:** student submissions, lecturer grading comments, annotations, support/chat message bodies, uploaded filenames.
-- **Technical identifiers & formats:** NIMs, emails, ISO timestamps, URLs, API paths, HTTP verbs, CSS classes, `data-testid` attributes, storage keys, `console.*` logs, and standard acronyms (`NIM`, `RPS`, `CPL`, `CPMK`, `CSV`, `PDF`, `AI`).
-- **Navigation labels use a `labelKey` pattern.** Items in `src/shared/navigation.ts` carry a catalog `labelKey` (a `TranslationKey`) that is translated at render time. The Indonesian `label` stays next to it only for tests and must equal the `id` catalog value. `server/__tests__/i18nNavigation.test.ts` enforces that.
-  - When you add a navigation item: add its `labelKey` to both `en.ts` and `id.ts`, and keep `label` identical to the `id` catalog value.
+- **Language endonyms:** `Bahasa Indonesia (ID)`, `English (EN)`, `Deutsch (DE)` in instruction-language selectors and `nativeName` in `LOCALES`.
+- **Technical identifiers, markup tokens & formats:** enum/route/tab IDs (`semua`, `nilai`, `analitik`, `ringkasan`, `profile`, `active`, `deactivated`, etc.), `aria-current="page"`, CSS classes/transforms, `data-testid` attributes, storage keys, `console.*` logs, NIMs, emails, ISO timestamps, URLs, API paths, HTTP verbs, file-size units (`KB`/`MB`), standard acronyms (`NIM`, `RPS`, `CPL`, `CPMK`, `CSV`, `PDF`, `AI`), and the `[dihapus]` secret/PII scrub placeholder in `src/shared/errorScrubbing.ts`.
+- **Navigation and academic term fallback literals:** Items in `src/shared/navigation.ts` carry a catalog `labelKey` (and `descriptionKey` where applicable), and `TERM_EXPLANATION_KEYS` maps `RPS`/`CPL`/`CPMK` to `nav.term.*`. UI components translate these keys at render time, while the Indonesian `label`, `description`, and `TERM_EXPLANATIONS` string literals stay next to them for backward compatibility and test parity (`server/__tests__/i18nNavigation.test.ts` enforces exact parity with `id.ts`).
+  - When you add a navigation item or academic term: add its key to both `en.ts` and `id.ts`, and keep the Indonesian literal identical to the `id` catalog value.
   - Never translate the `id`, `route`, or `badgeKey` fields.
 
 ---
@@ -153,11 +156,13 @@ export const TimestampBadge: React.FC<{ iso: string }> = ({ iso }) => {
 
 ### Outside React Components (helpers, toasts, error mappers)
 ```ts
-import { t as defaultT, type TranslateFn } from '../i18n';
+import { t, getCurrentLocale } from '../i18n/store';
+import { formatDate } from '../i18n/core';
 
-// Pure helper that works both in Node tests (defaultT) and reactively in React (pass useT()):
-export function getBannerText(tFn: TranslateFn = defaultT): string {
-  return tFn('states.offline.banner');
+// Non-hook t() reads the active locale at action time (used in LMSContext toasts,
+// formatters.ts, errorScrubbing.ts, and grading/admin helpers):
+export function formatShortDue(date: Date): string {
+  return formatDate(date, getCurrentLocale(), { month: 'short', day: 'numeric' });
 }
 ```
 
@@ -165,20 +170,21 @@ export function getBannerText(tFn: TranslateFn = defaultT): string {
 
 ## 7. Adding a New Language (e.g. German `de`)
 
-Adding a locale requires **one catalog file + one registry entry**:
+Adding a locale requires **one catalog file + one registry entry** (verified against `src/i18n/registry.ts` and `src/i18n/locales/en.ts`):
 
-1. **Create the catalog** `src/i18n/locales/de.ts` by copying `src/i18n/locales/en.ts` and typing it against `TranslationKey`:
+1. **Create the catalog** `src/i18n/locales/de.ts` by copying `src/i18n/locales/en.ts` (key map only, omitting the type exports at the bottom) and typing it against `Catalog` / `TranslationKey`:
    ```ts
-   import type { TranslationKey } from './en';
+   import type { Catalog } from './en';
 
-   export const de: Record<TranslationKey, string> = {
+   export const de: Catalog = {
      'common.save': 'Speichern',
-     // ... all keys from en.ts
+     // ... every TranslationKey declared in en.ts
    };
 
    export default de;
    ```
-2. **Register it lazily** in `src/i18n/registry.ts` inside `LOCALES`:
+   TypeScript (`Catalog = Readonly<Record<TranslationKey, string>>`) immediately flags any missing or extra keys at compile time.
+2. **Register it lazily** in `src/i18n/registry.ts` inside `LOCALES` (`as const satisfies readonly LocaleDefinition[]`):
    ```ts
    {
      code: 'de',
@@ -189,64 +195,67 @@ Adding a locale requires **one catalog file + one registry entry**:
      load: () => import('./locales/de'),
    },
    ```
-   Using `load: () => import('./locales/de')` (without an eager `catalog`) ensures Vite code-splits the new catalog into its own async chunk so the main bundle does not grow.
-3. **Verify parity & tests:**
+   Omit the eager `catalog` property and rely on `load: () => import('./locales/de')` so Vite code-splits the new catalog into its own async chunk without growing the initial bundle. `LocaleCode` in `src/i18n/registry.ts` updates automatically from `LOCALES`.
+3. **Verify parity, build, and tests:**
    ```bash
-   npm run i18n:check
+   npm run i18n:check   # validates key parity, non-empty values, placeholder names, and plural families
    npm run lint
    npm run build
-   PGLITE_DATA_DIR=memory:// npx tsx --test server/__tests__/i18nCatalogs.test.ts server/__tests__/i18nEngine.test.ts
+   npx tsx --test server/__tests__/i18nCatalogs.test.ts server/__tests__/i18nEngine.test.ts server/__tests__/i18nLocaleSwitch.test.ts
    ```
-   `LanguageSwitcher` reads `supportedLocales` from the registry automatically, so the new language appears immediately with zero component changes.
+   `LanguageSwitcher` reads `supportedLocales` from `I18nProvider` / `LOCALES` automatically, so the new language appears in both the Login header and Settings with zero component changes.
 
 ---
 
-## 8. Step-by-Step: Migrating a File
+## 8. Migration Status & Maintenance Workflow
 
-1. **Scan the target file(s):**
+### Final Migration Status (UI Complete: Batches 1–7)
+All user-facing UI areas are now migrated for `id` (default) and `en` (master/fallback):
+- **Core engine & pilot:** `src/i18n/*`, `LanguageSwitcher`, `LoginPage`, `ThemeToggle`, `Toast`, `src/components/states/*`.
+- **Batch 1 (Navigation & Shell):** `src/shared/navigation.ts` (`labelKey`/`descriptionKey` + `TERM_EXPLANATION_KEYS`), `App`, `Sidebar`, `BreadcrumbBar`, `UserMenu`, `CommandPalette`, `ImpersonationBar`.
+- **Batch 2 (Settings, Help, Audit, Chat & Account Guards):** `SettingsHelpAuditViews`, `CourseAuditTab`, `SupportInboxView`, `FloatingChatWidget`, `MessagingDock`, `src/components/chat/*`, `AssistantDrawer`, `AccountGuards`, `RevertCredentialPage`, `ErrorBoundary`, `LarasLogo`, `src/utils/saveError.ts`.
+- **Batch 3 (Lecturer & Student Core Views):** `HomeDashboard`, `CoursesDirectoryView`, `CourseWorkspace`, `CourseOverviewTab`, `CourseAssignmentsTab`, `CourseRosterTab`, `CourseLiveTab`, `CourseGradesTab`, `CourseQATab`, `CalendarView`, `AIStudioView`, `AnalyticsResearchView`.
+- **Batch 4 (Assignments & Grading Studio):** `TugasView`, `TugasList`, `GlobalGradesView`, `AssignmentDetailView`, `GradingQueueView`, `src/components/grading/*`, `src/shared/gradingRules.ts` (`describeGradingMessage`).
+- **Batch 5a & 5b (Files, Activity Builder, Live Class & Practice):** `CourseFilesView`, `CourseFilesMobile`, `FinderIcons`, `ActivityBuilderView`, `ActivityElementRenderer`, `LiveClassView`, `StudentPracticeView`, `src/shared/publishIssues.ts`, `src/utils/liveDraft.ts`.
+- **Batch 6a & 6b (Admin Console & CRM):** `src/components/admin/*`, `src/shared/adminCrm.ts`, `src/shared/errorScrubbing.ts`.
+- **Batch 7 (Toasts, Formatters & Final Sweep):** `src/context/LMSContext.tsx` (action toasts and error fallbacks via non-hook `t`), `src/utils/formatters.ts` (greetings, due labels, student status labels, date/time/number formatting via `t` + `Intl` helpers), `TERM_EXPLANATION_KEYS` (`RPS`/`CPL`/`CPMK`), override-score `describeGradingMessage` codes (`overrideScoreInvalid`, `overrideScoreNotWhole`, `overrideScoreOutOfRange`), bulk-publish reason localization in `GradingModals`, remaining straggler placeholders, and `server/__tests__/i18nLocaleSwitch.test.ts`.
+
+### Adding Strings in New Features
+1. Add the key to **both** `src/i18n/locales/en.ts` and `src/i18n/locales/id.ts` under the relevant area prefix.
+2. Use `useT()` / `useI18n()` inside React components or `t()` from `src/i18n/store` outside React.
+3. Run the scanner and parity check before committing:
    ```bash
-   npm run i18n:scan -- src/components/SomeView.tsx
-   # or machine-readable JSON:
-   npm run i18n:scan -- src/components/SomeView.tsx --json
-   ```
-2. **Review each finding:** Separate genuine UI copy from brand names, DaF learning content, or technical literals.
-3. **Add keys to BOTH catalogs** (`src/i18n/locales/en.ts` and `src/i18n/locales/id.ts`), grouped cleanly under the screen's area prefix (e.g. `files.*`, `grading.*`, `admin.errors.*`).
-4. **Replace literals in the component:**
-   - Import `useT` or `useI18n` from `../i18n` (or `../../i18n` inside subdirectories).
-   - Replace visible JSX text, `aria-label`, `title`, `placeholder`, `alt`, toast strings, and inline copy objects with `t(...)`.
-   - Replace hardcoded `toLocaleDateString('en-US', ...)` / `toLocaleTimeString(...)` calls with `formatDate` / `formatTime` / `formatDateTime` from `useI18n()`.
-5. **Verify:**
-   ```bash
+   npm run i18n:scan -- src/components/NewView.tsx
    npm run i18n:check
-   npm run i18n:scan -- src/components/SomeView.tsx   # confirm 0 findings
    npm run lint
-   npm test
    ```
-
-### Batch Workflow for Future Migration Agents
-- Keep each batch to **10–15 related files** (or 1–2 very large views) and **one commit per batch** (`feat(i18n): migrate <area> strings (ID/EN)`).
-- Never mix unrelated application logic, schema, or styling refactors into a translation batch.
-- **Recommended migration order:**
-  1. **Shell & shared components:** navigation labels (updating `src/shared/navigation.ts` + `server/__tests__/navigation.test.ts` together), user menu, command palette, `FloatingChatWidget`, shared modals/forms.
-  2. **Date/number formatters:** migrate hardcoded English strings in `src/utils/formatters.ts` to delegate to `src/i18n/core.ts` `Intl` helpers.
-  3. **Lecturer screens:** `HomeDashboard`, `CoursesDirectoryView`, `CourseOverviewTab`, `CourseAssignmentsTab`, `GradingQueueView` + `src/components/grading/*`, `CourseFilesView` / `CourseFilesMobile`, `ActivityBuilderView`, `LiveClassView`, schedule, analytics, research, assistant panel.
-  4. **Student screens:** student dashboard, class/assignment views, practice, live class participant view, files.
-  5. **Admin console & settings:** `SettingsHelpAuditViews.tsx`, `src/components/admin/*`, `DevThemePage.tsx`.
+   A missing-key, extra-key, empty-value, placeholder-parity, and plural-family check is already wired into `npm run i18n:check` (and covered by `server/__tests__/i18nCatalogs.test.ts`), ready to run in CI.
 
 ---
 
 ## 9. Deferred / Future Work Notes
 
-### Server-Originated Error & Status Messages
-Today some API responses return raw English or Indonesian `message` strings (e.g. login errors, validation errors, impersonation notices). Future backend i18n work should:
-- Standardize on stable machine-readable error `code` values in API error responses (e.g. `INVALID_CREDENTIALS`, `ACCOUNT_DEACTIVATED`, `RATE_LIMITED`, `IMPERSONATION_READ_ONLY`) alongside structured parameters (e.g. `retryAfterSec`).
-- Map error codes on the client via `t('errors.<code>', params)` with a safe fallback to `states.error.*`.
-- Keep server-generated emails/notices localized based on the recipient's saved UI locale once `users.ui_locale` exists.
+### 1. Server-Originated Error & Validation Messages
+Some API responses still return raw English or Indonesian `message` strings without a stable machine-readable error code:
+- Auth/session errors, generic HTTP 400 validation errors, `validateAnnotationInput` and `validateStringField` in `src/shared/gradingRules.ts`, and `extractResult.skippedReason` from the paper-extract endpoint (`GradingModals.tsx`).
+- Future backend work should return stable machine-readable `code` values (e.g. `INVALID_CREDENTIALS`, `ACCOUNT_DEACTIVATED`, `RATE_LIMITED`, `ANNOTATION_QUOTE_NOT_FOUND`, `PAPER_EXTRACT_NO_NIM`) plus structured parameters so the client can map them via `t('errors.<code>', params)` with a safe fallback to the server text.
 
-### Future Server-Side `users.ui_locale` Column
+### 2. Server-Side `users.ui_locale` Column & `Accept-Language` Negotiation
 > **TODO (future schema migration — not implemented yet):**
-> Add a nullable `ui_locale` column (`text('ui_locale')`, constrained to supported locale codes or validated in app code) on the `users` table, completely separate from `users.language` (instruction language).
-> - On `/api/auth/me` and login responses, return `user.uiLocale`.
-> - When an authenticated user changes the UI language in `LanguageSwitcher`, update `localStorage['larasv2_locale']` immediately for instant feedback and persist via `PATCH /api/auth/me` (or user settings endpoint).
+> Add a nullable `ui_locale` column (`text('ui_locale')`, validated against supported locale codes) on the `users` table, completely separate from `users.language` (instruction language).
+> - Return `user.uiLocale` on `/api/auth/me` and login responses.
+> - When an authenticated user changes the UI language in `LanguageSwitcher`, update `localStorage['larasv2_locale']` immediately and persist via `PATCH /api/auth/me`.
 > - Resolution order once synced: `user.uiLocale` (when signed in and set) > `localStorage['larasv2_locale']` > `navigator.languages` / `Accept-Language` > `DEFAULT_LOCALE` (`'id'`).
 > - Keep `localStorage['larasv2_locale']` as the synchronous bootstrap cache so initial render before `/api/auth/me` resolves never flashes the wrong language.
+
+### 3. Server Email Templates (`server/mailer.ts`)
+Transactional emails in `server/mailer.ts` are not yet locale-driven:
+- Credential-change, email-changed, and account-reactivated notices (`sendCredentialChangeNoticeEmail`, `sendEmailChangedInfoToNewAddress`, `sendAccountReactivatedEmail`) are currently Indonesian-only.
+- Password-reset and email-verification emails (`sendPasswordResetEmail`, `sendEmailVerificationEmail`) are currently English-only.
+- Once `users.ui_locale` exists, render email subjects and bodies using the recipient's saved UI locale (defaulting to `'id'`).
+
+### 4. Document `<title>` & Meta Tags
+`index.html` currently uses a static `<title>` and meta description. Once route-level page titles are standardized, update `document.title` (and any dynamic meta descriptions) reactively from `I18nProvider` / route state.
+
+### 5. Missing-Key CI Gate (Already Available)
+`npm run i18n:check` (implemented in `scripts/i18n-check.ts` via `src/i18n/validation.ts`) and `server/__tests__/i18nCatalogs.test.ts` already enforce full key parity, non-empty values, placeholder matching, and plural-family validity across every registered locale. Wire `npm run i18n:check` into any future CI workflow alongside `npm run lint` and `npm test`.

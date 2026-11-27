@@ -3,11 +3,14 @@ import assert from 'node:assert/strict';
 import { en } from '../../src/i18n/locales/en.ts';
 import { id } from '../../src/i18n/locales/id.ts';
 import {
+  TERM_EXPLANATIONS,
+  TERM_EXPLANATION_KEYS,
   getCourseTabs,
   getMobileNavItems,
   getPrimaryNavItems,
   getSidebarSections,
   getUserMenuItems,
+  type AcademicTermCode,
   type NavUserRole,
 } from '../../src/shared/navigation.ts';
 
@@ -104,5 +107,15 @@ test('every navigation labelKey and descriptionKey exists in the English master 
       if (key === undefined) continue;
       assert.ok(englishKeys.has(key), `${spec.where}: ${key} is missing from en.ts`);
     }
+  }
+});
+
+test('TERM_EXPLANATION_KEYS matches TERM_EXPLANATIONS in id and exists in en', () => {
+  const terms: AcademicTermCode[] = ['RPS', 'CPL', 'CPMK'];
+  for (const term of terms) {
+    const key = TERM_EXPLANATION_KEYS[term];
+    assert.equal(TERM_EXPLANATIONS[term], id[key], `TERM_EXPLANATIONS.${term} drifted from id.${key}`);
+    assert.ok(en[key].length > 10, `en.${key} must be non-empty`);
+    assert.equal(en[key].includes('—'), false, `en.${key} must not use em dashes`);
   }
 });

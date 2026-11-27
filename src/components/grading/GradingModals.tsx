@@ -10,7 +10,7 @@ import {
 import type { Assignment, StudentProfile, Submission } from '../../types/lms';
 import type { BatchReleaseItemResult, PaperExtractResponse } from '../../data/api';
 import { api, generateRequestId } from '../../data/api';
-import { countDraftFindings } from '../../shared/gradingRules';
+import { countDraftFindings, describeGradingMessage } from '../../shared/gradingRules';
 import { useT } from '../../i18n';
 import { t as translateNow } from '../../i18n/store';
 
@@ -173,6 +173,21 @@ export const BulkPublishModal: React.FC<BulkPublishModalProps> = ({
 
   if (!open) return null;
 
+  const localizeBulkReason = (reason: string): string => {
+    const direct = describeGradingMessage(reason);
+    if (direct) return t(`grading.issue.${direct.code}`, direct.params);
+    if (reason.includes('; ')) {
+      return reason
+        .split('; ')
+        .map((part) => {
+          const match = describeGradingMessage(part);
+          return match ? t(`grading.issue.${match.code}`, match.params) : part;
+        })
+        .join('; ');
+    }
+    return reason;
+  };
+
   const targetCount = approvePending
     ? readyCount + pendingFindingsSubmissionsCount
     : readyCount;
@@ -244,7 +259,9 @@ export const BulkPublishModal: React.FC<BulkPublishModalProps> = ({
                           {studentNameById.get(item.studentId) ?? item.studentId}
                         </p>
                         {item.reason && (
-                          <p className="text-[11px] text-[var(--text-ink-3)] mt-0.5">{item.reason}</p>
+                          <p className="text-[11px] text-[var(--text-ink-3)] mt-0.5">
+                            {localizeBulkReason(item.reason)}
+                          </p>
                         )}
                       </div>
                       <span

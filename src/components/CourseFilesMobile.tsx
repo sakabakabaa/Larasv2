@@ -1545,7 +1545,7 @@ export const CourseFilesMobile: React.FC<CourseFilesMobileProps> = ({
                     setUploadName(e.target.value);
                     setUploadKind(detectFileKind(e.target.value));
                   }}
-                  placeholder="Materi-Minggu-5.pdf"
+                  placeholder={t('files.mobile.uploadNamePlaceholder')}
                   className={`w-full min-h-[44px] px-3.5 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface-2)] text-sm text-[var(--text-ink)] ${FOCUS_RING}`}
                 />
               </div>

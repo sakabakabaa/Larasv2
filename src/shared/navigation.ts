@@ -191,10 +191,18 @@ export const ROUTE_REDIRECT_MAP: Record<string, string> = {
   practice: 'latihan',
 };
 
-export const TERM_EXPLANATIONS: Record<'RPS' | 'CPL' | 'CPMK', string> = {
+export type AcademicTermCode = 'RPS' | 'CPL' | 'CPMK';
+
+export const TERM_EXPLANATIONS: Record<AcademicTermCode, string> = {
   RPS: 'Rencana Pembelajaran Semester: peta topik, aktivitas belajar, dan penilaian tiap minggu.',
   CPL: 'Capaian Pembelajaran Lulusan: kompetensi utama program studi yang dituju mata kuliah.',
   CPMK: 'Capaian Pembelajaran Mata Kuliah: target kemampuan spesifik mahasiswa di kelas ini.',
+};
+
+export const TERM_EXPLANATION_KEYS: Record<AcademicTermCode, TranslationKey> = {
+  RPS: 'nav.term.rps',
+  CPL: 'nav.term.cpl',
+  CPMK: 'nav.term.cpmk',
 };
 
 export function getSidebarSections(
