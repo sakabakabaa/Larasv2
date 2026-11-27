@@ -1,3 +1,5 @@
+import { t } from '../i18n/store';
+
 const KEYWORD_SOURCE =
   '(?:password|passwd|pass|pwd|pw|kata[\\s.-]+sandi|katasandi|sandi|pin|token|otp|kode)(?:nya)?';
 const SENSITIVE_WORDS = new RegExp(KEYWORD_SOURCE, 'iu');
@@ -200,7 +202,7 @@ export function appendServerErrorReference(
 ): string {
   const cleanMsg =
     message === 'An unexpected server error occurred. Please try again.' || !message.trim()
-      ? 'Terjadi kendala pada server. Silakan coba lagi.'
+      ? t('errorScrubbing.serverErrorFallback')
       : message.trim();
 
   if (typeof status !== 'number' || status < 500 || status >= 600) {
@@ -208,8 +210,14 @@ export function appendServerErrorReference(
   }
   const ref = formatErrorReferenceCode(requestId);
   if (!ref) return cleanMsg;
-  if (/kode referensi:/i.test(cleanMsg)) return cleanMsg;
-  return `${cleanMsg} · Kode referensi: ${ref}`;
+  const refPrefix = t('errorBoundary.referenceCode');
+  if (
+    /(?:kode referensi|reference code):/i.test(cleanMsg) ||
+    cleanMsg.toLowerCase().includes(`${refPrefix.toLowerCase()}:`)
+  ) {
+    return cleanMsg;
+  }
+  return t('errorScrubbing.withReference', { message: cleanMsg, ref });
 }
 
 export function formatApiErrorForToast(error: unknown, fallbackMessage: string): string {

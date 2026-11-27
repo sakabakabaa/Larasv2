@@ -16,6 +16,7 @@ import {
   X,
 } from 'lucide-react';
 import { useLMS } from '../../context/LMSContext';
+import { useT } from '../../i18n';
 import { AuthUser } from '../../types/lms';
 import {
   api,
@@ -137,6 +138,7 @@ export const GlobalStepUpDialog: React.FC = () => {
     closeStepUpDialog,
     verifyStepUp,
   } = useLMS();
+  const t = useT();
   const [password, setPassword] = useState('');
   const [showPw, setShowPw] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -154,7 +156,7 @@ export const GlobalStepUpDialog: React.FC = () => {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!password) {
-      setError('Kata sandi administrator wajib diisi.');
+      setError(t('impersonation.error.passwordRequired'));
       return;
     }
     setBusy(true);
@@ -186,11 +188,10 @@ export const GlobalStepUpDialog: React.FC = () => {
             </span>
             <div>
               <h2 id="step-up-dialog-title" className="text-base font-bold text-[var(--text-ink)]">
-                Verifikasi Kata Sandi Administrator
+                {t('impersonation.dialog.stepUp.title')}
               </h2>
               <p className="text-xs text-[var(--text-ink-3)] mt-0.5">
-                {stepUpDialogSubtitle ||
-                  'Masukkan kata sandi pribadi akun administrator Anda. Berlaku selama 5 menit.'}
+                {stepUpDialogSubtitle || t('impersonation.dialog.stepUp.subtitle')}
               </p>
             </div>
           </div>
@@ -198,7 +199,7 @@ export const GlobalStepUpDialog: React.FC = () => {
             type="button"
             disabled={busy}
             onClick={() => closeStepUpDialog(false)}
-            aria-label="Tutup dialog"
+            aria-label={t('impersonation.dialog.closeAria')}
             className="p-1.5 rounded-lg text-[var(--text-ink-3)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)]"
           >
             <X className="w-4 h-4" />
@@ -220,7 +221,7 @@ export const GlobalStepUpDialog: React.FC = () => {
             htmlFor="step-up-password"
             className="block text-xs font-medium text-[var(--text-ink-2)] mb-1.5"
           >
-            Kata sandi administrator
+            {t('impersonation.dialog.adminPasswordLabel')}
           </label>
           <div className="relative">
             <input
@@ -228,14 +229,14 @@ export const GlobalStepUpDialog: React.FC = () => {
               type={showPw ? 'text' : 'password'}
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              placeholder="Masukkan kata sandi pribadi Anda"
+              placeholder={t('impersonation.dialog.adminPasswordPlaceholder')}
               autoComplete="current-password"
               className="w-full pl-3.5 pr-10 py-2.5 rounded-xl bg-[var(--bg-surface-2)] border border-[var(--border-strong)] text-sm text-[var(--text-ink)] focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]"
             />
             <button
               type="button"
               onClick={() => setShowPw((v) => !v)}
-              aria-label={showPw ? 'Sembunyikan kata sandi' : 'Tampilkan kata sandi'}
+              aria-label={showPw ? t('auth.login.hidePassword') : t('auth.login.showPassword')}
               className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-[var(--text-ink-3)] hover:text-[var(--text-ink)]"
             >
               {showPw ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
@@ -250,14 +251,14 @@ export const GlobalStepUpDialog: React.FC = () => {
             onClick={() => closeStepUpDialog(false)}
             className="px-4 py-2 rounded-xl text-xs font-semibold text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)]"
           >
-            Batal
+            {t('common.cancel')}
           </button>
           <button
             type="submit"
             disabled={busy || !password}
             className="px-4 py-2 rounded-xl text-xs font-semibold btn-brand disabled:opacity-50"
           >
-            {busy ? 'Memverifikasi…' : 'Verifikasi & Lanjutkan'}
+            {busy ? t('impersonation.dialog.stepUp.verifying') : t('impersonation.dialog.stepUp.submit')}
           </button>
         </div>
       </form>
@@ -278,6 +279,7 @@ export const StartImpersonationDialog: React.FC<{
     startImpersonation,
     ensureStepUp,
   } = useLMS();
+  const t = useT();
 
   const [mode, setMode] = useState<'view' | 'full'>('view');
   const [reason, setReason] = useState('');
@@ -317,11 +319,11 @@ export const StartImpersonationDialog: React.FC<{
 
     const cleanReason = reason.trim();
     if (cleanReason.length < 5) {
-      setError('Alasan wajib diisi minimal 5 karakter.');
+      setError(t('impersonation.dialog.reasonMinError'));
       return;
     }
     if (targetUser.status === 'deactivated' && !confirmDeactivated) {
-      setError('Centang konfirmasi untuk menyamar ke akun yang dinonaktifkan.');
+      setError(t('impersonation.dialog.start.confirmDeactivatedError'));
       return;
     }
 
@@ -341,9 +343,7 @@ export const StartImpersonationDialog: React.FC<{
     } catch (err) {
       const apiErr = toApiError(err);
       if (apiErr.code === 'STEP_UP_REQUIRED') {
-        const verified = await ensureStepUp(
-          'Mode Kendali penuh memerlukan verifikasi kata sandi administrator.'
-        );
+        const verified = await ensureStepUp(t('impersonation.dialog.start.stepUpPrompt'));
         if (verified) {
           try {
             await startImpersonation({
@@ -360,7 +360,7 @@ export const StartImpersonationDialog: React.FC<{
             setError(mapImpersonationErrorMessage(toApiError(retryErr)));
           }
         } else {
-          setError('Verifikasi kata sandi dibatalkan.');
+          setError(t('impersonation.dialog.stepUpCancelled'));
         }
       } else {
         setError(mapImpersonationErrorMessage(apiErr));
@@ -383,18 +383,18 @@ export const StartImpersonationDialog: React.FC<{
           <div className="flex items-start justify-between gap-3">
             <div>
               <h2 id="start-impersonation-title" className="text-base font-bold text-[var(--text-ink)]">
-                Masuk sebagai {targetUser.name}
+                {t('impersonation.dialog.start.title', { name: targetUser.name })}
               </h2>
               <p className="text-xs text-[var(--text-ink-3)] mt-0.5">
                 {formatRoleLabelIndonesian(targetUser.role)} · {targetUser.email}
-                {targetUser.nim ? ` · NIM ${targetUser.nim}` : ''}
+                {targetUser.nim ? <> · {t('impersonation.dialog.nimLabel', { nim: targetUser.nim })}</> : null}
               </p>
             </div>
             <button
               type="button"
               disabled={busy}
               onClick={onClose}
-              aria-label="Tutup dialog"
+              aria-label={t('impersonation.dialog.closeAria')}
               className="p-1.5 rounded-lg text-[var(--text-ink-3)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)]"
             >
               <X className="w-4 h-4" />
@@ -405,7 +405,7 @@ export const StartImpersonationDialog: React.FC<{
             <div className="p-3 rounded-xl bg-[var(--semantic-warning-tint)] border border-[var(--semantic-warning)]/30 space-y-2">
               <div className="flex items-start gap-2 text-xs font-semibold text-[var(--semantic-warning)]">
                 <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
-                <span>Akun ini sedang dinonaktifkan.</span>
+                <span>{t('impersonation.dialog.start.deactivatedBanner')}</span>
               </div>
               <label className="flex items-start gap-2 text-xs text-[var(--text-ink-2)] cursor-pointer">
                 <input
@@ -414,7 +414,7 @@ export const StartImpersonationDialog: React.FC<{
                   onChange={(e) => setConfirmDeactivated(e.target.checked)}
                   className="mt-0.5 rounded border-[var(--border-strong)]"
                 />
-                <span>Saya memahami akun ini dinonaktifkan dan tetap ingin memeriksanya.</span>
+                <span>{t('impersonation.dialog.start.deactivatedAck')}</span>
               </label>
             </div>
           )}
@@ -431,7 +431,7 @@ export const StartImpersonationDialog: React.FC<{
 
           <div className="space-y-2">
             <span className="block text-xs font-semibold text-[var(--text-ink-2)]">
-              Mode penyamaran
+              {t('impersonation.dialog.start.modeLabel')}
             </span>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               <button
@@ -445,10 +445,10 @@ export const StartImpersonationDialog: React.FC<{
               >
                 <div className="flex items-center gap-1.5 text-xs font-bold text-[var(--text-ink)]">
                   <Eye className="w-3.5 h-3.5 text-[var(--semantic-warning)]" aria-hidden="true" />
-                  <span>Mode Lihat</span>
+                  <span>{t('impersonation.mode.view')}</span>
                 </div>
                 <p className="text-[11px] text-[var(--text-ink-2)] mt-1 leading-snug">
-                  Aman untuk dukungan cepat. Semua perubahan/mutasi ditolak server.
+                  {t('impersonation.dialog.start.viewDesc')}
                 </p>
               </button>
 
@@ -463,10 +463,10 @@ export const StartImpersonationDialog: React.FC<{
               >
                 <div className="flex items-center gap-1.5 text-xs font-bold text-[var(--text-ink)]">
                   <ShieldAlert className="w-3.5 h-3.5 text-[var(--semantic-danger)]" aria-hidden="true" />
-                  <span>Kendali penuh</span>
+                  <span>{t('impersonation.mode.full')}</span>
                 </div>
                 <p className="text-[11px] text-[var(--text-ink-2)] mt-1 leading-snug">
-                  Dapat melakukan perubahan atas nama pengguna. Wajib verifikasi kata sandi.
+                  {t('impersonation.dialog.start.fullDesc')}
                 </p>
               </button>
             </div>
@@ -477,7 +477,7 @@ export const StartImpersonationDialog: React.FC<{
               htmlFor="imp-start-reason"
               className="block text-xs font-medium text-[var(--text-ink-2)] mb-1.5"
             >
-              Alasan penyamaran <span className="text-[var(--semantic-danger)]">*</span>
+              {t('impersonation.dialog.start.reasonLabel')} <span className="text-[var(--semantic-danger)]">*</span>
             </label>
             <textarea
               id="imp-start-reason"
@@ -487,11 +487,11 @@ export const StartImpersonationDialog: React.FC<{
               maxLength={500}
               value={reason}
               onChange={(e) => setReason(e.target.value)}
-              placeholder="Contoh: Memeriksa kendala pengumpulan tugas sesuai laporan mahasiswa"
+              placeholder={t('impersonation.dialog.start.reasonPlaceholder')}
               className="w-full px-3.5 py-2 rounded-xl bg-[var(--bg-surface-2)] border border-[var(--border-strong)] text-xs text-[var(--text-ink)] focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]"
             />
             <p className="text-[11px] text-[var(--text-ink-3)] mt-1">
-              Tercatat di Log Audit dan terlihat oleh pengguna pada bagian Akses admin.
+              {t('impersonation.dialog.start.reasonHint')}
             </p>
           </div>
 
@@ -501,14 +501,14 @@ export const StartImpersonationDialog: React.FC<{
                 htmlFor="imp-start-ticket"
                 className="block text-xs font-medium text-[var(--text-ink-2)] mb-1.5"
               >
-                Referensi tiket (opsional)
+                {t('impersonation.dialog.ticketRefOptional')}
               </label>
               <input
                 id="imp-start-ticket"
                 type="text"
                 value={ticketRef}
                 onChange={(e) => setTicketRef(e.target.value)}
-                placeholder="TIKET-104"
+                placeholder={t('impersonation.dialog.ticketRefPlaceholder')}
                 className="w-full px-3 py-2 rounded-xl bg-[var(--bg-surface-2)] border border-[var(--border-strong)] text-xs text-[var(--text-ink)] focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]"
               />
             </div>
@@ -518,7 +518,7 @@ export const StartImpersonationDialog: React.FC<{
                 htmlFor="imp-start-ttl"
                 className="block text-xs font-medium text-[var(--text-ink-2)] mb-1.5"
               >
-                Durasi sesi
+                {t('impersonation.dialog.start.durationLabel')}
               </label>
               <select
                 id="imp-start-ttl"
@@ -528,15 +528,15 @@ export const StartImpersonationDialog: React.FC<{
               >
                 {mode === 'full' ? (
                   <>
-                    <option value={10}>10 menit</option>
-                    <option value={15}>15 menit (bawaan)</option>
-                    <option value={30}>30 menit (maks)</option>
+                    <option value={10}>{t('impersonation.dialog.duration.plain', { count: 10 })}</option>
+                    <option value={15}>{t('impersonation.dialog.duration.default', { count: 15 })}</option>
+                    <option value={30}>{t('impersonation.dialog.duration.max', { count: 30 })}</option>
                   </>
                 ) : (
                   <>
-                    <option value={15}>15 menit</option>
-                    <option value={30}>30 menit (bawaan)</option>
-                    <option value={60}>60 menit (maks)</option>
+                    <option value={15}>{t('impersonation.dialog.duration.plain', { count: 15 })}</option>
+                    <option value={30}>{t('impersonation.dialog.duration.default', { count: 30 })}</option>
+                    <option value={60}>{t('impersonation.dialog.duration.max', { count: 60 })}</option>
                   </>
                 )}
               </select>
@@ -548,7 +548,7 @@ export const StartImpersonationDialog: React.FC<{
               {stepUpCached ? (
                 <div className="flex items-center gap-2 text-xs font-medium text-[var(--semantic-success)]">
                   <ShieldCheck className="w-4 h-4 shrink-0" aria-hidden="true" />
-                  <span>Verifikasi kata sandi administrator masih aktif.</span>
+                  <span>{t('impersonation.dialog.start.stepUpActive')}</span>
                 </div>
               ) : (
                 <div>
@@ -556,7 +556,7 @@ export const StartImpersonationDialog: React.FC<{
                     htmlFor="imp-start-pw"
                     className="block text-xs font-medium text-[var(--text-ink-2)] mb-1.5"
                   >
-                    Kata sandi administrator (wajib untuk Kendali penuh)
+                    {t('impersonation.dialog.start.passwordRequiredForFull')}
                   </label>
                   <div className="relative">
                     <input
@@ -564,14 +564,14 @@ export const StartImpersonationDialog: React.FC<{
                       type={showPw ? 'text' : 'password'}
                       value={adminPassword}
                       onChange={(e) => setAdminPassword(e.target.value)}
-                      placeholder="Masukkan kata sandi pribadi Anda"
+                      placeholder={t('impersonation.dialog.adminPasswordPlaceholder')}
                       autoComplete="current-password"
                       className="w-full pl-3 pr-9 py-2 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-strong)] text-xs text-[var(--text-ink)] focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]"
                     />
                     <button
                       type="button"
                       onClick={() => setShowPw((v) => !v)}
-                      aria-label={showPw ? 'Sembunyikan kata sandi' : 'Tampilkan kata sandi'}
+                      aria-label={showPw ? t('auth.login.hidePassword') : t('auth.login.showPassword')}
                       className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--text-ink-3)]"
                     >
                       {showPw ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
@@ -589,7 +589,7 @@ export const StartImpersonationDialog: React.FC<{
               onClick={onClose}
               className="px-4 py-2 rounded-xl text-xs font-semibold text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)]"
             >
-              Batal
+              {t('common.cancel')}
             </button>
             <button
               type="submit"
@@ -601,10 +601,10 @@ export const StartImpersonationDialog: React.FC<{
               }`}
             >
               {busy
-                ? 'Memulai…'
+                ? t('impersonation.dialog.start.starting')
                 : mode === 'full'
-                ? 'Mulai Kendali Penuh'
-                : 'Mulai Mode Lihat'}
+                ? t('impersonation.dialog.start.submitFull')
+                : t('impersonation.dialog.start.submitView')}
             </button>
           </div>
         </form>
@@ -617,6 +617,7 @@ export const StartImpersonationDialog: React.FC<{
 // 3. UPGRADE IMPERSONATION DIALOG
 // ==========================================
 export const GlobalUpgradeImpersonationDialog: React.FC = () => {
+  const t = useT();
   const {
     authUser,
     impersonation,
@@ -654,7 +655,7 @@ export const GlobalUpgradeImpersonationDialog: React.FC = () => {
     e.preventDefault();
     const cleanReason = reason.trim();
     if (cleanReason.length < 5) {
-      setError('Alasan wajib diisi minimal 5 karakter.');
+      setError(t('impersonation.dialog.reasonMinError'));
       return;
     }
 
@@ -671,7 +672,7 @@ export const GlobalUpgradeImpersonationDialog: React.FC = () => {
       const apiErr = toApiError(err);
       if (apiErr.code === 'STEP_UP_REQUIRED') {
         const verified = await ensureStepUp(
-          'Peningkatan ke Kendali penuh memerlukan kata sandi administrator.'
+          t('impersonation.dialog.upgrade.stepUpPrompt')
         );
         if (verified) {
           try {
@@ -685,7 +686,7 @@ export const GlobalUpgradeImpersonationDialog: React.FC = () => {
             setError(mapImpersonationErrorMessage(toApiError(retryErr)));
           }
         } else {
-          setError('Verifikasi kata sandi dibatalkan.');
+          setError(t('impersonation.dialog.stepUpCancelled'));
         }
       } else {
         setError(mapImpersonationErrorMessage(apiErr));
@@ -711,10 +712,15 @@ export const GlobalUpgradeImpersonationDialog: React.FC = () => {
             </span>
             <div>
               <h2 id="upgrade-impersonation-title" className="text-base font-bold text-[var(--text-ink)]">
-                Ubah ke Kendali penuh
+                {t('impersonation.bar.upgrade')}
               </h2>
               <p className="text-xs text-[var(--text-ink-3)] mt-0.5">
-                {authUser ? `Target: ${authUser.name} (${formatRoleLabelIndonesian(authUser.role)})` : ''}
+                {authUser
+                  ? t('impersonation.dialog.upgrade.target', {
+                      name: authUser.name,
+                      role: formatRoleLabelIndonesian(authUser.role),
+                    })
+                  : ''}
               </p>
             </div>
           </div>
@@ -722,7 +728,7 @@ export const GlobalUpgradeImpersonationDialog: React.FC = () => {
             type="button"
             disabled={busy}
             onClick={() => setUpgradeImpersonationDialogOpen(false)}
-            aria-label="Tutup dialog"
+            aria-label={t('impersonation.dialog.closeAria')}
             className="p-1.5 rounded-lg text-[var(--text-ink-3)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)]"
           >
             <X className="w-4 h-4" />
@@ -730,7 +736,7 @@ export const GlobalUpgradeImpersonationDialog: React.FC = () => {
         </div>
 
         <p className="text-xs text-[var(--text-ink-2)] leading-relaxed">
-          Dalam mode Kendali penuh, seluruh aksi yang Anda lakukan akan dikirim atas nama pengguna dan tercatat sebagai tindakan admin pada log audit.
+          {t('impersonation.dialog.upgrade.warning')}
         </p>
 
         {error && (
@@ -748,7 +754,8 @@ export const GlobalUpgradeImpersonationDialog: React.FC = () => {
             htmlFor="imp-upgrade-reason"
             className="block text-xs font-medium text-[var(--text-ink-2)] mb-1.5"
           >
-            Alasan peningkatan mode <span className="text-[var(--semantic-danger)]">*</span>
+            {t('impersonation.dialog.upgrade.reasonLabel')}{' '}
+            <span className="text-[var(--semantic-danger)]">*</span>
           </label>
           <textarea
             id="imp-upgrade-reason"
@@ -758,7 +765,7 @@ export const GlobalUpgradeImpersonationDialog: React.FC = () => {
             maxLength={500}
             value={reason}
             onChange={(e) => setReason(e.target.value)}
-            placeholder="Jelaskan perubahan yang perlu dilakukan..."
+            placeholder={t('impersonation.dialog.upgrade.reasonPlaceholder')}
             className="w-full px-3.5 py-2 rounded-xl bg-[var(--bg-surface-2)] border border-[var(--border-strong)] text-xs text-[var(--text-ink)] focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]"
           />
         </div>
@@ -769,14 +776,14 @@ export const GlobalUpgradeImpersonationDialog: React.FC = () => {
               htmlFor="imp-upgrade-ticket"
               className="block text-xs font-medium text-[var(--text-ink-2)] mb-1.5"
             >
-              Referensi tiket (opsional)
+              {t('impersonation.dialog.ticketRefOptional')}
             </label>
             <input
               id="imp-upgrade-ticket"
               type="text"
               value={ticketRef}
               onChange={(e) => setTicketRef(e.target.value)}
-              placeholder="TIKET-104"
+              placeholder={t('impersonation.dialog.ticketRefPlaceholder')}
               className="w-full px-3 py-2 rounded-xl bg-[var(--bg-surface-2)] border border-[var(--border-strong)] text-xs text-[var(--text-ink)]"
             />
           </div>
@@ -785,7 +792,7 @@ export const GlobalUpgradeImpersonationDialog: React.FC = () => {
               htmlFor="imp-upgrade-ttl"
               className="block text-xs font-medium text-[var(--text-ink-2)] mb-1.5"
             >
-              Durasi Kendali penuh
+              {t('impersonation.dialog.upgrade.durationLabel')}
             </label>
             <select
               id="imp-upgrade-ttl"
@@ -793,9 +800,9 @@ export const GlobalUpgradeImpersonationDialog: React.FC = () => {
               onChange={(e) => setTtlMinutes(Number(e.target.value))}
               className="w-full px-3 py-2 rounded-xl bg-[var(--bg-surface-2)] border border-[var(--border-strong)] text-xs text-[var(--text-ink)]"
             >
-              <option value={10}>10 menit</option>
-              <option value={15}>15 menit (bawaan)</option>
-              <option value={30}>30 menit (maks)</option>
+              <option value={10}>{t('impersonation.dialog.duration.plain', { count: 10 })}</option>
+              <option value={15}>{t('impersonation.dialog.duration.default', { count: 15 })}</option>
+              <option value={30}>{t('impersonation.dialog.duration.max', { count: 30 })}</option>
             </select>
           </div>
         </div>
@@ -806,7 +813,7 @@ export const GlobalUpgradeImpersonationDialog: React.FC = () => {
               htmlFor="imp-upgrade-pw"
               className="block text-xs font-medium text-[var(--text-ink-2)] mb-1.5"
             >
-              Kata sandi administrator
+              {t('impersonation.dialog.adminPasswordLabel')}
             </label>
             <div className="relative">
               <input
@@ -814,14 +821,14 @@ export const GlobalUpgradeImpersonationDialog: React.FC = () => {
                 type={showPw ? 'text' : 'password'}
                 value={adminPassword}
                 onChange={(e) => setAdminPassword(e.target.value)}
-                placeholder="Masukkan kata sandi pribadi Anda"
+                placeholder={t('impersonation.dialog.adminPasswordPlaceholder')}
                 autoComplete="current-password"
                 className="w-full pl-3 pr-9 py-2 rounded-xl bg-[var(--bg-surface-2)] border border-[var(--border-strong)] text-xs text-[var(--text-ink)] focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]"
               />
               <button
                 type="button"
                 onClick={() => setShowPw((v) => !v)}
-                aria-label={showPw ? 'Sembunyikan kata sandi' : 'Tampilkan kata sandi'}
+                aria-label={showPw ? t('auth.login.hidePassword') : t('auth.login.showPassword')}
                 className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--text-ink-3)]"
               >
                 {showPw ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
@@ -837,14 +844,14 @@ export const GlobalUpgradeImpersonationDialog: React.FC = () => {
             onClick={() => setUpgradeImpersonationDialogOpen(false)}
             className="px-4 py-2 rounded-xl text-xs font-semibold text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)]"
           >
-            Batal
+            {t('common.cancel')}
           </button>
           <button
             type="submit"
             disabled={busy}
             className="px-4 py-2 rounded-xl text-xs font-semibold bg-[var(--semantic-danger-solid)] text-[var(--on-danger-solid)] hover:bg-[var(--semantic-danger-solid-hover)] disabled:opacity-50"
           >
-            {busy ? 'Memproses…' : 'Aktifkan Kendali Penuh'}
+            {busy ? t('common.processing') : t('impersonation.dialog.upgrade.submit')}
           </button>
         </div>
       </form>
@@ -868,6 +875,7 @@ export const AdminAccountActionDialog: React.FC<{
   onClose: () => void;
   onSuccess: () => void;
 }> = ({ targetUser, action, onClose, onSuccess }) => {
+  const t = useT();
   const { ensureStepUp, pushToast } = useLMS();
   const [email, setEmail] = useState('');
   const [passwordMode, setPasswordMode] = useState<'temporary' | 'set'>('temporary');
@@ -895,14 +903,14 @@ export const AdminAccountActionDialog: React.FC<{
 
   const titleText =
     action === 'email'
-      ? 'Ubah Email Login'
+      ? t('impersonation.accountAction.title.email')
       : action === 'password'
-      ? 'Atur Kata Sandi'
+      ? t('impersonation.accountAction.title.password')
       : action === 'deactivate'
-      ? 'Nonaktifkan Akun'
+      ? t('impersonation.accountAction.title.deactivate')
       : action === 'reactivate'
-      ? 'Aktifkan Kembali Akun'
-      : 'Reset Email Pemulihan';
+      ? t('impersonation.accountAction.title.reactivate')
+      : t('impersonation.accountAction.title.recoveryReset');
 
   const Icon =
     action === 'email'
@@ -922,10 +930,10 @@ export const AdminAccountActionDialog: React.FC<{
       const apiErr = toApiError(err);
       if (apiErr.code === 'STEP_UP_REQUIRED') {
         const verified = await ensureStepUp(
-          `Masukkan kata sandi administrator untuk ${titleText.toLowerCase()}.`
+          t('impersonation.accountAction.stepUpPrompt', { action: titleText.toLowerCase() })
         );
         if (!verified) {
-          throw new Error('Verifikasi kata sandi dibatalkan.');
+          throw new Error(t('impersonation.dialog.stepUpCancelled'));
         }
         await fn();
       } else {
@@ -939,11 +947,11 @@ export const AdminAccountActionDialog: React.FC<{
     if (!targetUser || !action) return;
     const cleanReason = reason.trim();
     if (cleanReason.length < 5) {
-      setError('Alasan wajib diisi minimal 5 karakter.');
+      setError(t('impersonation.dialog.reasonMinError'));
       return;
     }
     if (action === 'password' && passwordMode === 'set' && manualPassword.length < 12) {
-      setError('Kata sandi manual minimal 12 karakter.');
+      setError(t('impersonation.accountAction.manualPasswordMinError'));
       return;
     }
 
@@ -951,10 +959,10 @@ export const AdminAccountActionDialog: React.FC<{
     setError(null);
     try {
       const okStepUp = await ensureStepUp(
-        `Masukkan kata sandi administrator untuk ${titleText.toLowerCase()}.`
+        t('impersonation.accountAction.stepUpPrompt', { action: titleText.toLowerCase() })
       );
       if (!okStepUp) {
-        setError('Verifikasi kata sandi dibatalkan.');
+        setError(t('impersonation.dialog.stepUpCancelled'));
         setBusy(false);
         return;
       }
@@ -969,7 +977,7 @@ export const AdminAccountActionDialog: React.FC<{
             )
           );
         });
-        pushToast(`Email ${targetUser.name} diperbarui`, 'success');
+        pushToast(t('impersonation.accountAction.toast.emailUpdated', { name: targetUser.name }), 'success');
         onSuccess();
         onClose();
       } else if (action === 'password') {
@@ -993,9 +1001,9 @@ export const AdminAccountActionDialog: React.FC<{
         onSuccess();
         if (tempPw) {
           setIssuedTempPassword(tempPw);
-          pushToast('Kata sandi sementara dibuat. Salin sekarang.', 'success');
+          pushToast(t('impersonation.accountAction.toast.tempPasswordCreated'), 'success');
         } else {
-          pushToast(`Kata sandi ${targetUser.name} berhasil diatur`, 'success');
+          pushToast(t('impersonation.accountAction.toast.passwordSet', { name: targetUser.name }), 'success');
           onClose();
         }
       } else if (action === 'deactivate') {
@@ -1004,7 +1012,7 @@ export const AdminAccountActionDialog: React.FC<{
             await api.admin.deactivateUser(targetUser.id, cleanReason, generateRequestId())
           );
         });
-        pushToast(`Akun ${targetUser.name} dinonaktifkan`, 'info');
+        pushToast(t('impersonation.accountAction.toast.deactivated', { name: targetUser.name }), 'info');
         onSuccess();
         onClose();
       } else if (action === 'reactivate') {
@@ -1013,7 +1021,7 @@ export const AdminAccountActionDialog: React.FC<{
             await api.admin.reactivateUser(targetUser.id, cleanReason, generateRequestId())
           );
         });
-        pushToast(`Akun ${targetUser.name} diaktifkan kembali`, 'success');
+        pushToast(t('impersonation.accountAction.toast.reactivated', { name: targetUser.name }), 'success');
         onSuccess();
         onClose();
       } else if (action === 'recovery_reset') {
@@ -1022,7 +1030,7 @@ export const AdminAccountActionDialog: React.FC<{
             await api.admin.resetUserRecovery(targetUser.id, cleanReason, generateRequestId())
           );
         });
-        pushToast(`Email pemulihan ${targetUser.name} direset`, 'info');
+        pushToast(t('impersonation.accountAction.toast.recoveryReset', { name: targetUser.name }), 'info');
         onSuccess();
         onClose();
       }
@@ -1040,7 +1048,7 @@ export const AdminAccountActionDialog: React.FC<{
       setCopied(true);
       window.setTimeout(() => setCopied(false), 2000);
     } catch {
-      pushToast('Gagal menyalin otomatis. Salin secara manual.', 'error');
+      pushToast(t('impersonation.accountAction.toast.copyFailed'), 'error');
     }
   };
 
@@ -1071,7 +1079,7 @@ export const AdminAccountActionDialog: React.FC<{
               type="button"
               disabled={busy}
               onClick={onClose}
-              aria-label="Tutup dialog"
+              aria-label={t('impersonation.dialog.closeAria')}
               className="p-1.5 rounded-lg text-[var(--text-ink-3)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)]"
             >
               <X className="w-4 h-4" />
@@ -1082,7 +1090,7 @@ export const AdminAccountActionDialog: React.FC<{
             <div className="space-y-4">
               <div className="p-3.5 rounded-xl bg-[var(--semantic-warning-tint)] border border-[var(--semantic-warning)]/30 space-y-2">
                 <p className="text-xs font-bold text-[var(--semantic-warning)]">
-                  Kata sandi sementara (tampil satu kali)
+                  {t('impersonation.accountAction.tempPassword.heading')}
                 </p>
                 <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)]">
                   <code className="font-mono text-sm font-bold text-[var(--text-ink)] select-all">
@@ -1096,18 +1104,18 @@ export const AdminAccountActionDialog: React.FC<{
                     {copied ? (
                       <>
                         <Check className="w-3.5 h-3.5 text-[var(--semantic-success)]" />
-                        <span>Tersalin</span>
+                        <span>{t('common.copied')}</span>
                       </>
                     ) : (
                       <>
                         <Copy className="w-3.5 h-3.5" />
-                        <span>Salin</span>
+                        <span>{t('common.copy')}</span>
                       </>
                     )}
                   </button>
                 </div>
                 <p className="text-[11px] text-[var(--text-ink-2)] leading-snug">
-                  Kata sandi sementara ini hanya ditampilkan satu kali dan tidak dapat dilihat lagi setelah jendela ditutup. Pengguna wajib menggantinya saat login berikutnya.
+                  {t('impersonation.accountAction.tempPassword.hint')}
                 </p>
               </div>
               <div className="flex justify-end">
@@ -1116,7 +1124,7 @@ export const AdminAccountActionDialog: React.FC<{
                   onClick={onClose}
                   className="px-4 py-2 rounded-xl text-xs font-semibold btn-brand"
                 >
-                  Selesai
+                  {t('common.done')}
                 </button>
               </div>
             </div>
@@ -1138,7 +1146,7 @@ export const AdminAccountActionDialog: React.FC<{
                     htmlFor="acct-new-email"
                     className="block text-xs font-medium text-[var(--text-ink-2)] mb-1.5"
                   >
-                    Alamat email login baru
+                    {t('impersonation.accountAction.email.label')}
                   </label>
                   <input
                     id="acct-new-email"
@@ -1149,7 +1157,7 @@ export const AdminAccountActionDialog: React.FC<{
                     className="w-full px-3.5 py-2 rounded-xl bg-[var(--bg-surface-2)] border border-[var(--border-strong)] text-xs text-[var(--text-ink)] focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]"
                   />
                   <p className="text-[11px] text-[var(--text-ink-3)] mt-1">
-                    Semua sesi aktif pengguna akan dicabut dan email lama menerima tautan pemulihan 24 jam.
+                    {t('impersonation.accountAction.email.hint')}
                   </p>
                 </div>
               )}
@@ -1166,7 +1174,7 @@ export const AdminAccountActionDialog: React.FC<{
                           : 'border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-[var(--text-ink-2)]'
                       }`}
                     >
-                      Kata sandi sementara
+                      {t('impersonation.accountAction.password.modeTemporary')}
                     </button>
                     <button
                       type="button"
@@ -1177,7 +1185,7 @@ export const AdminAccountActionDialog: React.FC<{
                           : 'border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-[var(--text-ink-2)]'
                       }`}
                     >
-                      Tetapkan manual
+                      {t('impersonation.accountAction.password.modeManual')}
                     </button>
                   </div>
 
@@ -1188,7 +1196,7 @@ export const AdminAccountActionDialog: React.FC<{
                           htmlFor="acct-manual-pw"
                           className="block text-xs font-medium text-[var(--text-ink-2)] mb-1"
                         >
-                          Kata sandi baru (min. 12 karakter)
+                          {t('impersonation.accountAction.password.manualLabel')}
                         </label>
                         <input
                           id="acct-manual-pw"
@@ -1206,7 +1214,7 @@ export const AdminAccountActionDialog: React.FC<{
                           checked={mustChange}
                           onChange={(e) => setMustChange(e.target.checked)}
                         />
-                        <span>Wajibkan ganti kata sandi saat login berikutnya</span>
+                        <span>{t('impersonation.accountAction.password.mustChange')}</span>
                       </label>
                     </div>
                   )}
@@ -1215,13 +1223,13 @@ export const AdminAccountActionDialog: React.FC<{
 
               {action === 'deactivate' && (
                 <p className="text-xs text-[var(--text-ink-2)] leading-relaxed bg-[var(--semantic-danger-tint)] border border-[var(--semantic-danger)]/20 p-3 rounded-xl">
-                  Menonaktifkan akun ini akan segera mencabut seluruh sesi aktif dan menghentikan sesi penyamaran terhadapnya. Email pemberitahuan dengan tautan pemulihan 24 jam akan dikirim ke pengguna.
+                  {t('impersonation.accountAction.deactivate.warning')}
                 </p>
               )}
 
               {action === 'recovery_reset' && (
                 <p className="text-xs text-[var(--text-ink-2)] leading-relaxed bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] p-3 rounded-xl">
-                  Email pemulihan akun saat ini akan dihapus sehingga pengguna dapat mendaftarkan email baru. Tautan pemulihan 24 jam dikirim ke email utama pengguna.
+                  {t('impersonation.accountAction.recoveryReset.warning')}
                 </p>
               )}
 
@@ -1230,7 +1238,8 @@ export const AdminAccountActionDialog: React.FC<{
                   htmlFor="acct-action-reason"
                   className="block text-xs font-medium text-[var(--text-ink-2)] mb-1.5"
                 >
-                  Alasan perubahan <span className="text-[var(--semantic-danger)]">*</span>
+                  {t('impersonation.accountAction.reasonLabel')}{' '}
+                  <span className="text-[var(--semantic-danger)]">*</span>
                 </label>
                 <textarea
                   id="acct-action-reason"
@@ -1240,7 +1249,7 @@ export const AdminAccountActionDialog: React.FC<{
                   maxLength={500}
                   value={reason}
                   onChange={(e) => setReason(e.target.value)}
-                  placeholder="Minimal 5 karakter untuk catatan audit dan notifikasi pengguna"
+                  placeholder={t('impersonation.accountAction.reasonPlaceholder')}
                   className="w-full px-3.5 py-2 rounded-xl bg-[var(--bg-surface-2)] border border-[var(--border-strong)] text-xs text-[var(--text-ink)] focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]"
                 />
               </div>
@@ -1252,7 +1261,7 @@ export const AdminAccountActionDialog: React.FC<{
                   onClick={onClose}
                   className="px-4 py-2 rounded-xl text-xs font-semibold text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)]"
                 >
-                  Batal
+                  {t('common.cancel')}
                 </button>
                 <button
                   type="submit"
@@ -1263,7 +1272,7 @@ export const AdminAccountActionDialog: React.FC<{
                       : 'btn-brand'
                   }`}
                 >
-                  {busy ? 'Memproses…' : 'Simpan Perubahan'}
+                  {busy ? t('common.processing') : t('impersonation.accountAction.submit')}
                 </button>
               </div>
             </form>

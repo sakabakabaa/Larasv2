@@ -20,6 +20,7 @@ import {
   X,
 } from 'lucide-react';
 import { useLMS } from '../../context/LMSContext';
+import { useI18n } from '../../i18n';
 import {
   AdminErrorsListParams,
   AdminUserDirectoryRowDTO,
@@ -32,7 +33,6 @@ import {
   toApiError,
   unwrapResult,
 } from '../../data/api';
-import { formatTicketAgeSince } from '../../shared/adminCrm';
 import { EmptyState, ErrorState, ForbiddenState, LoadingSkeleton } from '../states';
 
 interface AdminErrorsViewProps {
@@ -57,18 +57,6 @@ type StatusFilterMode =
   | 'custom';
 
 const PAGE_SIZE = 25;
-
-function formatDateTimeId(iso: string): string {
-  const ts = Date.parse(iso);
-  if (!Number.isFinite(ts)) return iso;
-  return new Date(ts).toLocaleString('id-ID', {
-    day: 'numeric',
-    month: 'short',
-    year: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-  });
-}
 
 function getStatusBadgeClass(status: number): string {
   if (status === 0 || status >= 500) {
@@ -98,6 +86,22 @@ export const AdminErrorsView: React.FC<AdminErrorsViewProps> = ({
   initialPreset,
 }) => {
   const { role, navigate, pushToast, setErrors24hCount } = useLMS();
+  const { t, formatDateTime, formatRelativeTime, formatNumber } = useI18n();
+
+  const formatErrorAge = useCallback(
+    (iso: string): string => {
+      const parsed = Date.parse(iso);
+      if (!Number.isFinite(parsed)) return '-';
+      const mins = Math.max(0, Math.floor((Date.now() - parsed) / 60_000));
+      if (mins < 1) return t('chat.time.justNow');
+      if (mins < 60) return formatRelativeTime(-mins, 'minute', { style: 'short' });
+      const hours = Math.floor(mins / 60);
+      if (hours < 24) return formatRelativeTime(-hours, 'hour', { style: 'short' });
+      const days = Math.floor(hours / 24);
+      return formatRelativeTime(-days, 'day', { style: 'short' });
+    },
+    [formatRelativeTime, t]
+  );
 
   const [sourceFilter, setSourceFilter] = useState<'all' | ErrorEventSource>('all');
   const [statusMode, setStatusMode] = useState<StatusFilterMode>('all');
@@ -164,13 +168,13 @@ export const AdminErrorsView: React.FC<AdminErrorsViewProps> = ({
   }, [initialErrorId]);
 
   useEffect(() => {
-    const t = window.setTimeout(() => {
+    const timer = window.setTimeout(() => {
       setDebouncedRoute(routeInput.trim());
       setDebouncedUserId(userIdInput.trim());
       setDebouncedTicketRef(ticketRefInput.trim());
       setPage(1);
     }, 250);
-    return () => window.clearTimeout(t);
+    return () => window.clearTimeout(timer);
   }, [routeInput, userIdInput, ticketRefInput]);
 
   useEffect(() => {
@@ -180,7 +184,7 @@ export const AdminErrorsView: React.FC<AdminErrorsViewProps> = ({
       return;
     }
     let active = true;
-    const t = window.setTimeout(async () => {
+    const timer = window.setTimeout(async () => {
       setUserSearchBusy(true);
       try {
         const res = unwrapResult(
@@ -195,7 +199,7 @@ export const AdminErrorsView: React.FC<AdminErrorsViewProps> = ({
     }, 220);
     return () => {
       active = false;
-      window.clearTimeout(t);
+      window.clearTimeout(timer);
     };
   }, [userSearchQuery, selectedId]);
 
@@ -350,10 +354,10 @@ export const AdminErrorsView: React.FC<AdminErrorsViewProps> = ({
     try {
       await navigator.clipboard.writeText(requestId);
       setCopiedRequestId(true);
-      pushToast('Request ID disalin', 'success');
+      pushToast(t('adminErrors.toast.requestIdCopied'), 'success');
       window.setTimeout(() => setCopiedRequestId(false), 2000);
     } catch {
-      pushToast('Gagal menyalin Request ID', 'error');
+      pushToast(t('adminErrors.toast.requestIdCopyFailed'), 'error');
     }
   };
 
@@ -362,7 +366,7 @@ export const AdminErrorsView: React.FC<AdminErrorsViewProps> = ({
     if (!detail) return;
     const cleanRef = ticketLinkInput.trim();
     if (!cleanRef) {
-      setLinkError('Masukkan referensi tiket (misalnya TIK-102).');
+      setLinkError(t('adminErrors.link.ticketRequired'));
       return;
     }
     setLinkBusy(true);
@@ -373,9 +377,12 @@ export const AdminErrorsView: React.FC<AdminErrorsViewProps> = ({
       );
       setDetail(res.errorEvent);
       setErrors((prev) => prev.map((row) => (row.id === res.errorEvent.id ? res.errorEvent : row)));
-      pushToast(`Galat ditautkan ke tiket ${res.errorEvent.linkedTicketRef ?? cleanRef}`, 'success');
+      pushToast(
+        t('adminErrors.toast.linkedToTicket', { ref: res.errorEvent.linkedTicketRef ?? cleanRef }),
+        'success'
+      );
     } catch (err) {
-      setLinkError(toApiError(err).message || 'Gagal menautkan galat ke tiket.');
+      setLinkError(toApiError(err).message || t('adminErrors.link.ticketFailed'));
     } finally {
       setLinkBusy(false);
     }
@@ -386,7 +393,7 @@ export const AdminErrorsView: React.FC<AdminErrorsViewProps> = ({
     if (!detail) return;
     const cleanUid = userLinkInput.trim();
     if (!cleanUid) {
-      setLinkError('Masukkan atau pilih ID pengguna terlebih dahulu.');
+      setLinkError(t('adminErrors.link.userRequired'));
       return;
     }
     setLinkBusy(true);
@@ -397,9 +404,9 @@ export const AdminErrorsView: React.FC<AdminErrorsViewProps> = ({
       );
       setDetail(res.errorEvent);
       setErrors((prev) => prev.map((row) => (row.id === res.errorEvent.id ? res.errorEvent : row)));
-      pushToast('Galat ditautkan ke akun pengguna', 'success');
+      pushToast(t('adminErrors.toast.linkedToUser'), 'success');
     } catch (err) {
-      setLinkError(toApiError(err).message || 'Gagal menautkan galat ke pengguna.');
+      setLinkError(toApiError(err).message || t('adminErrors.link.userFailed'));
     } finally {
       setLinkBusy(false);
     }
@@ -417,9 +424,9 @@ export const AdminErrorsView: React.FC<AdminErrorsViewProps> = ({
       setTicketLinkInput('');
       setUserLinkInput('');
       setErrors((prev) => prev.map((row) => (row.id === res.errorEvent.id ? res.errorEvent : row)));
-      pushToast('Tautan tiket dan pengguna dilepaskan', 'info');
+      pushToast(t('adminErrors.toast.unlinked'), 'info');
     } catch (err) {
-      setLinkError(toApiError(err).message || 'Gagal melepas tautan.');
+      setLinkError(toApiError(err).message || t('adminErrors.link.unlinkFailed'));
     } finally {
       setLinkBusy(false);
     }
@@ -441,13 +448,13 @@ export const AdminErrorsView: React.FC<AdminErrorsViewProps> = ({
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <p className="text-xs font-medium uppercase tracking-wider text-[var(--text-ink-3)]">
-            Sistem · Telemetri & Pemantauan
+            {t('adminErrors.eyebrow')}
           </p>
           <h1 className="text-2xl sm:text-[28px] font-bold text-[var(--text-ink)] tracking-tight mt-1">
-            Galat & Telemetri
+            {t('adminErrors.title')}
           </h1>
           <p className="text-xs sm:text-sm text-[var(--text-ink-2)] mt-1">
-            Log galat server, klien, dan kegagalan penyedia AI teragregasi (tanpa data pribadi sensitif).
+            {t('adminErrors.subtitle')}
           </p>
         </div>
 
@@ -458,12 +465,12 @@ export const AdminErrorsView: React.FC<AdminErrorsViewProps> = ({
           className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-semibold text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)] disabled:opacity-60"
         >
           <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} aria-hidden="true" />
-          Muat ulang
+          {t('common.reload')}
         </button>
       </header>
 
       {/* Summary KPIs */}
-      <section aria-label="Ringkasan galat 24 jam" className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
+      <section aria-label={t('adminErrors.kpi.sectionAria')} className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
         <button
           type="button"
           onClick={() => {
@@ -474,13 +481,13 @@ export const AdminErrorsView: React.FC<AdminErrorsViewProps> = ({
           className="bento-card p-4 text-left hover:border-[var(--brand-action)]/40 transition-colors"
         >
           <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-medium text-[var(--text-ink-3)]">24 jam</span>
+            <span className="text-xs font-medium text-[var(--text-ink-3)]">{t('adminErrors.kpi.last24h')}</span>
             <AlertTriangle className="w-4 h-4 text-[var(--semantic-danger)] shrink-0" aria-hidden="true" />
           </div>
           <p className="mt-2 text-2xl font-mono font-bold text-[var(--text-ink)] tabular-nums">
-            {summary.last24h}
+            {formatNumber(summary.last24h)}
           </p>
-          <p className="mt-1 text-[11px] text-[var(--text-ink-3)] truncate">Total kejadian tercatat</p>
+          <p className="mt-1 text-[11px] text-[var(--text-ink-3)] truncate">{t('adminErrors.kpi.last24hSub')}</p>
         </button>
 
         <button
@@ -493,13 +500,13 @@ export const AdminErrorsView: React.FC<AdminErrorsViewProps> = ({
           className="bento-card p-4 text-left hover:border-[var(--brand-action)]/40 transition-colors"
         >
           <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-medium text-[var(--text-ink-3)]">Server</span>
+            <span className="text-xs font-medium text-[var(--text-ink-3)]">{t('adminErrors.source.server')}</span>
             <Server className="w-4 h-4 text-[var(--semantic-info)] shrink-0" aria-hidden="true" />
           </div>
           <p className="mt-2 text-2xl font-mono font-bold text-[var(--text-ink)] tabular-nums">
-            {summary.serverLast24h}
+            {formatNumber(summary.serverLast24h)}
           </p>
-          <p className="mt-1 text-[11px] text-[var(--text-ink-3)] truncate">API & layanan backend</p>
+          <p className="mt-1 text-[11px] text-[var(--text-ink-3)] truncate">{t('adminErrors.kpi.serverSub')}</p>
         </button>
 
         <button
@@ -512,13 +519,13 @@ export const AdminErrorsView: React.FC<AdminErrorsViewProps> = ({
           className="bento-card p-4 text-left hover:border-[var(--brand-action)]/40 transition-colors"
         >
           <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-medium text-[var(--text-ink-3)]">Klien</span>
+            <span className="text-xs font-medium text-[var(--text-ink-3)]">{t('adminErrors.source.client')}</span>
             <AlertCircle className="w-4 h-4 text-[var(--semantic-accent)] shrink-0" aria-hidden="true" />
           </div>
           <p className="mt-2 text-2xl font-mono font-bold text-[var(--text-ink)] tabular-nums">
-            {summary.clientLast24h}
+            {formatNumber(summary.clientLast24h)}
           </p>
-          <p className="mt-1 text-[11px] text-[var(--text-ink-3)] truncate">Browser, React, & jaringan</p>
+          <p className="mt-1 text-[11px] text-[var(--text-ink-3)] truncate">{t('adminErrors.kpi.clientSub')}</p>
         </button>
 
         <button
@@ -533,13 +540,13 @@ export const AdminErrorsView: React.FC<AdminErrorsViewProps> = ({
           className="bento-card p-4 text-left hover:border-[var(--brand-action)]/40 transition-colors"
         >
           <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-medium text-[var(--text-ink-3)]">Gagal AI</span>
+            <span className="text-xs font-medium text-[var(--text-ink-3)]">{t('adminErrors.kpi.aiFailures')}</span>
             <Sparkles className="w-4 h-4 text-[var(--semantic-warning)] shrink-0" aria-hidden="true" />
           </div>
           <p className="mt-2 text-2xl font-mono font-bold text-[var(--text-ink)] tabular-nums">
-            {summary.aiFailuresLast24h}
+            {formatNumber(summary.aiFailuresLast24h)}
           </p>
-          <p className="mt-1 text-[11px] text-[var(--text-ink-3)] truncate">Penyedia & model AI</p>
+          <p className="mt-1 text-[11px] text-[var(--text-ink-3)] truncate">{t('adminErrors.kpi.aiFailuresSub')}</p>
         </button>
       </section>
 
@@ -548,9 +555,9 @@ export const AdminErrorsView: React.FC<AdminErrorsViewProps> = ({
         <section className="bento-card p-4 space-y-2.5">
           <div className="flex items-center justify-between gap-2">
             <h2 className="text-xs font-bold uppercase tracking-wider text-[var(--text-ink-3)]">
-              Rute galat terbanyak (24 jam)
+              {t('adminErrors.topRoutes.title')}
             </h2>
-            <span className="text-[11px] text-[var(--text-ink-3)]">Klik rute untuk memfilter</span>
+            <span className="text-[11px] text-[var(--text-ink-3)]">{t('adminErrors.topRoutes.hint')}</span>
           </div>
           <div className="flex flex-wrap gap-2">
             {summary.topRoutes.map((item) => {
@@ -572,7 +579,7 @@ export const AdminErrorsView: React.FC<AdminErrorsViewProps> = ({
                 >
                   <span className="font-mono truncate max-w-[210px]">{item.route}</span>
                   <span className="px-1.5 py-0.5 rounded-full bg-[var(--bg-surface)] font-mono text-[10px] font-semibold text-[var(--text-ink-2)]">
-                    {item.count}
+                    {formatNumber(item.count)}
                   </span>
                 </button>
               );
@@ -582,11 +589,11 @@ export const AdminErrorsView: React.FC<AdminErrorsViewProps> = ({
       )}
 
       {/* Filter Bar */}
-      <section aria-label="Filter galat" className="bento-card p-4 space-y-3">
+      <section aria-label={t('adminErrors.filter.sectionAria')} className="bento-card p-4 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--text-ink)]">
             <Filter className="w-3.5 h-3.5 text-[var(--brand-text)]" aria-hidden="true" />
-            Filter log galat
+            {t('adminErrors.filter.heading')}
           </span>
           {hasActiveFilters && (
             <button
@@ -594,7 +601,7 @@ export const AdminErrorsView: React.FC<AdminErrorsViewProps> = ({
               onClick={resetFilters}
               className="text-xs font-semibold text-[var(--brand-text)] hover:underline"
             >
-              Atur ulang filter
+              {t('adminErrors.filter.reset')}
             </button>
           )}
         </div>
@@ -603,10 +610,10 @@ export const AdminErrorsView: React.FC<AdminErrorsViewProps> = ({
           {/* Source */}
           <div>
             <label className="block text-[11px] font-medium text-[var(--text-ink-3)] mb-1">
-              Sumber
+              {t('adminErrors.filter.sourceLabel')}
             </label>
             <select
-              aria-label="Filter sumber galat"
+              aria-label={t('adminErrors.filter.sourceAria')}
               value={sourceFilter}
               onChange={(e) => {
                 setSourceFilter(e.target.value as 'all' | ErrorEventSource);
@@ -614,20 +621,20 @@ export const AdminErrorsView: React.FC<AdminErrorsViewProps> = ({
               }}
               className="w-full px-3 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-xs text-[var(--text-ink)]"
             >
-              <option value="all">Semua sumber</option>
-              <option value="server">Server</option>
-              <option value="client">Klien</option>
+              <option value="all">{t('adminErrors.filter.sourceAll')}</option>
+              <option value="server">{t('adminErrors.source.server')}</option>
+              <option value="client">{t('adminErrors.source.client')}</option>
             </select>
           </div>
 
           {/* Status */}
           <div>
             <label className="block text-[11px] font-medium text-[var(--text-ink-3)] mb-1">
-              Status HTTP
+              {t('adminErrors.filter.statusLabel')}
             </label>
             <div className="flex gap-1.5">
               <select
-                aria-label="Filter status galat"
+                aria-label={t('adminErrors.filter.statusAria')}
                 value={statusMode}
                 onChange={(e) => {
                   setStatusMode(e.target.value as StatusFilterMode);
@@ -635,9 +642,9 @@ export const AdminErrorsView: React.FC<AdminErrorsViewProps> = ({
                 }}
                 className="w-full px-3 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-xs text-[var(--text-ink)]"
               >
-                <option value="all">Semua status</option>
-                <option value="5xx">5xx (Server)</option>
-                <option value="4xx">4xx (Klien)</option>
+                <option value="all">{t('adminErrors.filter.statusAll')}</option>
+                <option value="5xx">{t('adminErrors.filter.status5xx')}</option>
+                <option value="4xx">{t('adminErrors.filter.status4xx')}</option>
                 <option value="500">500</option>
                 <option value="502">502</option>
                 <option value="503">503</option>
@@ -646,15 +653,15 @@ export const AdminErrorsView: React.FC<AdminErrorsViewProps> = ({
                 <option value="403">403</option>
                 <option value="404">404</option>
                 <option value="429">429</option>
-                <option value="0">0 (Jaringan/JS)</option>
-                <option value="custom">Kode khusus...</option>
+                <option value="0">{t('adminErrors.filter.statusNetwork')}</option>
+                <option value="custom">{t('adminErrors.filter.statusCustom')}</option>
               </select>
               {statusMode === 'custom' && (
                 <input
                   type="number"
                   min={0}
                   max={599}
-                  aria-label="Kode status HTTP khusus"
+                  aria-label={t('adminErrors.filter.statusCustomAria')}
                   value={customStatusCode}
                   onChange={(e) => {
                     setCustomStatusCode(e.target.value);
@@ -670,7 +677,7 @@ export const AdminErrorsView: React.FC<AdminErrorsViewProps> = ({
           {/* Route */}
           <div>
             <label className="block text-[11px] font-medium text-[var(--text-ink-3)] mb-1">
-              Rute / Endpoint
+              {t('adminErrors.filter.routeLabel')}
             </label>
             <div className="relative">
               <Search
@@ -679,10 +686,10 @@ export const AdminErrorsView: React.FC<AdminErrorsViewProps> = ({
               />
               <input
                 type="text"
-                aria-label="Filter rute galat"
+                aria-label={t('adminErrors.filter.routeAria')}
                 value={routeInput}
                 onChange={(e) => setRouteInput(e.target.value)}
-                placeholder="/api/... atau ai:"
+                placeholder={t('adminErrors.filter.routePlaceholder')}
                 className="w-full pl-8 pr-3 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-xs text-[var(--text-ink)]"
               />
             </div>
@@ -691,14 +698,14 @@ export const AdminErrorsView: React.FC<AdminErrorsViewProps> = ({
           {/* User ID */}
           <div>
             <label className="block text-[11px] font-medium text-[var(--text-ink-3)] mb-1">
-              ID Pengguna
+              {t('adminErrors.filter.userIdLabel')}
             </label>
             <input
               type="text"
-              aria-label="Filter ID pengguna"
+              aria-label={t('adminErrors.filter.userIdAria')}
               value={userIdInput}
               onChange={(e) => setUserIdInput(e.target.value)}
-              placeholder="Contoh: lec-elena"
+              placeholder={t('adminErrors.filter.userIdPlaceholder')}
               className="w-full px-3 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-xs text-[var(--text-ink)]"
             />
           </div>
@@ -706,14 +713,14 @@ export const AdminErrorsView: React.FC<AdminErrorsViewProps> = ({
           {/* Ticket Ref */}
           <div>
             <label className="block text-[11px] font-medium text-[var(--text-ink-3)] mb-1">
-              Referensi Tiket
+              {t('adminErrors.filter.ticketRefLabel')}
             </label>
             <input
               type="text"
-              aria-label="Filter referensi tiket"
+              aria-label={t('adminErrors.filter.ticketRefAria')}
               value={ticketRefInput}
               onChange={(e) => setTicketRefInput(e.target.value)}
-              placeholder="Contoh: TIK-102"
+              placeholder={t('adminErrors.filter.ticketRefPlaceholder')}
               className="w-full px-3 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-xs text-[var(--text-ink)]"
             />
           </div>
@@ -723,15 +730,15 @@ export const AdminErrorsView: React.FC<AdminErrorsViewProps> = ({
         <div className="flex flex-wrap items-center gap-2 pt-1">
           <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--text-ink-3)] mr-1">
             <Calendar className="w-3.5 h-3.5" aria-hidden="true" />
-            Rentang waktu:
+            {t('adminErrors.filter.timeRangeLabel')}
           </span>
           {(
             [
-              { id: 'all', label: 'Semua' },
-              { id: '1h', label: '1 jam' },
-              { id: '24h', label: '24 jam' },
-              { id: '7d', label: '7 hari' },
-              { id: 'custom', label: 'Kustom' },
+              { id: 'all', label: t('adminErrors.time.all') },
+              { id: '1h', label: t('adminErrors.time.1h') },
+              { id: '24h', label: t('adminErrors.time.24h') },
+              { id: '7d', label: t('adminErrors.time.7d') },
+              { id: 'custom', label: t('adminErrors.time.custom') },
             ] as const
           ).map((opt) => (
             <button
@@ -754,10 +761,10 @@ export const AdminErrorsView: React.FC<AdminErrorsViewProps> = ({
           {timePreset === 'custom' && (
             <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto sm:ml-2 pt-1 sm:pt-0">
               <label className="inline-flex items-center gap-1.5 text-[11px] text-[var(--text-ink-3)]">
-                Dari
+                {t('adminErrors.time.from')}
                 <input
                   type="datetime-local"
-                  aria-label="Waktu mulai"
+                  aria-label={t('adminErrors.time.fromAria')}
                   value={customFrom}
                   onChange={(e) => {
                     setCustomFrom(e.target.value);
@@ -767,10 +774,10 @@ export const AdminErrorsView: React.FC<AdminErrorsViewProps> = ({
                 />
               </label>
               <label className="inline-flex items-center gap-1.5 text-[11px] text-[var(--text-ink-3)]">
-                Sampai
+                {t('adminErrors.time.to')}
                 <input
                   type="datetime-local"
-                  aria-label="Waktu akhir"
+                  aria-label={t('adminErrors.time.toAria')}
                   value={customTo}
                   onChange={(e) => {
                     setCustomTo(e.target.value);
@@ -786,21 +793,21 @@ export const AdminErrorsView: React.FC<AdminErrorsViewProps> = ({
 
       {/* Main List / Table */}
       {loading && errors.length === 0 ? (
-        <LoadingSkeleton variant="list" count={6} label="Memuat log galat..." />
+        <LoadingSkeleton variant="list" count={6} label={t('adminErrors.loading')} />
       ) : error && errors.length === 0 ? (
-        <ErrorState error={error} contextLabel="log galat" onRetry={() => void loadErrors()} />
+        <ErrorState error={error} contextLabel={t('adminErrors.contextLabel')} onRetry={() => void loadErrors()} />
       ) : errors.length === 0 ? (
         <EmptyState
           icon={AlertTriangle}
-          title={hasActiveFilters ? 'Tidak ada galat yang cocok' : 'Belum ada galat tercatat'}
+          title={hasActiveFilters ? t('adminErrors.empty.filteredTitle') : t('adminErrors.empty.title')}
           description={
             hasActiveFilters
-              ? 'Coba ubah filter sumber, status, rute, atau rentang waktu.'
-              : 'Kejadian galat server dan klien yang terekam akan tampil di sini.'
+              ? t('adminErrors.empty.filteredDesc')
+              : t('adminErrors.empty.desc')
           }
           action={
             hasActiveFilters
-              ? { label: 'Atur ulang filter', onClick: resetFilters }
+              ? { label: t('adminErrors.filter.reset'), onClick: resetFilters }
               : undefined
           }
         />
@@ -812,15 +819,15 @@ export const AdminErrorsView: React.FC<AdminErrorsViewProps> = ({
               <table className="w-full text-left border-collapse text-xs">
                 <thead>
                   <tr className="border-b border-[var(--border-subtle)] bg-[var(--bg-surface-2)]/70 text-[11px] uppercase tracking-wider text-[var(--text-ink-3)]">
-                    <th className="py-3 px-3.5 font-semibold">Waktu</th>
-                    <th className="py-3 px-3 font-semibold">Sumber</th>
-                    <th className="py-3 px-3 font-semibold">Rute</th>
-                    <th className="py-3 px-3 font-semibold">Status</th>
-                    <th className="py-3 px-3 font-semibold">Kode Galat</th>
-                    <th className="py-3 px-3 font-semibold">Ringkasan</th>
-                    <th className="py-3 px-3 font-semibold text-right">Kejadian</th>
-                    <th className="py-3 px-3 font-semibold">Pengguna</th>
-                    <th className="py-3 px-3.5 font-semibold">Tiket</th>
+                    <th className="py-3 px-3.5 font-semibold">{t('adminErrors.col.time')}</th>
+                    <th className="py-3 px-3 font-semibold">{t('adminErrors.col.source')}</th>
+                    <th className="py-3 px-3 font-semibold">{t('adminErrors.col.route')}</th>
+                    <th className="py-3 px-3 font-semibold">{t('adminErrors.col.status')}</th>
+                    <th className="py-3 px-3 font-semibold">{t('adminErrors.col.errorCode')}</th>
+                    <th className="py-3 px-3 font-semibold">{t('adminErrors.col.summary')}</th>
+                    <th className="py-3 px-3 font-semibold text-right">{t('adminErrors.col.occurrences')}</th>
+                    <th className="py-3 px-3 font-semibold">{t('adminErrors.col.user')}</th>
+                    <th className="py-3 px-3.5 font-semibold">{t('adminErrors.col.ticket')}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[var(--border-subtle)]">
@@ -838,10 +845,10 @@ export const AdminErrorsView: React.FC<AdminErrorsViewProps> = ({
                       >
                         <td className="py-3 px-3.5 whitespace-nowrap align-top">
                           <div className="font-mono text-[11px] text-[var(--text-ink)]">
-                            {formatTicketAgeSince(ev.createdAt)}
+                            {formatErrorAge(ev.createdAt)}
                           </div>
                           <div className="text-[10px] text-[var(--text-ink-3)]">
-                            {formatDateTimeId(ev.createdAt)}
+                            {formatDateTime(ev.createdAt)}
                           </div>
                         </td>
                         <td className="py-3 px-3 whitespace-nowrap align-top">
@@ -850,7 +857,9 @@ export const AdminErrorsView: React.FC<AdminErrorsViewProps> = ({
                               ev.source
                             )}`}
                           >
-                            {ev.source === 'server' ? 'Server' : 'Klien'}
+                            {ev.source === 'server'
+                              ? t('adminErrors.source.server')
+                              : t('adminErrors.source.client')}
                           </span>
                         </td>
                         <td className="py-3 px-3 align-top max-w-[190px]">
@@ -886,12 +895,12 @@ export const AdminErrorsView: React.FC<AdminErrorsViewProps> = ({
                               }}
                               className="mt-1 text-[10px] font-semibold text-[var(--brand-text)] hover:underline"
                             >
-                              {expanded ? 'Ringkas' : 'Lihat selengkapnya'}
+                              {expanded ? t('adminErrors.summary.collapse') : t('adminErrors.summary.expand')}
                             </button>
                           )}
                         </td>
                         <td className="py-3 px-3 whitespace-nowrap text-right align-top font-mono font-semibold text-[var(--text-ink)] tabular-nums">
-                          {ev.occurrences}
+                          {formatNumber(ev.occurrences)}
                         </td>
                         <td className="py-3 px-3 whitespace-nowrap align-top">
                           {ev.linkedUserId ? (
@@ -955,7 +964,9 @@ export const AdminErrorsView: React.FC<AdminErrorsViewProps> = ({
                           ev.source
                         )}`}
                       >
-                        {ev.source === 'server' ? 'Server' : 'Klien'}
+                        {ev.source === 'server'
+                          ? t('adminErrors.source.server')
+                          : t('adminErrors.source.client')}
                       </span>
                       <span
                         className={`px-2 py-0.5 rounded border font-mono text-[10px] font-semibold ${getStatusBadgeClass(
@@ -971,7 +982,7 @@ export const AdminErrorsView: React.FC<AdminErrorsViewProps> = ({
                       )}
                     </div>
                     <span className="font-mono text-[10px] text-[var(--text-ink-3)] shrink-0">
-                      {formatTicketAgeSince(ev.createdAt)} · {ev.occurrences}x
+                      {formatErrorAge(ev.createdAt)} · {formatNumber(ev.occurrences)}x
                     </span>
                   </div>
 
@@ -996,7 +1007,7 @@ export const AdminErrorsView: React.FC<AdminErrorsViewProps> = ({
                         }}
                         className="mt-1 text-[11px] font-semibold text-[var(--brand-text)] hover:underline"
                       >
-                        {expanded ? 'Ringkas' : 'Lihat selengkapnya'}
+                        {expanded ? t('adminErrors.summary.collapse') : t('adminErrors.summary.expand')}
                       </button>
                     )}
                   </div>
@@ -1016,7 +1027,7 @@ export const AdminErrorsView: React.FC<AdminErrorsViewProps> = ({
                       </button>
                     ) : (
                       <span className="font-mono text-[var(--text-ink-3)]">
-                        {ev.redactedUserId ?? 'Pengguna tidak tertaut'}
+                        {ev.redactedUserId ?? t('adminErrors.unlinkedUser')}
                       </span>
                     )}
 
@@ -1042,7 +1053,12 @@ export const AdminErrorsView: React.FC<AdminErrorsViewProps> = ({
           {/* Pagination */}
           <div className="flex flex-wrap items-center justify-between gap-3 px-1 text-xs text-[var(--text-ink-2)]">
             <span className="font-mono text-[11px] text-[var(--text-ink-3)]">
-              Menampilkan {errors.length} dari {total} log galat · Halaman {page} dari {totalPages}
+              {t('adminErrors.pagination.summary', {
+                shown: formatNumber(errors.length),
+                total: formatNumber(total),
+                page: formatNumber(page),
+                totalPages: formatNumber(totalPages),
+              })}
             </span>
             <div className="flex items-center gap-2">
               <button
@@ -1052,7 +1068,7 @@ export const AdminErrorsView: React.FC<AdminErrorsViewProps> = ({
                 className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-semibold text-[var(--text-ink)] disabled:opacity-40 hover:bg-[var(--bg-surface-2)]"
               >
                 <ChevronLeft className="w-3.5 h-3.5" aria-hidden="true" />
-                Sebelumnya
+                {t('common.previous')}
               </button>
               <button
                 type="button"
@@ -1060,7 +1076,7 @@ export const AdminErrorsView: React.FC<AdminErrorsViewProps> = ({
                 onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
                 className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-semibold text-[var(--text-ink)] disabled:opacity-40 hover:bg-[var(--bg-surface-2)]"
               >
-                Berikutnya
+                {t('common.next')}
                 <ChevronRight className="w-3.5 h-3.5" aria-hidden="true" />
               </button>
             </div>
@@ -1074,7 +1090,7 @@ export const AdminErrorsView: React.FC<AdminErrorsViewProps> = ({
           className="fixed inset-0 top-[var(--impersonation-bar-h)] z-50 flex justify-end bg-[var(--scrim)]"
           role="dialog"
           aria-modal="true"
-          aria-label={`Detail galat ${selectedId}`}
+          aria-label={t('adminErrors.drawer.aria', { id: selectedId })}
           onMouseDown={(e) => {
             if (e.target === e.currentTarget) closeDrawer();
           }}
@@ -1093,7 +1109,9 @@ export const AdminErrorsView: React.FC<AdminErrorsViewProps> = ({
                           detail.source
                         )}`}
                       >
-                        {detail.source === 'server' ? 'Server' : 'Klien'}
+                        {detail.source === 'server'
+                          ? t('adminErrors.source.server')
+                          : t('adminErrors.source.client')}
                       </span>
                       <span
                         className={`px-2 py-0.5 rounded border font-mono text-[10px] font-semibold ${getStatusBadgeClass(
@@ -1106,14 +1124,14 @@ export const AdminErrorsView: React.FC<AdminErrorsViewProps> = ({
                   )}
                 </div>
                 <h2 className="text-base font-bold text-[var(--text-ink)] break-all">
-                  {detail ? `${detail.method} ${detail.route}` : 'Memuat detail galat...'}
+                  {detail ? `${detail.method} ${detail.route}` : t('adminErrors.drawer.loading')}
                 </h2>
               </div>
 
               <button
                 type="button"
                 onClick={closeDrawer}
-                aria-label="Tutup panel detail galat"
+                aria-label={t('adminErrors.drawer.closeAria')}
                 className="p-1.5 rounded-lg text-[var(--text-ink-3)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] shrink-0"
               >
                 <X className="w-4 h-4" aria-hidden="true" />
@@ -1122,19 +1140,19 @@ export const AdminErrorsView: React.FC<AdminErrorsViewProps> = ({
 
             <div className="flex-1 overflow-y-auto p-5 space-y-5 text-xs">
               {detailLoading && !detail ? (
-                <LoadingSkeleton variant="list" count={4} label="Memuat detail galat..." />
+                <LoadingSkeleton variant="list" count={4} label={t('adminErrors.drawer.loading')} />
               ) : detailError && !detail ? (
                 <ErrorState
                   error={detailError}
-                  contextLabel="detail galat"
+                  contextLabel={t('adminErrors.drawer.contextLabel')}
                   onRetry={() => void loadErrorDetail(selectedId)}
                 />
               ) : !detail ? (
                 <EmptyState
                   compact
                   icon={AlertTriangle}
-                  title="Log galat tidak ditemukan"
-                  description="Kejadian galat ini mungkin telah kedaluwarsa atau dihapus."
+                  title={t('adminErrors.drawer.notFoundTitle')}
+                  description={t('adminErrors.drawer.notFoundDesc')}
                 />
               ) : (
                 <>
@@ -1142,7 +1160,7 @@ export const AdminErrorsView: React.FC<AdminErrorsViewProps> = ({
                   <section className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-2)]/60 p-4 space-y-3">
                     <div>
                       <p className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-ink-3)]">
-                        Ringkasan galat
+                        {t('adminErrors.drawer.summaryHeading')}
                       </p>
                       <p className="mt-1 text-xs text-[var(--text-ink)] whitespace-pre-wrap break-words leading-relaxed">
                         {detail.summary}
@@ -1151,9 +1169,11 @@ export const AdminErrorsView: React.FC<AdminErrorsViewProps> = ({
 
                     <div className="pt-2 border-t border-[var(--border-subtle)] flex flex-wrap items-center justify-between gap-2">
                       <div className="min-w-0">
-                        <p className="text-[11px] text-[var(--text-ink-3)]">Request ID</p>
+                        <p className="text-[11px] text-[var(--text-ink-3)]">
+                          {t('adminErrors.drawer.requestIdLabel')}
+                        </p>
                         <p className="font-mono text-xs text-[var(--text-ink)] break-all">
-                          {detail.requestId ?? 'Tidak tersedia'}
+                          {detail.requestId ?? t('adminErrors.drawer.unavailable')}
                         </p>
                       </div>
                       {detail.requestId && (
@@ -1165,12 +1185,12 @@ export const AdminErrorsView: React.FC<AdminErrorsViewProps> = ({
                           {copiedRequestId ? (
                             <>
                               <Check className="w-3 h-3 text-[var(--semantic-success)]" aria-hidden="true" />
-                              <span>Tersalin</span>
+                              <span>{t('common.copied')}</span>
                             </>
                           ) : (
                             <>
                               <Copy className="w-3 h-3" aria-hidden="true" />
-                              <span>Salin Request ID</span>
+                              <span>{t('adminErrors.drawer.copyRequestId')}</span>
                             </>
                           )}
                         </button>
@@ -1180,40 +1200,54 @@ export const AdminErrorsView: React.FC<AdminErrorsViewProps> = ({
 
                   {/* Metadata Grid */}
                   <section className="rounded-xl border border-[var(--border-subtle)] p-4">
-                    <h3 className="font-semibold text-[var(--text-ink)] mb-3">Metadata kejadian</h3>
+                    <h3 className="font-semibold text-[var(--text-ink)] mb-3">
+                      {t('adminErrors.drawer.metadataHeading')}
+                    </h3>
                     <dl className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <div>
-                        <dt className="text-[11px] text-[var(--text-ink-3)]">Waktu tercatat</dt>
+                        <dt className="text-[11px] text-[var(--text-ink-3)]">
+                          {t('adminErrors.drawer.recordedAt')}
+                        </dt>
                         <dd className="font-mono text-[var(--text-ink)] mt-0.5">
-                          {formatDateTimeId(detail.createdAt)}
+                          {formatDateTime(detail.createdAt)}
                         </dd>
                       </div>
                       <div>
-                        <dt className="text-[11px] text-[var(--text-ink-3)]">Jumlah kejadian</dt>
+                        <dt className="text-[11px] text-[var(--text-ink-3)]">
+                          {t('adminErrors.drawer.occurrencesLabel')}
+                        </dt>
                         <dd className="font-mono font-semibold text-[var(--text-ink)] mt-0.5">
-                          {detail.occurrences}
+                          {formatNumber(detail.occurrences)}
                         </dd>
                       </div>
                       <div>
-                        <dt className="text-[11px] text-[var(--text-ink-3)]">Kode galat</dt>
+                        <dt className="text-[11px] text-[var(--text-ink-3)]">
+                          {t('adminErrors.drawer.errorCodeLabel')}
+                        </dt>
                         <dd className="font-mono text-[var(--text-ink)] mt-0.5">
                           {detail.errorCode ?? '—'}
                         </dd>
                       </div>
                       <div>
-                        <dt className="text-[11px] text-[var(--text-ink-3)]">Penyedia AI</dt>
+                        <dt className="text-[11px] text-[var(--text-ink-3)]">
+                          {t('adminErrors.drawer.aiProviderLabel')}
+                        </dt>
                         <dd className="font-mono text-[var(--text-ink)] mt-0.5">
                           {detail.aiProviderId ?? '—'}
                         </dd>
                       </div>
                       <div>
-                        <dt className="text-[11px] text-[var(--text-ink-3)]">ID Pengguna (tersamar)</dt>
+                        <dt className="text-[11px] text-[var(--text-ink-3)]">
+                          {t('adminErrors.drawer.redactedUserIdLabel')}
+                        </dt>
                         <dd className="font-mono text-[var(--text-ink)] mt-0.5 break-all">
                           {detail.redactedUserId ?? '—'}
                         </dd>
                       </div>
                       <div>
-                        <dt className="text-[11px] text-[var(--text-ink-3)]">Peran pengguna</dt>
+                        <dt className="text-[11px] text-[var(--text-ink-3)]">
+                          {t('adminErrors.drawer.userRoleLabel')}
+                        </dt>
                         <dd className="text-[var(--text-ink)] mt-0.5 capitalize">
                           {detail.userRole ?? '—'}
                         </dd>
@@ -1226,7 +1260,7 @@ export const AdminErrorsView: React.FC<AdminErrorsViewProps> = ({
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <h3 className="font-semibold text-[var(--text-ink)] flex items-center gap-1.5">
                         <Link2 className="w-3.5 h-3.5 text-[var(--brand-text)]" aria-hidden="true" />
-                        Tautan Tiket & Pengguna
+                        {t('adminErrors.drawer.linksHeading')}
                       </h3>
                       {(detail.linkedTicketId || detail.linkedUserId) && (
                         <button
@@ -1236,7 +1270,7 @@ export const AdminErrorsView: React.FC<AdminErrorsViewProps> = ({
                           className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-[var(--border-subtle)] text-[11px] font-semibold text-[var(--semantic-danger)] hover:bg-[var(--semantic-danger-tint)] disabled:opacity-50"
                         >
                           <Unlink className="w-3 h-3" aria-hidden="true" />
-                          <span>Lepas tautan</span>
+                          <span>{t('adminErrors.drawer.unlink')}</span>
                         </button>
                       )}
                     </div>
@@ -1244,7 +1278,9 @@ export const AdminErrorsView: React.FC<AdminErrorsViewProps> = ({
                     {/* Linked summaries */}
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                       <div className="p-3 rounded-xl bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] space-y-1">
-                        <p className="text-[11px] text-[var(--text-ink-3)]">Tiket dukungan tertaut</p>
+                        <p className="text-[11px] text-[var(--text-ink-3)]">
+                          {t('adminErrors.drawer.linkedTicketLabel')}
+                        </p>
                         {detail.linkedTicketRef ? (
                           <button
                             type="button"
@@ -1259,12 +1295,14 @@ export const AdminErrorsView: React.FC<AdminErrorsViewProps> = ({
                             <ExternalLink className="w-3 h-3" aria-hidden="true" />
                           </button>
                         ) : (
-                          <p className="text-[var(--text-ink-3)]">Belum tertaut</p>
+                          <p className="text-[var(--text-ink-3)]">{t('adminErrors.drawer.notLinked')}</p>
                         )}
                       </div>
 
                       <div className="p-3 rounded-xl bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] space-y-1">
-                        <p className="text-[11px] text-[var(--text-ink-3)]">Pengguna tertaut</p>
+                        <p className="text-[11px] text-[var(--text-ink-3)]">
+                          {t('adminErrors.drawer.linkedUserLabel')}
+                        </p>
                         {detail.linkedUserId ? (
                           <button
                             type="button"
@@ -1279,7 +1317,7 @@ export const AdminErrorsView: React.FC<AdminErrorsViewProps> = ({
                             <ExternalLink className="w-3 h-3 shrink-0" aria-hidden="true" />
                           </button>
                         ) : (
-                          <p className="text-[var(--text-ink-3)]">Belum tertaut</p>
+                          <p className="text-[var(--text-ink-3)]">{t('adminErrors.drawer.notLinked')}</p>
                         )}
                       </div>
                     </div>
@@ -1297,15 +1335,15 @@ export const AdminErrorsView: React.FC<AdminErrorsViewProps> = ({
                     {/* Link to ticket form */}
                     <form onSubmit={handleLinkTicket} className="space-y-1.5">
                       <label className="block text-[11px] font-medium text-[var(--text-ink-2)]">
-                        Tautkan ke tiket
+                        {t('adminErrors.drawer.linkTicketLabel')}
                       </label>
                       <div className="flex flex-wrap gap-2">
                         <input
                           type="text"
-                          aria-label="Referensi tiket untuk ditautkan"
+                          aria-label={t('adminErrors.drawer.linkTicketAria')}
                           value={ticketLinkInput}
                           onChange={(e) => setTicketLinkInput(e.target.value)}
-                          placeholder="Contoh: TIK-102"
+                          placeholder={t('adminErrors.filter.ticketRefPlaceholder')}
                           className="flex-1 min-w-[160px] px-3 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs text-[var(--text-ink)]"
                         />
                         <button
@@ -1313,7 +1351,7 @@ export const AdminErrorsView: React.FC<AdminErrorsViewProps> = ({
                           disabled={linkBusy || !ticketLinkInput.trim()}
                           className="btn-brand px-3 py-1.5 rounded-lg text-xs font-semibold disabled:opacity-50"
                         >
-                          {linkBusy ? 'Menyimpan...' : 'Tautkan ke tiket'}
+                          {linkBusy ? t('common.saving') : t('adminErrors.drawer.linkTicketLabel')}
                         </button>
                       </div>
                     </form>
@@ -1321,18 +1359,20 @@ export const AdminErrorsView: React.FC<AdminErrorsViewProps> = ({
                     {/* Link to user form with quick search */}
                     <form onSubmit={handleLinkUser} className="space-y-2 pt-2 border-t border-[var(--border-subtle)]">
                       <label className="block text-[11px] font-medium text-[var(--text-ink-2)]">
-                        Tautkan ke pengguna
+                        {t('adminErrors.drawer.linkUserLabel')}
                       </label>
                       <input
                         type="text"
-                        aria-label="Cari pengguna untuk ditautkan"
+                        aria-label={t('adminErrors.drawer.searchUserAria')}
                         value={userSearchQuery}
                         onChange={(e) => setUserSearchQuery(e.target.value)}
-                        placeholder="Cari nama, email, atau NIM pengguna..."
+                        placeholder={t('adminErrors.drawer.searchUserPlaceholder')}
                         className="w-full px-3 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-xs text-[var(--text-ink)]"
                       />
                       {userSearchBusy && (
-                        <p className="text-[11px] text-[var(--text-ink-3)]">Mencari pengguna...</p>
+                        <p className="text-[11px] text-[var(--text-ink-3)]">
+                          {t('adminErrors.drawer.searchingUsers')}
+                        </p>
                       )}
                       {userSuggestions.length > 0 && (
                         <div className="rounded-lg border border-[var(--border-subtle)] divide-y divide-[var(--border-subtle)] bg-[var(--bg-surface)] max-h-40 overflow-y-auto">
@@ -1364,10 +1404,10 @@ export const AdminErrorsView: React.FC<AdminErrorsViewProps> = ({
                       <div className="flex flex-wrap gap-2">
                         <input
                           type="text"
-                          aria-label="ID pengguna untuk ditautkan"
+                          aria-label={t('adminErrors.drawer.userIdLinkAria')}
                           value={userLinkInput}
                           onChange={(e) => setUserLinkInput(e.target.value)}
-                          placeholder="ID pengguna (misalnya stu-maya)"
+                          placeholder={t('adminErrors.drawer.userIdLinkPlaceholder')}
                           className="flex-1 min-w-[160px] px-3 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs text-[var(--text-ink)]"
                         />
                         <button
@@ -1375,7 +1415,7 @@ export const AdminErrorsView: React.FC<AdminErrorsViewProps> = ({
                           disabled={linkBusy || !userLinkInput.trim()}
                           className="px-3 py-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] text-xs font-semibold text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] disabled:opacity-50"
                         >
-                          {linkBusy ? 'Menyimpan...' : 'Tautkan ke pengguna'}
+                          {linkBusy ? t('common.saving') : t('adminErrors.drawer.linkUserLabel')}
                         </button>
                       </div>
                     </form>

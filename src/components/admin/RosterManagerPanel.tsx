@@ -18,6 +18,7 @@ import {
   X,
 } from 'lucide-react';
 import { useLMS } from '../../context/LMSContext';
+import { useI18n } from '../../i18n';
 import { LanguageCode } from '../../types/lms';
 import { downloadTextFile } from '../../utils/formatters';
 import {
@@ -60,6 +61,7 @@ export const RosterManagerPanel: React.FC<RosterManagerPanelProps> = ({
     getCourseStudentAverage,
     pushToast,
   } = useLMS();
+  const { t, formatDate, formatNumber } = useI18n();
 
   // Paginated Roster Status state (server-backed)
   const [rosterPage, setRosterPage] = useState(1);
@@ -126,12 +128,12 @@ export const RosterManagerPanel: React.FC<RosterManagerPanelProps> = ({
       } catch (err) {
         const apiErr = toApiError(err);
         setRosterError(apiErr);
-        pushToast(apiErr.message || 'Gagal memuat status daftar mahasiswa.', 'error');
+        pushToast(apiErr.message || t('rosterManager.toast.loadFailed'), 'error');
       } finally {
         setRosterLoading(false);
       }
     },
-    [courseId, pushToast, role]
+    [courseId, pushToast, role, t]
   );
 
   useEffect(() => {
@@ -149,9 +151,12 @@ export const RosterManagerPanel: React.FC<RosterManagerPanelProps> = ({
       const content = await file.text();
       setBulkText(content);
       const parsed = parseRosterInputText(content);
-      pushToast(`Memuat ${parsed.length} baris dari ${file.name}`, 'info');
+      pushToast(
+        t('rosterManager.toast.fileLoaded', { count: parsed.length, fileName: file.name }),
+        'info'
+      );
     } catch {
-      pushToast('Gagal membaca berkas roster yang diunggah.', 'error');
+      pushToast(t('rosterManager.toast.fileReadFailed'), 'error');
     } finally {
       if (fileInputRef.current) fileInputRef.current.value = '';
     }
@@ -179,7 +184,13 @@ export const RosterManagerPanel: React.FC<RosterManagerPanelProps> = ({
       for (let b = 0; b < totalBatches; b++) {
         const start = b * ROSTER_BATCH_LIMIT;
         const slice = rowsToRun.slice(start, start + ROSTER_BATCH_LIMIT);
-        setBatchProgress(`Memproses batch ${b + 1} dari ${totalBatches} (${slice.length} baris)…`);
+        setBatchProgress(
+          t('rosterManager.progress.batch', {
+            current: b + 1,
+            total: totalBatches,
+            count: slice.length,
+          })
+        );
 
         try {
           const data: RosterBatchResponse = unwrapResult(
@@ -218,10 +229,7 @@ export const RosterManagerPanel: React.FC<RosterManagerPanelProps> = ({
           }
         } catch {
           newlyUncertain.push(...slice);
-          pushToast(
-            `Respons batch ${b + 1} terputus atau timeout. Verifikasi ke database sebelum mencoba ulang.`,
-            'error'
-          );
+          pushToast(t('rosterManager.toast.batchTimeout', { batch: b + 1 }), 'error');
         }
       }
 
@@ -251,12 +259,19 @@ export const RosterManagerPanel: React.FC<RosterManagerPanelProps> = ({
 
       if (newlyUncertain.length === 0 && aggProblems.length === 0) {
         pushToast(
-          `Selesai: ${aggCreated} akun dibuat, ${aggAlready} sudah aktif.`,
+          t('rosterManager.toast.bulkDone', {
+            created: aggCreated,
+            alreadyActive: aggAlready,
+          }),
           'success'
         );
       } else if (aggProblems.length > 0) {
         pushToast(
-          `${aggCreated} dibuat, ${aggAlready} sudah aktif, ${aggProblems.length} baris gagal siap dicoba ulang.`,
+          t('rosterManager.toast.bulkPartial', {
+            created: aggCreated,
+            alreadyActive: aggAlready,
+            count: aggProblems.length,
+          }),
           'info'
         );
       }
@@ -326,15 +341,12 @@ export const RosterManagerPanel: React.FC<RosterManagerPanelProps> = ({
         await runBatchedActivation(toRetryCreate);
       }
       if (stranded.length > 0) {
-        pushToast(
-          `${stranded.length} akun sempat dibuat sebelum koneksi terputus. Terbitkan ulang kata sandi untuk memulihkannya.`,
-          'info'
-        );
+        pushToast(t('rosterManager.toast.strandedDetected', { count: stranded.length }), 'info');
       } else if (toRetryCreate.length === 0) {
-        pushToast('Semua baris yang sempat tertunda sudah aktif di sistem.', 'success');
+        pushToast(t('rosterManager.toast.uncertainAllActive'), 'success');
       }
     } catch (err) {
-      pushToast(err instanceof Error ? err.message : 'Verifikasi baris gagal.', 'error');
+      pushToast(err instanceof Error ? err.message : t('rosterManager.toast.verifyFailed'), 'error');
     } finally {
       setBulkBusy(false);
     }
@@ -351,11 +363,17 @@ export const RosterManagerPanel: React.FC<RosterManagerPanelProps> = ({
       if (data.reissued.length > 0) {
         setIssuedPasswords((prev) => [...data.reissued, ...prev]);
         setOtpSavedConfirmed(false);
-        pushToast(`${data.reissued.length} kata sandi sekali pakai berhasil diterbitkan ulang.`, 'success');
+        pushToast(
+          t('rosterManager.toast.reissuedBatch', { count: data.reissued.length }),
+          'success'
+        );
       }
       setStrandedToReissue([]);
     } catch (err) {
-      pushToast(err instanceof Error ? err.message : 'Gagal menerbitkan ulang kata sandi.', 'error');
+      pushToast(
+        err instanceof Error ? err.message : t('rosterManager.toast.reissueFailed'),
+        'error'
+      );
     } finally {
       setBulkBusy(false);
     }
@@ -377,9 +395,12 @@ export const RosterManagerPanel: React.FC<RosterManagerPanelProps> = ({
       ]);
       setOtpSavedConfirmed(false);
       setBulkOpen(true);
-      pushToast(`Kata sandi sekali pakai untuk ${student.name} siap disimpan.`, 'success');
+      pushToast(t('rosterManager.toast.reissuedSingle', { name: student.name }), 'success');
     } catch (err) {
-      pushToast(err instanceof Error ? err.message : 'Gagal menerbitkan ulang kata sandi.', 'error');
+      pushToast(
+        err instanceof Error ? err.message : t('rosterManager.toast.reissueFailed'),
+        'error'
+      );
     }
   };
 
@@ -391,7 +412,10 @@ export const RosterManagerPanel: React.FC<RosterManagerPanelProps> = ({
       : 'laras-one-time-passwords.csv';
     downloadTextFile(filename, csv, 'text/csv;charset=utf-8');
     setOtpSavedConfirmed(true);
-    pushToast(`${issuedPasswords.length} kata sandi sekali pakai berhasil diunduh (CSV).`, 'success');
+    pushToast(
+      t('rosterManager.toast.otpDownloaded', { count: issuedPasswords.length }),
+      'success'
+    );
   };
 
   const handleCopyPasswords = async () => {
@@ -405,7 +429,10 @@ export const RosterManagerPanel: React.FC<RosterManagerPanelProps> = ({
       // ignore clipboard permission issues in headless environments
     }
     setOtpSavedConfirmed(true);
-    pushToast(`${issuedPasswords.length} kata sandi sekali pakai disalin ke papan klip.`, 'success');
+    pushToast(
+      t('rosterManager.toast.otpCopied', { count: issuedPasswords.length }),
+      'success'
+    );
   };
 
   const handleLanguageChange = async (studentId: string, language: LanguageCode) => {
@@ -416,10 +443,16 @@ export const RosterManagerPanel: React.FC<RosterManagerPanelProps> = ({
       unwrapResult(
         await api.roster.updateStudentLanguage(studentId, language, generateRequestId())
       );
-      pushToast(`Bahasa mahasiswa diperbarui ke ${language.toUpperCase()}`, 'success');
+      pushToast(
+        t('rosterManager.toast.languageUpdated', { language: language.toUpperCase() }),
+        'success'
+      );
     } catch (err) {
       setRosterItems(prevItems);
-      pushToast(err instanceof Error ? err.message : 'Gagal memperbarui bahasa.', 'error');
+      pushToast(
+        err instanceof Error ? err.message : t('rosterManager.toast.languageUpdateFailed'),
+        'error'
+      );
     }
   };
 
@@ -430,9 +463,12 @@ export const RosterManagerPanel: React.FC<RosterManagerPanelProps> = ({
       );
       setIssuedReset(data);
       void loadPaginatedRoster(rosterPage, rosterSearch);
-      pushToast(`Tautan reset sekali pakai diterbitkan untuk ${student.name}`, 'success');
+      pushToast(t('rosterManager.toast.resetLinkIssued', { name: student.name }), 'success');
     } catch (err) {
-      pushToast(err instanceof Error ? err.message : 'Gagal menerbitkan tautan reset.', 'error');
+      pushToast(
+        err instanceof Error ? err.message : t('rosterManager.toast.resetLinkFailed'),
+        'error'
+      );
     }
   };
 
@@ -442,7 +478,7 @@ export const RosterManagerPanel: React.FC<RosterManagerPanelProps> = ({
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <p className="text-xs text-[var(--text-ink-2)]">
-          Aktivasi massal akun mahasiswa berdasarkan NIM, terbitkan ulang OTP pra-login, dan kelola tautan reset kata sandi.
+          {t('rosterManager.intro')}
         </p>
         <button
           type="button"
@@ -450,7 +486,7 @@ export const RosterManagerPanel: React.FC<RosterManagerPanelProps> = ({
           className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-medium bg-[var(--brand-action)] text-white hover:bg-[var(--brand-action-hover)] whitespace-nowrap"
         >
           <Upload className="w-3.5 h-3.5" aria-hidden="true" />
-          Aktivasi Massal via NIM
+          {t('rosterManager.bulkOpenBtn')}
         </button>
       </div>
 
@@ -459,13 +495,16 @@ export const RosterManagerPanel: React.FC<RosterManagerPanelProps> = ({
         <div className="bg-[var(--semantic-success-tint)] border border-[var(--semantic-success)]/30 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="space-y-1 min-w-0">
             <p className="text-xs font-semibold text-[var(--semantic-success)]">
-              Tautan Reset Kata Sandi Sekali Pakai · {issuedReset.studentName} (NIM {issuedReset.nim})
+              {t('rosterManager.resetBanner.title', {
+                name: issuedReset.studentName,
+                nim: issuedReset.nim,
+              })}
             </p>
             <p className="text-xs font-mono text-[var(--semantic-success)] truncate">
               {`${window.location.origin}/?reset=${issuedReset.token}`}
             </p>
             <p className="text-[11px] text-[var(--semantic-success)]">
-              Berlaku 30 menit. Sekali pakai dan tercatat di Log Audit (token tidak dicatat).
+              {t('rosterManager.resetBanner.hint')}
             </p>
           </div>
           <div className="flex items-center gap-2 shrink-0">
@@ -473,16 +512,16 @@ export const RosterManagerPanel: React.FC<RosterManagerPanelProps> = ({
               type="button"
               onClick={() => {
                 void navigator.clipboard?.writeText(`${window.location.origin}/?reset=${issuedReset.token}`);
-                pushToast('Tautan reset disalin', 'success');
+                pushToast(t('rosterManager.toast.resetLinkCopied'), 'success');
               }}
               className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-medium bg-[var(--bg-surface)] text-[var(--semantic-success)] border border-[var(--semantic-success)]/30 hover:bg-[var(--semantic-success-tint)] whitespace-nowrap"
             >
               <Copy className="w-3.5 h-3.5" aria-hidden="true" />
-              Salin Tautan
+              {t('rosterManager.resetBanner.copyLink')}
             </button>
             <button
               type="button"
-              aria-label="Tutup banner tautan reset"
+              aria-label={t('rosterManager.resetBanner.closeAria')}
               onClick={() => setIssuedReset(null)}
               className="p-1.5 rounded-lg text-[var(--semantic-success)] hover:bg-[var(--semantic-success-tint)]"
             >
@@ -498,10 +537,12 @@ export const RosterManagerPanel: React.FC<RosterManagerPanelProps> = ({
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div>
               <h3 className="text-sm font-semibold text-[var(--text-ink)]">
-                Aktivasi Roster Massal via NIM (200 baris per batch)
+                {t('rosterManager.bulk.title', { limit: ROSTER_BATCH_LIMIT })}
               </h3>
               <p className="text-xs text-[var(--text-ink-3)] mt-0.5">
-                Tempel atau unggah CSV: <code className="font-mono">NIM, Nama Lengkap, Email (opsional), Bahasa (id|en|de)</code>. Daftar di atas 200 baris diproses berurutan otomatis.
+                {t('rosterManager.bulk.hintPrefix')}{' '}
+                <code className="font-mono">{t('rosterManager.bulk.hintFormat')}</code>
+                {t('rosterManager.bulk.hintSuffix', { limit: ROSTER_BATCH_LIMIT })}
               </p>
             </div>
             <div className="flex items-center gap-2">
@@ -518,11 +559,11 @@ export const RosterManagerPanel: React.FC<RosterManagerPanelProps> = ({
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[var(--border-subtle)] text-xs font-medium text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)]"
               >
                 <FileUp className="w-3.5 h-3.5" aria-hidden="true" />
-                Unggah CSV
+                {t('rosterManager.bulk.uploadCsv')}
               </button>
               <button
                 type="button"
-                aria-label="Tutup panel aktivasi massal"
+                aria-label={t('rosterManager.bulk.closeAria')}
                 onClick={() => setBulkOpen(false)}
                 className="p-1.5 rounded-lg text-[var(--text-ink-3)] hover:bg-[var(--bg-surface-3)]"
               >
@@ -542,19 +583,21 @@ export const RosterManagerPanel: React.FC<RosterManagerPanelProps> = ({
           {batchSummary && (
             <div className="flex flex-wrap items-center gap-2 text-xs">
               <span className="px-2.5 py-1 rounded-md bg-[var(--semantic-success-tint)] text-[var(--semantic-success)] font-medium">
-                Dibuat: {batchSummary.created}
+                {t('rosterManager.summary.created', { count: formatNumber(batchSummary.created) })}
               </span>
               <span className="px-2.5 py-1 rounded-md bg-[var(--bg-surface-3)] text-[var(--text-ink-2)] font-medium">
-                Sudah aktif: {batchSummary.alreadyActive}
+                {t('rosterManager.summary.alreadyActive', {
+                  count: formatNumber(batchSummary.alreadyActive),
+                })}
               </span>
               {batchSummary.invalid > 0 && (
                 <span className="px-2.5 py-1 rounded-md bg-[var(--semantic-warning-tint)] text-[var(--semantic-warning)] font-medium">
-                  Tidak valid: {batchSummary.invalid}
+                  {t('rosterManager.summary.invalid', { count: formatNumber(batchSummary.invalid) })}
                 </span>
               )}
               {batchSummary.failed > 0 && (
                 <span className="px-2.5 py-1 rounded-md bg-[var(--semantic-danger-tint)] text-[var(--semantic-danger)] font-medium">
-                  Gagal: {batchSummary.failed}
+                  {t('rosterManager.summary.failed', { count: formatNumber(batchSummary.failed) })}
                 </span>
               )}
             </div>
@@ -563,17 +606,17 @@ export const RosterManagerPanel: React.FC<RosterManagerPanelProps> = ({
           {issuedPasswords.length > 0 && (
             <div
               role="region"
-              aria-label="Langkah simpan kata sandi sekali pakai"
+              aria-label={t('rosterManager.otp.regionAria')}
               className="p-4 rounded-xl bg-[var(--semantic-success-tint)] border border-[var(--semantic-success)]/35 space-y-3"
             >
               <div className="flex flex-wrap items-start justify-between gap-2">
                 <div>
                   <p className="text-xs font-semibold text-[var(--semantic-success)] flex items-center gap-1.5">
                     <CheckCircle2 className="w-4 h-4 text-[var(--semantic-success)]" aria-hidden="true" />
-                    Kata Sandi Sekali Pakai ({issuedPasswords.length}) · Ditampilkan Satu Kali
+                    {t('rosterManager.otp.heading', { count: formatNumber(issuedPasswords.length) })}
                   </p>
                   <p className="text-[11px] text-[var(--text-ink-2)] mt-0.5">
-                    Unduh CSV atau salin daftar ini sekarang. Langkah ini terkunci dan tidak dapat ditutup sebelum Anda mengunduh atau menyalin kata sandi.
+                    {t('rosterManager.otp.description')}
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
@@ -583,7 +626,7 @@ export const RosterManagerPanel: React.FC<RosterManagerPanelProps> = ({
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-[var(--semantic-success-solid)] text-[var(--on-success-solid)] hover:bg-[var(--semantic-success-solid-hover)]"
                   >
                     <Download className="w-3.5 h-3.5" aria-hidden="true" />
-                    Unduh CSV
+                    {t('rosterManager.otp.downloadCsv')}
                   </button>
                   <button
                     type="button"
@@ -591,7 +634,7 @@ export const RosterManagerPanel: React.FC<RosterManagerPanelProps> = ({
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-[var(--bg-surface)] border border-[var(--semantic-success)]/40 text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)]"
                   >
                     <Copy className="w-3.5 h-3.5" aria-hidden="true" />
-                    Salin Semua
+                    {t('rosterManager.otp.copyAll')}
                   </button>
                   <button
                     type="button"
@@ -599,8 +642,8 @@ export const RosterManagerPanel: React.FC<RosterManagerPanelProps> = ({
                     aria-disabled={!otpSavedConfirmed}
                     title={
                       otpSavedConfirmed
-                        ? 'Tutup daftar kata sandi sekali pakai'
-                        : 'Unduh CSV atau salin sandi terlebih dahulu untuk menutup langkah ini'
+                        ? t('rosterManager.otp.closeUnlockedTitle')
+                        : t('rosterManager.otp.closeLockedTitle')
                     }
                     onClick={() => {
                       if (!otpSavedConfirmed) return;
@@ -610,7 +653,7 @@ export const RosterManagerPanel: React.FC<RosterManagerPanelProps> = ({
                     className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] disabled:opacity-45 disabled:cursor-not-allowed"
                   >
                     {!otpSavedConfirmed && <Lock className="w-3 h-3" aria-hidden="true" />}
-                    Tutup
+                    {t('common.close')}
                   </button>
                 </div>
               </div>
@@ -618,7 +661,7 @@ export const RosterManagerPanel: React.FC<RosterManagerPanelProps> = ({
               {!otpSavedConfirmed && (
                 <p className="text-[11px] font-medium text-[var(--semantic-warning)] flex items-center gap-1.5">
                   <Lock className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                  Tutup dinonaktifkan sampai Anda menekan Unduh CSV atau Salin Semua.
+                  {t('rosterManager.otp.lockedHint')}
                 </p>
               )}
 
@@ -627,8 +670,8 @@ export const RosterManagerPanel: React.FC<RosterManagerPanelProps> = ({
                   <thead className="bg-[var(--semantic-success-tint)] text-[var(--semantic-success)] border-b border-[var(--semantic-success)]/30">
                     <tr>
                       <th className="py-1.5 px-3 font-medium">NIM</th>
-                      <th className="py-1.5 px-3 font-medium">Nama</th>
-                      <th className="py-1.5 px-3 font-medium">Kata Sandi Sekali Pakai</th>
+                      <th className="py-1.5 px-3 font-medium">{t('rosterManager.otp.colName')}</th>
+                      <th className="py-1.5 px-3 font-medium">{t('rosterManager.otp.colOtp')}</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[var(--semantic-success)]/20">
@@ -645,7 +688,10 @@ export const RosterManagerPanel: React.FC<RosterManagerPanelProps> = ({
                 </table>
                 {issuedPasswords.length > 50 && (
                   <p className="px-3 py-1.5 text-[11px] text-[var(--text-ink-3)] bg-[var(--bg-surface-2)]">
-                    Menampilkan 50 dari {issuedPasswords.length} data. Unduh CSV untuk daftar lengkap.
+                    {t('rosterManager.otp.truncatedHint', {
+                      shown: 50,
+                      total: formatNumber(issuedPasswords.length),
+                    })}
                   </p>
                 )}
               </div>
@@ -656,10 +702,10 @@ export const RosterManagerPanel: React.FC<RosterManagerPanelProps> = ({
             <div className="p-3.5 rounded-lg bg-[var(--semantic-danger-tint)] border border-[var(--semantic-danger)]/30 flex flex-wrap items-center justify-between gap-3">
               <div className="text-xs text-[var(--semantic-danger)]">
                 <p className="font-semibold">
-                  {uncertainRows.length} baris belum memiliki kepastian hasil (timeout / koneksi terputus).
+                  {t('rosterManager.uncertain.heading', { count: uncertainRows.length })}
                 </p>
                 <p className="text-[var(--semantic-danger)] mt-0.5">
-                  Periksa status di server terlebih dahulu agar tidak terjadi duplikasi dan memulihkan sandi yang tertinggal.
+                  {t('rosterManager.uncertain.desc')}
                 </p>
               </div>
               <button
@@ -669,7 +715,7 @@ export const RosterManagerPanel: React.FC<RosterManagerPanelProps> = ({
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-[var(--bg-surface)] border border-[var(--border-strong)] text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] disabled:opacity-50"
               >
                 <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
-                Verifikasi & Coba Ulang
+                {t('rosterManager.uncertain.verifyBtn')}
               </button>
             </div>
           )}
@@ -678,10 +724,10 @@ export const RosterManagerPanel: React.FC<RosterManagerPanelProps> = ({
             <div className="p-3.5 rounded-lg bg-[var(--semantic-warning-tint)] border border-[var(--semantic-warning)]/30 flex flex-wrap items-center justify-between gap-3">
               <div className="text-xs text-[var(--semantic-warning)]">
                 <p className="font-semibold">
-                  {strandedToReissue.length} akun sempat dibuat sebelum koneksi terputus.
+                  {t('rosterManager.stranded.heading', { count: strandedToReissue.length })}
                 </p>
                 <p className="text-[var(--semantic-warning)] mt-0.5">
-                  Terbitkan ulang kata sandi sekali pakai untuk mahasiswa tersebut (hanya tersedia sebelum login pertama).
+                  {t('rosterManager.stranded.desc')}
                 </p>
               </div>
               <button
@@ -691,7 +737,7 @@ export const RosterManagerPanel: React.FC<RosterManagerPanelProps> = ({
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-[var(--semantic-warning-solid)] text-[var(--on-warning-solid)] hover:bg-[var(--semantic-warning-solid-hover)] disabled:opacity-50"
               >
                 <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
-                Terbitkan Ulang Sandi
+                {t('rosterManager.stranded.reissueBtn')}
               </button>
             </div>
           )}
@@ -705,7 +751,7 @@ export const RosterManagerPanel: React.FC<RosterManagerPanelProps> = ({
                 <div className="flex items-center gap-2 text-xs font-semibold text-[var(--semantic-warning)]">
                   <AlertTriangle className="w-4 h-4 shrink-0" aria-hidden="true" />
                   <span>
-                    {failedOrInvalidRows.length} baris gagal atau tidak valid (baris lain yang berhasil tidak akan diulang)
+                    {t('rosterManager.failed.heading', { count: failedOrInvalidRows.length })}
                   </span>
                 </div>
                 <button
@@ -715,13 +761,23 @@ export const RosterManagerPanel: React.FC<RosterManagerPanelProps> = ({
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-[var(--semantic-warning-solid)] text-[var(--on-warning-solid)] hover:bg-[var(--semantic-warning-solid-hover)] disabled:opacity-50"
                 >
                   <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
-                  Coba Ulang Baris Gagal ({failedOrInvalidRows.length})
+                  {t('rosterManager.failed.retryWithCount', {
+                    count: formatNumber(failedOrInvalidRows.length),
+                  })}
                 </button>
               </div>
               <div className="max-h-32 overflow-y-auto space-y-1">
                 {failedOrInvalidRows.map((f, idx) => (
                   <p key={`${f.rowIndex}-${idx}`} className="text-xs text-[var(--text-ink-2)]">
-                    Baris {f.rowIndex} ({f.nim || 'kosong'} · {f.status === 'invalid' ? 'tidak valid' : 'gagal'}): {f.reason}
+                    {t('rosterManager.failed.rowDetail', {
+                      row: f.rowIndex,
+                      nim: f.nim || t('rosterManager.failed.emptyNim'),
+                      status:
+                        f.status === 'invalid'
+                          ? t('rosterManager.failed.statusInvalid')
+                          : t('rosterManager.failed.statusFailed'),
+                      reason: f.reason ?? '',
+                    })}
                   </p>
                 ))}
               </div>
@@ -733,8 +789,13 @@ export const RosterManagerPanel: React.FC<RosterManagerPanelProps> = ({
               {batchProgress
                 ? batchProgress
                 : parsedRowCount > 0
-                ? `${parsedRowCount} baris siap diproses (${Math.ceil(parsedRowCount / ROSTER_BATCH_LIMIT)} batch)`
-                : 'Tempel atau unggah baris mahasiswa'}
+                ? t('rosterManager.bulk.readyCount', {
+                    count: parsedRowCount,
+                    batches: t('rosterManager.bulk.batchCount', {
+                      count: Math.ceil(parsedRowCount / ROSTER_BATCH_LIMIT),
+                    }),
+                  })
+                : t('rosterManager.bulk.emptyHint')}
             </span>
             <button
               type="button"
@@ -748,10 +809,10 @@ export const RosterManagerPanel: React.FC<RosterManagerPanelProps> = ({
                 <UserCheck className="w-3.5 h-3.5" aria-hidden="true" />
               )}
               {bulkBusy
-                ? 'Memproses...'
+                ? t('common.processing')
                 : failedOrInvalidRows.length > 0
-                ? 'Coba Ulang Baris Gagal'
-                : 'Aktifkan Mahasiswa'}
+                ? t('rosterManager.bulk.retryFailedBtn')
+                : t('rosterManager.bulk.activateBtn')}
             </button>
           </div>
         </div>
@@ -769,22 +830,24 @@ export const RosterManagerPanel: React.FC<RosterManagerPanelProps> = ({
                 setRosterSearch(e.target.value);
                 setRosterPage(1);
               }}
-              placeholder="Cari NIM, nama, atau email..."
+              placeholder={t('courseRoster.searchPlaceholder')}
               className="w-full pl-8 pr-3 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-ink)] text-xs focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]/40 focus:border-[var(--brand-action)]"
             />
           </div>
           <div className="flex items-center gap-2 text-xs text-[var(--text-ink-3)]">
             <span>
-              Halaman <strong className="text-[var(--text-ink-2)]">{pagination.page}</strong> dari{' '}
-              <strong className="text-[var(--text-ink-2)]">{pagination.totalPages}</strong> ·{' '}
-              {pagination.total} mahasiswa
+              {t('rosterManager.pagination.pagePrefix')}{' '}
+              <strong className="text-[var(--text-ink-2)]">{formatNumber(pagination.page)}</strong>{' '}
+              {t('rosterManager.pagination.of')}{' '}
+              <strong className="text-[var(--text-ink-2)]">{formatNumber(pagination.totalPages)}</strong> ·{' '}
+              {t('rosterManager.pagination.studentCount', { count: pagination.total })}
             </span>
             <div className="inline-flex items-center gap-1">
               <button
                 type="button"
                 disabled={!pagination.hasPrev || rosterLoading}
                 onClick={() => setRosterPage((p) => Math.max(1, p - 1))}
-                aria-label="Halaman sebelumnya"
+                aria-label={t('rosterManager.pagination.prevAria')}
                 className="p-1.5 rounded-md border border-[var(--border-subtle)] text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)] disabled:opacity-40"
               >
                 <ChevronLeft className="w-3.5 h-3.5" />
@@ -793,7 +856,7 @@ export const RosterManagerPanel: React.FC<RosterManagerPanelProps> = ({
                 type="button"
                 disabled={!pagination.hasNext || rosterLoading}
                 onClick={() => setRosterPage((p) => p + 1)}
-                aria-label="Halaman berikutnya"
+                aria-label={t('rosterManager.pagination.nextAria')}
                 className="p-1.5 rounded-md border border-[var(--border-subtle)] text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)] disabled:opacity-40"
               >
                 <ChevronRight className="w-3.5 h-3.5" />
@@ -804,13 +867,13 @@ export const RosterManagerPanel: React.FC<RosterManagerPanelProps> = ({
 
         {rosterLoading && rosterItems.length === 0 ? (
           <div className="p-4">
-            <LoadingSkeleton variant="list" count={4} label="Memuat daftar mahasiswa..." />
+            <LoadingSkeleton variant="list" count={4} label={t('courseRoster.loadingList')} />
           </div>
         ) : rosterError && rosterItems.length === 0 ? (
           <div className="p-4">
             <ErrorState
               error={rosterError}
-              contextLabel="daftar mahasiswa"
+              contextLabel={t('rosterManager.contextLabel')}
               onRetry={() => loadPaginatedRoster(rosterPage, rosterSearch)}
             />
           </div>
@@ -819,16 +882,16 @@ export const RosterManagerPanel: React.FC<RosterManagerPanelProps> = ({
             <EmptyState
               compact
               icon={Users}
-              title={rosterSearch ? 'Tidak ada mahasiswa yang cocok' : 'Belum ada mahasiswa di roster'}
+              title={rosterSearch ? t('courseRoster.emptyNoMatch') : t('rosterManager.empty.title')}
               description={
                 rosterSearch
-                  ? 'Ubah kata kunci pencarian NIM, nama, atau email.'
-                  : 'Aktifkan akun mahasiswa melalui NIM atau unggah berkas CSV.'
+                  ? t('courseRoster.emptySearchHint')
+                  : t('rosterManager.empty.desc')
               }
               action={
                 rosterSearch
-                  ? { label: 'Reset Pencarian', onClick: () => setRosterSearch('') }
-                  : { label: 'Aktivasi via NIM', onClick: () => setBulkOpen(true) }
+                  ? { label: t('courseRoster.resetSearch'), onClick: () => setRosterSearch('') }
+                  : { label: t('rosterManager.empty.activateAction'), onClick: () => setBulkOpen(true) }
               }
             />
           </div>
@@ -838,12 +901,12 @@ export const RosterManagerPanel: React.FC<RosterManagerPanelProps> = ({
               <thead className="bg-[var(--bg-surface-2)] border-b border-[var(--border-subtle)] text-[var(--text-ink-3)] uppercase tracking-wider text-[11px]">
                 <tr>
                   <th className="py-3 px-4 font-medium">NIM</th>
-                  <th className="py-3 px-4 font-medium">Mahasiswa</th>
-                  <th className="py-3 px-4 font-medium">Status</th>
-                  <th className="py-3 px-4 font-medium">Bahasa</th>
-                  {courseId && <th className="py-3 px-4 font-medium">Rata-rata Kelas</th>}
-                  <th className="py-3 px-4 font-medium">Diaktifkan Oleh</th>
-                  <th className="py-3 px-4 font-medium text-right">Aksi</th>
+                  <th className="py-3 px-4 font-medium">{t('courseRoster.colStudent')}</th>
+                  <th className="py-3 px-4 font-medium">{t('courseRoster.colStatus')}</th>
+                  <th className="py-3 px-4 font-medium">{t('courseRoster.colLanguage')}</th>
+                  {courseId && <th className="py-3 px-4 font-medium">{t('courseRoster.colAverage')}</th>}
+                  <th className="py-3 px-4 font-medium">{t('rosterManager.col.activatedBy')}</th>
+                  <th className="py-3 px-4 font-medium text-right">{t('rosterManager.col.actions')}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[var(--border-subtle)]">
@@ -873,17 +936,17 @@ export const RosterManagerPanel: React.FC<RosterManagerPanelProps> = ({
                               : 'bg-[var(--semantic-success-tint)] text-[var(--semantic-success)] border border-[var(--semantic-success)]/30'
                           }`}
                         >
-                          {isPending ? 'Menunggu Login Pertama' : 'Aktif'}
+                          {isPending ? t('courseRoster.statusPending') : t('courseRoster.statusActive')}
                         </span>
                       </td>
                       <td className="py-3 px-4">
                         <select
-                          aria-label={`Bahasa untuk ${stu.name}`}
+                          aria-label={t('rosterManager.languageSelectAria', { name: stu.name })}
                           value={stu.language}
                           onChange={(e) => handleLanguageChange(stu.id, e.target.value as LanguageCode)}
                           className="px-2 py-1 rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-medium text-[var(--text-ink-2)]"
                         >
-                          <option value="id">Indonesian (ID)</option>
+                          <option value="id">Bahasa Indonesia (ID)</option>
                           <option value="en">English (EN)</option>
                           <option value="de">Deutsch (DE)</option>
                         </select>
@@ -894,15 +957,9 @@ export const RosterManagerPanel: React.FC<RosterManagerPanelProps> = ({
                         </td>
                       )}
                       <td className="py-3 px-4 text-[var(--text-ink-2)]">
-                        <p>{stu.activatedBy ?? 'Administrator'}</p>
+                        <p>{stu.activatedBy ?? t('auth.role.admin')}</p>
                         <p className="text-[11px] text-[var(--text-ink-3)]">
-                          {stu.activatedAt
-                            ? new Date(stu.activatedAt).toLocaleDateString('id-ID', {
-                                month: 'short',
-                                day: 'numeric',
-                                year: 'numeric',
-                              })
-                            : '-'}
+                          {stu.activatedAt ? formatDate(stu.activatedAt) : '-'}
                         </p>
                       </td>
                       <td className="py-3 px-4 text-right">
@@ -911,11 +968,11 @@ export const RosterManagerPanel: React.FC<RosterManagerPanelProps> = ({
                             <button
                               type="button"
                               onClick={() => handleReissueSinglePassword(stu)}
-                              title="Terbitkan ulang kata sandi sekali pakai sebelum login pertama"
+                              title={t('rosterManager.action.reissueOtpTitle')}
                               className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md text-xs font-medium border border-[var(--semantic-warning)]/30 bg-[var(--semantic-warning-tint)] text-[var(--semantic-warning)] whitespace-nowrap"
                             >
                               <RotateCcw className="w-3 h-3" aria-hidden="true" />
-                              Terbitkan OTP
+                              {t('rosterManager.action.issueOtp')}
                             </button>
                           )}
                           <button
@@ -924,7 +981,7 @@ export const RosterManagerPanel: React.FC<RosterManagerPanelProps> = ({
                             className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md text-xs font-medium border border-[var(--border-subtle)] text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)] whitespace-nowrap"
                           >
                             <KeyRound className="w-3.5 h-3.5 text-[var(--brand-text)]" aria-hidden="true" />
-                            Tautan Reset
+                            {t('rosterManager.action.resetLink')}
                           </button>
                         </div>
                       </td>
@@ -951,7 +1008,7 @@ export const RosterManagerPanel: React.FC<RosterManagerPanelProps> = ({
               </div>
               <button
                 type="button"
-                aria-label="Tutup profil mahasiswa"
+                aria-label={t('courseRoster.closeProfile')}
                 onClick={() => setProfileStudent(null)}
                 className="p-1.5 rounded-lg text-[var(--text-ink-3)] hover:bg-[var(--bg-surface-3)]"
               >
@@ -964,34 +1021,35 @@ export const RosterManagerPanel: React.FC<RosterManagerPanelProps> = ({
                   <p className="text-lg font-mono font-semibold text-[var(--text-ink)] tabular-nums">
                     {getCourseStudentAverage(courseId, profileStudent.id, true) ?? '-'}%
                   </p>
-                  <p className="text-[11px] text-[var(--text-ink-3)] mt-0.5">Rata-rata Kelas</p>
+                  <p className="text-[11px] text-[var(--text-ink-3)] mt-0.5">{t('courseRoster.colAverage')}</p>
                 </div>
               )}
               <div className="p-3 rounded-lg bg-[var(--bg-surface-2)] border border-[var(--border-subtle)]">
                 <p className="text-lg font-mono font-semibold text-[var(--text-ink)] tabular-nums">
-                  {profileStudent.practiceSessionsCount}
+                  {formatNumber(profileStudent.practiceSessionsCount)}
                 </p>
-                <p className="text-[11px] text-[var(--text-ink-3)] mt-0.5">Latihan</p>
+                <p className="text-[11px] text-[var(--text-ink-3)] mt-0.5">{t('courseRoster.practice')}</p>
               </div>
               <div className="p-3 rounded-lg bg-[var(--bg-surface-2)] border border-[var(--border-subtle)]">
                 <p className="text-lg font-mono font-semibold text-[var(--text-ink)] tabular-nums">
                   {profileStudent.feedbackUptakeRate}%
                 </p>
-                <p className="text-[11px] text-[var(--text-ink-3)] mt-0.5">Umpan Balik Dibaca</p>
+                <p className="text-[11px] text-[var(--text-ink-3)] mt-0.5">{t('courseRoster.feedbackRead')}</p>
               </div>
             </div>
             <div className="text-xs text-[var(--text-ink-2)] space-y-1">
               <p>
-                <strong>Status Aktivasi:</strong>{' '}
+                <strong>{t('rosterManager.profile.activationStatus')}</strong>{' '}
                 {profileStudent.activationState === 'pending_first_login'
-                  ? 'Menunggu Login Pertama'
-                  : 'Aktif'}
+                  ? t('courseRoster.statusPending')
+                  : t('courseRoster.statusActive')}
               </p>
               <p>
-                <strong>Bahasa Pilihan:</strong> {profileStudent.language.toUpperCase()}
+                <strong>{t('courseRoster.preferredLanguage')}</strong> {profileStudent.language.toUpperCase()}
               </p>
               <p>
-                <strong>Diaktifkan oleh:</strong> {profileStudent.activatedBy ?? 'Administrator'}
+                <strong>{t('rosterManager.profile.activatedBy')}</strong>{' '}
+                {profileStudent.activatedBy ?? t('auth.role.admin')}
               </p>
             </div>
             <div className="flex justify-end gap-2 pt-2">
@@ -1003,14 +1061,14 @@ export const RosterManagerPanel: React.FC<RosterManagerPanelProps> = ({
                 }}
                 className="px-3.5 py-2 rounded-lg text-xs font-medium border border-[var(--border-subtle)] text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)]"
               >
-                Terbitkan Tautan Reset
+                {t('rosterManager.profile.issueResetLink')}
               </button>
               <button
                 type="button"
                 onClick={() => setProfileStudent(null)}
                 className="px-4 py-2 rounded-lg text-xs font-medium bg-[var(--brand-action)] text-white"
               >
-                Selesai
+                {t('common.done')}
               </button>
             </div>
           </div>
