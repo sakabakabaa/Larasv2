@@ -354,7 +354,7 @@ export const CourseAssignmentsTab: React.FC<{ course: Course }> = ({ course }) =
                   <input
                     value={aiTopicPrompt}
                     onChange={(e) => setAiTopicPrompt(e.target.value)}
-                    placeholder="e.g., Regression residuals & diagnostic plots case study"
+                    placeholder="e.g., Schreiben: Eine Einladung formulieren (A2)"
                     className="flex-1 px-3 py-1.5 rounded-lg border border-[var(--brand-action)]/25 bg-[var(--bg-surface)] text-xs"
                   />
                   <button
@@ -380,7 +380,7 @@ export const CourseAssignmentsTab: React.FC<{ course: Course }> = ({ course }) =
                     required
                     value={title}
                     onChange={(e) => setTitle(e.target.value)}
-                    placeholder="Lab 3: Regression Residuals"
+                    placeholder="Übung 3: Nebensätze mit weil & dass"
                     className="w-full px-3 py-2 rounded-lg border border-[var(--border-strong)] text-sm"
                   />
                 </div>

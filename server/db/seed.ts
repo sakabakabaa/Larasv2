@@ -168,7 +168,7 @@ export async function runOneTimeSeedIfEnabled(): Promise<{ seeded: boolean; reas
 
     await tx.insert(s.users).values(seededUsers);
 
-    // 2. Seed courses (owned by Dr. Elena Rostova except HIST 204 owned by Prof. Marcus Vance)
+    // 2. Seed courses (owned by Dr. Elena Rostova except DAF 304 owned by Prof. Marcus Vance)
     const courseOwnerMap: Record<string, string> = {
       'data-101': 'dos-rostova',
       'psyc-215': 'dos-rostova',
@@ -520,10 +520,10 @@ export async function runOneTimeSeedIfEnabled(): Promise<{ seeded: boolean; reas
       {
         id: 'chat-course-data-101',
         kind: 'course',
-        title: 'DATA 101 · Data Science',
-        subtitle: 'Course Group Chat · 7 students',
+        title: 'DAF 101 · Deutsch A1',
+        subtitle: 'Gruppenchat · 7 Mahasiswa',
         courseId: 'data-101',
-        courseCode: 'DATA 101',
+        courseCode: 'DAF 101',
         participantIds: allUserIds,
         updatedAtLabel: 'Today, 09:48',
         updatedAtMs: nowMs - 1000 * 60 * 12,
@@ -532,10 +532,10 @@ export async function runOneTimeSeedIfEnabled(): Promise<{ seeded: boolean; reas
       {
         id: 'chat-course-psyc-215',
         kind: 'course',
-        title: 'PSYC 215 · Cognitive Psych',
-        subtitle: 'Course Group Chat · 7 students',
+        title: 'DAF 215 · Schreiben & Grammatik B1',
+        subtitle: 'Gruppenchat · 7 Mahasiswa',
         courseId: 'psyc-215',
-        courseCode: 'PSYC 215',
+        courseCode: 'DAF 215',
         participantIds: allUserIds,
         updatedAtLabel: 'Yesterday, 16:20',
         updatedAtMs: nowMs - 1000 * 60 * 60 * 14,
@@ -544,10 +544,10 @@ export async function runOneTimeSeedIfEnabled(): Promise<{ seeded: boolean; reas
       {
         id: 'chat-course-hist-204',
         kind: 'course',
-        title: 'HIST 204 · Modern History',
-        subtitle: 'Course Group Chat · 7 students',
+        title: 'DAF 304 · Sprechen & Landeskunde B1/B2',
+        subtitle: 'Gruppenchat · 7 Mahasiswa',
         courseId: 'hist-204',
-        courseCode: 'HIST 204',
+        courseCode: 'DAF 304',
         participantIds: allUserIds,
         updatedAtLabel: 'Yesterday, 11:05',
         updatedAtMs: nowMs - 1000 * 60 * 60 * 20,
@@ -557,9 +557,9 @@ export async function runOneTimeSeedIfEnabled(): Promise<{ seeded: boolean; reas
         id: 'chat-dm-stu-maya',
         kind: 'dm',
         title: 'Maya Chen',
-        subtitle: 'NIM 230610042 · DATA 101',
+        subtitle: 'NIM 230610042 · DAF 101',
         courseId: 'data-101',
-        courseCode: 'DATA 101',
+        courseCode: 'DAF 101',
         studentId: 'stu-maya',
         studentNim: '230610042',
         participantIds: ['dos-rostova', 'stu-maya'],
@@ -590,7 +590,7 @@ export async function runOneTimeSeedIfEnabled(): Promise<{ seeded: boolean; reas
         senderId: 'dos-rostova',
         senderName: 'Dr. Elena Rostova',
         senderRole: 'dosen',
-        body: 'Morning everyone! The cleaned survey CSV for today’s workshop is live in Files. Drop any quick questions right here.',
+        body: 'Guten Morgen! Daftar kosakata Am Bahnhof (bahnhof-wortschatz-a1.csv) sudah tersedia di Berkas. Silakan tanya di sini kalau ada kendala.',
         createdAtLabel: 'Today, 09:40',
       },
       {
@@ -599,7 +599,7 @@ export async function runOneTimeSeedIfEnabled(): Promise<{ seeded: boolean; reas
         senderId: 'stu-sofia',
         senderName: 'Sofia Alvarez',
         senderRole: 'mahasiswa',
-        body: 'Got it, thanks Prof! Should we normalize income before or after splitting train/test?',
+        body: 'Danke, Frau Dr. Rostova! Untuk kalimat dengan modalverb „müssen“, apakah „umsteigen“ tetap ditulis di paling akhir tanpa dipisah?',
         createdAtLabel: 'Today, 09:46',
       },
       {
@@ -608,7 +608,7 @@ export async function runOneTimeSeedIfEnabled(): Promise<{ seeded: boolean; reas
         senderId: 'dos-rostova',
         senderName: 'Dr. Elena Rostova',
         senderRole: 'dosen',
-        body: 'Always fit the scaler on the training split only, then transform test so there is zero leakage.',
+        body: 'Betul sekali, Sofia! Jika ada modalverb („Ich muss in Mannheim umsteigen“), „umsteigen“ tetap berbentuk infinitiv utuh di akhir kalimat.',
         createdAtLabel: 'Today, 09:48',
       },
       {
@@ -617,7 +617,7 @@ export async function runOneTimeSeedIfEnabled(): Promise<{ seeded: boolean; reas
         senderId: 'dos-rostova',
         senderName: 'Dr. Elena Rostova',
         senderRole: 'dosen',
-        body: 'Reminder: bring your Stroop timing sheet for tomorrow’s seminar discussion.',
+        body: 'Pengingat: siapkan lembar latihan Textkorrektur B1 (Nebensätze mit weil/dass) untuk diskusi seminar besok.',
         createdAtLabel: 'Yesterday, 16:20',
       },
       {
@@ -626,7 +626,7 @@ export async function runOneTimeSeedIfEnabled(): Promise<{ seeded: boolean; reas
         senderId: 'dos-vance',
         senderName: 'Prof. Marcus Vance',
         senderRole: 'dosen',
-        body: 'Primary source archive links are posted inside Week 5 Lessons.',
+        body: 'Teks bacaan DACH (Verkehrswende Berlin & Wien B2) sudah diunggah di menu Materi.',
         createdAtLabel: 'Yesterday, 11:05',
       },
       {
@@ -635,7 +635,7 @@ export async function runOneTimeSeedIfEnabled(): Promise<{ seeded: boolean; reas
         senderId: 'stu-maya',
         senderName: 'Maya Chen',
         senderRole: 'mahasiswa',
-        body: 'Hi Dr. Rostova, quick question on the Data Cleaning Lab — can I attach my notebook plot as a PNG screenshot?',
+        body: 'Halo Dr. Rostova, untuk tugas Schreiben Am Bahnhof, bolehkah saya melampirkan catatan kosakata PDF beserta jawaban teks saya?',
         createdAtLabel: 'Today, 09:52',
       },
       {
@@ -644,7 +644,7 @@ export async function runOneTimeSeedIfEnabled(): Promise<{ seeded: boolean; reas
         senderId: 'stu-ethan',
         senderName: 'Ethan Brooks (230610089)',
         senderRole: 'guest',
-        body: 'Hello, I forgot my initial password before setting a recovery email. Could I get a one-time reset link?',
+        body: 'Halo, saya lupa kata sandi awal sebelum sempat mengatur email pemulihan. Bisakah saya mendapatkan tautan reset sekali pakai?',
         createdAtLabel: 'Today, 09:15',
       },
     ]);
@@ -695,7 +695,7 @@ export async function runOneTimeSeedIfEnabled(): Promise<{ seeded: boolean; reas
         actorName: 'Dr. Elena Rostova',
         actorRole: 'dosen',
         action: 'Bulk NIM Activation',
-        target: 'DATA 101 (7 students)',
+        target: 'DAF 101 (7 students)',
         targetId: 'data-101',
         details: 'Activated 7 student accounts via CSV roster upload (0 failed).',
       },
@@ -706,7 +706,7 @@ export async function runOneTimeSeedIfEnabled(): Promise<{ seeded: boolean; reas
         actorName: 'Dr. Elena Rostova',
         actorRole: 'dosen',
         action: 'Released Grade Batch',
-        target: 'HIST 204 · Global Trade Response',
+        target: 'DAF 304 · Leseverstehen & Stellungnahme (B1)',
         targetId: 'hist-204',
         details: 'Published 6 graded submissions to students.',
       },
@@ -717,7 +717,7 @@ export async function runOneTimeSeedIfEnabled(): Promise<{ seeded: boolean; reas
         actorName: 'Dr. Elena Rostova',
         actorRole: 'dosen',
         action: 'Approved AI Draft Evaluation',
-        target: 'Maya Chen · Consumer Choice Problem Set',
+        target: 'Maya Chen · Perfekt-Übung: Mein letztes Wochenende (A2)',
         targetId: 'stu-maya',
         details: 'Reviewed rubric scores and edited instructor feedback before publishing.',
       },

@@ -266,26 +266,26 @@ export function createDefaultElement(
     case 'gap_fill':
       return {
         ...base,
-        title: 'Complete the Statement',
-        instruction: 'Fill in each blank with the most accurate term.',
-        gapTemplate: 'A reliable model balances ___ with ___ when generalizing to unseen data.',
-        gapAnswers: ['bias', 'variance'],
+        title: 'Lückentext ergänzen',
+        instruction: 'Fill in each blank with the correct German word.',
+        gapTemplate: 'Ich ___ aus Indonesien und ___ Deutsch an der Universität.',
+        gapAnswers: ['komme', 'lerne'],
       };
     case 'sort_list':
       return {
         ...base,
-        title: 'Order the Workflow',
-        instruction: 'Move the steps into the correct sequence from first to last.',
-        sortItems: ['Collect & inspect data', 'Clean missing values', 'Train & validate model'],
+        title: 'Sätze oder Dialog ordnen',
+        instruction: 'Move the dialogue steps into the correct sequence from first to last.',
+        sortItems: ['Guten Tag! Wie heißen Sie?', 'Ich heiße Maya. Und Sie?', 'Freut mich, Maya!'],
       };
     case 'pair_match':
       return {
         ...base,
-        title: 'Match Terms & Definitions',
-        instruction: 'Pair each concept on the left with its matching explanation.',
+        title: 'Wortschatz zuordnen',
+        instruction: 'Pair each German word on the left with its matching Indonesian meaning.',
         pairs: [
-          { left: 'Precision', right: 'Share of positive predictions that are correct' },
-          { left: 'Recall', right: 'Share of actual positives successfully detected' },
+          { left: 'der Bahnhof', right: 'Stasiun kereta api' },
+          { left: 'die Fahrkarte', right: 'Tiket perjalanan' },
         ],
       };
     case 'writing':

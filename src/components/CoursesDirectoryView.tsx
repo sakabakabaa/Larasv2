@@ -12,22 +12,22 @@ import {
 
 const COVER_CHOICES = [
   {
-    label: 'Data & Analytics',
+    label: 'Deutsch A1 (Grundstufe)',
     src: '/src/assets/images/course_data_science_1795599364191.jpg',
     color: '#b3261e',
   },
   {
-    label: 'Humanities',
+    label: 'Landeskunde & B2',
     src: '/src/assets/images/course_world_history_1795599367208.jpg',
     color: '#0F766E',
   },
   {
-    label: 'Cognitive Science',
+    label: 'Grammatik B1',
     src: '/src/assets/images/course_cognitive_psych_1795599365887.jpg',
     color: '#8B5CF6',
   },
   {
-    label: 'Economics',
+    label: 'Alltag & Beruf A2',
     src: '/src/assets/images/course_microeconomics_1795599370256.jpg',
     color: '#F59E0B',
   },
@@ -412,7 +412,7 @@ export const CoursesDirectoryView: React.FC<{ initialShowCalendar?: boolean }> =
                     required
                     value={code}
                     onChange={(e) => setCode(e.target.value)}
-                    placeholder="CS 202"
+                    placeholder="DAF 202"
                     className="w-full px-3.5 py-2.5 rounded-xl bg-[var(--bg-canvas)] text-sm focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]/40"
                   />
                 </div>
@@ -424,7 +424,7 @@ export const CoursesDirectoryView: React.FC<{ initialShowCalendar?: boolean }> =
                     required
                     value={title}
                     onChange={(e) => setTitle(e.target.value)}
-                    placeholder="Applied Machine Learning"
+                    placeholder="Deutsch A2 – Konversation"
                     className="w-full px-3.5 py-2.5 rounded-xl bg-[var(--bg-canvas)] text-sm focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]/40"
                   />
                 </div>

@@ -713,7 +713,7 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
                     value={importSyllabusText}
                     onChange={(e) => setImportSyllabusText(e.target.value)}
                     placeholder={
-                      'Logistic Regression | Classification & evaluation metrics | Lab Quiz\nModel Ethics | Bias auditing and fairness'
+                      'Einkaufen & Dativ | Artikel, Mengenangaben & Dialog | Grammatik-Quiz\nGesundheit & Arzttermin | Modalverben & Körperteile'
                     }
                     className="w-full px-3.5 py-2.5 rounded-xl bg-[var(--bg-surface)] text-xs font-mono"
                   />
@@ -1142,7 +1142,7 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
                   required
                   value={newLessonTitle}
                   onChange={(e) => setNewLessonTitle(e.target.value)}
-                  placeholder="Introduction to Cross-Validation"
+                  placeholder="Perfekt mit haben und sein (A2)"
                   className="w-full px-3.5 py-2.5 rounded-xl bg-[var(--bg-canvas)] text-sm focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]/40"
                 />
               </div>
@@ -1193,7 +1193,7 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
                 <input
                   value={newLessonTopic}
                   onChange={(e) => setNewLessonTopic(e.target.value)}
-                  placeholder="Model Evaluation"
+                  placeholder="Grammatik A2"
                   className="w-full px-3.5 py-2.5 rounded-xl bg-[var(--bg-canvas)] text-sm"
                 />
               </div>

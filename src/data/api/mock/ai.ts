@@ -134,23 +134,23 @@ export function createMockAiApi(store: MockStore): AiApi {
         if (payload.toolAction === 'draft_assignment') {
           return {
             output: JSON.stringify({
-              title: 'Applied Practice Draft (Mock AI)',
-              brief: 'Review the attached course readings and submit a structured response.',
-              instructions: ['Read the attached reference file.', 'Address each rubric criterion clearly.'],
+              title: 'Schreiben & Grammatik Übung (Mock AI)',
+              brief: 'Pelajari bahan bacaan bahasa Jerman di kelas lalu tulis jawaban singkat sesuai rubrik.',
+              instructions: ['Baca materi referensi pada berkas kelas.', 'Perhatikan struktur kalimat dan kriteria rubrik.'],
               rubric: [
                 {
-                  title: 'Conceptual Accuracy',
+                  title: 'Grammatik & Satzbau',
                   maxPoints: 50,
-                  exemplary: 'Clear and complete explanation',
-                  proficient: 'Mostly accurate explanation',
-                  developing: 'Needs deeper analysis',
+                  exemplary: 'Konjugasi verba, kasus, dan posisi kata tepat',
+                  proficient: 'Sebagian besar struktur kalimat akurat',
+                  developing: 'Masih ada kesalahan tata bahasa yang mengganggu makna',
                 },
                 {
-                  title: 'Evidence & Examples',
+                  title: 'Aufgabenerfüllung & Wortschatz',
                   maxPoints: 50,
-                  exemplary: 'Cites specific examples from course files',
-                  proficient: 'Includes relevant examples',
-                  developing: 'Missing concrete examples',
+                  exemplary: 'Semua poin terjawab dengan kosakata yang tepat',
+                  proficient: 'Poin utama terjawab dengan kosakata memadai',
+                  developing: 'Kurang contoh atau poin tugas terlewat',
                 },
               ],
             }),
@@ -178,14 +178,14 @@ export function createMockAiApi(store: MockStore): AiApi {
         const outputObj = {
           suggestedScore: Math.round(maxPoints * 0.85),
           summaryFeedback: `Mock AI evaluation draft for ${asg?.title ?? 'assignment'}.`,
-          strengths: ['Clear structure', 'Addresses the main prompt'],
-          improvements: ['Add one more supporting example'],
+          strengths: ['Struktur kalimat jelas', 'Menjawab seluruh poin instruksi'],
+          improvements: ['Periksa kembali artikel dan huruf kapital pada nomina Jerman'],
           annotations: [],
           findings: [
             {
               id: `fnd-mock-${Date.now().toString(36)}-1`,
               quote: (sub?.textResponse ?? '').slice(0, 60) || 'Paragraph 1',
-              comment: 'Argument is clear, consider adding quantitative evidence.',
+              comment: 'Struktur kalimat sudah jelas; perhatikan posisi verba dan kasus kata benda.',
               severity: 'minor' as const,
               status: 'pending' as const,
             },
@@ -223,8 +223,8 @@ export function createMockAiApi(store: MockStore): AiApi {
         return {
           output:
             payload.mode === 'rps'
-              ? 'Mock AI RPS suggestion: add a formative check-in in Week 5 and align CPL-1 with the midterm project.'
-              : 'Mock AI file suggestion: turn key definitions in this file into a 3-question warm-up quiz.',
+              ? 'Mock AI RPS suggestion: add a formative Grammatik check-in in Week 5 and align CPL-1 with the A1/B1 writing project.'
+              : 'Mock AI file suggestion: turn key German vocabulary and Redemittel in this file into a 3-question warm-up quiz.',
           sources,
         };
       });
@@ -240,13 +240,17 @@ export function createMockAiApi(store: MockStore): AiApi {
         if (payload.mode === 'generate_quiz') {
           return {
             output: JSON.stringify({
-              title: `${course?.code ?? 'Course'} Practice Quiz`,
+              title: `${course?.code ?? 'Course'} Übungsquiz`,
               questions: [
                 {
-                  question: 'Which approach best validates generalization on imbalanced data?',
-                  options: ['Stratified K-Fold', 'Single random split', 'Training on test set'],
+                  question: 'Welcher Satz zeigt die richtige Wortstellung nach einem Modalverb (A1)?',
+                  options: [
+                    'Ich muss eine Fahrkarte am Schalter kaufen.',
+                    'Ich muss kaufen eine Fahrkarte am Schalter.',
+                    'Ich eine Fahrkarte am Schalter muss kaufen.',
+                  ],
                   correctIndex: 0,
-                  explanation: 'Stratified K-Fold preserves class proportions across folds.',
+                  explanation: 'Pada Satzklammer, modalverb (muss) berada di posisi ke-2 dan infinitiv (kaufen) di akhir kalimat.',
                 },
               ],
             }),

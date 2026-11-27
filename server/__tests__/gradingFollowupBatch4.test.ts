@@ -220,7 +220,7 @@ test('Item 9: client mock API enforces server grading rules and resubmit clearin
     improvements: [],
     annotations: [],
     findings: [
-      { id: 'mf-1', quote: 'Poisson', comment: 'Pending finding', severity: 'minor', status: 'pending' },
+      { id: 'mf-1', quote: 'Artikel im Nominativ', comment: 'Pending finding', severity: 'minor', status: 'pending' },
     ],
     approved: false,
     missedErrors: [],
@@ -267,7 +267,7 @@ test('Item 9: client mock API enforces server grading rules and resubmit clearin
   // Valid annotation + approve finding + release + override work
   const goodAnn = await mock.grading.addAnnotation(
     subForRelease.id,
-    { quote: 'Poisson', comment: 'Good explanation', severity: 'positive' },
+    { quote: 'Artikel im Nominativ', comment: 'Good explanation', severity: 'positive' },
     'req-b4-mock-4c'
   );
   assert.equal(goodAnn.ok, true);

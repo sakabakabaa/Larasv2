@@ -258,4 +258,6 @@ Spec: [ADMIN-ROLE-PLAN.md](ADMIN-ROLE-PLAN.md)
 - [x] Migration `0012` (`error_events`), central Express error capture with `X-Request-Id` and PII/secret scrubbing, AI failure capture, and rate-limited `POST /api/telemetry/client-error`
 - [x] `Galat` CRM view, error-to-ticket/user linking, client error reporter + React ErrorBoundary, and dashboard 24h error / AI failure KPIs (`AdminErrorsView`, `errorReporter`, `AdminOverviewView`, User 360 `recentErrors`, and ticket `linkedErrors`)
 
+## Demo content
 
+- [x] Demo/seed data is German language learning (DaF) content like original Laras

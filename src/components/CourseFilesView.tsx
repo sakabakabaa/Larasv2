@@ -945,7 +945,7 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
                   autoFocus
                   value={newFolderName}
                   onChange={(e) => setNewFolderName(e.target.value)}
-                  placeholder="New folder name (e.g., Week 5 · Regression Slides)"
+                  placeholder="New folder name (e.g., Woche 5 · Wortschatz & Folien)"
                   className="flex-1 px-2.5 py-1 rounded-md border border-[var(--brand-action)]/25 bg-[var(--bg-surface)] text-xs text-[var(--text-ink)] focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]/40"
                 />
                 <button
@@ -2405,7 +2405,7 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
                       setUploadName(e.target.value);
                       setUploadKind(detectFileKind(e.target.value));
                     }}
-                    placeholder="Week5-Regression-Notes.pdf"
+                    placeholder="Woche5-Grammatik-Notizen.pdf"
                     className="w-full px-3 py-2 rounded-lg border border-[var(--border-strong)] text-xs"
                   />
                 </div>

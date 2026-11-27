@@ -70,7 +70,7 @@ export const CourseLiveTab: React.FC<{ course: Course }> = ({ course }) => {
               required
               value={title}
               onChange={(e) => setTitle(e.target.value)}
-              placeholder="Week 5 · Regression Diagnostics Workshop"
+              placeholder="Woche 5 · Hörverstehen & Dialog am Bahnhof"
               className="w-full px-3 py-2 rounded-lg border border-[var(--border-strong)] text-sm"
             />
           </div>
