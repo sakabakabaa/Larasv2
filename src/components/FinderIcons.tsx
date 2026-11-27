@@ -1,14 +1,35 @@
 import React from 'react';
 import { CourseFileKind, FileTagColor } from '../types/lms';
+import type { TKey } from '../i18n';
 
-export const FINDER_TAGS: { color: FileTagColor; label: string; dotClass: string }[] = [
-  { color: 'red', label: 'Exam', dotClass: 'bg-[var(--semantic-danger-solid)]' },
-  { color: 'orange', label: 'Draft', dotClass: 'bg-[var(--brand-500)]' },
-  { color: 'yellow', label: 'Review', dotClass: 'bg-[var(--semantic-warning)]' },
-  { color: 'green', label: 'Published', dotClass: 'bg-[var(--semantic-success)]' },
-  { color: 'blue', label: 'Lecture', dotClass: 'bg-[var(--semantic-info)]' },
-  { color: 'purple', label: 'Dataset', dotClass: 'bg-[var(--semantic-accent)]' },
+export const FINDER_TAGS: { color: FileTagColor; labelKey: TKey; dotClass: string }[] = [
+  { color: 'red', labelKey: 'files.tag.exam', dotClass: 'bg-[var(--semantic-danger-solid)]' },
+  { color: 'orange', labelKey: 'files.tag.draft', dotClass: 'bg-[var(--brand-500)]' },
+  { color: 'yellow', labelKey: 'files.tag.review', dotClass: 'bg-[var(--semantic-warning)]' },
+  { color: 'green', labelKey: 'files.tag.published', dotClass: 'bg-[var(--semantic-success)]' },
+  { color: 'blue', labelKey: 'files.tag.lecture', dotClass: 'bg-[var(--semantic-info)]' },
+  { color: 'purple', labelKey: 'files.tag.dataset', dotClass: 'bg-[var(--semantic-accent)]' },
 ];
+
+/** Short kind label (filters, pickers, table column). */
+export const FILE_KIND_LABEL_KEYS: Record<CourseFileKind, TKey> = {
+  pdf: 'files.kind.pdf',
+  doc: 'files.kind.doc',
+  slides: 'files.kind.slides',
+  dataset: 'files.kind.dataset',
+  image: 'files.kind.image',
+  audio: 'files.kind.audio',
+};
+
+/** Longer kind label used in the mobile info sheet. */
+export const FILE_KIND_DETAIL_LABEL_KEYS: Record<CourseFileKind, TKey> = {
+  pdf: 'files.kindDetail.pdf',
+  doc: 'files.kindDetail.doc',
+  slides: 'files.kindDetail.slides',
+  dataset: 'files.kindDetail.dataset',
+  image: 'files.kindDetail.image',
+  audio: 'files.kindDetail.audio',
+};
 
 export function getTagMeta(color: FileTagColor) {
   return FINDER_TAGS.find((t) => t.color === color) ?? FINDER_TAGS[4];

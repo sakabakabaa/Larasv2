@@ -33,7 +33,8 @@ import {
   CourseFolder,
   FileTagColor,
 } from '../types/lms';
-import { FINDER_TAGS, getTagMeta, MacFileIcon, MacFolderIcon } from './FinderIcons';
+import { FILE_KIND_DETAIL_LABEL_KEYS, FINDER_TAGS, getTagMeta, MacFileIcon, MacFolderIcon } from './FinderIcons';
+import { useT, type TKey } from '../i18n';
 import { EmptyState, ErrorState, LoadingSkeleton } from './states';
 
 export type MobileFinderSortKey = 'name' | 'date' | 'size' | 'kind';
@@ -94,31 +95,22 @@ type MobilePane = 'locations' | 'list';
 type PreviewTab = 'pratinjau' | 'versi' | 'info';
 type RowDensity = 'normal' | 'compact';
 
-const FILE_KIND_OPTIONS: { id: 'all' | CourseFileKind; label: string }[] = [
-  { id: 'all', label: 'Semua jenis' },
-  { id: 'pdf', label: 'PDF' },
-  { id: 'doc', label: 'Dokumen' },
-  { id: 'slides', label: 'Slide' },
-  { id: 'dataset', label: 'Dataset' },
-  { id: 'image', label: 'Gambar' },
-  { id: 'audio', label: 'Audio' },
+const FILE_KIND_OPTIONS: { id: 'all' | CourseFileKind; labelKey: TKey }[] = [
+  { id: 'all', labelKey: 'files.filter.allKinds' },
+  { id: 'pdf', labelKey: 'files.kind.pdf' },
+  { id: 'doc', labelKey: 'files.kind.doc' },
+  { id: 'slides', labelKey: 'files.kind.slides' },
+  { id: 'dataset', labelKey: 'files.kind.dataset' },
+  { id: 'image', labelKey: 'files.kind.image' },
+  { id: 'audio', labelKey: 'files.kind.audio' },
 ];
 
-const SORT_OPTIONS: { key: MobileFinderSortKey; label: string }[] = [
-  { key: 'name', label: 'Nama' },
-  { key: 'date', label: 'Tanggal' },
-  { key: 'size', label: 'Ukuran' },
-  { key: 'kind', label: 'Jenis' },
+const SORT_OPTIONS: { key: MobileFinderSortKey; labelKey: TKey }[] = [
+  { key: 'name', labelKey: 'files.col.name' },
+  { key: 'date', labelKey: 'files.col.date' },
+  { key: 'size', labelKey: 'files.col.size' },
+  { key: 'kind', labelKey: 'files.col.kind' },
 ];
-
-const KIND_LABELS: Record<CourseFileKind, string> = {
-  pdf: 'Dokumen PDF',
-  doc: 'Dokumen',
-  slides: 'Presentasi',
-  dataset: 'Dataset',
-  image: 'Gambar',
-  audio: 'Audio',
-};
 
 function detectFileKind(fileName: string): CourseFileKind {
   const lower = fileName.toLowerCase();
@@ -200,6 +192,8 @@ export const CourseFilesMobile: React.FC<CourseFilesMobileProps> = ({
     restoreFileVersion,
     toggleFileAIContext,
   } = useLMS();
+
+  const t = useT();
 
   const isLecturer = role === 'dosen';
 
@@ -330,28 +324,28 @@ export const CourseFilesMobile: React.FC<CourseFilesMobileProps> = ({
 
   const locationTitle = useMemo(() => {
     if (currentFolderId) {
-      return folders.find((f) => f.id === currentFolderId)?.name ?? 'Folder';
+      return folders.find((f) => f.id === currentFolderId)?.name ?? t('files.kind.folder');
     }
-    if (location.kind === 'all') return 'Semua Berkas';
-    if (location.kind === 'recents') return 'Terbaru';
-    if (location.kind === 'starred') return 'Berbintang';
-    if (location.kind === 'ai_context') return 'Konteks AI';
-    if (location.kind === 'trash') return 'Sampah';
-    if (location.kind === 'tag') return `Tag ${getTagMeta(location.tag).label}`;
+    if (location.kind === 'all') return t('files.location.all');
+    if (location.kind === 'recents') return t('files.location.recents');
+    if (location.kind === 'starred') return t('files.location.starred');
+    if (location.kind === 'ai_context') return t('files.location.aiContext');
+    if (location.kind === 'trash') return t('files.location.trash');
+    if (location.kind === 'tag') return t('files.location.tag', { name: t(getTagMeta(location.tag).labelKey) });
     const c = courses.find((cr) => cr.id === location.courseId);
-    return c ? c.code : 'Mata Kuliah';
-  }, [currentFolderId, folders, location, courses]);
+    return c ? c.code : t('files.location.course');
+  }, [currentFolderId, folders, location, courses, t]);
 
   const rootCrumbLabel = useMemo(() => {
-    if (location.kind === 'all') return 'Semua Berkas';
-    if (location.kind === 'recents') return 'Terbaru';
-    if (location.kind === 'starred') return 'Berbintang';
-    if (location.kind === 'ai_context') return 'Konteks AI';
-    if (location.kind === 'trash') return 'Sampah';
-    if (location.kind === 'tag') return getTagMeta(location.tag).label;
+    if (location.kind === 'all') return t('files.location.all');
+    if (location.kind === 'recents') return t('files.location.recents');
+    if (location.kind === 'starred') return t('files.location.starred');
+    if (location.kind === 'ai_context') return t('files.location.aiContext');
+    if (location.kind === 'trash') return t('files.location.trash');
+    if (location.kind === 'tag') return t(getTagMeta(location.tag).labelKey);
     const c = courses.find((cr) => cr.id === location.courseId);
-    return c ? c.code : 'Kelas';
-  }, [location, courses]);
+    return c ? c.code : t('files.location.course');
+  }, [location, courses, t]);
 
   const openLocationScreen = (loc: MobileFinderLocation) => {
     onSelectLocation(loc, null);
@@ -556,9 +550,9 @@ export const CourseFilesMobile: React.FC<CourseFilesMobileProps> = ({
     return (
       <div className={wrapperClass}>
         <div className="mb-3">
-          <h1 className="text-lg font-bold text-[var(--text-ink)]">Berkas</h1>
+          <h1 className="text-lg font-bold text-[var(--text-ink)]">{t('files.title')}</h1>
         </div>
-        <LoadingSkeleton variant="list" count={5} label="Memuat berkas..." />
+        <LoadingSkeleton variant="list" count={5} label={t('files.loading')} />
       </div>
     );
   }
@@ -567,11 +561,11 @@ export const CourseFilesMobile: React.FC<CourseFilesMobileProps> = ({
     return (
       <div className={wrapperClass}>
         <div className="mb-3">
-          <h1 className="text-lg font-bold text-[var(--text-ink)]">Berkas</h1>
+          <h1 className="text-lg font-bold text-[var(--text-ink)]">{t('files.title')}</h1>
         </div>
         <ErrorState
           error={workspaceError}
-          contextLabel="daftar berkas"
+          contextLabel={t('files.list.label')}
           onRetry={() => refreshWorkspace()}
         />
       </div>
@@ -587,9 +581,9 @@ export const CourseFilesMobile: React.FC<CourseFilesMobileProps> = ({
         <div className="space-y-5">
           <div className="flex items-center justify-between gap-2">
             <div>
-              <h1 className="text-xl font-bold text-[var(--text-ink)] tracking-tight">Berkas</h1>
+              <h1 className="text-xl font-bold text-[var(--text-ink)] tracking-tight">{t('files.title')}</h1>
               <p className="text-xs text-[var(--text-ink-3)] mt-0.5 tabular-nums">
-                {activeFilesAll.length} berkas · {aiActiveCount} dalam Konteks AI
+                {t('files.mobile.summary', { files: t('files.fileCount', { count: activeFilesAll.length }), ai: aiActiveCount })}
               </p>
             </div>
           </div>
@@ -610,44 +604,44 @@ export const CourseFilesMobile: React.FC<CourseFilesMobileProps> = ({
                   setPane('list');
                 }
               }}
-              placeholder="Cari berkas…"
-              aria-label="Cari berkas"
+              placeholder={t('files.search.placeholder')}
+              aria-label={t('files.search.label')}
               className={`w-full min-h-[44px] pl-10 pr-4 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-sm text-[var(--text-ink)] placeholder:text-[var(--text-ink-3)] ${FOCUS_RING}`}
             />
           </div>
 
           {/* Primary Locations */}
-          <section aria-label="Lokasi utama" className="space-y-1.5">
-            <h2 className="px-1 text-xs font-semibold text-[var(--text-ink-3)]">Lokasi</h2>
+          <section aria-label={t('files.location.primary')} className="space-y-1.5">
+            <h2 className="px-1 text-xs font-semibold text-[var(--text-ink-3)]">{t('files.location.heading')}</h2>
             <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl divide-y divide-[var(--border-subtle)] overflow-hidden">
               <LocationRow
                 icon={<HardDrive className="w-5 h-5 text-[var(--brand-text)]" aria-hidden="true" />}
-                label="Semua Berkas"
+                label={t('files.location.all')}
                 count={activeFilesAll.length}
                 onClick={() => openLocationScreen({ kind: 'all' })}
               />
               <LocationRow
                 icon={<Clock className="w-5 h-5 text-[var(--semantic-info)]" aria-hidden="true" />}
-                label="Terbaru"
+                label={t('files.location.recents')}
                 count={activeFilesAll.length}
                 onClick={() => openLocationScreen({ kind: 'recents' })}
               />
               <LocationRow
                 icon={<Star className="w-5 h-5 text-[var(--semantic-warning)]" aria-hidden="true" />}
-                label="Berbintang"
+                label={t('files.location.starred')}
                 count={starredCount}
                 onClick={() => openLocationScreen({ kind: 'starred' })}
               />
               <LocationRow
                 icon={<Sparkles className="w-5 h-5 text-[var(--semantic-success)]" aria-hidden="true" />}
-                label="Konteks AI"
+                label={t('files.location.aiContext')}
                 count={aiActiveCount}
                 onClick={() => openLocationScreen({ kind: 'ai_context' })}
               />
               {isLecturer && (
                 <LocationRow
                   icon={<Trash2 className="w-5 h-5 text-[var(--text-ink-3)]" aria-hidden="true" />}
-                  label="Sampah"
+                  label={t('files.location.trash')}
                   count={trashCount}
                   onClick={() => openLocationScreen({ kind: 'trash' })}
                 />
@@ -656,8 +650,8 @@ export const CourseFilesMobile: React.FC<CourseFilesMobileProps> = ({
           </section>
 
           {/* Courses Section */}
-          <section aria-label="Mata kuliah" className="space-y-1.5">
-            <h2 className="px-1 text-xs font-semibold text-[var(--text-ink-3)]">Mata Kuliah</h2>
+          <section aria-label={t('files.location.courses')} className="space-y-1.5">
+            <h2 className="px-1 text-xs font-semibold text-[var(--text-ink-3)]">{t('files.location.courses')}</h2>
             <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl divide-y divide-[var(--border-subtle)] overflow-hidden">
               {courses.map((course) => {
                 const count = files.filter((f) => f.courseId === course.id && !f.trashed).length;
@@ -682,8 +676,8 @@ export const CourseFilesMobile: React.FC<CourseFilesMobileProps> = ({
           </section>
 
           {/* Tags Section */}
-          <section aria-label="Tag" className="space-y-1.5">
-            <h2 className="px-1 text-xs font-semibold text-[var(--text-ink-3)]">Tag</h2>
+          <section aria-label={t('files.tags.title')} className="space-y-1.5">
+            <h2 className="px-1 text-xs font-semibold text-[var(--text-ink-3)]">{t('files.tags.title')}</h2>
             <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl divide-y divide-[var(--border-subtle)] overflow-hidden">
               {FINDER_TAGS.map((tag) => {
                 const count = activeFilesAll.filter((f) => f.tags?.includes(tag.color)).length;
@@ -691,7 +685,7 @@ export const CourseFilesMobile: React.FC<CourseFilesMobileProps> = ({
                   <LocationRow
                     key={tag.color}
                     icon={<span className={`w-3 h-3 rounded-full ${tag.dotClass} shrink-0`} aria-hidden="true" />}
-                    label={tag.label}
+                    label={t(tag.labelKey)}
                     count={count}
                     onClick={() => openLocationScreen({ kind: 'tag', tag: tag.color })}
                   />
@@ -712,13 +706,13 @@ export const CourseFilesMobile: React.FC<CourseFilesMobileProps> = ({
                 <button
                   type="button"
                   onClick={() => setSelectedFileIds(new Set())}
-                  aria-label="Batalkan pilihan"
+                  aria-label={t('files.select.clear')}
                   className={`min-w-[44px] min-h-[44px] rounded-xl inline-flex items-center justify-center text-[var(--text-ink)] hover:bg-[var(--bg-surface)]/70 ${FOCUS_RING}`}
                 >
                   <X className="w-5 h-5" aria-hidden="true" />
                 </button>
                 <span className="text-sm font-semibold text-[var(--text-ink)] tabular-nums truncate">
-                  {selectedFileIds.size} dipilih
+                  {t('files.select.count', { count: selectedFileIds.size })}
                 </span>
               </div>
               <button
@@ -732,7 +726,7 @@ export const CourseFilesMobile: React.FC<CourseFilesMobileProps> = ({
                 }}
                 className={`min-h-[44px] px-3 rounded-xl text-xs font-semibold text-[var(--brand-text)] hover:bg-[var(--bg-surface)]/70 whitespace-nowrap ${FOCUS_RING}`}
               >
-                {selectedFileIds.size === displayedFiles.length ? 'Batal semua' : 'Pilih semua'}
+                {selectedFileIds.size === displayedFiles.length ? t('files.select.none') : t('files.select.all')}
               </button>
             </div>
           ) : (
@@ -742,7 +736,7 @@ export const CourseFilesMobile: React.FC<CourseFilesMobileProps> = ({
                   <button
                     type="button"
                     onClick={handleBackNavigation}
-                    aria-label="Kembali"
+                    aria-label={t('files.nav.back')}
                     className={`min-w-[44px] min-h-[44px] -ml-2 rounded-xl inline-flex items-center justify-center text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] shrink-0 ${FOCUS_RING}`}
                   >
                     <ChevronLeft className="w-5 h-5" aria-hidden="true" />
@@ -754,7 +748,7 @@ export const CourseFilesMobile: React.FC<CourseFilesMobileProps> = ({
                   </h1>
                   {/* Compact Scrollable Breadcrumb */}
                   <nav
-                    aria-label="Jalur berkas"
+                    aria-label={t('files.nav.path')}
                     className="flex items-center gap-1 text-[11px] text-[var(--text-ink-3)] overflow-x-auto no-scrollbar whitespace-nowrap"
                   >
                     {!filterCourseId && (
@@ -768,7 +762,7 @@ export const CourseFilesMobile: React.FC<CourseFilesMobileProps> = ({
                           }}
                           className={`hover:text-[var(--text-ink)] shrink-0 rounded px-0.5 py-0.5 ${FOCUS_RING}`}
                         >
-                          Berkas
+                          {t('files.title')}
                         </button>
                         <ChevronRight className="w-3 h-3 shrink-0" aria-hidden="true" />
                       </>
@@ -800,7 +794,7 @@ export const CourseFilesMobile: React.FC<CourseFilesMobileProps> = ({
               <button
                 type="button"
                 onClick={() => setOverflowMenuOpen(true)}
-                aria-label="Menu berkas"
+                aria-label={t('files.menu.open')}
                 className={`min-w-[44px] min-h-[44px] rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] inline-flex items-center justify-center text-[var(--text-ink-2)] hover:text-[var(--text-ink)] shrink-0 ${FOCUS_RING}`}
               >
                 <MoreHorizontal className="w-5 h-5" aria-hidden="true" />
@@ -819,15 +813,15 @@ export const CourseFilesMobile: React.FC<CourseFilesMobileProps> = ({
                 type="search"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Cari berkas…"
-                aria-label="Cari berkas"
+                placeholder={t('files.search.placeholder')}
+                aria-label={t('files.search.label')}
                 className={`w-full min-h-[44px] pl-10 pr-11 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-sm text-[var(--text-ink)] placeholder:text-[var(--text-ink-3)] ${FOCUS_RING}`}
               />
               {searchQuery && (
                 <button
                   type="button"
                   onClick={() => setSearchQuery('')}
-                  aria-label="Hapus pencarian"
+                  aria-label={t('files.search.clear')}
                   className={`absolute right-0 top-1/2 -translate-y-1/2 min-w-[44px] min-h-[44px] rounded-xl inline-flex items-center justify-center text-[var(--text-ink-3)] hover:text-[var(--text-ink)] ${FOCUS_RING}`}
                 >
                   <X className="w-4 h-4" aria-hidden="true" />
@@ -838,7 +832,7 @@ export const CourseFilesMobile: React.FC<CourseFilesMobileProps> = ({
             <button
               type="button"
               onClick={() => setSortSheetOpen(true)}
-              aria-label="Urutkan dan filter berkas"
+              aria-label={t('files.sort.openAria')}
               className={`relative min-w-[44px] min-h-[44px] rounded-xl border inline-flex items-center justify-center shrink-0 transition-colors ${FOCUS_RING} ${
                 kindFilter !== 'all'
                   ? 'border-[var(--brand-action)]/45 bg-[var(--brand-tint-soft)] text-[var(--brand-text)]'
@@ -852,13 +846,13 @@ export const CourseFilesMobile: React.FC<CourseFilesMobileProps> = ({
           {/* Active filter summary line (quiet unboxed text) */}
           <div className="flex items-center justify-between gap-2 px-1 text-[11px] text-[var(--text-ink-3)]">
             <span className="truncate">
-              Urut: {SORT_OPTIONS.find((s) => s.key === sortKey)?.label} ({sortAsc ? 'A–Z' : 'Z–A'})
+              {t('files.mobile.sortSummary', { label: t(SORT_OPTIONS.find((s) => s.key === sortKey)?.labelKey ?? 'files.col.name'), order: sortAsc ? 'A–Z' : 'Z–A' })}
               {kindFilter !== 'all'
-                ? ` · ${FILE_KIND_OPTIONS.find((k) => k.id === kindFilter)?.label}`
+                ? ` · ${t(FILE_KIND_OPTIONS.find((k) => k.id === kindFilter)?.labelKey ?? 'files.filter.allKinds')}`
                 : ''}
             </span>
             <span className="font-mono-tabular shrink-0">
-              {sortedFolders.length + displayedFiles.length} item
+              {t('files.itemCount', { count: sortedFolders.length + displayedFiles.length })}
             </span>
           </div>
 
@@ -866,14 +860,14 @@ export const CourseFilesMobile: React.FC<CourseFilesMobileProps> = ({
           {location.kind === 'trash' && trashCount > 0 && isLecturer && (
             <div className="p-3 rounded-2xl bg-[var(--semantic-warning-tint)] border border-[var(--semantic-warning)]/30 flex items-center justify-between gap-3">
               <p className="text-xs text-[var(--semantic-warning)] leading-snug">
-                Berkas di Sampah tidak tampil di kelas maupun Konteks AI.
+                {t('files.trash.notice')}
               </p>
               <button
                 type="button"
                 onClick={() => emptyTrash(filterCourseId)}
                 className={`min-h-[44px] px-3 rounded-xl bg-[var(--bg-surface)] border border-[var(--semantic-warning)]/35 text-xs font-semibold text-[var(--semantic-warning)] whitespace-nowrap shrink-0 ${FOCUS_RING}`}
               >
-                Kosongkan
+                {t('files.trash.empty')}
               </button>
             </div>
           )}
@@ -882,18 +876,18 @@ export const CourseFilesMobile: React.FC<CourseFilesMobileProps> = ({
           {sortedFolders.length === 0 && displayedFiles.length === 0 ? (
             <EmptyState
               icon={FolderOpen}
-              title="Tidak ada berkas"
+              title={t('files.empty.title')}
               description={
                 searchQuery || kindFilter !== 'all'
-                  ? 'Tidak ada berkas yang cocok dengan pencarian atau filter saat ini.'
+                  ? t('files.empty.noMatch')
                   : location.kind === 'trash'
-                  ? 'Sampah kosong.'
-                  : 'Belum ada berkas di lokasi ini.'
+                  ? t('files.trash.isEmpty')
+                  : t('files.empty.none')
               }
               action={
                 searchQuery || kindFilter !== 'all'
                   ? {
-                      label: 'Reset filter',
+                      label: t('files.filter.reset'),
                       onClick: () => {
                         setSearchQuery('');
                         setKindFilter('all');
@@ -901,7 +895,7 @@ export const CourseFilesMobile: React.FC<CourseFilesMobileProps> = ({
                     }
                   : isLecturer && location.kind !== 'trash'
                   ? {
-                      label: 'Unggah',
+                      label: t('files.action.upload'),
                       onClick: () => {
                         setUploadCourseId(activeCourseScopeId ?? courses[0]?.id ?? 'data-101');
                         setUploadOpen(true);
@@ -939,7 +933,7 @@ export const CourseFilesMobile: React.FC<CourseFilesMobileProps> = ({
                             aria-hidden="true"
                           />
                           <span className="truncate">
-                            Folder{course ? ` · ${course.code}` : ''} · {folder.createdAt}
+                            {t('files.kind.folder')}{course ? ` · ${course.code}` : ''} · {folder.createdAt}
                           </span>
                         </div>
                       </div>
@@ -948,7 +942,7 @@ export const CourseFilesMobile: React.FC<CourseFilesMobileProps> = ({
                     <button
                       type="button"
                       onClick={() => setActionSheetTarget({ type: 'folder', id: folder.id })}
-                      aria-label={`Opsi untuk folder ${folder.name}`}
+                      aria-label={t('files.row.optionsFolder', { name: folder.name })}
                       className={`min-w-[44px] min-h-[44px] rounded-xl inline-flex items-center justify-center text-[var(--text-ink-3)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] shrink-0 ${FOCUS_RING}`}
                     >
                       <MoreHorizontal className="w-5 h-5" aria-hidden="true" />
@@ -1001,13 +995,13 @@ export const CourseFilesMobile: React.FC<CourseFilesMobileProps> = ({
                           {file.starred && (
                             <Star
                               className="w-3.5 h-3.5 text-[var(--semantic-warning)] fill-[var(--semantic-warning)] shrink-0"
-                              aria-label="Berbintang"
+                              aria-label={t('files.location.starred')}
                             />
                           )}
                           {file.attachedToAI && (
                             <Sparkles
                               className="w-3.5 h-3.5 text-[var(--semantic-success)] shrink-0"
-                              aria-label="Dalam Konteks AI"
+                              aria-label={t('files.ai.inContext')}
                             />
                           )}
                         </div>
@@ -1029,7 +1023,7 @@ export const CourseFilesMobile: React.FC<CourseFilesMobileProps> = ({
                         type="button"
                         onPointerDown={(e) => e.stopPropagation()}
                         onClick={() => setActionSheetTarget({ type: 'file', id: file.id })}
-                        aria-label={`Opsi untuk berkas ${file.name}`}
+                        aria-label={t('files.row.optionsFile', { name: file.name })}
                         className={`min-w-[44px] min-h-[44px] rounded-xl inline-flex items-center justify-center text-[var(--text-ink-3)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] shrink-0 ${FOCUS_RING}`}
                       >
                         <MoreHorizontal className="w-5 h-5" aria-hidden="true" />
@@ -1043,7 +1037,7 @@ export const CourseFilesMobile: React.FC<CourseFilesMobileProps> = ({
 
           {!isSelecting && displayedFiles.length > 0 && (
             <p className="text-center text-[11px] text-[var(--text-ink-3)] pt-1">
-              Tekan lama pada berkas untuk memilih beberapa berkas sekaligus.
+              {t('files.mobile.longPressHint')}
             </p>
           )}
         </div>
@@ -1060,11 +1054,11 @@ export const CourseFilesMobile: React.FC<CourseFilesMobileProps> = ({
             setUploadCourseId(activeCourseScopeId ?? courses[0]?.id ?? 'data-101');
             setUploadOpen(true);
           }}
-          aria-label="Unggah berkas"
+          aria-label={t('files.action.uploadFile')}
           className={`fixed bottom-24 right-4 z-30 min-w-[52px] min-h-[52px] px-4 rounded-full btn-brand shadow-lg inline-flex items-center justify-center gap-2 text-sm font-semibold active:scale-95 transition-transform ${FOCUS_RING}`}
         >
           <Upload className="w-4 h-4 shrink-0" aria-hidden="true" />
-          <span>Unggah</span>
+          <span>{t('files.action.upload')}</span>
         </button>
       )}
 
@@ -1074,7 +1068,7 @@ export const CourseFilesMobile: React.FC<CourseFilesMobileProps> = ({
       {isSelecting && (
         <div
           role="toolbar"
-          aria-label="Tindakan berkas terpilih"
+          aria-label={t('files.select.toolbar')}
           className="fixed bottom-20 left-3 right-3 z-40 rounded-2xl bg-[var(--bg-surface)]/95 backdrop-blur-md border border-[var(--border-subtle)] shadow-[var(--pill-shadow)] p-1.5 flex items-center justify-around gap-1"
         >
           {isLecturer && location.kind !== 'trash' && (
@@ -1084,7 +1078,7 @@ export const CourseFilesMobile: React.FC<CourseFilesMobileProps> = ({
               className={`flex-1 min-h-[44px] rounded-xl flex items-center justify-center gap-1.5 text-xs font-semibold text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] ${FOCUS_RING}`}
             >
               <FolderInput className="w-4 h-4 text-[var(--semantic-info)]" aria-hidden="true" />
-              <span>Pindahkan</span>
+              <span>{t('files.action.move')}</span>
             </button>
           )}
           <button
@@ -1093,7 +1087,7 @@ export const CourseFilesMobile: React.FC<CourseFilesMobileProps> = ({
             className={`flex-1 min-h-[44px] rounded-xl flex items-center justify-center gap-1.5 text-xs font-semibold text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] ${FOCUS_RING}`}
           >
             <Star className="w-4 h-4 text-[var(--semantic-warning)]" aria-hidden="true" />
-            <span>Bintang</span>
+            <span>{t('files.action.star')}</span>
           </button>
           {isLecturer && location.kind !== 'trash' && (
             <button
@@ -1102,7 +1096,7 @@ export const CourseFilesMobile: React.FC<CourseFilesMobileProps> = ({
               className={`flex-1 min-h-[44px] rounded-xl flex items-center justify-center gap-1.5 text-xs font-semibold text-[var(--semantic-danger)] hover:bg-[var(--semantic-danger-tint)] ${FOCUS_RING}`}
             >
               <Trash2 className="w-4 h-4" aria-hidden="true" />
-              <span>Hapus</span>
+              <span>{t('files.action.delete')}</span>
             </button>
           )}
         </div>
@@ -1112,12 +1106,12 @@ export const CourseFilesMobile: React.FC<CourseFilesMobileProps> = ({
           OVERFLOW ("⋯") MENU SHEET (New folder, density, sort)
           ====================================================== */}
       {overflowMenuOpen && (
-        <BottomSheet title="Opsi Berkas" onClose={() => setOverflowMenuOpen(false)}>
+        <BottomSheet title={t('files.menu.title')} onClose={() => setOverflowMenuOpen(false)}>
           <div className="divide-y divide-[var(--border-subtle)]">
             {isLecturer && location.kind !== 'trash' && (
               <SheetActionRow
                 icon={<FolderPlus className="w-5 h-5 text-[var(--semantic-info)]" />}
-                label="Folder baru"
+                label={t('files.folder.new')}
                 onClick={() => {
                   setOverflowMenuOpen(false);
                   setNewFolderOpen(true);
@@ -1126,7 +1120,7 @@ export const CourseFilesMobile: React.FC<CourseFilesMobileProps> = ({
             )}
             <SheetActionRow
               icon={<ArrowDownUp className="w-5 h-5 text-[var(--text-ink-2)]" />}
-              label="Urutkan & Filter"
+              label={t('files.sort.sheetTitle')}
               onClick={() => {
                 setOverflowMenuOpen(false);
                 setSortSheetOpen(true);
@@ -1134,7 +1128,7 @@ export const CourseFilesMobile: React.FC<CourseFilesMobileProps> = ({
             />
             <SheetActionRow
               icon={<SlidersHorizontal className="w-5 h-5 text-[var(--text-ink-2)]" />}
-              label={rowDensity === 'normal' ? 'Tampilan daftar ringkas' : 'Tampilan daftar standar'}
+              label={rowDensity === 'normal' ? t('files.mobile.densityCompact') : t('files.mobile.densityNormal')}
               onClick={() => {
                 setRowDensity((d) => (d === 'normal' ? 'compact' : 'normal'));
                 setOverflowMenuOpen(false);
@@ -1148,10 +1142,10 @@ export const CourseFilesMobile: React.FC<CourseFilesMobileProps> = ({
           SORT & FILTER BOTTOM SHEET
           ====================================================== */}
       {sortSheetOpen && (
-        <BottomSheet title="Urutkan & Filter" onClose={() => setSortSheetOpen(false)}>
+        <BottomSheet title={t('files.sort.sheetTitle')} onClose={() => setSortSheetOpen(false)}>
           <div className="p-4 space-y-5">
             <div className="space-y-2">
-              <p className="text-xs font-semibold text-[var(--text-ink-3)]">Urutkan berdasarkan</p>
+              <p className="text-xs font-semibold text-[var(--text-ink-3)]">{t('files.sort.by')}</p>
               <div className="grid grid-cols-2 gap-2">
                 {SORT_OPTIONS.map((opt) => {
                   const active = sortKey === opt.key;
@@ -1166,10 +1160,10 @@ export const CourseFilesMobile: React.FC<CourseFilesMobileProps> = ({
                           : 'border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-[var(--text-ink-2)]'
                       }`}
                     >
-                      <span>{opt.label}</span>
+                      <span>{t(opt.labelKey)}</span>
                       {active && (
                         <span className="text-[10px] font-mono-tabular">
-                          {sortAsc ? 'Naik' : 'Turun'}
+                          {sortAsc ? t('files.sort.asc') : t('files.sort.desc')}
                         </span>
                       )}
                     </button>
@@ -1179,7 +1173,7 @@ export const CourseFilesMobile: React.FC<CourseFilesMobileProps> = ({
             </div>
 
             <div className="space-y-2">
-              <p className="text-xs font-semibold text-[var(--text-ink-3)]">Filter jenis berkas</p>
+              <p className="text-xs font-semibold text-[var(--text-ink-3)]">{t('files.filter.kind')}</p>
               <div className="flex flex-wrap gap-2">
                 {FILE_KIND_OPTIONS.map((opt) => {
                   const active = kindFilter === opt.id;
@@ -1194,7 +1188,7 @@ export const CourseFilesMobile: React.FC<CourseFilesMobileProps> = ({
                           : 'border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-[var(--text-ink-2)]'
                       }`}
                     >
-                      {opt.label}
+                      {t(opt.labelKey)}
                     </button>
                   );
                 })}
@@ -1212,7 +1206,7 @@ export const CourseFilesMobile: React.FC<CourseFilesMobileProps> = ({
           <div className="divide-y divide-[var(--border-subtle)]">
             <SheetActionRow
               icon={<Eye className="w-5 h-5 text-[var(--text-ink-2)]" />}
-              label="Buka"
+              label={t('files.action.open')}
               onClick={() => {
                 const id = actionFile.id;
                 setActionSheetTarget(null);
@@ -1221,7 +1215,7 @@ export const CourseFilesMobile: React.FC<CourseFilesMobileProps> = ({
             />
             <SheetActionRow
               icon={<Download className="w-5 h-5 text-[var(--text-ink-2)]" />}
-              label="Unduh"
+              label={t('files.action.download')}
               onClick={() => {
                 void downloadCourseFile(actionFile.id);
                 setActionSheetTarget(null);
@@ -1230,7 +1224,7 @@ export const CourseFilesMobile: React.FC<CourseFilesMobileProps> = ({
             {isLecturer && !actionFile.trashed && (
               <SheetActionRow
                 icon={<Pencil className="w-5 h-5 text-[var(--text-ink-2)]" />}
-                label="Ganti nama"
+                label={t('files.action.rename')}
                 onClick={() => {
                   setRenameTarget({ type: 'file', id: actionFile.id, value: actionFile.name });
                   setActionSheetTarget(null);
@@ -1240,7 +1234,7 @@ export const CourseFilesMobile: React.FC<CourseFilesMobileProps> = ({
             {isLecturer && !actionFile.trashed && (
               <SheetActionRow
                 icon={<FolderInput className="w-5 h-5 text-[var(--semantic-info)]" />}
-                label="Pindahkan"
+                label={t('files.action.move')}
                 onClick={() => {
                   setMoveFileIds([actionFile.id]);
                   setActionSheetTarget(null);
@@ -1257,7 +1251,7 @@ export const CourseFilesMobile: React.FC<CourseFilesMobileProps> = ({
                   }`}
                 />
               }
-              label={actionFile.starred ? 'Hapus bintang' : 'Bintang'}
+              label={actionFile.starred ? t('files.action.unstar') : t('files.action.star')}
               onClick={() => {
                 void toggleFileStar(actionFile.id);
                 setActionSheetTarget(null);
@@ -1265,7 +1259,7 @@ export const CourseFilesMobile: React.FC<CourseFilesMobileProps> = ({
             />
             <SheetActionRow
               icon={<History className="w-5 h-5 text-[var(--text-ink-2)]" />}
-              label={`Versi (${actionFile.versions.length})`}
+              label={t('files.version.label', { count: actionFile.versions.length })}
               onClick={() => {
                 const id = actionFile.id;
                 setActionSheetTarget(null);
@@ -1275,7 +1269,7 @@ export const CourseFilesMobile: React.FC<CourseFilesMobileProps> = ({
             {isLecturer && !actionFile.trashed && (
               <SheetActionRow
                 icon={<Sparkles className="w-5 h-5 text-[var(--semantic-success)]" />}
-                label={actionFile.attachedToAI ? 'Hapus dari Konteks AI' : 'Tambah ke Konteks AI'}
+                label={actionFile.attachedToAI ? t('files.ai.detach') : t('files.ai.attach')}
                 onClick={() => {
                   void toggleFileAIContext(actionFile.id);
                   setActionSheetTarget(null);
@@ -1287,7 +1281,7 @@ export const CourseFilesMobile: React.FC<CourseFilesMobileProps> = ({
                 <>
                   <SheetActionRow
                     icon={<RotateCcw className="w-5 h-5 text-[var(--semantic-success)]" />}
-                    label="Pulihkan"
+                    label={t('files.action.restore')}
                     onClick={() => {
                       void restoreTrashedFile(actionFile.id);
                       setActionSheetTarget(null);
@@ -1295,7 +1289,7 @@ export const CourseFilesMobile: React.FC<CourseFilesMobileProps> = ({
                   />
                   <SheetActionRow
                     icon={<Trash2 className="w-5 h-5 text-[var(--semantic-danger)]" />}
-                    label="Hapus permanen"
+                    label={t('files.action.deletePermanent')}
                     danger
                     onClick={() => {
                       void permanentlyDeleteFile(actionFile.id);
@@ -1306,7 +1300,7 @@ export const CourseFilesMobile: React.FC<CourseFilesMobileProps> = ({
               ) : (
                 <SheetActionRow
                   icon={<Trash2 className="w-5 h-5 text-[var(--semantic-danger)]" />}
-                  label="Hapus"
+                  label={t('files.action.delete')}
                   danger
                   onClick={() => {
                     void trashFile(actionFile.id);
@@ -1323,7 +1317,7 @@ export const CourseFilesMobile: React.FC<CourseFilesMobileProps> = ({
           <div className="divide-y divide-[var(--border-subtle)]">
             <SheetActionRow
               icon={<FolderOpen className="w-5 h-5 text-[var(--semantic-info)]" />}
-              label="Buka"
+              label={t('files.action.open')}
               onClick={() => {
                 onOpenFolder(actionFolder);
                 setActionSheetTarget(null);
@@ -1333,7 +1327,7 @@ export const CourseFilesMobile: React.FC<CourseFilesMobileProps> = ({
               <>
                 <SheetActionRow
                   icon={<Pencil className="w-5 h-5 text-[var(--text-ink-2)]" />}
-                  label="Ganti nama"
+                  label={t('files.action.rename')}
                   onClick={() => {
                     setRenameTarget({
                       type: 'folder',
@@ -1345,7 +1339,7 @@ export const CourseFilesMobile: React.FC<CourseFilesMobileProps> = ({
                 />
                 <SheetActionRow
                   icon={<Trash2 className="w-5 h-5 text-[var(--semantic-danger)]" />}
-                  label="Hapus"
+                  label={t('files.action.delete')}
                   danger
                   onClick={() => {
                     void deleteFolder(actionFolder.id);
@@ -1365,8 +1359,8 @@ export const CourseFilesMobile: React.FC<CourseFilesMobileProps> = ({
         <BottomSheet
           title={
             moveFileIds.length > 1
-              ? `Pindahkan ${moveFileIds.length} berkas`
-              : 'Pindahkan ke Folder'
+              ? t('files.move.titleMany', { count: moveFileIds.length })
+              : t('files.move.title')
           }
           onClose={() => setMoveFileIds(null)}
         >
@@ -1384,7 +1378,7 @@ export const CourseFilesMobile: React.FC<CourseFilesMobileProps> = ({
                 <span className="flex items-center gap-3 min-w-0">
                   <HardDrive className="w-4 h-4 text-[var(--text-ink-3)] shrink-0" aria-hidden="true" />
                   <span className="text-sm font-medium text-[var(--text-ink)] truncate">
-                    Utama ({course.code})
+                    {t('files.location.courseRootOf', { code: course.code })}
                   </span>
                 </span>
                 <span
@@ -1426,10 +1420,10 @@ export const CourseFilesMobile: React.FC<CourseFilesMobileProps> = ({
           RENAME SHEET
           ====================================================== */}
       {renameTarget && isLecturer && (
-        <BottomSheet title="Ganti nama" onClose={() => setRenameTarget(null)}>
+        <BottomSheet title={t('files.action.rename')} onClose={() => setRenameTarget(null)}>
           <form onSubmit={handleCommitRename} className="p-4 space-y-3">
             <label htmlFor="mobile-rename-input" className="block text-xs font-medium text-[var(--text-ink-2)]">
-              Nama baru
+              {t('files.rename.newName')}
             </label>
             <input
               id="mobile-rename-input"
@@ -1447,13 +1441,13 @@ export const CourseFilesMobile: React.FC<CourseFilesMobileProps> = ({
                 onClick={() => setRenameTarget(null)}
                 className={`flex-1 min-h-[44px] rounded-xl bg-[var(--bg-surface-2)] text-sm font-semibold text-[var(--text-ink)] ${FOCUS_RING}`}
               >
-                Batal
+                {t('common.cancel')}
               </button>
               <button
                 type="submit"
                 className={`flex-1 min-h-[44px] rounded-xl btn-brand text-sm font-semibold ${FOCUS_RING}`}
               >
-                Simpan
+                {t('common.save')}
               </button>
             </div>
           </form>
@@ -1464,10 +1458,10 @@ export const CourseFilesMobile: React.FC<CourseFilesMobileProps> = ({
           NEW FOLDER SHEET (LECTURER ONLY)
           ====================================================== */}
       {newFolderOpen && isLecturer && (
-        <BottomSheet title="Folder baru" onClose={() => setNewFolderOpen(false)}>
+        <BottomSheet title={t('files.folder.new')} onClose={() => setNewFolderOpen(false)}>
           <form onSubmit={handleCreateFolderSubmit} className="p-4 space-y-3">
             <label htmlFor="mobile-new-folder-input" className="block text-xs font-medium text-[var(--text-ink-2)]">
-              Nama folder
+              {t('files.folder.name')}
             </label>
             <input
               id="mobile-new-folder-input"
@@ -1475,7 +1469,7 @@ export const CourseFilesMobile: React.FC<CourseFilesMobileProps> = ({
               required
               value={newFolderName}
               onChange={(e) => setNewFolderName(e.target.value)}
-              placeholder="Mis. Minggu 5 · Materi Regresi"
+              placeholder={t('files.folder.namePlaceholder')}
               className={`w-full min-h-[44px] px-3.5 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface-2)] text-sm text-[var(--text-ink)] placeholder:text-[var(--text-ink-3)] ${FOCUS_RING}`}
             />
             <div className="flex items-center gap-2 pt-1">
@@ -1487,13 +1481,13 @@ export const CourseFilesMobile: React.FC<CourseFilesMobileProps> = ({
                 }}
                 className={`flex-1 min-h-[44px] rounded-xl bg-[var(--bg-surface-2)] text-sm font-semibold text-[var(--text-ink)] ${FOCUS_RING}`}
               >
-                Batal
+                {t('common.cancel')}
               </button>
               <button
                 type="submit"
                 className={`flex-1 min-h-[44px] rounded-xl btn-brand text-sm font-semibold ${FOCUS_RING}`}
               >
-                Buat Folder
+                {t('files.folder.create')}
               </button>
             </div>
           </form>
@@ -1504,12 +1498,12 @@ export const CourseFilesMobile: React.FC<CourseFilesMobileProps> = ({
           UPLOAD BOTTOM SHEET (LECTURER ONLY)
           ====================================================== */}
       {uploadOpen && isLecturer && (
-        <BottomSheet title="Unggah Berkas" onClose={() => setUploadOpen(false)}>
+        <BottomSheet title={t('files.action.uploadFile')} onClose={() => setUploadOpen(false)}>
           <form onSubmit={handleMobileUploadSubmit} className="p-4 space-y-3.5 max-h-[75vh] overflow-y-auto">
             {!activeCourseScopeId && (
               <div>
                 <label htmlFor="mobile-upload-course" className="block text-xs font-medium text-[var(--text-ink-2)] mb-1">
-                  Mata Kuliah
+                  {t('files.info.course')}
                 </label>
                 <select
                   id="mobile-upload-course"
@@ -1529,7 +1523,7 @@ export const CourseFilesMobile: React.FC<CourseFilesMobileProps> = ({
             <label className="flex flex-col items-center justify-center gap-1.5 p-5 rounded-2xl border border-dashed border-[var(--border-strong)] bg-[var(--bg-surface-2)] cursor-pointer text-xs text-[var(--text-ink-2)] text-center focus-within:ring-2 focus-within:ring-[var(--brand-action)] focus-within:ring-offset-2 focus-within:ring-offset-[var(--bg-surface)]">
               <Upload className="w-5 h-5 text-[var(--brand-text)]" aria-hidden="true" />
               <span className="font-medium break-all">
-                {uploadName || 'Pilih berkas (PDF, DOCX, PPTX, CSV, gambar, audio)'}
+                {uploadName || t('files.upload.chooseFile')}
               </span>
               <input
                 type="file"
@@ -1541,7 +1535,7 @@ export const CourseFilesMobile: React.FC<CourseFilesMobileProps> = ({
             <div className="space-y-3">
               <div>
                 <label htmlFor="mobile-upload-name" className="block text-xs font-medium text-[var(--text-ink-2)] mb-1">
-                  Nama berkas
+                  {t('files.upload.fileName')}
                 </label>
                 <input
                   id="mobile-upload-name"
@@ -1558,7 +1552,7 @@ export const CourseFilesMobile: React.FC<CourseFilesMobileProps> = ({
 
               <div>
                 <label htmlFor="mobile-upload-kind" className="block text-xs font-medium text-[var(--text-ink-2)] mb-1">
-                  Jenis
+                  {t('files.col.kind')}
                 </label>
                 <select
                   id="mobile-upload-kind"
@@ -1566,25 +1560,25 @@ export const CourseFilesMobile: React.FC<CourseFilesMobileProps> = ({
                   onChange={(e) => setUploadKind(e.target.value as CourseFileKind)}
                   className={`w-full min-h-[44px] px-3 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface-2)] text-sm text-[var(--text-ink)] ${FOCUS_RING}`}
                 >
-                  <option value="pdf">PDF</option>
-                  <option value="doc">Dokumen</option>
-                  <option value="slides">Slide</option>
-                  <option value="dataset">Dataset</option>
-                  <option value="image">Gambar</option>
-                  <option value="audio">Audio</option>
+                  <option value="pdf">{t('files.kind.pdf')}</option>
+                  <option value="doc">{t('files.kind.doc')}</option>
+                  <option value="slides">{t('files.kind.slides')}</option>
+                  <option value="dataset">{t('files.kind.dataset')}</option>
+                  <option value="image">{t('files.kind.image')}</option>
+                  <option value="audio">{t('files.kind.audio')}</option>
                 </select>
               </div>
 
               <div>
                 <label htmlFor="mobile-upload-text" className="block text-xs font-medium text-[var(--text-ink-2)] mb-1">
-                  Catatan / teks pratinjau (opsional)
+                  {t('files.upload.textLabelOptional')}
                 </label>
                 <textarea
                   id="mobile-upload-text"
                   rows={3}
                   value={uploadText}
                   onChange={(e) => setUploadText(e.target.value)}
-                  placeholder="Ringkasan atau teks terekstrak untuk pencarian..."
+                  placeholder={t('files.upload.textPlaceholder')}
                   className={`w-full p-3 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface-2)] text-xs font-mono-tabular text-[var(--text-ink)] ${FOCUS_RING}`}
                 />
               </div>
@@ -1596,14 +1590,14 @@ export const CourseFilesMobile: React.FC<CourseFilesMobileProps> = ({
                 onClick={() => setUploadOpen(false)}
                 className={`flex-1 min-h-[44px] rounded-xl bg-[var(--bg-surface-2)] text-sm font-semibold text-[var(--text-ink)] ${FOCUS_RING}`}
               >
-                Batal
+                {t('common.cancel')}
               </button>
               <button
                 type="submit"
                 disabled={uploading}
                 className={`flex-1 min-h-[44px] rounded-xl btn-brand text-sm font-semibold disabled:opacity-50 ${FOCUS_RING}`}
               >
-                {uploading ? 'Mengunggah…' : 'Unggah'}
+                {uploading ? t('files.upload.uploading') : t('files.action.upload')}
               </button>
             </div>
           </form>
@@ -1616,14 +1610,14 @@ export const CourseFilesMobile: React.FC<CourseFilesMobileProps> = ({
       {previewFile && (() => {
         const course = getCourseForId(previewFile.courseId);
         const folderName = previewFile.folderId
-          ? folders.find((f) => f.id === previewFile.folderId)?.name ?? 'Utama'
-          : 'Utama';
+          ? folders.find((f) => f.id === previewFile.folderId)?.name ?? t('files.location.root')
+          : t('files.location.root');
 
         return (
           <div
             role="dialog"
             aria-modal="true"
-            aria-label={`Pratinjau ${previewFile.name}`}
+            aria-label={t('files.preview.label', { name: previewFile.name })}
             className="fixed inset-0 top-[var(--impersonation-bar-h)] z-50 bg-[var(--bg-canvas)] flex flex-col"
           >
             {/* Preview Header */}
@@ -1631,7 +1625,7 @@ export const CourseFilesMobile: React.FC<CourseFilesMobileProps> = ({
               <button
                 type="button"
                 onClick={() => setPreviewFileId(null)}
-                aria-label="Tutup pratinjau"
+                aria-label={t('files.preview.close')}
                 className={`min-w-[44px] min-h-[44px] rounded-xl inline-flex items-center justify-center text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] shrink-0 ${FOCUS_RING}`}
               >
                 <ChevronLeft className="w-5 h-5" aria-hidden="true" />
@@ -1653,7 +1647,7 @@ export const CourseFilesMobile: React.FC<CourseFilesMobileProps> = ({
                 <button
                   type="button"
                   onClick={() => void toggleFileStar(previewFile.id)}
-                  aria-label={previewFile.starred ? 'Hapus bintang' : 'Tambahkan bintang'}
+                  aria-label={previewFile.starred ? t('files.action.unstar') : t('files.action.addStar')}
                   className={`min-w-[44px] min-h-[44px] rounded-xl inline-flex items-center justify-center hover:bg-[var(--bg-surface-2)] ${FOCUS_RING}`}
                 >
                   <Star
@@ -1668,7 +1662,7 @@ export const CourseFilesMobile: React.FC<CourseFilesMobileProps> = ({
                 <button
                   type="button"
                   onClick={() => void downloadCourseFile(previewFile.id)}
-                  aria-label="Unduh berkas"
+                  aria-label={t('files.action.downloadFile')}
                   className={`min-w-[44px] min-h-[44px] rounded-xl inline-flex items-center justify-center text-[var(--text-ink-2)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] ${FOCUS_RING}`}
                 >
                   <Download className="w-4 h-4" aria-hidden="true" />
@@ -1679,14 +1673,14 @@ export const CourseFilesMobile: React.FC<CourseFilesMobileProps> = ({
             {/* Segmented Tab Bar: Pratinjau | Versi | Info */}
             <div
               role="tablist"
-              aria-label="Bagian detail berkas"
+              aria-label={t('files.preview.sections')}
               className="px-4 py-2 bg-[var(--bg-surface)] border-b border-[var(--border-subtle)] grid grid-cols-3 gap-1 shrink-0"
             >
               {(
                 [
-                  { id: 'pratinjau', label: 'Pratinjau', icon: Eye },
-                  { id: 'versi', label: `Versi (${previewFile.versions.length})`, icon: History },
-                  { id: 'info', label: 'Info', icon: Info },
+                  { id: 'pratinjau', label: t('files.preview.tabPreview'), icon: Eye },
+                  { id: 'versi', label: t('files.version.label', { count: previewFile.versions.length }), icon: History },
+                  { id: 'info', label: t('files.preview.tabInfo'), icon: Info },
                 ] as const
               ).map((tab) => {
                 const Icon = tab.icon;
@@ -1718,7 +1712,7 @@ export const CourseFilesMobile: React.FC<CourseFilesMobileProps> = ({
                   <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl p-4 space-y-3">
                     <div className="flex items-center justify-between gap-2">
                       <p className="text-xs font-semibold text-[var(--text-ink-3)]">
-                        Isi Pratinjau
+                        {t('files.preview.content')}
                       </p>
                       {isLecturer && !previewFile.trashed && (
                         <button
@@ -1729,7 +1723,7 @@ export const CourseFilesMobile: React.FC<CourseFilesMobileProps> = ({
                           }}
                           className={`min-h-[44px] px-3 rounded-xl text-xs font-semibold text-[var(--brand-text)] hover:bg-[var(--brand-tint-soft)] ${FOCUS_RING}`}
                         >
-                          {editingText ? 'Batal' : 'Edit & Simpan Versi'}
+                          {editingText ? t('common.cancel') : t('files.version.edit')}
                         </button>
                       )}
                     </div>
@@ -1745,7 +1739,7 @@ export const CourseFilesMobile: React.FC<CourseFilesMobileProps> = ({
                         <input
                           value={verLabel}
                           onChange={(e) => setVerLabel(e.target.value)}
-                          placeholder="Label versi (mis. v1.2)"
+                          placeholder={t('files.version.labelPlaceholder')}
                           className={`w-full min-h-[44px] px-3 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface-2)] text-sm text-[var(--text-ink)] ${FOCUS_RING}`}
                         />
                         <button
@@ -1760,12 +1754,12 @@ export const CourseFilesMobile: React.FC<CourseFilesMobileProps> = ({
                           }}
                           className={`w-full min-h-[44px] rounded-xl btn-brand text-sm font-semibold ${FOCUS_RING}`}
                         >
-                          Simpan Versi Baru
+                          {t('files.version.saveNew')}
                         </button>
                       </div>
                     ) : (
                       <p className="text-sm text-[var(--text-ink-2)] whitespace-pre-wrap leading-relaxed break-words">
-                        {previewFile.extractedText || 'Belum ada pratinjau teks untuk berkas ini.'}
+                        {previewFile.extractedText || t('files.preview.noText')}
                       </p>
                     )}
                   </div>
@@ -1775,7 +1769,7 @@ export const CourseFilesMobile: React.FC<CourseFilesMobileProps> = ({
                     <div className="bg-[var(--brand-tint-soft)] border border-[var(--brand-action)]/25 rounded-2xl p-4 space-y-2.5">
                       <div className="flex items-center justify-between gap-2">
                         <p className="text-xs font-semibold text-[var(--text-ink)]">
-                          Saran Aktivitas AI
+                          {t('files.ai.activitySuggestions')}
                         </p>
                         {isLecturer && !previewFile.trashed && (
                           <button
@@ -1785,13 +1779,13 @@ export const CourseFilesMobile: React.FC<CourseFilesMobileProps> = ({
                             className={`min-h-[44px] px-3 rounded-xl inline-flex items-center gap-1 text-xs font-semibold text-[var(--brand-text)] hover:bg-[var(--bg-surface)]/70 disabled:opacity-50 ${FOCUS_RING}`}
                           >
                             <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
-                            <span>{aiBusyId === previewFile.id ? 'Menyusun…' : 'Buat Saran'}</span>
+                            <span>{aiBusyId === previewFile.id ? t('files.ai.drafting') : t('files.ai.generate')}</span>
                           </button>
                         )}
                       </div>
                       <p className="text-xs text-[var(--text-ink-2)] whitespace-pre-wrap leading-relaxed">
                         {previewFile.aiSuggestions ||
-                          'Ketuk Buat Saran untuk ide diskusi kelas dan kuis dari berkas ini.'}
+                          t('files.ai.hint')}
                       </p>
                     </div>
                   )}
@@ -1803,8 +1797,8 @@ export const CourseFilesMobile: React.FC<CourseFilesMobileProps> = ({
                   <EmptyState
                     compact
                     icon={History}
-                    title="Belum ada versi tersimpan"
-                    description="Riwayat versi berkas akan muncul di sini setiap kali perubahan disimpan."
+                    title={t('files.version.emptyTitle')}
+                    description={t('files.version.emptyDescription')}
                   />
                 ) : (
                   <div className="space-y-2.5">
@@ -1828,7 +1822,7 @@ export const CourseFilesMobile: React.FC<CourseFilesMobileProps> = ({
                             className={`min-h-[44px] px-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-xs font-semibold text-[var(--text-ink)] inline-flex items-center gap-1.5 shrink-0 ${FOCUS_RING}`}
                           >
                             <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
-                            <span>Pulihkan</span>
+                            <span>{t('files.action.restore')}</span>
                           </button>
                         )}
                       </div>
@@ -1841,7 +1835,7 @@ export const CourseFilesMobile: React.FC<CourseFilesMobileProps> = ({
                 <div className="space-y-4">
                   <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl divide-y divide-[var(--border-subtle)] text-sm">
                     <InfoRow
-                      label="Mata Kuliah"
+                      label={t('files.info.course')}
                       value={
                         <span className="inline-flex items-center gap-1.5">
                           <span
@@ -1853,19 +1847,19 @@ export const CourseFilesMobile: React.FC<CourseFilesMobileProps> = ({
                         </span>
                       }
                     />
-                    <InfoRow label="Folder" value={folderName} />
-                    <InfoRow label="Jenis" value={KIND_LABELS[previewFile.kind] ?? previewFile.kind} />
+                    <InfoRow label={t('files.kind.folder')} value={folderName} />
+                    <InfoRow label={t('files.col.kind')} value={t(FILE_KIND_DETAIL_LABEL_KEYS[previewFile.kind])} />
                     <InfoRow
-                      label="Ukuran"
+                      label={t('files.col.size')}
                       value={<span className="font-mono-tabular">{previewFile.size}</span>}
                     />
-                    <InfoRow label="Diunggah" value={previewFile.uploadedAt} />
+                    <InfoRow label={t('files.info.uploaded')} value={previewFile.uploadedAt} />
                     <InfoRow
-                      label="Versi"
+                      label={t('files.version.versions')}
                       value={<span className="font-mono-tabular">{previewFile.versions.length}</span>}
                     />
                     <div className="px-4 py-3 flex items-center justify-between gap-3">
-                      <span className="text-xs text-[var(--text-ink-3)]">Konteks AI</span>
+                      <span className="text-xs text-[var(--text-ink-3)]">{t('files.location.aiContext')}</span>
                       {isLecturer && !previewFile.trashed ? (
                         <button
                           type="button"
@@ -1877,11 +1871,11 @@ export const CourseFilesMobile: React.FC<CourseFilesMobileProps> = ({
                           }`}
                         >
                           <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
-                          <span>{previewFile.attachedToAI ? 'Aktif' : 'Nonaktif'}</span>
+                          <span>{previewFile.attachedToAI ? t('files.ai.active') : t('files.ai.off')}</span>
                         </button>
                       ) : (
                         <span className="text-xs font-medium text-[var(--text-ink)]">
-                          {previewFile.attachedToAI ? 'Aktif' : 'Nonaktif'}
+                          {previewFile.attachedToAI ? t('files.ai.active') : t('files.ai.off')}
                         </span>
                       )}
                     </div>
@@ -1889,7 +1883,7 @@ export const CourseFilesMobile: React.FC<CourseFilesMobileProps> = ({
 
                   {/* Tags */}
                   <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl p-4 space-y-2.5">
-                    <p className="text-xs font-semibold text-[var(--text-ink-3)]">Tag</p>
+                    <p className="text-xs font-semibold text-[var(--text-ink-3)]">{t('files.tags.title')}</p>
                     <div className="flex flex-wrap gap-2">
                       {FINDER_TAGS.map((tag) => {
                         const active = previewFile.tags?.includes(tag.color);
@@ -1906,7 +1900,7 @@ export const CourseFilesMobile: React.FC<CourseFilesMobileProps> = ({
                             }`}
                           >
                             <span className={`w-2.5 h-2.5 rounded-full ${tag.dotClass}`} aria-hidden="true" />
-                            <span>{tag.label}</span>
+                            <span>{t(tag.labelKey)}</span>
                             {active && <Check className="w-3.5 h-3.5 text-[var(--brand-text)]" aria-hidden="true" />}
                           </button>
                         );
@@ -1963,7 +1957,9 @@ const BottomSheet: React.FC<{
   title: string;
   onClose: () => void;
   children: React.ReactNode;
-}> = ({ title, onClose, children }) => (
+}> = ({ title, onClose, children }) => {
+  const t = useT();
+  return (
   <div
     role="dialog"
     aria-modal="true"
@@ -1983,7 +1979,7 @@ const BottomSheet: React.FC<{
         <button
           type="button"
           onClick={onClose}
-          aria-label="Tutup"
+          aria-label={t('common.close')}
           className={`min-w-[44px] min-h-[44px] -mr-2 rounded-xl inline-flex items-center justify-center text-[var(--text-ink-3)] hover:text-[var(--text-ink)] ${FOCUS_RING}`}
         >
           <X className="w-5 h-5" aria-hidden="true" />
@@ -1992,7 +1988,8 @@ const BottomSheet: React.FC<{
       {children}
     </div>
   </div>
-);
+  );
+};
 
 const SheetActionRow: React.FC<{
   icon: React.ReactNode;

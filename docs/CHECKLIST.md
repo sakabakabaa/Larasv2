@@ -278,7 +278,8 @@ Guide: [I18N-GUIDE.md](I18N-GUIDE.md)
 - [ ] Shared dialogs, forms, and `FloatingChatWidget`
 - [x] Batch 3: lecturer Beranda (`HomeDashboard`), Kelas and course pages (`CoursesDirectoryView`, `CourseWorkspace`, `CourseOverviewTab`, `CourseAssignmentsTab`, `CourseRosterTab`, `CourseLiveTab`, `CourseGradesTab`, `CourseQATab`), Jadwal (`CalendarView`), AI Studio (`AIStudioView`) and Analitik and Research (`AnalyticsResearchView`), with weekday and month labels from `Intl` helpers
 - [x] Batch 4: Tugas list and views (`TugasView`, `TugasList`, `GlobalGradesView`, `AssignmentDetailView`) and the grading studio (`GradingQueueView`, `grading/*`: modals, marked answer script, inspector, AI draft review, grade history), with grading status, severity, and filter labels translated through keys and shared grading validation messages translated by code (`describeGradingMessage`) while the English server text stays unchanged
-- [ ] Lecturer screens remaining (Berkas, Activity builder, Live class)
+- [x] Batch 5a: file manager, desktop and mobile (`CourseFilesView`, `CourseFilesMobile`, `FinderIcons`), with sidebar groups, view modes, sort keys, tag names, file kinds, context menu, sheets, version history, AI-context toggles, trash and upload dialogs translated through keys; file names, extracted text, and stored version and upload fallback labels stay as data
+- [ ] Lecturer screens remaining (Activity builder, Live class)
 - [ ] Student screens (Beranda, Kelas, Tugas, Latihan, Live class participant, Berkas)
 - [ ] Admin console (`src/components/admin/*`, `SettingsHelpAuditViews`, `DevThemePage`)
 - [ ] Date and number formatting migration in `src/utils/formatters.ts` (delegate to `src/i18n` `Intl` helpers)

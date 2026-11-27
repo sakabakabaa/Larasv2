@@ -28,7 +28,8 @@ import {
 import { useLMS } from '../context/LMSContext';
 import { CourseFile, CourseFileKind, CourseFolder, FileTagColor } from '../types/lms';
 import { api, generateRequestId, unwrapResult } from '../data/api';
-import { FINDER_TAGS, getTagMeta, MacFileIcon, MacFolderIcon } from './FinderIcons';
+import { FILE_KIND_LABEL_KEYS, FINDER_TAGS, getTagMeta, MacFileIcon, MacFolderIcon } from './FinderIcons';
+import { useT } from '../i18n';
 import { CourseFilesMobile, useIsDesktopLg } from './CourseFilesMobile';
 import { ForbiddenState } from './states';
 
@@ -110,6 +111,8 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
     navigate,
     pushToast,
   } = useLMS();
+
+  const t = useT();
 
   const isDesktop = useIsDesktopLg();
 
@@ -510,9 +513,9 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
         )
       );
       setFileAISuggestions(file.id, data.output);
-      pushToast('AI activity suggestions ready', 'success');
+      pushToast(t('files.ai.ready'), 'success');
     } catch (err) {
-      pushToast(err instanceof Error ? err.message : 'Could not fetch AI suggestions.', 'error');
+      pushToast(err instanceof Error ? err.message : t('files.ai.fetchError'), 'error');
     } finally {
       setAiBusyId(null);
     }
@@ -538,17 +541,17 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
 
   const locationTitle = useMemo(() => {
     if (currentFolderId) {
-      return folders.find((f) => f.id === currentFolderId)?.name ?? 'Folder';
+      return folders.find((f) => f.id === currentFolderId)?.name ?? t('files.kind.folder');
     }
-    if (location.kind === 'all') return 'All Berkas';
-    if (location.kind === 'recents') return 'Recents';
-    if (location.kind === 'starred') return 'Starred';
-    if (location.kind === 'ai_context') return 'AI Course Context';
-    if (location.kind === 'trash') return 'Trash';
-    if (location.kind === 'tag') return `${getTagMeta(location.tag).label} Tag`;
+    if (location.kind === 'all') return t('files.location.all');
+    if (location.kind === 'recents') return t('files.location.recents');
+    if (location.kind === 'starred') return t('files.location.starred');
+    if (location.kind === 'ai_context') return t('files.location.aiContext');
+    if (location.kind === 'trash') return t('files.location.trash');
+    if (location.kind === 'tag') return t('files.location.tag', { name: t(getTagMeta(location.tag).labelKey) });
     const c = courses.find((cr) => cr.id === location.courseId);
-    return c ? `${c.code} · ${c.title}` : 'Course Files';
-  }, [currentFolderId, folders, location, courses]);
+    return c ? `${c.code} · ${c.title}` : t('files.location.courseFiles');
+  }, [currentFolderId, folders, location, courses, t]);
 
   const trashCount = scopedFiles.filter((f) => f.trashed).length;
   const aiActiveCount = scopedFiles.filter((f) => !f.trashed && f.attachedToAI).length;
@@ -563,7 +566,7 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
     // Column 0: Root
     cols.push({
       parentId: null,
-      title: courseFilterId ? courses.find((c) => c.id === courseFilterId)?.code ?? 'Root' : 'All Berkas',
+      title: courseFilterId ? courses.find((c) => c.id === courseFilterId)?.code ?? t('files.location.root') : t('files.location.all'),
       folders: scopedFolders
         .filter((fl) => (!courseFilterId || fl.courseId === courseFilterId) && fl.parentId === null)
         .sort((a, b) => a.name.localeCompare(b.name)),
@@ -586,7 +589,7 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
       });
     }
     return cols;
-  }, [scopedFolders, scopedFiles, folderAncestry, location, filterCourseId, courses]);
+  }, [scopedFolders, scopedFiles, folderAncestry, location, filterCourseId, courses, t]);
 
   const outerWrapperClass = embedded
     ? 'space-y-3'
@@ -642,8 +645,8 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
             <button
               type="button"
               onClick={() => setSidebarOpen((v) => !v)}
-              title={sidebarOpen ? 'Hide Finder sidebar' : 'Show Finder sidebar'}
-              aria-label={sidebarOpen ? 'Hide Finder sidebar' : 'Show Finder sidebar'}
+              title={sidebarOpen ? t('files.sidebar.hide') : t('files.sidebar.show')}
+              aria-label={sidebarOpen ? t('files.sidebar.hide') : t('files.sidebar.show')}
               aria-pressed={sidebarOpen}
               className={`p-1.5 rounded-lg border transition-colors shrink-0 ${
                 sidebarOpen
@@ -659,7 +662,7 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
                 type="button"
                 disabled={!canGoBack}
                 onClick={() => canGoBack && setNavIdx((i) => i - 1)}
-                aria-label="Back"
+                aria-label={t('files.nav.back')}
                 className="p-1.5 text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)] disabled:opacity-30 disabled:hover:bg-[var(--bg-surface)] transition-colors"
               >
                 <ChevronLeft className="w-4 h-4" />
@@ -669,7 +672,7 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
                 type="button"
                 disabled={!canGoForward}
                 onClick={() => canGoForward && setNavIdx((i) => i + 1)}
-                aria-label="Forward"
+                aria-label={t('files.nav.forward')}
                 className="p-1.5 text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)] disabled:opacity-30 disabled:hover:bg-[var(--bg-surface)] transition-colors"
               >
                 <ChevronRight className="w-4 h-4" />
@@ -685,13 +688,13 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
           <div
             className="inline-flex items-center p-0.5 rounded-lg bg-[var(--border-subtle)]/75 border border-[var(--border-subtle)] shrink-0"
             role="tablist"
-            aria-label="Finder view mode"
+            aria-label={t('files.view.mode')}
           >
             {(
               [
-                { id: 'icons', label: 'Icons', icon: LayoutGrid },
-                { id: 'list', label: 'List', icon: List },
-                { id: 'columns', label: 'Columns', icon: Columns3 },
+                { id: 'icons', label: t('files.view.icons'), icon: LayoutGrid },
+                { id: 'list', label: t('files.view.list'), icon: List },
+                { id: 'columns', label: t('files.view.columns'), icon: Columns3 },
               ] as const
             ).map((v) => {
               const Icon = v.icon;
@@ -702,7 +705,7 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
                   type="button"
                   role="tab"
                   aria-selected={active}
-                  title={`${v.label} view`}
+                  title={t('files.view.title', { label: v.label })}
                   onClick={() => setViewMode(v.id)}
                   className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
                     active
@@ -724,7 +727,7 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
               <input
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search Berkas..."
+                placeholder={t('files.search.placeholder')}
                 className="w-36 sm:w-44 pl-8 pr-2.5 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs text-[var(--text-ink)] placeholder:text-[var(--text-ink-3)] focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]/40 focus:border-[var(--brand-action)]"
               />
               {searchQuery && (
@@ -732,7 +735,7 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
                   type="button"
                   onClick={() => setSearchQuery('')}
                   className="absolute right-2 top-1/2 -translate-y-1/2 text-[var(--text-ink-3)] hover:text-[var(--text-ink)]"
-                  aria-label="Clear search"
+                  aria-label={t('files.search.clear')}
                 >
                   <X className="w-3 h-3" />
                 </button>
@@ -740,15 +743,15 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
             </div>
 
             <select
-              aria-label="Sort items by"
+              aria-label={t('files.sort.by')}
               value={sortKey}
               onChange={(e) => setSortKey(e.target.value as SortKey)}
               className="px-2 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs text-[var(--text-ink-2)] font-medium hidden xl:block"
             >
-              <option value="name">Sort: Name</option>
-              <option value="date">Sort: Date</option>
-              <option value="size">Sort: Size</option>
-              <option value="kind">Sort: Kind</option>
+              <option value="name">{t('files.sort.option', { field: t('files.col.name') })}</option>
+              <option value="date">{t('files.sort.option', { field: t('files.col.date') })}</option>
+              <option value="size">{t('files.sort.option', { field: t('files.col.size') })}</option>
+              <option value="kind">{t('files.sort.option', { field: t('files.col.kind') })}</option>
             </select>
 
             {role === 'dosen' && location.kind !== 'trash' && (
@@ -759,7 +762,7 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
                   className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-medium text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)] transition-colors whitespace-nowrap shrink-0"
                 >
                   <FolderPlus className="w-3.5 h-3.5 text-[var(--semantic-info)]" />
-                  <span className="hidden sm:inline">New Folder</span>
+                  <span className="hidden sm:inline">{t('files.folder.new')}</span>
                 </button>
                 <button
                   type="button"
@@ -770,7 +773,7 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[var(--brand-action)] text-white text-xs font-medium hover:bg-[var(--brand-action-hover)] transition-colors whitespace-nowrap shrink-0"
                 >
                   <Upload className="w-3.5 h-3.5" />
-                  Upload
+                  {t('files.action.upload')}
                 </button>
               </>
             )}
@@ -778,8 +781,8 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
             <button
               type="button"
               onClick={() => setInspectorOpen((v) => !v)}
-              title={inspectorOpen ? 'Hide Preview pane' : 'Show Preview pane'}
-              aria-label={inspectorOpen ? 'Hide Preview pane' : 'Show Preview pane'}
+              title={inspectorOpen ? t('files.inspector.hide') : t('files.inspector.show')}
+              aria-label={inspectorOpen ? t('files.inspector.hide') : t('files.inspector.show')}
               aria-pressed={inspectorOpen}
               className={`p-1.5 rounded-lg border transition-colors shrink-0 ${
                 inspectorOpen
@@ -799,29 +802,29 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
             <aside className="w-52 shrink-0 bg-[var(--bg-surface-2)]/80 border-r border-[var(--border-subtle)] overflow-y-auto flex flex-col p-2.5 gap-4 select-none">
             {/* Favorites */}
             <div className="space-y-0.5">
-              <p className="px-2 pb-1 text-[11px] font-semibold text-[var(--text-ink-3)]">Favorites</p>
+              <p className="px-2 pb-1 text-[11px] font-semibold text-[var(--text-ink-3)]">{t('files.sidebar.favorites')}</p>
               <SidebarItem
                 active={location.kind === 'all' && !currentFolderId}
                 icon={<HardDrive className="w-3.5 h-3.5 text-[var(--brand-text)]" />}
-                label={filterCourseId ? 'Course Root' : 'All Berkas'}
+                label={filterCourseId ? t('files.location.courseRoot') : t('files.location.all')}
                 onClick={() => pushNav(filterCourseId ? { kind: 'course', courseId: filterCourseId } : { kind: 'all' }, null)}
               />
               <SidebarItem
                 active={location.kind === 'recents'}
                 icon={<Clock className="w-3.5 h-3.5 text-[var(--semantic-info)]" />}
-                label="Recents"
+                label={t('files.location.recents')}
                 onClick={() => pushNav({ kind: 'recents' }, null)}
               />
               <SidebarItem
                 active={location.kind === 'starred'}
                 icon={<Star className="w-3.5 h-3.5 text-[var(--semantic-warning)]" />}
-                label="Starred"
+                label={t('files.location.starred')}
                 onClick={() => pushNav({ kind: 'starred' }, null)}
               />
               <SidebarItem
                 active={location.kind === 'ai_context'}
                 icon={<Sparkles className="w-3.5 h-3.5 text-[var(--semantic-success)]" />}
-                label="AI Context"
+                label={t('files.location.aiContext')}
                 count={aiActiveCount}
                 onClick={() => pushNav({ kind: 'ai_context' }, null)}
               />
@@ -830,7 +833,7 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
             {/* Courses (Locations) */}
             {!filterCourseId && (
               <div className="space-y-0.5">
-                <p className="px-2 pb-1 text-[11px] font-semibold text-[var(--text-ink-3)]">Courses</p>
+                <p className="px-2 pb-1 text-[11px] font-semibold text-[var(--text-ink-3)]">{t('files.location.courses')}</p>
                 {courses.map((c) => {
                   const active = location.kind === 'course' && location.courseId === c.id;
                   const count = files.filter((f) => f.courseId === c.id && !f.trashed).length;
@@ -869,14 +872,14 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
 
             {/* Finder Colored Tags */}
             <div className="space-y-0.5">
-              <p className="px-2 pb-1 text-[11px] font-semibold text-[var(--text-ink-3)]">Tags</p>
-              {FINDER_TAGS.map((t) => (
+              <p className="px-2 pb-1 text-[11px] font-semibold text-[var(--text-ink-3)]">{t('files.tags.title')}</p>
+              {FINDER_TAGS.map((tg) => (
                 <SidebarItem
-                  key={t.color}
-                  active={location.kind === 'tag' && location.tag === t.color}
-                  icon={<span className={`w-2.5 h-2.5 rounded-full ${t.dotClass} shrink-0`} />}
-                  label={t.label}
-                  onClick={() => pushNav({ kind: 'tag', tag: t.color }, null)}
+                  key={tg.color}
+                  active={location.kind === 'tag' && location.tag === tg.color}
+                  icon={<span className={`w-2.5 h-2.5 rounded-full ${tg.dotClass} shrink-0`} />}
+                  label={t(tg.labelKey)}
+                  onClick={() => pushNav({ kind: 'tag', tag: tg.color }, null)}
                 />
               ))}
             </div>
@@ -887,7 +890,7 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
                 <SidebarItem
                   active={location.kind === 'trash'}
                   icon={<Trash2 className="w-3.5 h-3.5 text-[var(--text-ink-3)]" />}
-                  label="Trash"
+                  label={t('files.location.trash')}
                   count={trashCount > 0 ? trashCount : undefined}
                   onClick={() => pushNav({ kind: 'trash' }, null)}
                 />
@@ -918,7 +921,7 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
             {location.kind === 'trash' && trashCount > 0 && role === 'dosen' && (
               <div className="px-4 py-2 bg-[var(--semantic-warning-tint)] border-b border-[var(--semantic-warning)]/30/70 flex items-center justify-between gap-3 text-xs">
                 <span className="text-[var(--semantic-warning)]">
-                  Items in Trash are excluded from course materials and AI context.
+                  {t('files.trash.notice')}
                 </span>
                 <button
                   type="button"
@@ -928,7 +931,7 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
                   }}
                   className="px-2.5 py-1 rounded-md bg-[var(--bg-surface)] border border-[var(--semantic-warning)]/30 text-[var(--semantic-warning)] font-medium hover:bg-[var(--semantic-warning-tint)] whitespace-nowrap"
                 >
-                  Empty Trash
+                  {t('files.trash.empty')}
                 </button>
               </div>
             )}
@@ -945,14 +948,14 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
                   autoFocus
                   value={newFolderName}
                   onChange={(e) => setNewFolderName(e.target.value)}
-                  placeholder="New folder name (e.g., Woche 5 · Wortschatz & Folien)"
+                  placeholder={t('files.folder.namePlaceholder')}
                   className="flex-1 px-2.5 py-1 rounded-md border border-[var(--brand-action)]/25 bg-[var(--bg-surface)] text-xs text-[var(--text-ink)] focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]/40"
                 />
                 <button
                   type="submit"
                   className="px-3 py-1 rounded-md text-xs font-medium bg-[var(--brand-action)] text-white hover:bg-[var(--brand-action-hover)] whitespace-nowrap"
                 >
-                  Create
+                  {t('files.action.create')}
                 </button>
                 <button
                   type="button"
@@ -962,7 +965,7 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
                   }}
                   className="px-2 py-1 rounded-md text-xs text-[var(--text-ink-2)] hover:bg-[var(--bg-surface)]/80"
                 >
-                  Cancel
+                  {t('common.cancel')}
                 </button>
               </form>
             )}
@@ -972,7 +975,7 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
               <div className="absolute inset-3 z-20 rounded-xl border-2 border-dashed border-[var(--brand-action)] bg-[var(--brand-tint-soft)] flex flex-col items-center justify-center pointer-events-none">
                 <Upload className="w-8 h-8 text-[var(--brand-text)]" />
                 <p className="text-sm font-semibold text-[var(--text-ink)] mt-2">
-                  Drop files to upload into {locationTitle}
+                  {t('files.upload.dropHint', { location: locationTitle })}
                 </p>
               </div>
             )}
@@ -1086,7 +1089,7 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
                       })}
 
                       {col.folders.length === 0 && col.files.length === 0 && (
-                        <p className="px-2 py-6 text-center text-xs text-[var(--text-ink-3)]">Empty folder</p>
+                        <p className="px-2 py-6 text-center text-xs text-[var(--text-ink-3)]">{t('files.empty.column')}</p>
                       )}
                     </div>
                   </div>
@@ -1100,7 +1103,7 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
                       {selectedFile.name}
                     </p>
                     <p className="text-xs text-[var(--text-ink-3)] mt-0.5 font-mono tabular-nums">
-                      {selectedFile.kind.toUpperCase()} · {selectedFile.size}
+                      {t(FILE_KIND_LABEL_KEYS[selectedFile.kind]).toUpperCase()} · {selectedFile.size}
                     </p>
                     <button
                       type="button"
@@ -1111,7 +1114,7 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
                       className="mt-3 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-medium text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)]"
                     >
                       <Eye className="w-3.5 h-3.5" />
-                      Quick Look
+                      {t('files.action.quickLook')}
                     </button>
                     <p className="mt-4 text-left text-xs text-[var(--text-ink-2)] leading-relaxed line-clamp-6 w-full">
                       {selectedFile.extractedText}
@@ -1125,17 +1128,17 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
                 <MacFolderIcon size="lg" open />
                 <p className="text-sm font-semibold text-[var(--text-ink)] mt-3">
                   {location.kind === 'trash'
-                    ? 'Trash is empty'
+                    ? t('files.trash.isEmpty')
                     : searchQuery
-                    ? `No matches for "${searchQuery}"`
-                    : 'This folder is empty'}
+                    ? t('files.search.noMatches', { query: searchQuery })
+                    : t('files.empty.folder')}
                 </p>
                 <p className="text-xs text-[var(--text-ink-3)] mt-1 max-w-xs">
                   {location.kind === 'trash'
-                    ? 'Deleted files appear here before permanent removal.'
+                    ? t('files.trash.description')
                     : role === 'dosen'
-                    ? 'Drag files onto this window, upload a document, or create a subfolder.'
-                    : 'No files have been added to this folder yet.'}
+                    ? t('files.empty.folderDosen')
+                    : t('files.empty.folderStudent')}
                 </p>
                 {role === 'dosen' && location.kind !== 'trash' && !searchQuery && (
                   <div className="flex items-center gap-2 mt-4">
@@ -1148,7 +1151,7 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
                       className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-medium text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)]"
                     >
                       <FolderPlus className="w-3.5 h-3.5 text-[var(--semantic-info)]" />
-                      New Folder
+                      {t('files.folder.new')}
                     </button>
                     <button
                       type="button"
@@ -1159,7 +1162,7 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
                       className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[var(--brand-action)] text-white text-xs font-medium hover:bg-[var(--brand-action-hover)]"
                     >
                       <Upload className="w-3.5 h-3.5" />
-                      Upload File
+                      {t('files.action.uploadFile')}
                     </button>
                   </div>
                 )}
@@ -1235,7 +1238,7 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
                           </p>
                         )}
                         <p className="text-[11px] text-[var(--text-ink-3)] mt-0.5 tabular-nums">
-                          {childCount} {childCount === 1 ? 'item' : 'items'}
+                          {t('files.itemCount', { count: childCount })}
                         </p>
                       </div>
                     );
@@ -1330,7 +1333,7 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
                           }}
                           className="inline-flex items-center gap-1 hover:text-[var(--text-ink)]"
                         >
-                          Name
+                          {t('files.col.name')}
                           {sortKey === 'name' && <ArrowDownAZ className="w-3 h-3 text-[var(--brand-text)]" />}
                         </button>
                       </th>
@@ -1343,7 +1346,7 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
                           }}
                           className="hover:text-[var(--text-ink)]"
                         >
-                          Kind
+                          {t('files.col.kind')}
                         </button>
                       </th>
                       <th className="py-2 px-2 font-medium text-right">
@@ -1355,7 +1358,7 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
                           }}
                           className="hover:text-[var(--text-ink)]"
                         >
-                          Size
+                          {t('files.col.size')}
                         </button>
                       </th>
                       <th className="py-2 px-2 font-medium hidden lg:table-cell">
@@ -1367,10 +1370,10 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
                           }}
                           className="hover:text-[var(--text-ink)]"
                         >
-                          Modified
+                          {t('files.col.modified')}
                         </button>
                       </th>
-                      <th className="py-2 px-2 font-medium hidden xl:table-cell">AI Context</th>
+                      <th className="py-2 px-2 font-medium hidden xl:table-cell">{t('files.location.aiContext')}</th>
                       <th className="py-2 pr-3 pl-1 w-8" />
                     </tr>
                   </thead>
@@ -1452,14 +1455,14 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
                               isSelected ? 'text-white/85' : 'text-[var(--text-ink-3)]'
                             }`}
                           >
-                            Folder
+                            {t('files.kind.folder')}
                           </td>
                           <td
                             className={`py-2 px-2 text-right font-mono tabular-nums ${
                               isSelected ? 'text-white/85' : 'text-[var(--text-ink-3)]'
                             }`}
                           >
-                            {childCount} {childCount === 1 ? 'item' : 'items'}
+                            {t('files.itemCount', { count: childCount })}
                           </td>
                           <td
                             className={`py-2 px-2 hidden lg:table-cell font-mono tabular-nums ${
@@ -1478,7 +1481,7 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
                           <td className="py-2 pr-3 pl-1 text-right">
                             <button
                               type="button"
-                              aria-label="Folder actions"
+                              aria-label={t('files.row.folderActions')}
                               onClick={(e) => openContextMenu(e, { type: 'folder', id: fld.id })}
                               className={`p-1 rounded ${
                                 isSelected ? 'hover:bg-white/20 text-white' : 'hover:bg-[var(--border-strong)]/80 text-[var(--text-ink-3)]'
@@ -1551,7 +1554,7 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
                                   {file.tags.map((tc) => (
                                     <span
                                       key={tc}
-                                      title={getTagMeta(tc).label}
+                                      title={t(getTagMeta(tc).labelKey)}
                                       className={`w-2 h-2 rounded-full ${getTagMeta(tc).dotClass}`}
                                     />
                                   ))}
@@ -1573,7 +1576,7 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
                               isSelected ? 'text-white/85' : 'text-[var(--text-ink-3)]'
                             }`}
                           >
-                            {file.kind}
+                            {t(FILE_KIND_LABEL_KEYS[file.kind])}
                           </td>
                           <td
                             className={`py-2 px-2 text-right font-mono tabular-nums ${
@@ -1599,13 +1602,13 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
                                   : 'text-[var(--text-ink-3)]'
                               }`}
                             >
-                              {file.attachedToAI ? 'Attached' : 'Off'}
+                              {file.attachedToAI ? t('files.ai.attached') : t('files.ai.off')}
                             </span>
                           </td>
                           <td className="py-2 pr-3 pl-1 text-right">
                             <button
                               type="button"
-                              aria-label="File actions"
+                              aria-label={t('files.row.fileActions')}
                               onClick={(e) => openContextMenu(e, { type: 'file', id: file.id })}
                               className={`p-1 rounded ${
                                 isSelected ? 'hover:bg-white/20 text-white' : 'hover:bg-[var(--border-strong)]/80 text-[var(--text-ink-3)]'
@@ -1635,7 +1638,7 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
                       {selectedFile.name}
                     </h2>
                     <p className="text-xs text-[var(--text-ink-3)] mt-0.5 font-mono tabular-nums">
-                      {selectedFile.kind.toUpperCase()} · {selectedFile.size} · {selectedFile.uploadedAt}
+                      {t(FILE_KIND_LABEL_KEYS[selectedFile.kind]).toUpperCase()} · {selectedFile.size} · {selectedFile.uploadedAt}
                     </p>
 
                     {/* Quick Action Bar */}
@@ -1646,7 +1649,7 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
                         className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-medium text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)]"
                       >
                         <Eye className="w-3.5 h-3.5" />
-                        Quick Look
+                        {t('files.action.quickLook')}
                       </button>
                       <button
                         type="button"
@@ -1654,12 +1657,12 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
                         className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-medium text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)]"
                       >
                         <Download className="w-3.5 h-3.5" />
-                        Download
+                        {t('files.action.download')}
                       </button>
                       <button
                         type="button"
                         onClick={() => toggleFileStar(selectedFile.id)}
-                        aria-label="Toggle star"
+                        aria-label={t('files.action.toggleStar')}
                         className={`p-1.5 rounded-lg border bg-[var(--bg-surface)] hover:bg-[var(--bg-surface-2)] ${
                           selectedFile.starred ? 'border-[var(--semantic-warning)]/30 text-[var(--semantic-warning)]' : 'border-[var(--border-subtle)] text-[var(--text-ink-3)]'
                         }`}
@@ -1672,27 +1675,27 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
                   {/* Unboxed Information Grid */}
                   <div className="space-y-1.5 text-xs border-b border-[var(--border-subtle)] pb-3.5">
                     <div className="flex justify-between gap-2">
-                      <span className="text-[var(--text-ink-3)]">Course</span>
+                      <span className="text-[var(--text-ink-3)]">{t('files.info.course')}</span>
                       <span className="font-medium text-[var(--text-ink)] font-mono">
                         {courses.find((c) => c.id === selectedFile.courseId)?.code}
                       </span>
                     </div>
                     <div className="flex justify-between gap-2">
-                      <span className="text-[var(--text-ink-3)]">Folder</span>
+                      <span className="text-[var(--text-ink-3)]">{t('files.kind.folder')}</span>
                       <span className="font-medium text-[var(--text-ink)] truncate max-w-[160px]">
                         {selectedFile.folderId
-                          ? folders.find((f) => f.id === selectedFile.folderId)?.name ?? 'Root'
-                          : 'Course Root'}
+                          ? folders.find((f) => f.id === selectedFile.folderId)?.name ?? t('files.location.root')
+                          : t('files.location.courseRoot')}
                       </span>
                     </div>
                     <div className="flex justify-between gap-2">
-                      <span className="text-[var(--text-ink-3)]">Versions</span>
+                      <span className="text-[var(--text-ink-3)]">{t('files.version.versions')}</span>
                       <span className="font-medium text-[var(--text-ink)] font-mono tabular-nums">
                         {selectedFile.versions.length}
                       </span>
                     </div>
                     <div className="flex justify-between items-center gap-2 pt-1">
-                      <span className="text-[var(--text-ink-3)]">AI Context</span>
+                      <span className="text-[var(--text-ink-3)]">{t('files.location.aiContext')}</span>
                       {role === 'dosen' ? (
                         <button
                           type="button"
@@ -1703,11 +1706,11 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
                               : 'text-[var(--text-ink-3)] hover:text-[var(--text-ink)]'
                           }`}
                         >
-                          {selectedFile.attachedToAI ? 'Active (Click to detach)' : 'Off (Click to attach)'}
+                          {selectedFile.attachedToAI ? t('files.ai.activeDetach') : t('files.ai.offAttach')}
                         </button>
                       ) : (
                         <span className="font-medium text-[var(--text-ink-2)]">
-                          {selectedFile.attachedToAI ? 'Active' : 'Off'}
+                          {selectedFile.attachedToAI ? t('files.ai.active') : t('files.ai.off')}
                         </span>
                       )}
                     </div>
@@ -1715,24 +1718,24 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
 
                   {/* Finder Tags */}
                   <div className="space-y-2 border-b border-[var(--border-subtle)] pb-3.5">
-                    <p className="text-[11px] font-semibold text-[var(--text-ink-3)]">Tags</p>
+                    <p className="text-[11px] font-semibold text-[var(--text-ink-3)]">{t('files.tags.title')}</p>
                     <div className="flex flex-wrap items-center gap-2">
-                      {FINDER_TAGS.map((t) => {
-                        const active = selectedFile.tags?.includes(t.color);
+                      {FINDER_TAGS.map((tg) => {
+                        const active = selectedFile.tags?.includes(tg.color);
                         return (
                           <button
-                            key={t.color}
+                            key={tg.color}
                             type="button"
-                            onClick={() => toggleFileTag(selectedFile.id, t.color)}
-                            title={t.label}
+                            onClick={() => toggleFileTag(selectedFile.id, tg.color)}
+                            title={t(tg.labelKey)}
                             className={`inline-flex items-center gap-1.5 px-2 py-1 rounded-md text-[11px] transition-colors ${
                               active
                                 ? 'bg-[var(--control-dark)] dark:bg-[var(--bg-surface-3)] dark:border dark:border-[var(--border-strong)] text-[var(--on-control-dark)] font-medium'
                                 : 'bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-3)]'
                             }`}
                           >
-                            <span className={`w-2 h-2 rounded-full ${t.dotClass}`} />
-                            {t.label}
+                            <span className={`w-2 h-2 rounded-full ${tg.dotClass}`} />
+                            {t(tg.labelKey)}
                           </button>
                         );
                       })}
@@ -1742,7 +1745,7 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
                   {/* Extracted Text + Version Snapshot */}
                   <div className="space-y-2 border-b border-[var(--border-subtle)] pb-3.5">
                     <div className="flex items-center justify-between">
-                      <p className="text-[11px] font-semibold text-[var(--text-ink-3)]">Extracted Text</p>
+                      <p className="text-[11px] font-semibold text-[var(--text-ink-3)]">{t('files.preview.extractedText')}</p>
                       {role === 'dosen' && !selectedFile.trashed && (
                         <button
                           type="button"
@@ -1752,7 +1755,7 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
                           }}
                           className="text-[11px] font-medium text-[var(--brand-text)] hover:underline"
                         >
-                          {editingText ? 'Cancel' : 'Edit & Snapshot'}
+                          {editingText ? t('common.cancel') : t('files.version.edit')}
                         </button>
                       )}
                     </div>
@@ -1767,7 +1770,7 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
                         <input
                           value={verLabel}
                           onChange={(e) => setVerLabel(e.target.value)}
-                          placeholder="Snapshot label (e.g., v1.2)"
+                          placeholder={t('files.version.labelPlaceholder')}
                           className="w-full px-2.5 py-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] text-xs"
                         />
                         <button
@@ -1778,7 +1781,7 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
                           }}
                           className="w-full py-1.5 rounded-lg bg-[var(--brand-action)] text-white text-xs font-medium hover:bg-[var(--brand-action-hover)]"
                         >
-                          Save New Version
+                          {t('files.version.saveNew')}
                         </button>
                       </div>
                     ) : (
@@ -1792,7 +1795,7 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
                   {role === 'dosen' && !selectedFile.trashed && (
                     <div className="space-y-2 border-b border-[var(--border-subtle)] pb-3.5">
                       <div className="flex items-center justify-between">
-                        <p className="text-[11px] font-semibold text-[var(--text-ink-3)]">AI Teaching Ideas</p>
+                        <p className="text-[11px] font-semibold text-[var(--text-ink-3)]">{t('files.ai.ideas')}</p>
                         <button
                           type="button"
                           disabled={aiBusyId === selectedFile.id}
@@ -1800,7 +1803,7 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
                           className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--brand-text)] hover:underline disabled:opacity-50"
                         >
                           <Sparkles className="w-3 h-3" />
-                          {aiBusyId === selectedFile.id ? 'Drafting...' : 'Generate'}
+                          {aiBusyId === selectedFile.id ? t('files.ai.drafting') : t('files.ai.generate')}
                         </button>
                       </div>
                       {selectedFile.aiSuggestions ? (
@@ -1809,7 +1812,7 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
                         </p>
                       ) : (
                         <p className="text-xs text-[var(--text-ink-3)]">
-                          Click Generate for live class & quiz ideas from this file.
+                          {t('files.ai.hint')}
                         </p>
                       )}
                     </div>
@@ -1819,10 +1822,10 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
                   <div className="space-y-2">
                     <p className="text-[11px] font-semibold text-[var(--text-ink-3)] flex items-center gap-1.5">
                       <History className="w-3.5 h-3.5" />
-                      Version History
+                      {t('files.version.history')}
                     </p>
                     {selectedFile.versions.length === 0 ? (
-                      <p className="text-xs text-[var(--text-ink-3)]">No saved snapshots yet.</p>
+                      <p className="text-xs text-[var(--text-ink-3)]">{t('files.version.emptyTitle')}</p>
                     ) : (
                       <div className="space-y-1.5">
                         {selectedFile.versions.map((v) => (
@@ -1841,7 +1844,7 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
                                 className="inline-flex items-center gap-1 px-2 py-1 rounded border border-[var(--border-subtle)] text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)] shrink-0"
                               >
                                 <RotateCcw className="w-3 h-3" />
-                                Restore
+                                {t('files.action.restore')}
                               </button>
                             )}
                           </div>
@@ -1858,7 +1861,7 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
                   <div>
                     <h2 className="text-sm font-semibold text-[var(--text-ink)]">{selectedFolder.name}</h2>
                     <p className="text-xs text-[var(--text-ink-3)] mt-0.5">
-                      Folder · Created {selectedFolder.createdAt}
+                      {t('files.folder.created', { date: selectedFolder.createdAt })}
                     </p>
                   </div>
                   <div className="flex flex-wrap items-center justify-center gap-2 pt-2">
@@ -1867,7 +1870,7 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
                       onClick={() => openFolder(selectedFolder)}
                       className="px-3 py-1.5 rounded-lg bg-[var(--brand-action)] text-white text-xs font-medium hover:bg-[var(--brand-action-hover)]"
                     >
-                      Open Folder
+                      {t('files.action.openFolder')}
                     </button>
                     {role === 'dosen' && (
                       <>
@@ -1882,7 +1885,7 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
                           }
                           className="px-3 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-medium text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)]"
                         >
-                          Rename
+                          {t('files.action.rename')}
                         </button>
                         <button
                           type="button"
@@ -1892,7 +1895,7 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
                           }}
                           className="px-3 py-1.5 rounded-lg border border-[var(--semantic-danger)]/30 bg-[var(--bg-surface)] text-xs font-medium text-[var(--semantic-danger)] hover:bg-[var(--semantic-danger-tint)]"
                         >
-                          Delete
+                          {t('files.action.delete')}
                         </button>
                       </>
                     )}
@@ -1903,14 +1906,14 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
                   <MacFolderIcon size="lg" />
                   <p className="text-sm font-medium text-[var(--text-ink-2)] mt-3">{locationTitle}</p>
                   <p className="mt-1 tabular-nums">
-                    {totalVisibleItems} {totalVisibleItems === 1 ? 'item' : 'items'}
+                    {t('files.itemCount', { count: totalVisibleItems })}
                   </p>
                   <p className="mt-3 text-[11px] text-[var(--text-ink-3)]">
-                    Select any file or folder to inspect metadata, versions, and AI suggestions. Press{' '}
+                    {t('files.inspector.hintBefore')}{' '}
                     <kbd className="px-1.5 py-0.5 rounded bg-[var(--bg-surface)] border border-[var(--border-subtle)] font-mono text-[var(--text-ink-2)]">
-                      Space
+                      {t('files.inspector.spaceKey')}
                     </kbd>{' '}
-                    for Quick Look.
+                    {t('files.inspector.hintAfter')}
                   </p>
                 </div>
               )}
@@ -1921,7 +1924,7 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
         {/* 3. FINDER BOTTOM PATH BAR & STATUS BAR */}
         <div className="bg-[var(--bg-surface-2)] border-t border-[var(--border-subtle)] px-3.5 py-1.5 flex items-center justify-between gap-4 text-[11px] text-[var(--text-ink-2)] shrink-0 select-none">
           {/* Interactive Path Bar (drop files on parent segments to move up!) */}
-          <nav className="flex items-center gap-1 overflow-x-auto min-w-0" aria-label="Folder path">
+          <nav className="flex items-center gap-1 overflow-x-auto min-w-0" aria-label={t('files.nav.path')}>
             <button
               type="button"
               onClick={() =>
@@ -1949,7 +1952,7 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
               }`}
             >
               <HardDrive className="w-3 h-3 text-[var(--text-ink-3)]" />
-              {filterCourseId ? courses.find((c) => c.id === filterCourseId)?.code ?? 'Course' : 'Berkas'}
+              {filterCourseId ? courses.find((c) => c.id === filterCourseId)?.code ?? t('files.location.course') : t('files.title')}
             </button>
 
             {!filterCourseId && location.kind === 'course' && (
@@ -2014,7 +2017,7 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
 
           {/* Quiet Status Count */}
           <div className="font-mono tabular-nums text-[var(--text-ink-3)] whitespace-nowrap shrink-0">
-            {totalVisibleItems} {totalVisibleItems === 1 ? 'item' : 'items'} · {aiActiveCount} in AI context
+            {t('files.mobile.summary', { files: t('files.itemCount', { count: totalVisibleItems }), ai: aiActiveCount })}
           </div>
         </div>
       </div>
@@ -2036,7 +2039,7 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
               <>
                 <ContextMenuBtn
                   icon={<Eye className="w-3.5 h-3.5" />}
-                  label="Open Folder"
+                  label={t('files.action.openFolder')}
                   onClick={() => {
                     openFolder(targetFolder);
                     setContextMenu(null);
@@ -2046,7 +2049,7 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
                   <>
                     <ContextMenuBtn
                       icon={<Pencil className="w-3.5 h-3.5" />}
-                      label="Rename"
+                      label={t('files.action.rename')}
                       onClick={() => {
                         setRenaming({ type: 'folder', id: targetFolder.id, value: targetFolder.name });
                         setContextMenu(null);
@@ -2055,7 +2058,7 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
                     <div className="my-1 border-t border-[var(--border-subtle)]" />
                     <ContextMenuBtn
                       icon={<Trash2 className="w-3.5 h-3.5 text-[var(--semantic-danger)]" />}
-                      label="Delete Folder"
+                      label={t('files.action.deleteFolder')}
                       danger
                       onClick={() => {
                         deleteFolder(targetFolder.id);
@@ -2072,7 +2075,7 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
               <>
                 <ContextMenuBtn
                   icon={<Eye className="w-3.5 h-3.5" />}
-                  label="Quick Look"
+                  label={t('files.action.quickLook')}
                   onClick={() => {
                     setQuickLookFileId(targetFile.id);
                     setContextMenu(null);
@@ -2080,7 +2083,7 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
                 />
                 <ContextMenuBtn
                   icon={<Download className="w-3.5 h-3.5" />}
-                  label="Download File"
+                  label={t('files.action.downloadFile')}
                   onClick={() => {
                     void downloadCourseFile(targetFile.id);
                     setContextMenu(null);
@@ -2088,7 +2091,7 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
                 />
                 <ContextMenuBtn
                   icon={<Star className="w-3.5 h-3.5" />}
-                  label={targetFile.starred ? 'Remove Star' : 'Add to Starred'}
+                  label={targetFile.starred ? t('files.action.unstar') : t('files.action.addStar')}
                   onClick={() => {
                     toggleFileStar(targetFile.id);
                     setContextMenu(null);
@@ -2100,7 +2103,7 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
                     <div className="my-1 border-t border-[var(--border-subtle)]" />
                     <ContextMenuBtn
                       icon={<Pencil className="w-3.5 h-3.5" />}
-                      label="Rename"
+                      label={t('files.action.rename')}
                       onClick={() => {
                         setRenaming({ type: 'file', id: targetFile.id, value: targetFile.name });
                         setContextMenu(null);
@@ -2108,7 +2111,7 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
                     />
                     <ContextMenuBtn
                       icon={<FolderInput className="w-3.5 h-3.5" />}
-                      label="Move to Folder…"
+                      label={t('files.action.moveToFolder')}
                       onClick={() => {
                         setMoveTargetFile(targetFile);
                         setContextMenu(null);
@@ -2116,7 +2119,7 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
                     />
                     <ContextMenuBtn
                       icon={<Sparkles className="w-3.5 h-3.5 text-[var(--brand-text)]" />}
-                      label={targetFile.attachedToAI ? 'Detach from AI Context' : 'Attach to AI Context'}
+                      label={targetFile.attachedToAI ? t('files.ai.detach') : t('files.ai.attach')}
                       onClick={() => {
                         toggleFileAIContext(targetFile.id);
                         setContextMenu(null);
@@ -2128,17 +2131,17 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
                 {/* Finder Tag Dots Strip */}
                 {!targetFile.trashed && (
                   <div className="px-3 py-2 border-t border-[var(--border-subtle)] mt-1">
-                    <p className="text-[10px] font-medium text-[var(--text-ink-3)] mb-1.5">Tags</p>
+                    <p className="text-[10px] font-medium text-[var(--text-ink-3)] mb-1.5">{t('files.tags.title')}</p>
                     <div className="flex items-center justify-between">
-                      {FINDER_TAGS.map((t) => {
-                        const active = targetFile.tags?.includes(t.color);
+                      {FINDER_TAGS.map((tg) => {
+                        const active = targetFile.tags?.includes(tg.color);
                         return (
                           <button
-                            key={t.color}
+                            key={tg.color}
                             type="button"
-                            title={t.label}
-                            onClick={() => toggleFileTag(targetFile.id, t.color)}
-                            className={`w-4 h-4 rounded-full ${t.dotClass} transition-transform hover:scale-110 ${
+                            title={t(tg.labelKey)}
+                            onClick={() => toggleFileTag(targetFile.id, tg.color)}
+                            className={`w-4 h-4 rounded-full ${tg.dotClass} transition-transform hover:scale-110 ${
                               active ? 'ring-2 ring-offset-1 ring-[var(--text-ink)]' : ''
                             }`}
                           />
@@ -2155,7 +2158,7 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
                       <>
                         <ContextMenuBtn
                           icon={<RotateCcw className="w-3.5 h-3.5 text-[var(--semantic-success)]" />}
-                          label="Put Back (Restore)"
+                          label={t('files.action.putBack')}
                           onClick={() => {
                             restoreTrashedFile(targetFile.id);
                             setContextMenu(null);
@@ -2163,7 +2166,7 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
                         />
                         <ContextMenuBtn
                           icon={<Trash2 className="w-3.5 h-3.5 text-[var(--semantic-danger)]" />}
-                          label="Delete Immediately"
+                          label={t('files.action.deletePermanent')}
                           danger
                           onClick={() => {
                             permanentlyDeleteFile(targetFile.id);
@@ -2175,7 +2178,7 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
                     ) : (
                       <ContextMenuBtn
                         icon={<Trash2 className="w-3.5 h-3.5 text-[var(--semantic-danger)]" />}
-                        label="Move to Trash"
+                        label={t('files.action.moveToTrash')}
                         danger
                         onClick={() => {
                           trashFile(targetFile.id);
@@ -2220,13 +2223,13 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
                   className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-medium text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)]"
                 >
                   <Download className="w-3.5 h-3.5" />
-                  Download
+                  {t('files.action.download')}
                 </button>
                 <button
                   type="button"
                   onClick={() => setQuickLookFileId(null)}
                   className="p-1.5 rounded-lg text-[var(--text-ink-3)] hover:bg-[var(--border-strong)]/70"
-                  aria-label="Close Quick Look"
+                  aria-label={t('files.action.closeQuickLook')}
                 >
                   <X className="w-4 h-4" />
                 </button>
@@ -2240,7 +2243,7 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
 
               {quickLookFile.aiSuggestions && (
                 <div className="p-4 rounded-xl bg-[var(--brand-tint-soft)] border border-[var(--brand-action)]/25/80 space-y-1.5">
-                  <p className="text-xs font-semibold text-[var(--text-ink)]">AI Teaching Suggestions</p>
+                  <p className="text-xs font-semibold text-[var(--text-ink)]">{t('files.ai.suggestions')}</p>
                   <p className="text-xs text-[var(--text-ink-2)] whitespace-pre-wrap leading-relaxed">
                     {quickLookFile.aiSuggestions}
                   </p>
@@ -2249,7 +2252,7 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
 
               {quickLookFile.versions.length > 0 && (
                 <div className="space-y-2">
-                  <p className="text-xs font-semibold text-[var(--text-ink-2)]">Saved Versions</p>
+                  <p className="text-xs font-semibold text-[var(--text-ink-2)]">{t('files.version.saved')}</p>
                   {quickLookFile.versions.map((ver) => (
                     <div
                       key={ver.id}
@@ -2268,7 +2271,7 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
                           className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-[var(--border-subtle)] text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)]"
                         >
                           <RotateCcw className="w-3 h-3" />
-                          Restore
+                          {t('files.action.restore')}
                         </button>
                       )}
                     </div>
@@ -2292,7 +2295,7 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
           >
             <div className="px-5 py-3.5 border-b border-[var(--border-subtle)] flex items-center justify-between">
               <div className="min-w-0">
-                <h3 className="text-sm font-semibold text-[var(--text-ink)]">Move to Folder</h3>
+                <h3 className="text-sm font-semibold text-[var(--text-ink)]">{t('files.move.title')}</h3>
                 <p className="text-xs text-[var(--text-ink-3)] truncate">{moveTargetFile.name}</p>
               </div>
               <button
@@ -2313,7 +2316,7 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
                 className="w-full px-3 py-2 rounded-lg text-left text-xs font-medium text-[var(--text-ink-2)] hover:bg-[var(--brand-tint)] flex items-center gap-2"
               >
                 <HardDrive className="w-4 h-4 text-[var(--text-ink-3)]" />
-                Course Root ({courses.find((c) => c.id === moveTargetFile.courseId)?.code})
+                {t('files.location.courseRootOf', { code: courses.find((c) => c.id === moveTargetFile.courseId)?.code ?? '' })}
               </button>
               {folders
                 .filter((fl) => !filterCourseId || fl.courseId === filterCourseId)
@@ -2353,9 +2356,9 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
           >
             <div className="px-5 py-4 border-b border-[var(--border-subtle)] flex items-center justify-between">
               <div>
-                <h3 className="text-sm font-semibold text-[var(--text-ink)]">Upload to {locationTitle}</h3>
+                <h3 className="text-sm font-semibold text-[var(--text-ink)]">{t('files.upload.titleTo', { location: locationTitle })}</h3>
                 <p className="text-xs text-[var(--text-ink-3)] mt-0.5">
-                  Text is extracted automatically for search and AI course grounding.
+                  {t('files.upload.note')}
                 </p>
               </div>
               <button
@@ -2370,7 +2373,7 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
             <form onSubmit={handleUploadSubmit} className="p-5 space-y-3.5">
               {!activeCourseScopeId && (
                 <div>
-                  <label className="block text-xs font-medium text-[var(--text-ink-2)] mb-1">Course</label>
+                  <label className="block text-xs font-medium text-[var(--text-ink-2)] mb-1">{t('files.info.course')}</label>
                   <select
                     value={uploadCourseId}
                     onChange={(e) => setUploadCourseId(e.target.value)}
@@ -2387,7 +2390,7 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
 
               <label className="flex flex-col items-center justify-center gap-1.5 p-5 rounded-xl border border-dashed border-[var(--border-strong)] bg-[var(--bg-surface-2)] hover:bg-[var(--bg-surface-3)] cursor-pointer text-xs text-[var(--text-ink-2)]">
                 <Upload className="w-5 h-5 text-[var(--brand-text)]" />
-                <span className="font-medium">{uploadName || 'Choose PDF, DOCX, PPTX, CSV, image, or audio'}</span>
+                <span className="font-medium">{uploadName || t('files.upload.chooseFile')}</span>
                 <input
                   type="file"
                   className="hidden"
@@ -2397,7 +2400,7 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
 
               <div className="grid grid-cols-3 gap-2.5">
                 <div className="col-span-2">
-                  <label className="block text-xs font-medium text-[var(--text-ink-2)] mb-1">Filename</label>
+                  <label className="block text-xs font-medium text-[var(--text-ink-2)] mb-1">{t('files.upload.fileName')}</label>
                   <input
                     required
                     value={uploadName}
@@ -2410,31 +2413,31 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-[var(--text-ink-2)] mb-1">Kind</label>
+                  <label className="block text-xs font-medium text-[var(--text-ink-2)] mb-1">{t('files.col.kind')}</label>
                   <select
                     value={uploadKind}
                     onChange={(e) => setUploadKind(e.target.value as CourseFileKind)}
                     className="w-full px-2.5 py-2 rounded-lg border border-[var(--border-strong)] text-xs bg-[var(--bg-surface)]"
                   >
-                    <option value="pdf">PDF</option>
-                    <option value="doc">Document</option>
-                    <option value="slides">Slides</option>
-                    <option value="dataset">Dataset</option>
-                    <option value="image">Image</option>
-                    <option value="audio">Audio</option>
+                    <option value="pdf">{t('files.kind.pdf')}</option>
+                    <option value="doc">{t('files.kind.doc')}</option>
+                    <option value="slides">{t('files.kind.slides')}</option>
+                    <option value="dataset">{t('files.kind.dataset')}</option>
+                    <option value="image">{t('files.kind.image')}</option>
+                    <option value="audio">{t('files.kind.audio')}</option>
                   </select>
                 </div>
               </div>
 
               <div>
                 <label className="block text-xs font-medium text-[var(--text-ink-2)] mb-1">
-                  Extracted text preview
+                  {t('files.upload.textPreviewLabel')}
                 </label>
                 <textarea
                   rows={3}
                   value={uploadText}
                   onChange={(e) => setUploadText(e.target.value)}
-                  placeholder="Optional text notes or extracted content..."
+                  placeholder={t('files.upload.textPlaceholder')}
                   className="w-full px-3 py-2 rounded-lg border border-[var(--border-strong)] text-xs font-mono"
                 />
               </div>
@@ -2445,13 +2448,13 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
                   onClick={() => setUploadOpen(false)}
                   className="px-3.5 py-2 rounded-lg text-xs text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-3)]"
                 >
-                  Cancel
+                  {t('common.cancel')}
                 </button>
                 <button
                   type="submit"
                   className="px-4 py-2 rounded-lg text-xs font-medium bg-[var(--brand-action)] text-white hover:bg-[var(--brand-action-hover)]"
                 >
-                  Upload to Folder
+                  {t('files.action.uploadToFolder')}
                 </button>
               </div>
             </form>
