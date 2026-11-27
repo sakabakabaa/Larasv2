@@ -34,20 +34,20 @@ export const GradeHistoryPanel: React.FC<GradeHistoryPanelProps> = ({
   }, [loadHistory, refreshKey]);
 
   return (
-    <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl p-5 space-y-4">
-      <div className="flex items-center justify-between gap-2 pb-3 border-b border-[var(--border-subtle)]">
-        <div className="flex items-center gap-2">
-          <History className="w-4 h-4 text-[var(--text-ink-3)]" aria-hidden="true" />
-          <h3 className="text-sm font-semibold text-[var(--text-ink)]">Riwayat Perubahan Nilai</h3>
+    <div className="space-y-3">
+      <div className="flex items-center justify-between gap-2 pb-2 border-b border-[var(--border-subtle)]">
+        <div className="flex items-center gap-1.5">
+          <History className="w-3.5 h-3.5 text-[var(--text-ink-3)]" aria-hidden="true" />
+          <h3 className="text-xs font-bold text-[var(--text-ink)]">Riwayat Perubahan Nilai</h3>
         </div>
         <button
           type="button"
           onClick={() => void loadHistory()}
           aria-label="Muat ulang riwayat nilai"
-          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs border border-[var(--border-subtle)] text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)]"
+          className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-medium border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-3)]"
         >
-          <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} aria-hidden="true" />
-          Muat Ulang
+          <RefreshCw className={`w-3 h-3 ${loading ? 'animate-spin' : ''}`} aria-hidden="true" />
+          Segarkan
         </button>
       </div>
 
@@ -66,19 +66,24 @@ export const GradeHistoryPanel: React.FC<GradeHistoryPanelProps> = ({
           icon={History}
         />
       ) : (
-        <ol className="divide-y divide-[var(--border-subtle)]">
+        <ol className="space-y-2">
           {entries.map((entry) => (
-            <li key={entry.id} className="py-3 first:pt-0 last:pb-0 space-y-1">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-xs font-semibold text-[var(--text-ink)]">
+            <li
+              key={entry.id}
+              className="p-3 rounded-xl bg-[var(--bg-surface-2)]/70 border border-[var(--border-subtle)] space-y-1"
+            >
+              <div className="flex items-start justify-between gap-2">
+                <span className="text-[11.5px] font-semibold text-[var(--text-ink)]">
                   {entry.action}
                 </span>
-                <span className="text-[11px] font-mono text-[var(--text-ink-3)] tabular-nums">
+                <span className="text-[10.5px] font-mono text-[var(--text-ink-3)] tabular-nums shrink-0">
                   {formatIsoTimestamp(entry.timestamp)}
                 </span>
               </div>
-              <p className="text-xs text-[var(--text-ink-2)]">{entry.details}</p>
-              <p className="text-[11px] text-[var(--text-ink-3)]">
+              <p className="text-[11.5px] text-[var(--text-ink-2)] leading-relaxed">
+                {entry.details}
+              </p>
+              <p className="text-[10.5px] text-[var(--text-ink-3)]">
                 Oleh {entry.actorName} ({entry.actorRole})
               </p>
             </li>

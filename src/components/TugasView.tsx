@@ -179,15 +179,31 @@ export const TugasView: React.FC<TugasViewProps> = ({
     );
   }
 
+  const isGradingStudio = activeTab === 'perlu_dinilai' && role === 'dosen';
+
   return (
-    <div className="max-w-6xl mx-auto px-5 sm:px-8 pt-5 pb-12 space-y-6">
-      <header className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+    <div
+      className={
+        isGradingStudio
+          ? 'w-full max-w-[1640px] mx-auto px-4 sm:px-6 pt-2 pb-4 space-y-3'
+          : 'max-w-6xl mx-auto px-5 sm:px-8 pt-5 pb-12 space-y-6'
+      }
+    >
+      <header className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
-          <p className="text-xs font-semibold text-[var(--text-ink-3)]">
-            {role === 'dosen' ? 'Semua Kelas · Tugas & Penilaian' : 'Semua Kelas · Tugas & Nilai'}
-          </p>
-          <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-[var(--text-ink)] mt-0.5">
-            Tugas
+          {!isGradingStudio && (
+            <p className="text-xs font-semibold text-[var(--text-ink-3)]">
+              {role === 'dosen' ? 'Semua Kelas · Tugas & Penilaian' : 'Semua Kelas · Tugas & Nilai'}
+            </p>
+          )}
+          <h1
+            className={
+              isGradingStudio
+                ? 'text-lg sm:text-xl font-bold tracking-tight text-[var(--text-ink)]'
+                : 'text-2xl sm:text-3xl font-bold tracking-tight text-[var(--text-ink)] mt-0.5'
+            }
+          >
+            {isGradingStudio ? 'Ruang Penilaian' : 'Tugas'}
           </h1>
         </div>
 
@@ -256,7 +272,7 @@ export const TugasView: React.FC<TugasViewProps> = ({
             )}
           </div>
 
-          {role === 'dosen' && (
+          {role === 'dosen' && !isGradingStudio && (
             <button
               type="button"
               onClick={() => setCreateOpen(true)}
@@ -269,45 +285,7 @@ export const TugasView: React.FC<TugasViewProps> = ({
         </div>
       </header>
 
-      {/* Course Filter Pills (grading queue only; the list has its own filter bar) */}
-      {activeTab === 'perlu_dinilai' && (
-        <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
-          <button
-            type="button"
-            onClick={() => setCourseFilter('all')}
-            className={`px-4 py-1.5 rounded-full text-xs font-semibold transition-all whitespace-nowrap shrink-0 ${
-              courseFilter === 'all'
-                ? 'bg-[var(--brand-action)] text-white shadow-sm'
-                : 'bg-[var(--bg-surface)] text-[var(--text-ink-2)] border border-[var(--border-subtle)] hover:text-[var(--text-ink)]'
-            }`}
-          >
-            Semua Kelas ({assignments.length})
-          </button>
-          {courses.map((course) => {
-            const active = courseFilter === course.id;
-            return (
-              <button
-                key={course.id}
-                type="button"
-                onClick={() => setCourseFilter(course.id)}
-                className={`inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full text-xs font-semibold transition-all whitespace-nowrap shrink-0 ${
-                  active
-                    ? 'bg-[var(--control-dark)] text-[var(--on-control-dark)] border border-[var(--border-strong)]'
-                    : 'bg-[var(--bg-surface)] text-[var(--text-ink-2)] border border-[var(--border-subtle)] hover:text-[var(--text-ink)]'
-                }`}
-              >
-                <span
-                  className="w-2 h-2 rounded-full shrink-0"
-                  style={{ backgroundColor: course.accentColor }}
-                />
-                <span>{course.code}</span>
-              </button>
-            );
-          })}
-        </div>
-      )}
-
-      {activeTab === 'perlu_dinilai' && role === 'dosen' ? (
+      {isGradingStudio ? (
         workspaceLoading && assignments.length === 0 ? (
           <LoadingSkeleton variant="list" count={3} label="Memuat antrean penilaian..." />
         ) : workspaceError && assignments.length === 0 ? (

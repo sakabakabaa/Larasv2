@@ -1,21 +1,24 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
-  ArrowLeft,
-  ArrowRight,
+  BookOpen,
+  Check,
+  CheckCheck,
   CheckCircle2,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   Download,
   Edit3,
   ExternalLink,
   FileScan,
   FileText,
-  History,
-  Lock,
-  MessageSquarePlus,
+  GraduationCap,
   Mic,
+  MoreHorizontal,
+  PanelLeft,
+  PanelRight,
   RefreshCw,
-  RotateCcw,
-  Save,
   Search,
   Send,
   Sparkles,
@@ -52,13 +55,19 @@ import {
   validateRubricAndTotal,
 } from '../shared/gradingRules';
 import {
+  buildScriptMarks,
+  computeScoreStats,
+  mergeAiFeedback,
+} from '../shared/markedScript';
+import {
   downloadTextFile,
   formatIsoTimestamp,
   isSafeHttpUrl,
+  percentToLetter,
 } from '../utils/formatters';
 import { EmptyState, ErrorState, ForbiddenState } from './states';
-import { AiDraftReviewPanel } from './grading/AiDraftReviewPanel';
-import { GradeHistoryPanel } from './grading/GradeHistoryPanel';
+import { MarkedAnswerScript } from './grading/MarkedAnswerScript';
+import { GradingInspector, GradingInspectorTab } from './grading/GradingInspector';
 import {
   BulkPublishModal,
   PaperExtractModal,
@@ -72,15 +81,15 @@ interface GradingQueueViewProps {
   initialSubmissionId?: string;
 }
 
-type InspectorTab = 'grade' | 'ai_draft' | 'history';
+type MobilePane = 'participants' | 'answer' | 'inspector';
 
 const FILTER_OPTIONS: Array<{ value: GradingQueueFilter; label: string }> = [
   { value: 'all', label: 'Semua' },
   { value: 'pending_ai', label: 'Menunggu AI' },
-  { value: 'ready_to_approve', label: 'Siap disetujui' },
-  { value: 'graded', label: 'Sudah dinilai' },
+  { value: 'ready_to_approve', label: 'Siap terbit' },
+  { value: 'graded', label: 'Dinilai' },
   { value: 'late', label: 'Terlambat' },
-  { value: 'not_submitted', label: 'Belum mengumpulkan' },
+  { value: 'not_submitted', label: 'Belum kumpul' },
 ];
 
 const SEVERITY_LABEL: Record<AnnotationSeverity, string> = {
@@ -150,15 +159,56 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
     resolvedInitialAssignmentId
   );
 
-  // Filter / search / sort state (G3)
+  // Sync route-level initial filters when navigating directly to a course/assignment/submission
+  useEffect(() => {
+    if (initialCourseId !== undefined) {
+      setCourseFilter(initialCourseId);
+    }
+    if (initialAssignmentId) {
+      setSelectedAssignmentId(initialAssignmentId);
+    }
+    if (initialSubObj?.studentId) {
+      setSelectedStudentId(initialSubObj.studentId);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialCourseId, initialAssignmentId, initialSubmissionId]);
+
+  // Studio 3-pane chrome state (Finder / Activity Builder aesthetic)
+  const [showLeftPanel, setShowLeftPanel] = useState(true);
+  const [showRightPanel, setShowRightPanel] = useState(true);
+  const [mobilePane, setMobilePane] = useState<MobilePane>('answer');
+  const [showInstructions, setShowInstructions] = useState(false);
+  const [overflowOpen, setOverflowOpen] = useState(false);
+  const overflowRef = useRef<HTMLDivElement | null>(null);
+
+  // Filter / search / sort state
   const [queueFilter, setQueueFilter] = useState<GradingQueueFilter>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [sortBy, setSortBy] = useState<GradingQueueSort>('name');
   const [autoAdvance, setAutoAdvance] = useState(true);
-  const [inspectorTab, setInspectorTab] = useState<InspectorTab>('grade');
+  const [inspectorTab, setInspectorTab] = useState<GradingInspectorTab>('grade');
   const [historyRefreshKey, setHistoryRefreshKey] = useState(0);
 
-  // Enrolled participants fetched from server for the active assignment (G3)
+  // Findings & inline mark focus sync
+  const [activeMarkId, setActiveMarkId] = useState<string | null>(null);
+  const [findingsTrayOpen, setFindingsTrayOpen] = useState(true);
+  const [rejectedOpen, setRejectedOpen] = useState(false);
+  const [manualFormOpen, setManualFormOpen] = useState(false);
+  const [feedbackFocusSignal, setFeedbackFocusSignal] = useState(0);
+
+  // Close overflow menu on outside click
+  useEffect(() => {
+    if (!overflowOpen) return;
+    const onDown = (e: PointerEvent) => {
+      if (overflowRef.current && !overflowRef.current.contains(e.target as Node)) {
+        setOverflowOpen(false);
+      }
+    };
+    document.addEventListener('pointerdown', onDown);
+    return () => document.removeEventListener('pointerdown', onDown);
+  }, [overflowOpen]);
+
+  // Enrolled participants fetched from server for the active assignment
   const [enrolledStudents, setEnrolledStudents] = useState<StudentProfile[]>(students);
   const [participantsLoading, setParticipantsLoading] = useState(false);
 
@@ -202,7 +252,6 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
           if (p.submission) applyUpdatedSubmission(p.submission);
         }
       } else {
-        // Fallback to context students if endpoint unavailable
         setEnrolledStudents(students);
       }
     });
@@ -226,6 +275,11 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
     [participantRows]
   );
 
+  const scoreStats = useMemo(
+    () => computeScoreStats(participantRows),
+    [participantRows]
+  );
+
   const filteredRows = useMemo(
     () =>
       filterAndSortParticipants(participantRows, {
@@ -242,7 +296,21 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
   );
 
   const selectedRow = useMemo(() => {
-    if (!selectedStudentId) return filteredRows[0] ?? participantRows[0] ?? null;
+    if (!selectedStudentId) {
+      const firstNeedsGrading = filteredRows.find(
+        (r) =>
+          r.submission &&
+          (r.submission.status === 'submitted' ||
+            (r.submission.status === 'graded' && !r.submission.released))
+      );
+      const firstWithSubmission = filteredRows.find(
+        (r) =>
+          r.submission &&
+          r.submission.status !== 'not_started' &&
+          r.submission.status !== 'missing'
+      );
+      return firstNeedsGrading ?? firstWithSubmission ?? filteredRows[0] ?? participantRows[0] ?? null;
+    }
     return (
       filteredRows.find((r) => r.student.id === selectedStudentId) ??
       participantRows.find((r) => r.student.id === selectedStudentId) ??
@@ -269,7 +337,7 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
   const [feedback, setFeedback] = useState<string>('');
   const [savedSnapshot, setSavedSnapshot] = useState<string>('');
 
-  // Annotations CRUD state
+  // Fallback manual annotation CRUD state
   const [annQuote, setAnnQuote] = useState('');
   const [annComment, setAnnComment] = useState('');
   const [annSeverity, setAnnSeverity] = useState<AnnotationSeverity>('minor');
@@ -279,7 +347,6 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
   const [editingAnnSeverity, setEditingAnnSeverity] = useState<AnnotationSeverity>('minor');
 
   // Override & unrelease state
-  const [overrideOpen, setOverrideOpen] = useState(false);
   const [overrideScore, setOverrideScore] = useState<number>(0);
   const [overrideReason, setOverrideReason] = useState('');
   const [unreleaseBusy, setUnreleaseBusy] = useState(false);
@@ -304,17 +371,17 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
   } | null>(null);
   const [paperModalOpen, setPaperModalOpen] = useState(false);
 
-  // Unsaved-changes guard (G3)
+  // Unsaved-changes guard
   const [pendingNavAction, setPendingNavAction] = useState<(() => void) | null>(null);
 
-  // Wave-of-3 AI draft runner (G4)
+  // Wave-of-3 AI draft runner
   const [waveProgress, setWaveProgress] = useState<WaveProgress | null>(null);
   const [waveLabel, setWaveLabel] = useState<string>('');
   const waveAbortRef = useRef<AbortController | null>(null);
   const prevContextRef = useRef<GradingEditorContextKey | null>(null);
   const [resubmittedNotice, setResubmittedNotice] = useState(false);
 
-  // M12: Reset editor when switching submission/student/assignment OR when a student resubmits
+  // Reset editor when switching submission/student/assignment OR when a student resubmits
   useEffect(() => {
     if (!activeAssignment) return;
     const nextContext: GradingEditorContextKey = {
@@ -337,17 +404,29 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
     setFeedback(initFeedback);
     setOverrideScore(selectedSub?.overrideScore ?? initScore);
     setOverrideReason(selectedSub?.overrideReason ?? '');
-    setOverrideOpen(false);
     setPublishError(null);
     setEditingAnnId(null);
-    setSavedSnapshot(JSON.stringify({ score: initScore, rubricScores: initRubric, feedback: initFeedback }));
+    setActiveMarkId(null);
+    setManualFormOpen(false);
+    setSavedSnapshot(
+      JSON.stringify({ score: initScore, rubricScores: initRubric, feedback: initFeedback })
+    );
     if (decision.resubmitted) {
       setResubmittedNotice(true);
-      pushToast('Mahasiswa mengirim revisi baru; editor penilaian direset ke pengumpulan terbaru.', 'info');
+      pushToast(
+        'Mahasiswa mengirim revisi baru; editor penilaian direset ke pengumpulan terbaru.',
+        'info'
+      );
     } else {
       setResubmittedNotice(false);
     }
-  }, [selectedSub?.id, selectedStudent?.id, activeAssignment?.id, selectedSub?.revisions.length, selectedSub?.submittedAt]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [
+    selectedSub?.id,
+    selectedStudent?.id,
+    activeAssignment?.id,
+    selectedSub?.revisions.length,
+    selectedSub?.submittedAt,
+  ]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const currentSnapshot = useMemo(
     () => JSON.stringify({ score, rubricScores, feedback }),
@@ -378,7 +457,7 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
     [isDirty]
   );
 
-  // M11: Draft allows partial/unscored rubric criteria; Publish requires every criterion scored
+  // Score validations
   const draftScoreValidation = useMemo(() => {
     if (!activeAssignment) return { ok: true };
     return validateRubricAndTotal({
@@ -431,7 +510,12 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
     if (!publishScoreValidation.ok) return true;
     if (isReleasedScoreOrRubricChanged && !selectedReadiness?.ready) return true;
     return false;
-  }, [selectedSub?.released, publishScoreValidation.ok, isReleasedScoreOrRubricChanged, selectedReadiness]);
+  }, [
+    selectedSub?.released,
+    publishScoreValidation.ok,
+    isReleasedScoreOrRubricChanged,
+    selectedReadiness,
+  ]);
 
   const publishDisabledReason = useMemo(() => {
     if (!draftScoreValidation.ok) {
@@ -447,7 +531,13 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
       return selectedReadiness.reasons[0];
     }
     return undefined;
-  }, [activeAssignment, draftScoreValidation, missingCriteriaCount, publishScoreValidation, selectedReadiness]);
+  }, [
+    activeAssignment,
+    draftScoreValidation,
+    missingCriteriaCount,
+    publishScoreValidation,
+    selectedReadiness,
+  ]);
 
   const currentFilteredIndex = useMemo(
     () => filteredRows.findIndex((r) => r.student.id === selectedRow?.student.id),
@@ -465,11 +555,22 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
     [currentFilteredIndex, filteredRows, guardUnsaved]
   );
 
+  // Smart auto-advance (Laras v1 parity): jump to next ungraded/unreleased student, wrapping around, else next row
   const advanceIfEnabled = useCallback(() => {
     if (!autoAdvance || filteredRows.length <= 1) return;
-    const nextRow = filteredRows[currentFilteredIndex + 1];
-    if (nextRow) {
-      setSelectedStudentId(nextRow.student.id);
+    const ordered = [
+      ...filteredRows.slice(currentFilteredIndex + 1),
+      ...filteredRows.slice(0, Math.max(0, currentFilteredIndex)),
+    ];
+    const nextUngraded = ordered.find(
+      (r) =>
+        r.submission &&
+        (r.submission.status === 'submitted' ||
+          (r.submission.status === 'graded' && !r.submission.released))
+    );
+    const target = nextUngraded ?? filteredRows[currentFilteredIndex + 1];
+    if (target) {
+      setSelectedStudentId(target.student.id);
     }
   }, [autoAdvance, currentFilteredIndex, filteredRows]);
 
@@ -513,7 +614,7 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
     selectedSub,
   ]);
 
-  // Keyboard shortcuts: [ / ] or Alt+ArrowUp / Alt+ArrowDown for prev/next, Cmd/Ctrl+S for save draft
+  // Keyboard shortcuts: J/K, [/], Alt+Up/Down for prev/next, G for final score, Cmd/Ctrl+S for save draft
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
@@ -523,8 +624,14 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
         }
         return;
       }
-      const tag = (e.target as HTMLElement | null)?.tagName;
-      const isEditingField = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName;
+      const isEditingField =
+        tag === 'INPUT' ||
+        tag === 'TEXTAREA' ||
+        tag === 'SELECT' ||
+        Boolean(target?.isContentEditable);
+
       if (e.altKey && e.key === 'ArrowUp') {
         e.preventDefault();
         goToRelative(-1);
@@ -535,12 +642,25 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
         goToRelative(1);
         return;
       }
-      if (!isEditingField && e.key === '[') {
+      if (isEditingField || e.metaKey || e.ctrlKey || e.altKey) return;
+
+      const lower = e.key.toLowerCase();
+      if (lower === '[' || lower === 'k') {
         e.preventDefault();
         goToRelative(-1);
-      } else if (!isEditingField && e.key === ']') {
+      } else if (lower === ']' || lower === 'j') {
         e.preventDefault();
         goToRelative(1);
+      } else if (lower === 'g') {
+        setShowRightPanel(true);
+        setMobilePane('inspector');
+        setInspectorTab('grade');
+        const el = document.getElementById('grading-final-score-input');
+        if (el instanceof HTMLInputElement) {
+          e.preventDefault();
+          el.focus();
+          el.select();
+        }
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -558,7 +678,20 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
     setScore(Object.values(next).reduce((a, b) => a + b, 0));
   };
 
-  // Bound AI draft generation (G2)
+  // Non-destructive AI feedback merge (v1 parity)
+  const handleMergeAiFeedback = useCallback(
+    (aiText: string) => {
+      if (!aiText.trim()) return;
+      setFeedback((prev) => mergeAiFeedback(prev, aiText));
+      setInspectorTab('grade');
+      setShowRightPanel(true);
+      setFeedbackFocusSignal((n) => n + 1);
+      pushToast('Saran AI digabungkan ke kolom umpan balik.', 'info');
+    },
+    [pushToast]
+  );
+
+  // Bound AI draft generation
   const handleGenerateAiDraft = async () => {
     if (!selectedSub || aiBusy) return;
     setAiBusy(true);
@@ -569,8 +702,9 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
       if (data.submission) {
         applyUpdatedSubmission(data.submission);
       }
-      pushToast('Draf evaluasi AI berhasil dibuat. Tinjau temuan pada tab Draf AI.', 'success');
+      pushToast('Draf evaluasi AI berhasil dibuat. Tinjau temuan pada teks atau tab Draf AI.', 'success');
       setInspectorTab('ai_draft');
+      setShowRightPanel(true);
     } catch (err) {
       pushToast(err instanceof Error ? err.message : 'Gagal membuat draf evaluasi AI.', 'error');
     } finally {
@@ -578,7 +712,7 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
     }
   };
 
-  // Wave-of-3 bulk AI drafting (G4)
+  // Wave-of-3 bulk AI drafting
   const runBulkAiDraftWave = async (targets: Submission[], label: string) => {
     if (targets.length === 0) {
       pushToast('Tidak ada pengumpulan yang perlu dibuatkan draf AI.', 'info');
@@ -629,7 +763,12 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
   const submittedWithoutOrPendingAi = useMemo(
     () =>
       participantRows
-        .filter((r) => r.submission && (r.submission.status === 'submitted' || r.submission.status === 'graded') && !r.submission.released)
+        .filter(
+          (r) =>
+            r.submission &&
+            (r.submission.status === 'submitted' || r.submission.status === 'graded') &&
+            !r.submission.released
+        )
         .map((r) => r.submission!),
     [participantRows]
   );
@@ -642,7 +781,7 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
     [participantRows]
   );
 
-  // Compute batch publish stats for BulkPublishModal
+  // Batch publish stats for BulkPublishModal
   const bulkStats = useMemo(() => {
     let readyCount = 0;
     let pendingSubs = 0;
@@ -677,7 +816,7 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
     [participantRows]
   );
 
-  // Confirm single publish / republish (G5)
+  // Confirm single publish / republish
   const executeSinglePublish = async () => {
     if (!selectedSub || !publishConfirmMode || publishing) return;
     setPublishing(true);
@@ -706,10 +845,10 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
       return;
     }
 
-    // Publish flow
-    const res = isDirty || selectedSub.status !== 'graded'
-      ? await gradeSubmission(selectedSub.id, score, rubricScores, feedback, true, reqId)
-      : await releaseSubmission(selectedSub.id, reqId);
+    const res =
+      isDirty || selectedSub.status !== 'graded'
+        ? await gradeSubmission(selectedSub.id, score, rubricScores, feedback, true, reqId)
+        : await releaseSubmission(selectedSub.id, reqId);
     setPublishing(false);
     if (res.ok) {
       setSavedSnapshot(JSON.stringify({ score, rubricScores, feedback }));
@@ -724,7 +863,10 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
   const handleUnrelease = async () => {
     if (!selectedSub || unreleaseBusy) return;
     setUnreleaseBusy(true);
-    const res = await unreleaseSubmission(selectedSub.id, 'Dibatalkan oleh dosen untuk revisi nilai');
+    const res = await unreleaseSubmission(
+      selectedSub.id,
+      'Dibatalkan oleh dosen untuk revisi nilai'
+    );
     setUnreleaseBusy(false);
     if (res.ok) {
       setHistoryRefreshKey((k) => k + 1);
@@ -775,13 +917,14 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
     }
   };
 
-  const handleAddAnnotation = async (e: React.FormEvent) => {
+  const handleAddAnnotationManual = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedSub || !annQuote.trim() || !annComment.trim()) return;
     await addSubmissionAnnotation(selectedSub.id, annQuote.trim(), annComment.trim(), annSeverity);
     setAnnQuote('');
     setAnnComment('');
     setAnnSeverity('minor');
+    setManualFormOpen(false);
   };
 
   const handleCommitAnnotationEdit = async (annotationId: string) => {
@@ -804,12 +947,41 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
     }
     const res = await overrideSubmissionGrade(selectedSub.id, overrideScore, overrideReason.trim());
     if (res.ok) {
-      setOverrideOpen(false);
       setHistoryRefreshKey((k) => k + 1);
     }
   };
 
+  const handleReviewAiFinding = async (payload: {
+    action: 'approve' | 'edit' | 'reject' | 'approve_all';
+    findingId?: string;
+    editedComment?: string;
+  }) => {
+    if (!selectedSub) return;
+    setReviewBusy(true);
+    await reviewSubmissionAiDraft(selectedSub.id, payload);
+    setReviewBusy(false);
+  };
+
+  // Unified inline script marks (active AI findings + lecturer annotations)
+  const scriptMarks = useMemo(() => {
+    if (!selectedSub) return [];
+    return buildScriptMarks(selectedSub, {
+      isAiStale: Boolean(selectedReadiness?.isStale),
+      includeRejected: false,
+    });
+  }, [selectedSub, selectedReadiness?.isStale]);
+
+  const rejectedAiFindings = useMemo(
+    () => (selectedSub?.aiDraft?.findings ?? []).filter((f) => f.status === 'rejected'),
+    [selectedSub?.aiDraft?.findings]
+  );
+
   const pendingFindingsForSelected = countDraftFindings(selectedSub?.aiDraft).pending;
+
+  const avgPct =
+    scoreStats.averageScore !== null && activeAssignment && activeAssignment.points > 0
+      ? Math.round((scoreStats.averageScore / activeAssignment.points) * 100)
+      : null;
 
   if (role !== 'dosen') {
     return (
@@ -820,22 +992,30 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
   }
 
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-5">
-      {/* Header & Course/Assignment Selectors */}
-      <header className="space-y-3">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-          <div>
-            <h1 className="text-xl sm:text-2xl font-semibold text-[var(--text-ink)] tracking-tight">
-              Ruang Penilaian Tugas
-            </h1>
-            <p className="text-xs text-[var(--text-ink-3)] mt-0.5 tabular-nums">
-              {activeAssignment
-                ? `${selectedCourse?.code ?? ''} · ${activeAssignment.title} · Maks ${activeAssignment.points} poin`
-                : 'Pilih mata kuliah dan tugas untuk mulai menilai'}
-            </p>
-          </div>
+    <div className="w-full space-y-3">
+      {/* Unified Finder / Activity-Builder 3-Pane Studio Frame */}
+      <div className="bg-[var(--bg-surface)] rounded-[22px] border border-[var(--border-subtle)] shadow-[0_14px_38px_rgba(15,23,42,0.08)] overflow-hidden flex flex-col lg:h-[calc(100vh-178px)] lg:min-h-[560px]">
+        {/* ============================================================
+            1. TOP STUDIO TOOLBAR (52px single row — Finder & Activity Builder style)
+           ============================================================ */}
+        <header className="h-[52px] px-3 bg-[var(--bg-surface-2)] border-b border-[var(--border-subtle)] flex items-center justify-between gap-2 shrink-0 overflow-x-auto no-scrollbar">
+          {/* Left: PanelLeft Toggle + Course & Assignment Switchers */}
+          <div className="flex items-center gap-1.5 min-w-0 shrink-0">
+            <button
+              type="button"
+              onClick={() => setShowLeftPanel((v) => !v)}
+              title={showLeftPanel ? 'Sembunyikan daftar peserta' : 'Tampilkan daftar peserta'}
+              aria-label={showLeftPanel ? 'Sembunyikan daftar peserta' : 'Tampilkan daftar peserta'}
+              aria-pressed={showLeftPanel}
+              className={`hidden lg:flex w-8 h-8 rounded-xl border items-center justify-center transition-colors shrink-0 ${
+                showLeftPanel
+                  ? 'bg-[var(--brand-tint)] border-[var(--brand-action)]/25 text-[var(--brand-text)]'
+                  : 'bg-[var(--bg-surface)] border-[var(--border-subtle)] text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-3)]'
+              }`}
+            >
+              <PanelLeft className="w-4 h-4" />
+            </button>
 
-          <div className="flex flex-wrap items-center gap-2">
             <select
               aria-label="Filter mata kuliah"
               value={courseFilter}
@@ -843,6 +1023,7 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
                 const nextCourse = e.target.value;
                 guardUnsaved(() => {
                   setCourseFilter(nextCourse);
+                  setSelectedStudentId('');
                   const firstAsg =
                     nextCourse === 'all'
                       ? assignments[0]
@@ -850,9 +1031,9 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
                   if (firstAsg) setSelectedAssignmentId(firstAsg.id);
                 });
               }}
-              className="px-3 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-medium text-[var(--text-ink-2)]"
+              className="h-8 px-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-semibold text-[var(--text-ink)] max-w-[136px] truncate"
             >
-              <option value="all">Semua mata kuliah</option>
+              <option value="all">Semua Kelas</option>
               {courses.map((c) => (
                 <option key={c.id} value={c.id}>
                   {c.code} · {c.title}
@@ -866,9 +1047,12 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
                 value={activeAssignment?.id ?? ''}
                 onChange={(e) => {
                   const nextAsgId = e.target.value;
-                  guardUnsaved(() => setSelectedAssignmentId(nextAsgId));
+                  guardUnsaved(() => {
+                    setSelectedAssignmentId(nextAsgId);
+                    setSelectedStudentId('');
+                  });
                 }}
-                className="px-3 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-medium text-[var(--text-ink-2)] max-w-xs"
+                className="h-8 px-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-semibold text-[var(--text-ink)] max-w-[180px] xl:max-w-[230px] truncate"
               >
                 {visibleAssignments.map((a) => (
                   <option key={a.id} value={a.id}>
@@ -877,96 +1061,323 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
                 ))}
               </select>
             )}
-          </div>
-        </div>
 
-        {/* Summary KPI Strip + Bulk Actions Toolbar */}
-        {activeAssignment && (
-          <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl p-3.5 flex flex-col xl:flex-row xl:items-center justify-between gap-3">
-            <div className="flex flex-wrap items-center gap-4 text-xs tabular-nums">
-              <div>
-                <span className="text-[var(--text-ink-3)]">Dinilai:</span>{' '}
-                <strong className="font-mono text-[var(--text-ink)]">{summaryCounts.graded}</strong>
-              </div>
-              <div>
-                <span className="text-[var(--text-ink-3)]">Menunggu:</span>{' '}
-                <strong className="font-mono text-[var(--semantic-warning)]">{summaryCounts.pending}</strong>
-              </div>
-              <div>
-                <span className="text-[var(--text-ink-3)]">Terlambat:</span>{' '}
-                <strong className="font-mono text-[var(--semantic-danger)]">{summaryCounts.late}</strong>
-              </div>
-              <div>
-                <span className="text-[var(--text-ink-3)]">Siap Terbit:</span>{' '}
-                <strong className="font-mono text-[var(--semantic-success)]">{summaryCounts.ready}</strong>
-              </div>
-              <div>
-                <span className="text-[var(--text-ink-3)]">Belum Kumpul:</span>{' '}
-                <strong className="font-mono text-[var(--text-ink-2)]">{summaryCounts.notSubmitted}</strong>
-              </div>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                disabled={Boolean(waveAbortRef.current) || submittedWithoutOrPendingAi.length === 0}
-                onClick={() =>
-                  void runBulkAiDraftWave(
-                    submittedWithoutOrPendingAi,
-                    'Membuat Draf AI Semua Pengumpulan'
-                  )
-                }
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border border-[var(--brand-action)]/35 bg-[var(--brand-tint)] text-[var(--brand-text)] hover:bg-[var(--brand-tint-soft)] disabled:opacity-50 whitespace-nowrap"
-              >
-                <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
-                Buat Draf AI Semua ({submittedWithoutOrPendingAi.length})
-              </button>
-
-              {staleDraftSubmissions.length > 0 && (
+            {/* Prev / Next Participant Stepper (Finder Back/Forward style) */}
+            {activeAssignment && (
+              <div className="inline-flex items-center h-8 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] overflow-hidden shrink-0">
                 <button
                   type="button"
-                  disabled={Boolean(waveAbortRef.current)}
+                  disabled={currentFilteredIndex <= 0}
+                  onClick={() => goToRelative(-1)}
+                  title="Peserta sebelumnya (K atau [)"
+                  aria-label="Peserta sebelumnya"
+                  className="px-1.5 h-full text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)] disabled:opacity-30 transition-colors"
+                >
+                  <ChevronLeft className="w-3.5 h-3.5" />
+                </button>
+                <span className="px-1.5 text-[11px] font-mono font-semibold text-[var(--text-ink-2)] tabular-nums border-x border-[var(--border-subtle)] h-full flex items-center">
+                  {currentFilteredIndex >= 0 ? currentFilteredIndex + 1 : 0}/{filteredRows.length}
+                </span>
+                <button
+                  type="button"
+                  disabled={
+                    currentFilteredIndex < 0 || currentFilteredIndex >= filteredRows.length - 1
+                  }
+                  onClick={() => goToRelative(1)}
+                  title="Peserta berikutnya (J atau ])"
+                  aria-label="Peserta berikutnya"
+                  className="px-1.5 h-full text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)] disabled:opacity-30 transition-colors"
+                >
+                  <ChevronRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
+          </div>
+
+          {/* Right: Quiet Icon Tools + Single Primary Publish Action + Overflow + PanelRight */}
+          <div className="flex items-center gap-1.5 shrink-0">
+            {selectedSub && (isDirty || savingDraft) && (
+              <span
+                role="status"
+                aria-live="polite"
+                className="hidden sm:inline-flex items-center gap-1.5 px-2 text-[11px] font-medium text-[var(--text-ink-3)]"
+              >
+                <span
+                  className={`w-1.5 h-1.5 rounded-full ${
+                    savingDraft
+                      ? 'bg-[var(--semantic-info)] animate-pulse'
+                      : 'bg-[var(--semantic-warning)]'
+                  }`}
+                />
+                {savingDraft ? 'Menyimpan...' : 'Belum disimpan'}
+              </span>
+            )}
+
+            {activeAssignment && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setShowInstructions((v) => !v)}
+                  aria-pressed={showInstructions}
+                  title="Instruksi tugas"
+                  aria-label="Instruksi tugas"
+                  className={`w-8 h-8 rounded-xl border flex items-center justify-center transition-colors ${
+                    showInstructions
+                      ? 'bg-[var(--brand-tint)] border-[var(--brand-action)]/25 text-[var(--brand-text)]'
+                      : 'bg-[var(--bg-surface)] border-[var(--border-subtle)] text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-3)] hover:text-[var(--text-ink)]'
+                  }`}
+                >
+                  <BookOpen className="w-3.5 h-3.5" aria-hidden="true" />
+                </button>
+
+                <button
+                  type="button"
+                  disabled={
+                    Boolean(waveAbortRef.current) || submittedWithoutOrPendingAi.length === 0
+                  }
                   onClick={() =>
                     void runBulkAiDraftWave(
-                      staleDraftSubmissions,
-                      'Memperbarui Draf AI Kedaluwarsa'
+                      submittedWithoutOrPendingAi,
+                      'Membuat Draf AI Semua Pengumpulan'
                     )
                   }
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-[var(--semantic-warning-solid)] text-[var(--on-warning-solid)] hover:bg-[var(--semantic-warning-solid-hover)] disabled:opacity-50 whitespace-nowrap"
+                  title={`Jalankan draf AI untuk ${submittedWithoutOrPendingAi.length} pengumpulan`}
+                  aria-label={`Jalankan draf AI untuk ${submittedWithoutOrPendingAi.length} pengumpulan`}
+                  className="relative w-8 h-8 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-ink-2)] hover:text-[var(--brand-text)] hover:bg-[var(--bg-surface-3)] disabled:opacity-40 flex items-center justify-center transition-colors"
                 >
-                  <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
-                  Perbarui Kedaluwarsa ({staleDraftSubmissions.length})
+                  <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
+                  {staleDraftSubmissions.length > 0 && (
+                    <span
+                      title={`${staleDraftSubmissions.length} draf AI kedaluwarsa`}
+                      className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-[var(--semantic-warning)] ring-2 ring-[var(--bg-surface-2)]"
+                    />
+                  )}
                 </button>
-              )}
 
-              <button
-                type="button"
-                onClick={() => setPaperModalOpen(true)}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)] whitespace-nowrap"
-              >
-                <FileScan className="w-3.5 h-3.5" aria-hidden="true" />
-                Input Lembar Kertas
-              </button>
+                <button
+                  type="button"
+                  onClick={() => setPaperModalOpen(true)}
+                  title="Input lembar kertas (OCR)"
+                  aria-label="Input lembar kertas"
+                  className="w-8 h-8 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-ink-2)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-3)] flex items-center justify-center transition-colors"
+                >
+                  <FileScan className="w-3.5 h-3.5" aria-hidden="true" />
+                </button>
 
-              <button
-                type="button"
-                disabled={publishing || (bulkStats.readyCount === 0 && bulkStats.pendingSubs === 0)}
-                onClick={() => {
-                  setBulkResult(null);
-                  setBulkModalOpen(true);
-                }}
-                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-medium bg-[var(--semantic-success-solid)] text-[var(--on-success-solid)] hover:bg-[var(--semantic-success-solid-hover)] disabled:opacity-50 whitespace-nowrap"
-              >
-                <Send className="w-3.5 h-3.5" aria-hidden="true" />
-                Terbitkan Semua Siap ({bulkStats.readyCount})
-              </button>
+                <button
+                  type="button"
+                  disabled={publishing || (bulkStats.readyCount === 0 && bulkStats.pendingSubs === 0)}
+                  onClick={() => {
+                    setBulkResult(null);
+                    setBulkModalOpen(true);
+                  }}
+                  title={`Terbitkan ${bulkStats.readyCount} nilai siap`}
+                  className={`inline-flex items-center gap-1.5 h-8 px-3 rounded-xl text-[11.5px] font-semibold transition-colors whitespace-nowrap disabled:opacity-40 ${
+                    bulkStats.readyCount > 0
+                      ? 'bg-[var(--semantic-success-solid)] hover:bg-[var(--semantic-success-solid-hover)] text-[var(--on-success-solid)]'
+                      : 'border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-ink-2)]'
+                  }`}
+                >
+                  <Send className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Terbitkan</span>
+                  {bulkStats.readyCount > 0 && (
+                    <span className="font-mono text-[10.5px] tabular-nums opacity-90">
+                      {bulkStats.readyCount}
+                    </span>
+                  )}
+                </button>
+
+                {/* Overflow Actions Menu */}
+                <div className="relative" ref={overflowRef}>
+                  <button
+                    type="button"
+                    onClick={() => setOverflowOpen((v) => !v)}
+                    aria-label="Tindakan lainnya"
+                    aria-expanded={overflowOpen}
+                    className="w-8 h-8 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-3)] flex items-center justify-center transition-colors"
+                  >
+                    <MoreHorizontal className="w-4 h-4" />
+                  </button>
+
+                  {overflowOpen && (
+                    <div
+                      role="menu"
+                      className="absolute right-0 mt-1.5 w-56 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] shadow-xl p-1.5 z-40 text-xs space-y-0.5"
+                    >
+                      {staleDraftSubmissions.length > 0 && (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          disabled={Boolean(waveAbortRef.current)}
+                          onClick={() => {
+                            setOverflowOpen(false);
+                            void runBulkAiDraftWave(
+                              staleDraftSubmissions,
+                              'Memperbarui Draf AI Kedaluwarsa'
+                            );
+                          }}
+                          className="w-full px-3 py-2 rounded-xl flex items-center gap-2 text-[var(--semantic-warning)] hover:bg-[var(--semantic-warning-tint)] text-left font-medium"
+                        >
+                          <RefreshCw className="w-3.5 h-3.5" />
+                          Perbarui Draf Usang ({staleDraftSubmissions.length})
+                        </button>
+                      )}
+
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setOverflowOpen(false);
+                          setPaperModalOpen(true);
+                        }}
+                        className="w-full px-3 py-2 rounded-xl flex items-center gap-2 text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)] hover:text-[var(--text-ink)] text-left font-medium"
+                      >
+                        <FileScan className="w-3.5 h-3.5 text-[var(--text-ink-3)]" />
+                        Input Lembar Kertas (OCR)
+                      </button>
+
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setOverflowOpen(false);
+                          navigate({
+                            view: 'course',
+                            courseId: activeAssignment.courseId,
+                            tab: 'nilai',
+                          });
+                        }}
+                        className="w-full px-3 py-2 rounded-xl flex items-center gap-2 text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)] hover:text-[var(--text-ink)] text-left font-medium"
+                      >
+                        <GraduationCap className="w-3.5 h-3.5 text-[var(--text-ink-3)]" />
+                        Buku Nilai Kelas
+                      </button>
+
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setOverflowOpen(false);
+                          navigate({
+                            view: 'assignment',
+                            courseId: activeAssignment.courseId,
+                            assignmentId: activeAssignment.id,
+                          });
+                        }}
+                        className="w-full px-3 py-2 rounded-xl flex items-center gap-2 text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)] hover:text-[var(--text-ink)] text-left font-medium"
+                      >
+                        <ExternalLink className="w-3.5 h-3.5 text-[var(--text-ink-3)]" />
+                        Detail Tugas
+                      </button>
+
+                      <div className="my-1 border-t border-[var(--border-subtle)]" />
+
+                      <label className="w-full px-3 py-2 rounded-xl flex items-center justify-between gap-2 text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)] cursor-pointer">
+                        <span className="font-medium">Otomatis lanjut</span>
+                        <input
+                          type="checkbox"
+                          checked={autoAdvance}
+                          onChange={(e) => setAutoAdvance(e.target.checked)}
+                        />
+                      </label>
+                    </div>
+                  )}
+                </div>
+              </>
+            )}
+
+            <button
+              type="button"
+              onClick={() => setShowRightPanel((v) => !v)}
+              title={showRightPanel ? 'Sembunyikan panel penilaian' : 'Tampilkan panel penilaian'}
+              aria-label={
+                showRightPanel ? 'Sembunyikan panel penilaian' : 'Tampilkan panel penilaian'
+              }
+              aria-pressed={showRightPanel}
+              className={`hidden lg:flex w-8 h-8 rounded-xl border items-center justify-center transition-colors shrink-0 ${
+                showRightPanel
+                  ? 'bg-[var(--brand-tint)] border-[var(--brand-action)]/25 text-[var(--brand-text)]'
+                  : 'bg-[var(--bg-surface)] border-[var(--border-subtle)] text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-3)]'
+              }`}
+            >
+              <PanelRight className="w-4 h-4" />
+            </button>
+          </div>
+        </header>
+
+        {/* Mobile / Tablet Pane Switcher (< lg) */}
+        {activeAssignment && (
+          <div className="lg:hidden px-3 py-2 bg-[var(--bg-surface-2)]/70 border-b border-[var(--border-subtle)] shrink-0">
+            <div className="grid grid-cols-3 gap-1 p-0.5 rounded-xl bg-[var(--bg-surface-3)]">
+              {(
+                [
+                  { id: 'participants', label: `Peserta (${filteredRows.length})` },
+                  { id: 'answer', label: 'Jawaban' },
+                  {
+                    id: 'inspector',
+                    label:
+                      pendingFindingsForSelected > 0
+                        ? `Penilaian (${pendingFindingsForSelected})`
+                        : 'Penilaian',
+                  },
+                ] as const
+              ).map((p) => (
+                <button
+                  key={p.id}
+                  type="button"
+                  onClick={() => setMobilePane(p.id)}
+                  className={`py-1.5 rounded-[9px] text-[11.5px] font-semibold transition-all ${
+                    mobilePane === p.id
+                      ? 'bg-[var(--bg-surface)] text-[var(--text-ink)] shadow-xs'
+                      : 'text-[var(--text-ink-3)]'
+                  }`}
+                >
+                  {p.label}
+                </button>
+              ))}
             </div>
           </div>
         )}
 
-        {/* Wave Progress Banner (G4) */}
+        {/* Collapsible Task Instructions Drawer (v1 Lihat Instruksi) */}
+        {showInstructions && activeAssignment && (
+          <div className="px-4 py-3 bg-[var(--bg-canvas)] border-b border-[var(--border-subtle)] text-xs space-y-2 shrink-0">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <BookOpen className="w-3.5 h-3.5 text-[var(--brand-text)] shrink-0" />
+                <span className="font-bold text-[var(--text-ink)] truncate">
+                  Instruksi: {activeAssignment.title}
+                </span>
+                <span className="px-2 py-0.5 rounded-md bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[10.5px] font-mono text-[var(--text-ink-3)]">
+                  Tenggat {activeAssignment.dueDate} {activeAssignment.dueTime} · Maks{' '}
+                  {activeAssignment.points} poin
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowInstructions(false)}
+                className="p-1 rounded-lg text-[var(--text-ink-3)] hover:bg-[var(--bg-surface-3)]"
+                aria-label="Tutup instruksi"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+            {activeAssignment.brief && (
+              <p className="text-[var(--text-ink-2)] leading-relaxed">{activeAssignment.brief}</p>
+            )}
+            {activeAssignment.instructions.length > 0 && (
+              <ol className="list-decimal list-inside text-[var(--text-ink-2)] space-y-0.5">
+                {activeAssignment.instructions.map((step, i) => (
+                  <li key={i}>{step}</li>
+                ))}
+              </ol>
+            )}
+          </div>
+        )}
+
+        {/* Wave Progress Banner */}
         {waveProgress && (
-          <div className="p-3.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--brand-action)]/35 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+          <div className="px-4 py-2.5 bg-[var(--brand-tint-soft)] border-b border-[var(--brand-action)]/25 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs shrink-0">
             <div className="space-y-1 flex-1 min-w-0">
               <div className="flex items-center justify-between gap-2">
                 <span className="font-semibold text-[var(--text-ink)]">{waveLabel}</span>
@@ -992,7 +1403,7 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
               <button
                 type="button"
                 onClick={cancelWave}
-                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-medium border border-[var(--semantic-danger)]/40 bg-[var(--semantic-danger-tint)] text-[var(--semantic-danger)] whitespace-nowrap shrink-0"
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold border border-[var(--semantic-danger)]/40 bg-[var(--semantic-danger-tint)] text-[var(--semantic-danger)] whitespace-nowrap shrink-0"
               >
                 <Square className="w-3 h-3" aria-hidden="true" />
                 Hentikan
@@ -1009,890 +1420,957 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
             )}
           </div>
         )}
-      </header>
 
-      {publishError && (
-        <ErrorState
-          error={publishError}
-          title="Gagal memproses penilaian"
-          onRetry={() => setPublishError(null)}
-        />
-      )}
+        {/* Operation Error Strip */}
+        {publishError && (
+          <div className="px-4 py-2.5 border-b border-[var(--semantic-danger)]/30 bg-[var(--semantic-danger-tint)] shrink-0">
+            <ErrorState
+              error={publishError}
+              title="Gagal memproses penilaian"
+              onRetry={() => setPublishError(null)}
+            />
+          </div>
+        )}
 
-      {!activeAssignment ? (
-        <EmptyState
-          title="Belum ada tugas untuk dinilai"
-          description="Buat tugas pada salah satu mata kuliah terlebih dahulu untuk menggunakan ruang penilaian."
-          icon={CheckCircle2}
-        />
-      ) : (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-          {/* LEFT RAIL: Participant Queue (G3) */}
-          <aside className="lg:col-span-4 bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl overflow-hidden flex flex-col">
-            {/* Search, Filter, Sort Controls */}
-            <div className="p-3 border-b border-[var(--border-subtle)] space-y-2.5 bg-[var(--bg-surface-2)]">
-              <div className="relative">
-                <Search
-                  className="w-3.5 h-3.5 text-[var(--text-ink-3)] absolute left-2.5 top-1/2 -translate-y-1/2"
-                  aria-hidden="true"
-                />
-                <input
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Cari nama atau NIM mahasiswa..."
-                  className="w-full pl-8 pr-3 py-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] text-xs text-[var(--text-ink)]"
-                />
-              </div>
-
-              <div className="grid grid-cols-2 gap-2">
-                <select
-                  aria-label="Filter status pengumpulan"
-                  value={queueFilter}
-                  onChange={(e) => setQueueFilter(e.target.value as GradingQueueFilter)}
-                  className="px-2.5 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs text-[var(--text-ink-2)]"
-                >
-                  {FILTER_OPTIONS.map((opt) => (
-                    <option key={opt.value} value={opt.value}>
-                      {opt.label}
-                    </option>
-                  ))}
-                </select>
-
-                <select
-                  aria-label="Urutkan peserta"
-                  value={sortBy}
-                  onChange={(e) => setSortBy(e.target.value as GradingQueueSort)}
-                  className="px-2.5 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs text-[var(--text-ink-2)]"
-                >
-                  <option value="name">Urut: Nama</option>
-                  <option value="grade">Urut: Nilai tertinggi</option>
-                  <option value="newest">Urut: Terbaru kumpul</option>
-                </select>
-              </div>
-
-              <div className="flex items-center justify-between text-[11px] text-[var(--text-ink-3)] tabular-nums">
-                <span>
-                  {participantsLoading
-                    ? 'Memuat peserta...'
-                    : `${filteredRows.length} dari ${participantRows.length} peserta`}
-                </span>
-                <label className="inline-flex items-center gap-1.5 cursor-pointer text-[var(--text-ink-2)]">
-                  <input
-                    type="checkbox"
-                    checked={autoAdvance}
-                    onChange={(e) => setAutoAdvance(e.target.checked)}
-                  />
-                  Otomatis lanjut
-                </label>
-              </div>
-            </div>
-
-            {/* Participant List */}
-            <div className="divide-y divide-[var(--border-subtle)] max-h-[68vh] overflow-y-auto">
-              {filteredRows.length === 0 ? (
-                <div className="p-6 text-center text-xs text-[var(--text-ink-3)]">
-                  Tidak ada peserta yang sesuai dengan filter saat ini.
+        {/* ============================================================
+            2. 3-PANE STUDIO BODY
+           ============================================================ */}
+        {!activeAssignment ? (
+          <div className="flex-1 flex items-center justify-center p-8 bg-[var(--bg-canvas)]">
+            <EmptyState
+              title="Belum ada tugas untuk dinilai"
+              description="Buat tugas pada salah satu mata kuliah terlebih dahulu untuk menggunakan ruang penilaian."
+              icon={CheckCircle2}
+            />
+          </div>
+        ) : (
+          <div className="flex-1 min-h-0 flex overflow-hidden">
+            {/* ----------------------------------------------------------
+                LEFT PANE: COLLAPSIBLE PARTICIPANT RAIL (Calm Finder style)
+               ---------------------------------------------------------- */}
+            <aside
+              className={`${
+                mobilePane === 'participants' ? 'flex' : 'hidden'
+              } ${
+                showLeftPanel ? 'lg:flex' : 'lg:hidden'
+              } w-full lg:w-[256px] shrink-0 border-r border-[var(--border-subtle)] bg-[var(--bg-surface-2)] flex-col overflow-hidden`}
+            >
+              {/* Minimal Progress + Search & Filter */}
+              <div className="p-3 border-b border-[var(--border-subtle)] space-y-2.5 shrink-0">
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between text-[11px] tabular-nums">
+                    <span className="font-semibold text-[var(--text-ink-2)]">
+                      {scoreStats.collectedCount}/{scoreStats.totalParticipants} terkumpul
+                    </span>
+                    <span className="font-mono text-[var(--text-ink-3)]">
+                      {scoreStats.averageScore !== null
+                        ? `Avg ${scoreStats.averageScore}`
+                        : `${scoreStats.collectionPct}%`}
+                    </span>
+                  </div>
+                  <div className="h-1 rounded-full bg-[var(--bg-surface-3)] overflow-hidden">
+                    <div
+                      className="h-full rounded-full bg-[var(--brand-action)] transition-all"
+                      style={{ width: `${scoreStats.collectionPct}%` }}
+                    />
+                  </div>
                 </div>
-              ) : (
-                filteredRows.map((row) => {
-                  const sub = row.submission;
-                  const isSelected = selectedRow?.student.id === row.student.id;
-                  const isMissing = !sub || sub.status === 'not_started' || sub.status === 'missing';
-                  const stale = Boolean(row.readiness?.isStale);
-                  const pendingAiCount = row.readiness?.pendingFindingsCount ?? 0;
 
-                  return (
+                <div className="relative">
+                  <Search
+                    className="w-3.5 h-3.5 text-[var(--text-ink-3)] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                    aria-hidden="true"
+                  />
+                  <input
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder="Cari mahasiswa..."
+                    className="w-full pl-8 pr-7 py-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs text-[var(--text-ink)] placeholder:text-[var(--text-ink-3)] focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]/30"
+                  />
+                  {searchQuery && (
                     <button
-                      key={row.student.id}
                       type="button"
-                      onClick={() =>
-                        guardUnsaved(() => setSelectedStudentId(row.student.id))
-                      }
-                      className={`w-full text-left px-4 py-3 transition-colors ${
-                        isSelected
-                          ? 'bg-[var(--brand-tint-soft)]'
-                          : 'hover:bg-[var(--bg-surface-2)]'
-                      }`}
+                      onClick={() => setSearchQuery('')}
+                      aria-label="Hapus pencarian"
+                      className="absolute right-2 top-1/2 -translate-y-1/2 text-[var(--text-ink-3)] hover:text-[var(--text-ink)]"
                     >
-                      <div className="flex items-center justify-between gap-2">
-                        <p className="text-sm font-medium text-[var(--text-ink)] truncate">
-                          {row.student.name}
-                        </p>
+                      <X className="w-3 h-3" />
+                    </button>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-2 gap-1.5">
+                  <select
+                    aria-label="Filter status pengumpulan"
+                    value={queueFilter}
+                    onChange={(e) => setQueueFilter(e.target.value as GradingQueueFilter)}
+                    className="px-2 py-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[11px] font-medium text-[var(--text-ink-2)]"
+                  >
+                    {FILTER_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+
+                  <select
+                    aria-label="Urutkan peserta"
+                    value={sortBy}
+                    onChange={(e) => setSortBy(e.target.value as GradingQueueSort)}
+                    className="px-2 py-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[11px] font-medium text-[var(--text-ink-2)]"
+                  >
+                    <option value="name">Nama</option>
+                    <option value="grade">Nilai</option>
+                    <option value="newest">Terbaru</option>
+                  </select>
+                </div>
+              </div>
+
+              {/* Clean Airy Participant List */}
+              <div className="flex-1 min-h-0 overflow-y-auto p-2 space-y-0.5">
+                {participantsLoading && filteredRows.length === 0 ? (
+                  <p className="p-4 text-center text-xs text-[var(--text-ink-3)]">Memuat...</p>
+                ) : filteredRows.length === 0 ? (
+                  <p className="p-6 text-center text-xs text-[var(--text-ink-3)]">
+                    Tidak ada peserta
+                  </p>
+                ) : (
+                  filteredRows.map((row) => {
+                    const sub = row.submission;
+                    const isSelected = selectedRow?.student.id === row.student.id;
+                    const isMissing =
+                      !sub || sub.status === 'not_started' || sub.status === 'missing';
+                    const stale = Boolean(row.readiness?.isStale);
+                    const pendingAiCount = row.readiness?.pendingFindingsCount ?? 0;
+
+                    const avatarCls = isSelected
+                      ? 'bg-[var(--brand-action)] text-white'
+                      : isMissing
+                      ? 'bg-[var(--bg-surface-3)] text-[var(--text-ink-3)]'
+                      : sub.released
+                      ? 'bg-[var(--semantic-success-tint)] text-[var(--semantic-success)]'
+                      : sub.status === 'graded'
+                      ? 'bg-[var(--brand-tint)] text-[var(--brand-text)]'
+                      : 'bg-[var(--semantic-warning-tint)] text-[var(--semantic-warning)]';
+
+                    const subtitle = isMissing
+                      ? 'Belum kumpul'
+                      : sub.released
+                      ? 'Terbit'
+                      : sub.status === 'graded'
+                      ? 'Draf'
+                      : 'Perlu dinilai';
+
+                    return (
+                      <button
+                        key={row.student.id}
+                        type="button"
+                        onClick={() =>
+                          guardUnsaved(() => {
+                            setSelectedStudentId(row.student.id);
+                            setMobilePane('answer');
+                          })
+                        }
+                        className={`w-full text-left px-2.5 py-2 rounded-xl transition-colors flex items-center gap-2.5 ${
+                          isSelected
+                            ? 'bg-[var(--bg-surface)] shadow-2xs ring-1 ring-[var(--border-strong)]/60'
+                            : 'hover:bg-[var(--bg-surface)]/65'
+                        }`}
+                      >
+                        <span
+                          className={`w-7 h-7 rounded-lg text-[10.5px] font-bold flex items-center justify-center shrink-0 ${avatarCls}`}
+                        >
+                          {row.student.initials || row.student.name.charAt(0).toUpperCase()}
+                        </span>
+
+                        <div className="flex-1 min-w-0">
+                          <p
+                            className={`text-xs truncate ${
+                              isSelected
+                                ? 'font-semibold text-[var(--text-ink)]'
+                                : isMissing
+                                ? 'font-medium text-[var(--text-ink-3)]'
+                                : 'font-medium text-[var(--text-ink)]'
+                            }`}
+                          >
+                            {row.student.name}
+                          </p>
+                          <div className="flex items-center gap-1.5 text-[10.5px] text-[var(--text-ink-3)] tabular-nums">
+                            <span className="truncate">{subtitle}</span>
+                            {row.isLate && (
+                              <span
+                                title="Terlambat"
+                                className="w-1.5 h-1.5 rounded-full bg-[var(--semantic-danger)] shrink-0"
+                              />
+                            )}
+                            {(stale || pendingAiCount > 0) && (
+                              <span
+                                title={
+                                  stale ? 'Draf AI usang' : `${pendingAiCount} temuan AI menunggu`
+                                }
+                                className="w-1.5 h-1.5 rounded-full bg-[var(--semantic-warning)] shrink-0"
+                              />
+                            )}
+                          </div>
+                        </div>
+
                         {isMissing ? (
-                          <span className="px-2 py-0.5 rounded text-[10px] font-medium bg-[var(--bg-surface-3)] text-[var(--text-ink-3)] whitespace-nowrap">
-                            Belum kumpul
+                          <span className="text-[11px] font-mono text-[var(--text-ink-3)]/50">
+                            —
                           </span>
                         ) : sub.released ? (
-                          <span className="px-2 py-0.5 rounded text-[10px] font-semibold bg-[var(--semantic-success-tint)] text-[var(--semantic-success)] whitespace-nowrap tabular-nums">
-                            Terbit · {row.effectiveScore}/{activeAssignment.points}
+                          <span className="px-1.5 py-0.5 rounded-md text-[11px] font-mono font-semibold bg-[var(--semantic-success-tint)] text-[var(--semantic-success)] tabular-nums">
+                            {row.effectiveScore}
                           </span>
                         ) : sub.status === 'graded' ? (
-                          <span className="px-2 py-0.5 rounded text-[10px] font-semibold bg-[var(--brand-tint)] text-[var(--brand-text)] whitespace-nowrap tabular-nums">
-                            Draf · {row.effectiveScore}/{activeAssignment.points}
+                          <span className="px-1.5 py-0.5 rounded-md text-[11px] font-mono font-semibold bg-[var(--bg-surface-3)] text-[var(--text-ink)] tabular-nums">
+                            {row.effectiveScore}
                           </span>
                         ) : (
-                          <span className="px-2 py-0.5 rounded text-[10px] font-medium bg-[var(--semantic-warning-tint)] text-[var(--semantic-warning)] whitespace-nowrap">
-                            Perlu dinilai
-                          </span>
-                        )}
-                      </div>
-
-                      <div className="flex flex-wrap items-center gap-1.5 mt-1 text-[11px] text-[var(--text-ink-3)] tabular-nums">
-                        <span className="font-mono">NIM {row.student.nim}</span>
-                        {row.isLate && (
-                          <span className="px-1.5 py-0.2 rounded bg-[var(--semantic-danger-tint)] text-[var(--semantic-danger)] font-medium">
-                            Terlambat
-                          </span>
-                        )}
-                        {stale && (
-                          <span className="px-1.5 py-0.2 rounded bg-[var(--semantic-warning-tint)] text-[var(--semantic-warning)] font-semibold">
-                            AI kedaluwarsa
-                          </span>
-                        )}
-                        {!stale && pendingAiCount > 0 && (
-                          <span className="px-1.5 py-0.2 rounded bg-[var(--semantic-warning-tint)] text-[var(--semantic-warning)]">
-                            {pendingAiCount} temuan AI
-                          </span>
-                        )}
-                      </div>
-                    </button>
-                  );
-                })
-              )}
-            </div>
-          </aside>
-
-          {/* RIGHT WORKSPACE: Submission Viewer + Inspector Tabs */}
-          <section className="lg:col-span-8 space-y-5 min-w-0">
-            {selectedRow && selectedStudent ? (
-              <>
-                {/* Prev / Next Navigation Bar (G3) */}
-                <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-3">
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <h2 className="text-base font-semibold text-[var(--text-ink)] truncate">
-                        {selectedStudent.name}
-                      </h2>
-                      <span className="font-mono text-xs text-[var(--text-ink-3)]">
-                        NIM {selectedStudent.nim}
-                      </span>
-                      {isDirty && (
-                        <span className="px-2 py-0.5 rounded bg-[var(--semantic-warning-tint)] text-[var(--semantic-warning)] text-[10px] font-semibold">
-                          Belum disimpan
-                        </span>
-                      )}
-                    </div>
-                    <p className="text-[11px] text-[var(--text-ink-3)] mt-0.5 tabular-nums">
-                      Pintasan: [ / ] atau Alt+↑/↓ pindah peserta · Ctrl/Cmd+S simpan draf
-                    </p>
-                  </div>
-
-                  <div className="flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      disabled={currentFilteredIndex <= 0}
-                      onClick={() => goToRelative(-1)}
-                      aria-label="Peserta sebelumnya"
-                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium border border-[var(--border-subtle)] text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)] disabled:opacity-40"
-                    >
-                      <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
-                      Sebelumnya
-                    </button>
-                    <span className="text-xs font-mono text-[var(--text-ink-3)] px-1.5 tabular-nums">
-                      {currentFilteredIndex >= 0 ? currentFilteredIndex + 1 : 0}/{filteredRows.length}
-                    </span>
-                    <button
-                      type="button"
-                      disabled={
-                        currentFilteredIndex < 0 ||
-                        currentFilteredIndex >= filteredRows.length - 1
-                      }
-                      onClick={() => goToRelative(1)}
-                      aria-label="Peserta berikutnya"
-                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium border border-[var(--border-subtle)] text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)] disabled:opacity-40"
-                    >
-                      Berikutnya
-                      <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
-                    </button>
-                  </div>
-                </div>
-
-                {/* Non-submitter View */}
-                {!selectedSub ||
-                selectedSub.status === 'not_started' ||
-                selectedSub.status === 'missing' ? (
-                  <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl p-8 text-center space-y-3">
-                    <UserX
-                      className="w-8 h-8 text-[var(--text-ink-3)] mx-auto"
-                      aria-hidden="true"
-                    />
-                    <div>
-                      <h3 className="text-sm font-semibold text-[var(--text-ink)]">
-                        Mahasiswa belum mengumpulkan tugas
-                      </h3>
-                      <p className="text-xs text-[var(--text-ink-3)] mt-1">
-                        Anda dapat mengirim pengingat atau memasukkan lembar kertas atas nama mahasiswa ini.
-                      </p>
-                    </div>
-                    <div className="flex flex-wrap justify-center gap-2 pt-1">
-                      <button
-                        type="button"
-                        disabled={Boolean(remindedKeys[`${activeAssignment.id}:${selectedStudent.id}`])}
-                        onClick={() => void sendReminder(activeAssignment.id, selectedStudent.id)}
-                        className="px-3.5 py-2 rounded-lg text-xs font-medium border border-[var(--border-subtle)] text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)] disabled:opacity-50"
-                      >
-                        {remindedKeys[`${activeAssignment.id}:${selectedStudent.id}`]
-                          ? 'Pengingat sudah dikirim'
-                          : 'Kirim Pengingat'}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setPaperModalOpen(true)}
-                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-medium bg-[var(--brand-action)] text-white hover:bg-[var(--brand-action-hover)]"
-                      >
-                        <FileScan className="w-3.5 h-3.5" aria-hidden="true" />
-                        Input Lembar Kertas
-                      </button>
-                    </div>
-                  </div>
-                ) : (
-                  <>
-                    {resubmittedNotice && (
-                      <div
-                        role="status"
-                        className="p-3.5 rounded-xl bg-[var(--semantic-warning-tint)] border border-[var(--semantic-warning)]/35 flex items-start justify-between gap-2.5 text-xs"
-                      >
-                        <div className="flex items-start gap-2.5">
-                          <AlertTriangle
-                            className="w-4 h-4 text-[var(--semantic-warning)] shrink-0 mt-0.5"
-                            aria-hidden="true"
+                          <span
+                            title="Perlu dinilai"
+                            className="w-2 h-2 rounded-full bg-[var(--semantic-warning)] shrink-0"
                           />
-                          <div>
-                            <p className="font-semibold text-[var(--text-ink)]">
-                              Revisi Baru Diterima — Editor Penilaian Direset
-                            </p>
-                            <p className="text-[var(--text-ink-2)] mt-0.5">
-                              Mahasiswa mengumpulkan revisi baru. Skor rubrik dan umpan balik direset ke pengumpulan terbaru agar nilai lama tidak terbawa.
-                            </p>
-                          </div>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => setResubmittedNotice(false)}
-                          aria-label="Tutup pemberitahuan revisi"
-                          className="p-1 rounded text-[var(--text-ink-3)] hover:bg-[var(--bg-surface-3)]"
-                        >
-                          <X className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    )}
+                        )}
+                      </button>
+                    );
+                  })
+                )}
+              </div>
+            </aside>
 
-                    {/* Resubmission cleared prior grade banner (G1) */}
-                    {selectedSub.previousGradeSnapshot && (
-                      <div
-                        role="status"
-                        className="p-3.5 rounded-xl bg-[var(--semantic-info-tint)] border border-[var(--semantic-info)]/30 flex items-start gap-2.5 text-xs"
-                      >
-                        <AlertTriangle
-                          className="w-4 h-4 text-[var(--semantic-info)] shrink-0 mt-0.5"
-                          aria-hidden="true"
-                        />
-                        <div>
-                          <p className="font-semibold text-[var(--text-ink)]">
-                            Pengumpulan Ulang — Nilai Sebelumnya Direset
-                          </p>
-                          <p className="text-[var(--text-ink-2)] mt-0.5">
-                            Skor sebelumnya ({selectedSub.previousGradeSnapshot.score ?? '-'}
-                            {selectedSub.previousGradeSnapshot.overrideScore !== undefined
-                              ? ` · override ${selectedSub.previousGradeSnapshot.overrideScore}`
-                              : ''}
-                            ) dihapus saat mahasiswa mengirim revisi terbaru pada{' '}
-                            {formatIsoTimestamp(selectedSub.previousGradeSnapshot.clearedAt)}.
+            {/* ----------------------------------------------------------
+                CENTER PANE: CALM UNIFIED READING SHEET (Builder style)
+               ---------------------------------------------------------- */}
+            <main
+              className={`${
+                mobilePane === 'answer' ? 'flex' : 'hidden'
+              } lg:flex flex-1 min-w-0 bg-[var(--bg-canvas)] flex-col overflow-y-auto`}
+            >
+              <div className="w-full max-w-[780px] mx-auto px-4 sm:px-7 py-6 space-y-4">
+                {selectedRow && selectedStudent ? (
+                  <>
+                    {/* Non-submitter View */}
+                    {!selectedSub ||
+                    selectedSub.status === 'not_started' ||
+                    selectedSub.status === 'missing' ? (
+                      <div className="rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] p-10 text-center space-y-4">
+                        <div className="w-11 h-11 rounded-2xl bg-[var(--bg-surface-2)] text-[var(--text-ink-3)] mx-auto flex items-center justify-center">
+                          <UserX className="w-5 h-5" aria-hidden="true" />
+                        </div>
+                        <div className="space-y-1">
+                          <h2 className="text-sm font-bold text-[var(--text-ink)]">
+                            {selectedStudent.name} · belum mengumpulkan
+                          </h2>
+                          <p className="text-xs text-[var(--text-ink-3)] font-mono">
+                            NIM {selectedStudent.nim}
                           </p>
                         </div>
+                        <div className="flex flex-wrap justify-center gap-2 pt-1">
+                          <button
+                            type="button"
+                            disabled={Boolean(
+                              remindedKeys[`${activeAssignment.id}:${selectedStudent.id}`]
+                            )}
+                            onClick={() =>
+                              void sendReminder(activeAssignment.id, selectedStudent.id)
+                            }
+                            className="px-3.5 py-2 rounded-xl text-xs font-semibold border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-3)] disabled:opacity-45"
+                          >
+                            {remindedKeys[`${activeAssignment.id}:${selectedStudent.id}`]
+                              ? 'Pengingat terkirim'
+                              : 'Ingatkan'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setPaperModalOpen(true)}
+                            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold bg-[var(--brand-action)] text-white hover:bg-[var(--brand-action-hover)]"
+                          >
+                            <FileScan className="w-3.5 h-3.5" aria-hidden="true" />
+                            Input Kertas
+                          </button>
+                        </div>
                       </div>
-                    )}
-
-                    {/* Submission Content + Attachment + Link + Inline Marks */}
-                    <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl p-5 space-y-4">
-                      <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[var(--border-subtle)]">
-                        <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--text-ink-3)] tabular-nums">
-                          <span className="font-mono">
-                            Revisi #{selectedSub.revisions.length || 1}
-                          </span>
-                          <span>·</span>
-                          <span>Dikumpulkan {formatIsoTimestamp(selectedSub.submittedAt)}</span>
-                          {selectedSub.isLate && (
-                            <span className="px-2 py-0.5 rounded bg-[var(--semantic-danger-tint)] text-[var(--semantic-danger)] font-semibold">
-                              Terlambat
+                    ) : (
+                      <>
+                        {/* Resubmission Reset Banner */}
+                        {resubmittedNotice && (
+                          <div
+                            role="status"
+                            className="px-4 py-2.5 rounded-xl bg-[var(--semantic-warning-tint)] border border-[var(--semantic-warning)]/30 flex items-center justify-between gap-2 text-xs"
+                          >
+                            <span className="text-[var(--text-ink)] font-medium">
+                              Revisi baru diterima — editor direset ke pengumpulan terbaru.
                             </span>
-                          )}
-                        </div>
-                        <button
-                          type="button"
-                          disabled={aiBusy}
-                          onClick={() => void handleGenerateAiDraft()}
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-[var(--brand-tint)] text-[var(--brand-text)] border border-[var(--brand-action)]/30 hover:bg-[var(--brand-tint-soft)] disabled:opacity-50 whitespace-nowrap"
-                        >
-                          <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
-                          {aiBusy
-                            ? 'Membuat draf...'
-                            : selectedSub.aiDraft
-                            ? 'Buat Ulang Draf AI'
-                            : 'Buat Draf AI'}
-                        </button>
-                      </div>
-
-                      {/* Typed Text */}
-                      {selectedSub.textResponse && (
-                        <div className="p-4 rounded-lg bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] text-sm text-[var(--text-ink-2)] whitespace-pre-wrap leading-relaxed">
-                          {selectedSub.textResponse}
-                        </div>
-                      )}
-
-                      {/* Attachment Card + Download + Extracted Text Preview (G3) */}
-                      {selectedSub.attachmentName && (
-                        <div className="p-3.5 rounded-xl bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] space-y-2.5">
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <div className="flex items-center gap-2 min-w-0">
-                              <FileText
-                                className="w-4 h-4 text-[var(--brand-text)] shrink-0"
-                                aria-hidden="true"
-                              />
-                              <span className="text-xs font-medium text-[var(--text-ink)] truncate">
-                                {selectedSub.attachmentName}
-                              </span>
-                            </div>
                             <button
                               type="button"
-                              disabled={downloadBusy}
-                              onClick={() => void handleDownloadAttachment()}
-                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-medium border border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-3)] disabled:opacity-50 whitespace-nowrap"
+                              onClick={() => setResubmittedNotice(false)}
+                              aria-label="Tutup pemberitahuan revisi"
+                              className="p-1 rounded-lg text-[var(--text-ink-3)] hover:bg-[var(--bg-surface-3)]"
                             >
-                              <Download className="w-3.5 h-3.5" aria-hidden="true" />
-                              {downloadBusy ? 'Menyiapkan...' : 'Unduh Lampiran'}
+                              <X className="w-3.5 h-3.5" />
                             </button>
                           </div>
-                          {selectedSub.attachmentText && (
-                            <div className="p-3 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs font-mono text-[var(--text-ink-2)] whitespace-pre-wrap max-h-40 overflow-y-auto">
-                              {selectedSub.attachmentText}
-                            </div>
-                          )}
-                        </div>
-                      )}
+                        )}
 
-                      {/* Safe Link Submission Card (G3) */}
-                      {selectedSub.linkUrl && isSafeHttpUrl(selectedSub.linkUrl) && (
-                        <a
-                          href={selectedSub.linkUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="flex items-center justify-between gap-2 p-3 rounded-xl bg-[var(--brand-tint-soft)] border border-[var(--brand-action)]/25 text-xs text-[var(--brand-text)] hover:underline"
-                        >
-                          <span className="truncate font-mono">{selectedSub.linkUrl}</span>
-                          <ExternalLink className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                        </a>
-                      )}
+                        {/* Prior Grade Snapshot Banner */}
+                        {selectedSub.previousGradeSnapshot && (
+                          <div
+                            role="status"
+                            className="px-4 py-2.5 rounded-xl bg-[var(--semantic-info-tint)] border border-[var(--semantic-info)]/25 text-xs text-[var(--text-ink-2)]"
+                          >
+                            Pengumpulan ulang — nilai sebelumnya ({selectedSub.previousGradeSnapshot.score ?? '-'}) direset.
+                          </div>
+                        )}
 
-                      {/* Audio Metadata */}
-                      {selectedSub.audioDurationSec !== undefined && (
-                        <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] text-xs text-[var(--text-ink-2)] tabular-nums">
-                          <Mic className="w-3.5 h-3.5 text-[var(--brand-text)]" aria-hidden="true" />
-                          Rekaman audio ({selectedSub.audioDurationSec} detik)
-                        </div>
-                      )}
-
-                      {/* Lecturer Inline Marks with Severity, Edit & Delete (G2 P1) */}
-                      <div className="space-y-2.5 pt-2 border-t border-[var(--border-subtle)]">
-                        <p className="text-xs font-semibold text-[var(--text-ink-2)]">
-                          Catatan Inline Dosen ({selectedSub.annotations.length})
-                        </p>
-
-                        {selectedSub.annotations.map((ann) => {
-                          const isEditing = editingAnnId === ann.id;
-                          return (
-                            <div
-                              key={ann.id}
-                              className="p-3 rounded-lg bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] text-xs space-y-1.5"
+                        {/* Quiet Stale AI Banner */}
+                        {selectedReadiness?.isStale && (
+                          <div
+                            role="alert"
+                            className="px-4 py-2.5 rounded-xl bg-[var(--semantic-warning-tint)] border border-[var(--semantic-warning)]/30 flex items-center justify-between gap-3 text-xs"
+                          >
+                            <span className="inline-flex items-center gap-2 text-[var(--semantic-warning)] font-medium">
+                              <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                              Draf AI usang — perbarui untuk menyegarkan tanda.
+                            </span>
+                            <button
+                              type="button"
+                              disabled={aiBusy}
+                              onClick={() => void handleGenerateAiDraft()}
+                              className="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-[var(--semantic-warning-solid)] text-[var(--on-warning-solid)] hover:bg-[var(--semantic-warning-solid-hover)] disabled:opacity-50 whitespace-nowrap"
                             >
-                              {isEditing ? (
-                                <div className="space-y-2">
-                                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
+                              {aiBusy ? '...' : 'Perbarui'}
+                            </button>
+                          </div>
+                        )}
+
+                        {/* Unified Paper Sheet: Student Identity + Marked Answer Script */}
+                        <article className="rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] overflow-hidden shadow-[0_6px_24px_rgba(15,23,42,0.04)]">
+                          <div className="px-5 py-4 border-b border-[var(--border-subtle)]/80 flex items-center justify-between gap-3">
+                            <div className="flex items-center gap-3 min-w-0">
+                              <span className="w-9 h-9 rounded-xl bg-[var(--bg-surface-2)] text-[var(--text-ink)] font-bold text-xs flex items-center justify-center shrink-0">
+                                {selectedStudent.initials ||
+                                  selectedStudent.name.charAt(0).toUpperCase()}
+                              </span>
+                              <div className="min-w-0">
+                                <div className="flex items-center gap-2">
+                                  <h2 className="text-sm font-bold text-[var(--text-ink)] truncate">
+                                    {selectedStudent.name}
+                                  </h2>
+                                  {selectedSub.isLate && (
+                                    <span className="px-1.5 py-0.5 rounded-md bg-[var(--semantic-danger-tint)] text-[var(--semantic-danger)] text-[10px] font-semibold">
+                                      Terlambat
+                                    </span>
+                                  )}
+                                </div>
+                                <p className="text-[11px] text-[var(--text-ink-3)] tabular-nums truncate mt-0.5">
+                                  <span className="font-mono">{selectedStudent.nim}</span>
+                                  {selectedCourse && ` · ${selectedCourse.code}`}
+                                  {' · '}Rev #{selectedSub.revisions.length || 1}
+                                  {' · '}
+                                  {formatIsoTimestamp(selectedSub.submittedAt)}
+                                </p>
+                              </div>
+                            </div>
+
+                            {selectedSub.attachmentName && (
+                              <button
+                                type="button"
+                                disabled={downloadBusy}
+                                onClick={() => void handleDownloadAttachment()}
+                                title={`Unduh ${selectedSub.attachmentName}`}
+                                aria-label="Unduh lampiran"
+                                className="w-8 h-8 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-[var(--text-ink-2)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-3)] disabled:opacity-45 flex items-center justify-center shrink-0"
+                              >
+                                <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                              </button>
+                            )}
+                          </div>
+
+                          {/* Answer Script inside the same sheet */}
+                          {selectedSub.textResponse ? (
+                            <MarkedAnswerScript
+                              embedded
+                              text={selectedSub.textResponse}
+                              marks={scriptMarks}
+                              activeMarkId={activeMarkId}
+                              onSelectMark={setActiveMarkId}
+                              onAddAnnotation={async (quote, comment, severity) => {
+                                await addSubmissionAnnotation(
+                                  selectedSub.id,
+                                  quote,
+                                  comment,
+                                  severity
+                                );
+                              }}
+                              onUpdateAnnotation={async (annId, payload) => {
+                                await updateSubmissionAnnotation(selectedSub.id, annId, payload);
+                              }}
+                              onDeleteAnnotation={async (annId) => {
+                                await deleteSubmissionAnnotation(selectedSub.id, annId);
+                              }}
+                              onReviewAiFinding={handleReviewAiFinding}
+                              onFocusFeedback={() => {
+                                setShowRightPanel(true);
+                                setMobilePane('inspector');
+                                setFeedbackFocusSignal((n) => n + 1);
+                              }}
+                              onOpenManualNote={() => {
+                                setFindingsTrayOpen(true);
+                                setManualFormOpen(true);
+                              }}
+                              reviewBusy={reviewBusy}
+                            />
+                          ) : !selectedSub.attachmentName && !selectedSub.linkUrl ? (
+                            <p className="px-5 py-8 text-center text-xs text-[var(--text-ink-3)]">
+                              Tidak ada teks jawaban.
+                            </p>
+                          ) : null}
+                        </article>
+
+                        {/* Attachment Card (clean, compact) */}
+                        {selectedSub.attachmentName && (
+                          <div className="rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] overflow-hidden">
+                            <div className="px-4 py-3 flex items-center justify-between gap-2">
+                              <div className="flex items-center gap-2.5 min-w-0">
+                                <FileText
+                                  className="w-4 h-4 text-[var(--text-ink-3)] shrink-0"
+                                  aria-hidden="true"
+                                />
+                                <span className="text-xs font-medium text-[var(--text-ink)] truncate">
+                                  {selectedSub.attachmentName}
+                                </span>
+                              </div>
+                              <button
+                                type="button"
+                                disabled={downloadBusy}
+                                onClick={() => void handleDownloadAttachment()}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)] disabled:opacity-45 whitespace-nowrap"
+                              >
+                                <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                                Unduh
+                              </button>
+                            </div>
+
+                            {selectedSub.attachmentText &&
+                              (!selectedSub.textResponse ? (
+                                <div className="border-t border-[var(--border-subtle)]">
+                                  <MarkedAnswerScript
+                                    embedded
+                                    text={selectedSub.attachmentText}
+                                    marks={scriptMarks}
+                                    activeMarkId={activeMarkId}
+                                    onSelectMark={setActiveMarkId}
+                                    onAddAnnotation={async (quote, comment, severity) => {
+                                      await addSubmissionAnnotation(
+                                        selectedSub.id,
+                                        quote,
+                                        comment,
+                                        severity
+                                      );
+                                    }}
+                                    onUpdateAnnotation={async (annId, payload) => {
+                                      await updateSubmissionAnnotation(
+                                        selectedSub.id,
+                                        annId,
+                                        payload
+                                      );
+                                    }}
+                                    onDeleteAnnotation={async (annId) => {
+                                      await deleteSubmissionAnnotation(selectedSub.id, annId);
+                                    }}
+                                    onReviewAiFinding={handleReviewAiFinding}
+                                    onFocusFeedback={() => {
+                                      setShowRightPanel(true);
+                                      setMobilePane('inspector');
+                                      setFeedbackFocusSignal((n) => n + 1);
+                                    }}
+                                    onOpenManualNote={() => {
+                                      setFindingsTrayOpen(true);
+                                      setManualFormOpen(true);
+                                    }}
+                                    reviewBusy={reviewBusy}
+                                    label="Teks ekstraksi lampiran"
+                                  />
+                                </div>
+                              ) : (
+                                <div className="px-4 pb-4">
+                                  <div className="p-3 rounded-xl bg-[var(--bg-surface-2)]/70 text-xs font-mono text-[var(--text-ink-2)] whitespace-pre-wrap max-h-40 overflow-y-auto">
+                                    {selectedSub.attachmentText}
+                                  </div>
+                                </div>
+                              ))}
+                          </div>
+                        )}
+
+                        {/* Safe Link Card */}
+                        {selectedSub.linkUrl && isSafeHttpUrl(selectedSub.linkUrl) && (
+                          <a
+                            href={selectedSub.linkUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="flex items-center justify-between gap-2 px-4 py-3 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs text-[var(--brand-text)] hover:border-[var(--brand-action)]/40 transition-colors"
+                          >
+                            <span className="truncate font-mono">{selectedSub.linkUrl}</span>
+                            <ExternalLink className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                          </a>
+                        )}
+
+                        {/* Audio Metadata */}
+                        {selectedSub.audioDurationSec !== undefined && (
+                          <div className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs text-[var(--text-ink-2)] tabular-nums">
+                            <Mic className="w-3.5 h-3.5 text-[var(--brand-text)]" aria-hidden="true" />
+                            Audio ({selectedSub.audioDurationSec} dtk)
+                          </div>
+                        )}
+
+                        {/* Findings & Inline Notes Tray — ONLY shown when marks/rejected exist or manual composer opened */}
+                        {(scriptMarks.length > 0 ||
+                          rejectedAiFindings.length > 0 ||
+                          manualFormOpen) && (
+                          <section className="rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] overflow-hidden">
+                            <div className="px-4 py-2.5 border-b border-[var(--border-subtle)]/80 flex items-center justify-between gap-2">
+                              <button
+                                type="button"
+                                aria-expanded={findingsTrayOpen}
+                                onClick={() => setFindingsTrayOpen((v) => !v)}
+                                className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--text-ink)]"
+                              >
+                                <ChevronDown
+                                  className={`w-3.5 h-3.5 text-[var(--text-ink-3)] transition-transform ${
+                                    findingsTrayOpen ? '' : '-rotate-90'
+                                  }`}
+                                />
+                                <span>Temuan &amp; Catatan</span>
+                                <span className="font-mono text-[11px] font-normal text-[var(--text-ink-3)] tabular-nums">
+                                  ({scriptMarks.length})
+                                </span>
+                              </button>
+
+                              {pendingFindingsForSelected > 0 && (
+                                <button
+                                  type="button"
+                                  disabled={reviewBusy}
+                                  onClick={() =>
+                                    void handleReviewAiFinding({ action: 'approve_all' })
+                                  }
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold text-[var(--semantic-success)] hover:bg-[var(--semantic-success-tint)] disabled:opacity-45"
+                                >
+                                  <CheckCheck className="w-3.5 h-3.5" />
+                                  Setujui Semua ({pendingFindingsForSelected})
+                                </button>
+                              )}
+                            </div>
+
+                            {findingsTrayOpen && (
+                              <div className="p-3.5 space-y-2">
+                                {manualFormOpen && (
+                                  <form
+                                    onSubmit={(e) => void handleAddAnnotationManual(e)}
+                                    className="p-3 rounded-xl bg-[var(--bg-surface-2)]/70 border border-[var(--border-subtle)] grid grid-cols-1 sm:grid-cols-12 gap-2"
+                                  >
                                     <input
-                                      value={editingAnnQuote}
-                                      onChange={(e) => setEditingAnnQuote(e.target.value)}
-                                      placeholder="Kutipan teks..."
-                                      className="sm:col-span-8 px-2.5 py-1 rounded border border-[var(--border-strong)] bg-[var(--bg-surface)] text-xs"
+                                      value={annQuote}
+                                      onChange={(e) => setAnnQuote(e.target.value)}
+                                      placeholder="Kutipan frasa..."
+                                      className="sm:col-span-4 px-2.5 py-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] text-xs text-[var(--text-ink)]"
+                                    />
+                                    <input
+                                      value={annComment}
+                                      onChange={(e) => setAnnComment(e.target.value)}
+                                      placeholder="Catatan..."
+                                      className="sm:col-span-4 px-2.5 py-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] text-xs text-[var(--text-ink)]"
                                     />
                                     <select
-                                      value={editingAnnSeverity}
+                                      aria-label="Tingkat catatan"
+                                      value={annSeverity}
                                       onChange={(e) =>
-                                        setEditingAnnSeverity(e.target.value as AnnotationSeverity)
+                                        setAnnSeverity(e.target.value as AnnotationSeverity)
                                       }
-                                      className="sm:col-span-4 px-2 py-1 rounded border border-[var(--border-strong)] bg-[var(--bg-surface)] text-xs"
+                                      className="sm:col-span-2 px-2 py-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] text-xs text-[var(--text-ink-2)]"
                                     >
                                       <option value="minor">Minor</option>
                                       <option value="major">Mayor</option>
                                       <option value="positive">Positif</option>
                                     </select>
-                                  </div>
-                                  <textarea
-                                    rows={2}
-                                    value={editingAnnComment}
-                                    onChange={(e) => setEditingAnnComment(e.target.value)}
-                                    className="w-full px-2.5 py-1 rounded border border-[var(--border-strong)] bg-[var(--bg-surface)] text-xs"
-                                  />
-                                  <div className="flex justify-end gap-1.5">
-                                    <button
-                                      type="button"
-                                      onClick={() => setEditingAnnId(null)}
-                                      className="px-2.5 py-1 rounded text-[11px] text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-3)]"
-                                    >
-                                      Batal
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={() => void handleCommitAnnotationEdit(ann.id)}
-                                      className="px-2.5 py-1 rounded text-[11px] font-medium bg-[var(--brand-action)] text-white"
-                                    >
-                                      Simpan
-                                    </button>
-                                  </div>
-                                </div>
-                              ) : (
-                                <>
-                                  <div className="flex items-start justify-between gap-2">
-                                    <div className="flex flex-wrap items-center gap-1.5">
-                                      <span
-                                        className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${severityChipClass(
-                                          ann.severity
-                                        )}`}
-                                      >
-                                        {SEVERITY_LABEL[ann.severity ?? 'minor']}
-                                      </span>
-                                      <span className="font-mono text-[var(--brand-text)]">
-                                        &ldquo;{ann.quote}&rdquo;
-                                      </span>
-                                    </div>
-                                    <div className="flex items-center gap-1 shrink-0">
+                                    <div className="sm:col-span-2 flex gap-1">
                                       <button
-                                        type="button"
-                                        aria-label="Edit catatan inline"
-                                        onClick={() => {
-                                          setEditingAnnId(ann.id);
-                                          setEditingAnnQuote(ann.quote);
-                                          setEditingAnnComment(ann.comment);
-                                          setEditingAnnSeverity(ann.severity ?? 'minor');
-                                        }}
-                                        className="p-1 rounded text-[var(--text-ink-3)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-3)]"
+                                        type="submit"
+                                        className="flex-1 px-2 py-1.5 rounded-lg text-xs font-semibold bg-[var(--brand-action)] text-white hover:bg-[var(--brand-action-hover)]"
                                       >
-                                        <Edit3 className="w-3.5 h-3.5" />
+                                        Simpan
                                       </button>
                                       <button
                                         type="button"
-                                        aria-label="Hapus catatan inline"
-                                        onClick={() =>
-                                          void deleteSubmissionAnnotation(selectedSub.id, ann.id)
-                                        }
-                                        className="p-1 rounded text-[var(--text-ink-3)] hover:text-[var(--semantic-danger)] hover:bg-[var(--semantic-danger-tint)]"
+                                        onClick={() => setManualFormOpen(false)}
+                                        aria-label="Batal"
+                                        className="p-1.5 rounded-lg text-[var(--text-ink-3)] hover:bg-[var(--bg-surface-3)]"
                                       >
-                                        <Trash2 className="w-3.5 h-3.5" />
+                                        <X className="w-3.5 h-3.5" />
                                       </button>
                                     </div>
-                                  </div>
-                                  <p className="text-[var(--text-ink-2)]">{ann.comment}</p>
-                                </>
-                              )}
-                            </div>
-                          );
-                        })}
+                                  </form>
+                                )}
 
-                        <form
-                          onSubmit={(e) => void handleAddAnnotation(e)}
-                          className="grid grid-cols-1 sm:grid-cols-12 gap-2"
-                        >
-                          <input
-                            value={annQuote}
-                            onChange={(e) => setAnnQuote(e.target.value)}
-                            placeholder="Kutipan frasa jawaban..."
-                            className="sm:col-span-4 px-2.5 py-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] text-xs text-[var(--text-ink)]"
-                          />
-                          <input
-                            value={annComment}
-                            onChange={(e) => setAnnComment(e.target.value)}
-                            placeholder="Catatan untuk mahasiswa..."
-                            className="sm:col-span-4 px-2.5 py-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] text-xs text-[var(--text-ink)]"
-                          />
-                          <select
-                            aria-label="Tingkat catatan"
-                            value={annSeverity}
-                            onChange={(e) =>
-                              setAnnSeverity(e.target.value as AnnotationSeverity)
-                            }
-                            className="sm:col-span-2 px-2 py-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] text-xs text-[var(--text-ink-2)]"
-                          >
-                            <option value="minor">Minor</option>
-                            <option value="major">Mayor</option>
-                            <option value="positive">Positif</option>
-                          </select>
-                          <button
-                            type="submit"
-                            className="sm:col-span-2 inline-flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium border border-[var(--border-subtle)] text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)]"
-                          >
-                            <MessageSquarePlus className="w-3.5 h-3.5" aria-hidden="true" />
-                            Tambah
-                          </button>
-                        </form>
-                      </div>
-                    </div>
+                                {scriptMarks.map((mark) => {
+                                  const isSelected = activeMarkId === mark.id;
+                                  const isEditing =
+                                    mark.source === 'lecturer' && editingAnnId === mark.id;
 
-                    {/* Inspector Tabs: Penilaian | Draf AI | Riwayat Nilai */}
-                    <div className="inline-flex rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-1 text-xs gap-1">
-                      <button
-                        type="button"
-                        onClick={() => setInspectorTab('grade')}
-                        className={`px-3 py-1.5 rounded-lg font-medium transition-colors ${
-                          inspectorTab === 'grade'
-                            ? 'bg-[var(--control-dark)] text-[var(--on-control-dark)]'
-                            : 'text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)]'
-                        }`}
-                      >
-                        Penilaian &amp; Rubrik
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setInspectorTab('ai_draft')}
-                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-medium transition-colors ${
-                          inspectorTab === 'ai_draft'
-                            ? 'bg-[var(--control-dark)] text-[var(--on-control-dark)]'
-                            : 'text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)]'
-                        }`}
-                      >
-                        Draf AI
-                        {pendingFindingsForSelected > 0 && (
-                          <span className="px-1.5 py-0.2 rounded-full text-[10px] font-mono bg-[var(--semantic-warning-tint)] text-[var(--semantic-warning)] tabular-nums">
-                            {pendingFindingsForSelected}
-                          </span>
-                        )}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setInspectorTab('history')}
-                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-medium transition-colors ${
-                          inspectorTab === 'history'
-                            ? 'bg-[var(--control-dark)] text-[var(--on-control-dark)]'
-                            : 'text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)]'
-                        }`}
-                      >
-                        <History className="w-3.5 h-3.5" aria-hidden="true" />
-                        Riwayat Nilai
-                      </button>
-                    </div>
-
-                    {/* TAB 1: PENILAIAN & RUBRIK */}
-                    {inspectorTab === 'grade' && (
-                      <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl p-5 space-y-4">
-                        {/* Readiness blockers notice */}
-                        {selectedReadiness && !selectedReadiness.ready && (
-                          <div
-                            role="alert"
-                            className="p-3.5 rounded-xl bg-[var(--semantic-warning-tint)] border border-[var(--semantic-warning)]/35 space-y-1 text-xs"
-                          >
-                            <p className="font-semibold text-[var(--semantic-warning)] flex items-center gap-1.5">
-                              <Lock className="w-3.5 h-3.5" aria-hidden="true" />
-                              Penerbitan belum dapat dilakukan:
-                            </p>
-                            <ul className="list-disc list-inside text-[var(--text-ink-2)] space-y-0.5">
-                              {selectedReadiness.reasons.map((reason, i) => (
-                                <li key={i}>{reason}</li>
-                              ))}
-                            </ul>
-                          </div>
-                        )}
-
-                        <div className="flex flex-wrap items-center justify-between gap-3">
-                          <h3 className="text-sm font-semibold text-[var(--text-ink)]">
-                            Rubrik &amp; Skor Akhir
-                          </h3>
-                          <div className="flex items-center gap-2">
-                            <input
-                              type="number"
-                              aria-label="Total skor"
-                              min={0}
-                              max={activeAssignment.points}
-                              value={score}
-                              onChange={(e) => setScore(Number(e.target.value) || 0)}
-                              className="w-20 px-2.5 py-1 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] font-mono text-sm font-semibold text-right text-[var(--text-ink)] tabular-nums"
-                            />
-                            <span className="text-xs font-mono text-[var(--text-ink-3)] tabular-nums">
-                              / {activeAssignment.points} poin
-                            </span>
-                          </div>
-                        </div>
-
-                        {!draftScoreValidation.ok && (
-                          <p className="text-xs text-[var(--semantic-danger)] font-medium">
-                            {draftScoreValidation.error}
-                          </p>
-                        )}
-                        {draftScoreValidation.ok && missingCriteriaCount > 0 && (
-                          <p className="text-xs text-[var(--semantic-warning)] font-medium">
-                            {missingCriteriaCount} kriteria rubrik belum dinilai. Anda dapat menyimpan draf sementara, tetapi semua kriteria harus diisi sebelum diterbitkan.
-                          </p>
-                        )}
-
-                        <div className="space-y-3">
-                          {activeAssignment.rubric.map((crit) => (
-                            <div key={crit.id} className="space-y-1.5">
-                              <div className="flex items-center justify-between gap-2 text-xs">
-                                <span className="font-medium text-[var(--text-ink)]">
-                                  {crit.title}
-                                </span>
-                                <div className="flex items-center gap-1.5">
-                                  <input
-                                    type="number"
-                                    aria-label={`Skor kriteria ${crit.title}`}
-                                    min={0}
-                                    max={crit.maxPoints}
-                                    placeholder="—"
-                                    value={rubricScores[crit.id] !== undefined ? rubricScores[crit.id] : ''}
-                                    onChange={(e) => {
-                                      const raw = e.target.value.trim();
-                                      if (raw === '') {
-                                        handleSelectRubricLevel(crit.id, undefined);
-                                        return;
-                                      }
-                                      const parsed = Number(raw);
-                                      if (Number.isFinite(parsed)) {
-                                        handleSelectRubricLevel(crit.id, parsed);
-                                      }
-                                    }}
-                                    className="w-16 px-2 py-0.5 rounded border border-[var(--border-strong)] bg-[var(--bg-surface)] font-mono text-xs text-right text-[var(--text-ink)] tabular-nums"
-                                  />
-                                  <span className="font-mono text-[var(--text-ink-3)] tabular-nums">
-                                    / {crit.maxPoints}
-                                  </span>
-                                </div>
-                              </div>
-                              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                                {crit.levels.map((lvl) => {
-                                  const active = rubricScores[crit.id] === lvl.points;
                                   return (
-                                    <button
-                                      key={lvl.label}
-                                      type="button"
-                                      onClick={() => handleSelectRubricLevel(crit.id, lvl.points)}
-                                      className={`p-2 rounded-lg border text-left text-xs transition-colors ${
-                                        active
-                                          ? 'border-[var(--brand-action)] bg-[var(--brand-tint-soft)] text-[var(--text-ink)]'
-                                          : 'border-[var(--border-subtle)] hover:bg-[var(--bg-surface-2)] text-[var(--text-ink-2)]'
+                                    <div
+                                      key={`${mark.source}-${mark.id}`}
+                                      onClick={() => {
+                                        if (!isEditing) {
+                                          setActiveMarkId(isSelected ? null : mark.id);
+                                        }
+                                      }}
+                                      className={`p-3 rounded-xl border text-xs space-y-1 cursor-pointer transition-colors ${
+                                        isSelected
+                                          ? 'border-[var(--brand-action)]/50 bg-[var(--brand-tint-soft)]/50'
+                                          : 'border-[var(--border-subtle)] hover:border-[var(--border-strong)]'
                                       }`}
                                     >
-                                      <p className="font-semibold tabular-nums">
-                                        {lvl.label} ({lvl.points})
-                                      </p>
-                                      <p className="text-[11px] text-[var(--text-ink-3)] mt-0.5 line-clamp-2">
-                                        {lvl.description}
-                                      </p>
-                                    </button>
+                                      {isEditing ? (
+                                        <div
+                                          className="space-y-2"
+                                          onClick={(e) => e.stopPropagation()}
+                                        >
+                                          <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
+                                            <input
+                                              value={editingAnnQuote}
+                                              onChange={(e) => setEditingAnnQuote(e.target.value)}
+                                              className="sm:col-span-8 px-2.5 py-1 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] text-xs"
+                                            />
+                                            <select
+                                              value={editingAnnSeverity}
+                                              onChange={(e) =>
+                                                setEditingAnnSeverity(
+                                                  e.target.value as AnnotationSeverity
+                                                )
+                                              }
+                                              className="sm:col-span-4 px-2 py-1 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] text-xs"
+                                            >
+                                              <option value="minor">Minor</option>
+                                              <option value="major">Mayor</option>
+                                              <option value="positive">Positif</option>
+                                            </select>
+                                          </div>
+                                          <textarea
+                                            rows={2}
+                                            value={editingAnnComment}
+                                            onChange={(e) => setEditingAnnComment(e.target.value)}
+                                            className="w-full px-2.5 py-1 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] text-xs"
+                                          />
+                                          <div className="flex justify-end gap-1.5">
+                                            <button
+                                              type="button"
+                                              onClick={() => setEditingAnnId(null)}
+                                              className="px-2.5 py-1 rounded-lg text-[11px] text-[var(--text-ink-3)]"
+                                            >
+                                              Batal
+                                            </button>
+                                            <button
+                                              type="button"
+                                              onClick={() =>
+                                                void handleCommitAnnotationEdit(mark.id)
+                                              }
+                                              className="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-[var(--brand-action)] text-white"
+                                            >
+                                              Simpan
+                                            </button>
+                                          </div>
+                                        </div>
+                                      ) : (
+                                        <>
+                                          <div className="flex items-center justify-between gap-2">
+                                            <div className="flex items-center gap-1.5 min-w-0">
+                                              <span
+                                                className={`px-1.5 py-0.5 rounded-md text-[10px] font-semibold ${severityChipClass(
+                                                  mark.severity
+                                                )}`}
+                                              >
+                                                {SEVERITY_LABEL[mark.severity]}
+                                              </span>
+                                              <span className="text-[10.5px] font-medium text-[var(--text-ink-3)]">
+                                                {mark.source === 'ai' ? 'AI' : 'Dosen'}
+                                              </span>
+                                              {mark.quote && (
+                                                <span className="font-mono text-[11px] text-[var(--brand-text)] truncate">
+                                                  &ldquo;{mark.quote}&rdquo;
+                                                </span>
+                                              )}
+                                            </div>
+
+                                            <div
+                                              className="flex items-center gap-0.5 shrink-0"
+                                              onClick={(e) => e.stopPropagation()}
+                                            >
+                                              {mark.source === 'ai' ? (
+                                                <>
+                                                  {mark.status !== 'approved' && (
+                                                    <button
+                                                      type="button"
+                                                      disabled={reviewBusy}
+                                                      aria-label="Setujui temuan"
+                                                      onClick={() =>
+                                                        void handleReviewAiFinding({
+                                                          action: 'approve',
+                                                          findingId: mark.id,
+                                                        })
+                                                      }
+                                                      className="p-1 rounded-md text-[var(--semantic-success)] hover:bg-[var(--semantic-success-tint)] disabled:opacity-45"
+                                                    >
+                                                      <Check className="w-3.5 h-3.5" />
+                                                    </button>
+                                                  )}
+                                                  <button
+                                                    type="button"
+                                                    disabled={reviewBusy}
+                                                    aria-label="Tolak temuan"
+                                                    onClick={() =>
+                                                      void handleReviewAiFinding({
+                                                        action: 'reject',
+                                                        findingId: mark.id,
+                                                      })
+                                                    }
+                                                    className="p-1 rounded-md text-[var(--text-ink-3)] hover:text-[var(--semantic-danger)] hover:bg-[var(--semantic-danger-tint)] disabled:opacity-45"
+                                                  >
+                                                    <X className="w-3.5 h-3.5" />
+                                                  </button>
+                                                </>
+                                              ) : (
+                                                <>
+                                                  <button
+                                                    type="button"
+                                                    aria-label="Edit catatan inline"
+                                                    onClick={() => {
+                                                      setEditingAnnId(mark.id);
+                                                      setEditingAnnQuote(mark.quote);
+                                                      setEditingAnnComment(mark.comment);
+                                                      setEditingAnnSeverity(mark.severity);
+                                                    }}
+                                                    className="p-1 rounded-md text-[var(--text-ink-3)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)]"
+                                                  >
+                                                    <Edit3 className="w-3.5 h-3.5" />
+                                                  </button>
+                                                  <button
+                                                    type="button"
+                                                    aria-label="Hapus catatan inline"
+                                                    onClick={() =>
+                                                      void deleteSubmissionAnnotation(
+                                                        selectedSub.id,
+                                                        mark.id
+                                                      )
+                                                    }
+                                                    className="p-1 rounded-md text-[var(--text-ink-3)] hover:text-[var(--semantic-danger)] hover:bg-[var(--semantic-danger-tint)]"
+                                                  >
+                                                    <Trash2 className="w-3.5 h-3.5" />
+                                                  </button>
+                                                </>
+                                              )}
+                                            </div>
+                                          </div>
+                                          <p className="text-[var(--text-ink-2)] leading-relaxed">
+                                            {mark.comment}
+                                          </p>
+                                        </>
+                                      )}
+                                    </div>
                                   );
                                 })}
-                              </div>
-                            </div>
-                          ))}
-                        </div>
 
-                        <div>
-                          <label className="block text-xs font-medium text-[var(--text-ink-2)] mb-1">
-                            Umpan Balik Tertulis untuk Mahasiswa
-                          </label>
-                          <textarea
-                            rows={4}
-                            value={feedback}
-                            onChange={(e) => setFeedback(e.target.value)}
-                            placeholder="Tulis umpan balik konstruktif atau salin dari temuan AI yang disetujui..."
-                            className="w-full px-3 py-2 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] text-sm text-[var(--text-ink)]"
-                          />
-                        </div>
-
-                        {/* Manual Override Section */}
-                        <div className="pt-2 border-t border-[var(--border-subtle)] space-y-2">
-                          <div className="flex items-center justify-between text-xs">
-                            <span className="text-[var(--text-ink-3)]">
-                              {selectedSub.overrideScore !== undefined
-                                ? `Skor override aktif: ${selectedSub.overrideScore}/${activeAssignment.points} (${selectedSub.overrideReason})`
-                                : 'Perlu penyesuaian skor di luar jumlah rubrik?'}
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() => setOverrideOpen((v) => !v)}
-                              className="font-medium text-[var(--brand-text)] hover:underline"
-                            >
-                              {overrideOpen ? 'Tutup Override' : 'Override Skor Manual'}
-                            </button>
-                          </div>
-
-                          {overrideOpen && (
-                            <form
-                              onSubmit={(e) => void handleSaveOverride(e)}
-                              className="p-3 rounded-xl bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] grid grid-cols-1 sm:grid-cols-12 gap-2 items-end"
-                            >
-                              <div className="sm:col-span-3">
-                                <label className="block text-[11px] text-[var(--text-ink-2)] mb-1">
-                                  Skor (0–{activeAssignment.points})
-                                </label>
-                                <input
-                                  type="number"
-                                  min={0}
-                                  max={activeAssignment.points}
-                                  value={overrideScore}
-                                  onChange={(e) => setOverrideScore(Number(e.target.value) || 0)}
-                                  className="w-full px-2.5 py-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] font-mono text-xs tabular-nums"
-                                />
-                              </div>
-                              <div className="sm:col-span-6">
-                                <label className="block text-[11px] text-[var(--text-ink-2)] mb-1">
-                                  Alasan override (wajib tercatat di audit)
-                                </label>
-                                <input
-                                  required
-                                  value={overrideReason}
-                                  onChange={(e) => setOverrideReason(e.target.value)}
-                                  placeholder="Mis. Penyesuaian kebijakan keterlambatan..."
-                                  className="w-full px-2.5 py-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] text-xs"
-                                />
-                              </div>
-                              <button
-                                type="submit"
-                                className="sm:col-span-3 px-3 py-1.5 rounded-lg text-xs font-medium bg-[var(--brand-action)] text-white hover:bg-[var(--brand-action-hover)]"
-                              >
-                                Simpan Override
-                              </button>
-                            </form>
-                          )}
-                        </div>
-
-                        {/* Save / Publish / Republish / Unrelease Action Row */}
-                        <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-[var(--border-subtle)]">
-                          <p className="text-xs text-[var(--text-ink-3)]">
-                            {selectedSub.released
-                              ? `Diterbitkan ${formatIsoTimestamp(selectedSub.releasedAt)}. Perubahan pasca-terbit tercatat di riwayat.`
-                              : 'Nilai draf tersembunyi dari mahasiswa sampai Anda menerbitkannya.'}
-                          </p>
-                          <div className="flex flex-wrap items-center justify-end gap-2">
-                            {publishDisabledReason && (
-                              <span className="text-[11px] text-[var(--semantic-warning)] font-medium">
-                                {publishDisabledReason}
-                              </span>
-                            )}
-                            <button
-                              type="button"
-                              disabled={
-                                savingDraft ||
-                                publishing ||
-                                !draftScoreValidation.ok ||
-                                releasedDraftBlocked
-                              }
-                              title={releasedDraftBlocked ? publishDisabledReason : undefined}
-                              onClick={() => void handleSaveDraft()}
-                              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-medium border border-[var(--border-subtle)] text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)] disabled:opacity-50 whitespace-nowrap"
-                            >
-                              <Save className="w-3.5 h-3.5" aria-hidden="true" />
-                              {savingDraft ? 'Menyimpan...' : 'Simpan Draf'}
-                            </button>
-
-                            {selectedSub.released ? (
-                              <>
-                                <button
-                                  type="button"
-                                  disabled={unreleaseBusy || publishing}
-                                  onClick={() => void handleUnrelease()}
-                                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium border border-[var(--semantic-danger)]/35 bg-[var(--semantic-danger-tint)] text-[var(--semantic-danger)] disabled:opacity-50 whitespace-nowrap"
-                                >
-                                  <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
-                                  {unreleaseBusy ? 'Membatalkan...' : 'Batalkan Terbit'}
-                                </button>
-                                <button
-                                  type="button"
-                                  disabled={
-                                    publishing || !selectedReadiness?.ready || !publishScoreValidation.ok
-                                  }
-                                  onClick={() => setPublishConfirmMode('republish')}
-                                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-medium bg-[var(--brand-action)] text-white hover:bg-[var(--brand-action-hover)] disabled:opacity-50 whitespace-nowrap"
-                                >
-                                  <Send className="w-3.5 h-3.5" aria-hidden="true" />
-                                  Terbitkan Ulang
-                                </button>
-                              </>
-                            ) : (
-                              <button
-                                type="button"
-                                disabled={
-                                  publishing || !selectedReadiness?.ready || !publishScoreValidation.ok
-                                }
-                                onClick={() => setPublishConfirmMode('publish')}
-                                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-medium bg-[var(--semantic-success-solid)] text-[var(--on-success-solid)] hover:bg-[var(--semantic-success-solid-hover)] disabled:opacity-50 whitespace-nowrap"
-                              >
-                                {selectedReadiness?.ready && publishScoreValidation.ok ? (
-                                  <Send className="w-3.5 h-3.5" aria-hidden="true" />
-                                ) : (
-                                  <Lock className="w-3.5 h-3.5" aria-hidden="true" />
+                                {rejectedAiFindings.length > 0 && (
+                                  <div className="pt-1.5 border-t border-[var(--border-subtle)]/70">
+                                    <button
+                                      type="button"
+                                      onClick={() => setRejectedOpen((v) => !v)}
+                                      className="inline-flex items-center gap-1 text-[11px] text-[var(--text-ink-3)] hover:text-[var(--text-ink-2)]"
+                                    >
+                                      <ChevronDown
+                                        className={`w-3 h-3 transition-transform ${
+                                          rejectedOpen ? '' : '-rotate-90'
+                                        }`}
+                                      />
+                                      Ditolak ({rejectedAiFindings.length})
+                                    </button>
+                                    {rejectedOpen && (
+                                      <div className="mt-2 space-y-1.5">
+                                        {rejectedAiFindings.map((f) => (
+                                          <div
+                                            key={f.id}
+                                            className="px-3 py-2 rounded-xl bg-[var(--bg-surface-2)]/50 flex items-center justify-between gap-2 text-[11px]"
+                                          >
+                                            <span className="text-[var(--text-ink-3)] line-through truncate">
+                                              {f.comment}
+                                            </span>
+                                            <button
+                                              type="button"
+                                              disabled={reviewBusy}
+                                              onClick={() =>
+                                                void handleReviewAiFinding({
+                                                  action: 'approve',
+                                                  findingId: f.id,
+                                                })
+                                              }
+                                              className="text-[10.5px] font-semibold text-[var(--text-ink-2)] hover:text-[var(--text-ink)] shrink-0"
+                                            >
+                                              Pulihkan
+                                            </button>
+                                          </div>
+                                        ))}
+                                      </div>
+                                    )}
+                                  </div>
                                 )}
-                                {publishing ? 'Menerbitkan...' : 'Terbitkan Nilai'}
-                              </button>
+                              </div>
                             )}
-                          </div>
-                        </div>
-                      </div>
-                    )}
-
-                    {/* TAB 2: AI DRAFT REVIEW (G2) */}
-                    {inspectorTab === 'ai_draft' && (
-                      <AiDraftReviewPanel
-                        submission={selectedSub}
-                        assignment={activeAssignment}
-                        aiBusy={aiBusy}
-                        reviewBusy={reviewBusy}
-                        onGenerateDraft={() => void handleGenerateAiDraft()}
-                        onReviewFinding={async (payload) => {
-                          setReviewBusy(true);
-                          await reviewSubmissionAiDraft(selectedSub.id, payload);
-                          setReviewBusy(false);
-                        }}
-                        onApplyApprovedFeedback={(text) => {
-                          setFeedback(text);
-                          setInspectorTab('grade');
-                          pushToast(
-                            'Temuan AI yang disetujui disalin ke kolom umpan balik.',
-                            'info'
-                          );
-                        }}
-                        onFlagMissedError={async (note) => {
-                          await flagAIMissedError(selectedSub.id, note);
-                        }}
-                      />
-                    )}
-
-                    {/* TAB 3: GRADE HISTORY (G3 + G5) */}
-                    {inspectorTab === 'history' && (
-                      <GradeHistoryPanel
-                        submissionId={selectedSub.id}
-                        refreshKey={historyRefreshKey}
-                      />
+                          </section>
+                        )}
+                      </>
                     )}
                   </>
+                ) : (
+                  <EmptyState
+                    title="Pilih peserta di sisi kiri"
+                    description="Pilih salah satu mahasiswa dari daftar untuk mulai menilai."
+                    icon={CheckCircle2}
+                  />
                 )}
-              </>
-            ) : (
-              <EmptyState
-                title="Pilih peserta di sisi kiri"
-                description="Pilih salah satu mahasiswa dari daftar peserta untuk melihat jawaban, draf AI, dan penilaian rubrik."
-                icon={CheckCircle2}
-              />
-            )}
-          </section>
-        </div>
-      )}
+              </div>
+            </main>
+
+            {/* ----------------------------------------------------------
+                RIGHT PANE: COLLAPSIBLE CONTEXTUAL GRADING INSPECTOR
+               ---------------------------------------------------------- */}
+            <aside
+              className={`${
+                mobilePane === 'inspector' ? 'flex' : 'hidden'
+              } ${
+                showRightPanel ? 'lg:flex' : 'lg:hidden'
+              } w-full lg:w-[356px] shrink-0 border-l border-[var(--border-subtle)] bg-[var(--bg-surface)] flex-col overflow-hidden`}
+            >
+              {selectedSub &&
+              selectedSub.status !== 'not_started' &&
+              selectedSub.status !== 'missing' ? (
+                <GradingInspector
+                  assignment={activeAssignment}
+                  submission={selectedSub}
+                  activeTab={inspectorTab}
+                  onTabChange={setInspectorTab}
+                  onCloseMobileOrRail={() => {
+                    setShowRightPanel(false);
+                    setMobilePane('answer');
+                  }}
+                  rubricScores={rubricScores}
+                  score={score}
+                  feedback={feedback}
+                  isDirty={isDirty}
+                  onSelectRubricLevel={handleSelectRubricLevel}
+                  onScoreChange={setScore}
+                  onFeedbackChange={setFeedback}
+                  onMergeAiFeedback={handleMergeAiFeedback}
+                  feedbackFocusSignal={feedbackFocusSignal}
+                  draftScoreValidation={draftScoreValidation}
+                  publishScoreValidation={publishScoreValidation}
+                  missingCriteriaCount={missingCriteriaCount}
+                  readiness={selectedReadiness}
+                  releasedDraftBlocked={releasedDraftBlocked}
+                  publishDisabledReason={publishDisabledReason}
+                  overrideScore={overrideScore}
+                  overrideReason={overrideReason}
+                  onOverrideScoreChange={setOverrideScore}
+                  onOverrideReasonChange={setOverrideReason}
+                  onSaveOverride={(e) => void handleSaveOverride(e)}
+                  aiBusy={aiBusy}
+                  reviewBusy={reviewBusy}
+                  savingDraft={savingDraft}
+                  publishing={publishing}
+                  unreleaseBusy={unreleaseBusy}
+                  autoAdvance={autoAdvance}
+                  onGenerateAiDraft={() => void handleGenerateAiDraft()}
+                  onReviewAiFinding={handleReviewAiFinding}
+                  onFlagMissedError={async (note) => {
+                    await flagAIMissedError(selectedSub.id, note);
+                  }}
+                  onSaveDraft={() => void handleSaveDraft()}
+                  onRequestPublish={(mode) => setPublishConfirmMode(mode)}
+                  onUnrelease={() => void handleUnrelease()}
+                  activeMarkId={activeMarkId}
+                  onSelectMark={setActiveMarkId}
+                  historyRefreshKey={historyRefreshKey}
+                />
+              ) : (
+                <div className="flex-1 flex flex-col items-center justify-center p-6 text-center space-y-2.5 bg-[var(--bg-surface)]">
+                  <div className="w-10 h-10 rounded-2xl bg-[var(--bg-surface-2)] text-[var(--text-ink-3)] flex items-center justify-center">
+                    <CheckCircle2 className="w-5 h-5" />
+                  </div>
+                  <p className="text-xs font-bold text-[var(--text-ink)]">
+                    Panel Penilaian Nonaktif
+                  </p>
+                  <p className="text-[11.5px] text-[var(--text-ink-3)] max-w-[240px] leading-relaxed">
+                    Pilih mahasiswa yang sudah mengumpulkan tugas, atau masukkan lembar kertas untuk mulai menilai.
+                  </p>
+                </div>
+              )}
+            </aside>
+          </div>
+        )}
+
+        {/* ============================================================
+            3. BOTTOM FINDER STATUS BAR (Desktop)
+           ============================================================ */}
+        {activeAssignment && (
+          <footer className="hidden lg:flex h-7 px-3.5 bg-[var(--bg-surface-2)] border-t border-[var(--border-subtle)] items-center justify-between gap-4 text-[11px] text-[var(--text-ink-3)] shrink-0 tabular-nums">
+            <div className="flex items-center gap-3 min-w-0 truncate">
+              <span>
+                <strong className="text-[var(--text-ink-2)]">{summaryCounts.graded}</strong>/
+                {scoreStats.collectedCount} dinilai
+              </span>
+              <span>·</span>
+              <span>
+                <strong className="text-[var(--semantic-success)]">
+                  {scoreStats.releasedCount}
+                </strong>{' '}
+                terbit
+              </span>
+              {scoreStats.averageScore !== null && (
+                <>
+                  <span>·</span>
+                  <span>
+                    Rata-rata{' '}
+                    <strong className="font-mono text-[var(--text-ink-2)]">
+                      {scoreStats.averageScore}/{activeAssignment.points}
+                      {avgPct !== null ? ` (${percentToLetter(avgPct)})` : ''}
+                    </strong>
+                  </span>
+                </>
+              )}
+            </div>
+
+            <div className="flex items-center gap-3 shrink-0">
+              <span>
+                <kbd className="px-1 py-0.2 rounded bg-[var(--bg-surface)] border border-[var(--border-subtle)] font-mono text-[10px]">
+                  J
+                </kbd>
+                /
+                <kbd className="px-1 py-0.2 rounded bg-[var(--bg-surface)] border border-[var(--border-subtle)] font-mono text-[10px]">
+                  K
+                </kbd>{' '}
+                pindah ·{' '}
+                <kbd className="px-1 py-0.2 rounded bg-[var(--bg-surface)] border border-[var(--border-subtle)] font-mono text-[10px]">
+                  G
+                </kbd>{' '}
+                skor ·{' '}
+                <kbd className="px-1 py-0.2 rounded bg-[var(--bg-surface)] border border-[var(--border-subtle)] font-mono text-[10px]">
+                  ⌘S
+                </kbd>{' '}
+                draf
+              </span>
+            </div>
+          </footer>
+        )}
+      </div>
 
       {/* MODALS */}
       {selectedSub && selectedStudent && activeAssignment && publishConfirmMode && (

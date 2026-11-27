@@ -24,6 +24,8 @@ interface AiDraftReviewPanelProps {
   assignment: Assignment;
   aiBusy: boolean;
   reviewBusy: boolean;
+  activeFindingId?: string | null;
+  onSelectFinding?: (findingId: string | null) => void;
   onGenerateDraft: () => void;
   onReviewFinding: (payload: {
     action: 'approve' | 'edit' | 'reject' | 'approve_all';
@@ -69,7 +71,7 @@ function statusBadge(status: AIDraftFinding['status']): { label: string; cls: st
       };
     default:
       return {
-        label: 'Menunggu tinjauan',
+        label: 'Menunggu',
         cls: 'bg-[var(--semantic-warning-tint)] text-[var(--semantic-warning)] border border-[var(--semantic-warning)]/30',
       };
   }
@@ -80,6 +82,8 @@ export const AiDraftReviewPanel: React.FC<AiDraftReviewPanelProps> = ({
   assignment,
   aiBusy,
   reviewBusy,
+  activeFindingId,
+  onSelectFinding,
   onGenerateDraft,
   onReviewFinding,
   onApplyApprovedFeedback,
@@ -144,24 +148,25 @@ export const AiDraftReviewPanel: React.FC<AiDraftReviewPanelProps> = ({
 
   if (!draft) {
     return (
-      <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl p-5 space-y-3">
-        <div className="flex items-start justify-between gap-3">
-          <div>
-            <h3 className="text-sm font-semibold text-[var(--text-ink)]">Draf Evaluasi AI</h3>
-            <p className="text-xs text-[var(--text-ink-3)] mt-1">
-              Buat draf temuan rubrik dari jawaban dan teks lampiran mahasiswa. Semua temuan tetap perlu ditinjau dosen sebelum masuk ke umpan balik mahasiswa.
-            </p>
-          </div>
-          <button
-            type="button"
-            disabled={aiBusy}
-            onClick={onGenerateDraft}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-medium bg-[var(--brand-action)] text-white hover:bg-[var(--brand-action-hover)] disabled:opacity-50 whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-action)]"
-          >
-            <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
-            {aiBusy ? 'Membuat draf...' : 'Buat Draf AI'}
-          </button>
+      <div className="rounded-xl border border-dashed border-[var(--border-strong)] bg-[var(--bg-surface-2)]/60 p-4 text-center space-y-3">
+        <div className="w-9 h-9 rounded-xl bg-[var(--brand-tint)] text-[var(--brand-text)] mx-auto flex items-center justify-center">
+          <Sparkles className="w-4 h-4" aria-hidden="true" />
         </div>
+        <div className="space-y-1">
+          <h3 className="text-xs font-bold text-[var(--text-ink)]">Belum Ada Draf Evaluasi AI</h3>
+          <p className="text-[11px] text-[var(--text-ink-3)] leading-relaxed">
+            Buat draf temuan rubrik dari jawaban dan teks lampiran mahasiswa. Semua temuan tetap perlu ditinjau dosen.
+          </p>
+        </div>
+        <button
+          type="button"
+          disabled={aiBusy}
+          onClick={onGenerateDraft}
+          className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold bg-[var(--brand-action)] text-white hover:bg-[var(--brand-action-hover)] disabled:opacity-50 transition-colors"
+        >
+          <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
+          {aiBusy ? 'Membuat draf...' : 'Buat Draf AI'}
+        </button>
       </div>
     );
   }
@@ -170,86 +175,64 @@ export const AiDraftReviewPanel: React.FC<AiDraftReviewPanelProps> = ({
   const acceptedCount = counts.approved + counts.edited;
 
   return (
-    <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl p-5 space-y-4">
-      {/* Header */}
-      <div className="flex flex-wrap items-start justify-between gap-3 pb-3 border-b border-[var(--border-subtle)]">
-        <div>
-          <div className="flex flex-wrap items-center gap-2">
-            <h3 className="text-sm font-semibold text-[var(--text-ink)]">Tinjauan Draf AI</h3>
+    <div className="space-y-3.5">
+      {/* Compact Header */}
+      <div className="rounded-xl bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] p-3 space-y-2">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5 min-w-0">
+            <Sparkles className="w-3.5 h-3.5 text-[var(--brand-text)] shrink-0" aria-hidden="true" />
+            <h3 className="text-xs font-bold text-[var(--text-ink)] truncate">Tinjauan Draf AI</h3>
             {draft.suggestedScore !== undefined && (
-              <span className="px-2 py-0.5 rounded bg-[var(--brand-tint)] text-[var(--brand-text)] font-mono text-[11px] tabular-nums">
-                Saran: {draft.suggestedScore}/{assignment.points}
+              <span className="px-1.5 py-0.5 rounded-md bg-[var(--brand-tint)] text-[var(--brand-text)] font-mono text-[10.5px] font-semibold tabular-nums">
+                {draft.suggestedScore}/{assignment.points}
               </span>
             )}
-          </div>
-          <p className="text-[11px] text-[var(--text-ink-3)] mt-0.5 tabular-nums">
-            Dibuat {formatIsoTimestamp(draft.generatedAt)} · Revisi #{draft.generatedForRevision} · Meninjau temuan tidak mengubah skor atau status nilai.
-          </p>
-        </div>
-        <button
-          type="button"
-          disabled={aiBusy}
-          onClick={onGenerateDraft}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)] disabled:opacity-50 whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-action)]"
-        >
-          <RefreshCw className={`w-3.5 h-3.5 ${aiBusy ? 'animate-spin' : ''}`} aria-hidden="true" />
-          {aiBusy ? 'Memperbarui...' : 'Buat Ulang Draf'}
-        </button>
-      </div>
-
-      {/* Stale Banner */}
-      {staleEval.stale && (
-        <div
-          role="alert"
-          className="p-3.5 rounded-xl bg-[var(--semantic-warning-tint)] border border-[var(--semantic-warning)]/35 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
-        >
-          <div className="flex items-start gap-2 text-xs text-[var(--semantic-warning)]">
-            <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
-            <div>
-              <p className="font-semibold">Draf AI Kedaluwarsa · Penerbitan Diblokir</p>
-              <p className="text-[var(--text-ink-2)] mt-0.5">
-                Alasan: {staleSummary}. Membuat ulang draf akan menjaga keputusan dosen yang sudah tersimpan.
-              </p>
-            </div>
           </div>
           <button
             type="button"
             disabled={aiBusy}
             onClick={onGenerateDraft}
-            className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-[var(--semantic-warning-solid)] text-[var(--on-warning-solid)] hover:bg-[var(--semantic-warning-solid-hover)] disabled:opacity-50 whitespace-nowrap shrink-0"
+            title="Buat ulang draf AI"
+            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-semibold border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-3)] disabled:opacity-50 whitespace-nowrap"
           >
-            {aiBusy ? 'Memperbarui...' : 'Perbarui Draf'}
+            <RefreshCw className={`w-3 h-3 ${aiBusy ? 'animate-spin' : ''}`} aria-hidden="true" />
+            {aiBusy ? 'Memuat...' : 'Ulangi'}
           </button>
         </div>
-      )}
+        <p className="text-[10.5px] text-[var(--text-ink-3)] tabular-nums">
+          {formatIsoTimestamp(draft.generatedAt)} · Revisi #{draft.generatedForRevision}
+        </p>
 
-      {/* Findings Summary & Bulk Approve */}
-      <div className="flex flex-wrap items-center justify-between gap-2 p-3 rounded-lg bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] text-xs">
-        <div className="flex flex-wrap items-center gap-3 tabular-nums">
+        {/* Counters + Quick Actions */}
+        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 pt-1.5 border-t border-[var(--border-subtle)] text-[11px] tabular-nums">
           <span className="text-[var(--text-ink-2)]">
-            Total temuan: <strong className="text-[var(--text-ink)]">{counts.total}</strong>
+            Total <strong className="text-[var(--text-ink)]">{counts.total}</strong>
           </span>
           <span className="text-[var(--semantic-warning)]">
-            Menunggu: <strong>{counts.pending}</strong>
+            Menunggu <strong>{counts.pending}</strong>
           </span>
           <span className="text-[var(--semantic-success)]">
-            Disetujui: <strong>{counts.approved}</strong>
+            Setuju <strong>{counts.approved}</strong>
           </span>
-          <span className="text-[var(--brand-text)]">
-            Diedit: <strong>{counts.edited}</strong>
-          </span>
-          <span className="text-[var(--text-ink-3)]">
-            Ditolak: <strong>{counts.rejected}</strong>
-          </span>
+          {counts.edited > 0 && (
+            <span className="text-[var(--brand-text)]">
+              Edit <strong>{counts.edited}</strong>
+            </span>
+          )}
+          {counts.rejected > 0 && (
+            <span className="text-[var(--text-ink-3)]">
+              Tolak <strong>{counts.rejected}</strong>
+            </span>
+          )}
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap gap-1.5 pt-1">
           {counts.pending > 0 && (
             <button
               type="button"
               disabled={reviewBusy}
               onClick={() => void onReviewFinding({ action: 'approve_all' })}
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md text-xs font-medium bg-[var(--semantic-success-solid)] text-[var(--on-success-solid)] hover:bg-[var(--semantic-success-solid-hover)] disabled:opacity-50 whitespace-nowrap"
+              className="flex-1 inline-flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold bg-[var(--semantic-success-solid)] text-[var(--on-success-solid)] hover:bg-[var(--semantic-success-solid-hover)] disabled:opacity-50 whitespace-nowrap"
             >
               <CheckCheck className="w-3.5 h-3.5" aria-hidden="true" />
               Setujui Semua ({counts.pending})
@@ -259,23 +242,50 @@ export const AiDraftReviewPanel: React.FC<AiDraftReviewPanelProps> = ({
             type="button"
             disabled={acceptedCount === 0 && !draft.summaryFeedback}
             onClick={() => onApplyApprovedFeedback(buildFeedbackFromApprovedFindings(draft))}
-            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md text-xs font-medium border border-[var(--brand-action)]/40 bg-[var(--brand-tint)] text-[var(--brand-text)] hover:bg-[var(--brand-tint-soft)] disabled:opacity-50 whitespace-nowrap"
+            className="flex-1 inline-flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold border border-[var(--brand-action)]/35 bg-[var(--brand-tint)] text-[var(--brand-text)] hover:bg-[var(--brand-tint-soft)] disabled:opacity-50 whitespace-nowrap"
           >
-            Salin ke Umpan Balik ({acceptedCount})
+            Gunakan ke Umpan Balik
           </button>
         </div>
       </div>
 
+      {/* Stale Banner */}
+      {staleEval.stale && (
+        <div
+          role="alert"
+          className="p-3 rounded-xl bg-[var(--semantic-warning-tint)] border border-[var(--semantic-warning)]/35 space-y-2 text-[11.5px]"
+        >
+          <div className="flex items-start gap-2 text-[var(--semantic-warning)]">
+            <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" aria-hidden="true" />
+            <div>
+              <p className="font-semibold">Draf AI Kedaluwarsa · Penerbitan Diblokir</p>
+              <p className="text-[var(--text-ink-2)] mt-0.5 text-[11px]">
+                {staleSummary}. Keputusan dosen yang tersimpan tetap dipertahankan saat diperbarui.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            disabled={aiBusy}
+            onClick={onGenerateDraft}
+            className="w-full py-1.5 rounded-lg text-[11px] font-semibold bg-[var(--semantic-warning-solid)] text-[var(--on-warning-solid)] hover:bg-[var(--semantic-warning-solid-hover)] disabled:opacity-50"
+          >
+            {aiBusy ? 'Memperbarui...' : 'Perbarui Draf Sekarang'}
+          </button>
+        </div>
+      )}
+
       {/* Findings List */}
       {findings.length === 0 ? (
-        <p className="text-xs text-[var(--text-ink-3)]">
+        <p className="text-[11.5px] text-[var(--text-ink-3)] px-1">
           Belum ada temuan terstruktur pada draf ini.
         </p>
       ) : (
-        <div className="space-y-2.5">
+        <div className="space-y-2">
           {findings.map((finding) => {
             const st = statusBadge(finding.status);
             const isEditing = editingId === finding.id;
+            const isSelected = activeFindingId === finding.id;
             const displayedText =
               finding.status === 'edited' && finding.editedComment
                 ? finding.editedComment
@@ -284,49 +294,65 @@ export const AiDraftReviewPanel: React.FC<AiDraftReviewPanelProps> = ({
             return (
               <div
                 key={finding.id}
-                className={`p-3 rounded-xl border text-xs space-y-2 transition-colors ${
-                  finding.status === 'rejected'
-                    ? 'bg-[var(--bg-surface-2)]/60 border-[var(--border-subtle)] opacity-75'
-                    : 'bg-[var(--bg-surface)] border-[var(--border-subtle)]'
+                onClick={() => {
+                  if (!isEditing && onSelectFinding) {
+                    onSelectFinding(isSelected ? null : finding.id);
+                  }
+                }}
+                className={`p-3 rounded-xl border text-xs space-y-2 transition-all ${
+                  onSelectFinding ? 'cursor-pointer' : ''
+                } ${
+                  isSelected
+                    ? 'border-[var(--brand-action)] bg-[var(--brand-tint-soft)]/70 ring-1 ring-[var(--brand-action)]/30'
+                    : finding.status === 'rejected'
+                    ? 'bg-[var(--bg-surface-2)]/60 border-[var(--border-subtle)] opacity-70'
+                    : 'bg-[var(--bg-surface)] border-[var(--border-subtle)] hover:border-[var(--border-strong)]'
                 }`}
               >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <span className={`px-2 py-0.5 rounded text-[10px] font-semibold ${severityBadgeClass(finding.severity)}`}>
+                <div className="flex items-center justify-between gap-1.5">
+                  <div className="flex flex-wrap items-center gap-1">
+                    <span
+                      className={`px-1.5 py-0.5 rounded-md text-[10px] font-semibold ${severityBadgeClass(
+                        finding.severity
+                      )}`}
+                    >
                       {SEVERITY_LABEL[finding.severity]}
                     </span>
-                    <span className={`px-2 py-0.5 rounded text-[10px] font-medium ${st.cls}`}>
+                    <span className={`px-1.5 py-0.5 rounded-md text-[10px] font-medium ${st.cls}`}>
                       {st.label}
                     </span>
                   </div>
 
                   {!isEditing && (
-                    <div className="flex items-center gap-1">
+                    <div
+                      className="flex items-center gap-0.5 shrink-0"
+                      onClick={(e) => e.stopPropagation()}
+                    >
                       <button
                         type="button"
                         disabled={reviewBusy}
                         onClick={() =>
                           void onReviewFinding({ action: 'approve', findingId: finding.id })
                         }
+                        title="Setujui temuan"
                         aria-label="Setujui temuan"
-                        className={`inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-medium border transition-colors ${
+                        className={`p-1 rounded-md border transition-colors ${
                           finding.status === 'approved'
                             ? 'bg-[var(--semantic-success-tint)] border-[var(--semantic-success)]/40 text-[var(--semantic-success)]'
-                            : 'border-[var(--border-subtle)] text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)]'
+                            : 'border-transparent text-[var(--text-ink-3)] hover:bg-[var(--bg-surface-2)] hover:text-[var(--semantic-success)]'
                         }`}
                       >
-                        <Check className="w-3 h-3" aria-hidden="true" />
-                        Setujui
+                        <Check className="w-3.5 h-3.5" aria-hidden="true" />
                       </button>
                       <button
                         type="button"
                         disabled={reviewBusy}
                         onClick={() => startEdit(finding)}
+                        title="Edit temuan"
                         aria-label="Edit temuan"
-                        className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-medium border border-[var(--border-subtle)] text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)]"
+                        className="p-1 rounded-md text-[var(--text-ink-3)] hover:bg-[var(--bg-surface-2)] hover:text-[var(--text-ink)]"
                       >
-                        <Edit3 className="w-3 h-3" aria-hidden="true" />
-                        Edit
+                        <Edit3 className="w-3.5 h-3.5" aria-hidden="true" />
                       </button>
                       <button
                         type="button"
@@ -334,28 +360,28 @@ export const AiDraftReviewPanel: React.FC<AiDraftReviewPanelProps> = ({
                         onClick={() =>
                           void onReviewFinding({ action: 'reject', findingId: finding.id })
                         }
+                        title="Tolak temuan"
                         aria-label="Tolak temuan"
-                        className={`inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-medium border transition-colors ${
+                        className={`p-1 rounded-md border transition-colors ${
                           finding.status === 'rejected'
                             ? 'bg-[var(--semantic-danger-tint)] border-[var(--semantic-danger)]/40 text-[var(--semantic-danger)]'
-                            : 'border-[var(--border-subtle)] text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)]'
+                            : 'border-transparent text-[var(--text-ink-3)] hover:bg-[var(--semantic-danger-tint)] hover:text-[var(--semantic-danger)]'
                         }`}
                       >
-                        <X className="w-3 h-3" aria-hidden="true" />
-                        Tolak
+                        <X className="w-3.5 h-3.5" aria-hidden="true" />
                       </button>
                     </div>
                   )}
                 </div>
 
                 {finding.quote && (
-                  <p className="font-mono text-[11px] text-[var(--brand-text)] bg-[var(--brand-tint-soft)] px-2.5 py-1.5 rounded-lg border border-[var(--brand-action)]/20">
+                  <p className="font-mono text-[10.5px] text-[var(--brand-text)] bg-[var(--brand-tint-soft)] px-2 py-1 rounded-lg border border-[var(--brand-action)]/15 line-clamp-2">
                     &ldquo;{finding.quote}&rdquo;
                   </p>
                 )}
 
                 {isEditing ? (
-                  <div className="space-y-2">
+                  <div className="space-y-2" onClick={(e) => e.stopPropagation()}>
                     <textarea
                       rows={2}
                       value={editValue}
@@ -366,7 +392,7 @@ export const AiDraftReviewPanel: React.FC<AiDraftReviewPanelProps> = ({
                       <button
                         type="button"
                         onClick={() => setEditingId(null)}
-                        className="px-2.5 py-1 rounded-md text-[11px] text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-3)]"
+                        className="px-2 py-1 rounded-md text-[11px] text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-3)]"
                       >
                         Batal
                       </button>
@@ -374,15 +400,15 @@ export const AiDraftReviewPanel: React.FC<AiDraftReviewPanelProps> = ({
                         type="button"
                         disabled={reviewBusy || !editValue.trim()}
                         onClick={() => void commitEdit(finding.id)}
-                        className="px-2.5 py-1 rounded-md text-[11px] font-medium bg-[var(--brand-action)] text-white hover:bg-[var(--brand-action-hover)] disabled:opacity-50"
+                        className="px-2.5 py-1 rounded-md text-[11px] font-semibold bg-[var(--brand-action)] text-white hover:bg-[var(--brand-action-hover)] disabled:opacity-50"
                       >
-                        Simpan Editan
+                        Simpan
                       </button>
                     </div>
                   </div>
                 ) : (
                   <p
-                    className={`text-xs leading-relaxed ${
+                    className={`text-[11.5px] leading-relaxed ${
                       finding.status === 'rejected'
                         ? 'line-through text-[var(--text-ink-3)]'
                         : 'text-[var(--text-ink-2)]'
@@ -397,54 +423,61 @@ export const AiDraftReviewPanel: React.FC<AiDraftReviewPanelProps> = ({
         </div>
       )}
 
-      {/* Strengths & Improvements */}
+      {/* Strengths & Improvements (compact vertical stack for inspector rail) */}
       {(draft.strengths.length > 0 || draft.improvements.length > 0) && (
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-          <div className="p-3 rounded-lg bg-[var(--semantic-success-tint)] border border-[var(--semantic-success)]/30">
-            <p className="font-semibold text-[var(--semantic-success)]">Kekuatan Jawaban</p>
-            <ul className="mt-1 list-disc list-inside text-[var(--text-ink-2)] space-y-0.5">
-              {draft.strengths.map((s, i) => (
-                <li key={i}>{s}</li>
-              ))}
-            </ul>
-          </div>
-          <div className="p-3 rounded-lg bg-[var(--semantic-warning-tint)] border border-[var(--semantic-warning)]/30">
-            <p className="font-semibold text-[var(--semantic-warning)]">Saran Perbaikan</p>
-            <ul className="mt-1 list-disc list-inside text-[var(--text-ink-2)] space-y-0.5">
-              {draft.improvements.map((s, i) => (
-                <li key={i}>{s}</li>
-              ))}
-            </ul>
-          </div>
+        <div className="space-y-2 text-[11.5px]">
+          {draft.strengths.length > 0 && (
+            <div className="p-3 rounded-xl bg-[var(--semantic-success-tint)] border border-[var(--semantic-success)]/25">
+              <p className="font-semibold text-[var(--semantic-success)]">Kekuatan Jawaban</p>
+              <ul className="mt-1 list-disc list-inside text-[var(--text-ink-2)] space-y-0.5">
+                {draft.strengths.map((s, i) => (
+                  <li key={i}>{s}</li>
+                ))}
+              </ul>
+            </div>
+          )}
+          {draft.improvements.length > 0 && (
+            <div className="p-3 rounded-xl bg-[var(--semantic-warning-tint)] border border-[var(--semantic-warning)]/25">
+              <p className="font-semibold text-[var(--semantic-warning)]">Saran Perbaikan</p>
+              <ul className="mt-1 list-disc list-inside text-[var(--text-ink-2)] space-y-0.5">
+                {draft.improvements.map((s, i) => (
+                  <li key={i}>{s}</li>
+                ))}
+              </ul>
+            </div>
+          )}
         </div>
       )}
 
       {/* Flag Error AI Missed */}
-      <div className="pt-2 border-t border-[var(--border-subtle)] space-y-2">
-        <form onSubmit={handleFlagSubmit} className="flex flex-col sm:flex-row gap-2">
+      <div className="pt-2.5 border-t border-[var(--border-subtle)] space-y-2">
+        <p className="text-[11px] font-semibold text-[var(--text-ink-2)]">
+          Kesalahan Terlewat AI
+        </p>
+        <form onSubmit={handleFlagSubmit} className="space-y-1.5">
           <input
             value={missedErrorInput}
             onChange={(e) => setMissedErrorInput(e.target.value)}
-            placeholder="Tandai kesalahan yang terlewat AI (otomatis disimpan ke wawasan tugas)..."
-            className="flex-1 px-3 py-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] text-xs text-[var(--text-ink)]"
+            placeholder="Catat kesalahan yang terlewat AI..."
+            className="w-full px-2.5 py-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] text-xs text-[var(--text-ink)]"
           />
           <button
             type="submit"
             disabled={flagBusy || !missedErrorInput.trim()}
-            className="inline-flex items-center justify-center gap-1 px-3 py-1.5 rounded-lg text-xs font-medium border border-[var(--semantic-danger)]/35 bg-[var(--semantic-danger-tint)] text-[var(--semantic-danger)] disabled:opacity-50 whitespace-nowrap"
+            className="w-full inline-flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold border border-[var(--semantic-danger)]/35 bg-[var(--semantic-danger-tint)] text-[var(--semantic-danger)] disabled:opacity-50"
           >
-            <Flag className="w-3.5 h-3.5" aria-hidden="true" />
+            <Flag className="w-3 h-3" aria-hidden="true" />
             {flagBusy ? 'Menyimpan...' : 'Tandai Terlewat AI'}
           </button>
         </form>
         {draft.missedErrors.length > 0 && (
-          <div className="flex flex-wrap gap-1.5">
+          <div className="flex flex-wrap gap-1">
             {draft.missedErrors.map((me, i) => (
               <span
                 key={i}
-                className="px-2 py-0.5 rounded bg-[var(--semantic-danger-tint)] text-[var(--semantic-danger)] border border-[var(--semantic-danger)]/30 text-[11px]"
+                className="px-2 py-0.5 rounded-md bg-[var(--semantic-danger-tint)] text-[var(--semantic-danger)] border border-[var(--semantic-danger)]/25 text-[10.5px]"
               >
-                Terlewat AI: {me}
+                {me}
               </span>
             ))}
           </div>

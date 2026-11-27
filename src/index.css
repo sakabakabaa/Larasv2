@@ -41,6 +41,7 @@
 
 @layer base {
   :root {
+    color-scheme: light;
     --font-display: 'Poppins', -apple-system, BlinkMacSystemFont, sans-serif;
     --font-sans: 'Poppins', -apple-system, BlinkMacSystemFont, sans-serif;
     --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
@@ -117,6 +118,7 @@
 
   .dark,
   [data-theme="dark"] {
+    color-scheme: dark;
     /* LARAS Dark Palette */
     --bg-canvas: #0f1216;
     --bg-surface: #171b22;
@@ -181,6 +183,37 @@
     font-family: var(--font-sans);
     background-color: var(--bg-canvas);
     color: var(--text-ink);
+  }
+
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--border-strong) transparent;
+  }
+
+  *::-webkit-scrollbar {
+    width: 7px;
+    height: 7px;
+  }
+
+  *::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  *::-webkit-scrollbar-thumb {
+    background-color: color-mix(in srgb, var(--border-strong) 75%, transparent);
+    border-radius: 9999px;
+    border: 2px solid transparent;
+    background-clip: content-box;
+  }
+
+  *::-webkit-scrollbar-thumb:hover {
+    background-color: var(--text-ink-3);
+    border: 1.5px solid transparent;
+    background-clip: content-box;
+  }
+
+  *::-webkit-scrollbar-corner {
+    background: transparent;
   }
 
   .dark body,
