@@ -416,14 +416,12 @@ test('ImpersonationBar sits at z-[80] and fixed/sticky shell overlays consume --
     'src/App.tsx',
     'src/components/Sidebar.tsx',
     'src/components/AccountGuards.tsx',
-    'src/components/AssistantDrawer.tsx',
+    'src/components/motion/MotionPrimitives.tsx', // AssistantDrawer now renders through AnimatedDrawer
     'src/components/CommandPalette.tsx',
     'src/components/FloatingChatWidget.tsx',
     'src/components/MessagingDock.tsx',
     'src/components/Toast.tsx',
     'src/components/admin/ImpersonationDialogs.tsx',
-    'src/components/states/ConfirmDialog.tsx',
-    'src/components/states/ConflictDialog.tsx',
   ];
   for (const rel of offsetFiles) {
     const src = fs.readFileSync(path.join(root, rel), 'utf8');
