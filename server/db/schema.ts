@@ -940,3 +940,35 @@ export const aiUsageDaily = pgTable('ai_usage_daily', {
   estimatedTokens: integer('estimated_tokens').notNull().default(0),
   ...timestamps,
 }, (table) => [uniqueIndex('ai_usage_daily_lecturer_feature_day_uq').on(table.lecturerId, table.feature, table.day)]);
+
+// ==========================================
+// 9. ERROR & HEALTH LOG (P4.1)
+// ==========================================
+export const errorEvents = pgTable(
+  'error_events',
+  {
+    id: text('id').primaryKey(),
+    source: text('source').notNull(),
+    route: text('route').notNull(),
+    method: text('method').notNull(),
+    status: integer('status').notNull(),
+    requestId: text('request_id'),
+    errorCode: text('error_code'),
+    summary: text('summary').notNull(),
+    occurrences: integer('occurrences').notNull().default(1),
+    redactedUserId: text('redacted_user_id'),
+    userRole: text('user_role'),
+    linkedUserId: text('linked_user_id').references(() => users.id, { onDelete: 'set null' }),
+    linkedTicketId: text('linked_ticket_id').references(() => guestSupportThreads.id, { onDelete: 'set null' }),
+    aiProviderId: text('ai_provider_id'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index('error_events_created_at_idx').on(table.createdAt),
+    index('error_events_status_idx').on(table.status),
+    index('error_events_linked_user_id_idx').on(table.linkedUserId),
+    index('error_events_linked_ticket_id_idx').on(table.linkedTicketId),
+    check('error_events_source_check', sql`${table.source} IN ('server', 'client')`),
+  ]
+);
+

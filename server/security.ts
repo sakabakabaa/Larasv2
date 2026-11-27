@@ -250,6 +250,8 @@ export const LOGIN_RATE_LIMIT_MAX = 300;
 export const LOGIN_RATE_LIMIT_WINDOW_MS = 5 * 60 * 1000;
 export const STEP_UP_RATE_LIMIT_MAX = 10;
 export const STEP_UP_RATE_LIMIT_WINDOW_MS = 15 * 60 * 1000;
+export const CLIENT_ERROR_RATE_LIMIT_MAX = 30;
+export const CLIENT_ERROR_RATE_LIMIT_WINDOW_MS = 5 * 60 * 1000;
 
 const defaultLimiter = new SlidingWindowRateLimiter();
 
@@ -265,6 +267,16 @@ export function checkLoginRateLimit(clientIp: string, identifier: string): RateL
   const ipKey = `login:ip:${normalizeIp(clientIp)}`;
   const idKey = `login:id:${identifier.trim().toLowerCase()}`;
   return defaultLimiter.consumeAll([ipKey, idKey], LOGIN_RATE_LIMIT_MAX, LOGIN_RATE_LIMIT_WINDOW_MS);
+}
+
+export function checkClientErrorRateLimit(userId: string, clientIp: string): RateLimitResult {
+  const userKey = `client-error:user:${userId}`;
+  const ipKey = `client-error:ip:${normalizeIp(clientIp)}`;
+  return defaultLimiter.consumeAll(
+    [userKey, ipKey],
+    CLIENT_ERROR_RATE_LIMIT_MAX,
+    CLIENT_ERROR_RATE_LIMIT_WINDOW_MS
+  );
 }
 
 export function peekStepUpRateLimit(actorId: string, clientIp: string): RateLimitResult {

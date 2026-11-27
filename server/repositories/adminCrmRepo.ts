@@ -9,6 +9,7 @@ import {
   users,
 } from '../db/schema.ts';
 import * as aiSettingsRepo from './aiSettingsRepo.ts';
+import * as errorEventsRepo from './errorEventsRepo.ts';
 import * as guestSupportRepo from './guestSupportRepo.ts';
 import { computeSlaState, PipelineStatus, SlaState, TicketPriority, TicketSource } from '../support/contracts.ts';
 
@@ -133,7 +134,7 @@ export interface User360DTO {
     actedByAdminName: string | null;
     timestamp: string;
   }>;
-  recentErrors: never[];
+  recentErrors: errorEventsRepo.UserRecentErrorDTO[];
 }
 
 export async function getAdminOverview(adminId: string): Promise<AdminOverviewDTO> {
@@ -146,6 +147,7 @@ export async function getAdminOverview(adminId: string): Promise<AdminOverviewDT
     allUserRows,
     aiStatus,
     recentAuditRows,
+    errorSummary,
   ] = await Promise.all([
     guestSupportRepo.getAdminSupportSummary(adminId),
     db
@@ -170,6 +172,7 @@ export async function getAdminOverview(adminId: string): Promise<AdminOverviewDT
       .where(inArray(auditLogs.category, [...NON_CONTENT_AUDIT_CATEGORIES]))
       .orderBy(desc(auditLogs.createdAt))
       .limit(12),
+    errorEventsRepo.getErrorSummary24h(now),
   ]);
 
   let oldestRow = waitingTickets[0] ?? null;
@@ -225,8 +228,8 @@ export async function getAdminOverview(adminId: string): Promise<AdminOverviewDT
       configured: aiStatus.configured,
       ...(aiStatus.defaultProviderName ? { defaultProvider: aiStatus.defaultProviderName } : {}),
     },
-    errors24h: 0,
-    failedAiCalls24h: 0,
+    errors24h: errorSummary.last24h,
+    failedAiCalls24h: errorSummary.aiFailuresLast24h,
     recentAudit: recentAuditRows.map((r) => ({
       id: r.id,
       category: r.category,
@@ -471,6 +474,7 @@ export async function getUser360(userId: string): Promise<User360DTO | null> {
     activeSessionsRow,
     openTicketRows,
     timelineRows,
+    recentErrors,
   ] = await Promise.all([
     db
       .select({
@@ -532,6 +536,7 @@ export async function getUser360(userId: string): Promise<User360DTO | null> {
       )
       .orderBy(desc(auditLogs.createdAt))
       .limit(50),
+    errorEventsRepo.listRecentErrorsForUser(userId, 10),
   ]);
 
   const enrolmentsMap = new Map<string, { courseId: string; code: string; name: string; status: string }>();
@@ -615,6 +620,6 @@ export async function getUser360(userId: string): Promise<User360DTO | null> {
       actedByAdminName: r.actedByAdminName ?? null,
       timestamp: r.createdAt.toISOString(),
     })),
-    recentErrors: [],
+    recentErrors,
   };
 }

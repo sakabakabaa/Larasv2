@@ -11,6 +11,7 @@ import {
 } from '../db/schema.ts';
 import { getActedByAdminStamp } from '../requestContext.ts';
 import { hashGuestToken, safeHashEqual } from '../support/crypto.ts';
+import * as errorEventsRepo from './errorEventsRepo.ts';
 import {
   computeSlaState,
   guestVisibleStatus,
@@ -90,6 +91,7 @@ export interface AdminTicketDetailDTO extends AdminTicketSummaryDTO {
   verifiedBy: string | null;
   messages: AdminTicketMessageDTO[];
   internalNotes: InternalNoteDTO[];
+  linkedErrors?: errorEventsRepo.TicketLinkedErrorDTO[];
 }
 
 export interface ReporterMessageDTO {
@@ -650,7 +652,7 @@ export async function getAdminTicketDetail(
   if (!thread) return null;
   const db = getDb();
 
-  const [summaries, msgRows, noteRows] = await Promise.all([
+  const [summaries, msgRows, noteRows, linkedErrors] = await Promise.all([
     hydrateAdminTicketSummaries([thread], adminId),
     listMessages(thread.id),
     db
@@ -658,6 +660,7 @@ export async function getAdminTicketDetail(
       .from(supportInternalNotes)
       .where(eq(supportInternalNotes.ticketId, thread.id))
       .orderBy(asc(supportInternalNotes.createdAt)),
+    errorEventsRepo.listLinkedErrorsForTicket(thread.id, 20),
   ]);
 
   const summary = summaries[0];
@@ -683,6 +686,7 @@ export async function getAdminTicketDetail(
       body: n.body,
       createdAt: n.createdAt.toISOString(),
     })),
+    linkedErrors,
   };
 }
 

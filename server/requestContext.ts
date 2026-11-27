@@ -5,12 +5,20 @@ export interface RequestActorContext {
   actorUser?: ServerUser;
   effectiveUser?: ServerUser;
   impersonationMode?: 'view' | 'full' | null;
+  requestId?: string;
 }
 
 const actorStorage = new AsyncLocalStorage<RequestActorContext>();
 
 export function runWithRequestActorContext<T>(ctx: RequestActorContext, fn: () => T): T {
-  return actorStorage.run(ctx, fn);
+  const prev = actorStorage.getStore();
+  const merged: RequestActorContext = {
+    requestId: ctx.requestId ?? prev?.requestId,
+    actorUser: ctx.actorUser ?? prev?.actorUser,
+    effectiveUser: ctx.effectiveUser ?? prev?.effectiveUser,
+    impersonationMode: ctx.impersonationMode !== undefined ? ctx.impersonationMode : prev?.impersonationMode,
+  };
+  return actorStorage.run(merged, fn);
 }
 
 export function getRequestActorContext(): RequestActorContext | undefined {

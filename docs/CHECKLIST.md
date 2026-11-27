@@ -255,7 +255,7 @@ Spec: [ADMIN-ROLE-PLAN.md](ADMIN-ROLE-PLAN.md)
 - [x] Admin CRM UI views (`Beranda`, `Pengguna` + User 360, `Dukungan` Kanban, `AI & Penyedia`, `Audit`, `Pengaturan`) plus mock API parity
 
 ### P4: Error and health log + client telemetry
-- [ ] Migration `0012` (`error_events`), central Express error capture with `X-Request-Id` and PII/secret scrubbing, and rate-limited `POST /api/telemetry/client-error`
-- [ ] `Galat` CRM view, error-to-ticket/user linking, and dashboard 24h error / AI failure KPIs
+- [x] Migration `0012` (`error_events`), central Express error capture with `X-Request-Id` and PII/secret scrubbing, AI failure capture, and rate-limited `POST /api/telemetry/client-error`
+- [~] `Galat` CRM view, error-to-ticket/user linking, and dashboard 24h error / AI failure KPIs (`GET/PATCH /api/admin/errors*`, real overview KPIs, User 360 `recentErrors`, and ticket `linkedErrors` done; P4.3 client UI/reporter pending)
 
 

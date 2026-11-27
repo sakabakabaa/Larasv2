@@ -777,7 +777,24 @@ export interface User360DTO {
     updatedAt: string;
   }>;
   timeline: AdminOverviewAuditEntryDTO[];
-  recentErrors: never[];
+  recentErrors: UserRecentErrorDTO[];
+}
+
+export interface UserRecentErrorDTO {
+  id: string;
+  createdAt: string;
+  route: string;
+  status: number;
+  errorCode: string | null;
+  summary: string;
+  source: 'server' | 'client';
+}
+
+export interface TicketLinkedErrorDTO {
+  id: string;
+  createdAt: string;
+  route: string;
+  status: number;
 }
 
 export interface LinkedTicketUserSummary {
@@ -847,6 +864,7 @@ export interface AdminTicketDetailDTO extends AdminTicketSummaryDTO {
   verifiedBy: string | null;
   messages: AdminTicketMessageDTO[];
   internalNotes: InternalNoteDTO[];
+  linkedErrors?: TicketLinkedErrorDTO[];
 }
 
 export interface AdminTicketsListParams {

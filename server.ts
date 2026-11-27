@@ -16,6 +16,7 @@ import {
   sendPasswordResetEmail,
 } from './server/mailer.ts';
 import {
+  checkClientErrorRateLimit,
   checkLoginRateLimit,
   checkRateLimit,
   clearRateLimit,
@@ -29,6 +30,13 @@ import {
   verifyPassword,
   verifyPasswordWithUpgrade,
 } from './server/security.ts';
+import {
+  computeRedactedUserId,
+  ensureRequestId,
+  logClientError,
+  logServerError,
+  requestIdMiddleware,
+} from './server/errorLogger.ts';
 import { validateProviderEndpointUrl, validateProviderHost } from './server/ai/hostGuard.ts';
 import { fetchModelCatalog } from './server/ai/modelCatalog.ts';
 import {
@@ -74,6 +82,7 @@ import * as guestSupportRepo from './server/repositories/guestSupportRepo.ts';
 import * as adminCrmRepo from './server/repositories/adminCrmRepo.ts';
 import * as auditRepo from './server/repositories/auditRepo.ts';
 import * as aiSettingsRepo from './server/repositories/aiSettingsRepo.ts';
+import * as errorEventsRepo from './server/repositories/errorEventsRepo.ts';
 import { createGuestToken, createPhantomToken, hashGuestToken, hashNim, hashSupportIp, normalizeNim, verifyPhantomToken } from './server/support/crypto.ts';
 import { redactSecrets } from './server/support/redaction.ts';
 import { MemoryLimiter } from './server/support/limits.ts';
@@ -148,6 +157,18 @@ const __dirname = path.dirname(__filename);
 const serverConfig = getServerConfig();
 const app = express();
 app.set('trust proxy', serverConfig.trustedProxyCount);
+app.use('/api', requestIdMiddleware);
+app.use('/api/telemetry/client-error', (req, res, next) => {
+  const rawContentLength = req.headers['content-length'];
+  if (typeof rawContentLength === 'string') {
+    const parsed = Number.parseInt(rawContentLength, 10);
+    if (Number.isFinite(parsed) && parsed > 8 * 1024) {
+      return res.status(413).json({ error: 'Request body is too large.' });
+    }
+  }
+  return next();
+});
+app.use('/api/telemetry/client-error', express.json({ limit: '8kb' }));
 app.use('/api/support/guest', express.json({ limit: '32kb' }));
 app.use(express.json({ limit: '15mb' }));
 
@@ -6717,13 +6738,317 @@ app.post('/api/admin/tickets/:ref/link-user', requireAuth, requireAdmin, async (
   }
 });
 
+// ==========================================
+// 13. P4.1 & P4.2 CLIENT TELEMETRY & ADMIN ERROR LOG
+// ==========================================
+const ALLOWED_CLIENT_ERROR_SOURCES = new Set(['window.onerror', 'unhandledrejection', 'http', 'react']);
+const TELEMETRY_REQUEST_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
+
+app.post('/api/telemetry/client-error', requireAuth, async (req: AuthedRequest, res, next) => {
+  try {
+    const rl = checkClientErrorRateLimit(req.authUser!.id, getTrustedClientIp(req));
+    if (!rl.allowed) {
+      res.setHeader('Retry-After', String(rl.retryAfterSeconds));
+      return res.status(429).json({
+        error: 'Terlalu banyak laporan galat. Coba lagi nanti.',
+        retryAfterSeconds: rl.retryAfterSeconds,
+      });
+    }
+
+    if (!isPlainObject(req.body)) {
+      return res.status(400).json({ error: 'Isi permintaan harus berupa objek JSON.' });
+    }
+
+    const body = req.body as Record<string, unknown>;
+    if (
+      typeof body.message !== 'string' ||
+      !body.message.trim() ||
+      [...body.message].length > 300
+    ) {
+      return res.status(400).json({ error: 'Pesan galat wajib diisi (maksimal 300 karakter).' });
+    }
+
+    let cleanName: string | undefined;
+    if (body.name !== undefined) {
+      if (typeof body.name !== 'string' || [...body.name].length > 60) {
+        return res.status(400).json({ error: 'Nama galat tidak valid (maksimal 60 karakter).' });
+      }
+      cleanName = body.name.trim() || undefined;
+    }
+
+    let cleanSource: string | undefined;
+    if (body.source !== undefined) {
+      if (typeof body.source !== 'string' || !ALLOWED_CLIENT_ERROR_SOURCES.has(body.source)) {
+        return res.status(400).json({ error: 'Sumber galat klien tidak valid.' });
+      }
+      cleanSource = body.source;
+    }
+
+    let cleanRoute: string | undefined;
+    if (body.route !== undefined) {
+      if (typeof body.route !== 'string' || [...body.route].length > 200) {
+        return res.status(400).json({ error: 'Rute galat tidak valid (maksimal 200 karakter).' });
+      }
+      cleanRoute = body.route;
+    }
+
+    let cleanStatus: number | undefined;
+    if (body.status !== undefined) {
+      if (
+        typeof body.status !== 'number' ||
+        !Number.isInteger(body.status) ||
+        body.status < 0 ||
+        body.status > 599
+      ) {
+        return res.status(400).json({ error: 'Kode status galat harus bilangan bulat 0-599.' });
+      }
+      cleanStatus = body.status;
+    }
+
+    let cleanRequestId: string | undefined;
+    if (body.requestId !== undefined) {
+      if (typeof body.requestId !== 'string' || !TELEMETRY_REQUEST_ID_RE.test(body.requestId)) {
+        return res.status(400).json({ error: 'Format requestId tidak valid.' });
+      }
+      cleanRequestId = body.requestId;
+    }
+
+    if (body.userAgentFamily !== undefined) {
+      if (typeof body.userAgentFamily !== 'string' || [...body.userAgentFamily].length > 40) {
+        return res.status(400).json({ error: 'userAgentFamily tidak valid (maksimal 40 karakter).' });
+      }
+    }
+
+    logClientError({
+      user: req.authUser!,
+      message: body.message,
+      name: cleanName,
+      clientSource: cleanSource,
+      route: cleanRoute,
+      status: cleanStatus,
+      requestId: cleanRequestId ?? req.requestId ?? null,
+    });
+
+    return res.status(204).end();
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.get('/api/admin/errors', requireAuth, requireAdmin, async (req: AuthedRequest, res, next) => {
+  try {
+    const rawSource =
+      typeof req.query.source === 'string' && req.query.source.trim() ? req.query.source.trim() : undefined;
+    if (rawSource && rawSource !== 'server' && rawSource !== 'client') {
+      return res.status(400).json({ error: 'Filter source tidak valid (server|client).' });
+    }
+
+    let parsedStatus: number | '4xx' | '5xx' | undefined;
+    if (typeof req.query.status === 'string' && req.query.status.trim()) {
+      const s = req.query.status.trim();
+      if (s === '4xx' || s === '5xx') {
+        parsedStatus = s;
+      } else if (/^\d{1,3}$/.test(s)) {
+        const n = Number.parseInt(s, 10);
+        if (n < 0 || n > 599) {
+          return res.status(400).json({ error: 'Filter status tidak valid.' });
+        }
+        parsedStatus = n;
+      } else {
+        return res.status(400).json({ error: 'Filter status tidak valid.' });
+      }
+    }
+
+    const rawRoute =
+      typeof req.query.route === 'string' && req.query.route.trim() ? req.query.route.trim() : undefined;
+    if (rawRoute && [...rawRoute].length > 200) {
+      return res.status(400).json({ error: 'Filter route maksimal 200 karakter.' });
+    }
+
+    const rawUserId =
+      typeof req.query.userId === 'string' && req.query.userId.trim() ? req.query.userId.trim() : undefined;
+    if (rawUserId && [...rawUserId].length > 128) {
+      return res.status(400).json({ error: 'Filter userId tidak valid.' });
+    }
+
+    const rawTicketRef =
+      typeof req.query.ticketRef === 'string' && req.query.ticketRef.trim()
+        ? req.query.ticketRef.trim()
+        : undefined;
+    if (rawTicketRef && [...rawTicketRef].length > 64) {
+      return res.status(400).json({ error: 'Filter ticketRef tidak valid.' });
+    }
+
+    let fromDate: Date | undefined;
+    if (typeof req.query.from === 'string' && req.query.from.trim()) {
+      const d = new Date(req.query.from.trim());
+      if (Number.isNaN(d.getTime())) {
+        return res.status(400).json({ error: 'Filter tanggal from tidak valid.' });
+      }
+      fromDate = d;
+    }
+
+    let toDate: Date | undefined;
+    if (typeof req.query.to === 'string' && req.query.to.trim()) {
+      const d = new Date(req.query.to.trim());
+      if (Number.isNaN(d.getTime())) {
+        return res.status(400).json({ error: 'Filter tanggal to tidak valid.' });
+      }
+      toDate = d;
+    }
+
+    const pageRaw = typeof req.query.page === 'string' ? Number.parseInt(req.query.page, 10) : 1;
+    const pageSizeRaw =
+      typeof req.query.pageSize === 'string' ? Number.parseInt(req.query.pageSize, 10) : 25;
+
+    const result = await errorEventsRepo.listAdminErrors({
+      source: rawSource as errorEventsRepo.ErrorEventSource | undefined,
+      status: parsedStatus,
+      route: rawRoute,
+      userId: rawUserId,
+      ticketRef: rawTicketRef,
+      from: fromDate,
+      to: toDate,
+      page: Number.isFinite(pageRaw) ? pageRaw : 1,
+      pageSize: Number.isFinite(pageSizeRaw) ? pageSizeRaw : 25,
+    });
+
+    res.setHeader('Cache-Control', 'private, no-store');
+    return res.json(result);
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.get('/api/admin/errors/:id', requireAuth, requireAdmin, async (req: AuthedRequest, res, next) => {
+  try {
+    const errorEvent = await errorEventsRepo.getAdminErrorById(String(req.params.id));
+    if (!errorEvent) {
+      return res.status(404).json({ error: 'Log galat tidak ditemukan.' });
+    }
+    res.setHeader('Cache-Control', 'private, no-store');
+    return res.json({ errorEvent });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.patch('/api/admin/errors/:id/link', requireAuth, requireAdmin, async (req: AuthedRequest, res, next) => {
+  try {
+    const admin = req.authUser!;
+    const id = String(req.params.id);
+    if (!isPlainObject(req.body)) {
+      return res.status(400).json({ error: 'Isi permintaan harus berupa objek JSON.' });
+    }
+    const existing = await errorEventsRepo.getAdminErrorById(id);
+    if (!existing) {
+      return res.status(404).json({ error: 'Log galat tidak ditemukan.' });
+    }
+
+    const body = req.body as Record<string, unknown>;
+    const patch: {
+      linkedTicketId?: string | null;
+      linkedUserId?: string | null;
+      redactedUserId?: string | null;
+      userRole?: string | null;
+    } = {};
+
+    let isUnlinkOnly = false;
+    if (body.unlink === true) {
+      if (
+        (body.ticketRef !== undefined && body.ticketRef !== null) ||
+        (body.userId !== undefined && body.userId !== null)
+      ) {
+        return res.status(400).json({ error: 'Tidak dapat menggabungkan unlink: true dengan ticketRef atau userId.' });
+      }
+      patch.linkedTicketId = null;
+      patch.linkedUserId = null;
+      patch.redactedUserId = null;
+      patch.userRole = null;
+      isUnlinkOnly = true;
+    } else {
+      if (body.ticketRef !== undefined) {
+        if (body.ticketRef === null || (typeof body.ticketRef === 'string' && !body.ticketRef.trim())) {
+          patch.linkedTicketId = null;
+        } else if (typeof body.ticketRef === 'string') {
+          const ticket = await guestSupportRepo.findThreadByRef(body.ticketRef.trim());
+          if (!ticket) {
+            return res.status(404).json({ error: 'Tiket dukungan tidak ditemukan.' });
+          }
+          patch.linkedTicketId = ticket.id;
+        } else {
+          return res.status(400).json({ error: 'ticketRef tidak valid.' });
+        }
+      }
+
+      if (body.userId !== undefined) {
+        if (body.userId === null || (typeof body.userId === 'string' && !body.userId.trim())) {
+          patch.linkedUserId = null;
+          patch.redactedUserId = null;
+          patch.userRole = null;
+        } else if (typeof body.userId === 'string') {
+          const targetUser = await usersRepo.findUserById(body.userId.trim());
+          if (!targetUser) {
+            return res.status(404).json({ error: 'Akun pengguna tidak ditemukan.' });
+          }
+          patch.linkedUserId = targetUser.id;
+          patch.redactedUserId = computeRedactedUserId(targetUser.id);
+          patch.userRole = targetUser.role;
+        } else {
+          return res.status(400).json({ error: 'userId tidak valid.' });
+        }
+      }
+    }
+
+    if (Object.keys(patch).length === 0) {
+      return res.status(400).json({ error: 'Masukkan ticketRef, userId, atau unlink: true.' });
+    }
+
+    const updated = await errorEventsRepo.updateErrorEventLinks(id, patch);
+    if (!updated) {
+      return res.status(404).json({ error: 'Log galat tidak ditemukan.' });
+    }
+
+    await auditRepo.appendAudit({
+      category: 'admin',
+      actorId: admin.id,
+      actorName: admin.name,
+      actorRole: 'admin',
+      action: isUnlinkOnly ? 'Unlinked Error' : 'Linked Error',
+      target: existing.id,
+      targetId: patch.linkedUserId ?? patch.linkedTicketId ?? existing.id,
+      details: isUnlinkOnly
+        ? `Unlinked user and ticket from error event ${existing.id}.`
+        : `Updated links on error event ${existing.id} (ticket=${updated.linkedTicketRef ?? 'none'}, user=${updated.linkedUserId ?? 'none'}).`,
+    });
+
+    res.setHeader('Cache-Control', 'private, no-store');
+    return res.json({ errorEvent: updated });
+  } catch (err) {
+    next(err);
+  }
+});
+
+if (process.env.NODE_ENV === 'test') {
+  app.all('/api/__test/force-500/:itemId', (req, _res, next) => {
+    const body = isPlainObject(req.body) ? (req.body as Record<string, unknown>) : {};
+    const msg = typeof body.errorMessage === 'string' ? body.errorMessage : 'Forced test 500 error';
+    const err = new Error(msg) as Error & { code?: string };
+    if (typeof body.errorCode === 'string') {
+      err.code = body.errorCode;
+    }
+    next(err);
+  });
+}
+
 // Centralized error handler (sanitizes unexpected DB errors so internals never leak)
-app.use('/api', (err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+app.use('/api', (err: unknown, req: Request, res: Response, _next: NextFunction) => {
+  const requestId = ensureRequestId(req, res);
   if (err && typeof err === 'object' && 'type' in err && err.type === 'entity.too.large') {
-    return res.status(413).json({ error: 'Request body is too large.' });
+    return res.status(413).json({ error: 'Request body is too large.', requestId });
   }
   if (err instanceof ImpersonationError || err instanceof credentialNoticesRepo.AdminAccountError) {
-    return res.status(err.status).json({ error: err.message, code: err.code });
+    return res.status(err.status).json({ error: err.message, code: err.code, requestId });
   }
   if (
     err &&
@@ -6739,8 +7064,19 @@ app.use('/api', (err: unknown, _req: Request, res: Response, _next: NextFunction
   ) {
     return res.status(err.status).json({ error: String(err.message) });
   }
-  console.error('API request failed.');
-  res.status(500).json({ error: 'An unexpected server error occurred. Please try again.' });
+  const errStatus =
+    err && typeof err === 'object' && 'status' in err && typeof err.status === 'number' && err.status >= 500 && err.status < 600
+      ? err.status
+      : 500;
+  logServerError({
+    req: req as AuthedRequest,
+    err,
+    status: errStatus,
+    source: 'server',
+    requestId,
+  });
+  console.error(`API request failed. requestId=${requestId}`);
+  res.status(500).json({ error: 'An unexpected server error occurred. Please try again.', requestId });
 });
 
 // ==========================================
@@ -6752,6 +7088,9 @@ async function startServer() {
 
   // Apply committed Drizzle SQL migrations
   await runMigrations();
+
+  // Opportunistic 30-day retention cleanup for error_events
+  errorEventsRepo.runOpportunisticErrorRetention();
 
   // Run one-time seed ONLY if explicitly opted in via SEED_DB=true AND DB is empty
   const seedOutcome = await runOneTimeSeedIfEnabled();
