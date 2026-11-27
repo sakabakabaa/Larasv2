@@ -34,6 +34,16 @@ export function createRealLiveClassApi(): LiveClassApi {
         return res;
       });
     },
+    delete(sessionId, requestId) {
+      return safeApiCall(async () => {
+        const res = await rawApiRequest<{ deleted: boolean; sessionId: string }>(
+          `/api/live-sessions/${encodeURIComponent(sessionId)}`,
+          { method: 'DELETE', requestId }
+        );
+        swrCache.invalidate('workspace');
+        return res;
+      });
+    },
     publish(sessionId, status, requestId) {
       return safeApiCall(async () => {
         const res = await rawApiRequest<any>(

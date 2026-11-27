@@ -13,6 +13,7 @@ import { CourseAuditTab } from './CourseAuditTab';
 import { CalendarView } from './CalendarView';
 import { ErrorState, ForbiddenState, LoadingSkeleton, NotFoundState } from './states';
 import { useT } from '../i18n';
+import { SlidingTabIndicator } from './motion';
 
 interface CourseWorkspaceProps {
   courseId: string;
@@ -448,24 +449,32 @@ export const CourseWorkspace: React.FC<CourseWorkspaceProps> = ({
                 navigate({ view: 'course', courseId: course.id, tab: tab.id })
               }
               aria-current={isActive ? 'page' : undefined}
-              className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-full text-xs sm:text-sm font-semibold transition-all whitespace-nowrap shrink-0 ${
+              className={`relative tactile-press inline-flex items-center gap-2 px-4 py-2.5 rounded-full text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap shrink-0 ${
                 isActive
-                  ? 'bg-[var(--brand-action)] text-white shadow-[0_8px_20px_rgba(37,99,235,0.28)]'
+                  ? 'text-white'
                   : 'bg-[var(--bg-surface)] text-[var(--text-ink-2)] hover:text-[var(--text-ink)] shadow-[0_6px_18px_rgba(15,23,42,0.05)]'
               }`}
             >
-              <span>{t(tab.labelKey)}</span>
-              {tab.badge !== undefined && (
-                <span
-                  className={`px-1.5 py-0.5 rounded-full text-[10px] font-mono-tabular font-bold ${
-                    isActive
-                      ? 'bg-white/20 text-white'
-                      : 'bg-[var(--semantic-success-tint)] text-[var(--semantic-success)]'
-                  }`}
-                >
-                  LIVE
-                </span>
+              {isActive && (
+                <SlidingTabIndicator
+                  layoutId="course-workspace-tab"
+                  className="bg-[var(--brand-action)] rounded-full shadow-[0_8px_20px_rgba(37,99,235,0.28)]"
+                />
               )}
+              <span className="relative z-10 inline-flex items-center gap-2">
+                <span>{t(tab.labelKey)}</span>
+                {tab.badge !== undefined && (
+                  <span
+                    className={`px-1.5 py-0.5 rounded-full text-[10px] font-mono-tabular font-bold ${
+                      isActive
+                        ? 'bg-white/20 text-white'
+                        : 'bg-[var(--semantic-success-tint)] text-[var(--semantic-success)]'
+                    }`}
+                  >
+                    LIVE
+                  </span>
+                )}
+              </span>
             </button>
           );
         })}
@@ -487,13 +496,19 @@ export const CourseWorkspace: React.FC<CourseWorkspaceProps> = ({
                   key={sec.id}
                   type="button"
                   onClick={() => setRingkasanSection(sec.id)}
-                  className={`px-3.5 py-1.5 rounded-full text-xs font-semibold transition-colors ${
+                  className={`relative px-3.5 py-1.5 rounded-full text-xs font-semibold transition-colors ${
                     ringkasanSection === sec.id
-                      ? 'bg-[var(--brand-tint)] text-[var(--brand-text)]'
+                      ? 'text-[var(--brand-text)]'
                       : 'text-[var(--text-ink-2)] hover:text-[var(--text-ink)]'
                   }`}
                 >
-                  {t(sec.labelKey)}
+                  {ringkasanSection === sec.id && (
+                    <SlidingTabIndicator
+                      layoutId="course-ringkasan-subtab"
+                      className="bg-[var(--brand-tint)] rounded-full"
+                    />
+                  )}
+                  <span className="relative z-10">{t(sec.labelKey)}</span>
                 </button>
               ))}
             </div>

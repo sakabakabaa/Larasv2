@@ -1,14 +1,18 @@
 import React, { useState } from 'react';
+import { motion } from 'motion/react';
 import { AlertCircle, KeyRound, LogOut, Mail, X } from 'lucide-react';
 import { useLMS } from '../context/LMSContext';
+import { useMotionPreference } from '../context/MotionContext';
 import { useT } from '../i18n';
 import { shouldShowRecoveryEmailPrompt } from '../shared/impersonation';
 import { isRecoveryPromptSnoozed, snoozeRecoveryPrompt } from '../utils/recoverySnooze';
 import { LarasLogo } from './LarasLogo';
 import { ThemeToggle } from './ThemeToggle';
+import { AnimatedModal, ErrorShake, MODAL_TRANSITION } from './motion';
 
 export const AccountGuards: React.FC = () => {
   const { authUser, impersonation, changePassword, submitRecoveryEmail, logout } = useLMS();
+  const { reducedMotion } = useMotionPreference();
   const t = useT();
 
   const [newPw, setNewPw] = useState('');
@@ -61,8 +65,11 @@ export const AccountGuards: React.FC = () => {
         <div className="mb-5">
           <LarasLogo variant="full" size="md" />
         </div>
-        <form
+        <motion.form
           onSubmit={handleForcedChange}
+          initial={reducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.98, y: 6 }}
+          animate={{ opacity: 1, scale: 1, y: 0 }}
+          transition={reducedMotion ? { duration: 0.08 } : MODAL_TRANSITION}
           className="w-full max-w-md bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl p-6 space-y-4 shadow-xl"
         >
           <div className="flex items-center justify-between gap-2">
@@ -85,10 +92,12 @@ export const AccountGuards: React.FC = () => {
               : t('account.forced.body')}
           </p>
           {pwError && (
-            <div className="flex items-center gap-2 px-3 py-2 rounded-lg bg-[var(--semantic-danger-tint)] border border-[var(--semantic-danger)]/30 text-xs text-[var(--semantic-danger)] font-medium">
-              <AlertCircle className="w-3.5 h-3.5 shrink-0" />
-              <span>{pwError}</span>
-            </div>
+            <ErrorShake triggerKey={pwError}>
+              <div className="flex items-center gap-2 px-3 py-2 rounded-lg bg-[var(--semantic-danger-tint)] border border-[var(--semantic-danger)]/30 text-xs text-[var(--semantic-danger)] font-medium">
+                <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                <span>{pwError}</span>
+              </div>
+            </ErrorShake>
           )}
           <div className="space-y-3">
             <input
@@ -117,7 +126,7 @@ export const AccountGuards: React.FC = () => {
           >
             {savingPw ? t('account.forced.saving') : t('account.forced.save')}
           </button>
-        </form>
+        </motion.form>
       </div>
     );
   }
@@ -147,16 +156,13 @@ export const AccountGuards: React.FC = () => {
     };
 
     return (
-      <div
-        className="fixed inset-0 top-[var(--impersonation-bar-h)] z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-[2px]"
-        role="dialog"
-        aria-modal="true"
-        aria-label={t('account.recovery.dialogLabel')}
+      <AnimatedModal
+        open={true}
+        onBackdropClick={handleSkip}
+        ariaLabel={t('account.recovery.dialogLabel')}
+        panelClassName="w-full max-w-md bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl p-6 shadow-xl"
       >
-        <form
-          onSubmit={handleSaveRecovery}
-          className="w-full max-w-md bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl p-6 space-y-4 shadow-xl"
-        >
+        <form onSubmit={handleSaveRecovery} className="space-y-4">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2 text-[var(--brand-text)]">
               <Mail className="w-5 h-5" />
@@ -175,10 +181,12 @@ export const AccountGuards: React.FC = () => {
             {t('account.recovery.body')}
           </p>
           {recoveryError && (
-            <div className="flex items-center gap-2 px-3 py-2 rounded-lg bg-[var(--semantic-danger-tint)] border border-[var(--semantic-danger)]/30 text-xs text-[var(--semantic-danger)] font-medium">
-              <AlertCircle className="w-3.5 h-3.5 shrink-0" />
-              <span>{recoveryError}</span>
-            </div>
+            <ErrorShake triggerKey={recoveryError}>
+              <div className="flex items-center gap-2 px-3 py-2 rounded-lg bg-[var(--semantic-danger-tint)] border border-[var(--semantic-danger)]/30 text-xs text-[var(--semantic-danger)] font-medium">
+                <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                <span>{recoveryError}</span>
+              </div>
+            </ErrorShake>
           )}
           <input
             type="email"
@@ -205,7 +213,7 @@ export const AccountGuards: React.FC = () => {
             </button>
           </div>
         </form>
-      </div>
+      </AnimatedModal>
     );
   }
 

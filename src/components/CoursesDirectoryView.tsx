@@ -130,7 +130,7 @@ export const CoursesDirectoryView: React.FC<{ initialShowCalendar?: boolean }> =
             </button>
             <button
               type="button"
-              onClick={() => setShowCalendar(true)}
+              onClick={() => navigate({ view: 'jadwal' })}
               aria-pressed={showCalendar}
               className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-semibold transition-colors whitespace-nowrap ${
                 showCalendar

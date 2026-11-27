@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   BookOpen,
@@ -12,9 +12,26 @@ import {
   Smile,
   X,
 } from 'lucide-react';
+import { motion } from 'motion/react';
 import type { ChatAttachment, ChatThreadView } from '../../data/api';
+import { useMotionPreference } from '../../context/MotionContext';
 import { useT } from '../../i18n';
 import { formatRetryAfter, getErrorCopy } from '../states';
+import {
+  AnimatedAccordion,
+  AnimatedPopover,
+  ChatBubbleMotion,
+  ChatDeliveryStatus,
+  ChatJumpToLatestPill,
+  ChatTypingWave,
+  ErrorShake,
+  IMESSAGE_MICRO_SPRING,
+} from '../motion';
+import {
+  computeUnseenDelta,
+  isNearScrollBottom,
+  shouldAnimateAppendedMessage,
+} from '../../shared/chatMotionHelpers';
 import {
   ALLOWED_FILE_MIMES,
   EMOJI_GROUPS,
@@ -69,19 +86,89 @@ export const ChatConversationBody: React.FC<ChatConversationBodyProps> = ({
   onToastError,
 }) => {
   const t = useT();
+  const { reducedMotion } = useMotionPreference();
   const [emojiPickerOpen, setEmojiPickerOpen] = useState(false);
   const [emojiGroupId, setEmojiGroupId] = useState(EMOJI_GROUPS[0].id);
   const [activeReactionMsgId, setActiveReactionMsgId] = useState<string | null>(null);
+  const [isAtBottom, setIsAtBottom] = useState(true);
+  const [unseenCount, setUnseenCount] = useState(0);
+  const [sendPulse, setSendPulse] = useState(0);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const emojiContainerRef = useRef<HTMLDivElement | null>(null);
   const typingStopTimerRef = useRef<number | null>(null);
 
+  // History hydration guard: messages present when thread opens do not replay pop-in
+  const hydratedThreadIdRef = useRef<string>(thread.id);
+  const hydratedIdsRef = useRef<Set<string>>(new Set(thread.messages.map((m) => m.id)));
+  const prevMsgCountRef = useRef<number>(thread.messages.length);
+  const isAtBottomRef = useRef<boolean>(true);
+
+  if (hydratedThreadIdRef.current !== thread.id) {
+    hydratedThreadIdRef.current = thread.id;
+    hydratedIdsRef.current = new Set(thread.messages.map((m) => m.id));
+    prevMsgCountRef.current = thread.messages.length;
+  }
+
+  const scrollToBottom = useCallback(
+    (behavior: ScrollBehavior = 'smooth') => {
+      const effectiveBehavior: ScrollBehavior = reducedMotion ? 'auto' : behavior;
+      messagesEndRef.current?.scrollIntoView({ behavior: effectiveBehavior, block: 'end' });
+      isAtBottomRef.current = true;
+      setIsAtBottom(true);
+      setUnseenCount(0);
+    },
+    [reducedMotion]
+  );
+
+  const handleStreamScroll = useCallback(() => {
+    const el = scrollContainerRef.current;
+    if (!el) return;
+    const nearBottom = isNearScrollBottom({
+      scrollTop: el.scrollTop,
+      scrollHeight: el.scrollHeight,
+      clientHeight: el.clientHeight,
+    });
+    isAtBottomRef.current = nearBottom;
+    setIsAtBottom(nearBottom);
+    if (nearBottom) {
+      setUnseenCount(0);
+    }
+  }, []);
+
+  // Snap to bottom on initial thread open or thread switch
   useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
-  }, [thread.id, thread.messages.length, typingUsers.length]);
+    isAtBottomRef.current = true;
+    setIsAtBottom(true);
+    setUnseenCount(0);
+    messagesEndRef.current?.scrollIntoView({ behavior: 'auto', block: 'end' });
+  }, [thread.id]);
+
+  // Smart scroll pinning when new messages or typing indicators arrive
+  useEffect(() => {
+    const prevCount = prevMsgCountRef.current;
+    const nextCount = thread.messages.length;
+    prevMsgCountRef.current = nextCount;
+
+    const latestMsg = nextCount > 0 ? thread.messages[nextCount - 1] : null;
+    const isOwnLatest = Boolean(latestMsg && latestMsg.senderId === currentUserId);
+
+    if (nextCount > prevCount) {
+      if (isAtBottomRef.current || isOwnLatest) {
+        scrollToBottom('smooth');
+      } else {
+        const delta = computeUnseenDelta(prevCount, nextCount, false, false);
+        if (delta > 0) {
+          setUnseenCount((prev) => prev + delta);
+        }
+      }
+    } else if (typingUsers.length > 0 && isAtBottomRef.current) {
+      scrollToBottom('smooth');
+    }
+  }, [thread.messages, typingUsers.length, currentUserId, scrollToBottom]);
 
   useEffect(() => {
     if (!emojiPickerOpen) return;
@@ -182,6 +269,7 @@ export const ChatConversationBody: React.FC<ChatConversationBodyProps> = ({
       typingStopTimerRef.current = null;
     }
     onTypingChange(false);
+    setSendPulse((n) => n + 1);
     onSend();
   };
 
@@ -213,8 +301,13 @@ export const ChatConversationBody: React.FC<ChatConversationBodyProps> = ({
         </div>
       )}
 
-      {/* Messages Stream */}
-      <div className="flex-1 overflow-y-auto px-3.5 py-3 space-y-3">
+      {/* Messages Stream + Floating Jump-to-Latest Pill */}
+      <div className="relative flex-1 min-h-0 flex flex-col">
+        <div
+          ref={scrollContainerRef}
+          onScroll={handleStreamScroll}
+          className="flex-1 overflow-y-auto px-3.5 py-3 space-y-3"
+        >
         {thread.messages.length === 0 ? (
           <div className="py-10 text-center space-y-1">
             <p className="text-xs font-semibold text-[var(--text-ink-2)]">{t('chat.empty.title')}</p>
@@ -225,6 +318,7 @@ export const ChatConversationBody: React.FC<ChatConversationBodyProps> = ({
         ) : (
           thread.messages.map((msg) => {
             const isOwn = msg.senderId === currentUserId;
+            const animateIn = shouldAnimateAppendedMessage(msg.id, hydratedIdsRef.current);
             const imgAtt = isSafeImageAttachment(msg.attachment) ? msg.attachment : undefined;
             const docAtt =
               !imgAtt && isSafeDownloadableAttachment(msg.attachment)
@@ -238,8 +332,10 @@ export const ChatConversationBody: React.FC<ChatConversationBodyProps> = ({
             const reactionPickerVisible = activeReactionMsgId === msg.id;
 
             return (
-              <div
+              <ChatBubbleMotion
                 key={msg.id}
+                origin={isOwn ? 'own' : 'incoming'}
+                animateOnMount={animateIn}
                 className={`group flex flex-col ${isOwn ? 'items-end' : 'items-start'}`}
               >
                 {/* Quiet Unboxed Sender + Timestamp Header */}
@@ -371,11 +467,15 @@ export const ChatConversationBody: React.FC<ChatConversationBodyProps> = ({
                 </div>
 
                 {/* Inline Quick Reactions Bar */}
-                {reactionPickerVisible && (
+                <AnimatedPopover
+                  open={reactionPickerVisible}
+                  placement={isOwn ? 'bottom-right' : 'bottom-left'}
+                  className="mt-1 inline-flex"
+                >
                   <div
                     role="toolbar"
                     aria-label={t('chat.react.quickToolbar')}
-                    className="mt-1 inline-flex items-center gap-0.5 px-1.5 py-1 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] shadow-sm"
+                    className="inline-flex items-center gap-0.5 px-1.5 py-1 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] shadow-sm"
                   >
                     {QUICK_REACTIONS.map((emoji) => {
                       const reacted = (msg.reactions?.[emoji] ?? []).includes(currentUserId);
@@ -402,7 +502,7 @@ export const ChatConversationBody: React.FC<ChatConversationBodyProps> = ({
                       );
                     })}
                   </div>
-                )}
+                </AnimatedPopover>
 
                 {/* Existing Reaction Counts */}
                 {reactionEntries.length > 0 && (
@@ -410,9 +510,13 @@ export const ChatConversationBody: React.FC<ChatConversationBodyProps> = ({
                     {reactionEntries.map(([emoji, users]) => {
                       const reactedByMe = users.includes(currentUserId);
                       return (
-                        <button
+                        <motion.button
                           key={emoji}
                           type="button"
+                          initial={reducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.72 }}
+                          animate={{ opacity: 1, scale: 1 }}
+                          whileTap={reducedMotion ? undefined : { scale: 0.9 }}
+                          transition={reducedMotion ? { duration: 0.08 } : IMESSAGE_MICRO_SPRING}
                           onClick={() => onToggleReaction(msg.id, emoji)}
                           aria-label={t('chat.react.emojiCount', { emoji, count: users.length })}
                           aria-pressed={reactedByMe}
@@ -426,7 +530,7 @@ export const ChatConversationBody: React.FC<ChatConversationBodyProps> = ({
                         >
                           <span>{emoji}</span>
                           <span className="font-mono-tabular text-[10.5px]">{users.length}</span>
-                        </button>
+                        </motion.button>
                       );
                     })}
                   </div>
@@ -434,7 +538,10 @@ export const ChatConversationBody: React.FC<ChatConversationBodyProps> = ({
 
                 {/* Read Receipt on Own Messages */}
                 {isOwn && (
-                  <div className="mt-0.5 px-1 flex items-center gap-1 text-[10px] text-[var(--text-ink-3)]">
+                  <ChatDeliveryStatus
+                    statusKey={`${isReadByOther ? 'read' : 'sent'}-${isLastOwn ? 'last' : 'older'}`}
+                    className="mt-0.5 px-1 flex items-center gap-1 text-[10px] text-[var(--text-ink-3)]"
+                  >
                     {isReadByOther ? (
                       <>
                         <CheckCheck
@@ -451,89 +558,97 @@ export const ChatConversationBody: React.FC<ChatConversationBodyProps> = ({
                         {isLastOwn && <span>{t('chat.receipt.sent')}</span>}
                       </>
                     )}
-                  </div>
+                  </ChatDeliveryStatus>
                 )}
-              </div>
+              </ChatBubbleMotion>
             );
           })
         )}
 
-        {/* Real-Time Typing Indicator */}
-        {typingUsers.length > 0 && (
-          <div
-            aria-live="polite"
-            className="flex items-center gap-2 px-2 py-1 text-[11.5px] text-[var(--text-ink-3)]"
-          >
-            <span className="inline-flex items-center gap-0.5" aria-hidden="true">
-              <span className="w-1.5 h-1.5 rounded-full bg-[var(--text-ink-3)] animate-bounce motion-reduce:animate-none [animation-delay:0ms]" />
-              <span className="w-1.5 h-1.5 rounded-full bg-[var(--text-ink-3)] animate-bounce motion-reduce:animate-none [animation-delay:150ms]" />
-              <span className="w-1.5 h-1.5 rounded-full bg-[var(--text-ink-3)] animate-bounce motion-reduce:animate-none [animation-delay:300ms]" />
-            </span>
-            <span className="truncate">{formatTypingSummary(typingUsers)}</span>
-          </div>
-        )}
+        {/* Real-Time iMessage Typing Indicator Wave */}
+        <ChatTypingWave
+          open={typingUsers.length > 0}
+          label={typingUsers.length > 0 ? formatTypingSummary(typingUsers) : undefined}
+          className="px-0.5 pt-0.5"
+        />
 
         <div ref={messagesEndRef} />
+        </div>
+
+        {/* Floating Jump-to-Latest Pill */}
+        <ChatJumpToLatestPill
+          visible={!isAtBottom && thread.messages.length > 0}
+          unseenCount={unseenCount}
+          label={t('chat.jumpToLatest')}
+          unseenLabel={t('chat.jumpToLatestCount', { count: unseenCount })}
+          onClick={() => scrollToBottom('smooth')}
+        />
       </div>
 
       {/* Pending Attachment Preview */}
-      {draft.attachment && (
-        <div className="px-3 py-2 bg-[var(--bg-surface)] border-t border-[var(--border-subtle)] flex items-center justify-between gap-2 shrink-0">
-          <div className="flex items-center gap-2 min-w-0">
-            {isSafeImageAttachment(draft.attachment) ? (
-              <img
-                src={draft.attachment.dataUrl}
-                alt={draft.attachment.name}
-                className="w-9 h-9 rounded-lg object-cover border border-[var(--border-subtle)] shrink-0"
-              />
-            ) : (
-              <div className="w-9 h-9 rounded-lg bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] flex items-center justify-center shrink-0">
-                <FileText className="w-4 h-4 text-[var(--text-ink-2)]" aria-hidden="true" />
+      <AnimatedAccordion open={Boolean(draft.attachment)} className="shrink-0">
+        {draft.attachment && (
+          <div className="px-3 py-2 bg-[var(--bg-surface)] border-t border-[var(--border-subtle)] flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              {isSafeImageAttachment(draft.attachment) ? (
+                <img
+                  src={draft.attachment.dataUrl}
+                  alt={draft.attachment.name}
+                  className="w-9 h-9 rounded-lg object-cover border border-[var(--border-subtle)] shrink-0"
+                />
+              ) : (
+                <div className="w-9 h-9 rounded-lg bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] flex items-center justify-center shrink-0">
+                  <FileText className="w-4 h-4 text-[var(--text-ink-2)]" aria-hidden="true" />
+                </div>
+              )}
+              <div className="min-w-0">
+                <p className="text-xs font-medium text-[var(--text-ink)] truncate">
+                  {draft.attachment.name}
+                </p>
+                <p className="text-[10.5px] font-mono-tabular text-[var(--text-ink-3)]">
+                  {draft.attachment.sizeLabel}
+                </p>
               </div>
-            )}
-            <div className="min-w-0">
-              <p className="text-xs font-medium text-[var(--text-ink)] truncate">
-                {draft.attachment.name}
-              </p>
-              <p className="text-[10.5px] font-mono-tabular text-[var(--text-ink-3)]">
-                {draft.attachment.sizeLabel}
-              </p>
             </div>
+            <button
+              type="button"
+              onClick={() => onDraftChange({ ...draft, attachment: null })}
+              aria-label={t('chat.attachment.remove')}
+              className={`w-7 h-7 rounded-lg inline-flex items-center justify-center text-[var(--text-ink-3)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] shrink-0 ${FOCUS_RING}`}
+            >
+              <X className="w-4 h-4" aria-hidden="true" />
+            </button>
           </div>
-          <button
-            type="button"
-            onClick={() => onDraftChange({ ...draft, attachment: null })}
-            aria-label={t('chat.attachment.remove')}
-            className={`w-7 h-7 rounded-lg inline-flex items-center justify-center text-[var(--text-ink-3)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] shrink-0 ${FOCUS_RING}`}
-          >
-            <X className="w-4 h-4" aria-hidden="true" />
-          </button>
-        </div>
-      )}
+        )}
+      </AnimatedAccordion>
 
       {/* Send Rate-Limit / Error Banner */}
-      {(sendCooldownMs > 0 || Boolean(sendError)) && (
-        <div
-          role="alert"
-          className="px-3 py-1.5 bg-[var(--semantic-warning-tint)] border-t border-[var(--semantic-warning)]/25 flex items-center justify-between gap-2 text-[11px] text-[var(--semantic-warning)] shrink-0"
-        >
-          <span className="flex items-center gap-1.5 min-w-0 truncate">
-            {sendCooldownMs > 0 ? (
-              <>
-                <Clock className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                <span className="truncate">
-                  {t('chat.rateLimited', { duration: formatRetryAfter(sendCooldownMs, t) })}
-                </span>
-              </>
-            ) : (
-              <>
-                <AlertTriangle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                <span className="truncate">{getErrorCopy(sendError, t('chat.sendContext')).description}</span>
-              </>
-            )}
-          </span>
-        </div>
-      )}
+      <AnimatedAccordion open={sendCooldownMs > 0 || Boolean(sendError)} className="shrink-0">
+        {(sendCooldownMs > 0 || Boolean(sendError)) && (
+          <ErrorShake triggerKey={sendError ? String(sendError) : sendCooldownMs > 0 ? 'cooldown' : null}>
+            <div
+              role="alert"
+              className="px-3 py-1.5 bg-[var(--semantic-warning-tint)] border-t border-[var(--semantic-warning)]/25 flex items-center justify-between gap-2 text-[11px] text-[var(--semantic-warning)]"
+            >
+              <span className="flex items-center gap-1.5 min-w-0 truncate">
+                {sendCooldownMs > 0 ? (
+                  <>
+                    <Clock className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                    <span className="truncate">
+                      {t('chat.rateLimited', { duration: formatRetryAfter(sendCooldownMs, t) })}
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <AlertTriangle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                    <span className="truncate">{getErrorCopy(sendError, t('chat.sendContext')).description}</span>
+                  </>
+                )}
+              </span>
+            </div>
+          </ErrorShake>
+        )}
+      </AnimatedAccordion>
 
       {/* Composer */}
       <form
@@ -577,50 +692,50 @@ export const ChatConversationBody: React.FC<ChatConversationBodyProps> = ({
             <Smile className="w-4 h-4" aria-hidden="true" />
           </button>
 
-          {emojiPickerOpen && (
-            <div
-              role="dialog"
-              aria-label={t('chat.emoji.pickerLabel')}
-              className={`absolute bottom-full mb-2 left-0 z-50 ${
-                mobile ? 'w-[272px]' : 'w-[252px]'
-              } rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] shadow-xl overflow-hidden`}
-            >
-              <div className="px-2 pt-2 pb-1.5 border-b border-[var(--border-subtle)] flex items-center gap-1">
-                {EMOJI_GROUPS.map((group) => {
-                  const active = group.id === activeEmojiGroup.id;
-                  return (
-                    <button
-                      key={group.id}
-                      type="button"
-                      onClick={() => setEmojiGroupId(group.id)}
-                      className={`flex-1 py-1 px-2 rounded-lg text-[11px] font-medium transition-colors whitespace-nowrap ${
-                        active
-                          ? 'bg-[var(--brand-tint)] text-[var(--brand-text)]'
-                          : 'text-[var(--text-ink-3)] hover:bg-[var(--bg-surface-2)] hover:text-[var(--text-ink)]'
-                      } ${FOCUS_RING}`}
-                    >
-                      {t(group.labelKey)}
-                    </button>
-                  );
-                })}
-              </div>
-              <div className="p-2 grid grid-cols-6 gap-1">
-                {activeEmojiGroup.emojis.map((emoji) => (
+          <AnimatedPopover
+            open={emojiPickerOpen}
+            placement="top-left"
+            role="dialog"
+            ariaLabel={t('chat.emoji.pickerLabel')}
+            className={`absolute bottom-full mb-2 left-0 z-50 ${
+              mobile ? 'w-[272px]' : 'w-[252px]'
+            } rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] shadow-xl overflow-hidden`}
+          >
+            <div className="px-2 pt-2 pb-1.5 border-b border-[var(--border-subtle)] flex items-center gap-1">
+              {EMOJI_GROUPS.map((group) => {
+                const active = group.id === activeEmojiGroup.id;
+                return (
                   <button
-                    key={emoji}
+                    key={group.id}
                     type="button"
-                    onClick={() => handleInsertEmoji(emoji)}
-                    aria-label={t('chat.emoji.insert', { emoji })}
-                    className={`${
-                      mobile ? 'h-10 text-lg' : 'h-8 text-base'
-                    } rounded-lg inline-flex items-center justify-center hover:bg-[var(--bg-surface-2)] active:scale-95 transition-transform ${FOCUS_RING}`}
+                    onClick={() => setEmojiGroupId(group.id)}
+                    className={`flex-1 py-1 px-2 rounded-lg text-[11px] font-medium transition-colors whitespace-nowrap ${
+                      active
+                        ? 'bg-[var(--brand-tint)] text-[var(--brand-text)]'
+                        : 'text-[var(--text-ink-3)] hover:bg-[var(--bg-surface-2)] hover:text-[var(--text-ink)]'
+                    } ${FOCUS_RING}`}
                   >
-                    {emoji}
+                    {t(group.labelKey)}
                   </button>
-                ))}
-              </div>
+                );
+              })}
             </div>
-          )}
+            <div className="p-2 grid grid-cols-6 gap-1">
+              {activeEmojiGroup.emojis.map((emoji) => (
+                <button
+                  key={emoji}
+                  type="button"
+                  onClick={() => handleInsertEmoji(emoji)}
+                  aria-label={t('chat.emoji.insert', { emoji })}
+                  className={`${
+                    mobile ? 'h-10 text-lg' : 'h-8 text-base'
+                  } rounded-lg inline-flex items-center justify-center hover:bg-[var(--bg-surface-2)] active:scale-95 transition-transform ${FOCUS_RING}`}
+                >
+                  {emoji}
+                </button>
+              ))}
+            </div>
+          </AnimatedPopover>
         </div>
 
         <input
@@ -635,16 +750,26 @@ export const ChatConversationBody: React.FC<ChatConversationBodyProps> = ({
           } px-3 rounded-xl bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] text-[var(--text-ink)] placeholder:text-[var(--text-ink-3)] focus:bg-[var(--bg-surface)] ${FOCUS_RING}`}
         />
 
-        <button
+        <motion.button
           type="submit"
+          whileTap={reducedMotion ? undefined : { scale: 0.9 }}
+          transition={IMESSAGE_MICRO_SPRING}
           disabled={sending || sendCooldownMs > 0 || (!draft.body.trim() && !draft.attachment)}
           aria-label={t('chat.send')}
           className={`${
             mobile ? 'min-w-[44px] min-h-[44px]' : 'w-9 h-9'
           } rounded-xl btn-brand inline-flex items-center justify-center disabled:opacity-40 transition-colors shrink-0 ${FOCUS_RING}`}
         >
-          <Send className="w-4 h-4" aria-hidden="true" />
-        </button>
+          <motion.span
+            key={sendPulse}
+            initial={sendPulse > 0 && !reducedMotion ? { y: 3, scale: 0.85 } : false}
+            animate={{ y: 0, scale: 1 }}
+            transition={IMESSAGE_MICRO_SPRING}
+            className="inline-flex items-center justify-center"
+          >
+            <Send className="w-4 h-4" aria-hidden="true" />
+          </motion.span>
+        </motion.button>
       </form>
     </div>
   );

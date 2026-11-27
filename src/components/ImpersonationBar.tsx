@@ -1,12 +1,15 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import { ArrowUpRight, Eye, LogOut, ShieldAlert } from 'lucide-react';
 import { useLMS } from '../context/LMSContext';
+import { useMotionPreference } from '../context/MotionContext';
 import { useT } from '../i18n';
 import {
   formatImpersonationCountdown,
   formatRoleLabelIndonesian,
   getImpersonationBarHeightPx,
 } from '../shared/impersonation';
+import { CALM_EASE } from './motion';
 
 export const ImpersonationBar: React.FC = () => {
   const {
@@ -17,6 +20,7 @@ export const ImpersonationBar: React.FC = () => {
     refreshSession,
     setUpgradeImpersonationDialogOpen,
   } = useLMS();
+  const { reducedMotion } = useMotionPreference();
   const t = useT();
 
   const barRef = useRef<HTMLDivElement | null>(null);
@@ -120,12 +124,8 @@ export const ImpersonationBar: React.FC = () => {
     return () => window.clearTimeout(timer);
   }, [isActive, impersonation, countdown.expired, refreshSession]);
 
-  if (!isActive || !impersonation || !authUser) {
-    return null;
-  }
-
-  const isFull = impersonation.mode === 'full';
-  const roleLabel = formatRoleLabelIndonesian(authUser.role);
+  const isFull = impersonation?.mode === 'full';
+  const roleLabel = authUser ? formatRoleLabelIndonesian(authUser.role) : '';
 
   const handleStop = async () => {
     if (stopping) return;
@@ -140,17 +140,28 @@ export const ImpersonationBar: React.FC = () => {
   };
 
   return (
-    <div
-      ref={barRef}
-      role="region"
-      aria-label={t('impersonation.bar.aria')}
-      data-testid="impersonation-bar"
-      className={`fixed top-0 left-0 right-0 z-[80] px-3 sm:px-5 py-2 border-b shadow-sm ${
-        isFull
-          ? 'bg-[var(--semantic-danger-solid)] text-[var(--on-danger-solid)] border-[var(--semantic-danger-solid-hover)]'
-          : 'bg-[var(--semantic-warning-solid)] text-[var(--on-warning-solid)] border-[var(--semantic-warning-solid-hover)]'
-      }`}
-    >
+    <AnimatePresence>
+      {isActive && impersonation && authUser && (
+        <motion.div
+          key="impersonation-bar"
+          ref={barRef}
+          role="region"
+          aria-label={t('impersonation.bar.aria')}
+          data-testid="impersonation-bar"
+          initial={reducedMotion ? { opacity: 0 } : { opacity: 0, y: '-100%' }}
+          animate={{ opacity: 1, y: 0 }}
+          exit={reducedMotion ? { opacity: 0 } : { opacity: 0, y: '-100%' }}
+          transition={
+            reducedMotion
+              ? { duration: 0.08 }
+              : { duration: 0.2, ease: CALM_EASE }
+          }
+          className={`fixed top-0 left-0 right-0 z-[80] px-3 sm:px-5 py-2 border-b shadow-sm ${
+            isFull
+              ? 'bg-[var(--semantic-danger-solid)] text-[var(--on-danger-solid)] border-[var(--semantic-danger-solid-hover)]'
+              : 'bg-[var(--semantic-warning-solid)] text-[var(--on-warning-solid)] border-[var(--semantic-warning-solid-hover)]'
+          }`}
+        >
       <span className="sr-only" role="status" aria-live="polite" aria-atomic="true">
         {liveAnnouncement}
       </span>
@@ -209,6 +220,8 @@ export const ImpersonationBar: React.FC = () => {
           </button>
         </div>
       </div>
-    </div>
+        </motion.div>
+      )}
+    </AnimatePresence>
   );
 };

@@ -1,4 +1,5 @@
 import React from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -6,7 +7,9 @@ import {
   RefreshCw,
   WifiOff,
 } from 'lucide-react';
+import { useMotionPreference } from '../../context/MotionContext';
 import { useT } from '../../i18n';
+import { CALM_EASE } from '../motion';
 import { getSaveStatusCopy, SaveStatusKind } from './stateHelpers';
 
 export interface SaveStatusProps {
@@ -25,6 +28,7 @@ export const SaveStatus: React.FC<SaveStatusProps> = ({
   className = '',
 }) => {
   const t = useT();
+  const { reducedMotion } = useMotionPreference();
   const copy = getSaveStatusCopy(status, pendingCount, t);
 
   const toneClasses =
@@ -52,18 +56,29 @@ export const SaveStatus: React.FC<SaveStatusProps> = ({
       role="status"
       aria-live="polite"
       aria-label={copy.ariaLabel}
-      className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-full border text-xs font-semibold ${toneClasses} ${className}`}
+      className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-full border text-xs font-semibold transition-colors ${toneClasses} ${className}`}
     >
-      <Icon
-        className={`w-3.5 h-3.5 shrink-0 ${status === 'saving' ? 'animate-spin' : ''}`}
-        aria-hidden="true"
-      />
-      <span>{copy.label}</span>
-      {status === 'saved' && lastSavedAt && (
-        <span className="text-[11px] font-normal opacity-80 hidden sm:inline">
-          {lastSavedAt}
-        </span>
-      )}
+      <AnimatePresence mode="wait" initial={false}>
+        <motion.span
+          key={status}
+          initial={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 3 }}
+          animate={{ opacity: 1, y: 0 }}
+          exit={reducedMotion ? { opacity: 0 } : { opacity: 0, y: -3 }}
+          transition={reducedMotion ? { duration: 0.08 } : { duration: 0.14, ease: CALM_EASE }}
+          className="inline-flex items-center gap-2"
+        >
+          <Icon
+            className={`w-3.5 h-3.5 shrink-0 ${status === 'saving' ? 'animate-spin' : ''}`}
+            aria-hidden="true"
+          />
+          <span>{copy.label}</span>
+          {status === 'saved' && lastSavedAt && (
+            <span className="text-[11px] font-normal opacity-80 hidden sm:inline">
+              {lastSavedAt}
+            </span>
+          )}
+        </motion.span>
+      </AnimatePresence>
       {copy.showRetry && onRetry && (
         <button
           type="button"

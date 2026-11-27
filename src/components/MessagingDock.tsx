@@ -6,10 +6,17 @@ import React, {
   useRef,
   useState,
 } from 'react';
-import { ChevronDown, ChevronUp, SquarePen } from 'lucide-react';
+import { ChevronUp, SquarePen } from 'lucide-react';
+import { AnimatePresence, motion } from 'motion/react';
 import type { ChatAttachment, ChatThreadView } from '../data/api';
+import { useMotionPreference } from '../context/MotionContext';
 import { useT } from '../i18n';
 import { LinkedInChatWindow } from './chat/LinkedInChatWindow';
+import {
+  CountBadgePop,
+  IMESSAGE_MICRO_SPRING,
+  IMESSAGE_WINDOW_SPRING,
+} from './motion';
 import {
   DockedWindowState,
   FOCUS_RING,
@@ -109,6 +116,7 @@ export const MessagingDock = forwardRef<MessagingDockHandle, MessagingDockProps>
     ref
   ) => {
     const t = useT();
+    const { reducedMotion } = useMotionPreference();
     const maxOpenWindows = useMaxOpenWindows();
 
     // Local state for the collapsible dock bar & active docked chat windows
@@ -200,44 +208,51 @@ export const MessagingDock = forwardRef<MessagingDockHandle, MessagingDockProps>
         aria-label={t('messaging.dock.label')}
       >
         {/* Active Docked Multi-Chat Windows (positioned to the left of the Pesan dock bar) */}
-        {openWindows.map((win) => {
-          const thread = threads.find((t) => t.id === win.threadId);
-          if (!thread) return null;
-          return (
-            <LinkedInChatWindow
-              key={win.threadId}
-              thread={thread}
-              windowState={win}
-              currentUserId={currentUserId}
-              role={role}
-              online={isThreadCounterpartOnline(thread)}
-              draft={draftsByThread[win.threadId] ?? EMPTY_DRAFT}
-              typingUsers={typingByThread[win.threadId] ?? []}
-              sending={Boolean(sendingByThread[win.threadId])}
-              sendError={sendErrorByThread[win.threadId] ?? null}
-              sendCooldownMs={sendCooldownMs}
-              onToggleMinimize={() => toggleMinimizeWindow(thread)}
-              onToggleExpand={() => toggleExpandWindow(win.threadId)}
-              onClose={() => closeThreadWindow(win.threadId)}
-              onDraftChange={(next) => onDraftChange(win.threadId, next)}
-              onTypingChange={(isTyping) => onTypingChange(win.threadId, isTyping)}
-              onSend={() => onSend(win.threadId)}
-              onToggleReaction={(messageId, emoji) =>
-                onToggleReaction(win.threadId, messageId, emoji)
-              }
-              onOpenLightbox={onOpenLightbox}
-              onOpenCourse={onOpenCourse}
-              onToastError={onToastError}
-            />
-          );
-        })}
+        <AnimatePresence initial={false}>
+          {openWindows.map((win) => {
+            const thread = threads.find((t) => t.id === win.threadId);
+            if (!thread) return null;
+            return (
+              <LinkedInChatWindow
+                key={win.threadId}
+                thread={thread}
+                windowState={win}
+                currentUserId={currentUserId}
+                role={role}
+                online={isThreadCounterpartOnline(thread)}
+                draft={draftsByThread[win.threadId] ?? EMPTY_DRAFT}
+                typingUsers={typingByThread[win.threadId] ?? []}
+                sending={Boolean(sendingByThread[win.threadId])}
+                sendError={sendErrorByThread[win.threadId] ?? null}
+                sendCooldownMs={sendCooldownMs}
+                onToggleMinimize={() => toggleMinimizeWindow(thread)}
+                onToggleExpand={() => toggleExpandWindow(win.threadId)}
+                onClose={() => closeThreadWindow(win.threadId)}
+                onDraftChange={(next) => onDraftChange(win.threadId, next)}
+                onTypingChange={(isTyping) => onTypingChange(win.threadId, isTyping)}
+                onSend={() => onSend(win.threadId)}
+                onToggleReaction={(messageId, emoji) =>
+                  onToggleReaction(win.threadId, messageId, emoji)
+                }
+                onOpenLightbox={onOpenLightbox}
+                onOpenCourse={onOpenCourse}
+                onToastError={onToastError}
+              />
+            );
+          })}
+        </AnimatePresence>
 
         {/* Main Collapsible LinkedIn-Style "Pesan" Dock Bar (far right anchor) */}
-        <aside
+        <motion.aside
           aria-label={t('messaging.dock.list')}
-          className={`pointer-events-auto w-[288px] ${
-            dockExpanded ? 'h-[520px] max-h-[calc(100vh-5.5rem-var(--impersonation-bar-h))]' : 'h-[48px]'
-          } bg-[var(--bg-surface)] border border-b-0 border-[var(--border-subtle)] rounded-t-xl shadow-lg flex flex-col overflow-hidden transition-[opacity,transform] duration-150`}
+          initial={false}
+          animate={{ height: dockExpanded ? 520 : 48 }}
+          transition={
+            reducedMotion
+              ? { duration: 0.08, ease: 'linear' }
+              : IMESSAGE_WINDOW_SPRING
+          }
+          className="pointer-events-auto w-[288px] max-h-[calc(100vh-5.5rem-var(--impersonation-bar-h))] bg-[var(--bg-surface)] border border-b-0 border-[var(--border-subtle)] rounded-t-xl shadow-lg flex flex-col overflow-hidden"
         >
           {/* Dock Bar Header */}
           <div className="h-[48px] px-3 bg-[var(--bg-surface)] border-b border-[var(--border-subtle)] flex items-center justify-between gap-2 shrink-0">
@@ -274,9 +289,12 @@ export const MessagingDock = forwardRef<MessagingDockHandle, MessagingDockProps>
                     {t('messaging.dock.title')}
                   </span>
                   {totalUnread > 0 && (
-                    <span className="min-w-[18px] h-[18px] px-1.5 rounded-full bg-[var(--brand-action)] text-[var(--on-brand)] font-mono-tabular text-[10px] font-semibold inline-flex items-center justify-center shrink-0">
+                    <CountBadgePop
+                      count={totalUnread}
+                      className="min-w-[18px] h-[18px] px-1.5 rounded-full bg-[var(--brand-action)] text-[var(--on-brand)] font-mono-tabular text-[10px] font-semibold inline-flex items-center justify-center shrink-0"
+                    >
                       {totalUnread > 99 ? '99+' : totalUnread}
-                    </span>
+                    </CountBadgePop>
                   )}
                 </span>
                 {dockExpanded && (
@@ -316,17 +334,36 @@ export const MessagingDock = forwardRef<MessagingDockHandle, MessagingDockProps>
                 aria-label={dockExpanded ? t('messaging.dock.collapseList') : t('messaging.dock.expandList')}
                 className={`w-7 h-7 rounded-lg inline-flex items-center justify-center text-[var(--text-ink-3)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] transition-colors ${FOCUS_RING}`}
               >
-                {dockExpanded ? (
-                  <ChevronDown className="w-4 h-4" aria-hidden="true" />
-                ) : (
+                <motion.span
+                  animate={{ rotate: dockExpanded ? 180 : 0 }}
+                  transition={reducedMotion ? { duration: 0.08 } : IMESSAGE_MICRO_SPRING}
+                  className="inline-flex items-center justify-center"
+                >
                   <ChevronUp className="w-4 h-4" aria-hidden="true" />
-                )}
+                </motion.span>
               </button>
             </div>
           </div>
 
-          {dockExpanded && renderThreadList(openThreadIds, () => setDockExpanded(false))}
-        </aside>
+          <AnimatePresence initial={false}>
+            {dockExpanded && (
+              <motion.div
+                key="dock-thread-list"
+                initial={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 6 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 4 }}
+                transition={
+                  reducedMotion
+                    ? { duration: 0.08, ease: 'linear' }
+                    : { duration: 0.16 }
+                }
+                className="flex-1 min-h-0 flex flex-col overflow-hidden"
+              >
+                {renderThreadList(openThreadIds, () => setDockExpanded(false))}
+              </motion.div>
+            )}
+          </AnimatePresence>
+        </motion.aside>
       </div>
     );
   }

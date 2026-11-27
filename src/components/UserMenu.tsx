@@ -11,6 +11,7 @@ import { useLMS } from '../context/LMSContext';
 import { useT } from '../i18n';
 import { getUserMenuItems, UserMenuItemId } from '../shared/navigation';
 import { LECTURER_AVATAR, STUDENT_AVATAR } from './Sidebar';
+import { AnimatedPopover } from './motion';
 
 const MENU_ICONS: Record<UserMenuItemId, React.FC<{ className?: string }>> = {
   settings: Settings,
@@ -157,18 +158,19 @@ export const UserMenu: React.FC<UserMenuProps> = ({
         </button>
       )}
 
-      {open && (
-        <div
-          role="menu"
-          aria-label={t('nav.userMenu.label')}
-          className={`absolute z-50 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] shadow-xl py-2 ${
-            isSidebar
-              ? collapsed
-                ? 'left-0 bottom-full mb-2 w-60'
-                : 'left-0 right-0 bottom-full mb-2 min-w-[212px]'
-              : 'right-0 mt-2 w-64'
-          }`}
-        >
+      <AnimatedPopover
+        open={open}
+        placement={isSidebar ? 'top-left' : 'bottom-right'}
+        role="menu"
+        ariaLabel={t('nav.userMenu.label')}
+        className={`absolute z-50 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] shadow-xl py-2 ${
+          isSidebar
+            ? collapsed
+              ? 'left-0 bottom-full mb-2 w-60'
+              : 'left-0 right-0 bottom-full mb-2 min-w-[212px]'
+            : 'right-0 mt-2 w-64'
+        }`}
+      >
           <div className="px-4 py-2.5 border-b border-[var(--border-subtle)]">
             <p className="text-xs font-bold text-[var(--text-ink)] truncate">{authUser.name}</p>
             <p className="text-[11px] text-[var(--text-ink-3)] truncate mt-0.5">
@@ -229,8 +231,7 @@ export const UserMenu: React.FC<UserMenuProps> = ({
               <span>{t('nav.userMenu.signOut')}</span>
             </button>
           </div>
-        </div>
-      )}
+      </AnimatedPopover>
     </div>
   );
 };

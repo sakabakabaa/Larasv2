@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import {
   AlertCircle,
   AlertTriangle,
@@ -16,8 +17,10 @@ import {
   X,
 } from 'lucide-react';
 import { useLMS } from '../../context/LMSContext';
+import { useMotionPreference } from '../../context/MotionContext';
 import { useT } from '../../i18n';
 import { AuthUser } from '../../types/lms';
+import { CALM_EASE, ErrorShake, MODAL_TRANSITION } from '../motion';
 import {
   api,
   generateRequestId,
@@ -47,6 +50,7 @@ export const AccessibleDialog: React.FC<AccessibleDialogProps> = ({
   disableClose = false,
   children,
 }) => {
+  const { reducedMotion } = useMotionPreference();
   const containerRef = useRef<HTMLDivElement | null>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
 
@@ -103,28 +107,38 @@ export const AccessibleDialog: React.FC<AccessibleDialogProps> = ({
     };
   }, [open, onClose, disableClose]);
 
-  if (!open) return null;
-
   return (
-    <div
-      className="fixed inset-0 top-[var(--impersonation-bar-h)] z-50 flex items-center justify-center p-4 bg-[var(--scrim-strong)] overflow-y-auto"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby={titleId}
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget && !disableClose) {
-          onClose();
-        }
-      }}
-    >
-      <div
-        ref={containerRef}
-        tabIndex={-1}
-        className={`w-full ${maxWidthClass} bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl shadow-2xl overflow-hidden my-auto`}
-      >
-        {children}
-      </div>
-    </div>
+    <AnimatePresence>
+      {open && (
+        <motion.div
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={{ duration: reducedMotion ? 0.08 : 0.16, ease: CALM_EASE }}
+          className="fixed inset-0 top-[var(--impersonation-bar-h)] z-50 flex items-center justify-center p-4 bg-[var(--scrim-strong)] backdrop-blur-[2px] overflow-y-auto"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby={titleId}
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget && !disableClose) {
+              onClose();
+            }
+          }}
+        >
+          <motion.div
+            ref={containerRef}
+            tabIndex={-1}
+            initial={reducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.97, y: 8 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            exit={reducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.98, y: 4 }}
+            transition={reducedMotion ? { duration: 0.08 } : MODAL_TRANSITION}
+            className={`w-full ${maxWidthClass} bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl shadow-2xl overflow-hidden my-auto`}
+          >
+            {children}
+          </motion.div>
+        </motion.div>
+      )}
+    </AnimatePresence>
   );
 };
 
@@ -207,13 +221,15 @@ export const GlobalStepUpDialog: React.FC = () => {
         </div>
 
         {error && (
-          <div
-            role="alert"
-            className="flex items-start gap-2 px-3 py-2.5 rounded-xl bg-[var(--semantic-danger-tint)] border border-[var(--semantic-danger)]/30 text-xs text-[var(--semantic-danger)] font-medium"
-          >
-            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
-            <span>{error}</span>
-          </div>
+          <ErrorShake triggerKey={error}>
+            <div
+              role="alert"
+              className="flex items-start gap-2 px-3 py-2.5 rounded-xl bg-[var(--semantic-danger-tint)] border border-[var(--semantic-danger)]/30 text-xs text-[var(--semantic-danger)] font-medium"
+            >
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+              <span>{error}</span>
+            </div>
+          </ErrorShake>
         )}
 
         <div>
@@ -420,13 +436,15 @@ export const StartImpersonationDialog: React.FC<{
           )}
 
           {error && (
-            <div
-              role="alert"
-              className="flex items-start gap-2 px-3 py-2.5 rounded-xl bg-[var(--semantic-danger-tint)] border border-[var(--semantic-danger)]/30 text-xs text-[var(--semantic-danger)] font-medium"
-            >
-              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
-              <span>{error}</span>
-            </div>
+            <ErrorShake triggerKey={error}>
+              <div
+                role="alert"
+                className="flex items-start gap-2 px-3 py-2.5 rounded-xl bg-[var(--semantic-danger-tint)] border border-[var(--semantic-danger)]/30 text-xs text-[var(--semantic-danger)] font-medium"
+              >
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+                <span>{error}</span>
+              </div>
+            </ErrorShake>
           )}
 
           <div className="space-y-2">
@@ -740,13 +758,15 @@ export const GlobalUpgradeImpersonationDialog: React.FC = () => {
         </p>
 
         {error && (
-          <div
-            role="alert"
-            className="flex items-start gap-2 px-3 py-2.5 rounded-xl bg-[var(--semantic-danger-tint)] border border-[var(--semantic-danger)]/30 text-xs text-[var(--semantic-danger)] font-medium"
-          >
-            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
-            <span>{error}</span>
-          </div>
+          <ErrorShake triggerKey={error}>
+            <div
+              role="alert"
+              className="flex items-start gap-2 px-3 py-2.5 rounded-xl bg-[var(--semantic-danger-tint)] border border-[var(--semantic-danger)]/30 text-xs text-[var(--semantic-danger)] font-medium"
+            >
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+              <span>{error}</span>
+            </div>
+          </ErrorShake>
         )}
 
         <div>
@@ -1131,13 +1151,15 @@ export const AdminAccountActionDialog: React.FC<{
           ) : (
             <form onSubmit={handleSubmit} className="space-y-4">
               {error && (
-                <div
-                  role="alert"
-                  className="flex items-start gap-2 px-3 py-2.5 rounded-xl bg-[var(--semantic-danger-tint)] border border-[var(--semantic-danger)]/30 text-xs text-[var(--semantic-danger)] font-medium"
-                >
-                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
-                  <span>{error}</span>
-                </div>
+                <ErrorShake triggerKey={error}>
+                  <div
+                    role="alert"
+                    className="flex items-start gap-2 px-3 py-2.5 rounded-xl bg-[var(--semantic-danger-tint)] border border-[var(--semantic-danger)]/30 text-xs text-[var(--semantic-danger)] font-medium"
+                  >
+                    <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+                    <span>{error}</span>
+                  </div>
+                </ErrorShake>
               )}
 
               {action === 'email' && (

@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { motion } from 'motion/react';
 import {
   BookOpen,
   CheckCircle2,
@@ -11,9 +12,20 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { useLMS } from '../context/LMSContext';
+import { useMotionPreference } from '../context/MotionContext';
 import { api, generateRequestId, unwrapResult } from '../data/api';
 import { EmptyState, ForbiddenState } from './states';
 import { useT } from '../i18n';
+import {
+  AnimatedAccordion,
+  ChatBubbleMotion,
+  ChatJumpToLatestPill,
+  ChatTypingWave,
+  IMESSAGE_MICRO_SPRING,
+  MilestoneCheckBurst,
+  SlidingTabIndicator,
+} from './motion';
+import { computeUnseenDelta, isNearScrollBottom } from '../shared/chatMotionHelpers';
 
 type PracticeMode = 'assistant' | 'practice' | 'conversation' | 'speaking' | 'quiz';
 
@@ -33,6 +45,7 @@ export const StudentPracticeView: React.FC<{
   embedded = false,
 }) => {
   const t = useT();
+  const { reducedMotion } = useMotionPreference();
   const {
     authUser,
     role,
@@ -57,6 +70,59 @@ export const StudentPracticeView: React.FC<{
   const [quizSources, setQuizSources] = useState<{ fileId: string; fileName: string; section?: string }[]>([]);
   const [quizAnswers, setQuizAnswers] = useState<Record<number, number>>({});
   const [quizChecked, setQuizChecked] = useState(false);
+
+  // Smart scroll pinning state for student AI chat stream
+  const [isAtBottom, setIsAtBottom] = useState(true);
+  const [unseenCount, setUnseenCount] = useState(0);
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+  const messagesEndRef = useRef<HTMLDivElement | null>(null);
+  const prevMsgCountRef = useRef<number>(0);
+  const isAtBottomRef = useRef<boolean>(true);
+
+  const scrollToBottom = useCallback(
+    (behavior: ScrollBehavior = 'smooth') => {
+      const effectiveBehavior: ScrollBehavior = reducedMotion ? 'auto' : behavior;
+      messagesEndRef.current?.scrollIntoView({ behavior: effectiveBehavior, block: 'end' });
+      isAtBottomRef.current = true;
+      setIsAtBottom(true);
+      setUnseenCount(0);
+    },
+    [reducedMotion]
+  );
+
+  const handleStreamScroll = useCallback(() => {
+    const el = scrollContainerRef.current;
+    if (!el) return;
+    const nearBottom = isNearScrollBottom({
+      scrollTop: el.scrollTop,
+      scrollHeight: el.scrollHeight,
+      clientHeight: el.clientHeight,
+    });
+    isAtBottomRef.current = nearBottom;
+    setIsAtBottom(nearBottom);
+    if (nearBottom) {
+      setUnseenCount(0);
+    }
+  }, []);
+
+  useEffect(() => {
+    const prevCount = prevMsgCountRef.current;
+    const nextCount = messages.length;
+    prevMsgCountRef.current = nextCount;
+    const latest = nextCount > 0 ? messages[nextCount - 1] : null;
+    const isOwnLatest = Boolean(latest && latest.sender === 'student');
+
+    if (nextCount > prevCount) {
+      if (isAtBottomRef.current || isOwnLatest) {
+        scrollToBottom('smooth');
+      } else {
+        const delta = computeUnseenDelta(prevCount, nextCount, false, false);
+        if (delta > 0) setUnseenCount((prev) => prev + delta);
+      }
+    } else if (busy && mode !== 'quiz' && isAtBottomRef.current) {
+      scrollToBottom('smooth');
+    }
+  }, [messages, busy, mode, scrollToBottom]);
 
   if (role === 'admin') {
     return (
@@ -237,14 +303,22 @@ export const StudentPracticeView: React.FC<{
               key={m.id}
               type="button"
               onClick={() => setMode(m.id)}
-              className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-medium border transition-colors whitespace-nowrap ${
+              className={`relative overflow-hidden inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-medium border transition-colors whitespace-nowrap ${
                 mode === m.id
-                  ? 'bg-[var(--brand-action)] text-white border-[var(--brand-action)]'
+                  ? 'text-white border-[var(--brand-action)]'
                   : 'bg-[var(--bg-surface)] text-[var(--text-ink-2)] border-[var(--border-subtle)] hover:bg-[var(--bg-surface-2)]'
               }`}
             >
-              <Icon className="w-3.5 h-3.5" />
-              {t(m.labelKey)}
+              {mode === m.id && (
+                <SlidingTabIndicator
+                  layoutId="practice-mode-tab"
+                  className="rounded-lg bg-[var(--brand-action)]"
+                />
+              )}
+              <span className="relative z-10 inline-flex items-center gap-1.5">
+                <Icon className="w-3.5 h-3.5" />
+                {t(m.labelKey)}
+              </span>
             </button>
           );
         })}
@@ -316,11 +390,14 @@ export const StudentPracticeView: React.FC<{
                       );
                     })}
                   </div>
-                  {quizChecked && (
-                    <p className="text-xs text-[var(--semantic-success)] bg-[var(--semantic-success-tint)] p-2.5 rounded-lg border border-[var(--semantic-success)]/30">
-                      {q.explanation}
-                    </p>
-                  )}
+                  <AnimatedAccordion open={quizChecked}>
+                    <div className="flex items-start gap-2 text-xs text-[var(--semantic-success)] bg-[var(--semantic-success-tint)] p-2.5 rounded-lg border border-[var(--semantic-success)]/30">
+                      {quizAnswers[qIdx] === q.correctIndex && (
+                        <MilestoneCheckBurst size={16} className="shrink-0 mt-0.5" />
+                      )}
+                      <p>{q.explanation}</p>
+                    </div>
+                  </AnimatedAccordion>
                 </div>
               ))}
 
@@ -340,39 +417,59 @@ export const StudentPracticeView: React.FC<{
       ) : (
         /* INTERACTIVE CHAT / PRACTICE / CONVERSATION / SPEAKING PANEL */
         <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl overflow-hidden flex flex-col">
-          <div className="p-5 space-y-3 min-h-[300px] max-h-[50vh] overflow-y-auto">
-            {messages.length === 0 ? (
-              <div className="py-10 text-center space-y-2">
-                <MessageSquare className="w-6 h-6 text-[var(--text-ink-3)] mx-auto" />
-                <p className="text-sm font-medium text-[var(--text-ink)]">
-                  {mode === 'assistant'
-                    ? t('practice.emptyChat.assistant', { code: course.code })
-                    : mode === 'practice'
-                    ? t('practice.emptyChat.practice')
-                    : mode === 'conversation'
-                    ? t('practice.emptyChat.conversation')
-                    : t('practice.emptyChat.speaking')}
-                </p>
-              </div>
-            ) : (
-              messages.map((m) => (
-                <div
-                  key={m.id}
-                  className={`p-3.5 rounded-xl text-xs sm:text-sm leading-relaxed whitespace-pre-wrap ${
-                    m.sender === 'student'
-                      ? 'bg-[var(--brand-tint-soft)] border border-[var(--brand-action)]/25/80 ml-10 text-[var(--text-ink)]'
-                      : 'bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] mr-10 text-[var(--text-ink-2)]'
-                  }`}
-                >
-                  <p>{m.text}</p>
-                  {m.sender === 'ai' && m.sources && m.sources.length > 0 && (
-                    <p className="mt-2 pt-1.5 border-t border-[var(--border-subtle)] text-[11px] text-[var(--text-ink-3)]">
-                      {t('aiStudio.sources', { files: m.sources.map((s) => s.fileName).join(', ') })}
-                    </p>
-                  )}
+          <div className="relative">
+            <div
+              ref={scrollContainerRef}
+              onScroll={handleStreamScroll}
+              className="p-5 space-y-3 min-h-[300px] max-h-[50vh] overflow-y-auto"
+            >
+              {messages.length === 0 && !busy ? (
+                <div className="py-10 text-center space-y-2">
+                  <MessageSquare className="w-6 h-6 text-[var(--text-ink-3)] mx-auto" />
+                  <p className="text-sm font-medium text-[var(--text-ink)]">
+                    {mode === 'assistant'
+                      ? t('practice.emptyChat.assistant', { code: course.code })
+                      : mode === 'practice'
+                      ? t('practice.emptyChat.practice')
+                      : mode === 'conversation'
+                      ? t('practice.emptyChat.conversation')
+                      : t('practice.emptyChat.speaking')}
+                  </p>
                 </div>
-              ))
-            )}
+              ) : (
+                <>
+                  {messages.map((m) => (
+                    <ChatBubbleMotion
+                      key={m.id}
+                      origin={m.sender === 'student' ? 'own' : 'incoming'}
+                      animateOnMount
+                      className={`p-3.5 rounded-xl text-xs sm:text-sm leading-relaxed whitespace-pre-wrap ${
+                        m.sender === 'student'
+                          ? 'bg-[var(--brand-tint-soft)] border border-[var(--brand-action)]/25/80 ml-10 text-[var(--text-ink)]'
+                          : 'bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] mr-10 text-[var(--text-ink-2)]'
+                      }`}
+                    >
+                      <p>{m.text}</p>
+                      {m.sender === 'ai' && m.sources && m.sources.length > 0 && (
+                        <p className="mt-2 pt-1.5 border-t border-[var(--border-subtle)] text-[11px] text-[var(--text-ink-3)]">
+                          {t('aiStudio.sources', { files: m.sources.map((s) => s.fileName).join(', ') })}
+                        </p>
+                      )}
+                    </ChatBubbleMotion>
+                  ))}
+                  <ChatTypingWave open={busy} label={t('chat.aiThinking')} className="mr-10" />
+                  <div ref={messagesEndRef} />
+                </>
+              )}
+            </div>
+
+            <ChatJumpToLatestPill
+              visible={!isAtBottom && messages.length > 0}
+              unseenCount={unseenCount}
+              label={t('chat.jumpToLatest')}
+              unseenLabel={t('chat.jumpToLatestCount', { count: unseenCount })}
+              onClick={() => scrollToBottom('smooth')}
+            />
           </div>
 
           <div className="p-4 border-t border-[var(--border-subtle)] space-y-2.5">
@@ -448,8 +545,10 @@ export const StudentPracticeView: React.FC<{
                   </button>
                 </>
               ) : (
-                <button
+                <motion.button
                   type="button"
+                  whileTap={reducedMotion ? undefined : { scale: 0.94 }}
+                  transition={IMESSAGE_MICRO_SPRING}
                   disabled={busy || !input.trim()}
                   onClick={() => {
                     const text = input.trim();
@@ -460,7 +559,7 @@ export const StudentPracticeView: React.FC<{
                 >
                   <Send className="w-3.5 h-3.5" />
                   {busy ? t('common.sending') : t('aiStudio.send')}
-                </button>
+                </motion.button>
               )}
             </div>
           </div>

@@ -60,7 +60,7 @@ test('mahasiswa sidebar sections respect student assistant flag and hide lecture
     })),
     [
       { label: null, items: ['Beranda'] },
-      { label: 'Belajar', items: ['Kelas', 'Tugas', 'Latihan', 'Berkas'] },
+      { label: 'Belajar', items: ['Kelas', 'Jadwal', 'Tugas', 'Latihan', 'Berkas'] },
       { label: null, items: ['Asisten'] },
     ]
   );
@@ -73,7 +73,7 @@ test('mahasiswa sidebar sections respect student assistant flag and hide lecture
     })),
     [
       { label: null, items: ['Beranda'] },
-      { label: 'Belajar', items: ['Kelas', 'Tugas', 'Latihan', 'Berkas'] },
+      { label: 'Belajar', items: ['Kelas', 'Jadwal', 'Tugas', 'Latihan', 'Berkas'] },
     ]
   );
 
@@ -121,12 +121,17 @@ test('course tabs reflect role permissions and simplified tab set', () => {
 });
 
 test('legacy route redirect map resolves old routes for dosen and mahasiswa', () => {
-  assert.ok(ROUTE_REDIRECT_MAP.calendar);
+  assert.equal(ROUTE_REDIRECT_MAP.calendar, 'jadwal');
   assert.deepEqual(resolveRouteRedirect({ view: 'home' }, 'dosen').route, { view: 'beranda' });
   assert.deepEqual(resolveRouteRedirect({ view: 'courses' }, 'dosen').route, { view: 'kelas' });
   assert.deepEqual(resolveRouteRedirect({ view: 'calendar' }, 'dosen').route, {
-    view: 'kelas',
-    showCalendar: true,
+    view: 'jadwal',
+  });
+  assert.deepEqual(resolveRouteRedirect({ view: 'calendar' }, 'mahasiswa').route, {
+    view: 'jadwal',
+  });
+  assert.deepEqual(resolveRouteRedirect({ view: 'calendar' }, 'admin').route, {
+    view: 'beranda',
   });
   assert.deepEqual(resolveRouteRedirect({ view: 'calendar', courseId: 'data-101' }, 'dosen').route, {
     view: 'course',
@@ -196,8 +201,13 @@ test('legacy route redirect map resolves old routes for dosen and mahasiswa', ()
 
 test('deep link path parser redirects legacy URLs and respects roles', () => {
   assert.deepEqual(resolvePathDeepLink('/calendar', '', 'dosen')?.route, {
-    view: 'kelas',
-    showCalendar: true,
+    view: 'jadwal',
+  });
+  assert.deepEqual(resolvePathDeepLink('/jadwal', '', 'mahasiswa')?.route, {
+    view: 'jadwal',
+  });
+  assert.deepEqual(resolvePathDeepLink('/jadwal', '', 'admin')?.route, {
+    view: 'beranda',
   });
   assert.deepEqual(resolvePathDeepLink('/grading', '', 'dosen')?.route, {
     view: 'tugas',

@@ -37,7 +37,7 @@ export const BreadcrumbBar: React.FC = () => {
   const t = useT();
 
   const crumbs = useMemo<Crumb[]>(() => {
-    if (route.view === 'beranda' || route.view === 'login') {
+    if (route.view === 'beranda' || route.view === 'login' || route.view === 'jadwal') {
       return [];
     }
 

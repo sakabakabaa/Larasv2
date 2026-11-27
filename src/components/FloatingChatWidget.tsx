@@ -9,7 +9,9 @@ import {
   Users,
   X,
 } from 'lucide-react';
+import { AnimatePresence, motion } from 'motion/react';
 import { useLMS } from '../context/LMSContext';
+import { useMotionPreference } from '../context/MotionContext';
 import { useT } from '../i18n';
 import { t as tStatic } from '../i18n/store';
 import {
@@ -32,6 +34,15 @@ import {
 } from './states';
 import { ChatConversationBody } from './chat/ChatConversationBody';
 import { MessagingDock, type MessagingDockHandle } from './MessagingDock';
+import {
+  AnimatedAccordion,
+  AnimatedModal,
+  CountBadgePop,
+  DRAWER_SPRING,
+  IMESSAGE_PUSH_SPRING,
+  SlidingTabIndicator,
+} from './motion';
+import { getMobileSlideOffsets } from '../shared/chatMotionHelpers';
 import {
   FOCUS_RING,
   ThreadDraft,
@@ -82,6 +93,7 @@ export const FloatingChatWidget: React.FC = () => {
   } = useLMS();
 
   const t = useT();
+  const { reducedMotion } = useMotionPreference();
   const isDesktop = useIsDesktopLg();
 
   const [threads, setThreads] = useState<ChatThreadView[]>([]);
@@ -91,8 +103,9 @@ export const FloatingChatWidget: React.FC = () => {
   const [loadingThreads, setLoadingThreads] = useState(false);
   const [threadsError, setThreadsError] = useState<unknown | null>(null);
 
-  // Mobile full-screen drill-down active thread
+  // Mobile full-screen drill-down active thread & iOS push/pop direction
   const [mobileThreadId, setMobileThreadId] = useState<string | null>(null);
+  const [mobileDirection, setMobileDirection] = useState<1 | -1>(1);
 
   // List filters & new DM picker
   const [filterTab, setFilterTab] = useState<FilterTab>('fokus');
@@ -228,6 +241,7 @@ export const FloatingChatWidget: React.FC = () => {
       }
     } else {
       if (openChatThreadId) {
+        setMobileDirection(1);
         setMobileThreadId(openChatThreadId);
         void markThreadRead(openChatThreadId);
         setOpenChatThreadId(null);
@@ -565,6 +579,7 @@ export const FloatingChatWidget: React.FC = () => {
     if (isDesktop) {
       dockRef.current?.openThreadWindow(thread.id);
     } else {
+      setMobileDirection(1);
       setMobileThreadId(thread.id);
       if (thread.unreadCount > 0) {
         void markThreadRead(thread.id);
@@ -582,6 +597,7 @@ export const FloatingChatWidget: React.FC = () => {
       if (isDesktop) {
         dockRef.current?.openThreadWindow(data.thread.id);
       } else {
+        setMobileDirection(1);
         setMobileThreadId(data.thread.id);
       }
     } catch (err) {
@@ -706,8 +722,8 @@ export const FloatingChatWidget: React.FC = () => {
   ) => (
     <>
       {/* New Direct Message Picker */}
-      {newDmOpen && (
-        <div className="p-3 bg-[var(--bg-surface-2)] border-b border-[var(--border-subtle)] space-y-2 shrink-0">
+      <AnimatedAccordion open={newDmOpen} className="shrink-0">
+        <div className="p-3 bg-[var(--bg-surface-2)] border-b border-[var(--border-subtle)] space-y-2">
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs font-semibold text-[var(--text-ink)]">
               {role === 'dosen' ? t('chat.newDm.titleLecturer') : t('chat.newDm.titleStudent')}
@@ -778,7 +794,7 @@ export const FloatingChatWidget: React.FC = () => {
             )}
           </div>
         </div>
-      )}
+      </AnimatedAccordion>
 
       {/* Search & LinkedIn-style Filter Tabs (Fokus | Belum dibaca | Mata Kuliah) */}
       <div className="px-3 pt-2.5 pb-2 space-y-2 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] shrink-0">
@@ -823,17 +839,23 @@ export const FloatingChatWidget: React.FC = () => {
                 role="tab"
                 aria-selected={active}
                 onClick={() => setFilterTab(tab.id)}
-                className={`${
+                className={`relative ${
                   mobileMode ? 'min-h-[38px] px-3 text-xs' : 'py-1 px-2 text-[11px]'
                 } rounded-lg font-medium transition-colors inline-flex items-center justify-center gap-1 whitespace-nowrap shrink-0 ${
                   active
-                    ? 'bg-[var(--brand-tint)] text-[var(--brand-text)] font-semibold'
+                    ? 'text-[var(--brand-text)] font-semibold'
                     : 'text-[var(--text-ink-3)] hover:bg-[var(--bg-surface-2)] hover:text-[var(--text-ink)]'
                 } ${FOCUS_RING}`}
               >
-                <span>{tab.label}</span>
+                {active && (
+                  <SlidingTabIndicator
+                    layoutId={mobileMode ? 'chat-filter-mobile' : 'chat-filter-desktop'}
+                    className="rounded-lg bg-[var(--brand-tint)]"
+                  />
+                )}
+                <span className="relative z-10">{tab.label}</span>
                 {'count' in tab && tab.count > 0 && (
-                  <span className="font-mono-tabular text-[10px] font-semibold">
+                  <span className="relative z-10 font-mono-tabular text-[10px] font-semibold">
                     ({tab.count})
                   </span>
                 )}
@@ -976,9 +998,12 @@ export const FloatingChatWidget: React.FC = () => {
                       {previewText}
                     </span>
                     {thread.unreadCount > 0 && (
-                      <span className="min-w-[18px] h-[18px] px-1.5 rounded-full bg-[var(--brand-action)] text-[var(--on-brand)] font-mono-tabular text-[10px] font-semibold inline-flex items-center justify-center shrink-0">
+                      <CountBadgePop
+                        count={thread.unreadCount}
+                        className="min-w-[18px] h-[18px] px-1.5 rounded-full bg-[var(--brand-action)] text-[var(--on-brand)] font-mono-tabular text-[10px] font-semibold inline-flex items-center justify-center shrink-0"
+                      >
                         {thread.unreadCount > 9 ? '9+' : thread.unreadCount}
-                      </span>
+                      </CountBadgePop>
                     )}
                   </span>
                 </span>
@@ -1031,157 +1056,206 @@ export const FloatingChatWidget: React.FC = () => {
       />
 
       {/* =====================================================================
-          MOBILE (<1024px): FULL-SCREEN DRILL-DOWN MESSAGING
+          MOBILE (<1024px): FULL-SCREEN DRILL-DOWN MESSAGING (iOS PUSH/POP)
           Triggered by the existing mobile header chat icon
           ===================================================================== */}
-      {!isDesktop && chatOpen && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label={t('messaging.dock.title')}
-          className="lg:hidden fixed inset-0 top-[var(--impersonation-bar-h)] z-50 bg-[var(--bg-surface)] flex flex-col"
-        >
-          {mobileActiveThread ? (
-            <>
-              {/* Mobile Screen 2 Header: Conversation */}
-              <div className="h-[56px] px-2 bg-[var(--bg-surface)] border-b border-[var(--border-subtle)] flex items-center justify-between gap-2 shrink-0">
-                <div className="flex items-center gap-1.5 min-w-0 flex-1">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      emitTyping(mobileActiveThread.id, false);
-                      setMobileThreadId(null);
-                    }}
-                    aria-label={t('chat.mobile.backToList')}
-                    className={`min-w-[44px] min-h-[44px] rounded-xl inline-flex items-center justify-center text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] shrink-0 ${FOCUS_RING}`}
-                  >
-                    <ArrowLeft className="w-5 h-5" aria-hidden="true" />
-                  </button>
-
-                  <span className="relative w-9 h-9 rounded-full bg-[var(--brand-tint)] text-[var(--brand-text)] text-xs font-semibold flex items-center justify-center shrink-0">
-                    {mobileActiveThread.kind === 'course' ? (
-                      <Users className="w-4 h-4" aria-hidden="true" />
-                    ) : (
-                      getInitials(mobileActiveThread.title)
-                    )}
-                    {isThreadCounterpartOnline(mobileActiveThread) && (
-                      <span className="absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full bg-[var(--semantic-success-solid)] ring-2 ring-[var(--bg-surface)]" />
-                    )}
-                  </span>
-
-                  <div className="min-w-0 flex-1">
-                    <p className="text-sm font-semibold text-[var(--text-ink)] truncate">
-                      {mobileActiveThread.title}
-                    </p>
-                    <p className="text-[11px] text-[var(--text-ink-3)] truncate">
-                      {(typingByThread[mobileActiveThread.id] ?? []).length > 0
-                        ? formatTypingSummary(typingByThread[mobileActiveThread.id] ?? [])
-                        : isThreadCounterpartOnline(mobileActiveThread)
-                        ? t('chat.presence.activeNowWithSubtitle', { subtitle: mobileActiveThread.subtitle })
-                        : mobileActiveThread.subtitle}
-                    </p>
-                  </div>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    emitTyping(mobileActiveThread.id, false);
-                    setMobileThreadId(null);
-                    setChatOpen(false);
-                  }}
-                  aria-label={t('chat.mobile.close')}
-                  className={`min-w-[44px] min-h-[44px] rounded-xl inline-flex items-center justify-center text-[var(--text-ink-3)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] shrink-0 ${FOCUS_RING}`}
+      <AnimatePresence>
+        {!isDesktop && chatOpen && (
+          <motion.div
+            key="mobile-chat-shell"
+            role="dialog"
+            aria-modal="true"
+            aria-label={t('messaging.dock.title')}
+            initial={reducedMotion ? { opacity: 0 } : { y: '100%' }}
+            animate={reducedMotion ? { opacity: 1 } : { y: 0 }}
+            exit={reducedMotion ? { opacity: 0 } : { y: '100%' }}
+            transition={reducedMotion ? { duration: 0.08, ease: 'linear' } : DRAWER_SPRING}
+            className="lg:hidden fixed inset-0 top-[var(--impersonation-bar-h)] z-50 bg-[var(--bg-surface)] flex flex-col overflow-hidden"
+          >
+            <AnimatePresence mode="popLayout" initial={false}>
+              {mobileActiveThread ? (
+                <motion.div
+                  key={`mobile-thread-${mobileActiveThread.id}`}
+                  initial={
+                    reducedMotion
+                      ? { opacity: 0 }
+                      : { x: getMobileSlideOffsets(mobileDirection, false).enterX, opacity: 0 }
+                  }
+                  animate={{ x: 0, opacity: 1 }}
+                  exit={
+                    reducedMotion
+                      ? { opacity: 0 }
+                      : { x: getMobileSlideOffsets(mobileDirection, false).exitX, opacity: 0 }
+                  }
+                  transition={
+                    reducedMotion
+                      ? { duration: 0.08, ease: 'linear' }
+                      : { ...IMESSAGE_PUSH_SPRING, opacity: { duration: 0.14 } }
+                  }
+                  className="flex-1 min-h-0 flex flex-col"
                 >
-                  <X className="w-5 h-5" aria-hidden="true" />
-                </button>
-              </div>
+                  {/* Mobile Screen 2 Header: Conversation */}
+                  <div className="h-[56px] px-2 bg-[var(--bg-surface)] border-b border-[var(--border-subtle)] flex items-center justify-between gap-2 shrink-0">
+                    <div className="flex items-center gap-1.5 min-w-0 flex-1">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          emitTyping(mobileActiveThread.id, false);
+                          setMobileDirection(-1);
+                          setMobileThreadId(null);
+                        }}
+                        aria-label={t('chat.mobile.backToList')}
+                        className={`min-w-[44px] min-h-[44px] rounded-xl inline-flex items-center justify-center text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] shrink-0 ${FOCUS_RING}`}
+                      >
+                        <ArrowLeft className="w-5 h-5" aria-hidden="true" />
+                      </button>
 
-              <ChatConversationBody
-                thread={mobileActiveThread}
-                currentUserId={authUser.id}
-                role={chatRole}
-                mobile
-                draft={draftsByThread[mobileActiveThread.id] ?? EMPTY_DRAFT}
-                typingUsers={typingByThread[mobileActiveThread.id] ?? []}
-                sending={Boolean(sendingByThread[mobileActiveThread.id])}
-                sendError={sendErrorByThread[mobileActiveThread.id] ?? null}
-                sendCooldownMs={sendCooldownMs}
-                onDraftChange={(next) =>
-                  setDraftsByThread((prev) => ({ ...prev, [mobileActiveThread.id]: next }))
-                }
-                onTypingChange={(isTyping) => emitTyping(mobileActiveThread.id, isTyping)}
-                onSend={() => void handleSendMessage(mobileActiveThread.id)}
-                onToggleReaction={(messageId, emoji) =>
-                  void handleToggleReaction(mobileActiveThread.id, messageId, emoji)
-                }
-                onOpenLightbox={(att) => setLightboxImage(att)}
-                onOpenCourse={(courseId) => {
-                  setMobileThreadId(null);
-                  setChatOpen(false);
-                  navigate({ view: 'course', courseId, tab: 'ringkasan' });
-                }}
-                onToastError={(msg) => pushToast(msg, 'error')}
-              />
-            </>
-          ) : (
-            <>
-              {/* Mobile Screen 1 Header: Thread List */}
-              <div className="h-[56px] px-3 bg-[var(--bg-surface)] border-b border-[var(--border-subtle)] flex items-center justify-between gap-2 shrink-0">
-                <div className="flex items-center gap-2 min-w-0">
-                  <h2 className="text-base font-bold text-[var(--text-ink)] tracking-tight">
-                    {t('messaging.dock.title')}
-                  </h2>
-                  {totalUnread > 0 && (
-                    <span className="min-w-[20px] h-[20px] px-1.5 rounded-full bg-[var(--brand-action)] text-[var(--on-brand)] font-mono-tabular text-[11px] font-semibold inline-flex items-center justify-center">
-                      {totalUnread > 99 ? '99+' : totalUnread}
-                    </span>
-                  )}
-                </div>
+                      <span className="relative w-9 h-9 rounded-full bg-[var(--brand-tint)] text-[var(--brand-text)] text-xs font-semibold flex items-center justify-center shrink-0">
+                        {mobileActiveThread.kind === 'course' ? (
+                          <Users className="w-4 h-4" aria-hidden="true" />
+                        ) : (
+                          getInitials(mobileActiveThread.title)
+                        )}
+                        {isThreadCounterpartOnline(mobileActiveThread) && (
+                          <span className="absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full bg-[var(--semantic-success-solid)] ring-2 ring-[var(--bg-surface)]" />
+                        )}
+                      </span>
 
-                <div className="flex items-center gap-1 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => setNewDmOpen((v) => !v)}
-                    aria-label={t('messaging.dock.startNew')}
-                    className={`min-w-[44px] min-h-[44px] rounded-xl inline-flex items-center justify-center transition-colors ${
-                      newDmOpen
-                        ? 'bg-[var(--brand-action)] text-[var(--on-brand)]'
-                        : 'text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)]'
-                    } ${FOCUS_RING}`}
-                  >
-                    <SquarePen className="w-5 h-5" aria-hidden="true" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setChatOpen(false)}
-                    aria-label={t('chat.mobile.close')}
-                    className={`min-w-[44px] min-h-[44px] rounded-xl inline-flex items-center justify-center text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)] ${FOCUS_RING}`}
-                  >
-                    <X className="w-5 h-5" aria-hidden="true" />
-                  </button>
-                </div>
-              </div>
+                      <div className="min-w-0 flex-1">
+                        <p className="text-sm font-semibold text-[var(--text-ink)] truncate">
+                          {mobileActiveThread.title}
+                        </p>
+                        <p className="text-[11px] text-[var(--text-ink-3)] truncate">
+                          {(typingByThread[mobileActiveThread.id] ?? []).length > 0
+                            ? formatTypingSummary(typingByThread[mobileActiveThread.id] ?? [])
+                            : isThreadCounterpartOnline(mobileActiveThread)
+                            ? t('chat.presence.activeNowWithSubtitle', { subtitle: mobileActiveThread.subtitle })
+                            : mobileActiveThread.subtitle}
+                        </p>
+                      </div>
+                    </div>
 
-              {renderThreadListContent(true)}
-            </>
-          )}
-        </div>
-      )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        emitTyping(mobileActiveThread.id, false);
+                        setMobileThreadId(null);
+                        setChatOpen(false);
+                      }}
+                      aria-label={t('chat.mobile.close')}
+                      className={`min-w-[44px] min-h-[44px] rounded-xl inline-flex items-center justify-center text-[var(--text-ink-3)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] shrink-0 ${FOCUS_RING}`}
+                    >
+                      <X className="w-5 h-5" aria-hidden="true" />
+                    </button>
+                  </div>
+
+                  <ChatConversationBody
+                    thread={mobileActiveThread}
+                    currentUserId={authUser.id}
+                    role={chatRole}
+                    mobile
+                    draft={draftsByThread[mobileActiveThread.id] ?? EMPTY_DRAFT}
+                    typingUsers={typingByThread[mobileActiveThread.id] ?? []}
+                    sending={Boolean(sendingByThread[mobileActiveThread.id])}
+                    sendError={sendErrorByThread[mobileActiveThread.id] ?? null}
+                    sendCooldownMs={sendCooldownMs}
+                    onDraftChange={(next) =>
+                      setDraftsByThread((prev) => ({ ...prev, [mobileActiveThread.id]: next }))
+                    }
+                    onTypingChange={(isTyping) => emitTyping(mobileActiveThread.id, isTyping)}
+                    onSend={() => void handleSendMessage(mobileActiveThread.id)}
+                    onToggleReaction={(messageId, emoji) =>
+                      void handleToggleReaction(mobileActiveThread.id, messageId, emoji)
+                    }
+                    onOpenLightbox={(att) => setLightboxImage(att)}
+                    onOpenCourse={(courseId) => {
+                      setMobileThreadId(null);
+                      setChatOpen(false);
+                      navigate({ view: 'course', courseId, tab: 'ringkasan' });
+                    }}
+                    onToastError={(msg) => pushToast(msg, 'error')}
+                  />
+                </motion.div>
+              ) : (
+                <motion.div
+                  key="mobile-thread-list"
+                  initial={
+                    reducedMotion
+                      ? { opacity: 0 }
+                      : { x: getMobileSlideOffsets(mobileDirection, false).enterX, opacity: 0 }
+                  }
+                  animate={{ x: 0, opacity: 1 }}
+                  exit={
+                    reducedMotion
+                      ? { opacity: 0 }
+                      : { x: getMobileSlideOffsets(mobileDirection, false).exitX, opacity: 0 }
+                  }
+                  transition={
+                    reducedMotion
+                      ? { duration: 0.08, ease: 'linear' }
+                      : { ...IMESSAGE_PUSH_SPRING, opacity: { duration: 0.14 } }
+                  }
+                  className="flex-1 min-h-0 flex flex-col"
+                >
+                  {/* Mobile Screen 1 Header: Thread List */}
+                  <div className="h-[56px] px-3 bg-[var(--bg-surface)] border-b border-[var(--border-subtle)] flex items-center justify-between gap-2 shrink-0">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <h2 className="text-base font-bold text-[var(--text-ink)] tracking-tight">
+                        {t('messaging.dock.title')}
+                      </h2>
+                      {totalUnread > 0 && (
+                        <CountBadgePop
+                          count={totalUnread}
+                          className="min-w-[20px] h-[20px] px-1.5 rounded-full bg-[var(--brand-action)] text-[var(--on-brand)] font-mono-tabular text-[11px] font-semibold inline-flex items-center justify-center"
+                        >
+                          {totalUnread > 99 ? '99+' : totalUnread}
+                        </CountBadgePop>
+                      )}
+                    </div>
+
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => setNewDmOpen((v) => !v)}
+                        aria-label={t('messaging.dock.startNew')}
+                        className={`min-w-[44px] min-h-[44px] rounded-xl inline-flex items-center justify-center transition-colors ${
+                          newDmOpen
+                            ? 'bg-[var(--brand-action)] text-[var(--on-brand)]'
+                            : 'text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)]'
+                        } ${FOCUS_RING}`}
+                      >
+                        <SquarePen className="w-5 h-5" aria-hidden="true" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setChatOpen(false)}
+                        aria-label={t('chat.mobile.close')}
+                        className={`min-w-[44px] min-h-[44px] rounded-xl inline-flex items-center justify-center text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)] ${FOCUS_RING}`}
+                      >
+                        <X className="w-5 h-5" aria-hidden="true" />
+                      </button>
+                    </div>
+                  </div>
+
+                  {renderThreadListContent(true)}
+                </motion.div>
+              )}
+            </AnimatePresence>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* Full-Screen Image Lightbox */}
-      {lightboxImage && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label={t('chat.lightbox.label', { name: lightboxImage.name })}
-          onClick={() => setLightboxImage(null)}
-          className="fixed inset-0 top-[var(--impersonation-bar-h)] z-[70] bg-[var(--scrim)] backdrop-blur-xs flex items-center justify-center p-4"
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="max-w-3xl max-h-[88vh] bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl overflow-hidden shadow-2xl flex flex-col"
-          >
+      <AnimatedModal
+        open={Boolean(lightboxImage)}
+        onBackdropClick={() => setLightboxImage(null)}
+        ariaLabel={lightboxImage ? t('chat.lightbox.label', { name: lightboxImage.name }) : undefined}
+        containerClassName="fixed inset-0 top-[var(--impersonation-bar-h)] z-[70] flex items-center justify-center p-4"
+        scrimClassName="bg-[var(--scrim)] backdrop-blur-xs"
+        panelClassName="max-w-3xl max-h-[88vh] bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl overflow-hidden shadow-2xl flex flex-col"
+      >
+        {lightboxImage && (
+          <>
             <div className="px-4 py-2.5 border-b border-[var(--border-subtle)] flex items-center justify-between gap-3">
               <span className="text-xs font-semibold text-[var(--text-ink)] truncate">
                 {lightboxImage.name}
@@ -1212,9 +1286,9 @@ export const FloatingChatWidget: React.FC = () => {
                 className="max-h-[74vh] max-w-full object-contain rounded-lg"
               />
             </div>
-          </div>
-        </div>
-      )}
+          </>
+        )}
+      </AnimatedModal>
     </>
   );
 };

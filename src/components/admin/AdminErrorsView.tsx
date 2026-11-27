@@ -34,6 +34,7 @@ import {
   unwrapResult,
 } from '../../data/api';
 import { EmptyState, ErrorState, ForbiddenState, LoadingSkeleton } from '../states';
+import { AnimatedDrawer, ErrorShake } from '../motion';
 
 interface AdminErrorsViewProps {
   initialErrorId?: string;
@@ -1085,17 +1086,13 @@ export const AdminErrorsView: React.FC<AdminErrorsViewProps> = ({
       )}
 
       {/* Detail Drawer */}
-      {selectedId && (
-        <div
-          className="fixed inset-0 top-[var(--impersonation-bar-h)] z-50 flex justify-end bg-[var(--scrim)]"
-          role="dialog"
-          aria-modal="true"
-          aria-label={t('adminErrors.drawer.aria', { id: selectedId })}
-          onMouseDown={(e) => {
-            if (e.target === e.currentTarget) closeDrawer();
-          }}
-        >
-          <div className="w-full max-w-xl h-full bg-[var(--bg-surface)] border-l border-[var(--border-subtle)] shadow-2xl flex flex-col overflow-hidden">
+      <AnimatedDrawer
+        open={Boolean(selectedId)}
+        side="right"
+        onClose={closeDrawer}
+        ariaLabel={selectedId ? t('adminErrors.drawer.aria', { id: selectedId }) : undefined}
+        panelClassName="w-full max-w-xl h-full bg-[var(--bg-surface)] border-l border-[var(--border-subtle)] shadow-2xl flex flex-col overflow-hidden"
+      >
             <div className="px-5 py-4 border-b border-[var(--border-subtle)] flex items-start justify-between gap-3 shrink-0">
               <div className="min-w-0 space-y-1">
                 <div className="flex flex-wrap items-center gap-2">
@@ -1145,7 +1142,9 @@ export const AdminErrorsView: React.FC<AdminErrorsViewProps> = ({
                 <ErrorState
                   error={detailError}
                   contextLabel={t('adminErrors.drawer.contextLabel')}
-                  onRetry={() => void loadErrorDetail(selectedId)}
+                  onRetry={() => {
+                    if (selectedId) void loadErrorDetail(selectedId);
+                  }}
                 />
               ) : !detail ? (
                 <EmptyState
@@ -1323,13 +1322,15 @@ export const AdminErrorsView: React.FC<AdminErrorsViewProps> = ({
                     </div>
 
                     {linkError && (
-                      <div
-                        role="alert"
-                        className="flex items-start gap-2 px-3 py-2 rounded-lg bg-[var(--semantic-danger-tint)] text-[var(--semantic-danger)] text-[11px] font-medium"
-                      >
-                        <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" aria-hidden="true" />
-                        <span>{linkError}</span>
-                      </div>
+                      <ErrorShake triggerKey={linkError}>
+                        <div
+                          role="alert"
+                          className="flex items-start gap-2 px-3 py-2 rounded-lg bg-[var(--semantic-danger-tint)] text-[var(--semantic-danger)] text-[11px] font-medium"
+                        >
+                          <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" aria-hidden="true" />
+                          <span>{linkError}</span>
+                        </div>
+                      </ErrorShake>
                     )}
 
                     {/* Link to ticket form */}
@@ -1423,9 +1424,7 @@ export const AdminErrorsView: React.FC<AdminErrorsViewProps> = ({
                 </>
               )}
             </div>
-          </div>
-        </div>
-      )}
+      </AnimatedDrawer>
     </div>
   );
 };

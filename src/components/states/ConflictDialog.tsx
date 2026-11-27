@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, Check, GitMerge, X } from 'lucide-react';
 import { useT } from '../../i18n';
+import { AnimatedModal } from '../motion';
 import {
   ConflictChoice,
   ConflictField,
@@ -47,8 +48,6 @@ export const ConflictDialog: React.FC<ConflictDialogProps> = ({
     setChoices(initial);
   }, [open, conflicting]);
 
-  if (!open) return null;
-
   const handleAutoMergeAll = (prefer: ConflictChoice) => {
     const next: Record<string, ConflictChoice> = {};
     for (const f of conflicting) {
@@ -63,13 +62,12 @@ export const ConflictDialog: React.FC<ConflictDialogProps> = ({
   };
 
   return (
-    <div
-      className="fixed inset-0 top-[var(--impersonation-bar-h)] z-50 flex items-center justify-center p-4 bg-[var(--scrim-strong)]"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="conflict-dialog-title"
+    <AnimatedModal
+      open={open}
+      onBackdropClick={onCancel}
+      ariaLabelledBy="conflict-dialog-title"
+      panelClassName="bento-card w-full max-w-3xl max-h-[90vh] flex flex-col overflow-hidden bg-[var(--bg-surface)]"
     >
-      <div className="bento-card w-full max-w-3xl max-h-[90vh] flex flex-col overflow-hidden bg-[var(--bg-surface)]">
         <div className="px-5 py-4 border-b border-[var(--border-subtle)] flex items-start justify-between gap-3">
           <div className="flex items-start gap-3">
             <div className="w-9 h-9 rounded-xl bg-[var(--semantic-warning-tint)] border border-[var(--semantic-warning)]/35 text-[var(--semantic-warning)] flex items-center justify-center shrink-0">
@@ -232,7 +230,6 @@ export const ConflictDialog: React.FC<ConflictDialogProps> = ({
             {saving ? t('common.saving') : t('states.conflict.mergeAndSave')}
           </button>
         </div>
-      </div>
-    </div>
+    </AnimatedModal>
   );
 };

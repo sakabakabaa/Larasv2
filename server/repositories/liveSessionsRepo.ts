@@ -165,17 +165,54 @@ export async function createLiveSessionRecord(params: {
   };
 }
 
-export async function updateLiveSessionMetaRecord(sessionId: string, patch: { title?: string }) {
+export async function updateLiveSessionMetaRecord(
+  sessionId: string,
+  patch: { title?: string; scheduledDate?: string; startTime?: string }
+) {
   const db = getDb();
+  const [existing] = await db
+    .select()
+    .from(liveSessions)
+    .where(eq(liveSessions.id, sessionId))
+    .limit(1);
+  if (!existing) return null;
+
+  const nextDate = patch.scheduledDate ?? existing.scheduledDate;
+  const nextTime = patch.startTime ?? existing.startTime;
+  const scheduleChanged =
+    patch.scheduledDate !== undefined || patch.startTime !== undefined;
+
+  let scheduleUpdates: Partial<typeof liveSessions.$inferInsert> = {};
+  if (scheduleChanged) {
+    const start = parseLiveStart(nextDate, nextTime) ?? existing.createdAt;
+    scheduleUpdates = {
+      scheduledDate: nextDate,
+      startTime: nextTime,
+      joinWindowLabel: `Check-in until 15 min after ${nextTime}`,
+      joinUntil: new Date(start.getTime() + 15 * 60 * 1000),
+      endsAt: new Date(start.getTime() + 60 * 60 * 1000),
+    };
+  }
+
   const [row] = await db
     .update(liveSessions)
     .set({
       ...(patch.title !== undefined ? { title: patch.title } : {}),
+      ...scheduleUpdates,
       updatedAt: new Date(),
     })
     .where(eq(liveSessions.id, sessionId))
     .returning();
   return row ?? null;
+}
+
+export async function deleteLiveSessionRecord(sessionId: string): Promise<boolean> {
+  const db = getDb();
+  const rows = await db
+    .delete(liveSessions)
+    .where(eq(liveSessions.id, sessionId))
+    .returning({ id: liveSessions.id });
+  return rows.length > 0;
 }
 
 export async function updateLiveSessionElementsRecord(

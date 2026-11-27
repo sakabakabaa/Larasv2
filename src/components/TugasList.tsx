@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { CheckCircle2, ChevronDown, ChevronRight, FileText, Search, X } from 'lucide-react';
+import { CheckCircle2, ChevronDown, FileText, Search, X } from 'lucide-react';
 import {
   DEFAULT_TUGAS_FILTERS,
   groupRows,
@@ -17,6 +17,7 @@ import { formatDueLabel, getStatusPillClasses } from '../utils/formatters';
 import type { StatusDisplay } from '../utils/formatters';
 import { EmptyState } from './states';
 import { useT, type TKey } from '../i18n';
+import { AnimatedAccordion, AnimatedProgressBar } from './motion';
 
 export interface TugasListItem extends TugasRow {
   accentColor?: string;
@@ -156,12 +157,11 @@ export const TugasList: React.FC<TugasListProps> = ({
 
           {role === 'dosen' ? (
             <span className="flex items-center gap-2 w-28 col-start-2 row-start-2 md:w-auto md:col-start-auto md:row-start-auto" title={t('tugas.submittedOf', { submitted: item.submitted, enrolled: item.enrolled })}>
-              <span className="h-1.5 flex-1 rounded-full bg-[var(--bg-surface-3)] overflow-hidden">
-                <span
-                  className="block h-full rounded-full bg-[var(--brand-action)]"
-                  style={{ width: `${pct}%` }}
-                />
-              </span>
+              <AnimatedProgressBar
+                percent={pct}
+                className="h-1.5 flex-1 rounded-full bg-[var(--bg-surface-3)] overflow-hidden"
+                barClassName="bg-[var(--brand-action)]"
+              />
               <span className="font-mono-tabular text-[11px] font-semibold text-[var(--text-ink-2)] whitespace-nowrap">
                 {item.submitted}/{item.enrolled}
               </span>
@@ -357,11 +357,12 @@ export const TugasList: React.FC<TugasListProps> = ({
                     aria-expanded={!isCollapsed}
                     className="w-full flex items-center gap-2 px-4 py-2 text-left bg-[var(--bg-surface-2)]/60 hover:bg-[var(--bg-surface-2)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--brand-action)]"
                   >
-                    {isCollapsed ? (
-                      <ChevronRight className="w-3.5 h-3.5 text-[var(--text-ink-3)]" aria-hidden="true" />
-                    ) : (
-                      <ChevronDown className="w-3.5 h-3.5 text-[var(--text-ink-3)]" aria-hidden="true" />
-                    )}
+                    <ChevronDown
+                      className={`w-3.5 h-3.5 text-[var(--text-ink-3)] transition-transform duration-150 ${
+                        isCollapsed ? '-rotate-90' : ''
+                      }`}
+                      aria-hidden="true"
+                    />
                     <span
                       className={`text-xs font-bold ${
                         group.key === 'perhatian'
@@ -375,7 +376,9 @@ export const TugasList: React.FC<TugasListProps> = ({
                       {group.rows.length}
                     </span>
                   </button>
-                  {!isCollapsed && renderRows(group.rows as TugasListItem[], group.key)}
+                  <AnimatedAccordion open={!isCollapsed}>
+                    {renderRows(group.rows as TugasListItem[], group.key)}
+                  </AnimatedAccordion>
                 </div>
               );
             })

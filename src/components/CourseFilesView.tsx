@@ -25,13 +25,22 @@ import {
   Upload,
   X,
 } from 'lucide-react';
+import { AnimatePresence, motion } from 'motion/react';
 import { useLMS } from '../context/LMSContext';
+import { useMotionPreference } from '../context/MotionContext';
 import { CourseFile, CourseFileKind, CourseFolder, FileTagColor } from '../types/lms';
 import { api, generateRequestId, unwrapResult } from '../data/api';
 import { FILE_KIND_LABEL_KEYS, FINDER_TAGS, getTagMeta, MacFileIcon, MacFolderIcon } from './FinderIcons';
 import { useT } from '../i18n';
 import { CourseFilesMobile, useIsDesktopLg } from './CourseFilesMobile';
 import { ForbiddenState } from './states';
+import {
+  AnimatedAccordion,
+  AnimatedModal,
+  CollapsiblePane,
+  FAST_TRANSITION,
+  SlidingTabIndicator,
+} from './motion';
 
 interface CourseFilesViewProps {
   filterCourseId?: string;
@@ -113,6 +122,7 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
   } = useLMS();
 
   const t = useT();
+  const { reducedMotion } = useMotionPreference();
 
   const isDesktop = useIsDesktopLg();
 
@@ -707,14 +717,22 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
                   aria-selected={active}
                   title={t('files.view.title', { label: v.label })}
                   onClick={() => setViewMode(v.id)}
-                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                  className={`relative inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
                     active
-                      ? 'bg-[var(--bg-surface)] text-[var(--text-ink)] shadow-2xs'
+                      ? 'text-[var(--text-ink)]'
                       : 'text-[var(--text-ink-2)] hover:text-[var(--text-ink)]'
                   }`}
                 >
-                  <Icon className="w-3.5 h-3.5" />
-                  <span className="hidden sm:inline">{v.label}</span>
+                  {active && (
+                    <SlidingTabIndicator
+                      layoutId="files-view-mode"
+                      className="bg-[var(--bg-surface)] rounded-md shadow-2xs"
+                    />
+                  )}
+                  <span className="relative z-10 inline-flex items-center gap-1.5">
+                    <Icon className="w-3.5 h-3.5" />
+                    <span className="hidden sm:inline">{v.label}</span>
+                  </span>
                 </button>
               );
             })}
@@ -798,8 +816,12 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
         {/* 2. BODY: FINDER SIDEBAR + MAIN CANVAS + PREVIEW INSPECTOR */}
         <div className="flex-1 min-h-0 flex overflow-hidden">
           {/* LEFT FINDER SIDEBAR */}
-          {sidebarOpen && (
-            <aside className="w-52 shrink-0 bg-[var(--bg-surface-2)]/80 border-r border-[var(--border-subtle)] overflow-y-auto flex flex-col p-2.5 gap-4 select-none">
+          <CollapsiblePane
+            open={sidebarOpen}
+            side="left"
+            className="bg-[var(--bg-surface-2)]/80 border-r border-[var(--border-subtle)]"
+            innerClassName="w-[208px] h-full overflow-y-auto flex flex-col p-2.5 gap-4 select-none"
+          >
             {/* Favorites */}
             <div className="space-y-0.5">
               <p className="px-2 pb-1 text-[11px] font-semibold text-[var(--text-ink-3)]">{t('files.sidebar.favorites')}</p>
@@ -896,8 +918,7 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
                 />
               </div>
             )}
-            </aside>
-          )}
+          </CollapsiblePane>
 
           {/* CENTER FINDER CANVAS */}
           <div
@@ -937,7 +958,7 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
             )}
 
             {/* Inline New Folder Bar */}
-            {newFolderOpen && (
+            <AnimatedAccordion open={newFolderOpen}>
               <form
                 onSubmit={handleCreateFolderSubmit}
                 onClick={(e) => e.stopPropagation()}
@@ -968,7 +989,7 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
                   {t('common.cancel')}
                 </button>
               </form>
-            )}
+            </AnimatedAccordion>
 
             {/* OS Drop Overlay Hint */}
             {osDropActive && (
@@ -1627,8 +1648,12 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
           </div>
 
           {/* RIGHT FINDER PREVIEW / INSPECTOR PANE */}
-          {inspectorOpen && (
-            <aside className="w-72 xl:w-80 shrink-0 bg-[var(--bg-surface-2)] border-l border-[var(--border-subtle)] overflow-y-auto flex flex-col">
+          <CollapsiblePane
+            open={inspectorOpen}
+            side="right"
+            className="bg-[var(--bg-surface-2)] border-l border-[var(--border-subtle)]"
+            innerClassName="w-[304px] h-full overflow-y-auto flex flex-col"
+          >
               {selectedFile ? (
                 <div className="p-4 space-y-4">
                   {/* Top Preview Header */}
@@ -1917,8 +1942,7 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
                   </p>
                 </div>
               )}
-            </aside>
-          )}
+          </CollapsiblePane>
         </div>
 
         {/* 3. FINDER BOTTOM PATH BAR & STATUS BAR */}
@@ -2023,6 +2047,7 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
       </div>
 
       {/* RIGHT-CLICK FINDER CONTEXT MENU */}
+      <AnimatePresence>
       {contextMenu && (() => {
         const isFile = contextMenu.target.type === 'file';
         const targetFile = isFile ? files.find((f) => f.id === contextMenu.target.id) : undefined;
@@ -2030,10 +2055,15 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
         if (!targetFile && !targetFolder) return null;
 
         return (
-          <div
+          <motion.div
+            key={`${contextMenu.target.type}:${contextMenu.target.id}`}
+            initial={reducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.96, y: -4 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            exit={reducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.96, y: -4 }}
+            transition={reducedMotion ? { duration: 0.01 } : FAST_TRANSITION}
             style={{ top: contextMenu.y, left: contextMenu.x }}
             onClick={(e) => e.stopPropagation()}
-            className="fixed z-50 w-52 bg-[var(--bg-surface)]/95 backdrop-blur-md border border-[var(--border-subtle)] rounded-xl shadow-xl py-1.5 text-xs text-[var(--text-ink-2)]"
+            className="fixed z-50 w-52 bg-[var(--bg-surface)]/95 backdrop-blur-md border border-[var(--border-subtle)] rounded-xl shadow-xl py-1.5 text-xs text-[var(--text-ink-2)] origin-top-left"
           >
             {targetFolder && (
               <>
@@ -2191,20 +2221,20 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
                 )}
               </>
             )}
-          </div>
+          </motion.div>
         );
       })()}
+      </AnimatePresence>
 
       {/* QUICK LOOK MODAL (Spacebar / Double-Click File) */}
-      {quickLookFile && (
-        <div
-          className="fixed inset-0 top-[var(--impersonation-bar-h)] z-50 bg-[var(--scrim)] backdrop-blur-xs flex items-center justify-center p-4"
-          onClick={() => setQuickLookFileId(null)}
-        >
-          <div
-            className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl shadow-2xl max-w-2xl w-full max-h-[84vh] flex flex-col overflow-hidden"
-            onClick={(e) => e.stopPropagation()}
-          >
+      <AnimatedModal
+        open={Boolean(quickLookFile)}
+        onBackdropClick={() => setQuickLookFileId(null)}
+        panelClassName="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl shadow-2xl max-w-2xl w-full max-h-[84vh] flex flex-col overflow-hidden"
+        ariaLabel={quickLookFile?.name ?? t('files.action.quickLook')}
+      >
+        {quickLookFile && (
+          <>
             <div className="px-5 py-3.5 bg-[var(--bg-surface-2)] border-b border-[var(--border-subtle)] flex items-center justify-between gap-3">
               <div className="flex items-center gap-2.5 min-w-0">
                 <MacFileIcon kind={quickLookFile.kind} size="sm" />
@@ -2279,20 +2309,19 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
                 </div>
               )}
             </div>
-          </div>
-        </div>
-      )}
+          </>
+        )}
+      </AnimatedModal>
 
       {/* MOVE TO FOLDER MODAL */}
-      {moveTargetFile && (
-        <div
-          className="fixed inset-0 top-[var(--impersonation-bar-h)] z-50 bg-[var(--scrim)] backdrop-blur-xs flex items-center justify-center p-4"
-          onClick={() => setMoveTargetFile(null)}
-        >
-          <div
-            className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl shadow-xl max-w-md w-full overflow-hidden"
-            onClick={(e) => e.stopPropagation()}
-          >
+      <AnimatedModal
+        open={Boolean(moveTargetFile)}
+        onBackdropClick={() => setMoveTargetFile(null)}
+        panelClassName="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl shadow-xl max-w-md w-full overflow-hidden"
+        ariaLabel={t('files.move.title')}
+      >
+        {moveTargetFile && (
+          <>
             <div className="px-5 py-3.5 border-b border-[var(--border-subtle)] flex items-center justify-between">
               <div className="min-w-0">
                 <h3 className="text-sm font-semibold text-[var(--text-ink)]">{t('files.move.title')}</h3>
@@ -2340,20 +2369,17 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
                   </button>
                 ))}
             </div>
-          </div>
-        </div>
-      )}
+          </>
+        )}
+      </AnimatedModal>
 
       {/* UPLOAD MODAL */}
-      {uploadOpen && role === 'dosen' && (
-        <div
-          className="fixed inset-0 top-[var(--impersonation-bar-h)] z-50 bg-[var(--scrim)] backdrop-blur-xs flex items-center justify-center p-4"
-          onClick={() => setUploadOpen(false)}
-        >
-          <div
-            className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl shadow-xl max-w-lg w-full overflow-hidden"
-            onClick={(e) => e.stopPropagation()}
-          >
+      <AnimatedModal
+        open={uploadOpen && role === 'dosen'}
+        onBackdropClick={() => setUploadOpen(false)}
+        panelClassName="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl shadow-xl max-w-lg w-full overflow-hidden"
+        ariaLabel={t('files.upload.titleTo', { location: locationTitle })}
+      >
             <div className="px-5 py-4 border-b border-[var(--border-subtle)] flex items-center justify-between">
               <div>
                 <h3 className="text-sm font-semibold text-[var(--text-ink)]">{t('files.upload.titleTo', { location: locationTitle })}</h3>
@@ -2458,9 +2484,7 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
                 </button>
               </div>
             </form>
-          </div>
-        </div>
-      )}
+      </AnimatedModal>
     </div>
   );
 };

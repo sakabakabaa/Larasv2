@@ -18,8 +18,10 @@ import {
   Ticket,
 } from 'lucide-react';
 import { useLMS } from '../context/LMSContext';
+import { useMotionPreference } from '../context/MotionContext';
 import { useTheme } from '../context/ThemeContext';
 import { useT } from '../i18n';
+import { SlidingTabIndicator } from './motion';
 import { LanguageCode } from '../types/lms';
 import {
   AdminAccessEntry,
@@ -57,6 +59,7 @@ export const UserSettingsView: React.FC<{
     pushToast,
   } = useLMS();
   const { theme, setTheme } = useTheme();
+  const { preference: motionPref, setPreference: setMotionPref } = useMotionPreference();
   const t = useT();
   const [name, setName] = useState(authUser?.name ?? '');
   const [language, setLanguage] = useState<LanguageCode>(authUser?.language ?? 'en');
@@ -165,13 +168,19 @@ export const UserSettingsView: React.FC<{
                 role="tab"
                 aria-selected={selected}
                 onClick={() => navigate({ view: 'settings', section: tab.id })}
-                className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-colors whitespace-nowrap ${
+                className={`relative px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-colors whitespace-nowrap ${
                   selected
-                    ? 'bg-[var(--brand-action)] text-white shadow-[0_4px_12px_rgba(179,38,30,0.25)]'
+                    ? 'text-[var(--on-brand)]'
                     : 'text-[var(--text-ink-3)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)]'
                 }`}
               >
-                {tab.label}
+                {selected && (
+                  <SlidingTabIndicator
+                    layoutId="settings-section-tab"
+                    className="rounded-xl bg-[var(--brand-action)] shadow-[0_4px_12px_rgba(179,38,30,0.25)]"
+                  />
+                )}
+                <span className="relative z-10">{tab.label}</span>
               </button>
             );
           })}
@@ -290,42 +299,84 @@ export const UserSettingsView: React.FC<{
               </p>
             </div>
             <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-[var(--bg-surface-2)] border border-[var(--border-subtle)]">
-              <button
-                type="button"
-                onClick={() => setTheme('system')}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
-                  theme === 'system'
-                    ? 'bg-[var(--bg-surface)] text-[var(--text-ink)] shadow-xs border border-[var(--border-subtle)]'
-                    : 'text-[var(--text-ink-3)] hover:text-[var(--text-ink)]'
-                }`}
-              >
-                <Monitor className="w-3.5 h-3.5" />
-                <span>{t('settings.appearance.system')}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setTheme('light')}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
-                  theme === 'light'
-                    ? 'bg-[var(--bg-surface)] text-[var(--text-ink)] shadow-xs border border-[var(--border-subtle)]'
-                    : 'text-[var(--text-ink-3)] hover:text-[var(--text-ink)]'
-                }`}
-              >
-                <Sun className="w-3.5 h-3.5" />
-                <span>{t('theme.lightShort')}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setTheme('dark')}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
-                  theme === 'dark'
-                    ? 'bg-[var(--bg-surface)] text-[var(--text-ink)] shadow-xs border border-[var(--border-subtle)]'
-                    : 'text-[var(--text-ink-3)] hover:text-[var(--text-ink)]'
-                }`}
-              >
-                <Moon className="w-3.5 h-3.5" />
-                <span>{t('theme.darkShort')}</span>
-              </button>
+              {(
+                [
+                  { id: 'system', label: t('settings.appearance.system'), icon: Monitor },
+                  { id: 'light', label: t('theme.lightShort'), icon: Sun },
+                  { id: 'dark', label: t('theme.darkShort'), icon: Moon },
+                ] as const
+              ).map((opt) => {
+                const Icon = opt.icon;
+                const active = theme === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setTheme(opt.id)}
+                    className={`relative inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
+                      active
+                        ? 'text-[var(--text-ink)]'
+                        : 'text-[var(--text-ink-3)] hover:text-[var(--text-ink)]'
+                    }`}
+                  >
+                    {active && (
+                      <SlidingTabIndicator
+                        layoutId="settings-theme-pill"
+                        className="rounded-lg bg-[var(--bg-surface)] shadow-xs border border-[var(--border-subtle)]"
+                      />
+                    )}
+                    <Icon className="relative z-10 w-3.5 h-3.5" />
+                    <span className="relative z-10">{opt.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Motion & Reduced-Motion Accessibility Preference */}
+          <div className="pt-4 border-t border-[var(--border-subtle)] flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <p className="text-xs font-semibold text-[var(--text-ink)]">Animasi & Gerakan</p>
+              <p className="text-[11px] text-[var(--text-ink-3)] mt-0.5">
+                Ikuti pengaturan sistem operasi atau atur preferensi gerakan antarmuka secara manual.
+              </p>
+            </div>
+            <div
+              role="radiogroup"
+              aria-label="Preferensi animasi antarmuka"
+              className="inline-flex items-center gap-1 p-1 rounded-xl bg-[var(--bg-surface-2)] border border-[var(--border-subtle)]"
+            >
+              {(
+                [
+                  { id: 'system', label: 'Ikuti Sistem' },
+                  { id: 'full', label: 'Aktif' },
+                  { id: 'reduced', label: 'Kurangi' },
+                ] as const
+              ).map((opt) => {
+                const active = motionPref === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={active}
+                    onClick={() => setMotionPref(opt.id)}
+                    className={`relative px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
+                      active
+                        ? 'text-[var(--text-ink)]'
+                        : 'text-[var(--text-ink-3)] hover:text-[var(--text-ink)]'
+                    }`}
+                  >
+                    {active && (
+                      <SlidingTabIndicator
+                        layoutId="settings-motion-pill"
+                        className="rounded-lg bg-[var(--bg-surface)] shadow-xs border border-[var(--border-subtle)]"
+                      />
+                    )}
+                    <span className="relative z-10">{opt.label}</span>
+                  </button>
+                );
+              })}
             </div>
           </div>
 

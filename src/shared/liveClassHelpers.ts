@@ -1,0 +1,652 @@
+import type {
+  ActivityElement,
+  ActivityElementType,
+  AttendanceStatus,
+  LiveClassSession,
+  LiveStudentAttempt,
+  StudentProfile,
+} from '../types/lms';
+import { zonedDateTimeToUtc } from './gradingRules';
+import { scoreLiveAnswers } from './liveScoring';
+
+export const JAKARTA_TIMEZONE = 'Asia/Jakarta';
+
+const DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
+const ISO_TS_RE = /^\d{4}-\d{2}-\d{2}T/;
+
+export const NON_REQUIRED_ELEMENT_TYPES: ReadonlySet<ActivityElementType> = new Set([
+  'text',
+  'link_file',
+  'image',
+  'audio',
+  'video',
+  'explainer',
+]);
+
+export const READING_FOLD_DEFAULT_OPEN_TYPES: ReadonlySet<ActivityElementType> = new Set([
+  'passage',
+  'text',
+  'explainer',
+  'image',
+  'audio',
+  'video',
+  'link_file',
+]);
+
+export type StudentPreClassState = 'dibatalkan' | 'tunggu' | 'checkin' | 'tutup';
+export type LiveSessionDisplayStatus = 'draft' | 'scheduled' | 'live' | 'completed' | 'cancelled';
+
+export interface LiveSessionWindowInfo {
+  startsAt: Date | null;
+  joinOpensAt: Date | null;
+  joinUntil: Date | null;
+  endsAt: Date | null;
+  joinWindowOpen: boolean;
+  classWindowOpen: boolean;
+  isCancelled: boolean;
+  isCompleted: boolean;
+  isBeforeOpen: boolean;
+  isAfterJoinClosed: boolean;
+  isClosingSoon: boolean;
+  remainingMs: number;
+  untilOpenMs: number;
+  preClassState: StudentPreClassState;
+  displayStatus: LiveSessionDisplayStatus;
+  joinRangeText: string;
+  classRangeText: string;
+  joinWindowLabel: string;
+}
+
+/** Parse a local YYYY-MM-DD and 12h/24h time string in Asia/Jakarta into a UTC Date. */
+export function parseScheduledStartJakarta(dateText: string, timeText: string): Date | null {
+  const dateMatch = DATE_RE.exec((dateText ?? '').trim());
+  if (!dateMatch) return null;
+  const year = Number(dateMatch[1]);
+  const month = Number(dateMatch[2]);
+  const day = Number(dateMatch[3]);
+
+  const trimmed = (timeText ?? '').trim();
+  const twelveHour = /^(\d{1,2})[:.](\d{2})\s*(AM|PM)$/i.exec(trimmed);
+  const twentyFourHour = /^(\d{1,2})[:.](\d{2})$/.exec(trimmed);
+
+  let hour: number;
+  let minute: number;
+  if (twelveHour) {
+    hour = Number(twelveHour[1]);
+    minute = Number(twelveHour[2]);
+    if (hour < 1 || hour > 12 || minute > 59) return null;
+    hour = (hour % 12) + (/PM/i.test(twelveHour[3]) ? 12 : 0);
+  } else if (twentyFourHour) {
+    hour = Number(twentyFourHour[1]);
+    minute = Number(twentyFourHour[2]);
+    if (hour > 23 || minute > 59) return null;
+  } else {
+    return null;
+  }
+
+  return zonedDateTimeToUtc(year, month, day, hour, minute, JAKARTA_TIMEZONE);
+}
+
+/** Normalize a date/ISO string into a Date object, interpreting bare YYYY-MM-DD at midday Jakarta to avoid day shifts. */
+function toJakartaDateObject(input: Date | string): Date | null {
+  if (input instanceof Date) {
+    return Number.isNaN(input.getTime()) ? null : input;
+  }
+  const trimmed = input.trim();
+  if (DATE_RE.test(trimmed)) {
+    const [, y, m, d] = DATE_RE.exec(trimmed)!;
+    return zonedDateTimeToUtc(Number(y), Number(m), Number(d), 12, 0, JAKARTA_TIMEZONE);
+  }
+  const parsed = new Date(trimmed);
+  return Number.isNaN(parsed.getTime()) ? null : parsed;
+}
+
+/** Format a date as "Rabu, 25 Nov" (id) or "Wed, 25 Nov" (en) in Asia/Jakarta. */
+export function formatJakartaDateShort(input: Date | string, locale: 'id' | 'en' = 'id'): string {
+  const date = toJakartaDateObject(input);
+  if (!date) return typeof input === 'string' ? input : '';
+  const localeTag = locale === 'en' ? 'en-GB' : 'id-ID';
+  const parts = new Intl.DateTimeFormat(localeTag, {
+    timeZone: JAKARTA_TIMEZONE,
+    weekday: locale === 'id' ? 'long' : 'short',
+    day: 'numeric',
+    month: 'short',
+  }).formatToParts(date);
+
+  const weekday = parts.find((p) => p.type === 'weekday')?.value ?? '';
+  const day = parts.find((p) => p.type === 'day')?.value ?? '';
+  const month = (parts.find((p) => p.type === 'month')?.value ?? '').replace(/\.$/, '');
+  if (!weekday || !day || !month) {
+    return new Intl.DateTimeFormat(localeTag, {
+      timeZone: JAKARTA_TIMEZONE,
+      weekday: locale === 'id' ? 'long' : 'short',
+      day: 'numeric',
+      month: 'short',
+    }).format(date);
+  }
+  return `${weekday}, ${day} ${month}`;
+}
+
+/** Format a Date or timestamp string into 24-hour "10.00" format in Asia/Jakarta. */
+export function formatJakartaTime24(input: Date | string): string {
+  if (typeof input === 'string') {
+    const trimmed = input.trim();
+    if (!trimmed) return '';
+    // Handle standalone time strings like "10:00 AM", "2:00 PM", "14:30", "10.00"
+    if (!ISO_TS_RE.test(trimmed) && !DATE_RE.test(trimmed)) {
+      const parsedStandalone = parseScheduledStartJakarta('2026-01-01', trimmed);
+      if (parsedStandalone) {
+        return formatJakartaTime24(parsedStandalone);
+      }
+      return trimmed;
+    }
+  }
+  const date = toJakartaDateObject(input);
+  if (!date) return typeof input === 'string' ? input : '';
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: JAKARTA_TIMEZONE,
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  }).formatToParts(date);
+  const hour = (parts.find((p) => p.type === 'hour')?.value ?? '00').replace(/^24$/, '00');
+  const minute = parts.find((p) => p.type === 'minute')?.value ?? '00';
+  return `${hour}.${minute}`;
+}
+
+/** Format a Date into 24-hour "10.06.42" live clock format in Asia/Jakarta. */
+export function formatJakartaClockSeconds(input: Date): string {
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: JAKARTA_TIMEZONE,
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: false,
+  }).formatToParts(input);
+  const hour = (parts.find((p) => p.type === 'hour')?.value ?? '00').replace(/^24$/, '00');
+  const minute = parts.find((p) => p.type === 'minute')?.value ?? '00';
+  const second = parts.find((p) => p.type === 'second')?.value ?? '00';
+  return `${hour}.${minute}.${second}`;
+}
+
+/** Return today's YYYY-MM-DD date in Asia/Jakarta. */
+export function getJakartaTodayIso(now: Date = new Date()): string {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: JAKARTA_TIMEZONE,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(now);
+  const y = parts.find((p) => p.type === 'year')?.value ?? '2026';
+  const m = parts.find((p) => p.type === 'month')?.value ?? '01';
+  const d = parts.find((p) => p.type === 'day')?.value ?? '01';
+  return `${y}-${m}-${d}`;
+}
+
+/** Shift a YYYY-MM-DD string by deltaDays using pure UTC calendar math. */
+export function shiftIsoDate(isoDate: string, deltaDays: number): string {
+  const match = DATE_RE.exec(isoDate);
+  if (!match) return isoDate;
+  const utc = new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]) + deltaDays));
+  const y = String(utc.getUTCFullYear()).padStart(4, '0');
+  const m = String(utc.getUTCMonth() + 1).padStart(2, '0');
+  const d = String(utc.getUTCDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+export interface JakartaWeekDay {
+  iso: string;
+  dayOfWeek: number; // 1 = Mon .. 7 = Sun
+  isToday: boolean;
+  label: string;
+}
+
+export interface JakartaWeekRange {
+  mondayIso: string;
+  sundayIso: string;
+  days: JakartaWeekDay[];
+}
+
+/** Build a Monday-start 7-day week containing anchorIso, formatted in Asia/Jakarta. */
+export function getJakartaMondayWeek(
+  anchorIso: string,
+  locale: 'id' | 'en' = 'id',
+  now: Date = new Date()
+): JakartaWeekRange {
+  const todayIso = getJakartaTodayIso(now);
+  const match = DATE_RE.exec(anchorIso);
+  const safeAnchor = match ? anchorIso : todayIso;
+  const [, y, m, d] = DATE_RE.exec(safeAnchor)!;
+  const utcMid = new Date(Date.UTC(Number(y), Number(m) - 1, Number(d)));
+  // JS getUTCDay: 0=Sun..6=Sat -> offset from Monday
+  const jsDay = utcMid.getUTCDay();
+  const daysFromMonday = jsDay === 0 ? 6 : jsDay - 1;
+  const mondayIso = shiftIsoDate(safeAnchor, -daysFromMonday);
+  const sundayIso = shiftIsoDate(mondayIso, 6);
+
+  const days: JakartaWeekDay[] = Array.from({ length: 7 }, (_, i) => {
+    const iso = shiftIsoDate(mondayIso, i);
+    return {
+      iso,
+      dayOfWeek: i + 1,
+      isToday: iso === todayIso,
+      label: formatJakartaDateShort(iso, locale),
+    };
+  });
+
+  return { mondayIso, sundayIso, days };
+}
+
+/** Format remaining duration compactly: "2 j 49 m" (id) or "2 h 49 m" (en). */
+export function formatRemainingDuration(ms: number, locale: 'id' | 'en' = 'id'): string {
+  const clamped = Math.max(0, ms);
+  const totalMinutes = Math.ceil(clamped / 60_000);
+  if (totalMinutes <= 0) return locale === 'en' ? '0 m' : '0 m';
+  const hours = Math.floor(totalMinutes / 60);
+  const mins = totalMinutes % 60;
+  const hUnit = locale === 'en' ? 'h' : 'j';
+  if (hours > 0 && mins > 0) return `${hours} ${hUnit} ${mins} m`;
+  if (hours > 0) return `${hours} ${hUnit}`;
+  return `${mins} m`;
+}
+
+/** Format a countdown ms duration into HH:MM:SS or MM:SS. */
+export function formatCountdownClock(ms: number): string {
+  const totalSec = Math.max(0, Math.floor(ms / 1000));
+  const hours = Math.floor(totalSec / 3600);
+  const minutes = Math.floor((totalSec % 3600) / 60);
+  const seconds = totalSec % 60;
+  const pad = (n: number) => String(n).padStart(2, '0');
+  if (hours > 0) return `${pad(hours)}:${pad(minutes)}:${pad(seconds)}`;
+  return `${pad(minutes)}:${pad(seconds)}`;
+}
+
+/** Compute dynamic live session window, join range, countdown, and phase from current time + start/end. */
+export function computeLiveSessionWindow(
+  session: Pick<
+    LiveClassSession,
+    'scheduledDate' | 'startTime' | 'status' | 'joinWindowOpen' | 'joinUntil' | 'endsAt' | 'classWindowOpen'
+  >,
+  now: Date = new Date(),
+  locale: 'id' | 'en' = 'id'
+): LiveSessionWindowInfo {
+  const rawStatus = session.status as string;
+  const isCancelled = rawStatus === 'cancelled' || rawStatus === 'canceled';
+  const startsAt = parseScheduledStartJakarta(session.scheduledDate, session.startTime);
+  const joinOpensAt = startsAt ? new Date(startsAt.getTime() - 15 * 60_000) : null;
+
+  const parsedJoinUntil = session.joinUntil ? new Date(session.joinUntil) : null;
+  const joinUntil =
+    parsedJoinUntil && !Number.isNaN(parsedJoinUntil.getTime())
+      ? parsedJoinUntil
+      : startsAt
+      ? new Date(startsAt.getTime() + 15 * 60_000)
+      : null;
+
+  const parsedEndsAt = session.endsAt ? new Date(session.endsAt) : null;
+  const endsAt =
+    parsedEndsAt && !Number.isNaN(parsedEndsAt.getTime())
+      ? parsedEndsAt
+      : startsAt
+      ? new Date(startsAt.getTime() + 90 * 60_000)
+      : null;
+
+  const nowMs = now.getTime();
+  const openMs = joinOpensAt?.getTime() ?? null;
+  const joinUntilMs = joinUntil?.getTime() ?? null;
+  const endMs = endsAt?.getTime() ?? null;
+
+  const isCompleted = session.status === 'completed' || (!isCancelled && endMs !== null && nowMs >= endMs);
+  const isBeforeOpen =
+    !isCancelled &&
+    !isCompleted &&
+    (session.status === 'draft' ||
+      session.status === 'scheduled' ||
+      (openMs !== null && nowMs < openMs));
+
+  const withinJoinTime =
+    openMs !== null && joinUntilMs !== null && endMs !== null
+      ? nowMs >= openMs && nowMs <= joinUntilMs && nowMs < endMs
+      : Boolean(session.joinWindowOpen);
+
+  const joinWindowOpen = !isCancelled && !isCompleted && session.status === 'live' && withinJoinTime;
+  const classWindowOpen =
+    !isCancelled &&
+    !isCompleted &&
+    session.status === 'live' &&
+    (endMs !== null ? nowMs >= (openMs ?? 0) && nowMs < endMs : Boolean(session.classWindowOpen ?? session.joinWindowOpen));
+
+  const isAfterJoinClosed = !isCancelled && !isBeforeOpen && !joinWindowOpen;
+  const remainingMs = endMs !== null ? Math.max(0, endMs - nowMs) : 0;
+  const untilOpenMs = openMs !== null ? Math.max(0, openMs - nowMs) : 0;
+  const isClosingSoon = classWindowOpen && remainingMs > 0 && remainingMs <= 10 * 60_000;
+
+  let preClassState: StudentPreClassState = 'tutup';
+  if (isCancelled) {
+    preClassState = 'dibatalkan';
+  } else if (joinWindowOpen) {
+    preClassState = 'checkin';
+  } else if (isBeforeOpen) {
+    preClassState = 'tunggu';
+  } else {
+    preClassState = 'tutup';
+  }
+
+  let displayStatus: LiveSessionDisplayStatus = session.status;
+  if (isCancelled) {
+    displayStatus = 'cancelled';
+  } else if (isCompleted) {
+    displayStatus = 'completed';
+  } else if (session.status === 'live' && classWindowOpen) {
+    displayStatus = 'live';
+  } else if (session.status === 'live' && isBeforeOpen) {
+    displayStatus = 'scheduled';
+  }
+
+  const joinRangeText =
+    joinOpensAt && joinUntil
+      ? `${formatJakartaTime24(joinOpensAt)} – ${formatJakartaTime24(joinUntil)} WIB`
+      : formatJakartaTime24(session.startTime);
+
+  const classRangeText =
+    startsAt && endsAt
+      ? `${formatJakartaTime24(startsAt)} – ${formatJakartaTime24(endsAt)} WIB`
+      : formatJakartaTime24(session.startTime);
+
+  let joinWindowLabel: string;
+  if (isCancelled) {
+    joinWindowLabel = locale === 'en' ? `Cancelled · ${classRangeText}` : `Dibatalkan · ${classRangeText}`;
+  } else if (isCompleted) {
+    joinWindowLabel = locale === 'en' ? `Ended · ${classRangeText}` : `Selesai · ${classRangeText}`;
+  } else if (joinWindowOpen) {
+    joinWindowLabel = locale === 'en' ? `Open · ${joinRangeText}` : `Dibuka · ${joinRangeText}`;
+  } else if (isBeforeOpen && joinOpensAt) {
+    const openTime = formatJakartaTime24(joinOpensAt);
+    joinWindowLabel = locale === 'en' ? `Opens ${openTime} WIB` : `Presensi dibuka ${openTime} WIB`;
+  } else {
+    joinWindowLabel = locale === 'en' ? `Check-in closed · ${joinRangeText}` : `Batas presensi lewat · ${joinRangeText}`;
+  }
+
+  return {
+    startsAt,
+    joinOpensAt,
+    joinUntil,
+    endsAt,
+    joinWindowOpen,
+    classWindowOpen,
+    isCancelled,
+    isCompleted,
+    isBeforeOpen,
+    isAfterJoinClosed,
+    isClosingSoon,
+    remainingMs,
+    untilOpenMs,
+    preClassState,
+    displayStatus,
+    joinRangeText,
+    classRangeText,
+    joinWindowLabel,
+  };
+}
+
+/** Whether an activity element is required to submit the live class. */
+export function isElementRequired(element: ActivityElement): boolean {
+  return !NON_REQUIRED_ELEMENT_TYPES.has(element.type);
+}
+
+/** Whether an activity element has a valid, complete answer. */
+export function isElementAnswered(element: ActivityElement, answer: unknown): boolean {
+  if (!isElementRequired(element)) return false;
+  switch (element.type) {
+    case 'mcq':
+      return (
+        typeof answer === 'number' &&
+        Number.isInteger(answer) &&
+        answer >= 0 &&
+        answer < (element.options?.length ?? 0)
+      );
+    case 'pair_match': {
+      const map = answer as Record<string, unknown> | null;
+      return Boolean(
+        map &&
+          typeof map === 'object' &&
+          !Array.isArray(map) &&
+          element.pairs?.length &&
+          element.pairs.every((pair) => typeof map[pair.left] === 'string' && map[pair.left] !== '')
+      );
+    }
+    case 'sort_list':
+      return Boolean(
+        Array.isArray(answer) &&
+          element.sortItems?.length &&
+          answer.length === element.sortItems.length &&
+          answer.every((item) => Boolean(item))
+      );
+    case 'gap_fill':
+      return Boolean(
+        Array.isArray(answer) &&
+          element.gapAnswers?.length &&
+          element.gapAnswers.every((_, idx) => typeof answer[idx] === 'string' && Boolean((answer[idx] as string).trim()))
+      );
+    case 'read_confirm':
+      return answer === true;
+    default:
+      if (typeof answer === 'string') return Boolean(answer.trim());
+      if (Array.isArray(answer)) return answer.length > 0 && answer.every((item) => item !== '' && item != null);
+      return answer !== undefined && answer !== null;
+  }
+}
+
+export function countActivityProgress(
+  elements: ActivityElement[],
+  answers: Record<string, unknown>,
+  viewedOptionalIds?: ReadonlySet<string>
+): {
+  totalAll: number;
+  doneAll: number;
+  totalRequired: number;
+  doneRequired: number;
+  remainingRequired: number;
+} {
+  let totalRequired = 0;
+  let doneRequired = 0;
+  let doneAll = 0;
+
+  for (const el of elements) {
+    if (isElementRequired(el)) {
+      totalRequired += 1;
+      if (isElementAnswered(el, answers[el.id])) {
+        doneRequired += 1;
+        doneAll += 1;
+      }
+    } else if (viewedOptionalIds?.has(el.id)) {
+      doneAll += 1;
+    }
+  }
+
+  return {
+    totalAll: elements.length,
+    doneAll,
+    totalRequired,
+    doneRequired,
+    remainingRequired: Math.max(0, totalRequired - doneRequired),
+  };
+}
+
+/**
+ * Correct/wrong colours and the Results screen appear ONLY after the class has ended
+ * AND results have been released (scored/feedback available on a completed session).
+ */
+export function isLiveResultsReleased(
+  session: Pick<LiveClassSession, 'status'>,
+  attempt?: Pick<LiveStudentAttempt, 'submittedAt' | 'score' | 'feedback'>
+): boolean {
+  if (session.status !== 'completed') return false;
+  if (!attempt?.submittedAt) return false;
+  return attempt.score !== undefined || Boolean(attempt.feedback);
+}
+
+/**
+ * Resolve German-first instruction + smaller grey Indonesian subtitle underneath.
+ * Lecturer can switch subtitle off per element (`showIndonesianSubtitle === false`)
+ * or per activity (`activityShowSubtitle === false`).
+ */
+export function getElementBilingualCopy(
+  element: Pick<ActivityElement, 'instruction' | 'instructionDe' | 'instructionId' | 'showIndonesianSubtitle'>,
+  activityShowSubtitle = true
+): { german: string; indonesian: string; showSubtitle: boolean } {
+  const german = (element.instructionDe || element.instruction || '').trim();
+  const indonesian = (element.instructionId || element.instruction || '').trim();
+  const subtitleAllowed = activityShowSubtitle && element.showIndonesianSubtitle !== false;
+  const showSubtitle = Boolean(subtitleAllowed && indonesian && indonesian !== german);
+  return { german, indonesian, showSubtitle };
+}
+
+/** Split an MCQ option into German main line + optional Indonesian subtitle (delimited by " — " or " | "). */
+export function splitBilingualOption(option: string): { german: string; indonesian?: string } {
+  const sepMatch = /\s+(?:—|\|)\s+/.exec(option);
+  if (!sepMatch) return { german: option };
+  const idx = sepMatch.index;
+  const german = option.slice(0, idx).trim();
+  const indonesian = option.slice(idx + sepMatch[0].length).trim();
+  if (!german || !indonesian) return { german: option };
+  return { german, indonesian };
+}
+
+/** Evaluate a single element's auto-score for Results review and Per-Kegiatan stats. */
+export function evaluateSingleElement(
+  element: ActivityElement,
+  answer: unknown
+): { earned: number; max: number; isGradable: boolean; isCorrect: boolean | null } {
+  const max = element.points ?? 0;
+  if (max <= 0) {
+    return { earned: 0, max: 0, isGradable: false, isCorrect: null };
+  }
+  const earned = scoreLiveAnswers([element], { [element.id]: answer });
+  const isCorrect =
+    element.type === 'writing' || element.type === 'reflection' || element.type === 'passage'
+      ? null
+      : earned === max;
+  return { earned, max, isGradable: true, isCorrect };
+}
+
+export interface PerActivityStatRow {
+  element: ActivityElement;
+  index: number;
+  required: boolean;
+  completedCount: number;
+  totalStudents: number;
+  averageScore: number | null;
+  maxPoints: number;
+}
+
+/** Aggregate lecturer "Per kegiatan" completion count and average score per element. */
+export function computePerActivityStats(
+  elements: ActivityElement[],
+  attempts: Record<string, LiveStudentAttempt>,
+  totalStudents: number
+): PerActivityStatRow[] {
+  const attemptValues = Object.values(attempts);
+  return elements.map((element, index) => {
+    const required = isElementRequired(element);
+    let completedCount = 0;
+    let scoreSum = 0;
+    let scoredCount = 0;
+
+    for (const att of attemptValues) {
+      const val = att.answers[element.id];
+      const done = required ? isElementAnswered(element, val) : Boolean(att.checkedInAt);
+      if (done) completedCount += 1;
+
+      if (element.points > 0 && isElementAnswered(element, val)) {
+        scoreSum += scoreLiveAnswers([element], { [element.id]: val });
+        scoredCount += 1;
+      }
+    }
+
+    return {
+      element,
+      index,
+      required,
+      completedCount,
+      totalStudents,
+      averageScore: scoredCount > 0 ? Math.round((scoreSum / scoredCount) * 10) / 10 : null,
+      maxPoints: element.points,
+    };
+  });
+}
+
+export type RosterAttendanceBadge = 'not_checked_in' | AttendanceStatus;
+
+/** Derive a student's attendance badge from linked attendance record + live check-in timestamp. */
+export function resolveStudentAttendanceStatus(params: {
+  linkedStatus?: AttendanceStatus;
+  attempt?: LiveStudentAttempt;
+  startsAt: Date | null;
+}): RosterAttendanceBadge {
+  if (params.linkedStatus) return params.linkedStatus;
+  if (!params.attempt) return 'not_checked_in';
+  if (params.startsAt && ISO_TS_RE.test(params.attempt.checkedInAt)) {
+    const checkedMs = Date.parse(params.attempt.checkedInAt);
+    if (Number.isFinite(checkedMs) && checkedMs > params.startsAt.getTime()) {
+      return 'late';
+    }
+  }
+  return 'present';
+}
+
+function escapeCsvCell(value: string | number): string {
+  const text = String(value);
+  if (/[",\r\n]/.test(text)) {
+    return `"${text.replace(/"/g, '""')}"`;
+  }
+  return text;
+}
+
+/** Build an RFC-4180 CSV summary for lecturer "Unduh rekap (CSV)". */
+export function buildLiveClassCsv(params: {
+  session: LiveClassSession;
+  students: StudentProfile[];
+  attendanceMap?: Record<string, AttendanceStatus>;
+  startsAt: Date | null;
+  statusLabels: Record<RosterAttendanceBadge, string>;
+  submissionLabels: { submitted: string; saved: string; notStarted: string };
+  headers: string[];
+}): string {
+  const { session, students, attendanceMap, startsAt, statusLabels, submissionLabels, headers } = params;
+  const totalActivities = session.elements.length;
+  const totalPoints = session.elements.reduce((acc, el) => acc + el.points, 0);
+
+  const rows: string[][] = [headers];
+  for (const stu of students) {
+    const att = session.attempts[stu.id];
+    const badge = resolveStudentAttendanceStatus({
+      linkedStatus: attendanceMap?.[stu.id],
+      attempt: att,
+      startsAt,
+    });
+    const doneCount = att
+      ? session.elements.filter((el) => (isElementRequired(el) ? isElementAnswered(el, att.answers[el.id]) : false))
+          .length
+      : 0;
+    const subState = !att
+      ? submissionLabels.notStarted
+      : att.submittedAt
+      ? submissionLabels.submitted
+      : submissionLabels.saved;
+    const scoreText = att?.score !== undefined ? `${att.score}/${totalPoints}` : '';
+
+    rows.push([
+      stu.nim,
+      stu.name,
+      statusLabels[badge],
+      att ? formatJakartaTime24(att.checkedInAt) : '-',
+      att ? formatJakartaTime24(att.lastSavedAt) : '-',
+      `${doneCount}/${totalActivities}`,
+      subState,
+      scoreText,
+    ]);
+  }
+
+  return '\uFEFF' + rows.map((row) => row.map(escapeCsvCell).join(',')).join('\r\n');
+}

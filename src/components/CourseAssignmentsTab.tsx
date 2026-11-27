@@ -20,6 +20,7 @@ import {
 import { api, generateRequestId, unwrapResult } from '../data/api';
 import { PaperExtractModal } from './grading/GradingModals';
 import { useT, type TKey } from '../i18n';
+import { AnimatedModal } from './motion';
 
 const CATEGORY_KEY: Record<string, TKey> = {
   Assignments: 'courseAsg.category.assignments',
@@ -343,9 +344,12 @@ export const CourseAssignmentsTab: React.FC<{ course: Course }> = ({ course }) =
       )}
 
       {/* Create Assignment + AI Draft Modal */}
-      {createOpen && role === 'dosen' && (
-        <div className="fixed inset-0 top-[var(--impersonation-bar-h)] z-50 bg-[var(--scrim)] backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl shadow-xl max-w-2xl w-full max-h-[90vh] flex flex-col overflow-hidden">
+      <AnimatedModal
+        open={createOpen && role === 'dosen'}
+        onBackdropClick={() => setCreateOpen(false)}
+        scrimClassName="bg-[var(--scrim)] backdrop-blur-xs"
+        panelClassName="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl shadow-xl max-w-2xl w-full max-h-[90vh] flex flex-col overflow-hidden"
+      >
             <div className="px-6 py-4 border-b border-[var(--border-subtle)] flex items-center justify-between">
               <h3 className="text-base font-semibold text-[var(--text-ink)]">{t('courseAsg.newModalTitle')}</h3>
               <button
@@ -542,9 +546,7 @@ export const CourseAssignmentsTab: React.FC<{ course: Course }> = ({ course }) =
                 </button>
               </div>
             </form>
-          </div>
-        </div>
-      )}
+      </AnimatedModal>
 
       {/* Real Paper Extraction & Enrolled Student Match Modal */}
       {role === 'dosen' && (
@@ -567,16 +569,21 @@ export const CourseAssignmentsTab: React.FC<{ course: Course }> = ({ course }) =
       )}
 
       {/* Assignment Insights Modal */}
-      {insightsAsg && role === 'dosen' && (() => {
-        const asgSubs = submissions.filter((s) => s.assignmentId === insightsAsg.id);
-        const submitted = asgSubs.filter((s) => s.status === 'submitted' || s.status === 'graded');
-        const late = asgSubs.filter((s) => s.isLate);
-        const missing = students.length - submitted.length;
-        const rate = students.length ? Math.round((submitted.length / students.length) * 100) : 0;
+      <AnimatedModal
+        open={Boolean(insightsAsg && role === 'dosen')}
+        onBackdropClick={() => setInsightsAsg(null)}
+        scrimClassName="bg-[var(--scrim)] backdrop-blur-xs"
+        panelClassName="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl shadow-xl max-w-md w-full p-6 space-y-4"
+      >
+        {insightsAsg && (() => {
+          const asgSubs = submissions.filter((s) => s.assignmentId === insightsAsg.id);
+          const submitted = asgSubs.filter((s) => s.status === 'submitted' || s.status === 'graded');
+          const late = asgSubs.filter((s) => s.isLate);
+          const missing = students.length - submitted.length;
+          const rate = students.length ? Math.round((submitted.length / students.length) * 100) : 0;
 
-        return (
-          <div className="fixed inset-0 top-[var(--impersonation-bar-h)] z-50 bg-[var(--scrim)] backdrop-blur-xs flex items-center justify-center p-4">
-            <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl shadow-xl max-w-md w-full p-6 space-y-4">
+          return (
+            <>
               <div className="flex items-start justify-between gap-2">
                 <div>
                   <p className="text-xs font-mono text-[var(--brand-text)]">{t('courseAsg.insightsTitle')}</p>
@@ -633,10 +640,10 @@ export const CourseAssignmentsTab: React.FC<{ course: Course }> = ({ course }) =
                   {t('common.close')}
                 </button>
               </div>
-            </div>
-          </div>
-        );
-      })()}
+            </>
+          );
+        })()}
+      </AnimatedModal>
     </div>
   );
 };

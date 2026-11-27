@@ -59,6 +59,14 @@ import {
   computeScoreStats,
   mergeAiFeedback,
 } from '../shared/markedScript';
+import { useIsDesktopLg } from './CourseFilesMobile';
+import {
+  AnimatedAccordion,
+  AnimatedPopover,
+  AnimatedProgressBar,
+  CollapsiblePane,
+  SlidingTabIndicator,
+} from './motion';
 import {
   downloadTextFile,
   formatIsoTimestamp,
@@ -1209,11 +1217,12 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
                     <MoreHorizontal className="w-4 h-4" />
                   </button>
 
-                  {overflowOpen && (
-                    <div
-                      role="menu"
-                      className="absolute right-0 mt-1.5 w-56 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] shadow-xl p-1.5 z-40 text-xs space-y-0.5"
-                    >
+                  <AnimatedPopover
+                    open={overflowOpen}
+                    placement="bottom-right"
+                    role="menu"
+                    className="absolute right-0 mt-1.5 w-56 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] shadow-xl p-1.5 z-40 text-xs space-y-0.5"
+                  >
                       {staleDraftSubmissions.length > 0 && (
                         <button
                           type="button"
@@ -1290,8 +1299,7 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
                           onChange={(e) => setAutoAdvance(e.target.checked)}
                         />
                       </label>
-                    </div>
-                  )}
+                  </AnimatedPopover>
                 </div>
               </>
             )}
@@ -1336,13 +1344,19 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
                   key={p.id}
                   type="button"
                   onClick={() => setMobilePane(p.id)}
-                  className={`py-1.5 rounded-[9px] text-[11.5px] font-semibold transition-all ${
+                  className={`relative py-1.5 rounded-[9px] text-[11.5px] font-semibold transition-colors ${
                     mobilePane === p.id
-                      ? 'bg-[var(--bg-surface)] text-[var(--text-ink)] shadow-xs'
+                      ? 'text-[var(--text-ink)]'
                       : 'text-[var(--text-ink-3)]'
                   }`}
                 >
-                  {p.label}
+                  {mobilePane === p.id && (
+                    <SlidingTabIndicator
+                      layoutId="grading-mobile-pane"
+                      className="bg-[var(--bg-surface)] rounded-[9px] shadow-xs"
+                    />
+                  )}
+                  <span className="relative z-10">{p.label}</span>
                 </button>
               ))}
             </div>
@@ -1350,42 +1364,45 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
         )}
 
         {/* Collapsible Task Instructions Drawer (v1 Lihat Instruksi) */}
-        {showInstructions && activeAssignment && (
-          <div className="px-4 py-3 bg-[var(--bg-canvas)] border-b border-[var(--border-subtle)] text-xs space-y-2 shrink-0">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2 min-w-0">
-                <BookOpen className="w-3.5 h-3.5 text-[var(--brand-text)] shrink-0" />
-                <span className="font-bold text-[var(--text-ink)] truncate">
-                  {t('gradingQueue.instructionsLabel')} {activeAssignment.title}
-                </span>
-                <span className="px-2 py-0.5 rounded-md bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[10.5px] font-mono text-[var(--text-ink-3)]">
-                  {t('gradingQueue.dueMax', { date: activeAssignment.dueDate, time: activeAssignment.dueTime, points: activeAssignment.points })}
-                </span>
+        <AnimatedAccordion open={Boolean(showInstructions && activeAssignment)}>
+          {activeAssignment && (
+            <div className="px-4 py-3 bg-[var(--bg-canvas)] border-b border-[var(--border-subtle)] text-xs space-y-2 shrink-0">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <BookOpen className="w-3.5 h-3.5 text-[var(--brand-text)] shrink-0" />
+                  <span className="font-bold text-[var(--text-ink)] truncate">
+                    {t('gradingQueue.instructionsLabel')} {activeAssignment.title}
+                  </span>
+                  <span className="px-2 py-0.5 rounded-md bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[10.5px] font-mono text-[var(--text-ink-3)]">
+                    {t('gradingQueue.dueMax', { date: activeAssignment.dueDate, time: activeAssignment.dueTime, points: activeAssignment.points })}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowInstructions(false)}
+                  className="p-1 rounded-lg text-[var(--text-ink-3)] hover:bg-[var(--bg-surface-3)]"
+                  aria-label={t('gradingQueue.closeInstructionsAria')}
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
               </div>
-              <button
-                type="button"
-                onClick={() => setShowInstructions(false)}
-                className="p-1 rounded-lg text-[var(--text-ink-3)] hover:bg-[var(--bg-surface-3)]"
-                aria-label={t('gradingQueue.closeInstructionsAria')}
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
+              {activeAssignment.brief && (
+                <p className="text-[var(--text-ink-2)] leading-relaxed">{activeAssignment.brief}</p>
+              )}
+              {activeAssignment.instructions.length > 0 && (
+                <ol className="list-decimal list-inside text-[var(--text-ink-2)] space-y-0.5">
+                  {activeAssignment.instructions.map((step, i) => (
+                    <li key={i}>{step}</li>
+                  ))}
+                </ol>
+              )}
             </div>
-            {activeAssignment.brief && (
-              <p className="text-[var(--text-ink-2)] leading-relaxed">{activeAssignment.brief}</p>
-            )}
-            {activeAssignment.instructions.length > 0 && (
-              <ol className="list-decimal list-inside text-[var(--text-ink-2)] space-y-0.5">
-                {activeAssignment.instructions.map((step, i) => (
-                  <li key={i}>{step}</li>
-                ))}
-              </ol>
-            )}
-          </div>
-        )}
+          )}
+        </AnimatedAccordion>
 
         {/* Wave Progress Banner */}
-        {waveProgress && (
+        <AnimatedAccordion open={Boolean(waveProgress)}>
+          {waveProgress && (
           <div className="px-4 py-2.5 bg-[var(--brand-tint-soft)] border-b border-[var(--brand-action)]/25 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs shrink-0">
             <div className="space-y-1 flex-1 min-w-0">
               <div className="flex items-center justify-between gap-2">
@@ -1395,18 +1412,16 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
                   {waveProgress.failed > 0 ? ` · ${t('gradingQueue.failed')} ${waveProgress.failed}` : ''}
                 </span>
               </div>
-              <div className="h-1.5 w-full rounded-full bg-[var(--bg-surface-3)] overflow-hidden">
-                <div
-                  className="h-full bg-[var(--brand-action)] transition-all"
-                  style={{
-                    width: `${
-                      waveProgress.total > 0
-                        ? Math.round((waveProgress.completed / waveProgress.total) * 100)
-                        : 0
-                    }%`,
-                  }}
-                />
-              </div>
+              <AnimatedProgressBar
+                percent={
+                  waveProgress.total > 0
+                    ? Math.round((waveProgress.completed / waveProgress.total) * 100)
+                    : 0
+                }
+                glow
+                className="h-1.5 w-full rounded-full bg-[var(--bg-surface-3)] overflow-hidden"
+                barClassName="bg-[var(--brand-action)]"
+              />
             </div>
             {waveAbortRef.current ? (
               <button
@@ -1428,7 +1443,8 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
               </button>
             )}
           </div>
-        )}
+          )}
+        </AnimatedAccordion>
 
         {/* Operation Error Strip */}
         {publishError && (
@@ -1457,12 +1473,12 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
             {/* ----------------------------------------------------------
                 LEFT PANE: COLLAPSIBLE PARTICIPANT RAIL (Calm Finder style)
                ---------------------------------------------------------- */}
-            <aside
-              className={`${
-                mobilePane === 'participants' ? 'flex' : 'hidden'
-              } ${
-                showLeftPanel ? 'lg:flex' : 'lg:hidden'
-              } w-full lg:w-[256px] shrink-0 border-r border-[var(--border-subtle)] bg-[var(--bg-surface-2)] flex-col overflow-hidden`}
+            <ResponsiveStudioPane
+              openDesktop={showLeftPanel}
+              openMobile={mobilePane === 'participants'}
+              side="left"
+              widthClass="w-[256px]"
+              className="border-r border-[var(--border-subtle)] bg-[var(--bg-surface-2)]"
             >
               {/* Minimal Progress + Search & Filter */}
               <div className="p-3 border-b border-[var(--border-subtle)] space-y-2.5 shrink-0">
@@ -1477,12 +1493,11 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
                         : `${scoreStats.collectionPct}%`}
                     </span>
                   </div>
-                  <div className="h-1 rounded-full bg-[var(--bg-surface-3)] overflow-hidden">
-                    <div
-                      className="h-full rounded-full bg-[var(--brand-action)] transition-all"
-                      style={{ width: `${scoreStats.collectionPct}%` }}
-                    />
-                  </div>
+                  <AnimatedProgressBar
+                    percent={scoreStats.collectionPct}
+                    className="h-1 rounded-full bg-[var(--bg-surface-3)] overflow-hidden"
+                    barClassName="bg-[var(--brand-action)]"
+                  />
                 </div>
 
                 <div className="relative">
@@ -1646,7 +1661,7 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
                   })
                 )}
               </div>
-            </aside>
+            </ResponsiveStudioPane>
 
             {/* ----------------------------------------------------------
                 CENTER PANE: CALM UNIFIED READING SHEET (Builder style)
@@ -1971,9 +1986,9 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
                               )}
                             </div>
 
-                            {findingsTrayOpen && (
+                            <AnimatedAccordion open={findingsTrayOpen}>
                               <div className="p-3.5 space-y-2">
-                                {manualFormOpen && (
+                                <AnimatedAccordion open={manualFormOpen}>
                                   <form
                                     onSubmit={(e) => void handleAddAnnotationManual(e)}
                                     className="p-3 rounded-xl bg-[var(--bg-surface-2)]/70 border border-[var(--border-subtle)] grid grid-cols-1 sm:grid-cols-12 gap-2"
@@ -2019,7 +2034,7 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
                                       </button>
                                     </div>
                                   </form>
-                                )}
+                                </AnimatedAccordion>
 
                                 {scriptMarks.map((mark) => {
                                   const isSelected = activeMarkId === mark.id;
@@ -2203,7 +2218,7 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
                                       />
                                       {t('gradingQueue.rejectedCount', { count: rejectedAiFindings.length })}
                                     </button>
-                                    {rejectedOpen && (
+                                    <AnimatedAccordion open={rejectedOpen}>
                                       <div className="mt-2 space-y-1.5">
                                         {rejectedAiFindings.map((f) => (
                                           <div
@@ -2229,11 +2244,11 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
                                           </div>
                                         ))}
                                       </div>
-                                    )}
+                                    </AnimatedAccordion>
                                   </div>
                                 )}
                               </div>
-                            )}
+                            </AnimatedAccordion>
                           </section>
                         )}
                       </>
@@ -2252,12 +2267,12 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
             {/* ----------------------------------------------------------
                 RIGHT PANE: COLLAPSIBLE CONTEXTUAL GRADING INSPECTOR
                ---------------------------------------------------------- */}
-            <aside
-              className={`${
-                mobilePane === 'inspector' ? 'flex' : 'hidden'
-              } ${
-                showRightPanel ? 'lg:flex' : 'lg:hidden'
-              } w-full lg:w-[356px] shrink-0 border-l border-[var(--border-subtle)] bg-[var(--bg-surface)] flex-col overflow-hidden`}
+            <ResponsiveStudioPane
+              openDesktop={showRightPanel}
+              openMobile={mobilePane === 'inspector'}
+              side="right"
+              widthClass="w-[356px]"
+              className="border-l border-[var(--border-subtle)] bg-[var(--bg-surface)]"
             >
               {selectedSub &&
               selectedSub.status !== 'not_started' &&
@@ -2322,7 +2337,7 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
                   </p>
                 </div>
               )}
-            </aside>
+            </ResponsiveStudioPane>
           </div>
         )}
 
@@ -2452,5 +2467,34 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
         onClose={() => setPaperModalOpen(false)}
       />
     </div>
+  );
+};
+
+const ResponsiveStudioPane: React.FC<{
+  openDesktop: boolean;
+  openMobile: boolean;
+  side: 'left' | 'right';
+  widthClass: string;
+  className?: string;
+  children: React.ReactNode;
+}> = ({ openDesktop, openMobile, side, widthClass, className = '', children }) => {
+  const isDesktop = useIsDesktopLg();
+  if (isDesktop) {
+    return (
+      <CollapsiblePane
+        open={openDesktop}
+        side={side}
+        className={className}
+        innerClassName={`${widthClass} h-full flex flex-col overflow-hidden`}
+      >
+        {children}
+      </CollapsiblePane>
+    );
+  }
+  if (!openMobile) return null;
+  return (
+    <aside className={`flex w-full shrink-0 flex-col overflow-hidden ${className}`}>
+      {children}
+    </aside>
   );
 };

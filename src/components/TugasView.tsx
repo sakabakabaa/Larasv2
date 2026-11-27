@@ -19,6 +19,7 @@ import { TugasList, type TugasListItem } from './TugasList';
 import { daysUntil } from '../shared/tugasList';
 import { GlobalGradesView } from './GlobalGradesView';
 import { ErrorState, ForbiddenState, LoadingSkeleton } from './states';
+import { AnimatedModal, CountBadgePop, SlidingTabIndicator } from './motion';
 
 interface TugasViewProps {
   initialTab?: 'semua' | 'perlu_dinilai' | 'nilai';
@@ -220,14 +221,22 @@ export const TugasView: React.FC<TugasViewProps> = ({
               role="tab"
               aria-selected={activeTab === 'semua'}
               onClick={() => setActiveTab('semua')}
-              className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-colors whitespace-nowrap ${
+              className={`relative inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-colors whitespace-nowrap ${
                 activeTab === 'semua'
-                  ? 'bg-[var(--brand-action)] text-white'
+                  ? 'text-white'
                   : 'text-[var(--text-ink-2)] hover:text-[var(--text-ink)]'
               }`}
             >
-              <FileText className="w-3.5 h-3.5" />
-              <span>{t('tugas.tabAll', { count: listItems.length })}</span>
+              {activeTab === 'semua' && (
+                <SlidingTabIndicator
+                  layoutId="tugas-view-tab"
+                  className="bg-[var(--brand-action)] rounded-xl"
+                />
+              )}
+              <span className="relative z-10 inline-flex items-center gap-1.5">
+                <FileText className="w-3.5 h-3.5" />
+                <span>{t('tugas.tabAll', { count: listItems.length })}</span>
+              </span>
             </button>
 
             {role === 'dosen' ? (
@@ -236,25 +245,34 @@ export const TugasView: React.FC<TugasViewProps> = ({
                 role="tab"
                 aria-selected={activeTab === 'perlu_dinilai'}
                 onClick={() => setActiveTab('perlu_dinilai')}
-                className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-colors whitespace-nowrap ${
+                className={`relative inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-colors whitespace-nowrap ${
                   activeTab === 'perlu_dinilai'
-                    ? 'bg-[var(--brand-action)] text-white'
+                    ? 'text-white'
                     : 'text-[var(--text-ink-2)] hover:text-[var(--text-ink)]'
                 }`}
               >
-                <ClipboardCheck className="w-3.5 h-3.5" />
-                <span>{t('tugas.group.needsGrading')}</span>
-                {queueTotal > 0 && (
-                  <span
-                    className={`px-1.5 py-0.5 rounded-full text-[10px] font-mono-tabular font-bold ${
-                      activeTab === 'perlu_dinilai'
-                        ? 'bg-white/20 text-white'
-                        : 'bg-[var(--brand-tint)] text-[var(--brand-text)]'
-                    }`}
-                  >
-                    {queueTotal}
-                  </span>
+                {activeTab === 'perlu_dinilai' && (
+                  <SlidingTabIndicator
+                    layoutId="tugas-view-tab"
+                    className="bg-[var(--brand-action)] rounded-xl"
+                  />
                 )}
+                <span className="relative z-10 inline-flex items-center gap-1.5">
+                  <ClipboardCheck className="w-3.5 h-3.5" />
+                  <span>{t('tugas.group.needsGrading')}</span>
+                  {queueTotal > 0 && (
+                    <CountBadgePop
+                      count={queueTotal}
+                      className={`px-1.5 py-0.5 rounded-full text-[10px] font-mono-tabular font-bold ${
+                        activeTab === 'perlu_dinilai'
+                          ? 'bg-white/20 text-white'
+                          : 'bg-[var(--brand-tint)] text-[var(--brand-text)]'
+                      }`}
+                    >
+                      {queueTotal}
+                    </CountBadgePop>
+                  )}
+                </span>
               </button>
             ) : (
               <button
@@ -262,14 +280,22 @@ export const TugasView: React.FC<TugasViewProps> = ({
                 role="tab"
                 aria-selected={activeTab === 'nilai'}
                 onClick={() => setActiveTab('nilai')}
-                className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-colors whitespace-nowrap ${
+                className={`relative inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-colors whitespace-nowrap ${
                   activeTab === 'nilai'
-                    ? 'bg-[var(--brand-action)] text-white'
+                    ? 'text-white'
                     : 'text-[var(--text-ink-2)] hover:text-[var(--text-ink)]'
                 }`}
               >
-                <GraduationCap className="w-3.5 h-3.5" />
-                <span>{t('tugas.gradeSummary')}</span>
+                {activeTab === 'nilai' && (
+                  <SlidingTabIndicator
+                    layoutId="tugas-view-tab"
+                    className="bg-[var(--brand-action)] rounded-xl"
+                  />
+                )}
+                <span className="relative z-10 inline-flex items-center gap-1.5">
+                  <GraduationCap className="w-3.5 h-3.5" />
+                  <span>{t('tugas.gradeSummary')}</span>
+                </span>
               </button>
             )}
           </div>
@@ -337,12 +363,13 @@ export const TugasView: React.FC<TugasViewProps> = ({
       )}
 
       {/* Quick Create Assignment Modal (Dosen) */}
-      {createOpen && role === 'dosen' && (
-        <div className="fixed inset-0 top-[var(--impersonation-bar-h)] z-50 bg-[var(--scrim)] backdrop-blur-xs flex items-center justify-center p-4">
-          <form
-            onSubmit={handleCreateAssignment}
-            className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl max-w-lg w-full p-6 space-y-4 shadow-2xl"
-          >
+      <AnimatedModal
+        open={createOpen && role === 'dosen'}
+        onBackdropClick={() => setCreateOpen(false)}
+        panelClassName="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl max-w-lg w-full p-6 shadow-2xl"
+        ariaLabel={t('tugas.createNew')}
+      >
+          <form onSubmit={handleCreateAssignment} className="space-y-4">
             <div className="flex items-center justify-between">
               <h2 className="text-base font-bold text-[var(--text-ink)]">{t('tugas.createNew')}</h2>
               <button
@@ -469,8 +496,7 @@ export const TugasView: React.FC<TugasViewProps> = ({
               </button>
             </div>
           </form>
-        </div>
-      )}
+      </AnimatedModal>
     </div>
   );
 };

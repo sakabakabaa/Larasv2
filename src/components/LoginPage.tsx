@@ -35,6 +35,7 @@ import {
   formatRetryAfter,
   getErrorCopy,
 } from './states';
+import { AnimatedAccordion, AnimatedPopover, ErrorShake } from './motion';
 
 interface LoginPageProps {
   initialResetToken?: string;
@@ -504,14 +505,16 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialResetToken }) => {
 
             {/* Inline Semantic Error Banner */}
             {error && (
-              <div
-                role="alert"
-                aria-live="assertive"
-                className="flex items-start gap-2.5 p-3.5 bg-[var(--semantic-danger-tint)] border border-[var(--semantic-danger)]/30 rounded-2xl text-[13px] text-[var(--semantic-danger)] leading-snug"
-              >
-                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
-                <span>{error}</span>
-              </div>
+              <ErrorShake triggerKey={error}>
+                <div
+                  role="alert"
+                  aria-live="assertive"
+                  className="flex items-start gap-2.5 p-3.5 bg-[var(--semantic-danger-tint)] border border-[var(--semantic-danger)]/30 rounded-2xl text-[13px] text-[var(--semantic-danger)] leading-snug"
+                >
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+                  <span>{error}</span>
+                </div>
+              </ErrorShake>
             )}
 
             {/* MODE 1: FIRST-RUN WORKSPACE CLAIM */}
@@ -851,7 +854,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialResetToken }) => {
                 />
               </button>
 
-              {quickFillOpen && (
+              <AnimatedAccordion open={quickFillOpen} className="w-full">
                 <div
                   id="demo-account-switcher"
                   className="mt-2 w-full rounded-[20px] bg-[var(--bg-surface)]/80 backdrop-blur-md border border-[var(--border-subtle)] divide-y divide-[var(--border-subtle)] overflow-hidden"
@@ -885,7 +888,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialResetToken }) => {
                     );
                   })}
                 </div>
-              )}
+              </AnimatedAccordion>
             </div>
           )}
         </div>
@@ -986,12 +989,13 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialResetToken }) => {
         </div>
       )}
 
-      {supportOpen && (
-        <section
-          className="fixed bottom-5 right-5 sm:bottom-6 sm:right-6 z-50 w-[390px] max-w-[calc(100vw-2rem)] h-[520px] max-h-[calc(100vh-4rem)] bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl shadow-[0_22px_54px_rgba(15,23,42,0.18)] flex flex-col overflow-hidden"
-          role="dialog"
-          aria-label={t('auth.support.dialogAria')}
-        >
+      <AnimatedPopover
+        open={supportOpen}
+        placement="top-right"
+        role="dialog"
+        ariaLabel={t('auth.support.dialogAria')}
+        className="fixed bottom-5 right-5 sm:bottom-6 sm:right-6 z-50 w-[390px] max-w-[calc(100vw-2rem)] h-[520px] max-h-[calc(100vh-4rem)] bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl shadow-[0_22px_54px_rgba(15,23,42,0.18)] flex flex-col overflow-hidden"
+      >
           {/* Chat Header (matches FloatingChatWidget) */}
           <div className="px-4 py-3 bg-[var(--bg-surface)] border-b border-[var(--border-subtle)] flex items-center justify-between gap-2 shrink-0">
             <div className="min-w-0">
@@ -1240,8 +1244,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialResetToken }) => {
               ) : null}
             </button>
           </form>
-        </section>
-      )}
+      </AnimatedPopover>
     </div>
   );
 };

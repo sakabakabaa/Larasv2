@@ -26,6 +26,7 @@ import {
   Lesson,
   LessonType,
   LiveClassSession,
+  PersonalCalendarEvent,
   QAPost,
   QAReply,
   StudentAILimits,
@@ -42,9 +43,11 @@ import {
   ApiError,
   AuditCategory,
   BatchReleaseItemResult,
+  CourseExamInput,
   ImpersonationSessionInfo,
   ImpersonationStartResponse,
   ImpersonationStopResponse,
+  PersonalEventInput,
   Result,
   StartImpersonationInput,
   StepUpResponse,
@@ -133,6 +136,7 @@ interface WorkspacePayload {
   announcements: Announcement[];
   qaPosts: QAPost[];
   exams: CourseExam[];
+  personalEvents?: PersonalCalendarEvent[];
   students: StudentProfile[];
   remindedKeys: Record<string, boolean>;
 }
@@ -213,6 +217,7 @@ interface LMSContextValue {
   announcements: Announcement[];
   qaPosts: QAPost[];
   exams: CourseExam[];
+  personalEvents: PersonalCalendarEvent[];
   students: StudentProfile[];
   currentStudent: StudentProfile;
   remindedKeys: Record<string, boolean>;
@@ -260,7 +265,20 @@ interface LMSContextValue {
     scheduledDate: string,
     startTime: string
   ) => Promise<LiveClassSession | null>;
-  updateLiveSessionMeta: (sessionId: string, patch: { title?: string }) => Promise<void>;
+  updateLiveSessionMeta: (
+    sessionId: string,
+    patch: { title?: string; scheduledDate?: string; startTime?: string }
+  ) => Promise<boolean>;
+  deleteLiveSession: (sessionId: string) => Promise<boolean>;
+  createPersonalEvent: (input: PersonalEventInput) => Promise<PersonalCalendarEvent | null>;
+  updatePersonalEvent: (
+    eventId: string,
+    patch: Partial<PersonalEventInput>
+  ) => Promise<PersonalCalendarEvent | null>;
+  deletePersonalEvent: (eventId: string) => Promise<boolean>;
+  createCourseExam: (courseId: string, input: CourseExamInput) => Promise<CourseExam | null>;
+  updateCourseExam: (examId: string, patch: Partial<CourseExamInput>) => Promise<CourseExam | null>;
+  deleteCourseExam: (examId: string) => Promise<boolean>;
   updateLiveSessionElements: (
     sessionId: string,
     elements: ActivityElement[],
@@ -555,6 +573,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [announcements, setAnnouncements] = useState<Announcement[]>([]);
   const [qaPosts, setQaPosts] = useState<QAPost[]>([]);
   const [exams, setExams] = useState<CourseExam[]>([]);
+  const [personalEvents, setPersonalEvents] = useState<PersonalCalendarEvent[]>([]);
   const [students, setStudents] = useState<StudentProfile[]>([]);
   const [remindedKeys, setRemindedKeys] = useState<Record<string, boolean>>({});
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
@@ -625,6 +644,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setAnnouncements([]);
     setQaPosts([]);
     setExams([]);
+    setPersonalEvents([]);
     setStudents([]);
     setRemindedKeys({});
     setSupportUnreadCount(0);
@@ -660,6 +680,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setAnnouncements(data.announcements ?? []);
       setQaPosts(data.qaPosts ?? []);
       setExams(data.exams ?? []);
+      setPersonalEvents(data.personalEvents ?? []);
       setStudents(data.students ?? []);
       setRemindedKeys(data.remindedKeys ?? {});
       setSessionExpired(false);
@@ -1672,7 +1693,10 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   );
 
   const updateLiveSessionMeta = useCallback(
-    async (sessionId: string, patch: { title?: string }) => {
+    async (
+      sessionId: string,
+      patch: { title?: string; scheduledDate?: string; startTime?: string }
+    ): Promise<boolean> => {
       const prevSnapshot = liveSessions;
       try {
         const data = unwrapResult(
@@ -1686,16 +1710,160 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             return {
               ...sess,
               title: data.title !== undefined ? data.title : sess.title,
+              scheduledDate:
+                data.scheduledDate !== undefined ? data.scheduledDate : sess.scheduledDate,
+              startTime: data.startTime !== undefined ? data.startTime : sess.startTime,
+              joinWindowLabel:
+                data.joinWindowLabel !== undefined ? data.joinWindowLabel : sess.joinWindowLabel,
+              joinUntil: data.joinUntil !== undefined ? data.joinUntil : sess.joinUntil,
+              endsAt: data.endsAt !== undefined ? data.endsAt : sess.endsAt,
               revision: nextRevision,
             };
           })
         );
+        return true;
       } catch (err) {
         setLiveSessions(prevSnapshot);
         pushToast(formatApiErrorForToast(err, t('lms.toast.liveTitleFailed')), 'error');
+        return false;
       }
     },
     [liveSessions, pushToast, recordLiveSessionSync]
+  );
+
+  const deleteLiveSession = useCallback(
+    async (sessionId: string): Promise<boolean> => {
+      const prevSnapshot = liveSessions;
+      try {
+        unwrapResult(await api.liveClass.delete(sessionId, generateRequestId()));
+        setLiveSessions((prev) => prev.filter((sess) => sess.id !== sessionId));
+        delete liveSessionSyncRef.current[sessionId];
+        pushToast(t('calendar.toast.liveDeleted'), 'info');
+        return true;
+      } catch (err) {
+        setLiveSessions(prevSnapshot);
+        pushToast(formatApiErrorForToast(err, t('calendar.toast.saveFailed')), 'error');
+        return false;
+      }
+    },
+    [liveSessions, pushToast]
+  );
+
+  const createPersonalEvent = useCallback(
+    async (input: PersonalEventInput): Promise<PersonalCalendarEvent | null> => {
+      const prevSnapshot = personalEvents;
+      try {
+        const data = unwrapResult(
+          await api.schedule.createPersonalEvent(input, generateRequestId())
+        );
+        setPersonalEvents((prev) => [
+          ...prev.filter((e) => e.id !== data.event.id),
+          data.event,
+        ]);
+        pushToast(t('calendar.toast.eventCreated', { title: data.event.title }), 'success');
+        return data.event;
+      } catch (err) {
+        setPersonalEvents(prevSnapshot);
+        pushToast(formatApiErrorForToast(err, t('calendar.toast.saveFailed')), 'error');
+        return null;
+      }
+    },
+    [personalEvents, pushToast]
+  );
+
+  const updatePersonalEvent = useCallback(
+    async (
+      eventId: string,
+      patch: Partial<PersonalEventInput>
+    ): Promise<PersonalCalendarEvent | null> => {
+      const prevSnapshot = personalEvents;
+      try {
+        const data = unwrapResult(
+          await api.schedule.updatePersonalEvent(eventId, patch, generateRequestId())
+        );
+        setPersonalEvents((prev) =>
+          prev.map((e) => (e.id === eventId ? data.event : e))
+        );
+        return data.event;
+      } catch (err) {
+        setPersonalEvents(prevSnapshot);
+        pushToast(formatApiErrorForToast(err, t('calendar.toast.saveFailed')), 'error');
+        return null;
+      }
+    },
+    [personalEvents, pushToast]
+  );
+
+  const deletePersonalEvent = useCallback(
+    async (eventId: string): Promise<boolean> => {
+      const prevSnapshot = personalEvents;
+      try {
+        unwrapResult(await api.schedule.deletePersonalEvent(eventId, generateRequestId()));
+        setPersonalEvents((prev) => prev.filter((e) => e.id !== eventId));
+        pushToast(t('calendar.toast.eventDeleted'), 'info');
+        return true;
+      } catch (err) {
+        setPersonalEvents(prevSnapshot);
+        pushToast(formatApiErrorForToast(err, t('calendar.toast.saveFailed')), 'error');
+        return false;
+      }
+    },
+    [personalEvents, pushToast]
+  );
+
+  const createCourseExam = useCallback(
+    async (courseId: string, input: CourseExamInput): Promise<CourseExam | null> => {
+      const prevSnapshot = exams;
+      try {
+        const data = unwrapResult(
+          await api.schedule.createExam(courseId, input, generateRequestId())
+        );
+        setExams((prev) => [...prev.filter((e) => e.id !== data.exam.id), data.exam]);
+        pushToast(t('calendar.toast.examCreated', { title: data.exam.title }), 'success');
+        return data.exam;
+      } catch (err) {
+        setExams(prevSnapshot);
+        pushToast(formatApiErrorForToast(err, t('calendar.toast.saveFailed')), 'error');
+        return null;
+      }
+    },
+    [exams, pushToast]
+  );
+
+  const updateCourseExam = useCallback(
+    async (examId: string, patch: Partial<CourseExamInput>): Promise<CourseExam | null> => {
+      const prevSnapshot = exams;
+      try {
+        const data = unwrapResult(
+          await api.schedule.updateExam(examId, patch, generateRequestId())
+        );
+        setExams((prev) => prev.map((e) => (e.id === examId ? data.exam : e)));
+        pushToast(t('calendar.toast.examUpdated'), 'success');
+        return data.exam;
+      } catch (err) {
+        setExams(prevSnapshot);
+        pushToast(formatApiErrorForToast(err, t('calendar.toast.saveFailed')), 'error');
+        return null;
+      }
+    },
+    [exams, pushToast]
+  );
+
+  const deleteCourseExam = useCallback(
+    async (examId: string): Promise<boolean> => {
+      const prevSnapshot = exams;
+      try {
+        unwrapResult(await api.schedule.deleteExam(examId, generateRequestId()));
+        setExams((prev) => prev.filter((e) => e.id !== examId));
+        pushToast(t('calendar.toast.examDeleted'), 'info');
+        return true;
+      } catch (err) {
+        setExams(prevSnapshot);
+        pushToast(formatApiErrorForToast(err, t('calendar.toast.saveFailed')), 'error');
+        return false;
+      }
+    },
+    [exams, pushToast]
   );
 
   const updateLiveSessionElements = useCallback(
@@ -3096,6 +3264,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     announcements,
     qaPosts,
     exams,
+    personalEvents,
     students,
     currentStudent,
     remindedKeys,
@@ -3125,6 +3294,13 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     createAttendanceSession,
     createLiveSession,
     updateLiveSessionMeta,
+    deleteLiveSession,
+    createPersonalEvent,
+    updatePersonalEvent,
+    deletePersonalEvent,
+    createCourseExam,
+    updateCourseExam,
+    deleteCourseExam,
     updateLiveSessionElements,
     acceptLiveSessionServerVersion,
     restoreLiveSessionVersion,

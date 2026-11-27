@@ -18,8 +18,16 @@ import {
   Users,
 } from 'lucide-react';
 import { LMSProvider, useLMS } from './context/LMSContext';
+import { MotionProvider } from './context/MotionContext';
 import { ThemeProvider } from './context/ThemeContext';
 import { I18nProvider, useT } from './i18n';
+import {
+  AnimatedModal,
+  CountBadgePop,
+  ErrorShake,
+  PageTransition,
+  SlidingTabIndicator,
+} from './components/motion';
 import { ThemeToggle } from './components/ThemeToggle';
 import { LoginPage } from './components/LoginPage';
 import { AccountGuards } from './components/AccountGuards';
@@ -27,6 +35,7 @@ import { Sidebar } from './components/Sidebar';
 import { BreadcrumbBar } from './components/BreadcrumbBar';
 import { HomeDashboard } from './components/HomeDashboard';
 import { CoursesDirectoryView } from './components/CoursesDirectoryView';
+import { CalendarView } from './components/CalendarView';
 import { CourseWorkspace } from './components/CourseWorkspace';
 import { AssignmentDetailView } from './components/AssignmentDetailView';
 import { LiveClassView } from './components/LiveClassView';
@@ -342,12 +351,14 @@ const AppShell: React.FC = () => {
               >
                 <MessageCircle className="w-4 h-4" aria-hidden="true" />
                 {chatUnreadCount > 0 && (
-                  <span
-                    aria-hidden="true"
+                  <CountBadgePop
+                    count={chatUnreadCount}
                     className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-[var(--brand-action)] text-[var(--on-brand)] text-[10px] font-bold font-mono-tabular leading-none inline-flex items-center justify-center shadow-xs"
                   >
-                    {chatUnreadCount > 99 ? '99+' : chatUnreadCount}
-                  </span>
+                    <span aria-hidden="true">
+                      {chatUnreadCount > 99 ? '99+' : chatUnreadCount}
+                    </span>
+                  </CountBadgePop>
                 )}
               </button>
             )}
@@ -360,7 +371,7 @@ const AppShell: React.FC = () => {
           </div>
         </header>
 
-        <main className="flex-1 min-w-0 pb-24 lg:pb-10">
+        <main className={`flex-1 min-w-0 ${route.view === 'jadwal' ? 'pb-20 lg:pb-0 flex flex-col' : 'pb-24 lg:pb-10'}`}>
           <BreadcrumbBar />
           {sessionExpired && route.view !== 'live_class' && (
             <div className="max-w-6xl mx-auto px-5 sm:px-8 pt-3">
@@ -380,6 +391,9 @@ const AppShell: React.FC = () => {
               <OfflineBanner onRetrySync={() => void refreshWorkspace()} />
             </div>
           )}
+          <PageTransition
+            routeKey={`${route.view}:${'courseId' in route ? route.courseId ?? '' : ''}:${'assignmentId' in route ? route.assignmentId ?? '' : ''}:${'sessionId' in route ? route.sessionId ?? '' : ''}:${'userId' in route ? route.userId ?? '' : ''}`}
+          >
           {route.view === 'beranda' &&
             (role === 'admin' ? (
               <AdminOverviewView />
@@ -398,6 +412,14 @@ const AppShell: React.FC = () => {
               </div>
             ) : (
               <CoursesDirectoryView initialShowCalendar={route.showCalendar} />
+            ))}
+          {route.view === 'jadwal' &&
+            (role === 'admin' ? (
+              <div className="max-w-3xl mx-auto px-5 sm:px-8 pt-6">
+                <ForbiddenState onBack={() => navigate({ view: 'beranda' })} />
+              </div>
+            ) : (
+              <CalendarView filterCourseId={route.courseId} />
             ))}
           {route.view === 'course' &&
             (role === 'admin' ? (
@@ -545,94 +567,95 @@ const AppShell: React.FC = () => {
                 <ForbiddenState onBack={() => navigate({ view: 'beranda' })} />
               </div>
             ))}
+          </PageTransition>
         </main>
       </div>
 
-        {reauthOpen && (
-          <div
-            className="fixed inset-0 top-[var(--impersonation-bar-h)] z-50 flex items-center justify-center p-4 bg-[var(--scrim-strong)]"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="reauth-dialog-title"
+        <AnimatedModal
+          open={reauthOpen}
+          onBackdropClick={() => setReauthOpen(false)}
+          ariaLabelledBy="reauth-dialog-title"
+          panelClassName="bento-card w-full max-w-md p-5 bg-[var(--bg-surface)]"
+        >
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (!reauthIdentifier.trim() || !reauthPassword) {
+                setReauthError(t('app.reauth.missingFields'));
+                return;
+              }
+              setReauthBusy(true);
+              setReauthError(null);
+              try {
+                await login(reauthIdentifier.trim(), reauthPassword);
+                setSessionExpired(false);
+                setReauthOpen(false);
+                pushToast(t('app.reauth.restored'), 'success');
+              } catch {
+                setReauthError(t('app.reauth.failed'));
+              } finally {
+                setReauthBusy(false);
+              }
+            }}
+            className="space-y-4"
           >
-            <form
-              onSubmit={async (e) => {
-                e.preventDefault();
-                if (!reauthIdentifier.trim() || !reauthPassword) {
-                  setReauthError(t('app.reauth.missingFields'));
-                  return;
-                }
-                setReauthBusy(true);
-                setReauthError(null);
-                try {
-                  await login(reauthIdentifier.trim(), reauthPassword);
-                  setSessionExpired(false);
-                  setReauthOpen(false);
-                  pushToast(t('app.reauth.restored'), 'success');
-                } catch {
-                  setReauthError(t('app.reauth.failed'));
-                } finally {
-                  setReauthBusy(false);
-                }
-              }}
-              className="bento-card w-full max-w-md p-5 space-y-4 bg-[var(--bg-surface)]"
-            >
-              <div>
-                <h2 id="reauth-dialog-title" className="text-base font-bold text-[var(--text-ink)]">
-                  {t('app.reauth.title')}
-                </h2>
-                <p className="text-xs text-[var(--text-ink-2)] mt-1">
-                  {t('app.reauth.description')}
-                </p>
-              </div>
-              {reauthError && (
+            <div>
+              <h2 id="reauth-dialog-title" className="text-base font-bold text-[var(--text-ink)]">
+                {t('app.reauth.title')}
+              </h2>
+              <p className="text-xs text-[var(--text-ink-2)] mt-1">
+                {t('app.reauth.description')}
+              </p>
+            </div>
+            {reauthError && (
+              <ErrorShake triggerKey={reauthError}>
                 <p role="alert" className="text-xs font-medium text-[var(--semantic-danger)] bg-[var(--semantic-danger-tint)] px-3 py-2 rounded-xl">
                   {reauthError}
                 </p>
-              )}
-              <div className="space-y-3">
-                <div>
-                  <label className="block text-xs font-semibold text-[var(--text-ink-2)] mb-1">
-                    {t('auth.login.identifierLabel')}
-                  </label>
-                  <input
-                    type="text"
-                    value={reauthIdentifier}
-                    onChange={(e) => setReauthIdentifier(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-sm text-[var(--text-ink)]"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-[var(--text-ink-2)] mb-1">
-                    {t('auth.login.passwordLabel')}
-                  </label>
-                  <input
-                    type="password"
-                    value={reauthPassword}
-                    onChange={(e) => setReauthPassword(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-sm text-[var(--text-ink)]"
-                  />
-                </div>
+              </ErrorShake>
+            )}
+            <div className="space-y-3">
+              <div>
+                <label className="block text-xs font-semibold text-[var(--text-ink-2)] mb-1">
+                  {t('auth.login.identifierLabel')}
+                </label>
+                <input
+                  type="text"
+                  value={reauthIdentifier}
+                  onChange={(e) => setReauthIdentifier(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-sm text-[var(--text-ink)]"
+                />
               </div>
-              <div className="flex items-center justify-end gap-2">
-                <button
-                  type="button"
-                  onClick={() => setReauthOpen(false)}
-                  className="px-4 py-2 rounded-xl text-xs font-semibold bg-[var(--bg-surface-2)] text-[var(--text-ink)]"
-                >
-                  {t('common.close')}
-                </button>
-                <button
-                  type="submit"
-                  disabled={reauthBusy}
-                  className="btn-brand px-4 py-2 rounded-xl text-xs font-semibold disabled:opacity-60"
-                >
-                  {reauthBusy ? t('app.reauth.submitting') : t('app.reauth.submit')}
-                </button>
+              <div>
+                <label className="block text-xs font-semibold text-[var(--text-ink-2)] mb-1">
+                  {t('auth.login.passwordLabel')}
+                </label>
+                <input
+                  type="password"
+                  value={reauthPassword}
+                  onChange={(e) => setReauthPassword(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-sm text-[var(--text-ink)]"
+                />
               </div>
-            </form>
-          </div>
-        )}
+            </div>
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setReauthOpen(false)}
+                className="px-4 py-2 rounded-xl text-xs font-semibold bg-[var(--bg-surface-2)] text-[var(--text-ink)]"
+              >
+                {t('common.close')}
+              </button>
+              <button
+                type="submit"
+                disabled={reauthBusy}
+                className="btn-brand px-4 py-2 rounded-xl text-xs font-semibold disabled:opacity-60"
+              >
+                {reauthBusy ? t('app.reauth.submitting') : t('app.reauth.submit')}
+              </button>
+            </div>
+          </form>
+        </AnimatedModal>
 
         {/* Mobile Floating Bottom Pill Nav (< lg) */}
         <nav
@@ -650,13 +673,19 @@ const AppShell: React.FC = () => {
                 aria-current={active ? 'page' : undefined}
                 aria-label={t(tab.labelKey)}
                 title={t(tab.labelKey)}
-                className={`shrink-0 flex items-center justify-center w-11 h-11 rounded-full transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-action)] ${
+                className={`relative tactile-press shrink-0 flex items-center justify-center w-11 h-11 rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-action)] ${
                   active
-                    ? 'btn-brand shadow-sm'
+                    ? 'text-[var(--on-brand)]'
                     : 'text-[var(--text-ink-3)] hover:text-[var(--text-ink)]'
                 }`}
               >
-                <Icon className="w-5 h-5 shrink-0" aria-hidden="true" />
+                {active && (
+                  <SlidingTabIndicator
+                    layoutId="mobile-bottom-nav-pill"
+                    className="rounded-full bg-[var(--brand-action)] shadow-sm"
+                  />
+                )}
+                <Icon className="relative z-10 w-5 h-5 shrink-0" aria-hidden="true" />
               </button>
             );
           })}
@@ -682,17 +711,19 @@ export default function App() {
 
   return (
     <ThemeProvider>
-      <I18nProvider>
-        {isDevThemeRoute ? (
-          <DevThemePage />
-        ) : (
-          <LMSProvider>
-            <ErrorBoundary>
-              <AppShell />
-            </ErrorBoundary>
-          </LMSProvider>
-        )}
-      </I18nProvider>
+      <MotionProvider>
+        <I18nProvider>
+          {isDevThemeRoute ? (
+            <DevThemePage />
+          ) : (
+            <LMSProvider>
+              <ErrorBoundary>
+                <AppShell />
+              </ErrorBoundary>
+            </LMSProvider>
+          )}
+        </I18nProvider>
+      </MotionProvider>
     </ThemeProvider>
   );
 }

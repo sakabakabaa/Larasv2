@@ -37,6 +37,12 @@ import {
   LoadingSkeleton,
   NotFoundState,
 } from './states';
+import {
+  AnimatedAccordion,
+  AnimatedProgressBar,
+  SlidingTabIndicator,
+  StaggerItem,
+} from './motion';
 
 interface HomeDashboardProps {
   focusActive?: boolean;
@@ -534,7 +540,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                     courseId: nextLiveClass.courseId,
                     sessionId: nextLiveClass.id,
                   })
-                : navigate({ view: 'kelas', showCalendar: true }),
+                : navigate({ view: 'jadwal' }),
           },
           {
             id: 'practice',
@@ -1050,69 +1056,75 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
 
         {role === 'dosen' && (
           <div className="grid grid-cols-3 gap-4">
-            <button
-              type="button"
-              onClick={() =>
-                nextLiveClass
-                  ? navigate({ view: 'live_class', courseId: nextLiveClass.courseId, sessionId: nextLiveClass.id })
-                  : navigate({ view: 'kelas', showCalendar: true })
-              }
-              className="bento-card px-4 py-3 flex items-center justify-between gap-3 text-left hover:border-[var(--brand-action)]/40 transition-colors"
-            >
-              <div className="min-w-0">
-                <p className="text-[11px] font-semibold uppercase tracking-wide text-[var(--text-ink-3)]">
-                  {t('homeDash.classToday')}
-                </p>
-                <p className="text-sm font-bold text-[var(--text-ink)] truncate mt-0.5">
-                  {nextLiveClass
-                    ? nextLiveClass.title
-                    : activeLiveSessions.length > 0
-                    ? t('homeDash.sessionsScheduled', { count: activeLiveSessions.length })
-                    : t('homeDash.noClassToday')}
-                </p>
-              </div>
-              <span className="px-2.5 py-1 rounded-full text-[11px] font-semibold bg-[var(--brand-tint)] text-[var(--brand-text)] shrink-0">
-                {nextLiveClass ? t('homeDash.next') : t('homeDash.scheduleBadge')}
-              </span>
-            </button>
+            <StaggerItem index={0}>
+              <button
+                type="button"
+                onClick={() =>
+                  nextLiveClass
+                    ? navigate({ view: 'live_class', courseId: nextLiveClass.courseId, sessionId: nextLiveClass.id })
+                    : navigate({ view: 'jadwal' })
+                }
+                className="w-full bento-card px-4 py-3 flex items-center justify-between gap-3 text-left hover:border-[var(--brand-action)]/40 transition-colors"
+              >
+                <div className="min-w-0">
+                  <p className="text-[11px] font-semibold uppercase tracking-wide text-[var(--text-ink-3)]">
+                    {t('homeDash.classToday')}
+                  </p>
+                  <p className="text-sm font-bold text-[var(--text-ink)] truncate mt-0.5">
+                    {nextLiveClass
+                      ? nextLiveClass.title
+                      : activeLiveSessions.length > 0
+                      ? t('homeDash.sessionsScheduled', { count: activeLiveSessions.length })
+                      : t('homeDash.noClassToday')}
+                  </p>
+                </div>
+                <span className="px-2.5 py-1 rounded-full text-[11px] font-semibold bg-[var(--brand-tint)] text-[var(--brand-text)] shrink-0">
+                  {nextLiveClass ? t('homeDash.next') : t('homeDash.scheduleBadge')}
+                </span>
+              </button>
+            </StaggerItem>
 
-            <button
-              type="button"
-              onClick={() => navigate({ view: 'tugas', tab: 'perlu_dinilai' })}
-              className="bento-card px-4 py-3 flex items-center justify-between gap-3 text-left hover:border-[var(--brand-action)]/40 transition-colors"
-            >
-              <div className="min-w-0">
-                <p className="text-[11px] font-semibold uppercase tracking-wide text-[var(--text-ink-3)]">
-                  {t('homeDash.needsGrading')}
-                </p>
-                <p className="text-sm font-bold text-[var(--text-ink)] truncate mt-0.5">
-                  {t('homeDash.answersWaiting', { count: gradingQueue.length })}
-                </p>
-              </div>
-              <span className="px-2.5 py-1 rounded-full text-[11px] font-mono-tabular font-bold bg-[var(--semantic-warning-tint)] text-[var(--semantic-warning)] shrink-0">
-                {gradingQueue.length}
-              </span>
-            </button>
+            <StaggerItem index={1}>
+              <button
+                type="button"
+                onClick={() => navigate({ view: 'tugas', tab: 'perlu_dinilai' })}
+                className="w-full bento-card px-4 py-3 flex items-center justify-between gap-3 text-left hover:border-[var(--brand-action)]/40 transition-colors"
+              >
+                <div className="min-w-0">
+                  <p className="text-[11px] font-semibold uppercase tracking-wide text-[var(--text-ink-3)]">
+                    {t('homeDash.needsGrading')}
+                  </p>
+                  <p className="text-sm font-bold text-[var(--text-ink)] truncate mt-0.5">
+                    {t('homeDash.answersWaiting', { count: gradingQueue.length })}
+                  </p>
+                </div>
+                <span className="px-2.5 py-1 rounded-full text-[11px] font-mono-tabular font-bold bg-[var(--semantic-warning-tint)] text-[var(--semantic-warning)] shrink-0">
+                  {gradingQueue.length}
+                </span>
+              </button>
+            </StaggerItem>
 
-            <button
-              type="button"
-              onClick={() => setAssistantOpen(true)}
-              className="bento-card px-4 py-3 flex items-center justify-between gap-3 text-left hover:border-[var(--brand-action)]/40 transition-colors"
-            >
-              <div className="min-w-0">
-                <p className="text-[11px] font-semibold uppercase tracking-wide text-[var(--text-ink-3)]">
-                  {t('homeDash.aiDraftsWaiting')}
-                </p>
-                <p className="text-sm font-bold text-[var(--text-ink)] truncate mt-0.5">
-                  {pendingDrafts.length > 0
-                    ? t('homeDash.draftsReady', { count: pendingDrafts.length })
-                    : t('homeDash.openAssistant')}
-                </p>
-              </div>
-              <span className="px-2.5 py-1 rounded-full text-[11px] font-mono-tabular font-bold bg-[var(--brand-tint)] text-[var(--brand-text)] shrink-0">
-                {pendingDrafts.length}
-              </span>
-            </button>
+            <StaggerItem index={2}>
+              <button
+                type="button"
+                onClick={() => setAssistantOpen(true)}
+                className="w-full bento-card px-4 py-3 flex items-center justify-between gap-3 text-left hover:border-[var(--brand-action)]/40 transition-colors"
+              >
+                <div className="min-w-0">
+                  <p className="text-[11px] font-semibold uppercase tracking-wide text-[var(--text-ink-3)]">
+                    {t('homeDash.aiDraftsWaiting')}
+                  </p>
+                  <p className="text-sm font-bold text-[var(--text-ink)] truncate mt-0.5">
+                    {pendingDrafts.length > 0
+                      ? t('homeDash.draftsReady', { count: pendingDrafts.length })
+                      : t('homeDash.openAssistant')}
+                  </p>
+                </div>
+                <span className="px-2.5 py-1 rounded-full text-[11px] font-mono-tabular font-bold bg-[var(--brand-tint)] text-[var(--brand-text)] shrink-0">
+                  {pendingDrafts.length}
+                </span>
+              </button>
+            </StaggerItem>
           </div>
         )}
         <div className="grid grid-cols-12 gap-5 items-stretch">
@@ -1162,12 +1174,12 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
 
                 {/* Anchored bottom progress bar */}
                 <div>
-                  <div className="h-2 rounded-full bg-black/25 overflow-hidden">
-                    <div
-                      className="h-full rounded-full bg-[var(--bg-surface)] transition-all duration-300"
-                      style={{ width: `${heroProgressPct}%` }}
-                    />
-                  </div>
+                  <AnimatedProgressBar
+                    percent={heroProgressPct}
+                    glow
+                    className="h-2 rounded-full bg-black/25 overflow-hidden"
+                    barClassName="bg-[var(--bg-surface)]"
+                  />
                 </div>
               </div>
             </section>
@@ -1221,13 +1233,19 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                         key={tab}
                         type="button"
                         onClick={() => setTaskFilter(tab)}
-                        className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold capitalize transition-colors whitespace-nowrap ${
+                        className={`relative px-2.5 py-1 rounded-lg text-[11px] font-semibold capitalize transition-colors whitespace-nowrap ${
                           active
-                            ? 'bg-[var(--brand-tint)] text-[var(--brand-text)]'
+                            ? 'text-[var(--brand-text)]'
                             : 'text-[var(--text-ink-3)] hover:text-[var(--text-ink)] border border-[var(--border-subtle)]'
                         }`}
                       >
-                        {t(TASK_FILTER_KEY[tab])}
+                        {active && (
+                          <SlidingTabIndicator
+                            layoutId="home-task-filter"
+                            className="rounded-lg bg-[var(--brand-tint)]"
+                          />
+                        )}
+                        <span className="relative z-10">{t(TASK_FILTER_KEY[tab])}</span>
                       </button>
                     );
                   })}
@@ -1291,7 +1309,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
               </div>
 
               <div className="shrink-0 pt-3 border-t border-[var(--border-subtle)] mt-1">
-                {addingTask ? (
+                <AnimatedAccordion open={addingTask}>
                   <form onSubmit={handleCreateTask} className="flex items-center gap-2">
                     <input
                       autoFocus
@@ -1313,7 +1331,8 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                       {t('homeDash.add')}
                     </button>
                   </form>
-                ) : (
+                </AnimatedAccordion>
+                {!addingTask && (
                   <button
                     type="button"
                     onClick={() => setAddingTask(true)}
@@ -1338,7 +1357,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                   </h2>
                   <button
                     type="button"
-                    onClick={() => navigate({ view: 'kelas', showCalendar: true })}
+                    onClick={() => navigate({ view: 'jadwal' })}
                     className="text-xs font-semibold text-[var(--brand-text)] hover:underline"
                   >
                     {t('homeDash.fullCalendar')}

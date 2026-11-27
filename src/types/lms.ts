@@ -485,6 +485,25 @@ export interface CourseExam {
   room: string;
 }
 
+export type PersonalEventCategory = 'study' | 'reminder' | 'meeting';
+
+export interface PersonalCalendarEvent {
+  id: string;
+  ownerUserId: string;
+  courseId: string | null;
+  title: string;
+  category: PersonalEventCategory;
+  eventDate: string; // YYYY-MM-DD
+  startTime: string; // HH:MM (24h)
+  endTime: string; // HH:MM (24h)
+  allDay: boolean;
+  location: string;
+  notes: string;
+  completed: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface Course {
   id: string;
   code: string;
@@ -504,8 +523,11 @@ export interface Course {
   studentAILimits: StudentAILimits;
 }
 
+export type ToastTone = 'success' | 'info' | 'error' | 'milestone';
+
 export interface ToastMessage {
   id: string;
   message: string;
-  tone?: 'success' | 'info' | 'error';
+  tone?: ToastTone;
+  durationMs?: number;
 }

@@ -28,6 +28,7 @@ export type ActiveRoute =
   | { view: 'login'; resetToken?: string }
   | { view: 'beranda' }
   | { view: 'kelas'; showCalendar?: boolean }
+  | { view: 'jadwal'; courseId?: string }
   | {
       view: 'course';
       courseId: string;
@@ -179,7 +180,7 @@ export const COURSE_TAB_REDIRECT_MAP: Record<LegacyCourseTab, CourseTab> = {
 export const ROUTE_REDIRECT_MAP: Record<string, string> = {
   home: 'beranda',
   courses: 'kelas',
-  calendar: 'kelas?view=calendar',
+  calendar: 'jadwal',
   grading: 'tugas?tab=perlu_dinilai',
   grades: 'tugas',
   files: 'berkas',
@@ -253,7 +254,7 @@ export function getSidebarSections(
         collapsible: true,
         items: [
           { id: 'kelas', label: 'Kelas', labelKey: 'nav.item.kelas', route: { view: 'kelas', showCalendar: false } },
-          { id: 'jadwal', label: 'Jadwal', labelKey: 'nav.item.jadwal', route: { view: 'kelas', showCalendar: true } },
+          { id: 'jadwal', label: 'Jadwal', labelKey: 'nav.item.jadwal', route: { view: 'jadwal' } },
           { id: 'tugas', label: 'Tugas', labelKey: 'nav.item.tugas', route: { view: 'tugas', tab: 'semua' }, badgeKey: 'tugas' },
         ],
       },
@@ -292,6 +293,7 @@ export function getSidebarSections(
       collapsible: true,
       items: [
         { id: 'kelas', label: 'Kelas', labelKey: 'nav.item.kelas', route: { view: 'kelas', showCalendar: false }, badgeKey: 'kelas' },
+        { id: 'jadwal', label: 'Jadwal', labelKey: 'nav.item.jadwal', route: { view: 'jadwal' } },
         { id: 'tugas', label: 'Tugas', labelKey: 'nav.item.tugas', route: { view: 'tugas', tab: 'semua' } },
         { id: 'latihan', label: 'Latihan', labelKey: 'nav.item.latihan', route: { view: 'latihan' } },
         { id: 'berkas', label: 'Berkas', labelKey: 'nav.item.berkas', route: { view: 'berkas' } },
@@ -518,7 +520,7 @@ export function resolveRouteRedirect(
         };
       }
       return {
-        route: { view: 'kelas', showCalendar: true },
+        route: { view: 'jadwal' },
         openAssistantPanel: false,
         redirectedFrom: 'calendar',
       };
@@ -657,6 +659,23 @@ export function resolveRouteRedirect(
       };
 
     case 'kelas':
+      if (role === 'admin') {
+        return {
+          route: { view: 'beranda' },
+          openAssistantPanel: false,
+          redirectedFrom: input.view,
+        };
+      }
+      if (input.showCalendar) {
+        return {
+          route: { view: 'jadwal' },
+          openAssistantPanel: false,
+          redirectedFrom: 'kelas:calendar',
+        };
+      }
+      return { route: input, openAssistantPanel: false };
+
+    case 'jadwal':
     case 'assignment':
     case 'berkas':
     case 'latihan':
@@ -767,7 +786,13 @@ export function resolvePathDeepLink(
       role
     );
   }
-  if (head === 'calendar' || head === 'kalender' || head === 'schedule' || head === 'jadwal') {
+  if (head === 'jadwal') {
+    if (second) {
+      return resolveRouteRedirect({ view: 'course', courseId: second, tab: 'jadwal' }, role);
+    }
+    return resolveRouteRedirect({ view: 'jadwal' }, role);
+  }
+  if (head === 'calendar' || head === 'kalender' || head === 'schedule') {
     return resolveRouteRedirect({ view: 'calendar', courseId: second }, role);
   }
   if (head === 'grading' || head === 'penilaian') {

@@ -24,6 +24,8 @@ import {
   LessonType,
   LiveClassSession,
   LiveStudentAttempt,
+  PersonalCalendarEvent,
+  PersonalEventCategory,
   QAPost,
   QAReply,
   StudentAILimits,
@@ -244,6 +246,7 @@ export interface WorkspacePayload {
   announcements: Announcement[];
   qaPosts: QAPost[];
   exams: CourseExam[];
+  personalEvents?: PersonalCalendarEvent[];
   students: StudentProfile[];
   remindedKeys: Record<string, boolean>;
 }
@@ -1276,10 +1279,58 @@ export interface RosterApi {
   ): Promise<Result<{ sessionId: string; studentId: string; status: AttendanceStatus }>>;
 }
 
+export interface PersonalEventInput {
+  title: string;
+  category: PersonalEventCategory;
+  eventDate: string;
+  startTime: string;
+  endTime: string;
+  allDay?: boolean;
+  courseId?: string | null;
+  location?: string;
+  notes?: string;
+  completed?: boolean;
+}
+
+export interface CourseExamInput {
+  title: string;
+  date: string;
+  time: string;
+  room: string;
+}
+
 export interface ScheduleApi {
   getTodayIso(): string;
   listSchedule(params?: PageParams & { courseId?: string }): Promise<Result<PageResult<ScheduleItem>>>;
   listExams(params?: PageParams & { courseId?: string }): Promise<Result<PageResult<CourseExam>>>;
+  listPersonalEvents(): Promise<Result<{ events: PersonalCalendarEvent[] }>>;
+  createPersonalEvent(
+    input: PersonalEventInput,
+    requestId: string
+  ): Promise<Result<{ event: PersonalCalendarEvent }>>;
+  updatePersonalEvent(
+    eventId: string,
+    patch: Partial<PersonalEventInput>,
+    requestId: string
+  ): Promise<Result<{ event: PersonalCalendarEvent }>>;
+  deletePersonalEvent(
+    eventId: string,
+    requestId: string
+  ): Promise<Result<{ deleted: boolean; eventId: string }>>;
+  createExam(
+    courseId: string,
+    input: CourseExamInput,
+    requestId: string
+  ): Promise<Result<{ exam: CourseExam }>>;
+  updateExam(
+    examId: string,
+    patch: Partial<CourseExamInput>,
+    requestId: string
+  ): Promise<Result<{ exam: CourseExam }>>;
+  deleteExam(
+    examId: string,
+    requestId: string
+  ): Promise<Result<{ deleted: boolean; examId: string }>>;
 }
 
 export interface LiveClassApi {
@@ -1291,9 +1342,24 @@ export interface LiveClassApi {
   ): Promise<Result<{ session: LiveClassSession }>>;
   updateMeta(
     sessionId: string,
-    patch: { title?: string },
+    patch: { title?: string; scheduledDate?: string; startTime?: string },
     requestId: string
-  ): Promise<Result<{ sessionId: string; title?: string; revision?: number }>>;
+  ): Promise<
+    Result<{
+      sessionId: string;
+      title?: string;
+      scheduledDate?: string;
+      startTime?: string;
+      joinWindowLabel?: string;
+      joinUntil?: string;
+      endsAt?: string;
+      revision?: number;
+    }>
+  >;
+  delete(
+    sessionId: string,
+    requestId: string
+  ): Promise<Result<{ deleted: boolean; sessionId: string }>>;
   publish(
     sessionId: string,
     status: LiveClassSession['status'],

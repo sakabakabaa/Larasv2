@@ -76,6 +76,13 @@ import * as gradesRepo from './server/repositories/gradesRepo.ts';
 import * as filesRepo from './server/repositories/filesRepo.ts';
 import { computeOutcomeCoverage, diffRpsSections } from './server/rpsDiff.ts';
 import * as liveSessionsRepo from './server/repositories/liveSessionsRepo.ts';
+import * as calendarEventsRepo from './server/repositories/calendarEventsRepo.ts';
+import {
+  isValidIsoDate,
+  parseTimeToMinutes,
+  validateExamInput,
+  validatePersonalEventInput,
+} from './src/shared/calendarLayout.ts';
 import { liveAnswerIssue } from './src/utils/answerCompleteness.ts';
 import * as supportRepo from './server/repositories/supportRepo.ts';
 import * as guestSupportRepo from './server/repositories/guestSupportRepo.ts';
@@ -1227,6 +1234,7 @@ app.get('/api/workspace', requireAuth, async (req: AuthedRequest, res, next) => 
         announcements: [],
         qaPosts: [],
         exams: [],
+        personalEvents: [],
         students: [],
         remindedKeys: {},
       });
@@ -1266,6 +1274,7 @@ app.get('/api/workspace', requireAuth, async (req: AuthedRequest, res, next) => 
       announcements,
       qaPosts,
       exams,
+      personalEvents,
       enrolledStudents,
     ] = await Promise.all([
       coursesRepo.listLessonsForCourses(courseIds, user.id),
@@ -1296,6 +1305,7 @@ app.get('/api/workspace', requireAuth, async (req: AuthedRequest, res, next) => 
       coursesRepo.listAnnouncementsForCourses(courseIds, user.id),
       coursesRepo.listQaPostsForCourses(courseIds),
       coursesRepo.listExamsForCourses(courseIds),
+      calendarEventsRepo.listPersonalEventsForUser(user.id),
       user.role === 'dosen'
         ? enrollmentsRepo.listStudentsForCourses(courseIds)
         : Promise.resolve([user]),
@@ -1339,6 +1349,7 @@ app.get('/api/workspace', requireAuth, async (req: AuthedRequest, res, next) => 
       announcements,
       qaPosts,
       exams,
+      personalEvents,
       students,
       remindedKeys,
     });
@@ -1948,11 +1959,20 @@ app.post('/api/courses/:courseId/live-sessions', requireAuth, requireDosen, asyn
     const timeCheck = validateStringField(startTime, 'startTime', { required: false, maxLen: 40 });
     if (!timeCheck.ok) return res.status(400).json({ error: timeCheck.error });
 
+    const finalDate = dateCheck.value || '2026-11-26';
+    if (!isValidIsoDate(finalDate)) {
+      return res.status(400).json({ error: 'scheduledDate must be a valid YYYY-MM-DD date.' });
+    }
+    const finalTime = timeCheck.value || '10:00 AM';
+    if (parseTimeToMinutes(finalTime) === null) {
+      return res.status(400).json({ error: 'startTime must be a valid time (e.g. 10:00 or 10:00 AM).' });
+    }
+
     const session = await liveSessionsRepo.createLiveSessionRecord({
       courseId,
       title: titleCheck.value || 'New Live Session',
-      scheduledDate: dateCheck.value || '2026-11-26',
-      startTime: timeCheck.value || '10:00 AM',
+      scheduledDate: finalDate,
+      startTime: finalTime,
     });
     res.status(201).json({ session });
   } catch (err) {
@@ -1972,11 +1992,240 @@ app.patch('/api/live-sessions/:sessionId/meta', requireAuth, requireDosen, async
     if (!isPlainObject(req.body)) {
       return res.status(400).json({ error: 'Request body must be a JSON object.' });
     }
-    const { title } = req.body as { title?: unknown };
+    const { title, scheduledDate, startTime } = req.body as {
+      title?: unknown;
+      scheduledDate?: unknown;
+      startTime?: unknown;
+    };
     const titleCheck = validateStringField(title, 'title', { required: false, minLen: 1, maxLen: 200 });
     if (!titleCheck.ok) return res.status(400).json({ error: titleCheck.error });
-    const updated = await liveSessionsRepo.updateLiveSessionMetaRecord(sessionId, { title: titleCheck.value });
-    res.json({ sessionId, title: updated?.title, revision: updated?.updatedAt ? new Date(updated.updatedAt).getTime() : undefined });
+    const dateCheck = validateStringField(scheduledDate, 'scheduledDate', { required: false, maxLen: 40 });
+    if (!dateCheck.ok) return res.status(400).json({ error: dateCheck.error });
+    const timeCheck = validateStringField(startTime, 'startTime', { required: false, maxLen: 40 });
+    if (!timeCheck.ok) return res.status(400).json({ error: timeCheck.error });
+
+    if (dateCheck.value !== undefined && !isValidIsoDate(dateCheck.value)) {
+      return res.status(400).json({ error: 'scheduledDate must be a valid YYYY-MM-DD date.' });
+    }
+    if (timeCheck.value !== undefined && parseTimeToMinutes(timeCheck.value) === null) {
+      return res.status(400).json({ error: 'startTime must be a valid time (e.g. 10:00 or 10:00 AM).' });
+    }
+
+    const updated = await liveSessionsRepo.updateLiveSessionMetaRecord(sessionId, {
+      title: titleCheck.value,
+      scheduledDate: dateCheck.value,
+      startTime: timeCheck.value,
+    });
+    res.json({
+      sessionId,
+      title: updated?.title,
+      scheduledDate: updated?.scheduledDate,
+      startTime: updated?.startTime,
+      joinWindowLabel: updated?.joinWindowLabel,
+      joinUntil: updated?.joinUntil ? updated.joinUntil.toISOString() : undefined,
+      endsAt: updated?.endsAt ? updated.endsAt.toISOString() : undefined,
+      revision: updated?.updatedAt ? new Date(updated.updatedAt).getTime() : undefined,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.delete('/api/live-sessions/:sessionId', requireAuth, requireDosen, async (req: AuthedRequest, res, next) => {
+  try {
+    const sessionId = String(req.params.sessionId);
+    const sess = await liveSessionsRepo.findLiveSessionById(sessionId);
+    if (!sess) return res.status(404).json({ error: 'Live session not found.' });
+
+    const check = await assertLecturerOwnsCourse(req.authUser!, sess.courseId);
+    if (!check.ok) return res.status(check.status).json({ error: check.error });
+
+    await liveSessionsRepo.deleteLiveSessionRecord(sessionId);
+    res.json({ deleted: true, sessionId });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// ==========================================
+// 5B. COURSE EXAMS & PERSONAL CALENDAR EVENTS (JADWAL)
+// ==========================================
+app.post('/api/courses/:courseId/exams', requireAuth, requireDosen, async (req: AuthedRequest, res, next) => {
+  try {
+    const courseId = String(req.params.courseId);
+    const check = await assertLecturerOwnsCourse(req.authUser!, courseId);
+    if (!check.ok) return res.status(check.status).json({ error: check.error });
+
+    if (!isPlainObject(req.body)) {
+      return res.status(400).json({ error: 'Request body must be a JSON object.' });
+    }
+    const { title, date, time, room } = req.body as {
+      title?: unknown;
+      date?: unknown;
+      time?: unknown;
+      room?: unknown;
+    };
+    const validated = validateExamInput({ title, date, time, room });
+    if (!validated.ok) return res.status(400).json({ error: validated.error });
+
+    const exam = await coursesRepo.createExamRecord({
+      courseId,
+      ...validated.data,
+    });
+    res.status(201).json({ exam });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.patch('/api/exams/:examId', requireAuth, requireDosen, async (req: AuthedRequest, res, next) => {
+  try {
+    const examId = String(req.params.examId);
+    const existing = await coursesRepo.findExamById(examId);
+    if (!existing) return res.status(404).json({ error: 'Exam not found.' });
+
+    const check = await assertLecturerOwnsCourse(req.authUser!, existing.courseId);
+    if (!check.ok) return res.status(check.status).json({ error: check.error });
+
+    if (!isPlainObject(req.body)) {
+      return res.status(400).json({ error: 'Request body must be a JSON object.' });
+    }
+    const body = req.body as { title?: unknown; date?: unknown; time?: unknown; room?: unknown };
+    const validated = validateExamInput({
+      title: body.title !== undefined ? body.title : existing.title,
+      date: body.date !== undefined ? body.date : existing.date,
+      time: body.time !== undefined ? body.time : existing.time,
+      room: body.room !== undefined ? body.room : existing.room,
+    });
+    if (!validated.ok) return res.status(400).json({ error: validated.error });
+
+    const updated = await coursesRepo.updateExamRecord(examId, validated.data);
+    res.json({ exam: updated });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.delete('/api/exams/:examId', requireAuth, requireDosen, async (req: AuthedRequest, res, next) => {
+  try {
+    const examId = String(req.params.examId);
+    const existing = await coursesRepo.findExamById(examId);
+    if (!existing) return res.status(404).json({ error: 'Exam not found.' });
+
+    const check = await assertLecturerOwnsCourse(req.authUser!, existing.courseId);
+    if (!check.ok) return res.status(check.status).json({ error: check.error });
+
+    await coursesRepo.deleteExamRecord(examId);
+    res.json({ deleted: true, examId });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.get('/api/calendar/events', requireAuth, async (req: AuthedRequest, res, next) => {
+  try {
+    const user = req.authUser!;
+    if (user.role !== 'dosen' && user.role !== 'mahasiswa') {
+      return res.status(403).json({ error: 'Calendar events are only available for lecturers and students.' });
+    }
+    const events = await calendarEventsRepo.listPersonalEventsForUser(user.id);
+    res.json({ events });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.post('/api/calendar/events', requireAuth, async (req: AuthedRequest, res, next) => {
+  try {
+    const user = req.authUser!;
+    if (user.role !== 'dosen' && user.role !== 'mahasiswa') {
+      return res.status(403).json({ error: 'Calendar events are only available for lecturers and students.' });
+    }
+    if (!isPlainObject(req.body)) {
+      return res.status(400).json({ error: 'Request body must be a JSON object.' });
+    }
+    const validated = validatePersonalEventInput(req.body);
+    if (!validated.ok) return res.status(400).json({ error: validated.error });
+
+    if (validated.data.courseId) {
+      const courseAccess = await assertUserCanAccessCourse(user, validated.data.courseId);
+      if (!courseAccess.ok) {
+        return res.status(courseAccess.status).json({ error: courseAccess.error });
+      }
+    }
+
+    const event = await calendarEventsRepo.createPersonalEventRecord({
+      ownerUserId: user.id,
+      ...validated.data,
+    });
+    res.status(201).json({ event });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.patch('/api/calendar/events/:eventId', requireAuth, async (req: AuthedRequest, res, next) => {
+  try {
+    const user = req.authUser!;
+    if (user.role !== 'dosen' && user.role !== 'mahasiswa') {
+      return res.status(403).json({ error: 'Calendar events are only available for lecturers and students.' });
+    }
+    const eventId = String(req.params.eventId);
+    const existing = await calendarEventsRepo.findPersonalEventById(eventId);
+    if (!existing) return res.status(404).json({ error: 'Calendar event not found.' });
+    if (existing.ownerUserId !== user.id) {
+      return res.status(403).json({ error: 'You do not have permission to edit this calendar event.' });
+    }
+
+    if (!isPlainObject(req.body)) {
+      return res.status(400).json({ error: 'Request body must be a JSON object.' });
+    }
+    const body = req.body as Record<string, unknown>;
+    const mergedInput = {
+      title: body.title !== undefined ? body.title : existing.title,
+      category: body.category !== undefined ? body.category : existing.category,
+      eventDate: body.eventDate !== undefined ? body.eventDate : existing.eventDate,
+      startTime: body.startTime !== undefined ? body.startTime : existing.startTime,
+      endTime: body.endTime !== undefined ? body.endTime : existing.endTime,
+      allDay: body.allDay !== undefined ? body.allDay : existing.allDay,
+      courseId: body.courseId !== undefined ? body.courseId : existing.courseId,
+      location: body.location !== undefined ? body.location : existing.location,
+      notes: body.notes !== undefined ? body.notes : existing.notes,
+      completed: body.completed !== undefined ? body.completed : existing.completed,
+    };
+
+    const validated = validatePersonalEventInput(mergedInput);
+    if (!validated.ok) return res.status(400).json({ error: validated.error });
+
+    if (validated.data.courseId) {
+      const courseAccess = await assertUserCanAccessCourse(user, validated.data.courseId);
+      if (!courseAccess.ok) {
+        return res.status(courseAccess.status).json({ error: courseAccess.error });
+      }
+    }
+
+    const updated = await calendarEventsRepo.updatePersonalEventRecord(eventId, validated.data);
+    res.json({ event: updated });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.delete('/api/calendar/events/:eventId', requireAuth, async (req: AuthedRequest, res, next) => {
+  try {
+    const user = req.authUser!;
+    if (user.role !== 'dosen' && user.role !== 'mahasiswa') {
+      return res.status(403).json({ error: 'Calendar events are only available for lecturers and students.' });
+    }
+    const eventId = String(req.params.eventId);
+    const existing = await calendarEventsRepo.findPersonalEventById(eventId);
+    if (!existing) return res.status(404).json({ error: 'Calendar event not found.' });
+    if (existing.ownerUserId !== user.id) {
+      return res.status(403).json({ error: 'You do not have permission to delete this calendar event.' });
+    }
+
+    await calendarEventsRepo.deletePersonalEventRecord(eventId);
+    res.json({ deleted: true, eventId });
   } catch (err) {
     next(err);
   }
@@ -7108,6 +7357,7 @@ async function startServer() {
 
   const PORT = process.env.NODE_ENV === 'production' ? Number(process.env.PORT) || 3000 : 3000;
   const distDir = path.resolve(__dirname, 'dist');
+  const httpServer = http.createServer(app);
 
   if (process.env.NODE_ENV === 'production' && fs.existsSync(distDir)) {
     app.use(express.static(distDir));
@@ -7116,14 +7366,18 @@ async function startServer() {
     });
   } else {
     const { createServer: createViteServer } = await import('vite');
+    const disableHmr = process.env.DISABLE_HMR === 'true';
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        hmr: !disableHmr,
+        ws: { server: httpServer },
+      },
       appType: 'spa',
     });
     app.use(vite.middlewares);
   }
 
-  const httpServer = http.createServer(app);
   const wss = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024 });
 
   httpServer.on('upgrade', (req, socket, head) => {

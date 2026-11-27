@@ -6,6 +6,7 @@ import { Course, GradeReleaseAction, Submission } from '../types/lms';
 import { formatIsoTimestamp, getEffectiveScore, percentToLetter } from '../utils/formatters';
 import { ErrorState } from './states';
 import { useT, type TKey } from '../i18n';
+import { AnimatedModal } from './motion';
 
 const RELEASE_ACTION_KEY: Record<GradeReleaseAction, TKey> = {
   publish: 'courseGrades.release.publish',
@@ -379,9 +380,14 @@ export const CourseGradesTab: React.FC<{ course: Course }> = ({ course }) => {
       </section>
 
       {/* Manual Override Modal */}
-      {overrideTarget && (
-        <div className="fixed inset-0 top-[var(--impersonation-bar-h)] z-50 bg-[var(--scrim)] backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl shadow-xl max-w-md w-full p-5 space-y-4">
+      <AnimatedModal
+        open={Boolean(overrideTarget)}
+        onBackdropClick={() => setOverrideTarget(null)}
+        scrimClassName="bg-[var(--scrim)] backdrop-blur-xs"
+        panelClassName="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl shadow-xl max-w-md w-full p-5 space-y-4"
+      >
+        {overrideTarget && (
+          <>
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-semibold text-[var(--text-ink)]">{t('courseGrades.overrideHeading')}</h3>
               <button
@@ -436,9 +442,9 @@ export const CourseGradesTab: React.FC<{ course: Course }> = ({ course }) => {
                 </button>
               </div>
             </form>
-          </div>
-        </div>
-      )}
+          </>
+        )}
+      </AnimatedModal>
     </div>
   );
 };

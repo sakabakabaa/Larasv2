@@ -279,6 +279,35 @@ export const courseExams = pgTable(
   (table) => [index('course_exams_course_id_idx').on(table.courseId)]
 );
 
+export const personalCalendarEvents = pgTable(
+  'personal_calendar_events',
+  {
+    id: text('id').primaryKey(),
+    ownerUserId: text('owner_user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    courseId: text('course_id').references(() => courses.id, { onDelete: 'set null' }),
+    title: text('title').notNull(),
+    category: text('category').notNull().default('study'),
+    eventDate: text('event_date').notNull(),
+    startTime: text('start_time').notNull(),
+    endTime: text('end_time').notNull(),
+    allDay: boolean('all_day').notNull().default(false),
+    location: text('location').notNull().default(''),
+    notes: text('notes').notNull().default(''),
+    completed: boolean('completed').notNull().default(false),
+    ...timestamps,
+  },
+  (table) => [
+    index('personal_calendar_events_owner_idx').on(table.ownerUserId),
+    index('personal_calendar_events_owner_date_idx').on(table.ownerUserId, table.eventDate),
+    check(
+      'personal_calendar_events_category_check',
+      sql`${table.category} IN ('study', 'reminder', 'meeting')`
+    ),
+  ]
+);
+
 export const lessons = pgTable(
   'lessons',
   {

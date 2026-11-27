@@ -31,6 +31,7 @@ import {
 import { EmptyState, ErrorState, ForbiddenState, LoadingSkeleton } from '../states';
 import { StartImpersonationDialog } from './ImpersonationDialogs';
 import { RosterManagerPanel } from './RosterManagerPanel';
+import { SlidingTabIndicator } from '../motion';
 
 const ROLE_LABEL_KEYS: Readonly<Record<string, TranslationKey>> = {
   mahasiswa: 'auth.role.student',
@@ -197,26 +198,38 @@ export const AdminUsersView: React.FC = () => {
             role="tab"
             aria-selected={tab === 'directory'}
             onClick={() => setTab('directory')}
-            className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+            className={`relative px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
               tab === 'directory'
-                ? 'bg-[var(--brand-action)] text-[var(--on-brand)]'
+                ? 'text-[var(--on-brand)]'
                 : 'text-[var(--text-ink-2)] hover:text-[var(--text-ink)]'
             }`}
           >
-            {t('adminUsers.tabs.directory')}
+            {tab === 'directory' && (
+              <SlidingTabIndicator
+                layoutId="admin-users-tab"
+                className="rounded-lg bg-[var(--brand-action)]"
+              />
+            )}
+            <span className="relative z-10">{t('adminUsers.tabs.directory')}</span>
           </button>
           <button
             type="button"
             role="tab"
             aria-selected={tab === 'roster'}
             onClick={() => setTab('roster')}
-            className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+            className={`relative px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
               tab === 'roster'
-                ? 'bg-[var(--brand-action)] text-[var(--on-brand)]'
+                ? 'text-[var(--on-brand)]'
                 : 'text-[var(--text-ink-2)] hover:text-[var(--text-ink)]'
             }`}
           >
-            {t('adminUsers.tabs.roster')}
+            {tab === 'roster' && (
+              <SlidingTabIndicator
+                layoutId="admin-users-tab"
+                className="rounded-lg bg-[var(--brand-action)]"
+              />
+            )}
+            <span className="relative z-10">{t('adminUsers.tabs.roster')}</span>
           </button>
         </div>
       </header>

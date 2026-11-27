@@ -29,6 +29,7 @@ import {
 } from '../../shared/adminCrm';
 import { useI18n, type TranslationKey } from '../../i18n';
 import { EmptyState, ErrorState, ForbiddenState, LoadingSkeleton } from '../states';
+import { AnimatedPopover } from '../motion';
 import {
   AdminAccountActionDialog,
   AdminAccountActionType,
@@ -272,12 +273,13 @@ export const AdminUser360View: React.FC<AdminUser360ViewProps> = ({ userId }) =>
                     <span>{t('adminUser360.accountMenu.button')}</span>
                   </button>
 
-                  {menuOpen && (
-                    <div
-                      role="menu"
-                      aria-label={t('adminUser360.accountMenu.aria', { name: data.profile.name })}
-                      className="absolute right-0 top-full mt-1.5 z-40 w-56 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] shadow-xl py-1.5"
-                    >
+                  <AnimatedPopover
+                    open={menuOpen}
+                    placement="bottom-right"
+                    role="menu"
+                    ariaLabel={t('adminUser360.accountMenu.aria', { name: data.profile.name })}
+                    className="absolute right-0 top-full mt-1.5 z-40 w-56 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] shadow-xl py-1.5"
+                  >
                       <button
                         type="button"
                         role="menuitem"
@@ -342,8 +344,7 @@ export const AdminUser360View: React.FC<AdminUser360ViewProps> = ({ userId }) =>
                           <span>{t('adminUser360.accountMenu.deactivate')}</span>
                         </button>
                       )}
-                    </div>
-                  )}
+                  </AnimatedPopover>
                 </div>
               )}
             </div>

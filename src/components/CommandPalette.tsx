@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { BookOpen, ClipboardList, Radio, Search, Users, X } from 'lucide-react';
 import { useLMS } from '../context/LMSContext';
 import { useT, type TKey } from '../i18n';
+import { AnimatedModal } from './motion';
 
 type SearchKind = 'navigation' | 'course' | 'liveClass' | 'assignment' | 'lesson' | 'student';
 
@@ -81,7 +82,7 @@ export const CommandPalette: React.FC = () => {
         ? [
             { id: 'nav-beranda', label: t('nav.item.beranda'), meta: t('palette.meta.homeToday'), onSelect: () => navigate({ view: 'beranda' }) },
             { id: 'nav-kelas', label: t('nav.item.kelas'), meta: t('palette.meta.courses'), onSelect: () => navigate({ view: 'kelas' }) },
-            { id: 'nav-kalender', label: t('palette.item.calendar'), meta: t('palette.meta.calendarAll'), onSelect: () => navigate({ view: 'kelas', showCalendar: true }) },
+            { id: 'nav-kalender', label: t('palette.item.calendar'), meta: t('palette.meta.calendarAll'), onSelect: () => navigate({ view: 'jadwal' }) },
             { id: 'nav-tugas', label: t('nav.item.tugas'), meta: t('palette.meta.assignmentsAll'), onSelect: () => navigate({ view: 'tugas' }) },
             { id: 'nav-nilai', label: t('nav.item.perluDinilai'), meta: t('palette.meta.needsGrading'), onSelect: () => navigate({ view: 'tugas', tab: 'perlu_dinilai' }) },
             { id: 'nav-berkas', label: t('nav.item.berkas'), meta: t('palette.meta.files'), onSelect: () => navigate({ view: 'berkas' }) },
@@ -91,7 +92,7 @@ export const CommandPalette: React.FC = () => {
         : [
             { id: 'nav-beranda', label: t('nav.item.beranda'), meta: t('palette.meta.homeToday'), onSelect: () => navigate({ view: 'beranda' }) },
             { id: 'nav-kelas', label: t('nav.item.kelas'), meta: t('palette.meta.courses'), onSelect: () => navigate({ view: 'kelas' }) },
-            { id: 'nav-kalender', label: t('palette.item.calendar'), meta: t('palette.meta.calendarAll'), onSelect: () => navigate({ view: 'kelas', showCalendar: true }) },
+            { id: 'nav-kalender', label: t('palette.item.calendar'), meta: t('palette.meta.calendarAll'), onSelect: () => navigate({ view: 'jadwal' }) },
             { id: 'nav-tugas', label: t('nav.item.tugas'), meta: t('palette.meta.assignmentsAll'), onSelect: () => navigate({ view: 'tugas' }) },
             { id: 'nav-latihan', label: t('nav.item.latihan'), meta: t('palette.meta.practice'), onSelect: () => navigate({ view: 'latihan' }) },
             { id: 'nav-berkas', label: t('nav.item.berkas'), meta: t('palette.meta.files'), onSelect: () => navigate({ view: 'berkas' }) },
@@ -178,8 +179,6 @@ export const CommandPalette: React.FC = () => {
     return out.slice(0, 12);
   }, [query, courses, liveSessions, assignments, lessons, students, role, navigate, setAssistantOpen, t]);
 
-  if (!searchOpen) return null;
-
   const iconFor = (kind: SearchKind) => {
     if (kind === 'course' || kind === 'navigation') return <BookOpen className="w-4 h-4 text-[var(--brand-text)] shrink-0" />;
     if (kind === 'liveClass') return <Radio className="w-4 h-4 text-[var(--semantic-success)] shrink-0" />;
@@ -188,14 +187,14 @@ export const CommandPalette: React.FC = () => {
   };
 
   return (
-    <div
-      className="fixed inset-0 top-[var(--impersonation-bar-h)] z-50 bg-black/50 backdrop-blur-xs flex items-start justify-center pt-[12vh] px-4"
-      onClick={() => setSearchOpen(false)}
+    <AnimatedModal
+      open={searchOpen}
+      onBackdropClick={() => setSearchOpen(false)}
+      ariaLabel={role === 'admin' ? t('palette.placeholderAdmin') : t('palette.placeholder')}
+      scrimClassName="bg-[var(--scrim-strong)] backdrop-blur-xs"
+      containerClassName="fixed inset-0 top-[var(--impersonation-bar-h)] z-50 flex items-start justify-center pt-[12vh] px-4"
+      panelClassName="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl shadow-2xl max-w-xl w-full overflow-hidden"
     >
-      <div
-        className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl shadow-2xl max-w-xl w-full overflow-hidden"
-        onClick={(e) => e.stopPropagation()}
-      >
         <div className="px-4 py-3 border-b border-[var(--border-subtle)] flex items-center gap-3">
           <Search className="w-4 h-4 text-[var(--brand-text)] shrink-0" />
           <input
@@ -258,7 +257,6 @@ export const CommandPalette: React.FC = () => {
             ))
           )}
         </div>
-      </div>
-    </div>
+    </AnimatedModal>
   );
 };

@@ -1,7 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
-  CheckCircle2,
   ClipboardCheck,
   Clock,
   Download,
@@ -25,6 +24,7 @@ import {
 } from '../utils/formatters';
 import { VisualBlocksRenderer } from './VisualBlocksRenderer';
 import { ForbiddenState } from './states';
+import { MilestoneCheckBurst, SlidingTabIndicator } from './motion';
 
 /** Revision modes are stored enum values; the UI shows translated labels for them. */
 const SUBMISSION_MODE_KEY: Record<string, TKey> = {
@@ -331,7 +331,7 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
                     </span>
                   </p>
                 </div>
-                <CheckCircle2 className="w-7 h-7 text-[var(--semantic-success)]" />
+                <MilestoneCheckBurst size={28} />
               </div>
 
               {submission.feedback && (
@@ -449,11 +449,17 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
                     key={m.id}
                     type="button"
                     onClick={() => setMode(m.id)}
-                    className={`py-1.5 rounded-md text-xs font-medium transition-colors ${
-                      mode === m.id ? 'bg-[var(--bg-surface)] text-[var(--text-ink)] shadow-xs' : 'text-[var(--text-ink-2)] hover:text-[var(--text-ink)]'
+                    className={`relative py-1.5 rounded-md text-xs font-medium transition-colors ${
+                      mode === m.id ? 'text-[var(--text-ink)]' : 'text-[var(--text-ink-2)] hover:text-[var(--text-ink)]'
                     }`}
                   >
-                    {t(m.labelKey)}
+                    {mode === m.id && (
+                      <SlidingTabIndicator
+                        layoutId="assignment-submit-mode"
+                        className="rounded-md bg-[var(--bg-surface)] shadow-xs"
+                      />
+                    )}
+                    <span className="relative z-10">{t(m.labelKey)}</span>
                   </button>
                 ))}
               </div>

@@ -36,7 +36,22 @@ export function createMockLiveClassApi(store: MockStore): LiveClassApi {
         const sess = store.workspace.liveSessions.find((s) => s.id === sessionId);
         if (!sess) throw new ApiError({ code: 'NOT_FOUND', status: 404, message: 'Live session not found.' });
         if (patch.title !== undefined) sess.title = patch.title;
-        return { sessionId, title: sess.title };
+        if (patch.scheduledDate !== undefined) sess.scheduledDate = patch.scheduledDate;
+        if (patch.startTime !== undefined) sess.startTime = patch.startTime;
+        return {
+          sessionId,
+          title: sess.title,
+          scheduledDate: sess.scheduledDate,
+          startTime: sess.startTime,
+        };
+      });
+    },
+    delete(sessionId, requestId) {
+      return store.runMutation('liveClass.delete', requestId, () => {
+        const sess = store.workspace.liveSessions.find((s) => s.id === sessionId);
+        if (!sess) throw new ApiError({ code: 'NOT_FOUND', status: 404, message: 'Live session not found.' });
+        store.workspace.liveSessions = store.workspace.liveSessions.filter((s) => s.id !== sessionId);
+        return { deleted: true, sessionId };
       });
     },
     publish(sessionId, status, requestId) {

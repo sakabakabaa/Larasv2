@@ -27,6 +27,12 @@ import { percentToLetter } from '../../utils/formatters';
 import { useT } from '../../i18n';
 import { AiDraftReviewPanel } from './AiDraftReviewPanel';
 import { GradeHistoryPanel } from './GradeHistoryPanel';
+import {
+  AnimatedAccordion,
+  AnimatedProgressBar,
+  CountBadgePop,
+  SlidingTabIndicator,
+} from '../motion';
 
 export type GradingInspectorTab = 'grade' | 'ai_draft' | 'history';
 
@@ -209,19 +215,30 @@ export const GradingInspector: React.FC<GradingInspectorProps> = ({
                 role="tab"
                 aria-selected={active}
                 onClick={() => onTabChange(tab.id)}
-                className={`inline-flex items-center justify-center gap-1.5 py-1.5 rounded-[9px] text-[11.5px] font-semibold transition-all whitespace-nowrap ${
+                className={`relative inline-flex items-center justify-center gap-1.5 py-1.5 rounded-[9px] text-[11.5px] font-semibold transition-colors whitespace-nowrap ${
                   active
-                    ? 'bg-[var(--bg-surface)] text-[var(--text-ink)] shadow-2xs'
+                    ? 'text-[var(--text-ink)]'
                     : 'text-[var(--text-ink-3)] hover:text-[var(--text-ink)]'
                 }`}
               >
-                <Icon className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                <span>{t(tab.labelKey)}</span>
-                {tab.id === 'ai_draft' && pendingFindings > 0 && (
-                  <span className="w-4 h-4 rounded-full bg-[var(--semantic-warning-tint)] text-[var(--semantic-warning)] font-mono text-[9.5px] flex items-center justify-center tabular-nums">
-                    {pendingFindings}
-                  </span>
+                {active && (
+                  <SlidingTabIndicator
+                    layoutId="grading-inspector-tab"
+                    className="bg-[var(--bg-surface)] rounded-[9px] shadow-2xs"
+                  />
                 )}
+                <span className="relative z-10 inline-flex items-center gap-1.5">
+                  <Icon className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  <span>{t(tab.labelKey)}</span>
+                  {tab.id === 'ai_draft' && pendingFindings > 0 && (
+                    <CountBadgePop
+                      count={pendingFindings}
+                      className="w-4 h-4 rounded-full bg-[var(--semantic-warning-tint)] text-[var(--semantic-warning)] font-mono text-[9.5px] flex items-center justify-center tabular-nums"
+                    >
+                      {pendingFindings}
+                    </CountBadgePop>
+                  )}
+                </span>
               </button>
             );
           })}
@@ -369,12 +386,11 @@ export const GradingInspector: React.FC<GradingInspectorProps> = ({
                                 {crit.title}
                               </span>
                             </div>
-                            <div className="h-1 rounded-full bg-[var(--bg-surface-3)] overflow-hidden">
-                              <div
-                                className="h-full rounded-full bg-[var(--brand-action)] transition-all"
-                                style={{ width: `${fillPct}%` }}
-                              />
-                            </div>
+                            <AnimatedProgressBar
+                              percent={fillPct}
+                              className="h-1 rounded-full bg-[var(--bg-surface-3)] overflow-hidden"
+                              barClassName="bg-[var(--brand-action)]"
+                            />
                           </button>
 
                           <div className="flex items-center gap-1 shrink-0">
@@ -416,7 +432,7 @@ export const GradingInspector: React.FC<GradingInspectorProps> = ({
                           </div>
                         </div>
 
-                        {isOpen && (
+                        <AnimatedAccordion open={isOpen}>
                           <div className="px-3 pb-3 pt-1 bg-[var(--bg-surface-2)]/40 border-t border-[var(--border-subtle)]/60 space-y-1">
                             {crit.levels.map((lvl) => {
                               const active = val === lvl.points;
@@ -449,7 +465,7 @@ export const GradingInspector: React.FC<GradingInspectorProps> = ({
                               );
                             })}
                           </div>
-                        )}
+                        </AnimatedAccordion>
                       </div>
                     );
                   })}
@@ -505,7 +521,7 @@ export const GradingInspector: React.FC<GradingInspectorProps> = ({
                 />
               </button>
 
-              {moreOpen && (
+              <AnimatedAccordion open={moreOpen}>
                 <div className="mt-2.5 p-3 rounded-xl bg-[var(--bg-surface-2)]/60 border border-[var(--border-subtle)] space-y-3">
                   <form onSubmit={onSaveOverride} className="space-y-2">
                     <div className="flex items-center justify-between gap-2">
@@ -550,7 +566,7 @@ export const GradingInspector: React.FC<GradingInspectorProps> = ({
                     </div>
                   )}
                 </div>
-              )}
+              </AnimatedAccordion>
             </div>
           </>
         )}
@@ -595,7 +611,7 @@ export const GradingInspector: React.FC<GradingInspectorProps> = ({
             }
             title={t('gradingInspector.saveDraftTitle')}
             onClick={onSaveDraft}
-            className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-3)] hover:text-[var(--text-ink)] disabled:opacity-40 whitespace-nowrap"
+            className="tactile-press inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-3)] hover:text-[var(--text-ink)] disabled:opacity-40 whitespace-nowrap"
           >
             <Save className="w-3.5 h-3.5" aria-hidden="true" />
             {savingDraft ? '...' : t('gradingInspector.save')}
@@ -605,7 +621,7 @@ export const GradingInspector: React.FC<GradingInspectorProps> = ({
             type="button"
             disabled={!canPublish}
             onClick={() => onRequestPublish(submission.released ? 'republish' : 'publish')}
-            className={`flex-1 inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold transition-colors disabled:opacity-40 whitespace-nowrap ${
+            className={`tactile-press flex-1 inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold transition-colors disabled:opacity-40 whitespace-nowrap ${
               submission.released
                 ? 'bg-[var(--brand-action)] hover:bg-[var(--brand-action-hover)] text-white'
                 : 'bg-[var(--semantic-success-solid)] hover:bg-[var(--semantic-success-solid-hover)] text-[var(--on-success-solid)]'

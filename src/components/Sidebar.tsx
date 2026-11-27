@@ -20,7 +20,9 @@ import {
   Users,
   X,
 } from 'lucide-react';
+import { motion } from 'motion/react';
 import { useLMS } from '../context/LMSContext';
+import { useMotionPreference } from '../context/MotionContext';
 import { useT } from '../i18n';
 import {
   getSidebarSections,
@@ -29,6 +31,13 @@ import {
 } from '../shared/navigation';
 import { LarasLogo } from './LarasLogo';
 import { UserMenu } from './UserMenu';
+import {
+  AnimatedAccordion,
+  AnimatedDrawer,
+  CountBadgePop,
+  PANE_SPRING,
+  SlidingTabIndicator,
+} from './motion';
 
 export const LECTURER_AVATAR =
   '/src/assets/images/avatar_lecturer_portrait_1795610728495.jpg';
@@ -97,6 +106,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   } = useLMS();
 
   const t = useT();
+  const { reducedMotion } = useMotionPreference();
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>(readCollapsedGroups);
 
   const needsGradingCount = getNeedsGradingQueue().length;
@@ -130,7 +140,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   const isItemActive = (id: SidebarItemId): boolean => {
     if (id === 'beranda') return route.view === 'beranda';
-    if (id === 'jadwal') return route.view === 'kelas' && Boolean(route.showCalendar);
+    if (id === 'jadwal') return route.view === 'jadwal';
     if (id === 'kelas') {
       return (
         (route.view === 'kelas' && !route.showCalendar) ||
@@ -180,11 +190,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
     onCloseMobile();
   };
 
-  const renderSidebarContent = (collapsed: boolean) => (
+  const renderSidebarContent = (collapsed: boolean, scope: 'desktop' | 'mobile') => (
     <div className="flex flex-1 h-full flex-col bg-[var(--bg-surface)] border-r border-[var(--border-subtle)] select-none">
       {/* 1. LARAS Brand Header + Collapse / Expand Control */}
       <div
-        className={`h-16 flex items-center px-3 shrink-0 border-b border-[var(--border-subtle)]/70 ${
+        className={`h-16 flex items-center px-3 shrink-0 overflow-hidden border-b border-[var(--border-subtle)]/70 ${
           collapsed ? 'justify-center' : 'justify-between'
         }`}
       >
@@ -278,7 +288,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 />
               )}
 
-              {showItems && (
+              <AnimatedAccordion open={showItems}>
                 <div className="space-y-0.5">
                   {section.items.map((item) => {
                     const Icon = SIDEBAR_ICONS[item.id];
@@ -311,31 +321,41 @@ export const Sidebar: React.FC<SidebarProps> = ({
                               : itemLabel
                             : undefined
                         }
-                        className={`w-full h-9 flex items-center rounded-xl text-[13.5px] transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-action)] ${
+                        className={`relative tactile-press w-full h-9 flex items-center rounded-xl text-[13.5px] transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-action)] ${
                           collapsed ? 'justify-center px-0' : 'px-3 gap-2.5'
                         } ${
                           active
-                            ? 'bg-[var(--brand-tint)] text-[var(--brand-text)] font-semibold'
+                            ? 'text-[var(--brand-text)] font-semibold'
                             : 'text-[var(--text-ink-2)] font-medium hover:bg-[var(--bg-surface-2)] hover:text-[var(--text-ink)]'
                         }`}
                       >
-                        <span className="relative flex items-center justify-center shrink-0">
+                        {active && (
+                          <SlidingTabIndicator
+                            layoutId={`sidebar-active-pill-${scope}`}
+                            className="bg-[var(--brand-tint)] rounded-xl"
+                          />
+                        )}
+                        <span className="relative z-10 flex items-center justify-center shrink-0">
                           <Icon
                             className={`w-[17px] h-[17px] ${
                               active ? 'text-[var(--brand-text)]' : 'text-[var(--text-ink-3)]'
                             }`}
                           />
                           {collapsed && badge !== undefined && (
-                            <span className="absolute -top-1.5 -right-2 min-w-[14px] h-[14px] px-1 rounded-full bg-[var(--brand-action)] text-white text-[9px] font-semibold font-mono-tabular flex items-center justify-center leading-none">
+                            <CountBadgePop
+                              count={badge}
+                              className="absolute -top-1.5 -right-2 min-w-[14px] h-[14px] px-1 rounded-full bg-[var(--brand-action)] text-white text-[9px] font-semibold font-mono-tabular flex items-center justify-center leading-none"
+                            >
                               {badge > 9 ? '9+' : badge}
-                            </span>
+                            </CountBadgePop>
                           )}
                         </span>
                         {!collapsed && (
-                          <span className="flex-1 flex items-center justify-between gap-2 min-w-0">
+                          <span className="relative z-10 flex-1 flex items-center justify-between gap-2 min-w-0">
                             <span className="truncate">{itemLabel}</span>
                             {badge !== undefined && (
-                              <span
+                              <CountBadgePop
+                                count={badge}
                                 className={`px-1.5 py-0.5 rounded-full font-mono-tabular text-[10.5px] font-semibold leading-none shrink-0 ${
                                   active
                                     ? 'bg-[var(--brand-action)]/15 text-[var(--brand-text)]'
@@ -343,7 +363,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                                 }`}
                               >
                                 {badge}
-                              </span>
+                              </CountBadgePop>
                             )}
                           </span>
                         )}
@@ -351,7 +371,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     );
                   })}
                 </div>
-              )}
+              </AnimatedAccordion>
             </div>
           );
         })}
@@ -366,25 +386,24 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   return (
     <>
-      <aside
-        className={`hidden lg:flex lg:flex-col lg:sticky lg:top-[var(--impersonation-bar-h)] lg:h-[calc(100vh-var(--impersonation-bar-h))] shrink-0 z-30 transition-[width] duration-200 ease-out ${
-          desktopCollapsed ? 'w-16' : 'w-[224px]'
-        }`}
+      <motion.aside
+        initial={false}
+        animate={{ width: desktopCollapsed ? 64 : 224 }}
+        transition={reducedMotion ? { duration: 0.01 } : PANE_SPRING}
+        className="hidden lg:flex lg:flex-col lg:sticky lg:top-[var(--impersonation-bar-h)] lg:h-[calc(100vh-var(--impersonation-bar-h))] shrink-0 z-30"
       >
-        {renderSidebarContent(desktopCollapsed)}
-      </aside>
-      {mobileOpen && (
-        <div className="fixed inset-0 top-[var(--impersonation-bar-h)] z-50 lg:hidden flex">
-          <div
-            className="fixed inset-0 top-[var(--impersonation-bar-h)] bg-black/50 backdrop-blur-[2px]"
-            onClick={onCloseMobile}
-            aria-hidden="true"
-          />
-          <div className="relative w-[248px] max-w-[82vw] h-full z-10 shadow-2xl flex flex-col">
-            {renderSidebarContent(false)}
-          </div>
-        </div>
-      )}
+        {renderSidebarContent(desktopCollapsed, 'desktop')}
+      </motion.aside>
+      <AnimatedDrawer
+        open={mobileOpen}
+        onClose={onCloseMobile}
+        side="left"
+        containerClassName="lg:hidden fixed inset-0 top-[var(--impersonation-bar-h)] z-50 flex"
+        panelClassName="w-[248px] max-w-[82vw] h-full shadow-2xl flex flex-col"
+        ariaLabel={t('nav.sidebar.main')}
+      >
+        {renderSidebarContent(false, 'mobile')}
+      </AnimatedDrawer>
     </>
   );
 };

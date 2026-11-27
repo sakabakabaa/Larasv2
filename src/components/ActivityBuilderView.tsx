@@ -48,7 +48,9 @@ import {
   Video,
   X,
 } from 'lucide-react';
+import { motion } from 'motion/react';
 import { useLMS } from '../context/LMSContext';
+import { useMotionPreference } from '../context/MotionContext';
 import {
   ActivityElement,
   ActivityElementType,
@@ -73,6 +75,12 @@ import {
 } from '../shared/publishIssues';
 import { ActivityElementRenderer, ELEMENT_TYPE_LABEL_KEYS } from './ActivityElementRenderer';
 import { isSafeHttpUrl } from '../utils/formatters';
+import {
+  AnimatedModal,
+  CollapsiblePane,
+  PANE_SPRING,
+  SlidingTabIndicator,
+} from './motion';
 import { ApiError, Result, api, generateRequestId, getActiveMockMode, unwrapResult } from '../data/api';
 import {
   ConflictDialog,
@@ -419,6 +427,8 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
 
   const currentTitle =
     liveSession?.title ?? lesson?.title ?? assignment?.title ?? t('builder.untitledActivity');
+
+  const { reducedMotion } = useMotionPreference();
 
   // Finder-style collapsible panels & studio UI state
   const [showLeftPanel, setShowLeftPanel] = useState(true);
@@ -1375,13 +1385,19 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                     title={vpLabel}
                     aria-label={vpLabel}
                     aria-pressed={active}
-                    className={`w-7 h-7 rounded-[9px] flex items-center justify-center transition-all ${
+                    className={`relative w-7 h-7 rounded-[9px] flex items-center justify-center transition-colors ${
                       active
-                        ? 'bg-[var(--bg-surface)] text-[var(--brand-text)] shadow-xs'
+                        ? 'text-[var(--brand-text)]'
                         : 'text-[var(--text-ink-3)] hover:text-[var(--text-ink)]'
                     }`}
                   >
-                    <Icon className="w-3.5 h-3.5" />
+                    {active && (
+                      <SlidingTabIndicator
+                        layoutId="builder-viewport-pill"
+                        className="bg-[var(--bg-surface)] rounded-[9px] shadow-xs"
+                      />
+                    )}
+                    <Icon className="relative z-10 w-3.5 h-3.5" />
                   </button>
                 );
               })}
@@ -1391,25 +1407,39 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
               <button
                 type="button"
                 onClick={() => setPreviewMode(false)}
-                className={`px-2.5 h-7 rounded-[9px] text-[11.5px] font-semibold transition-all whitespace-nowrap ${
+                className={`relative px-2.5 h-7 rounded-[9px] text-[11.5px] font-semibold transition-colors whitespace-nowrap ${
                   !previewMode
-                    ? 'bg-[var(--bg-surface)] text-[var(--text-ink)] shadow-xs'
+                    ? 'text-[var(--text-ink)]'
                     : 'text-[var(--text-ink-3)] hover:text-[var(--text-ink)]'
                 }`}
               >
-                {t('builder.mode.design')}
+                {!previewMode && (
+                  <SlidingTabIndicator
+                    layoutId="builder-mode-pill"
+                    className="bg-[var(--bg-surface)] rounded-[9px] shadow-xs"
+                  />
+                )}
+                <span className="relative z-10">{t('builder.mode.design')}</span>
               </button>
               <button
                 type="button"
                 onClick={() => setPreviewMode(true)}
-                className={`inline-flex items-center gap-1 px-2.5 h-7 rounded-[9px] text-[11.5px] font-semibold transition-all whitespace-nowrap ${
+                className={`relative inline-flex items-center gap-1 px-2.5 h-7 rounded-[9px] text-[11.5px] font-semibold transition-colors whitespace-nowrap ${
                   previewMode
-                    ? 'bg-[var(--brand-action)] text-white shadow-xs'
+                    ? 'text-white'
                     : 'text-[var(--text-ink-3)] hover:text-[var(--text-ink)]'
                 }`}
               >
-                <Eye className="w-3.5 h-3.5" />
-                <span>{t('builder.mode.preview')}</span>
+                {previewMode && (
+                  <SlidingTabIndicator
+                    layoutId="builder-mode-pill"
+                    className="bg-[var(--brand-action)] rounded-[9px] shadow-xs"
+                  />
+                )}
+                <span className="relative z-10 inline-flex items-center gap-1">
+                  <Eye className="w-3.5 h-3.5" />
+                  <span>{t('builder.mode.preview')}</span>
+                </span>
               </button>
             </div>
           </div>
@@ -1595,8 +1625,12 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
           {/* ----------------------------------------------------------
               LEFT PANE: COLLAPSIBLE ELEMENTOR WIDGET PALETTE / TEMPLATES / OUTLINE
              ---------------------------------------------------------- */}
-          {!previewMode && showLeftPanel && (
-            <aside className="w-[260px] shrink-0 border-r border-[var(--border-subtle)] bg-[var(--bg-surface-2)] flex flex-col overflow-hidden">
+          <CollapsiblePane
+            open={!previewMode && showLeftPanel}
+            side="left"
+            className="border-r border-[var(--border-subtle)] bg-[var(--bg-surface-2)]"
+            innerClassName="w-[260px] h-full flex flex-col overflow-hidden"
+          >
               {/* 3-Tab Switcher */}
               <div className="p-2.5 border-b border-[var(--border-subtle)] shrink-0">
                 <div className="grid grid-cols-3 gap-1 p-0.5 rounded-xl bg-[var(--border-subtle)]/60">
@@ -1614,14 +1648,22 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                         key={tab.id}
                         type="button"
                         onClick={() => setLeftTab(tab.id)}
-                        className={`flex items-center justify-center gap-1 py-1.5 rounded-[9px] text-[11px] font-semibold transition-all whitespace-nowrap ${
+                        className={`relative flex items-center justify-center gap-1 py-1.5 rounded-[9px] text-[11px] font-semibold transition-colors whitespace-nowrap ${
                           active
-                            ? 'bg-[var(--bg-surface)] text-[var(--text-ink)] shadow-xs'
+                            ? 'text-[var(--text-ink)]'
                             : 'text-[var(--text-ink-3)] hover:text-[var(--text-ink)]'
                         }`}
                       >
-                        <Icon className="w-3.5 h-3.5 shrink-0" />
-                        <span>{t(tab.labelKey)}</span>
+                        {active && (
+                          <SlidingTabIndicator
+                            layoutId="builder-left-tab"
+                            className="bg-[var(--bg-surface)] rounded-[9px] shadow-xs"
+                          />
+                        )}
+                        <span className="relative z-10 inline-flex items-center gap-1">
+                          <Icon className="w-3.5 h-3.5 shrink-0" />
+                          <span>{t(tab.labelKey)}</span>
+                        </span>
                       </button>
                     );
                   })}
@@ -1816,8 +1858,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                   )}
                 </div>
               )}
-            </aside>
-          )}
+          </CollapsiblePane>
 
           {/* ----------------------------------------------------------
               CENTER PANE: INTERACTIVE WYSIWYG DRAG-AND-DROP CANVAS
@@ -1951,8 +1992,10 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                 ) : (
                   <>
                     {rows.map((row) => (
-                      <div
+                      <motion.div
                         key={row.id}
+                        layout="position"
+                        transition={reducedMotion ? { duration: 0.01 } : PANE_SPRING}
                         className={
                           row.isTwoCol && viewport !== 'mobile'
                             ? 'grid grid-cols-1 md:grid-cols-2 gap-4 items-stretch'
@@ -2222,7 +2265,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                               </button>
                             </div>
                           )}
-                      </div>
+                      </motion.div>
                     ))}
 
                     {/* Bottom Drop Pad (Edit Mode) */}
@@ -2259,8 +2302,12 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
           {/* ----------------------------------------------------------
               RIGHT PANE: COLLAPSIBLE CONTEXTUAL INSPECTOR
              ---------------------------------------------------------- */}
-          {!previewMode && showRightPanel && (
-            <aside className="w-[312px] shrink-0 border-l border-[var(--border-subtle)] bg-[var(--bg-surface)] flex flex-col overflow-hidden">
+          <CollapsiblePane
+            open={!previewMode && showRightPanel}
+            side="right"
+            className="border-l border-[var(--border-subtle)] bg-[var(--bg-surface)]"
+            innerClassName="w-[312px] h-full flex flex-col overflow-hidden"
+          >
               {selectedElement ? (
                 <>
                   {/* Selected Block Header */}
@@ -2322,18 +2369,26 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                           key={tab.id}
                           type="button"
                           onClick={() => setInspectorTab(tab.id)}
-                          className={`py-1.5 rounded-[9px] text-[11px] font-semibold transition-all ${
+                          className={`relative py-1.5 rounded-[9px] text-[11px] font-semibold transition-colors ${
                             inspectorTab === tab.id
-                              ? 'bg-[var(--bg-surface)] text-[var(--text-ink)] shadow-xs'
+                              ? 'text-[var(--text-ink)]'
                               : 'text-[var(--text-ink-3)] hover:text-[var(--text-ink)]'
                           }`}
                         >
-                          {t(tab.labelKey)}
-                          {tab.id === 'grading' && selectedBlockIssues.length > 0 && (
-                            <span className="ml-1 text-[var(--semantic-danger)]">
-                              ({selectedBlockIssues.length})
-                            </span>
+                          {inspectorTab === tab.id && (
+                            <SlidingTabIndicator
+                              layoutId="builder-inspector-tab"
+                              className="bg-[var(--bg-surface)] rounded-[9px] shadow-xs"
+                            />
                           )}
+                          <span className="relative z-10">
+                            {t(tab.labelKey)}
+                            {tab.id === 'grading' && selectedBlockIssues.length > 0 && (
+                              <span className="ml-1 text-[var(--semantic-danger)]">
+                                ({selectedBlockIssues.length})
+                              </span>
+                            )}
+                          </span>
                         </button>
                       ))}
                     </div>
@@ -3135,17 +3190,19 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                   </div>
                 </div>
               )}
-            </aside>
-          )}
+          </CollapsiblePane>
         </div>
       </div>
 
       {/* ============================================================
           PRE-PUBLISH CHECK MODAL
          ============================================================ */}
-      {showPrePublish && (
-        <div className="fixed inset-0 top-[var(--impersonation-bar-h)] z-50 bg-[var(--scrim)] backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-[var(--bg-surface)] rounded-[24px] shadow-2xl max-w-lg w-full overflow-hidden">
+      <AnimatedModal
+        open={showPrePublish}
+        onBackdropClick={() => setShowPrePublish(false)}
+        panelClassName="bg-[var(--bg-surface)] rounded-[24px] shadow-2xl max-w-lg w-full overflow-hidden"
+        ariaLabel={t('builder.prePublish.title')}
+      >
             <div className="px-5 py-4 border-b border-[var(--border-subtle)] flex items-center justify-between">
               <h3 className="text-sm font-bold text-[var(--text-ink)]">{t('builder.prePublish.title')}</h3>
               <button
@@ -3243,16 +3300,17 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                 {t('builder.toolbar.publish')}
               </button>
             </div>
-          </div>
-        </div>
-      )}
+      </AnimatedModal>
 
       {/* ============================================================
           VERSION HISTORY MODAL
          ============================================================ */}
-      {showVersions && (
-        <div className="fixed inset-0 top-[var(--impersonation-bar-h)] z-50 bg-[var(--scrim)] backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-[var(--bg-surface)] rounded-[24px] shadow-2xl max-w-md w-full overflow-hidden">
+      <AnimatedModal
+        open={showVersions}
+        onBackdropClick={() => setShowVersions(false)}
+        panelClassName="bg-[var(--bg-surface)] rounded-[24px] shadow-2xl max-w-md w-full overflow-hidden"
+        ariaLabel={t('builder.versions.title')}
+      >
             <div className="px-5 py-4 border-b border-[var(--border-subtle)] flex items-center justify-between">
               <h3 className="text-sm font-bold text-[var(--text-ink)]">{t('builder.versions.title')}</h3>
               <button
@@ -3292,16 +3350,17 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                 ))
               )}
             </div>
-          </div>
-        </div>
-      )}
+      </AnimatedModal>
 
       {/* ============================================================
           IMPORT DOCUMENT / NOTES MODAL
          ============================================================ */}
-      {showImport && (
-        <div className="fixed inset-0 top-[var(--impersonation-bar-h)] z-50 bg-[var(--scrim)] backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-[var(--bg-surface)] rounded-[24px] shadow-2xl max-w-lg w-full overflow-hidden">
+      <AnimatedModal
+        open={showImport}
+        onBackdropClick={() => setShowImport(false)}
+        panelClassName="bg-[var(--bg-surface)] rounded-[24px] shadow-2xl max-w-lg w-full overflow-hidden"
+        ariaLabel={t('builder.palette.importNotes')}
+      >
             <div className="px-5 py-4 border-b border-[var(--border-subtle)] flex items-center justify-between">
               <h3 className="text-sm font-bold text-[var(--text-ink)]">{t('builder.palette.importNotes')}</h3>
               <button
@@ -3357,21 +3416,22 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                 </button>
               </div>
             </div>
-          </div>
-        </div>
-      )}
+      </AnimatedModal>
 
-      {conflictInfo &&
-        (conflictInfo.serverRevision !== undefined ||
-        conflictInfo.merged !== undefined ||
-        conflictInfo.conflicts !== undefined ? (
-          <div
-            className="fixed inset-0 top-[var(--impersonation-bar-h)] z-50 flex items-center justify-center p-4 bg-[var(--scrim-strong)]"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="builder-conflict-title"
-          >
-            <div className="bento-card w-full max-w-2xl max-h-[90vh] flex flex-col overflow-hidden bg-[var(--bg-surface)]">
+      <AnimatedModal
+        open={Boolean(
+          conflictInfo &&
+            (conflictInfo.serverRevision !== undefined ||
+              conflictInfo.merged !== undefined ||
+              conflictInfo.conflicts !== undefined)
+        )}
+        onBackdropClick={() => setConflictInfo(null)}
+        scrimClassName="bg-[var(--scrim-strong)]"
+        panelClassName="bento-card w-full max-w-2xl max-h-[90vh] flex flex-col overflow-hidden bg-[var(--bg-surface)]"
+        ariaLabelledBy="builder-conflict-title"
+      >
+        {conflictInfo && (
+          <>
               <div className="px-5 py-4 border-b border-[var(--border-subtle)] flex items-start justify-between gap-3">
                 <div>
                   <h2
@@ -3517,9 +3577,14 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                   </button>
                 )}
               </div>
-            </div>
-          </div>
-        ) : (
+          </>
+        )}
+      </AnimatedModal>
+
+      {conflictInfo &&
+        conflictInfo.serverRevision === undefined &&
+        conflictInfo.merged === undefined &&
+        conflictInfo.conflicts === undefined && (
           <ConflictDialog
             open={Boolean(conflictInfo)}
             title={t('builder.conflictDialog.title')}
@@ -3571,7 +3636,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
               pushToast(t('builder.conflictDialog.toastMerged'), 'success');
             }}
           />
-        ))}
+        )}
     </div>
   );
 };

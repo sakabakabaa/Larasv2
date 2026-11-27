@@ -41,6 +41,7 @@ import {
   unwrapResult,
 } from '../../data/api';
 import { EmptyState, ErrorState, ForbiddenState, LoadingSkeleton } from '../states';
+import { AnimatedAccordion, AnimatedModal } from '../motion';
 
 export interface RosterManagerPanelProps {
   courseId?: string;
@@ -532,7 +533,7 @@ export const RosterManagerPanel: React.FC<RosterManagerPanelProps> = ({
       )}
 
       {/* Bulk NIM Upload Drawer */}
-      {bulkOpen && (
+      <AnimatedAccordion open={bulkOpen}>
         <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl p-5 space-y-4">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div>
@@ -816,7 +817,7 @@ export const RosterManagerPanel: React.FC<RosterManagerPanelProps> = ({
             </button>
           </div>
         </div>
-      )}
+      </AnimatedAccordion>
 
       {/* Paginated Roster Status Table */}
       <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl overflow-hidden">
@@ -995,9 +996,14 @@ export const RosterManagerPanel: React.FC<RosterManagerPanelProps> = ({
       </div>
 
       {/* Student Profile Modal */}
-      {profileStudent && (
-        <div className="fixed inset-0 top-[var(--impersonation-bar-h)] z-50 bg-[var(--scrim)] backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl shadow-xl max-w-md w-full p-6 space-y-4">
+      <AnimatedModal
+        open={Boolean(profileStudent)}
+        onBackdropClick={() => setProfileStudent(null)}
+        scrimClassName="bg-[var(--scrim)] backdrop-blur-xs"
+        panelClassName="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl shadow-xl max-w-md w-full p-6 space-y-4"
+      >
+        {profileStudent && (
+          <>
             <div className="flex items-start justify-between gap-3">
               <div>
                 <p className="text-xs font-mono text-[var(--brand-text)]">NIM {profileStudent.nim}</p>
@@ -1071,9 +1077,9 @@ export const RosterManagerPanel: React.FC<RosterManagerPanelProps> = ({
                 {t('common.done')}
               </button>
             </div>
-          </div>
-        </div>
-      )}
+          </>
+        )}
+      </AnimatedModal>
     </div>
   );
 };

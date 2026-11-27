@@ -282,18 +282,111 @@
 .btn-brand {
   background-color: var(--brand-action);
   color: #ffffff;
+  transition:
+    background-color 160ms cubic-bezier(0.16, 1, 0.3, 1),
+    transform 120ms cubic-bezier(0.16, 1, 0.3, 1),
+    box-shadow 160ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 .btn-brand:hover:not(:disabled) {
   background-color: var(--brand-action-hover);
+}
+.btn-brand:active:not(:disabled) {
+  transform: scale(0.98);
 }
 
 .btn-danger-outline {
   background-color: var(--semantic-danger-tint);
   color: var(--semantic-danger);
   border: 1px solid color-mix(in srgb, var(--semantic-danger) 35%, transparent);
+  transition:
+    background-color 160ms cubic-bezier(0.16, 1, 0.3, 1),
+    transform 120ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 .btn-danger-outline:hover:not(:disabled) {
   background-color: color-mix(in srgb, var(--semantic-danger) 18%, transparent);
+}
+.btn-danger-outline:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+/* Tactile micro-feedback utilities (compositor-only transforms) */
+.tactile-press {
+  transition:
+    transform 120ms cubic-bezier(0.16, 1, 0.3, 1),
+    background-color 160ms cubic-bezier(0.16, 1, 0.3, 1),
+    border-color 160ms cubic-bezier(0.16, 1, 0.3, 1),
+    color 160ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+.tactile-press:active:not(:disabled) {
+  transform: scale(0.975);
+}
+
+.bento-interactive {
+  transition:
+    transform 180ms cubic-bezier(0.16, 1, 0.3, 1),
+    border-color 180ms cubic-bezier(0.16, 1, 0.3, 1),
+    box-shadow 180ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+.bento-interactive:hover {
+  transform: translateY(-2px);
+  border-color: var(--border-strong);
+}
+.bento-interactive:active {
+  transform: translateY(0) scale(0.992);
+}
+
+@keyframes laras-progress-sheen {
+  0% {
+    transform: translateX(-120%);
+    opacity: 0;
+  }
+  25% {
+    opacity: 0.55;
+  }
+  100% {
+    transform: translateX(220%);
+    opacity: 0;
+  }
+}
+
+.progress-glow-sheen {
+  position: relative;
+  overflow: hidden;
+}
+.progress-glow-sheen::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  width: 45%;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    color-mix(in srgb, var(--on-brand) 42%, transparent),
+    transparent
+  );
+  animation: laras-progress-sheen 720ms cubic-bezier(0.16, 1, 0.3, 1) 1 forwards;
+  pointer-events: none;
+}
+
+@keyframes laras-typing-dot {
+  0%, 80%, 100% {
+    transform: translateY(0);
+    opacity: 0.45;
+  }
+  40% {
+    transform: translateY(-3px);
+    opacity: 1;
+  }
+}
+
+.typing-dot {
+  animation: laras-typing-dot 1.15s infinite ease-in-out;
+}
+.typing-dot:nth-child(2) {
+  animation-delay: 0.16s;
+}
+.typing-dot:nth-child(3) {
+  animation-delay: 0.32s;
 }
 
 /* Hide scrollbars cleanly for horizontal filter strips */
@@ -358,8 +451,21 @@
   outline: none;
 }
 
+/* Honor in-app Reduced Motion override immediately */
+:root[data-reduced-motion="true"] *,
+:root[data-reduced-motion="true"] *::before,
+:root[data-reduced-motion="true"] *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+  scroll-behavior: auto !important;
+}
+
+/* Honor OS prefers-reduced-motion unless user explicitly chose Full Motion in Settings */
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after {
+  :root:not([data-motion-pref="full"]) *,
+  :root:not([data-motion-pref="full"]) *::before,
+  :root:not([data-motion-pref="full"]) *::after {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;

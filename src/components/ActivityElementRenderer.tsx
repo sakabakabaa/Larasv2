@@ -1,7 +1,5 @@
-import React, { useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ArrowDown,
-  ArrowUp,
   Check,
   CheckCircle2,
   Clock,
@@ -10,9 +8,14 @@ import {
   Pause,
   Play,
   Volume2,
+  X,
 } from 'lucide-react';
 import { ActivityElement, ActivityElementType } from '../types/lms';
 import { isSafeBuilderUrl } from '../shared/publishIssues';
+import {
+  getElementBilingualCopy,
+  splitBilingualOption,
+} from '../shared/liveClassHelpers';
 import { downloadTextFile } from '../utils/formatters';
 import { useI18n, type TranslationKey } from '../i18n';
 
@@ -34,7 +37,7 @@ export const ELEMENT_TYPE_LABEL_KEYS: Record<ActivityElementType, TranslationKey
   read_confirm: 'builder.element.read_confirm',
 };
 
-interface ActivityElementRendererProps {
+export interface ActivityElementRendererProps {
   element: ActivityElement;
   index: number;
   value: unknown;
@@ -43,7 +46,408 @@ interface ActivityElementRendererProps {
   showResults?: boolean;
   builderSelected?: boolean;
   onBuilderSelect?: () => void;
+  /** Activity-level lecturer override for Indonesian subtitles (default true). */
+  activityShowIndonesianSubtitle?: boolean;
+  /** Whether to show informational planned minutes badge (default true). */
+  showPlannedTime?: boolean;
+  /** When true, omits outer card chrome & materials (rendered inside Live Class focus card). */
+  focusMode?: boolean;
 }
+
+const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+
+function parseDurationSeconds(title: string, fallback = 75): number {
+  const match = /\((\d{1,2}):(\d{2})\)/.exec(title);
+  if (!match) return fallback;
+  return Number(match[1]) * 60 + Number(match[2]);
+}
+
+function formatMmSs(sec: number): string {
+  const safe = Math.max(0, Math.floor(sec));
+  const m = Math.floor(safe / 60);
+  const s = safe % 60;
+  return `${m}:${String(s).padStart(2, '0')}`;
+}
+
+/** Deterministic non-trivial right-column order so matching pairs aren't aligned 1:1. */
+function getDisplayRightItems(pairs: { left: string; right: string }[]): string[] {
+  const rights = pairs.map((p) => p.right);
+  if (rights.length <= 1) return rights;
+  return [...rights.slice(1), rights[0]];
+}
+
+interface DesktopPairMatchProps {
+  pairs: { left: string; right: string }[];
+  rightItems: string[];
+  answers: Record<string, string>;
+  disabled: boolean;
+  showResults: boolean;
+  onChange?: (next: Record<string, string>) => void;
+}
+
+const PairMatchInteractive: React.FC<DesktopPairMatchProps> = ({
+  pairs,
+  rightItems,
+  answers,
+  disabled,
+  showResults,
+  onChange,
+}) => {
+  const { t } = useI18n();
+  const [selectedLeft, setSelectedLeft] = useState<string | null>(null);
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const leftRefs = useRef<Record<string, HTMLButtonElement | null>>({});
+  const rightRefs = useRef<Record<string, HTMLButtonElement | null>>({});
+  const [coords, setCoords] = useState<{
+    height: number;
+    leftY: Record<string, number>;
+    rightY: Record<string, number>;
+  }>({ height: Math.max(180, pairs.length * 64), leftY: {}, rightY: {} });
+
+  const recomputeCoords = () => {
+    const container = containerRef.current;
+    if (!container) return;
+    const containerRect = container.getBoundingClientRect();
+    if (containerRect.height <= 0) return;
+
+    const leftY: Record<string, number> = {};
+    const rightY: Record<string, number> = {};
+    for (const p of pairs) {
+      const btn = leftRefs.current[p.left];
+      if (btn) {
+        const r = btn.getBoundingClientRect();
+        leftY[p.left] = r.top - containerRect.top + r.height / 2;
+      }
+    }
+    for (const rightText of rightItems) {
+      const btn = rightRefs.current[rightText];
+      if (btn) {
+        const r = btn.getBoundingClientRect();
+        rightY[rightText] = r.top - containerRect.top + r.height / 2;
+      }
+    }
+    setCoords({ height: Math.max(120, containerRect.height), leftY, rightY });
+  };
+
+  useEffect(() => {
+    recomputeCoords();
+    const container = containerRef.current;
+    if (!container || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(() => recomputeCoords());
+    observer.observe(container);
+    return () => observer.disconnect();
+  }, [pairs, rightItems, answers, selectedLeft]);
+
+  const handleSelectLeft = (leftText: string) => {
+    if (disabled) return;
+    setSelectedLeft((prev) => (prev === leftText ? null : leftText));
+  };
+
+  const handleSelectRight = (rightText: string) => {
+    if (disabled || !onChange || !selectedLeft) return;
+    const next: Record<string, string> = {};
+    for (const [k, v] of Object.entries(answers)) {
+      if (v !== rightText) next[k] = v;
+    }
+    next[selectedLeft] = rightText;
+    onChange(next);
+    setSelectedLeft(null);
+  };
+
+  const handleUnpair = (leftText: string) => {
+    if (disabled || !onChange) return;
+    const next = { ...answers };
+    delete next[leftText];
+    onChange(next);
+    if (selectedLeft === leftText) setSelectedLeft(null);
+  };
+
+  const rightToLeft = useMemo(() => {
+    const map: Record<string, string> = {};
+    for (const [l, r] of Object.entries(answers)) {
+      if (r) map[r] = l;
+    }
+    return map;
+  }, [answers]);
+
+  return (
+    <div className="space-y-3">
+      {!disabled && (
+        <p className="text-xs text-[var(--text-ink-3)]">{t('liveClass.elements.pairSelectHint')}</p>
+      )}
+
+      {/* Desktop: Two columns with connecting SVG lines + dashed stub for active selection */}
+      <div
+        ref={containerRef}
+        className="hidden md:grid grid-cols-[minmax(0,1fr)_96px_minmax(0,1fr)] items-stretch relative"
+      >
+        {/* Left column */}
+        <div className="space-y-2.5">
+          {pairs.map((pair, idx) => {
+            const isSelected = selectedLeft === pair.left;
+            const matchedRight = answers[pair.left];
+            const isCorrect = showResults && matchedRight === pair.right;
+            const isWrong = showResults && Boolean(matchedRight) && matchedRight !== pair.right;
+
+            let cardTone =
+              'bg-[var(--bg-canvas)] border-[var(--border-subtle)] text-[var(--text-ink)] hover:border-[var(--border-strong)]';
+            if (isCorrect) {
+              cardTone = 'bg-[var(--semantic-success-tint)] border-[var(--semantic-success)]/55 text-[var(--text-ink)]';
+            } else if (isWrong) {
+              cardTone = 'bg-[var(--semantic-danger-tint)] border-[var(--semantic-danger)]/50 text-[var(--text-ink)]';
+            } else if (isSelected) {
+              cardTone = 'bg-[var(--bg-surface)] border-[var(--text-ink)] ring-2 ring-[var(--text-ink)]/80 text-[var(--text-ink)]';
+            } else if (matchedRight) {
+              cardTone = 'bg-[var(--brand-tint)]/55 border-[var(--brand-action)]/45 text-[var(--text-ink)]';
+            }
+
+            return (
+              <div key={pair.left} className="relative flex items-center gap-1.5">
+                <button
+                  ref={(node) => {
+                    leftRefs.current[pair.left] = node;
+                  }}
+                  type="button"
+                  disabled={disabled}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    handleSelectLeft(pair.left);
+                  }}
+                  className={`w-full text-left px-3.5 py-3 rounded-xl border text-sm font-medium transition-colors flex items-center justify-between gap-2 ${cardTone}`}
+                >
+                  <span className="flex items-center gap-2 min-w-0">
+                    <span className="font-mono-tabular text-xs text-[var(--text-ink-3)] shrink-0">
+                      {idx + 1}.
+                    </span>
+                    <span className="truncate">{pair.left}</span>
+                  </span>
+                  {matchedRight && !disabled && (
+                    <span
+                      role="button"
+                      tabIndex={0}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleUnpair(pair.left);
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          handleUnpair(pair.left);
+                        }
+                      }}
+                      aria-label={t('liveClass.elements.pairUnpair')}
+                      className="p-0.5 rounded text-[var(--text-ink-3)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface)] shrink-0"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </span>
+                  )}
+                </button>
+              </div>
+            );
+          })}
+        </div>
+
+        {/* Middle SVG connector canvas */}
+        <div className="relative pointer-events-none" aria-hidden="true">
+          <svg
+            width="100%"
+            height={coords.height}
+            viewBox={`0 0 96 ${coords.height}`}
+            preserveAspectRatio="none"
+            className="w-full h-full overflow-visible"
+          >
+            {/* Existing connections */}
+            {pairs.map((pair, idx) => {
+              const matchedRight = answers[pair.left];
+              if (!matchedRight) return null;
+              const fallbackLeftY = idx * 58 + 24;
+              const rIdx = rightItems.indexOf(matchedRight);
+              const fallbackRightY = (rIdx >= 0 ? rIdx : idx) * 58 + 24;
+              const y1 = coords.leftY[pair.left] ?? fallbackLeftY;
+              const y2 = coords.rightY[matchedRight] ?? fallbackRightY;
+
+              const stroke = showResults
+                ? matchedRight === pair.right
+                  ? 'var(--semantic-success)'
+                  : 'var(--semantic-danger)'
+                : 'var(--brand-action)';
+
+              return (
+                <g key={`line-${pair.left}`}>
+                  <path
+                    d={`M 4 ${y1} C 42 ${y1}, 54 ${y2}, 92 ${y2}`}
+                    fill="none"
+                    stroke={stroke}
+                    strokeWidth={2}
+                    strokeLinecap="round"
+                  />
+                  <circle cx={4} cy={y1} r={3.5} fill={stroke} />
+                  <circle cx={92} cy={y2} r={3.5} fill={stroke} />
+                </g>
+              );
+            })}
+
+            {/* Dashed stub for currently selected left item */}
+            {selectedLeft && !disabled && (() => {
+              const idx = pairs.findIndex((p) => p.left === selectedLeft);
+              const y1 = coords.leftY[selectedLeft] ?? (idx >= 0 ? idx * 58 + 24 : 24);
+              return (
+                <g>
+                  <line
+                    x1={4}
+                    y1={y1}
+                    x2={60}
+                    y2={y1}
+                    stroke="var(--text-ink)"
+                    strokeWidth={2}
+                    strokeDasharray="4 4"
+                    strokeLinecap="round"
+                  />
+                  <circle cx={4} cy={y1} r={4} fill="var(--text-ink)" />
+                </g>
+              );
+            })()}
+          </svg>
+        </div>
+
+        {/* Right column */}
+        <div className="space-y-2.5">
+          {rightItems.map((rightText, rIdx) => {
+            const linkedLeft = rightToLeft[rightText];
+            const letter = LETTERS[rIdx] ?? String(rIdx + 1);
+            const expectedPair = pairs.find((p) => p.left === linkedLeft);
+            const isCorrect = showResults && Boolean(linkedLeft) && expectedPair?.right === rightText;
+            const isWrong = showResults && Boolean(linkedLeft) && expectedPair?.right !== rightText;
+
+            let cardTone =
+              'bg-[var(--bg-canvas)] border-[var(--border-subtle)] text-[var(--text-ink-2)]';
+            if (isCorrect) {
+              cardTone = 'bg-[var(--semantic-success-tint)] border-[var(--semantic-success)]/55 text-[var(--text-ink)]';
+            } else if (isWrong) {
+              cardTone = 'bg-[var(--semantic-danger-tint)] border-[var(--semantic-danger)]/50 text-[var(--text-ink)]';
+            } else if (selectedLeft && !disabled) {
+              cardTone =
+                'bg-[var(--bg-surface)] border-[var(--text-ink)]/40 text-[var(--text-ink)] hover:border-[var(--text-ink)] cursor-pointer';
+            } else if (linkedLeft) {
+              cardTone = 'bg-[var(--brand-tint)]/55 border-[var(--brand-action)]/45 text-[var(--text-ink)]';
+            }
+
+            return (
+              <button
+                key={rightText}
+                ref={(node) => {
+                  rightRefs.current[rightText] = node;
+                }}
+                type="button"
+                disabled={disabled || !selectedLeft}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  handleSelectRight(rightText);
+                }}
+                className={`w-full text-left px-3.5 py-3 rounded-xl border text-sm transition-colors flex items-center gap-2.5 ${cardTone}`}
+              >
+                <span className="w-5 h-5 rounded-md bg-[var(--bg-surface-2)] text-[var(--text-ink-2)] text-xs font-mono-tabular font-semibold inline-flex items-center justify-center shrink-0">
+                  {letter}
+                </span>
+                <span className="min-w-0 break-words">{rightText}</span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Phone (< md): Lettered choices A, B, C */}
+      <div className="md:hidden space-y-3">
+        <div className="p-3 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-subtle)] space-y-1.5">
+          <p className="text-[11px] font-semibold uppercase tracking-wide text-[var(--text-ink-3)]">
+            {t('liveClass.elements.pairChoicesTitle')}
+          </p>
+          <ul className="space-y-1">
+            {rightItems.map((rightText, rIdx) => (
+              <li key={rightText} className="flex items-start gap-2 text-xs text-[var(--text-ink-2)]">
+                <span className="w-5 h-5 rounded bg-[var(--bg-surface-2)] text-[var(--text-ink)] font-mono-tabular font-semibold inline-flex items-center justify-center shrink-0">
+                  {LETTERS[rIdx] ?? rIdx + 1}
+                </span>
+                <span className="pt-0.5 break-words">{rightText}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+
+        <div className="space-y-2.5">
+          {pairs.map((pair, idx) => {
+            const matchedRight = answers[pair.left] ?? '';
+            const matchedLetterIdx = rightItems.indexOf(matchedRight);
+            const isCorrect = showResults && matchedRight === pair.right;
+            const isWrong = showResults && Boolean(matchedRight) && matchedRight !== pair.right;
+
+            return (
+              <div
+                key={pair.left}
+                className={`p-3 rounded-xl border space-y-2 ${
+                  isCorrect
+                    ? 'bg-[var(--semantic-success-tint)] border-[var(--semantic-success)]/50'
+                    : isWrong
+                    ? 'bg-[var(--semantic-danger-tint)] border-[var(--semantic-danger)]/45'
+                    : 'bg-[var(--bg-canvas)] border-[var(--border-subtle)]'
+                }`}
+              >
+                <div className="flex items-baseline justify-between gap-2">
+                  <p className="text-sm font-semibold text-[var(--text-ink)] break-words">
+                    <span className="font-mono-tabular text-xs text-[var(--text-ink-3)] mr-1.5">
+                      {idx + 1}.
+                    </span>
+                    {pair.left}
+                  </p>
+                  {matchedRight && (
+                    <span className="text-xs text-[var(--text-ink-3)] shrink-0">
+                      {matchedLetterIdx >= 0 ? LETTERS[matchedLetterIdx] : ''}
+                    </span>
+                  )}
+                </div>
+
+                <div className="flex flex-wrap gap-1.5">
+                  {rightItems.map((rightText, rIdx) => {
+                    const letter = LETTERS[rIdx] ?? String(rIdx + 1);
+                    const active = matchedRight === rightText;
+                    return (
+                      <button
+                        key={rightText}
+                        type="button"
+                        disabled={disabled}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          if (disabled || !onChange) return;
+                          if (active) {
+                            handleUnpair(pair.left);
+                          } else {
+                            onChange({ ...answers, [pair.left]: rightText });
+                          }
+                        }}
+                        className={`px-3 py-1.5 rounded-lg border text-xs font-mono-tabular font-semibold transition-colors ${
+                          active
+                            ? showResults
+                              ? isCorrect
+                                ? 'bg-[var(--semantic-success)] text-white border-[var(--semantic-success)]'
+                                : 'bg-[var(--semantic-danger)] text-white border-[var(--semantic-danger)]'
+                              : 'bg-[var(--text-ink)] text-[var(--bg-surface)] border-[var(--text-ink)]'
+                            : 'bg-[var(--bg-surface)] text-[var(--text-ink-2)] border-[var(--border-subtle)] hover:border-[var(--border-strong)]'
+                        }`}
+                      >
+                        {letter}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    </div>
+  );
+};
 
 export const ActivityElementRenderer: React.FC<ActivityElementRendererProps> = ({
   element,
@@ -54,103 +458,74 @@ export const ActivityElementRenderer: React.FC<ActivityElementRendererProps> = (
   showResults = false,
   builderSelected = false,
   onBuilderSelect,
+  activityShowIndonesianSubtitle = true,
+  showPlannedTime = true,
+  focusMode = false,
 }) => {
   const { t, formatNumber } = useI18n();
   const [explainerStep, setExplainerStep] = useState(0);
   const [playingMedia, setPlayingMedia] = useState(false);
+  const [audioElapsed, setAudioElapsed] = useState(0);
+
+  const audioDurationSec = useMemo(
+    () => parseDurationSeconds(element.title, 75),
+    [element.title]
+  );
+
+  useEffect(() => {
+    if (!playingMedia || element.type !== 'audio') return;
+    const timer = window.setInterval(() => {
+      setAudioElapsed((prev) => {
+        if (prev + 1 >= audioDurationSec) {
+          setPlayingMedia(false);
+          return 0;
+        }
+        return prev + 1;
+      });
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [audioDurationSec, element.type, playingMedia]);
 
   const disabled = readOnly || showResults;
 
-  // Helpers for complex element answers
-  const sortOrder: string[] = Array.isArray(value)
-    ? (value as string[])
-    : element.sortItems
-    ? [...element.sortItems].reverse()
-    : [];
+  const bilingual = getElementBilingualCopy(element, activityShowIndonesianSubtitle);
+
+  // Sorting rows (JA / NEIN) compatible with string[] completeness
+  const sortItems = element.sortItems ?? [];
+  const sortAnswers: string[] = useMemo(() => {
+    if (Array.isArray(value) && value.length === sortItems.length) {
+      return value.map((item) => (typeof item === 'string' ? item : ''));
+    }
+    return sortItems.map(() => '');
+  }, [sortItems, value]);
+  const sortAnsweredCount = sortAnswers.filter((entry) => Boolean(entry)).length;
 
   const pairAnswers: Record<string, string> =
     value && typeof value === 'object' && !Array.isArray(value)
       ? (value as Record<string, string>)
       : {};
+  const displayRightItems = useMemo(
+    () => getDisplayRightItems(element.pairs ?? []),
+    [element.pairs]
+  );
 
   const gapValues: string[] = Array.isArray(value)
     ? (value as string[])
     : (element.gapAnswers ?? []).map(() => '');
 
-  const moveSortItem = (fromIdx: number, delta: number) => {
+  const textVal = typeof value === 'string' ? value : '';
+  const charCount = textVal.length;
+  const wordCount = textVal.trim().split(/\s+/).filter(Boolean).length;
+
+  const handleSortChoice = (rowIdx: number, choice: 'JA' | 'NEIN') => {
     if (disabled || !onChange) return;
-    const toIdx = fromIdx + delta;
-    if (toIdx < 0 || toIdx >= sortOrder.length) return;
-    const copy = [...sortOrder];
-    const [moved] = copy.splice(fromIdx, 1);
-    copy.splice(toIdx, 0, moved);
-    onChange(copy);
+    const next = [...sortAnswers];
+    next[rowIdx] = choice;
+    onChange(next);
   };
 
-  const wordCount =
-    typeof value === 'string'
-      ? value
-          .trim()
-          .split(/\s+/)
-          .filter(Boolean).length
-      : 0;
-
-  return (
-    <div
-      onClick={onBuilderSelect}
-      className={`bg-[var(--bg-surface)] border rounded-xl p-5 space-y-4 transition-colors ${
-        onBuilderSelect ? 'cursor-pointer' : ''
-      } ${
-        builderSelected
-          ? 'border-[var(--brand-action)] ring-2 ring-[var(--brand-action)]/20'
-          : 'border-[var(--border-subtle)] hover:border-[var(--border-strong)]'
-      }`}
-    >
-      {/* Header row */}
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="space-y-1 min-w-0">
-          <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--text-ink-3)]">
-            <span className="font-mono-tabular font-medium text-[var(--text-ink-2)]">
-              {String(index + 1).padStart(2, '0')}
-            </span>
-            <span aria-hidden="true">·</span>
-            <span>{t(ELEMENT_TYPE_LABEL_KEYS[element.type])}</span>
-            {element.points > 0 && (
-              <>
-                <span aria-hidden="true">·</span>
-                <span className="font-mono-tabular font-medium text-[var(--brand-text)]">
-                  {t('activity.pointsShort', { count: element.points })}
-                </span>
-              </>
-            )}
-          </div>
-          <h3 className="text-base font-semibold text-[var(--text-ink)]">{element.title}</h3>
-        </div>
-
-        {element.plannedMinutes !== undefined && element.plannedMinutes > 0 && (
-          <span
-            title={t('activity.pacingTitle')}
-            className="inline-flex items-center gap-1 text-xs text-[var(--text-ink-3)] font-mono-tabular shrink-0"
-          >
-            <Clock className="w-3.5 h-3.5 text-[var(--text-ink-3)]" />
-            {t('activity.minutesApprox', { count: element.plannedMinutes })}
-          </span>
-        )}
-      </div>
-
-      {/* Bilingual Instruction (Student language + optional German line) */}
-      <div className="space-y-1">
-        <p className="text-sm text-[var(--text-ink-2)] leading-relaxed">{element.instruction}</p>
-        {element.showGerman && element.instructionDe && (
-          <p className="text-xs text-[var(--text-ink-3)] italic leading-relaxed">
-            {t('activity.germanPrefix', { text: element.instructionDe })}
-          </p>
-        )}
-      </div>
-
-      {/* ============================
-          ELEMENT TYPE BODY
-         ============================ */}
+  const renderMaterialContent = () => (
+    <>
       {element.type === 'text' && (
         <div className="p-4 bg-[var(--bg-canvas)] border border-[var(--border-subtle)] rounded-lg text-sm text-[var(--text-ink-2)] leading-relaxed">
           {element.bodyText}
@@ -158,17 +533,17 @@ export const ActivityElementRenderer: React.FC<ActivityElementRendererProps> = (
       )}
 
       {element.type === 'link_file' && (
-        <div className="flex flex-wrap items-center gap-3">
+        <div className="flex flex-wrap items-center gap-2.5">
           {element.linkUrl && isSafeBuilderUrl(element.linkUrl) && (
             <a
               href={element.linkUrl}
               target="_blank"
               rel="noopener noreferrer"
               onClick={(e) => e.stopPropagation()}
-              className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium text-[var(--brand-text)] bg-[var(--brand-tint)] hover:bg-[var(--brand-tint)] rounded-lg"
+              className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium text-[var(--brand-text)] bg-[var(--brand-tint)] rounded-lg"
             >
-              <ExternalLink className="w-3.5 h-3.5" />
-              <span>{element.linkLabel || element.linkUrl}</span>
+              <ExternalLink className="w-3.5 h-3.5 shrink-0" />
+              <span className="break-all">{element.linkLabel || element.linkUrl}</span>
             </a>
           )}
           {element.mediaName && (
@@ -178,12 +553,12 @@ export const ActivityElementRenderer: React.FC<ActivityElementRendererProps> = (
                 e.stopPropagation();
                 downloadTextFile(
                   element.mediaName!,
-                  `${t('activity.resourceFrom', { title: element.title })}\n${element.instruction}\n`
+                  `${t('activity.resourceFrom', { title: element.title })}\n${bilingual.german}\n`
                 );
               }}
               className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium text-[var(--text-ink-2)] bg-[var(--bg-canvas)] hover:bg-[var(--bg-surface-3)] border border-[var(--border-subtle)] rounded-lg"
             >
-              <Download className="w-3.5 h-3.5" />
+              <Download className="w-3.5 h-3.5 shrink-0" />
               <span>{element.mediaName}</span>
               {element.mediaSizeKb && (
                 <span className="font-mono-tabular text-[var(--text-ink-3)]">
@@ -218,34 +593,47 @@ export const ActivityElementRenderer: React.FC<ActivityElementRendererProps> = (
       )}
 
       {element.type === 'audio' && (
-        <div className="p-4 bg-[var(--bg-canvas)] border border-[var(--border-subtle)] rounded-lg flex items-center justify-between gap-4">
-          <div className="flex items-center gap-3">
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                setPlayingMedia((p) => !p);
-              }}
-              className="w-9 h-9 rounded-full bg-[var(--brand-action)] hover:bg-[var(--brand-action-hover)] text-white flex items-center justify-center shrink-0"
-              aria-label={t(playingMedia ? 'activity.audio.pause' : 'activity.audio.play')}
-            >
-              {playingMedia ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4 ml-0.5" />}
-            </button>
-            <div>
-              <p className="text-sm font-medium text-[var(--text-ink)]">
-                {element.mediaName || t('activity.audio.defaultName')}
-              </p>
-              <p className="text-xs text-[var(--text-ink-3)] font-mono-tabular">
-                {t(playingMedia ? 'activity.audio.playing' : 'activity.audio.ready')}
-              </p>
+        <div className="p-4 bg-[var(--bg-canvas)] border border-[var(--border-subtle)] rounded-xl space-y-3">
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3 min-w-0">
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setPlayingMedia((p) => !p);
+                }}
+                className="w-10 h-10 rounded-full bg-[var(--brand-action)] hover:bg-[var(--brand-action-hover)] text-white flex items-center justify-center shrink-0 transition-colors"
+                aria-label={t(playingMedia ? 'activity.audio.pause' : 'activity.audio.play')}
+              >
+                {playingMedia ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4 ml-0.5" />}
+              </button>
+              <div className="min-w-0">
+                <p className="text-sm font-medium text-[var(--text-ink)] truncate">
+                  {element.mediaName || t('activity.audio.defaultName')}
+                </p>
+                <p className="text-xs text-[var(--text-ink-3)]">
+                  {t(playingMedia ? 'liveClass.elements.audioPlaying' : 'liveClass.elements.audioIdle')}
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <span className="font-mono-tabular text-xs text-[var(--text-ink-3)]">
+                {formatMmSs(audioElapsed)} / {formatMmSs(audioDurationSec)}
+              </span>
+              <Volume2 className={`w-4 h-4 ${playingMedia ? 'text-[var(--brand-text)]' : 'text-[var(--text-ink-3)]'}`} />
             </div>
           </div>
-          <Volume2 className="w-4 h-4 text-[var(--text-ink-3)]" />
+          <div className="h-1.5 w-full rounded-full bg-[var(--bg-surface-3)] overflow-hidden">
+            <div
+              className="h-full rounded-full bg-[var(--brand-action)] transition-all duration-300"
+              style={{ width: `${Math.min(100, (audioElapsed / Math.max(1, audioDurationSec)) * 100)}%` }}
+            />
+          </div>
         </div>
       )}
 
       {element.type === 'video' && (
-        <div className="rounded-lg overflow-hidden border border-[var(--border-subtle)] bg-[var(--control-dark)] dark:border dark:border-[var(--border-strong)] text-[var(--on-control-dark)] p-6 flex flex-col items-center justify-center gap-2.5 text-center">
+        <div className="rounded-xl overflow-hidden border border-[var(--border-subtle)] bg-[var(--control-dark)] dark:border-[var(--border-strong)] text-[var(--on-control-dark)] p-6 flex flex-col items-center justify-center gap-2.5 text-center">
           <button
             type="button"
             onClick={(e) => {
@@ -265,9 +653,9 @@ export const ActivityElementRenderer: React.FC<ActivityElementRendererProps> = (
       )}
 
       {element.type === 'explainer' && element.explainerSteps && element.explainerSteps.length > 0 && (
-        <div className="border border-[var(--border-subtle)] rounded-lg overflow-hidden">
+        <div className="border border-[var(--border-subtle)] rounded-xl overflow-hidden">
           <div className="flex border-b border-[var(--border-subtle)] bg-[var(--bg-canvas)]">
-            {element.explainerSteps.map((st, idx) => (
+            {element.explainerSteps.map((_, idx) => (
               <button
                 key={idx}
                 type="button"
@@ -295,20 +683,37 @@ export const ActivityElementRenderer: React.FC<ActivityElementRendererProps> = (
           </div>
         </div>
       )}
+    </>
+  );
+
+  const renderInteractiveBody = () => (
+    <>
+      {!focusMode && renderMaterialContent()}
 
       {element.type === 'mcq' && (
         <div className="space-y-2">
           {(element.options ?? []).map((opt, optIdx) => {
             const picked = value === optIdx;
             const isCorrect = optIdx === element.correctOptionIndex;
-            let boxStyle = 'bg-[var(--bg-canvas)] border-[var(--border-subtle)] text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-3)]';
+            const parsedOption = splitBilingualOption(opt);
+            const showOptionSub =
+              activityShowIndonesianSubtitle &&
+              element.showIndonesianSubtitle !== false &&
+              Boolean(parsedOption.indonesian);
+
+            let boxStyle =
+              'bg-[var(--bg-canvas)] border-[var(--border-subtle)] text-[var(--text-ink)] hover:bg-[var(--bg-surface-3)]';
             if (showResults && isCorrect) {
-              boxStyle = 'bg-[var(--semantic-success-tint)] border-[var(--semantic-success)]/50 text-[var(--text-ink)]';
+              boxStyle =
+                'bg-[var(--semantic-success-tint)] border-[var(--semantic-success)]/50 text-[var(--text-ink)]';
             } else if (showResults && picked && !isCorrect) {
-              boxStyle = 'bg-[var(--semantic-danger-tint)] border-[var(--semantic-danger)]/40 text-[var(--text-ink)]';
+              boxStyle =
+                'bg-[var(--semantic-danger-tint)] border-[var(--semantic-danger)]/45 text-[var(--text-ink)]';
             } else if (picked) {
-              boxStyle = 'bg-[var(--brand-tint)] border-[var(--brand-action)] text-[var(--text-ink)]';
+              boxStyle =
+                'bg-[var(--brand-tint)] border-[var(--brand-action)] text-[var(--text-ink)]';
             }
+
             return (
               <button
                 key={optIdx}
@@ -318,10 +723,17 @@ export const ActivityElementRenderer: React.FC<ActivityElementRendererProps> = (
                   e.stopPropagation();
                   onChange?.(optIdx);
                 }}
-                className={`w-full text-left px-3.5 py-2.5 rounded-lg border text-sm flex items-center justify-between gap-2 transition-colors ${boxStyle}`}
+                className={`w-full text-left px-3.5 py-3 rounded-xl border text-sm flex items-start justify-between gap-2.5 transition-colors ${boxStyle}`}
               >
-                <span>{opt}</span>
-                {picked && <Check className="w-4 h-4 shrink-0" />}
+                <div className="min-w-0">
+                  <p className="text-sm text-[var(--text-ink)] leading-snug">{parsedOption.german}</p>
+                  {showOptionSub && (
+                    <p className="text-xs text-[var(--text-ink-3)] mt-0.5 leading-snug">
+                      {parsedOption.indonesian}
+                    </p>
+                  )}
+                </div>
+                {picked && <Check className="w-4 h-4 shrink-0 mt-0.5" />}
               </button>
             );
           })}
@@ -329,129 +741,162 @@ export const ActivityElementRenderer: React.FC<ActivityElementRendererProps> = (
       )}
 
       {element.type === 'short_answer' && (
-        <input
-          type="text"
-          disabled={disabled}
-          value={typeof value === 'string' ? value : ''}
-          onClick={(e) => e.stopPropagation()}
-          onChange={(e) => onChange?.(e.target.value)}
-          placeholder={t('activity.shortAnswer.placeholder')}
-          className="w-full px-3.5 py-2.5 text-sm text-[var(--text-ink)] bg-[var(--bg-surface)] disabled:bg-[var(--bg-canvas)] border border-[var(--border-subtle)] rounded-lg focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]/40"
-        />
+        <div className="space-y-1.5">
+          <input
+            type="text"
+            disabled={disabled}
+            value={textVal}
+            onClick={(e) => e.stopPropagation()}
+            onChange={(e) => onChange?.(e.target.value)}
+            placeholder={t('activity.shortAnswer.placeholder')}
+            className="w-full px-3.5 py-2.5 text-sm text-[var(--text-ink)] bg-[var(--bg-surface)] disabled:bg-[var(--bg-canvas)] border border-[var(--border-subtle)] rounded-xl focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]/40"
+          />
+          <div className="flex justify-end text-xs text-[var(--text-ink-3)] font-mono-tabular">
+            <span>{t('liveClass.elements.charCount', { count: formatNumber(charCount) })}</span>
+          </div>
+        </div>
       )}
 
       {element.type === 'sort_list' && (
-        <div className="space-y-2">
-          {sortOrder.map((item, idx) => (
-            <div
-              key={`${item}-${idx}`}
-              className="flex items-center justify-between gap-3 px-3.5 py-2.5 bg-[var(--bg-canvas)] border border-[var(--border-subtle)] rounded-lg text-sm"
-            >
-              <div className="flex items-center gap-2.5">
-                <span className="font-mono-tabular text-xs text-[var(--text-ink-3)]">{idx + 1}.</span>
-                <span className="text-[var(--text-ink)]">{item}</span>
-              </div>
-              {!disabled && (
-                <div className="flex items-center gap-1 shrink-0">
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      moveSortItem(idx, -1);
-                    }}
-                    disabled={idx === 0}
-                    aria-label={t('activity.sort.moveUp')}
-                    className="p-1 text-[var(--text-ink-3)] hover:text-[var(--text-ink)] disabled:opacity-35"
-                  >
-                    <ArrowUp className="w-3.5 h-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      moveSortItem(idx, 1);
-                    }}
-                    disabled={idx === sortOrder.length - 1}
-                    aria-label={t('activity.sort.moveDown')}
-                    className="p-1 text-[var(--text-ink-3)] hover:text-[var(--text-ink)] disabled:opacity-35"
-                  >
-                    <ArrowDown className="w-3.5 h-3.5" />
-                  </button>
+        <div className="space-y-2.5">
+          <div className="flex items-center justify-between text-xs text-[var(--text-ink-3)]">
+            <span className="font-mono-tabular font-medium text-[var(--text-ink-2)]">
+              {t('liveClass.elements.sortProgress', {
+                answered: sortAnsweredCount,
+                total: sortItems.length,
+              })}
+            </span>
+          </div>
+          <div className="space-y-2">
+            {sortItems.map((item, idx) => {
+              const choice = sortAnswers[idx];
+              const isJa = choice === 'JA';
+              const isNein = choice === 'NEIN';
+              const isLegacyAnswered = Boolean(choice) && !isJa && !isNein;
+
+              return (
+                <div
+                  key={`${item}-${idx}`}
+                  className="flex items-center justify-between gap-3 px-3.5 py-2.5 bg-[var(--bg-canvas)] border border-[var(--border-subtle)] rounded-xl text-sm"
+                >
+                  <div className="flex items-start gap-2.5 min-w-0">
+                    <span className="font-mono-tabular text-xs text-[var(--text-ink-3)] pt-0.5 shrink-0">
+                      {idx + 1}.
+                    </span>
+                    <span className="text-[var(--text-ink)] break-words">{item}</span>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      disabled={disabled}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleSortChoice(idx, 'JA');
+                      }}
+                      className={`px-3 py-1.5 rounded-lg border text-xs font-semibold transition-colors whitespace-nowrap ${
+                        isJa || isLegacyAnswered
+                          ? 'bg-[var(--text-ink)] text-[var(--bg-surface)] border-[var(--text-ink)]'
+                          : 'bg-[var(--bg-surface)] text-[var(--text-ink-2)] border-[var(--border-subtle)] hover:border-[var(--border-strong)]'
+                      }`}
+                    >
+                      {t('liveClass.elements.sortYes')}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={disabled}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleSortChoice(idx, 'NEIN');
+                      }}
+                      className={`px-3 py-1.5 rounded-lg border text-xs font-semibold transition-colors whitespace-nowrap ${
+                        isNein
+                          ? 'bg-[var(--text-ink)] text-[var(--bg-surface)] border-[var(--text-ink)]'
+                          : 'bg-[var(--bg-surface)] text-[var(--text-ink-2)] border-[var(--border-subtle)] hover:border-[var(--border-strong)]'
+                      }`}
+                    >
+                      {t('liveClass.elements.sortNo')}
+                    </button>
+                  </div>
                 </div>
-              )}
-            </div>
-          ))}
+              );
+            })}
+          </div>
         </div>
       )}
 
       {element.type === 'pair_match' && (
-        <div className="space-y-2.5">
-          {(element.pairs ?? []).map((p) => (
-            <div
-              key={p.left}
-              className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center bg-[var(--bg-canvas)] border border-[var(--border-subtle)] rounded-lg p-3"
-            >
-              <span className="sm:col-span-4 text-sm font-semibold text-[var(--text-ink)]">{p.left}</span>
-              <select
-                disabled={disabled}
-                value={pairAnswers[p.left] ?? ''}
-                onClick={(e) => e.stopPropagation()}
-                onChange={(e) =>
-                  onChange?.({ ...pairAnswers, [p.left]: e.target.value })
-                }
-                className="sm:col-span-8 px-3 py-1.5 text-sm bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-lg focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]/40"
-              >
-                <option value="">{t('activity.pairMatch.choose')}</option>
-                {(element.pairs ?? []).map((opt) => (
-                  <option key={opt.right} value={opt.right}>
-                    {opt.right}
-                  </option>
-                ))}
-              </select>
-            </div>
-          ))}
-        </div>
+        <PairMatchInteractive
+          pairs={element.pairs ?? []}
+          rightItems={displayRightItems}
+          answers={pairAnswers}
+          disabled={disabled}
+          showResults={showResults}
+          onChange={(next) => onChange?.(next)}
+        />
       )}
 
       {element.type === 'gap_fill' && (
-        <div className="p-4 bg-[var(--bg-canvas)] border border-[var(--border-subtle)] rounded-lg text-sm leading-loose text-[var(--text-ink-2)] flex flex-wrap items-center gap-1.5">
-          {(element.gapTemplate ?? t('activity.gapFill.defaultTemplate')).split('___').map((segment, segIdx, arr) => (
-            <React.Fragment key={segIdx}>
-              <span>{segment}</span>
-              {segIdx < arr.length - 1 && (
-                <input
-                  type="text"
-                  disabled={disabled}
-                  value={gapValues[segIdx] ?? ''}
-                  onClick={(e) => e.stopPropagation()}
-                  onChange={(e) => {
-                    const next = [...gapValues];
-                    next[segIdx] = e.target.value;
-                    onChange?.(next);
-                  }}
-                  placeholder={t('activity.gapFill.blankPlaceholder', { index: segIdx + 1 })}
-                  className="w-28 px-2.5 py-1 text-sm font-medium text-[var(--text-ink)] bg-[var(--bg-surface)] border border-[var(--brand-action)]/25 rounded-md focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]/40"
-                />
-              )}
-            </React.Fragment>
-          ))}
+        <div className="p-4 bg-[var(--bg-canvas)] border border-[var(--border-subtle)] rounded-xl text-sm leading-loose text-[var(--text-ink)] flex flex-wrap items-center gap-x-1.5 gap-y-2">
+          {(element.gapTemplate ?? t('activity.gapFill.defaultTemplate'))
+            .split('___')
+            .map((segment, segIdx, arr) => {
+              const expected = element.gapAnswers?.[segIdx] ?? '';
+              const current = gapValues[segIdx] ?? '';
+              const blankCorrect =
+                showResults && current.trim().toLowerCase() === expected.trim().toLowerCase();
+              const blankWrong = showResults && !blankCorrect;
+
+              return (
+                <React.Fragment key={segIdx}>
+                  <span>{segment}</span>
+                  {segIdx < arr.length - 1 && (
+                    <input
+                      type="text"
+                      disabled={disabled}
+                      value={current}
+                      onClick={(e) => e.stopPropagation()}
+                      onChange={(e) => {
+                        const next = [...gapValues];
+                        next[segIdx] = e.target.value;
+                        onChange?.(next);
+                      }}
+                      placeholder={t('activity.gapFill.blankPlaceholder', { index: segIdx + 1 })}
+                      className={`w-28 sm:w-32 shrink-0 px-2.5 py-1 text-sm font-medium text-[var(--text-ink)] bg-[var(--bg-surface)] rounded-lg border focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]/40 ${
+                        blankCorrect
+                          ? 'border-[var(--semantic-success)] bg-[var(--semantic-success-tint)]'
+                          : blankWrong
+                          ? 'border-[var(--semantic-danger)] bg-[var(--semantic-danger-tint)]'
+                          : 'border-[var(--border-strong)]'
+                      }`}
+                    />
+                  )}
+                </React.Fragment>
+              );
+            })}
         </div>
       )}
 
       {element.type === 'passage' && (
         <div className="space-y-3">
-          <blockquote className="p-4 bg-[var(--bg-canvas)] border border-[var(--border-subtle)] rounded-lg text-sm text-[var(--text-ink-2)] leading-relaxed">
-            {element.passageText}
-          </blockquote>
-          <textarea
-            rows={3}
-            disabled={disabled}
-            value={typeof value === 'string' ? value : ''}
-            onClick={(e) => e.stopPropagation()}
-            onChange={(e) => onChange?.(e.target.value)}
-            placeholder={t('activity.passage.placeholder')}
-            className="w-full px-3.5 py-2.5 text-sm text-[var(--text-ink)] bg-[var(--bg-surface)] disabled:bg-[var(--bg-canvas)] border border-[var(--border-subtle)] rounded-lg focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]/40 resize-y"
-          />
+          {!focusMode && element.passageText && (
+            <blockquote className="p-4 bg-[var(--bg-canvas)] border border-[var(--border-subtle)] rounded-xl text-sm text-[var(--text-ink-2)] leading-relaxed">
+              {element.passageText}
+            </blockquote>
+          )}
+          <div className="space-y-1.5">
+            <textarea
+              rows={3}
+              disabled={disabled}
+              value={textVal}
+              onClick={(e) => e.stopPropagation()}
+              onChange={(e) => onChange?.(e.target.value)}
+              placeholder={t('activity.passage.placeholder')}
+              className="w-full px-3.5 py-2.5 text-sm text-[var(--text-ink)] bg-[var(--bg-surface)] disabled:bg-[var(--bg-canvas)] border border-[var(--border-subtle)] rounded-xl focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]/40 resize-y"
+            />
+            <div className="flex justify-end text-xs text-[var(--text-ink-3)] font-mono-tabular">
+              <span>{t('liveClass.elements.charCount', { count: formatNumber(charCount) })}</span>
+            </div>
+          </div>
         </div>
       )}
 
@@ -460,7 +905,7 @@ export const ActivityElementRenderer: React.FC<ActivityElementRendererProps> = (
           <textarea
             rows={element.type === 'writing' ? 5 : 3}
             disabled={disabled}
-            value={typeof value === 'string' ? value : ''}
+            value={textVal}
             onClick={(e) => e.stopPropagation()}
             onChange={(e) => onChange?.(e.target.value)}
             placeholder={t(
@@ -468,40 +913,126 @@ export const ActivityElementRenderer: React.FC<ActivityElementRendererProps> = (
                 ? 'activity.reflection.placeholder'
                 : 'activity.writing.placeholder'
             )}
-            className="w-full px-3.5 py-2.5 text-sm text-[var(--text-ink)] bg-[var(--bg-surface)] disabled:bg-[var(--bg-canvas)] border border-[var(--border-subtle)] rounded-lg focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]/40 resize-y"
+            className="w-full px-3.5 py-2.5 text-sm text-[var(--text-ink)] bg-[var(--bg-surface)] disabled:bg-[var(--bg-canvas)] border border-[var(--border-subtle)] rounded-xl focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]/40 resize-y"
           />
-          {element.type === 'writing' && (
-            <div className="flex justify-between text-xs text-[var(--text-ink-3)] font-mono-tabular">
-              <span>{t('activity.writing.wordCount', { count: wordCount })}</span>
-              {element.minWords && (
-                <span>{t('activity.writing.suggestedMin', { count: element.minWords })}</span>
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--text-ink-3)] font-mono-tabular">
+            <div className="flex items-center gap-3">
+              <span>{t('liveClass.elements.charCount', { count: formatNumber(charCount) })}</span>
+              {element.type === 'writing' && (
+                <span>{t('activity.writing.wordCount', { count: wordCount })}</span>
               )}
             </div>
-          )}
+            {element.type === 'writing' && element.minWords && (
+              <span>{t('activity.writing.suggestedMin', { count: element.minWords })}</span>
+            )}
+          </div>
         </div>
       )}
 
       {element.type === 'read_confirm' && (
         <label
           onClick={(e) => e.stopPropagation()}
-          className="flex items-center gap-3 p-3.5 bg-[var(--bg-canvas)] border border-[var(--border-subtle)] rounded-lg cursor-pointer"
+          className="flex items-start gap-3 p-3.5 bg-[var(--bg-canvas)] border border-[var(--border-subtle)] rounded-xl cursor-pointer"
         >
           <input
             type="checkbox"
             disabled={disabled}
             checked={Boolean(value)}
             onChange={(e) => onChange?.(e.target.checked)}
-            className="w-4 h-4 rounded text-[var(--brand-text)] focus:ring-[var(--brand-action)]/40"
+            className="w-4 h-4 mt-0.5 rounded text-[var(--brand-text)] focus:ring-[var(--brand-action)]/40 shrink-0"
           />
-          <span className="text-sm font-medium text-[var(--text-ink-2)]">
+          <span className="text-sm font-medium text-[var(--text-ink)]">
             {t('activity.readConfirm.label')}
           </span>
         </label>
       )}
+    </>
+  );
 
-      {/* Results & Answer Key Footer */}
+  // Focus mode: bare interactive answer block without outer card header/instruction
+  if (focusMode) {
+    return (
+      <div className="space-y-4">
+        {renderInteractiveBody()}
+        {showResults && (element.explanation || element.answerKeyText || element.gapAnswers) && (
+          <div className="p-3.5 bg-[var(--semantic-success-tint)] border border-[var(--semantic-success)]/30 rounded-xl text-xs text-[var(--text-ink)] space-y-1">
+            <p className="font-semibold flex items-center gap-1.5">
+              <CheckCircle2 className="w-3.5 h-3.5 text-[var(--semantic-success)]" />
+              {t('activity.results.title')}
+            </p>
+            {element.answerKeyText && (
+              <p>{t('activity.results.key', { text: element.answerKeyText })}</p>
+            )}
+            {element.gapAnswers && (
+              <p>{t('activity.results.expectedBlanks', { answers: element.gapAnswers.join(', ') })}</p>
+            )}
+            {element.explanation && (
+              <p className="text-[var(--semantic-success)]">{element.explanation}</p>
+            )}
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  return (
+    <div
+      onClick={onBuilderSelect}
+      className={`bg-[var(--bg-surface)] border rounded-xl p-5 space-y-4 transition-colors ${
+        onBuilderSelect ? 'cursor-pointer' : ''
+      } ${
+        builderSelected
+          ? 'border-[var(--brand-action)] ring-2 ring-[var(--brand-action)]/20'
+          : 'border-[var(--border-subtle)] hover:border-[var(--border-strong)]'
+      }`}
+    >
+      {/* Header row */}
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="space-y-1 min-w-0">
+          <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--text-ink-3)]">
+            <span className="font-mono-tabular font-medium text-[var(--text-ink-2)]">
+              {String(index + 1).padStart(2, '0')}
+            </span>
+            <span aria-hidden="true">·</span>
+            <span>{t(ELEMENT_TYPE_LABEL_KEYS[element.type])}</span>
+            {element.points > 0 && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span className="font-mono-tabular font-medium text-[var(--brand-text)]">
+                  {t('activity.pointsShort', { count: element.points })}
+                </span>
+              </>
+            )}
+          </div>
+          <h3 className="text-base font-semibold text-[var(--text-ink)]">{element.title}</h3>
+        </div>
+
+        {showPlannedTime && element.plannedMinutes !== undefined && element.plannedMinutes > 0 && (
+          <span
+            title={t('activity.pacingTitle')}
+            className="inline-flex items-center gap-1 text-xs text-[var(--text-ink-3)] font-mono-tabular shrink-0"
+          >
+            <Clock className="w-3.5 h-3.5 text-[var(--text-ink-3)]" />
+            {t('liveClass.focus.plannedMinutes', { count: element.plannedMinutes })}
+          </span>
+        )}
+      </div>
+
+      {/* Bilingual Instruction: German first (normal size), Indonesian subtitle underneath (smaller, grey) */}
+      <div className="space-y-0.5">
+        {bilingual.german && (
+          <p className="text-sm text-[var(--text-ink)] leading-relaxed">{bilingual.german}</p>
+        )}
+        {bilingual.showSubtitle && (
+          <p className="text-xs text-[var(--text-ink-3)] leading-relaxed">{bilingual.indonesian}</p>
+        )}
+      </div>
+
+      {renderInteractiveBody()}
+
+      {/* Results & Answer Key Footer (only shown when showResults === true) */}
       {showResults && (element.explanation || element.answerKeyText || element.gapAnswers) && (
-        <div className="p-3.5 bg-[var(--semantic-success-tint)] border border-[var(--semantic-success)]/30 rounded-lg text-xs text-[var(--text-ink)] space-y-1">
+        <div className="p-3.5 bg-[var(--semantic-success-tint)] border border-[var(--semantic-success)]/30 rounded-xl text-xs text-[var(--text-ink)] space-y-1">
           <p className="font-semibold flex items-center gap-1.5">
             <CheckCircle2 className="w-3.5 h-3.5 text-[var(--semantic-success)]" />
             {t('activity.results.title')}
@@ -512,7 +1043,9 @@ export const ActivityElementRenderer: React.FC<ActivityElementRendererProps> = (
           {element.gapAnswers && (
             <p>{t('activity.results.expectedBlanks', { answers: element.gapAnswers.join(', ') })}</p>
           )}
-          {element.explanation && <p className="text-[var(--semantic-success)]">{element.explanation}</p>}
+          {element.explanation && (
+            <p className="text-[var(--semantic-success)]">{element.explanation}</p>
+          )}
         </div>
       )}
     </div>

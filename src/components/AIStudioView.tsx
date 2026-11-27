@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Bot,
   CheckCircle2,
@@ -6,7 +6,9 @@ import {
   Send,
   Sparkles,
 } from 'lucide-react';
+import { motion } from 'motion/react';
 import { useLMS } from '../context/LMSContext';
+import { useMotionPreference } from '../context/MotionContext';
 import {
   api,
   generateRequestId,
@@ -16,6 +18,18 @@ import {
 } from '../data/api';
 import { ForbiddenState } from './states';
 import { useT, type TKey } from '../i18n';
+import {
+  ChatBubbleMotion,
+  ChatJumpToLatestPill,
+  ChatTypingWave,
+  IMESSAGE_MICRO_SPRING,
+  SlidingTabIndicator,
+} from './motion';
+import {
+  computeUnseenDelta,
+  isNearScrollBottom,
+  shouldAnimateAppendedMessage,
+} from '../shared/chatMotionHelpers';
 
 const TASK_STATUS_KEY: Record<string, TKey> = {
   running: 'aiStudio.taskStatus.running',
@@ -58,6 +72,7 @@ export const AIStudioView: React.FC<{ embedded?: boolean }> = ({ embedded = fals
     pushToast,
   } = useLMS();
   const t = useT();
+  const { reducedMotion } = useMotionPreference();
 
   const [activeTab, setActiveTab] = useState<'assistant' | 'agents'>('assistant');
   const [selectedCourseId, setSelectedCourseId] = useState(courses[0]?.id ?? 'crs-data');
@@ -77,6 +92,59 @@ export const AIStudioView: React.FC<{ embedded?: boolean }> = ({ embedded = fals
   ]);
 
   const [agentTitle, setAgentTitle] = useState('');
+  const [isAtBottom, setIsAtBottom] = useState(true);
+  const [unseenCount, setUnseenCount] = useState(0);
+
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+  const messagesEndRef = useRef<HTMLDivElement | null>(null);
+  const hydratedIdsRef = useRef<Set<string>>(new Set(['init-1']));
+  const prevTurnCountRef = useRef<number>(1);
+  const isAtBottomRef = useRef<boolean>(true);
+
+  const scrollToBottom = useCallback(
+    (behavior: ScrollBehavior = 'smooth') => {
+      const effectiveBehavior: ScrollBehavior = reducedMotion ? 'auto' : behavior;
+      messagesEndRef.current?.scrollIntoView({ behavior: effectiveBehavior, block: 'end' });
+      isAtBottomRef.current = true;
+      setIsAtBottom(true);
+      setUnseenCount(0);
+    },
+    [reducedMotion]
+  );
+
+  const handleStreamScroll = useCallback(() => {
+    const el = scrollContainerRef.current;
+    if (!el) return;
+    const nearBottom = isNearScrollBottom({
+      scrollTop: el.scrollTop,
+      scrollHeight: el.scrollHeight,
+      clientHeight: el.clientHeight,
+    });
+    isAtBottomRef.current = nearBottom;
+    setIsAtBottom(nearBottom);
+    if (nearBottom) {
+      setUnseenCount(0);
+    }
+  }, []);
+
+  useEffect(() => {
+    const prevCount = prevTurnCountRef.current;
+    const nextCount = turns.length;
+    prevTurnCountRef.current = nextCount;
+    const latest = nextCount > 0 ? turns[nextCount - 1] : null;
+    const isOwnLatest = Boolean(latest && latest.role === 'dosen');
+
+    if (nextCount > prevCount) {
+      if (isAtBottomRef.current || isOwnLatest) {
+        scrollToBottom('smooth');
+      } else {
+        const delta = computeUnseenDelta(prevCount, nextCount, false, false);
+        if (delta > 0) setUnseenCount((prev) => prev + delta);
+      }
+    } else if (busy && isAtBottomRef.current) {
+      scrollToBottom('smooth');
+    }
+  }, [turns, busy, scrollToBottom]);
 
   useEffect(() => {
     if (role !== 'dosen') return;
@@ -189,19 +257,28 @@ export const AIStudioView: React.FC<{ embedded?: boolean }> = ({ embedded = fals
             ] as const
           ).map((tab) => {
             const Icon = tab.icon;
+            const active = activeTab === tab.id;
             return (
               <button
                 key={tab.id}
                 type="button"
                 onClick={() => setActiveTab(tab.id)}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md font-medium transition-colors whitespace-nowrap ${
-                  activeTab === tab.id
-                    ? 'bg-[var(--brand-action)] text-white'
+                className={`relative inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md font-medium transition-colors whitespace-nowrap ${
+                  active
+                    ? 'text-white'
                     : 'text-[var(--text-ink-2)] hover:text-[var(--text-ink)]'
                 }`}
               >
-                <Icon className="w-3.5 h-3.5" aria-hidden="true" />
-                {t(tab.labelKey)}
+                {active && (
+                  <SlidingTabIndicator
+                    layoutId={embedded ? 'ai-studio-tab-embedded' : 'ai-studio-tab-full'}
+                    className="rounded-md bg-[var(--brand-action)]"
+                  />
+                )}
+                <span className="relative z-10 inline-flex items-center gap-1.5">
+                  <Icon className="w-3.5 h-3.5" aria-hidden="true" />
+                  {t(tab.labelKey)}
+                </span>
               </button>
             );
           })}
@@ -252,35 +329,58 @@ export const AIStudioView: React.FC<{ embedded?: boolean }> = ({ embedded = fals
             </span>
           </div>
 
-          <div className="p-5 space-y-4 max-h-[55vh] overflow-y-auto">
-            {turns.map((turn) => (
-              <div
-                key={turn.id}
-                className={`p-4 rounded-xl text-sm ${
-                  turn.role === 'dosen'
-                    ? 'bg-[var(--brand-tint-soft)] border border-[var(--brand-action)]/25 ml-8'
-                    : 'bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] mr-8'
-                }`}
-              >
-                <div className="flex items-center justify-between gap-2 text-[11px] text-[var(--text-ink-3)] mb-1.5">
-                  <span className="font-semibold text-[var(--text-ink-2)]">
-                    {turn.role === 'dosen' ? t('aiStudio.roleLecturer') : t('aiStudio.roleAi')}
-                  </span>
-                  <span className="font-mono">
-                    {turn.toolAction ? `${turn.toolAction} · ` : ''}
-                    {turn.modelUsed ?? ''}
-                  </span>
-                </div>
-                <p className="text-[var(--text-ink-2)] whitespace-pre-wrap leading-relaxed text-xs sm:text-sm">
-                  {turn.text}
-                </p>
-                {turn.sources && turn.sources.length > 0 && (
-                  <p className="mt-2 pt-2 border-t border-[var(--border-subtle)] text-[11px] text-[var(--text-ink-3)]">
-                    {t('aiStudio.sources', { files: turn.sources.map((s) => s.fileName).join(', ') })}
-                  </p>
-                )}
-              </div>
-            ))}
+          <div className="relative">
+            <div
+              ref={scrollContainerRef}
+              onScroll={handleStreamScroll}
+              className="p-5 space-y-4 max-h-[55vh] overflow-y-auto"
+            >
+              {turns.map((turn) => {
+                const isOwn = turn.role === 'dosen';
+                const animateIn = shouldAnimateAppendedMessage(turn.id, hydratedIdsRef.current);
+                return (
+                  <ChatBubbleMotion
+                    key={turn.id}
+                    origin={isOwn ? 'own' : 'incoming'}
+                    animateOnMount={animateIn}
+                    className={`p-4 rounded-xl text-sm ${
+                      isOwn
+                        ? 'bg-[var(--brand-tint-soft)] border border-[var(--brand-action)]/25 ml-8'
+                        : 'bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] mr-8'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2 text-[11px] text-[var(--text-ink-3)] mb-1.5">
+                      <span className="font-semibold text-[var(--text-ink-2)]">
+                        {isOwn ? t('aiStudio.roleLecturer') : t('aiStudio.roleAi')}
+                      </span>
+                      <span className="font-mono">
+                        {turn.toolAction ? `${turn.toolAction} · ` : ''}
+                        {turn.modelUsed ?? ''}
+                      </span>
+                    </div>
+                    <p className="text-[var(--text-ink-2)] whitespace-pre-wrap leading-relaxed text-xs sm:text-sm">
+                      {turn.text}
+                    </p>
+                    {turn.sources && turn.sources.length > 0 && (
+                      <p className="mt-2 pt-2 border-t border-[var(--border-subtle)] text-[11px] text-[var(--text-ink-3)]">
+                        {t('aiStudio.sources', { files: turn.sources.map((s) => s.fileName).join(', ') })}
+                      </p>
+                    )}
+                  </ChatBubbleMotion>
+                );
+              })}
+
+              <ChatTypingWave open={busy} label={t('chat.aiThinking')} className="mr-8" />
+              <div ref={messagesEndRef} />
+            </div>
+
+            <ChatJumpToLatestPill
+              visible={!isAtBottom && turns.length > 1}
+              unseenCount={unseenCount}
+              label={t('chat.jumpToLatest')}
+              unseenLabel={t('chat.jumpToLatestCount', { count: unseenCount })}
+              onClick={() => scrollToBottom('smooth')}
+            />
           </div>
 
           <form onSubmit={handleSendAssistant} className="p-4 border-t border-[var(--border-subtle)] flex gap-2">
@@ -290,14 +390,16 @@ export const AIStudioView: React.FC<{ embedded?: boolean }> = ({ embedded = fals
               placeholder={t('aiStudio.promptPlaceholder', { tool: toolAction.replace('_', ' ') })}
               className="flex-1 px-3.5 py-2.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] text-sm focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]/40 focus:border-[var(--brand-action)]"
             />
-            <button
+            <motion.button
               type="submit"
+              whileTap={reducedMotion ? undefined : { scale: 0.94 }}
+              transition={IMESSAGE_MICRO_SPRING}
               disabled={busy || !prompt.trim()}
               className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-lg text-sm font-medium bg-[var(--brand-action)] text-white hover:bg-[var(--brand-action-hover)] disabled:opacity-50 whitespace-nowrap"
             >
               <Send className="w-4 h-4" aria-hidden="true" />
               {busy ? t('aiStudio.composing') : t('aiStudio.send')}
-            </button>
+            </motion.button>
           </form>
         </div>
       )}

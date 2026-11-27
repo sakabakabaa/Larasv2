@@ -239,6 +239,89 @@ export async function listExamsForCourses(courseIds: string[]): Promise<CourseEx
   }));
 }
 
+export async function findExamById(examId: string): Promise<CourseExam | null> {
+  const db = getDb();
+  const [row] = await db.select().from(courseExams).where(eq(courseExams.id, examId)).limit(1);
+  if (!row) return null;
+  return {
+    id: row.id,
+    courseId: row.courseId,
+    title: row.title,
+    date: row.date,
+    time: row.time,
+    room: row.room,
+  };
+}
+
+export async function createExamRecord(params: {
+  courseId: string;
+  title: string;
+  date: string;
+  time: string;
+  room: string;
+}): Promise<CourseExam> {
+  const db = getDb();
+  const now = new Date();
+  const id = `exam-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+  const [row] = await db
+    .insert(courseExams)
+    .values({
+      id,
+      courseId: params.courseId,
+      title: params.title,
+      date: params.date,
+      time: params.time,
+      room: params.room,
+      createdAt: now,
+      updatedAt: now,
+    })
+    .returning();
+  return {
+    id: row.id,
+    courseId: row.courseId,
+    title: row.title,
+    date: row.date,
+    time: row.time,
+    room: row.room,
+  };
+}
+
+export async function updateExamRecord(
+  examId: string,
+  patch: { title?: string; date?: string; time?: string; room?: string }
+): Promise<CourseExam | null> {
+  const db = getDb();
+  const [row] = await db
+    .update(courseExams)
+    .set({
+      ...(patch.title !== undefined ? { title: patch.title } : {}),
+      ...(patch.date !== undefined ? { date: patch.date } : {}),
+      ...(patch.time !== undefined ? { time: patch.time } : {}),
+      ...(patch.room !== undefined ? { room: patch.room } : {}),
+      updatedAt: new Date(),
+    })
+    .where(eq(courseExams.id, examId))
+    .returning();
+  if (!row) return null;
+  return {
+    id: row.id,
+    courseId: row.courseId,
+    title: row.title,
+    date: row.date,
+    time: row.time,
+    room: row.room,
+  };
+}
+
+export async function deleteExamRecord(examId: string): Promise<boolean> {
+  const db = getDb();
+  const rows = await db
+    .delete(courseExams)
+    .where(eq(courseExams.id, examId))
+    .returning({ id: courseExams.id });
+  return rows.length > 0;
+}
+
 export async function listLessonsForCourses(
   courseIds: string[],
   viewerUserId: string

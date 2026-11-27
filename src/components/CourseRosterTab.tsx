@@ -5,6 +5,7 @@ import { AttendanceStatus, AuthUser, Course } from '../types/lms';
 import { ApiError, api, toApiError, unwrapResult } from '../data/api';
 import { EmptyState, ErrorState, ForbiddenState, LoadingSkeleton } from './states';
 import { useT, type TKey } from '../i18n';
+import { AnimatedAccordion, AnimatedModal, SlidingTabIndicator } from './motion';
 
 const ATTENDANCE_LABEL_KEY: Record<AttendanceStatus, TKey> = {
   present: 'courseRoster.attendance.present',
@@ -112,24 +113,40 @@ export const CourseRosterTab: React.FC<{ course: Course }> = ({ course }) => {
           <button
             type="button"
             onClick={() => setSubTab('roster')}
-            className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap ${
+            className={`relative px-3 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap ${
               subTab === 'roster'
-                ? 'bg-[var(--brand-action)] text-white'
+                ? 'text-white'
                 : 'text-[var(--text-ink-2)] hover:text-[var(--text-ink)]'
             }`}
           >
-            {t('courseRoster.rosterTab', { count: enrolledStudents.length })}
+            {subTab === 'roster' && (
+              <SlidingTabIndicator
+                layoutId="course-roster-subtab"
+                className="rounded-md bg-[var(--brand-action)]"
+              />
+            )}
+            <span className="relative z-10">
+              {t('courseRoster.rosterTab', { count: enrolledStudents.length })}
+            </span>
           </button>
           <button
             type="button"
             onClick={() => setSubTab('attendance')}
-            className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap ${
+            className={`relative px-3 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap ${
               subTab === 'attendance'
-                ? 'bg-[var(--brand-action)] text-white'
+                ? 'text-white'
                 : 'text-[var(--text-ink-2)] hover:text-[var(--text-ink)]'
             }`}
           >
-            {t('courseRoster.attendanceTab', { count: courseAttendance.length })}
+            {subTab === 'attendance' && (
+              <SlidingTabIndicator
+                layoutId="course-roster-subtab"
+                className="rounded-md bg-[var(--brand-action)]"
+              />
+            )}
+            <span className="relative z-10">
+              {t('courseRoster.attendanceTab', { count: courseAttendance.length })}
+            </span>
           </button>
         </div>
 
@@ -269,7 +286,7 @@ export const CourseRosterTab: React.FC<{ course: Course }> = ({ course }) => {
       {/* ATTENDANCE SUB-TAB */}
       {subTab === 'attendance' && (
         <div className="space-y-4">
-          {addingAtt && (
+          <AnimatedAccordion open={addingAtt}>
             <form
               onSubmit={handleCreateAttendance}
               className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl p-4 flex flex-wrap items-end gap-3"
@@ -304,7 +321,7 @@ export const CourseRosterTab: React.FC<{ course: Course }> = ({ course }) => {
                 {t('courseRoster.saveSheet')}
               </button>
             </form>
-          )}
+          </AnimatedAccordion>
 
           {courseAttendance.length === 0 ? (
             <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl p-8 text-center">
@@ -384,9 +401,14 @@ export const CourseRosterTab: React.FC<{ course: Course }> = ({ course }) => {
       )}
 
       {/* Read-Only Student Profile Modal */}
-      {profileStudent && (
-        <div className="fixed inset-0 top-[var(--impersonation-bar-h)] z-50 bg-[var(--scrim)] backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl shadow-xl max-w-md w-full p-6 space-y-4">
+      <AnimatedModal
+        open={Boolean(profileStudent)}
+        onBackdropClick={() => setProfileStudent(null)}
+        scrimClassName="bg-[var(--scrim)] backdrop-blur-xs"
+        panelClassName="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl shadow-xl max-w-md w-full p-6 space-y-4"
+      >
+        {profileStudent && (
+          <>
             <div className="flex items-start justify-between gap-3">
               <div>
                 <p className="text-xs font-mono text-[var(--brand-text)]">
@@ -446,9 +468,9 @@ export const CourseRosterTab: React.FC<{ course: Course }> = ({ course }) => {
                 {t('common.close')}
               </button>
             </div>
-          </div>
-        </div>
-      )}
+          </>
+        )}
+      </AnimatedModal>
     </div>
   );
 };

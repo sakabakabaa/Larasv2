@@ -1,0 +1,287 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  addDaysIso,
+  addMonthsIso,
+  buildCalendarEvents,
+  formatMinutesToHHMM,
+  getMonthGridIso,
+  getWeekDatesIso,
+  isValidIsoDate,
+  layoutOverlappingEvents,
+  parseTimeToMinutes,
+  startOfWeekIso,
+  validateExamInput,
+  validatePersonalEventInput,
+  type CalendarDisplayEvent,
+} from '../../src/shared/calendarLayout.ts';
+import type {
+  Assignment,
+  Course,
+  CourseExam,
+  LiveClassSession,
+  PersonalCalendarEvent,
+} from '../../src/types/lms.ts';
+
+test('ISO date helpers are timezone-safe and handle month boundaries cleanly', () => {
+  assert.equal(isValidIsoDate('2026-11-25'), true);
+  assert.equal(isValidIsoDate('2026-02-29'), false); // 2026 is not a leap year
+  assert.equal(isValidIsoDate('2024-02-29'), true);
+  assert.equal(isValidIsoDate('2026-13-01'), false);
+  assert.equal(isValidIsoDate('not-a-date'), false);
+
+  // 2026-11-25 is a Wednesday -> Monday is 2026-11-23
+  assert.equal(startOfWeekIso('2026-11-25'), '2026-11-23');
+  // 2026-11-29 is a Sunday -> Monday of that ISO week is still 2026-11-23
+  assert.equal(startOfWeekIso('2026-11-29'), '2026-11-23');
+
+  const week = getWeekDatesIso('2026-11-25');
+  assert.equal(week.length, 7);
+  assert.equal(week[0], '2026-11-23');
+  assert.equal(week[6], '2026-11-29');
+
+  assert.equal(addDaysIso('2026-11-30', 1), '2026-12-01');
+  assert.equal(addMonthsIso('2026-01-31', 1), '2026-02-28');
+  assert.equal(addMonthsIso('2026-11-25', 2), '2027-01-25');
+
+  const grid = getMonthGridIso('2026-11-25');
+  assert.equal(grid.length, 42);
+  // Nov 1, 2026 is Sunday -> Monday-first grid starts Oct 26, 2026
+  assert.equal(grid[0], '2026-10-26');
+  assert.equal(grid[41], '2026-12-06');
+});
+
+test('time parsing handles 24h, 12h AM/PM, and rejects malformed inputs', () => {
+  assert.equal(parseTimeToMinutes('09:30'), 570);
+  assert.equal(parseTimeToMinutes('23:59'), 1439);
+  assert.equal(parseTimeToMinutes('0:00'), 0);
+  assert.equal(parseTimeToMinutes('10:00 AM'), 600);
+  assert.equal(parseTimeToMinutes('12:00 AM'), 0);
+  assert.equal(parseTimeToMinutes('12:30 PM'), 750);
+  assert.equal(parseTimeToMinutes('1:45 pm'), 825);
+
+  assert.equal(parseTimeToMinutes('24:00'), null);
+  assert.equal(parseTimeToMinutes('13:00 PM'), null);
+  assert.equal(parseTimeToMinutes('09:60'), null);
+  assert.equal(parseTimeToMinutes('noon'), null);
+
+  assert.equal(formatMinutesToHHMM(605), '10:05');
+});
+
+test('shared validators enforce rules for personal events and exams', () => {
+  const validPersonal = validatePersonalEventInput({
+    title: '  Review Kasus Akkusativ  ',
+    category: 'study',
+    eventDate: '2026-11-26',
+    startTime: '14:00',
+    endTime: '15:30',
+    allDay: false,
+    location: 'Library 2F',
+    notes: 'Focus on exercises 4-8',
+  });
+  assert.equal(validPersonal.ok, true);
+  if (validPersonal.ok) {
+    assert.equal(validPersonal.data.title, 'Review Kasus Akkusativ');
+    assert.equal(validPersonal.data.startTime, '14:00');
+    assert.equal(validPersonal.data.endTime, '15:30');
+  }
+
+  const badOrder = validatePersonalEventInput({
+    title: 'Overlap check',
+    eventDate: '2026-11-26',
+    startTime: '15:00',
+    endTime: '14:00',
+    allDay: false,
+  });
+  assert.equal(badOrder.ok, false);
+
+  const allDayOk = validatePersonalEventInput({
+    title: 'Thesis reading day',
+    category: 'reminder',
+    eventDate: '2026-11-27',
+    allDay: true,
+    startTime: '',
+    endTime: '',
+  });
+  assert.equal(allDayOk.ok, true);
+  if (allDayOk.ok) {
+    assert.equal(allDayOk.data.startTime, '00:00');
+    assert.equal(allDayOk.data.endTime, '23:59');
+  }
+
+  const badCategory = validatePersonalEventInput({
+    title: 'Invalid cat',
+    category: 'vacation',
+    eventDate: '2026-11-26',
+  });
+  assert.equal(badCategory.ok, false);
+
+  const validExam = validateExamInput({
+    title: 'Midterm Written',
+    date: '2026-12-03',
+    time: '09:30 AM',
+    room: 'Hall A',
+  });
+  assert.equal(validExam.ok, true);
+  if (validExam.ok) {
+    assert.equal(validExam.data.time, '09:30');
+  }
+
+  const missingRoom = validateExamInput({
+    title: 'Midterm',
+    date: '2026-12-03',
+    time: '09:00',
+    room: '   ',
+  });
+  assert.equal(missingRoom.ok, false);
+});
+
+test('buildCalendarEvents projects recurring meetings and unifies all 5 event kinds', () => {
+  const courses = [
+    {
+      id: 'c-1',
+      code: 'GER-101',
+      title: 'Deutsch A1',
+      accentColor: '#3730A3',
+      meeting: {
+        daysOfWeek: [1, 3], // Mon, Wed
+        startTime: '09:00',
+        endTime: '10:30',
+        room: 'R.201',
+      },
+    },
+    {
+      id: 'c-2',
+      code: 'GER-202',
+      title: 'Kulturkunde',
+      accentColor: '#059669',
+      meeting: {
+        daysOfWeek: [2], // Tue
+        startTime: '13:00',
+        endTime: '14:30',
+        room: 'R.305',
+      },
+    },
+  ] as unknown as Course[];
+
+  const liveSessions = [
+    {
+      id: 'ls-1',
+      courseId: 'c-1',
+      title: 'Live Speaking Lab',
+      scheduledDate: '2026-11-25',
+      startTime: '11:00',
+      status: 'scheduled',
+    },
+  ] as unknown as LiveClassSession[];
+
+  const assignments = [
+    {
+      id: 'asg-1',
+      courseId: 'c-1',
+      title: 'Essay Draft 1',
+      dueDate: '2026-11-26',
+      dueTime: '23:59',
+      category: 'Essay',
+      points: 100,
+      brief: 'Submit PDF',
+    },
+  ] as unknown as Assignment[];
+
+  const exams = [
+    {
+      id: 'ex-1',
+      courseId: 'c-2',
+      title: 'UTS Kulturkunde',
+      date: '2026-11-27',
+      time: '10:00',
+      room: 'Auditorium',
+    },
+  ] as unknown as CourseExam[];
+
+  const personalEvents: PersonalCalendarEvent[] = [
+    {
+      id: 'pe-1',
+      ownerUserId: 'u-1',
+      courseId: 'c-1',
+      title: 'Flashcard drill',
+      category: 'study',
+      eventDate: '2026-11-25',
+      startTime: '16:00',
+      endTime: '17:00',
+      allDay: false,
+      location: 'Dorm',
+      notes: '',
+      completed: false,
+      createdAt: '2026-11-25T00:00:00Z',
+      updatedAt: '2026-11-25T00:00:00Z',
+    },
+  ];
+
+  // Week of 2026-11-23 (Mon) .. 2026-11-29 (Sun)
+  const all = buildCalendarEvents({
+    courses,
+    liveSessions,
+    assignments,
+    exams,
+    personalEvents,
+    rangeStartIso: '2026-11-23',
+    rangeEndIso: '2026-11-29',
+  });
+
+  // c-1 Mon+Wed (2), c-2 Tue (1), live (1), assignment (1), exam (1), personal (1) => 7
+  assert.equal(all.length, 7);
+  const assignmentEv = all.find((e) => e.kind === 'assignment');
+  assert.equal(assignmentEv?.allDay, true);
+  assert.equal(assignmentEv?.date, '2026-11-26');
+
+  // Course filter scopes all sources cleanly
+  const onlyC1 = buildCalendarEvents({
+    courses,
+    liveSessions,
+    assignments,
+    exams,
+    personalEvents,
+    rangeStartIso: '2026-11-23',
+    rangeEndIso: '2026-11-29',
+    filterCourseId: 'c-1',
+  });
+  assert.equal(onlyC1.length, 5);
+  assert.equal(onlyC1.every((e) => e.courseId === 'c-1'), true);
+});
+
+test('layoutOverlappingEvents packs disjoint and overlapping clusters into side-by-side columns', () => {
+  const mkEvent = (id: string, startMinutes: number, endMinutes: number): CalendarDisplayEvent => ({
+    id,
+    sourceId: id,
+    kind: 'personal',
+    courseId: null,
+    title: id,
+    date: '2026-11-25',
+    startMinutes,
+    endMinutes,
+    startTimeLabel: formatMinutesToHHMM(startMinutes),
+    endTimeLabel: formatMinutesToHHMM(endMinutes),
+    allDay: false,
+    accentColor: '#0D9488',
+  });
+
+  // Cluster A: 3 overlapping events (09:00-11:00, 09:30-10:30, 10:00-11:30)
+  // Cluster B: 1 disjoint event (14:00-15:00)
+  const positioned = layoutOverlappingEvents([
+    mkEvent('a', 540, 660),
+    mkEvent('b', 570, 630),
+    mkEvent('c', 600, 690),
+    mkEvent('d', 840, 900),
+  ]);
+
+  const byId = new Map(positioned.map((p) => [p.event.id, p]));
+  assert.equal(byId.get('a')?.colCount, 3);
+  assert.equal(byId.get('b')?.colCount, 3);
+  assert.equal(byId.get('c')?.colCount, 3);
+  assert.equal(new Set([byId.get('a')?.colIndex, byId.get('b')?.colIndex, byId.get('c')?.colIndex]).size, 3);
+
+  // Disjoint afternoon event gets full column width
+  assert.equal(byId.get('d')?.colCount, 1);
+  assert.equal(byId.get('d')?.colIndex, 0);
+});

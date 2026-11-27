@@ -1,6 +1,5 @@
 import React from 'react';
 import {
-  ChevronDown,
   ChevronUp,
   Maximize2,
   Minimize2,
@@ -8,8 +7,15 @@ import {
   Users,
   X,
 } from 'lucide-react';
+import { AnimatePresence, motion } from 'motion/react';
 import type { ChatAttachment, ChatThreadView } from '../../data/api';
+import { useMotionPreference } from '../../context/MotionContext';
 import { useT } from '../../i18n';
+import {
+  CountBadgePop,
+  IMESSAGE_MICRO_SPRING,
+  IMESSAGE_WINDOW_SPRING,
+} from '../motion';
 import { ChatConversationBody } from './ChatConversationBody';
 import {
   DockedWindowState,
@@ -65,18 +71,43 @@ export const LinkedInChatWindow: React.FC<LinkedInChatWindowProps> = ({
   onToastError,
 }) => {
   const t = useT();
+  const { reducedMotion } = useMotionPreference();
   const { minimized, expanded } = windowState;
 
-  const sizeClasses = minimized
-    ? 'w-[248px] h-[48px]'
-    : expanded
-    ? 'w-[440px] h-[560px] max-h-[calc(100vh-5.5rem)]'
-    : 'w-[328px] h-[456px] max-h-[calc(100vh-5.5rem)]';
+  const targetWidth = minimized ? 248 : expanded ? 440 : 328;
+  const targetHeight = minimized ? 48 : expanded ? 560 : 456;
 
   return (
-    <section
+    <motion.section
+      layout={reducedMotion ? false : 'position'}
       aria-label={t('chat.window.label', { title: thread.title })}
-      className={`pointer-events-auto ${sizeClasses} bg-[var(--bg-surface)] border border-b-0 border-[var(--border-subtle)] rounded-t-xl shadow-lg flex flex-col overflow-hidden transition-[opacity,transform] duration-150`}
+      initial={
+        reducedMotion
+          ? { opacity: 0 }
+          : { opacity: 0, y: 28, scale: 0.96, width: targetWidth, height: targetHeight }
+      }
+      animate={{
+        opacity: 1,
+        y: 0,
+        scale: 1,
+        width: targetWidth,
+        height: targetHeight,
+      }}
+      exit={
+        reducedMotion
+          ? { opacity: 0 }
+          : { opacity: 0, y: 24, scale: 0.96 }
+      }
+      transition={
+        reducedMotion
+          ? { duration: 0.08, ease: 'linear' }
+          : {
+              ...IMESSAGE_WINDOW_SPRING,
+              opacity: { duration: 0.16 },
+            }
+      }
+      style={{ transformOrigin: 'bottom center' }}
+      className="pointer-events-auto max-h-[calc(100vh-5.5rem-var(--impersonation-bar-h))] bg-[var(--bg-surface)] border border-b-0 border-[var(--border-subtle)] rounded-t-xl shadow-lg flex flex-col overflow-hidden"
     >
       {/* Docked Window Header */}
       <div
@@ -123,9 +154,12 @@ export const LinkedInChatWindow: React.FC<LinkedInChatWindowProps> = ({
                 {thread.title}
               </span>
               {minimized && thread.unreadCount > 0 && (
-                <span className="min-w-[18px] h-[18px] px-1 rounded-full bg-[var(--brand-action)] text-[var(--on-brand)] font-mono-tabular text-[10px] font-semibold inline-flex items-center justify-center shrink-0">
+                <CountBadgePop
+                  count={thread.unreadCount}
+                  className="min-w-[18px] h-[18px] px-1 rounded-full bg-[var(--brand-action)] text-[var(--on-brand)] font-mono-tabular text-[10px] font-semibold inline-flex items-center justify-center shrink-0"
+                >
                   {thread.unreadCount > 9 ? '9+' : thread.unreadCount}
-                </span>
+                </CountBadgePop>
               )}
             </span>
             {!minimized && (
@@ -171,11 +205,13 @@ export const LinkedInChatWindow: React.FC<LinkedInChatWindowProps> = ({
           }
             className={`w-7 h-7 rounded-lg inline-flex items-center justify-center text-[var(--text-ink-3)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] transition-colors ${FOCUS_RING}`}
           >
-            {minimized ? (
+            <motion.span
+              animate={{ rotate: minimized ? 0 : 180 }}
+              transition={reducedMotion ? { duration: 0.08 } : IMESSAGE_MICRO_SPRING}
+              className="inline-flex items-center justify-center"
+            >
               <ChevronUp className="w-4 h-4" aria-hidden="true" />
-            ) : (
-              <ChevronDown className="w-4 h-4" aria-hidden="true" />
-            )}
+            </motion.span>
           </button>
           <button
             type="button"
@@ -190,25 +226,36 @@ export const LinkedInChatWindow: React.FC<LinkedInChatWindowProps> = ({
       </div>
 
       {/* Body (hidden while minimized) */}
-      {!minimized && (
-        <ChatConversationBody
-          thread={thread}
-          currentUserId={currentUserId}
-          role={role}
-          draft={draft}
-          typingUsers={typingUsers}
-          sending={sending}
-          sendError={sendError}
-          sendCooldownMs={sendCooldownMs}
-          onDraftChange={onDraftChange}
-          onTypingChange={onTypingChange}
-          onSend={onSend}
-          onToggleReaction={onToggleReaction}
-          onOpenLightbox={onOpenLightbox}
-          onOpenCourse={onOpenCourse}
-          onToastError={onToastError}
-        />
-      )}
-    </section>
+      <AnimatePresence initial={false}>
+        {!minimized && (
+          <motion.div
+            key="window-body"
+            initial={reducedMotion ? { opacity: 0 } : { opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: reducedMotion ? 0.06 : 0.14 }}
+            className="flex-1 min-h-0 flex flex-col"
+          >
+            <ChatConversationBody
+              thread={thread}
+              currentUserId={currentUserId}
+              role={role}
+              draft={draft}
+              typingUsers={typingUsers}
+              sending={sending}
+              sendError={sendError}
+              sendCooldownMs={sendCooldownMs}
+              onDraftChange={onDraftChange}
+              onTypingChange={onTypingChange}
+              onSend={onSend}
+              onToggleReaction={onToggleReaction}
+              onOpenLightbox={onOpenLightbox}
+              onOpenCourse={onOpenCourse}
+              onToastError={onToastError}
+            />
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </motion.section>
   );
 };

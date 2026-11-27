@@ -26,7 +26,9 @@ import {
   Upload,
   X,
 } from 'lucide-react';
+import { AnimatePresence, motion } from 'motion/react';
 import { useLMS } from '../context/LMSContext';
+import { useMotionPreference } from '../context/MotionContext';
 import {
   CourseFile,
   CourseFileKind,
@@ -36,6 +38,7 @@ import {
 import { FILE_KIND_DETAIL_LABEL_KEYS, FINDER_TAGS, getTagMeta, MacFileIcon, MacFolderIcon } from './FinderIcons';
 import { useT, type TKey } from '../i18n';
 import { EmptyState, ErrorState, LoadingSkeleton } from './states';
+import { DRAWER_SPRING, FAST_TRANSITION } from './motion';
 
 export type MobileFinderSortKey = 'name' | 'date' | 'size' | 'kind';
 
@@ -1607,6 +1610,7 @@ export const CourseFilesMobile: React.FC<CourseFilesMobileProps> = ({
       {/* ======================================================
           FULL-SCREEN PREVIEW (Pratinjau | Versi | Info)
           ====================================================== */}
+      <AnimatePresence>
       {previewFile && (() => {
         const course = getCourseForId(previewFile.courseId);
         const folderName = previewFile.folderId
@@ -1614,7 +1618,12 @@ export const CourseFilesMobile: React.FC<CourseFilesMobileProps> = ({
           : t('files.location.root');
 
         return (
-          <div
+          <motion.div
+            key={previewFile.id}
+            initial={{ opacity: 0, y: 24 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: 24 }}
+            transition={DRAWER_SPRING}
             role="dialog"
             aria-modal="true"
             aria-label={t('files.preview.label', { name: previewFile.name })}
@@ -1910,9 +1919,10 @@ export const CourseFilesMobile: React.FC<CourseFilesMobileProps> = ({
                 </div>
               )}
             </div>
-          </div>
+          </motion.div>
         );
       })()}
+      </AnimatePresence>
     </div>
   );
 };
@@ -1959,15 +1969,24 @@ const BottomSheet: React.FC<{
   children: React.ReactNode;
 }> = ({ title, onClose, children }) => {
   const t = useT();
+  const { reducedMotion } = useMotionPreference();
   return (
-  <div
+  <motion.div
+    initial={{ opacity: 0 }}
+    animate={{ opacity: 1 }}
+    exit={{ opacity: 0 }}
+    transition={reducedMotion ? { duration: 0.01 } : FAST_TRANSITION}
     role="dialog"
     aria-modal="true"
     aria-label={title}
     className="fixed inset-0 top-[var(--impersonation-bar-h)] z-50 bg-[var(--scrim)] backdrop-blur-xs flex items-end justify-center"
     onClick={onClose}
   >
-    <div
+    <motion.div
+      initial={reducedMotion ? { opacity: 0 } : { y: '100%' }}
+      animate={reducedMotion ? { opacity: 1 } : { y: 0 }}
+      exit={reducedMotion ? { opacity: 0 } : { y: '100%' }}
+      transition={reducedMotion ? { duration: 0.01 } : DRAWER_SPRING}
       className="w-full max-w-lg bg-[var(--bg-surface)] border-t border-[var(--border-subtle)] rounded-t-3xl shadow-2xl overflow-hidden pb-6"
       onClick={(e) => e.stopPropagation()}
     >
@@ -1986,8 +2005,8 @@ const BottomSheet: React.FC<{
         </button>
       </div>
       {children}
-    </div>
-  </div>
+    </motion.div>
+  </motion.div>
   );
 };
 

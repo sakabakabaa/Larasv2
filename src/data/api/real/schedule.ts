@@ -1,5 +1,7 @@
+import { CourseExam, PersonalCalendarEvent } from '../../../types/lms';
 import { TODAY_ISO } from '../../seedData';
-import { safeApiCall } from '../http';
+import { swrCache } from '../cache';
+import { rawApiRequest, safeApiCall } from '../http';
 import { ScheduleApi, ScheduleItem, paginateArray } from '../types';
 import { fetchWorkspaceCached } from './courses';
 
@@ -45,6 +47,71 @@ export function createRealScheduleApi(): ScheduleApi {
           (ex) => !params?.courseId || ex.courseId === params.courseId
         );
         return paginateArray(exams, params);
+      });
+    },
+    listPersonalEvents() {
+      return safeApiCall(() =>
+        rawApiRequest<{ events: PersonalCalendarEvent[] }>('/api/calendar/events')
+      );
+    },
+    createPersonalEvent(input, requestId) {
+      return safeApiCall(async () => {
+        const res = await rawApiRequest<{ event: PersonalCalendarEvent }>(
+          '/api/calendar/events',
+          { method: 'POST', body: input, requestId }
+        );
+        swrCache.invalidate('workspace');
+        return res;
+      });
+    },
+    updatePersonalEvent(eventId, patch, requestId) {
+      return safeApiCall(async () => {
+        const res = await rawApiRequest<{ event: PersonalCalendarEvent }>(
+          `/api/calendar/events/${encodeURIComponent(eventId)}`,
+          { method: 'PATCH', body: patch, requestId }
+        );
+        swrCache.invalidate('workspace');
+        return res;
+      });
+    },
+    deletePersonalEvent(eventId, requestId) {
+      return safeApiCall(async () => {
+        const res = await rawApiRequest<{ deleted: boolean; eventId: string }>(
+          `/api/calendar/events/${encodeURIComponent(eventId)}`,
+          { method: 'DELETE', requestId }
+        );
+        swrCache.invalidate('workspace');
+        return res;
+      });
+    },
+    createExam(courseId, input, requestId) {
+      return safeApiCall(async () => {
+        const res = await rawApiRequest<{ exam: CourseExam }>(
+          `/api/courses/${encodeURIComponent(courseId)}/exams`,
+          { method: 'POST', body: input, requestId }
+        );
+        swrCache.invalidate('workspace');
+        return res;
+      });
+    },
+    updateExam(examId, patch, requestId) {
+      return safeApiCall(async () => {
+        const res = await rawApiRequest<{ exam: CourseExam }>(
+          `/api/exams/${encodeURIComponent(examId)}`,
+          { method: 'PATCH', body: patch, requestId }
+        );
+        swrCache.invalidate('workspace');
+        return res;
+      });
+    },
+    deleteExam(examId, requestId) {
+      return safeApiCall(async () => {
+        const res = await rawApiRequest<{ deleted: boolean; examId: string }>(
+          `/api/exams/${encodeURIComponent(examId)}`,
+          { method: 'DELETE', requestId }
+        );
+        swrCache.invalidate('workspace');
+        return res;
       });
     },
   };

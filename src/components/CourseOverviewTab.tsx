@@ -24,6 +24,7 @@ import { api, generateRequestId, unwrapResult } from '../data/api';
 import { downloadTextFile } from '../utils/formatters';
 import { VisualBlocksRenderer } from './VisualBlocksRenderer';
 import { useT } from '../i18n';
+import { AnimatedAccordion, AnimatedModal } from './motion';
 
 interface CourseOverviewTabProps {
   course: Course;
@@ -514,7 +515,7 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
           )}
         </div>
 
-        {annOpen && role === 'dosen' && (
+        <AnimatedAccordion open={annOpen && role === 'dosen'}>
           <form
             onSubmit={handlePostAnnouncement}
             className="p-4 rounded-2xl bg-[var(--bg-canvas)] space-y-3"
@@ -550,7 +551,7 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
               </button>
             </div>
           </form>
-        )}
+        </AnimatedAccordion>
 
         <div className="divide-y divide-[var(--border-subtle)]">
           {courseAnnouncements.length === 0 ? (
@@ -610,7 +611,7 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
             </span>
           </button>
 
-          {syllabusOpen && (
+          <AnimatedAccordion open={syllabusOpen}>
             <div className="px-6 pb-6 pt-2 border-t border-[var(--border-subtle)] space-y-5">
               {/* Action Buttons */}
               <div className="flex flex-wrap items-center gap-2 pt-2">
@@ -708,7 +709,7 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
                 </table>
               </div>
 
-              {importSyllabusOpen && (
+              <AnimatedAccordion open={importSyllabusOpen}>
                 <div className="p-4 rounded-2xl bg-[var(--bg-canvas)] space-y-2.5">
                   <label className="block text-xs font-semibold text-[var(--text-ink-2)]">
                     {t('courseOv.importLabel')}
@@ -809,9 +810,9 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
                     </div>
                   )}
                 </div>
-              )}
+              </AnimatedAccordion>
 
-              {addingWeek && (
+              <AnimatedAccordion open={addingWeek}>
                 <form
                   onSubmit={handleAddSyllabusSection}
                   className="p-4 rounded-2xl bg-[var(--bg-canvas)] grid grid-cols-1 sm:grid-cols-4 gap-3"
@@ -856,7 +857,7 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
                     </button>
                   </div>
                 </form>
-              )}
+              </AnimatedAccordion>
 
               {aiSyllabusDraft && (
                 <div className="p-4 rounded-2xl bg-[var(--brand-tint-soft)] space-y-2">
@@ -979,27 +980,24 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
                 </div>
               </div>
             </div>
-          )}
+          </AnimatedAccordion>
         </section>
       )}
 
       {/* Lesson Reader Modal */}
-      {selectedLesson && (
-        <div
-          onClick={closeLessonModal}
-          className="fixed inset-0 top-[var(--impersonation-bar-h)] z-50 bg-[var(--scrim)] backdrop-blur-xs flex items-center justify-center p-4"
-        >
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-label={selectedLesson.title}
-            onClick={(e) => e.stopPropagation()}
-            className={`bg-[var(--bg-surface)] rounded-[28px] shadow-2xl w-full max-h-[86vh] flex flex-col overflow-hidden ${
-              selectedLesson.elements && selectedLesson.elements.length > 0
-                ? 'max-w-4xl'
-                : 'max-w-2xl'
-            }`}
-          >
+      <AnimatedModal
+        open={Boolean(selectedLesson)}
+        onBackdropClick={closeLessonModal}
+        ariaLabel={selectedLesson?.title}
+        scrimClassName="bg-[var(--scrim)] backdrop-blur-xs"
+        panelClassName={`bg-[var(--bg-surface)] rounded-[28px] shadow-2xl w-full max-h-[86vh] flex flex-col overflow-hidden ${
+          selectedLesson?.elements && selectedLesson.elements.length > 0
+            ? 'max-w-4xl'
+            : 'max-w-2xl'
+        }`}
+      >
+        {selectedLesson && (
+          <>
             <div className="px-6 py-5 border-b border-[var(--border-subtle)] flex items-center justify-between gap-3">
               <div className="min-w-0">
                 <p className="text-xs font-semibold text-[var(--brand-text)]">
@@ -1124,14 +1122,17 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
                 {t('common.close')}
               </button>
             </div>
-          </div>
-        </div>
-      )}
+          </>
+        )}
+      </AnimatedModal>
 
       {/* Add Lesson Modal */}
-      {addLessonOpen && (
-        <div className="fixed inset-0 top-[var(--impersonation-bar-h)] z-50 bg-[var(--scrim)] backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-[var(--bg-surface)] rounded-[28px] shadow-2xl max-w-lg w-full overflow-hidden">
+      <AnimatedModal
+        open={addLessonOpen}
+        onBackdropClick={() => setAddLessonOpen(false)}
+        scrimClassName="bg-[var(--scrim)] backdrop-blur-xs"
+        panelClassName="bg-[var(--bg-surface)] rounded-[28px] shadow-2xl max-w-lg w-full overflow-hidden"
+      >
             <div className="px-6 py-5 border-b border-[var(--border-subtle)] flex items-center justify-between">
               <h3 className="text-base font-bold text-[var(--text-ink)]">{t('courseOv.addLesson')}</h3>
               <button
@@ -1235,9 +1236,7 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
                 </button>
               </div>
             </form>
-          </div>
-        </div>
-      )}
+      </AnimatedModal>
     </div>
   );
 };

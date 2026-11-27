@@ -1,6 +1,7 @@
 import React from 'react';
 import { AlertTriangle } from 'lucide-react';
 import { useT } from '../../i18n';
+import { AnimatedModal } from '../motion';
 
 export interface ConfirmDialogProps {
   open: boolean;
@@ -28,19 +29,18 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
   onConfirm,
 }) => {
   const t = useT();
-  if (!open) return null;
 
   const resolvedConfirmLabel = confirmLabel ?? t('common.continue');
   const resolvedCancelLabel = cancelLabel ?? t('common.cancel');
 
   return (
-    <div
-      className="fixed inset-0 top-[var(--impersonation-bar-h)] z-50 flex items-center justify-center p-4 bg-[var(--scrim-strong)]"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="confirm-dialog-title"
+    <AnimatedModal
+      open={open}
+      onBackdropClick={busy ? undefined : onCancel}
+      role="alertdialog"
+      ariaLabelledBy="confirm-dialog-title"
+      panelClassName="bento-card w-full max-w-md p-5 space-y-4 bg-[var(--bg-surface)]"
     >
-      <div className="bento-card w-full max-w-md p-5 space-y-4 bg-[var(--bg-surface)]">
         <div className="flex items-start gap-3">
           <div
             className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 border ${
@@ -87,7 +87,6 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
             {busy ? t('common.processing') : resolvedConfirmLabel}
           </button>
         </div>
-      </div>
-    </div>
+    </AnimatedModal>
   );
 };
