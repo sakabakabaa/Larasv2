@@ -44,8 +44,8 @@ test('admin sidebar, mobile nav, user menu, and course tabs match P1.4 spec', ()
     ['Pengaturan', 'Log Audit Global', 'Bantuan']
   );
   assert.deepEqual(getCourseTabs('admin'), []);
-  assert.equal(resolveCourseTab('mahasiswa', 'admin'), 'ringkasan');
-  assert.equal(resolveCourseTab('audit', 'admin'), 'ringkasan');
+  assert.equal(resolveCourseTab('mahasiswa', 'admin'), 'materi');
+  assert.equal(resolveCourseTab('audit', 'admin'), 'materi');
 
   const lecturerItems = getSidebarSections('dosen').flatMap((s) => s.items.map((i) => i.id));
   assert.equal(lecturerItems.includes('dukungan'), false);
@@ -108,7 +108,7 @@ test('three-way route redirects and deep links isolate admin, dosen, and mahasis
   assert.deepEqual(resolvePathDeepLink('/courses/crs-data/audit', '', 'mahasiswa')?.route, {
     view: 'course',
     courseId: 'crs-data',
-    tab: 'ringkasan',
+    tab: 'materi',
     openLessonId: undefined,
     qaFocus: undefined,
   });

@@ -411,7 +411,7 @@ export const CalendarInspector: React.FC<CalendarInspectorProps> = ({
                     onNavigate({
                       view: 'course',
                       courseId: ev.courseId!,
-                      tab: 'ringkasan',
+                      tab: 'materi',
                     })
                   }
                   className="w-full px-3.5 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-[var(--text-ink)] text-xs font-semibold inline-flex items-center justify-center gap-1.5 hover:bg-[var(--bg-surface-3)] transition-colors"

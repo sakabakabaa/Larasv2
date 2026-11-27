@@ -99,25 +99,29 @@ test('mahasiswa sidebar sections respect student assistant flag and hide lecture
   );
 });
 
-test('course tabs reflect role permissions and simplified tab set', () => {
+test('course tabs reflect role permissions and flattened single-row tab set', () => {
   assert.deepEqual(
     getCourseTabs('dosen').map((t) => t.label),
-    ['Ringkasan', 'Jadwal', 'Mahasiswa', 'Berkas', 'Nilai', 'Log Aktivitas']
+    ['Materi', 'Tugas', 'Jadwal', 'Diskusi', 'Mahasiswa', 'Berkas', 'Nilai', 'Log Aktivitas']
   );
   assert.deepEqual(
     getCourseTabs('mahasiswa').map((t) => t.label),
-    ['Ringkasan', 'Jadwal', 'Berkas', 'Nilai']
+    ['Materi', 'Tugas', 'Jadwal', 'Diskusi', 'Berkas', 'Nilai']
   );
-  assert.equal(resolveCourseTab('overview', 'dosen'), 'ringkasan');
+  assert.equal(resolveCourseTab('ringkasan', 'dosen'), 'materi');
+  assert.equal(resolveCourseTab('overview', 'dosen'), 'materi');
+  assert.equal(resolveCourseTab('assignments', 'mahasiswa'), 'tugas');
   assert.equal(resolveCourseTab('live', 'mahasiswa'), 'jadwal');
+  assert.equal(resolveCourseTab('qa', 'mahasiswa'), 'diskusi');
   assert.equal(resolveCourseTab('roster', 'dosen'), 'mahasiswa');
-  assert.equal(resolveCourseTab('roster', 'mahasiswa'), 'ringkasan');
+  assert.equal(resolveCourseTab('roster', 'mahasiswa'), 'materi');
   assert.equal(resolveCourseTab('files', 'dosen'), 'berkas');
   assert.equal(resolveCourseTab('grades', 'mahasiswa'), 'nilai');
   assert.equal(resolveCourseTab('audit', 'dosen'), 'audit');
   assert.equal(resolveCourseTab('aktivitas', 'dosen'), 'audit');
-  assert.equal(resolveCourseTab('audit', 'mahasiswa'), 'ringkasan');
-  assert.equal(COURSE_TAB_REDIRECT_MAP.qa, 'ringkasan');
+  assert.equal(resolveCourseTab('audit', 'mahasiswa'), 'materi');
+  assert.equal(COURSE_TAB_REDIRECT_MAP.qa, 'diskusi');
+  assert.equal(COURSE_TAB_REDIRECT_MAP.ringkasan, 'materi');
 });
 
 test('legacy route redirect map resolves old routes for dosen and mahasiswa', () => {
@@ -185,16 +189,32 @@ test('legacy route redirect map resolves old routes for dosen and mahasiswa', ()
 
   assert.deepEqual(
     resolveRouteRedirect({ view: 'course', courseId: 'data-101', tab: 'assignments' }, 'dosen').route,
-    { view: 'tugas', tab: 'semua', courseId: 'data-101' }
+    {
+      view: 'course',
+      courseId: 'data-101',
+      tab: 'tugas',
+      openLessonId: undefined,
+      qaFocus: undefined,
+    }
   );
   assert.deepEqual(
     resolveRouteRedirect({ view: 'course', courseId: 'data-101', tab: 'qa' }, 'mahasiswa').route,
     {
       view: 'course',
       courseId: 'data-101',
-      tab: 'ringkasan',
+      tab: 'diskusi',
       openLessonId: undefined,
-      qaFocus: true,
+      qaFocus: undefined,
+    }
+  );
+  assert.deepEqual(
+    resolveRouteRedirect({ view: 'course', courseId: 'data-101', tab: 'ringkasan' }, 'mahasiswa').route,
+    {
+      view: 'course',
+      courseId: 'data-101',
+      tab: 'materi',
+      openLessonId: undefined,
+      qaFocus: undefined,
     }
   );
 });
@@ -223,7 +243,7 @@ test('deep link path parser redirects legacy URLs and respects roles', () => {
   assert.deepEqual(resolvePathDeepLink('/courses/data-101/roster', '', 'mahasiswa')?.route, {
     view: 'course',
     courseId: 'data-101',
-    tab: 'ringkasan',
+    tab: 'materi',
     openLessonId: undefined,
     qaFocus: undefined,
   });

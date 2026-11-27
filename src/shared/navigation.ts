@@ -3,8 +3,10 @@ import type { TranslationKey } from '../i18n/locales/en';
 export type NavUserRole = 'admin' | 'dosen' | 'mahasiswa';
 
 export type CourseTab =
-  | 'ringkasan'
+  | 'materi'
+  | 'tugas'
   | 'jadwal'
+  | 'diskusi'
   | 'mahasiswa'
   | 'berkas'
   | 'nilai'
@@ -12,6 +14,7 @@ export type CourseTab =
 
 export type LegacyCourseTab =
   | CourseTab
+  | 'ringkasan'
   | 'overview'
   | 'live'
   | 'assignments'
@@ -161,20 +164,23 @@ export interface RouteResolution {
 }
 
 export const COURSE_TAB_REDIRECT_MAP: Record<LegacyCourseTab, CourseTab> = {
-  ringkasan: 'ringkasan',
+  materi: 'materi',
+  tugas: 'tugas',
   jadwal: 'jadwal',
+  diskusi: 'diskusi',
   mahasiswa: 'mahasiswa',
   berkas: 'berkas',
   nilai: 'nilai',
   audit: 'audit',
+  ringkasan: 'materi',
   aktivitas: 'audit',
-  overview: 'ringkasan',
+  overview: 'materi',
   live: 'jadwal',
   roster: 'mahasiswa',
   files: 'berkas',
   grades: 'nilai',
-  qa: 'ringkasan',
-  assignments: 'ringkasan',
+  qa: 'diskusi',
+  assignments: 'tugas',
 };
 
 export const ROUTE_REDIRECT_MAP: Record<string, string> = {
@@ -403,13 +409,18 @@ export function getCourseTabs(role: NavUserRole): CourseTabSpec[] {
     return [];
   }
   const tabs: CourseTabSpec[] = [
-    { id: 'ringkasan', label: 'Ringkasan', labelKey: 'nav.courseTab.ringkasan' },
+    { id: 'materi', label: 'Materi', labelKey: 'nav.courseTab.materi' },
+    { id: 'tugas', label: 'Tugas', labelKey: 'nav.courseTab.tugas' },
     { id: 'jadwal', label: 'Jadwal', labelKey: 'nav.courseTab.jadwal' },
+    { id: 'diskusi', label: 'Diskusi', labelKey: 'nav.courseTab.diskusi' },
   ];
   if (role === 'dosen') {
     tabs.push({ id: 'mahasiswa', label: 'Mahasiswa', labelKey: 'nav.courseTab.mahasiswa' });
   }
-  tabs.push({ id: 'berkas', label: 'Berkas', labelKey: 'nav.courseTab.berkas' }, { id: 'nilai', label: 'Nilai', labelKey: 'nav.courseTab.nilai' });
+  tabs.push(
+    { id: 'berkas', label: 'Berkas', labelKey: 'nav.courseTab.berkas' },
+    { id: 'nilai', label: 'Nilai', labelKey: 'nav.courseTab.nilai' }
+  );
   if (role === 'dosen') {
     tabs.push({ id: 'audit', label: 'Log Aktivitas', labelKey: 'nav.courseTab.audit' });
   }
@@ -418,11 +429,11 @@ export function getCourseTabs(role: NavUserRole): CourseTabSpec[] {
 
 export function resolveCourseTab(tab: LegacyCourseTab, role: NavUserRole): CourseTab {
   if (role === 'admin') {
-    return 'ringkasan';
+    return 'materi';
   }
-  const mapped = COURSE_TAB_REDIRECT_MAP[tab] ?? 'ringkasan';
+  const mapped = COURSE_TAB_REDIRECT_MAP[tab] ?? 'materi';
   if ((mapped === 'mahasiswa' || mapped === 'audit') && role !== 'dosen') {
-    return 'ringkasan';
+    return 'materi';
   }
   return mapped;
 }
@@ -624,14 +635,11 @@ export function resolveRouteRedirect(
           redirectedFrom: 'course',
         };
       }
-      if (input.tab === 'assignments') {
-        return {
-          route: { view: 'tugas', tab: 'semua', courseId: input.courseId },
-          openAssistantPanel: false,
-          redirectedFrom: 'course:assignments',
-        };
-      }
-      const nextTab = resolveCourseTab(input.tab, role);
+      const requestedTab: LegacyCourseTab =
+        input.qaFocus && (input.tab === 'ringkasan' || input.tab === 'overview' || input.tab === 'materi')
+          ? 'diskusi'
+          : input.tab;
+      const nextTab = resolveCourseTab(requestedTab, role);
       const redirectedFrom =
         nextTab !== input.tab ? `course:${input.tab}` : undefined;
       return {
@@ -640,7 +648,7 @@ export function resolveRouteRedirect(
           courseId: input.courseId,
           tab: nextTab,
           openLessonId: input.openLessonId,
-          qaFocus: input.qaFocus || input.tab === 'qa' ? true : undefined,
+          qaFocus: undefined,
         },
         openAssistantPanel: false,
         redirectedFrom,
@@ -768,7 +776,7 @@ export function resolvePathDeepLink(
   if (head === 'courses') {
     if (second) {
       return resolveRouteRedirect(
-        { view: 'course', courseId: second, tab: (third as LegacyCourseTab) || 'ringkasan' },
+        { view: 'course', courseId: second, tab: (third as LegacyCourseTab) || 'materi' },
         role
       );
     }
@@ -777,7 +785,7 @@ export function resolvePathDeepLink(
   if (head === 'kelas') {
     if (second) {
       return resolveRouteRedirect(
-        { view: 'course', courseId: second, tab: (third as LegacyCourseTab) || 'ringkasan' },
+        { view: 'course', courseId: second, tab: (third as LegacyCourseTab) || 'materi' },
         role
       );
     }
