@@ -25,6 +25,8 @@ interface MapPoint {
   idx: number;
   depth: number;
   kd: boolean;
+  /** Dot lies on Indonesian territory: it stays drawn when the rest of the map melts away. */
+  idn: boolean;
 }
 
 interface Annotation {
@@ -78,11 +80,49 @@ const LW = 168;
 const W_DELAY = 380;
 const W_SPREAD = 2100;
 const W_JIT = 380;
-const W_HOLD = 5000;
-const W_GAP = 4800;
+// Visible time (spread + hold) is now clearly longer than the gone time (melt tail + gap).
+const W_HOLD = 9500;
+const W_GAP = 2000;
 const MELT = 18;
 const W_SHRINK = 650;
 const D_KEEP = 0.89;
+
+// Rough outlines (lon, lat) of Indonesian land. Dots are ~1 degree apart, so island-level
+// polygons are enough; they deliberately exclude Malaysian Borneo, Timor-Leste and PNG.
+const INDONESIA_POLYGONS: Array<Array<[number, number]>> = [
+  // Sumatra
+  [[95.2, 5.7], [98.5, 4.0], [100.5, 1.8], [103.5, -0.8], [104.8, -2.5], [106.0, -3.2], [105.9, -5.9], [104.5, -5.5], [102.0, -4.0], [99.8, -1.5], [98.8, 0.5], [97.5, 2.5]],
+  // Bangka-Belitung
+  [[105.0, -1.6], [108.2, -2.5], [108.3, -3.3], [105.8, -3.3]],
+  // Java, Bali and Nusa Tenggara
+  [[105.2, -5.9], [114.5, -6.8], [116.0, -8.0], [119.5, -8.2], [123.5, -8.0], [125.1, -9.0], [125.0, -10.4], [123.3, -10.4], [120.0, -9.9], [115.5, -8.9], [112.0, -8.5], [108.0, -7.9], [105.5, -6.8]],
+  // Kalimantan (Indonesian part of Borneo)
+  [[108.9, 1.9], [110.0, 1.2], [112.5, 1.5], [114.5, 1.5], [115.5, 3.8], [117.0, 4.3], [117.9, 3.0], [118.0, 1.0], [117.5, -1.0], [116.5, -3.2], [114.5, -4.0], [111.0, -3.1], [110.2, -2.8], [109.9, -1.5], [109.0, -0.2], [108.9, 1.0]],
+  // Sulawesi
+  [[119.5, 0.8], [124.5, 1.5], [125.0, 1.2], [123.0, 0.3], [121.5, 0.4], [122.0, -0.8], [123.4, -0.9], [123.2, -3.0], [123.0, -4.5], [122.2, -5.6], [121.2, -4.7], [121.0, -3.0], [120.4, -3.0], [120.5, -5.6], [119.4, -5.6], [118.9, -3.5], [119.3, -1.0], [118.8, 0.5]],
+  // Halmahera
+  [[127.4, 2.3], [128.7, 1.6], [128.3, -0.6], [127.5, -0.9], [127.3, 0.6]],
+  // Seram and Buru
+  [[125.9, -3.2], [128.5, -2.8], [131.0, -3.2], [130.2, -4.0], [127.5, -4.0], [125.9, -3.7]],
+  // Tanimbar
+  [[130.6, -7.0], [132.2, -7.0], [132.0, -8.4], [130.8, -8.3]],
+  // Papua (Indonesian half of New Guinea)
+  [[131.0, -0.8], [132.0, -0.4], [133.5, -1.8], [132.5, -3.2], [133.5, -3.7], [134.0, -4.0], [135.5, -4.4], [137.5, -7.0], [138.0, -8.2], [139.5, -8.1], [141.0, -9.1], [141.0, -2.6], [138.0, -1.8], [135.0, -3.3], [134.0, -0.8]],
+];
+
+const pointInPolygon = (lon: number, lat: number, poly: Array<[number, number]>): boolean => {
+  let inside = false;
+  for (let a = 0, b = poly.length - 1; a < poly.length; b = a++) {
+    const [xa, ya] = poly[a];
+    const [xb, yb] = poly[b];
+    if (ya > lat !== yb > lat && lon < ((xb - xa) * (lat - ya)) / (yb - ya) + xa) inside = !inside;
+  }
+  return inside;
+};
+
+const inIndonesia = (lat: number, lon: number): boolean =>
+  lat > -11.5 && lat < 6.5 && lon > 94.5 && lon < 141.5 &&
+  INDONESIA_POLYGONS.some((poly) => pointInPolygon(lon, lat, poly));
 
 const CITIES: Record<string, Array<[number, number]>> = {
   NA: [
@@ -387,6 +427,7 @@ export const LoginWorldMapBackground: React.FC = () => {
               idx: 0,
               depth: -1,
               kd: false,
+              idn: inIndonesia(lat, lon),
             });
           }
         }
@@ -634,7 +675,7 @@ export const LoginWorldMapBackground: React.FC = () => {
     };
 
     const draw = (now: number) => {
-      const empty = !reducedMotion && (!wv || wv.phase === 'wait') && !ANN.length;
+      const empty = !reducedMotion && (!wv || wv.phase === 'wait') && !ANN.length && !dirty;
       if (empty && blankDrawn) return;
       blankDrawn = empty;
 
@@ -653,6 +694,16 @@ export const LoginWorldMapBackground: React.FC = () => {
         ctx.fill(staticPath);
         return;
       }
+
+      // Indonesia is always drawn, also before the first wave and in the gap between waves.
+      const idnPath = new Path2D();
+      for (const p of pts) {
+        if (!p.idn || p.kd) continue;
+        idnPath.moveTo(p.x + R, p.y);
+        idnPath.arc(p.x, p.y, R, 0, Math.PI * 2);
+      }
+      ctx.fillStyle = palette.dot;
+      ctx.fill(idnPath);
 
       if (wv && wv.phase === 'run' && wT && wV) {
         const t = now - wv.t0;
@@ -683,7 +734,7 @@ export const LoginWorldMapBackground: React.FC = () => {
           const framePath = new Path2D();
           for (const p of pts) {
             const tr = wT[p.idx];
-            if (t < tr || now > wv.hideAt + wV[p.idx]) continue;
+            if (p.idn || t < tr || now > wv.hideAt + wV[p.idx]) continue;
             framePath.moveTo(p.x + R, p.y);
             framePath.arc(p.x, p.y, R, 0, Math.PI * 2);
           }
