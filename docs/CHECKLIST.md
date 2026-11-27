@@ -256,6 +256,6 @@ Spec: [ADMIN-ROLE-PLAN.md](ADMIN-ROLE-PLAN.md)
 
 ### P4: Error and health log + client telemetry
 - [x] Migration `0012` (`error_events`), central Express error capture with `X-Request-Id` and PII/secret scrubbing, AI failure capture, and rate-limited `POST /api/telemetry/client-error`
-- [~] `Galat` CRM view, error-to-ticket/user linking, and dashboard 24h error / AI failure KPIs (`GET/PATCH /api/admin/errors*`, real overview KPIs, User 360 `recentErrors`, and ticket `linkedErrors` done; P4.3 client UI/reporter pending)
+- [x] `Galat` CRM view, error-to-ticket/user linking, client error reporter + React ErrorBoundary, and dashboard 24h error / AI failure KPIs (`AdminErrorsView`, `errorReporter`, `AdminOverviewView`, User 360 `recentErrors`, and ticket `linkedErrors`)
 
 

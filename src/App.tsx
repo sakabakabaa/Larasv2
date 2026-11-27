@@ -45,8 +45,9 @@ import { AdminUsersView } from './components/admin/AdminUsersView';
 import { AdminUser360View } from './components/admin/AdminUser360View';
 import { AdminAiProvidersView } from './components/admin/AdminAiProvidersView';
 import { AdminAuditView } from './components/admin/AdminAuditView';
-import { AdminPlaceholderView } from './components/admin/AdminPlaceholderView';
+import { AdminErrorsView } from './components/admin/AdminErrorsView';
 import { CommandPalette } from './components/CommandPalette';
+import { ErrorBoundary } from './components/ErrorBoundary';
 import { ToastContainer } from './components/Toast';
 import { DevThemePage } from './components/DevThemePage';
 import { AssistantDrawer } from './components/AssistantDrawer';
@@ -476,10 +477,9 @@ const AppShell: React.FC = () => {
             ))}
           {route.view === 'galat' &&
             (role === 'admin' ? (
-              <AdminPlaceholderView
-                title="Galat & Telemetri Klien"
-                phaseLabel="Pemantauan Error Platform · Fase P4"
-                description="Log error klien teragregasi, pelacakan regresi, dan status kesehatan endpoint akan hadir pada Fase P4. Untuk sementara, pantau aktivitas sistem melalui Log Audit Global atau tiket di Dukungan."
+              <AdminErrorsView
+                initialErrorId={route.errorId}
+                initialPreset={route.preset}
               />
             ) : (
               <div className="max-w-3xl mx-auto px-5 sm:px-8 pt-6">
@@ -684,7 +684,9 @@ export default function App() {
         <DevThemePage />
       ) : (
         <LMSProvider>
-          <AppShell />
+          <ErrorBoundary>
+            <AppShell />
+          </ErrorBoundary>
         </LMSProvider>
       )}
     </ThemeProvider>

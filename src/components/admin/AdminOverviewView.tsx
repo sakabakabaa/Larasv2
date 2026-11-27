@@ -17,7 +17,7 @@ import { formatAgeMinutesIndonesian } from '../../shared/adminCrm';
 import { EmptyState, ErrorState, ForbiddenState, LoadingSkeleton } from '../states';
 
 export const AdminOverviewView: React.FC = () => {
-  const { authUser, role, navigate, refreshSupportUnread } = useLMS();
+  const { authUser, role, navigate, refreshSupportUnread, setErrors24hCount } = useLMS();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<ApiError | null>(null);
   const [overview, setOverview] = useState<AdminOverviewDTO | null>(null);
@@ -29,13 +29,14 @@ export const AdminOverviewView: React.FC = () => {
     try {
       const data = unwrapResult(await api.admin.getOverview());
       setOverview(data);
+      setErrors24hCount(data.errors24h ?? 0);
       void refreshSupportUnread();
     } catch (err) {
       setError(toApiError(err));
     } finally {
       setLoading(false);
     }
-  }, [refreshSupportUnread, role]);
+  }, [refreshSupportUnread, role, setErrors24hCount]);
 
   useEffect(() => {
     void loadSummary();
@@ -157,47 +158,55 @@ export const AdminOverviewView: React.FC = () => {
 
             <button
               type="button"
-              onClick={() => navigate({ view: 'galat' })}
+              onClick={() => navigate({ view: 'galat', preset: '24h' })}
               className="bento-card p-4 text-left hover:border-[var(--brand-action)]/40 transition-colors"
             >
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-medium text-[var(--text-ink-3)]">Galat 24 jam</span>
-                <span className="px-1.5 py-0.5 rounded bg-[var(--bg-surface-2)] text-[10px] font-medium text-[var(--text-ink-3)]">
-                  segera
-                </span>
+                <AlertTriangle
+                  className={`w-4 h-4 shrink-0 ${
+                    overview.errors24h > 0
+                      ? 'text-[var(--semantic-danger)]'
+                      : 'text-[var(--text-ink-3)]'
+                  }`}
+                  aria-hidden="true"
+                />
               </div>
-              <div className="mt-2 flex items-baseline gap-2">
-                <p className="text-2xl font-mono font-bold text-[var(--text-ink)] tabular-nums">
-                  {overview.errors24h}
-                </p>
-                <AlertTriangle className="w-3.5 h-3.5 text-[var(--text-ink-3)]" aria-hidden="true" />
-              </div>
+              <p className="mt-2 text-2xl font-mono font-bold text-[var(--text-ink)] tabular-nums">
+                {overview.errors24h}
+              </p>
               <p className="mt-1 text-[11px] text-[var(--text-ink-3)] truncate">
-                Telemetri klien hadir di Fase P4
+                {overview.errors24h > 0
+                  ? 'Lihat log server & klien 24 jam'
+                  : 'Tidak ada galat dalam 24 jam'}
               </p>
             </button>
 
             <button
               type="button"
-              onClick={() => navigate({ view: 'galat' })}
+              onClick={() => navigate({ view: 'galat', preset: 'ai' })}
               className="bento-card p-4 text-left hover:border-[var(--brand-action)]/40 transition-colors"
             >
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-medium text-[var(--text-ink-3)]">
                   Panggilan AI gagal
                 </span>
-                <span className="px-1.5 py-0.5 rounded bg-[var(--bg-surface-2)] text-[10px] font-medium text-[var(--text-ink-3)]">
-                  segera
-                </span>
+                <Sparkles
+                  className={`w-4 h-4 shrink-0 ${
+                    overview.failedAiCalls24h > 0
+                      ? 'text-[var(--semantic-warning)]'
+                      : 'text-[var(--text-ink-3)]'
+                  }`}
+                  aria-hidden="true"
+                />
               </div>
-              <div className="mt-2 flex items-baseline gap-2">
-                <p className="text-2xl font-mono font-bold text-[var(--text-ink)] tabular-nums">
-                  {overview.failedAiCalls24h}
-                </p>
-                <Sparkles className="w-3.5 h-3.5 text-[var(--text-ink-3)]" aria-hidden="true" />
-              </div>
+              <p className="mt-2 text-2xl font-mono font-bold text-[var(--text-ink)] tabular-nums">
+                {overview.failedAiCalls24h}
+              </p>
               <p className="mt-1 text-[11px] text-[var(--text-ink-3)] truncate">
-                Pemantauan 24 jam hadir di Fase P4
+                {overview.failedAiCalls24h > 0
+                  ? 'Lihat rincian kegagalan AI 24 jam'
+                  : 'Semua panggilan AI berjalan normal'}
               </p>
             </button>
           </section>

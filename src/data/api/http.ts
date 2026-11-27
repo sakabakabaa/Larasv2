@@ -51,12 +51,34 @@ export function generateRequestId(): string {
 
 const MUTATING_METHODS = new Set(['POST', 'PATCH', 'PUT', 'DELETE']);
 
+export type HttpFailureTelemetryHook = (failure: {
+  path: string;
+  method: string;
+  error: ApiError;
+}) => void;
+
+let httpFailureTelemetryHook: HttpFailureTelemetryHook | null = null;
+
+export function setHttpFailureTelemetryHook(hook: HttpFailureTelemetryHook | null): void {
+  httpFailureTelemetryHook = hook;
+}
+
+function emitHttpFailureTelemetry(path: string, method: string, error: ApiError): void {
+  if (!httpFailureTelemetryHook) return;
+  try {
+    httpFailureTelemetryHook({ path, method, error });
+  } catch {
+    // Telemetry must never break transport flow
+  }
+}
+
 export interface HttpRequestOptions {
   method?: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE';
   body?: unknown;
   requestId?: string;
   headers?: Record<string, string>;
   signal?: AbortSignal;
+  skipTelemetry?: boolean;
 }
 
 async function performHttpRequest(
@@ -71,8 +93,11 @@ async function performHttpRequest(
   if (impersonationHeaderActive) {
     headers['X-Impersonating'] = '1';
   }
-  if (MUTATING_METHODS.has(method)) {
-    headers['X-Request-Id'] = options.requestId ?? generateRequestId();
+  const outgoingRequestId = MUTATING_METHODS.has(method)
+    ? options.requestId ?? generateRequestId()
+    : undefined;
+  if (outgoingRequestId) {
+    headers['X-Request-Id'] = outgoingRequestId;
   }
   if (options.body !== undefined) {
     headers['Content-Type'] = 'application/json';
@@ -91,15 +116,30 @@ async function performHttpRequest(
       signal: options.signal,
     });
   } catch (networkErr) {
+    const isAborted =
+      (networkErr instanceof Error && networkErr.name === 'AbortError') ||
+      Boolean(options.signal?.aborted);
     const errObj = new ApiError({
-      code: typeof navigator !== 'undefined' && navigator.onLine === false ? 'OFFLINE' : 'NETWORK_ERROR',
+      code: isAborted
+        ? 'ABORTED'
+        : typeof navigator !== 'undefined' && navigator.onLine === false
+        ? 'OFFLINE'
+        : 'NETWORK_ERROR',
       message:
         networkErr instanceof Error && networkErr.message
           ? networkErr.message
+          : isAborted
+          ? 'Request aborted.'
           : 'Network request failed.',
       status: 0,
+      requestId: outgoingRequestId,
     });
-    notifyGlobalApiError(errObj);
+    if (!isAborted) {
+      notifyGlobalApiError(errObj);
+      if (!options.skipTelemetry) {
+        emitHttpFailureTelemetry(path, method, errObj);
+      }
+    }
     throw errObj;
   }
 
@@ -114,24 +154,36 @@ async function performHttpRequest(
       error?: string;
       code?: string;
       retryAfterMs?: number;
+      retryAfterSeconds?: number;
+      requestId?: string;
       fieldErrors?: Record<string, string>;
     };
     const retryHeader = res.headers.get('Retry-After');
     const retryAfterMs =
       typeof payload.retryAfterMs === 'number'
         ? payload.retryAfterMs
+        : typeof payload.retryAfterSeconds === 'number'
+        ? payload.retryAfterSeconds * 1000
         : retryHeader && /^\d+$/.test(retryHeader)
         ? Number(retryHeader) * 1000
         : undefined;
+    const headerRequestId = res.headers.get('X-Request-Id')?.trim();
+    const bodyRequestId = typeof payload.requestId === 'string' ? payload.requestId.trim() : undefined;
+    const responseRequestId = headerRequestId || bodyRequestId || outgoingRequestId;
+
     const apiErr = new ApiError({
       code: (payload.code as ApiError['code'] | undefined) ?? statusToErrorCode(res.status),
       message: payload.error || `Request failed (${res.status})`,
       status: res.status,
       retryAfterMs,
+      requestId: responseRequestId,
       fieldErrors: payload.fieldErrors,
       payload: data,
     });
     notifyGlobalApiError(apiErr);
+    if (!options.skipTelemetry) {
+      emitHttpFailureTelemetry(path, method, apiErr);
+    }
     throw apiErr;
   }
 
@@ -160,7 +212,9 @@ export async function safeApiCall<T>(fn: () => Promise<T>): Promise<Result<T>> {
     return ok(await fn());
   } catch (error) {
     const apiErr = toApiError(error);
-    notifyGlobalApiError(apiErr);
+    if (apiErr.code !== 'ABORTED') {
+      notifyGlobalApiError(apiErr);
+    }
     return err(apiErr);
   }
 }

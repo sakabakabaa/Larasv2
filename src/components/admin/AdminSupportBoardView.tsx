@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
+  AlertTriangle,
   Check,
   CheckCircle2,
   Clock,
@@ -680,21 +681,23 @@ export const AdminSupportBoardView: React.FC<AdminSupportBoardViewProps> = ({
                             </div>
 
                             <div
-                              className="pt-2 border-t border-[var(--border-subtle)] flex items-center justify-between gap-2 text-[10px] text-[var(--text-ink-3)]"
+                              className="pt-2 border-t border-[var(--border-subtle)] flex flex-col gap-2 text-[10px] text-[var(--text-ink-3)]"
                               onClick={(e) => e.stopPropagation()}
                             >
-                              <div className="flex items-center gap-1.5 min-w-0">
+                              <div className="flex items-center justify-between gap-2 min-w-0">
                                 {t.assignee ? (
-                                  <span className="inline-flex items-center gap-1 truncate">
+                                  <span className="inline-flex items-center gap-1 min-w-0 truncate">
                                     <span className="w-4 h-4 rounded-full bg-[var(--brand-tint)] text-[var(--brand-text)] font-bold text-[9px] inline-flex items-center justify-center shrink-0">
                                       {getInitialsFromName(t.assignee.name)}
                                     </span>
                                     <span className="truncate">{t.assignee.name}</span>
                                   </span>
                                 ) : (
-                                  <span>Belum ditugaskan</span>
+                                  <span className="truncate">Belum ditugaskan</span>
                                 )}
-                                <span>· {formatTicketAgeSince(t.createdAt)}</span>
+                                <span className="shrink-0 whitespace-nowrap">
+                                  {formatTicketAgeSince(t.createdAt)}
+                                </span>
                               </div>
 
                               <select
@@ -707,7 +710,7 @@ export const AdminSupportBoardView: React.FC<AdminSupportBoardViewProps> = ({
                                     e.target.value as PipelineStatus
                                   )
                                 }
-                                className="px-1.5 py-0.5 rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[10px] text-[var(--text-ink-2)]"
+                                className="w-full px-2 py-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[11px] font-medium text-[var(--text-ink-2)]"
                               >
                                 {PIPELINE_COLUMNS.map((opt) => (
                                   <option key={opt.id} value={opt.id}>
@@ -1046,6 +1049,63 @@ export const AdminSupportBoardView: React.FC<AdminSupportBoardViewProps> = ({
                       </div>
                     )}
                   </section>
+
+                  {/* Linked Error Events */}
+                  {detail.linkedErrors && detail.linkedErrors.length > 0 && (
+                    <section className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 space-y-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <h3 className="text-xs font-semibold text-[var(--text-ink)] flex items-center gap-1.5">
+                          <AlertTriangle className="w-3.5 h-3.5 text-[var(--semantic-warning)]" aria-hidden="true" />
+                          Galat tertaut ({detail.linkedErrors.length})
+                        </h3>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedRef(null);
+                            navigate({ view: 'galat' });
+                          }}
+                          className="text-[11px] font-medium text-[var(--brand-text)] hover:underline"
+                        >
+                          Buka semua galat
+                        </button>
+                      </div>
+                      <ul className="space-y-1.5">
+                        {detail.linkedErrors.map((err) => {
+                          const is5xx = err.status >= 500 || err.status === 0;
+                          return (
+                            <li key={err.id}>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setSelectedRef(null);
+                                  navigate({ view: 'galat', errorId: err.id });
+                                }}
+                                className="w-full text-left px-3 py-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] hover:border-[var(--brand-action)] transition-colors flex items-center justify-between gap-2"
+                              >
+                                <div className="flex items-center gap-2 min-w-0">
+                                  <span
+                                    className={`px-1.5 py-0.5 rounded font-mono text-[10px] font-semibold shrink-0 ${
+                                      is5xx
+                                        ? 'bg-[var(--semantic-danger-tint)] text-[var(--semantic-danger)]'
+                                        : 'bg-[var(--semantic-warning-tint)] text-[var(--semantic-warning)]'
+                                    }`}
+                                  >
+                                    {err.status === 0 ? 'NET' : err.status}
+                                  </span>
+                                  <span className="font-mono text-[11px] text-[var(--text-ink)] truncate">
+                                    {err.route}
+                                  </span>
+                                </div>
+                                <span className="font-mono text-[10px] text-[var(--text-ink-3)] shrink-0">
+                                  {formatTicketAgeSince(err.createdAt)}
+                                </span>
+                              </button>
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    </section>
+                  )}
 
                   {/* Conversation Messages */}
                   <section className="space-y-2.5">

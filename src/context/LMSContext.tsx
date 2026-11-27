@@ -36,6 +36,7 @@ import {
 } from '../types/lms';
 import { resolvePathDeepLink, resolveRouteRedirect } from '../shared/navigation';
 import { isStepUpValid, shouldAutoOpenWelcomeTour } from '../shared/impersonation';
+import { formatApiErrorForToast } from '../shared/errorScrubbing';
 import {
   ApiError,
   AuditCategory,
@@ -50,8 +51,10 @@ import {
   api,
   broadcastAuthChange,
   broadcastImpersonationChange,
+  clientErrorReporter,
   err,
   generateRequestId,
+  installClientErrorTelemetry,
   ok,
   setImpersonationHeaderActive,
   setMemoryToken,
@@ -213,6 +216,8 @@ interface LMSContextValue {
   currentStudent: StudentProfile;
   remindedKeys: Record<string, boolean>;
   supportUnreadCount: number;
+  errors24hCount: number;
+  setErrors24hCount: (count: number) => void;
   refreshSupportUnread: () => Promise<void>;
   toasts: ToastMessage[];
   dismissToast: (id: string) => void;
@@ -529,6 +534,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [chatUnreadCount, setChatUnreadCount] = useState(0);
   const [openChatThreadId, setOpenChatThreadId] = useState<string | null>(null);
   const [supportUnreadCount, setSupportUnreadCount] = useState(0);
+  const [errors24hCount, setErrors24hCount] = useState(0);
 
   // Domain state — always loaded from PostgreSQL via /api/workspace (never seeded client-side)
   const [courses, setCourses] = useState<Course[]>([]);
@@ -621,6 +627,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setStudents([]);
     setRemindedKeys({});
     setSupportUnreadCount(0);
+    setErrors24hCount(0);
     setChatUnreadCount(0);
   }, []);
 
@@ -659,7 +666,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     } catch (err) {
       const apiErr = reportApiError(err);
       setWorkspaceError(apiErr);
-      pushToast(apiErr.message || 'Gagal memuat data ruang kerja.', 'error');
+      pushToast(formatApiErrorForToast(apiErr, 'Gagal memuat data ruang kerja.'), 'error');
     } finally {
       setWorkspaceLoading(false);
     }
@@ -679,8 +686,16 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const refreshSupportUnread = useCallback(async () => {
     try {
-      const data = unwrapResult(await api.admin.getSupportSummary());
-      setSupportUnreadCount(data.openTickets ?? 0);
+      const [supportRes, overviewRes] = await Promise.all([
+        api.admin.getSupportSummary(),
+        api.admin.getOverview(),
+      ]);
+      if (supportRes.ok) {
+        setSupportUnreadCount(supportRes.data.openTickets ?? 0);
+      }
+      if (overviewRes.ok) {
+        setErrors24hCount(overviewRes.data.errors24h ?? 0);
+      }
     } catch {
       // ignore if not admin
     }
@@ -714,6 +729,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
 
       if (data.authenticated && data.user) {
+        clientErrorReporter.setAuthenticated(true);
         if ((authUserIdRef.current && authUserIdRef.current !== data.user.id) || impChanged) {
           swrCache.clear();
           clearGuestSupportSessionStorage();
@@ -749,6 +765,8 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           void refreshWorkspace();
         }
       } else {
+        clientErrorReporter.setAuthenticated(false);
+        clientErrorReporter.reset();
         authUserIdRef.current = null;
         impersonationActiveRef.current = false;
         setImpersonationHeaderActive(false);
@@ -762,6 +780,8 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         clearDomainState();
       }
     } catch {
+      clientErrorReporter.setAuthenticated(false);
+      clientErrorReporter.reset();
       authUserIdRef.current = null;
       impersonationActiveRef.current = false;
       setImpersonationHeaderActive(false);
@@ -827,10 +847,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           );
           pushToast(res.message || 'Email address verified.', 'success');
         } catch (err) {
-          pushToast(
-            err instanceof Error ? err.message : 'Verification link is invalid or expired.',
-            'error'
-          );
+          pushToast(formatApiErrorForToast(err, 'Verification link is invalid or expired.'), 'error');
         } finally {
           params.delete('verifyEmail');
           const nextSearch = params.toString();
@@ -868,10 +885,13 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
     };
 
+    const uninstallTelemetry = installClientErrorTelemetry();
     void init();
 
     const unsubAuth = subscribeAuthSync((ev) => {
       if (ev.type === 'logout') {
+        clientErrorReporter.setAuthenticated(false);
+        clientErrorReporter.reset();
         clearGuestSupportSessionStorage();
         authUserIdRef.current = null;
         impersonationActiveRef.current = false;
@@ -929,6 +949,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     });
 
     return () => {
+      uninstallTelemetry();
       unsubAuth();
       unsubImp();
     };
@@ -967,8 +988,10 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       swrCache.clear();
       clearGuestSupportSessionStorage();
       if (prevUserId && prevUserId !== data.user.id) {
+        clientErrorReporter.reset();
         clearDomainState();
       }
+      clientErrorReporter.setAuthenticated(true);
       authUserIdRef.current = data.user.id;
       impersonationActiveRef.current = false;
       setImpersonationHeaderActive(false);
@@ -1024,6 +1047,8 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       );
       swrCache.clear();
       clearGuestSupportSessionStorage();
+      clientErrorReporter.reset();
+      clientErrorReporter.setAuthenticated(true);
       authUserIdRef.current = data.user.id;
       impersonationActiveRef.current = false;
       setImpersonationHeaderActive(false);
@@ -1049,6 +1074,8 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   );
 
   const logout = useCallback(async () => {
+    clientErrorReporter.setAuthenticated(false);
+    clientErrorReporter.reset();
     await api.auth.logout(generateRequestId()).catch(() => {});
     swrCache.clear();
     clearGuestSupportSessionStorage();
@@ -1276,7 +1303,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         );
       } catch (err) {
         setAnnouncements(prevSnapshot);
-        pushToast(err instanceof Error ? err.message : 'Could not update announcement status.', 'error');
+        pushToast(formatApiErrorForToast(err, 'Could not update announcement status.'), 'error');
       }
     },
     [announcements, pushToast]
@@ -1305,6 +1332,11 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           }
         } else if (resolved.route.view === 'dukungan' && resolved.route.ticketRef) {
           const targetHash = `#/admin/dukungan/${encodeURIComponent(resolved.route.ticketRef)}`;
+          if (window.location.hash !== targetHash) {
+            window.history.replaceState({}, '', `${window.location.pathname}${window.location.search}${targetHash}`);
+          }
+        } else if (resolved.route.view === 'galat' && resolved.route.errorId) {
+          const targetHash = `#/admin/galat/${encodeURIComponent(resolved.route.errorId)}`;
           if (window.location.hash !== targetHash) {
             window.history.replaceState({}, '', `${window.location.pathname}${window.location.search}${targetHash}`);
           }
@@ -1444,7 +1476,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return data.course;
       } catch (err) {
         setCourses(prevSnapshot);
-        pushToast(err instanceof Error ? err.message : 'Failed to create course.', 'error');
+        pushToast(formatApiErrorForToast(err, 'Failed to create course.'), 'error');
         return null;
       }
     },
@@ -1464,7 +1496,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         pushToast('RPS lesson plan saved', 'success');
       } catch (err) {
         setCourses(prevSnapshot);
-        pushToast(err instanceof Error ? err.message : 'Failed to save RPS plan.', 'error');
+        pushToast(formatApiErrorForToast(err, 'Failed to save RPS plan.'), 'error');
       }
     },
     [courses, pushToast]
@@ -1488,7 +1520,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return data.sections;
       } catch (err) {
         setCourses(prevSnapshot);
-        pushToast(err instanceof Error ? err.message : 'Failed to apply RPS diff.', 'error');
+        pushToast(formatApiErrorForToast(err, 'Failed to apply RPS diff.'), 'error');
         return null;
       }
     },
@@ -1508,7 +1540,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         pushToast('Student AI assistant limits updated', 'success');
       } catch (err) {
         setCourses(prevSnapshot);
-        pushToast(err instanceof Error ? err.message : 'Failed to update AI limits.', 'error');
+        pushToast(formatApiErrorForToast(err, 'Failed to update AI limits.'), 'error');
       }
     },
     [courses, pushToast]
@@ -1575,7 +1607,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         );
       } catch (err) {
         setAttendance(prevSnapshot);
-        pushToast(err instanceof Error ? err.message : 'Failed to update attendance.', 'error');
+        pushToast(formatApiErrorForToast(err, 'Failed to update attendance.'), 'error');
       }
     },
     [attendance, pushToast]
@@ -1596,10 +1628,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         pushToast(`Attendance sheet created for "${data.session.title}"`, 'success');
       } catch (err) {
         setAttendance(prevSnapshot);
-        pushToast(
-          err instanceof Error ? err.message : 'Failed to create attendance sheet.',
-          'error'
-        );
+        pushToast(formatApiErrorForToast(err, 'Failed to create attendance sheet.'), 'error');
       }
     },
     [attendance, pushToast]
@@ -1630,7 +1659,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return data.session;
       } catch (err) {
         setLiveSessions(prevSnapshot);
-        pushToast(err instanceof Error ? err.message : 'Failed to create live session.', 'error');
+        pushToast(formatApiErrorForToast(err, 'Failed to create live session.'), 'error');
         return null;
       }
     },
@@ -1658,7 +1687,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         );
       } catch (err) {
         setLiveSessions(prevSnapshot);
-        pushToast(err instanceof Error ? err.message : 'Failed to update session title.', 'error');
+        pushToast(formatApiErrorForToast(err, 'Failed to update session title.'), 'error');
       }
     },
     [liveSessions, pushToast, recordLiveSessionSync]
@@ -1759,7 +1788,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         pushToast('Restored selected activity version', 'success');
       } catch (err) {
         setLiveSessions(prevSnapshot);
-        pushToast(err instanceof Error ? err.message : 'Failed to restore version.', 'error');
+        pushToast(formatApiErrorForToast(err, 'Failed to restore version.'), 'error');
       }
     },
     [liveSessions, pushToast, recordLiveSessionSync]
@@ -1793,10 +1822,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         );
       } catch (err) {
         setLiveSessions(prevSnapshot);
-        pushToast(
-          err instanceof Error ? err.message : 'Failed to update live session status.',
-          'error'
-        );
+        pushToast(formatApiErrorForToast(err, 'Failed to update live session status.'), 'error');
       }
     },
     [liveSessions, pushToast]
@@ -1822,7 +1848,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         pushToast('Checked in to live class', 'success');
       } catch (err) {
         setLiveSessions(prevSnapshot);
-        pushToast(err instanceof Error ? err.message : 'Failed to check in.', 'error');
+        pushToast(formatApiErrorForToast(err, 'Failed to check in.'), 'error');
       }
     },
     [liveSessions, pushToast]
@@ -1869,10 +1895,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return true;
       } catch (err) {
         setLiveSessions(prevSnapshot);
-        pushToast(
-          err instanceof Error ? err.message : 'Failed to submit live class answers.',
-          'error'
-        );
+        pushToast(formatApiErrorForToast(err, 'Failed to submit live class answers.'), 'error');
         return false;
       }
     },
@@ -1903,10 +1926,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         pushToast('Live class feedback saved', 'success');
       } catch (err) {
         setLiveSessions(prevSnapshot);
-        pushToast(
-          err instanceof Error ? err.message : 'Failed to save live class grade.',
-          'error'
-        );
+        pushToast(formatApiErrorForToast(err, 'Failed to save live class grade.'), 'error');
       }
     },
     [liveSessions, pushToast]
@@ -1937,7 +1957,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         pushToast(data.completed ? 'Lesson marked done' : 'Lesson marked incomplete', 'info');
       } catch (err) {
         setLessons(prevSnapshot);
-        pushToast(err instanceof Error ? err.message : 'Failed to update lesson status.', 'error');
+        pushToast(formatApiErrorForToast(err, 'Failed to update lesson status.'), 'error');
       }
     },
     [lessons, pushToast]
@@ -1955,7 +1975,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return data.lesson;
       } catch (err) {
         setLessons(prevSnapshot);
-        pushToast(err instanceof Error ? err.message : 'Failed to create lesson.', 'error');
+        pushToast(formatApiErrorForToast(err, 'Failed to create lesson.'), 'error');
         return null;
       }
     },
@@ -2019,7 +2039,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         pushToast('Restored selected lesson version', 'success');
       } catch (err) {
         setLessons(prevSnapshot);
-        pushToast(err instanceof Error ? err.message : 'Failed to restore lesson version.', 'error');
+        pushToast(formatApiErrorForToast(err, 'Failed to restore lesson version.'), 'error');
       }
     },
     [lessons, pushToast]
@@ -2040,7 +2060,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return data.assignment;
       } catch (err) {
         setAssignments(prevSnapshot);
-        pushToast(err instanceof Error ? err.message : 'Failed to create assignment.', 'error');
+        pushToast(formatApiErrorForToast(err, 'Failed to create assignment.'), 'error');
         return null;
       }
     },
@@ -2099,10 +2119,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         pushToast('Restored selected assignment version', 'success');
       } catch (err) {
         setAssignments(prevSnapshot);
-        pushToast(
-          err instanceof Error ? err.message : 'Failed to restore assignment version.',
-          'error'
-        );
+        pushToast(formatApiErrorForToast(err, 'Failed to restore assignment version.'), 'error');
       }
     },
     [assignments, pushToast]
@@ -2149,7 +2166,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         );
         return data.submission;
       } catch (err) {
-        pushToast(err instanceof Error ? err.message : 'Gagal mengumpulkan tugas.', 'error');
+        pushToast(formatApiErrorForToast(err, 'Gagal mengumpulkan tugas.'), 'error');
         return null;
       }
     },
@@ -2188,7 +2205,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       } catch (err) {
         const apiErr = reportApiError(err);
         void refreshWorkspace();
-        pushToast(apiErr.message || 'Gagal menyimpan penilaian.', 'error');
+        pushToast(formatApiErrorForToast(apiErr, 'Gagal menyimpan penilaian.'), 'error');
         return { ok: false, error: apiErr };
       }
     },
@@ -2216,7 +2233,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       } catch (err) {
         const apiErr = reportApiError(err);
         void refreshWorkspace();
-        pushToast(apiErr.message || 'Gagal menerbitkan nilai.', 'error');
+        pushToast(formatApiErrorForToast(apiErr, 'Gagal menerbitkan nilai.'), 'error');
         return { ok: false, error: apiErr };
       }
     },
@@ -2241,7 +2258,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       } catch (err) {
         const apiErr = reportApiError(err);
         void refreshWorkspace();
-        pushToast(apiErr.message || 'Gagal menerbitkan ulang nilai.', 'error');
+        pushToast(formatApiErrorForToast(apiErr, 'Gagal menerbitkan ulang nilai.'), 'error');
         return { ok: false, error: apiErr };
       }
     },
@@ -2271,7 +2288,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       } catch (err) {
         const apiErr = reportApiError(err);
         void refreshWorkspace();
-        pushToast(apiErr.message || 'Gagal membatalkan penerbitan nilai.', 'error');
+        pushToast(formatApiErrorForToast(apiErr, 'Gagal membatalkan penerbitan nilai.'), 'error');
         return { ok: false, error: apiErr };
       }
     },
@@ -2349,7 +2366,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       } catch (err) {
         const apiErr = reportApiError(err);
         void refreshWorkspace();
-        pushToast(apiErr.message || 'Gagal menerbitkan kumpulan nilai.', 'error');
+        pushToast(formatApiErrorForToast(apiErr, 'Gagal menerbitkan kumpulan nilai.'), 'error');
         return { ok: false, error: apiErr };
       }
     },
@@ -2378,7 +2395,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       } catch (err) {
         const apiErr = reportApiError(err);
         void refreshWorkspace();
-        pushToast(apiErr.message || 'Gagal menyimpan perubahan skor manual.', 'error');
+        pushToast(formatApiErrorForToast(apiErr, 'Gagal menyimpan perubahan skor manual.'), 'error');
         return { ok: false, error: apiErr };
       }
     },
@@ -2403,7 +2420,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         applyUpdatedSubmission(data.submission);
         pushToast('Catatan inline ditambahkan', 'info');
       } catch (err) {
-        pushToast(err instanceof Error ? err.message : 'Gagal menambahkan catatan inline.', 'error');
+        pushToast(formatApiErrorForToast(err, 'Gagal menambahkan catatan inline.'), 'error');
       }
     },
     [applyUpdatedSubmission, pushToast]
@@ -2422,7 +2439,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         applyUpdatedSubmission(data.submission);
         pushToast('Catatan inline diperbarui', 'info');
       } catch (err) {
-        pushToast(err instanceof Error ? err.message : 'Gagal memperbarui catatan inline.', 'error');
+        pushToast(formatApiErrorForToast(err, 'Gagal memperbarui catatan inline.'), 'error');
       }
     },
     [applyUpdatedSubmission, pushToast]
@@ -2437,7 +2454,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         applyUpdatedSubmission(data.submission);
         pushToast('Catatan inline dihapus', 'info');
       } catch (err) {
-        pushToast(err instanceof Error ? err.message : 'Gagal menghapus catatan inline.', 'error');
+        pushToast(formatApiErrorForToast(err, 'Gagal menghapus catatan inline.'), 'error');
       }
     },
     [applyUpdatedSubmission, pushToast]
@@ -2451,7 +2468,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         );
         applyUpdatedSubmission(data.submission);
       } catch (err) {
-        pushToast(err instanceof Error ? err.message : 'Gagal menyimpan draf AI.', 'error');
+        pushToast(formatApiErrorForToast(err, 'Gagal menyimpan draf AI.'), 'error');
       }
     },
     [applyUpdatedSubmission, pushToast]
@@ -2474,7 +2491,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return { ok: true, data: data.submission };
       } catch (err) {
         const apiErr = reportApiError(err);
-        pushToast(apiErr.message || 'Gagal menyimpan tinjauan temuan AI.', 'error');
+        pushToast(formatApiErrorForToast(apiErr, 'Gagal menyimpan tinjauan temuan AI.'), 'error');
         return { ok: false, error: apiErr };
       }
     },
@@ -2496,7 +2513,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         }
         pushToast('Kesalahan yang terlewat AI dicatat ke wawasan tugas', 'info');
       } catch (err) {
-        pushToast(err instanceof Error ? err.message : 'Gagal mencatat kesalahan AI.', 'error');
+        pushToast(formatApiErrorForToast(err, 'Gagal mencatat kesalahan AI.'), 'error');
       }
     },
     [applyUpdatedSubmission, pushToast]
@@ -2513,10 +2530,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         );
         if (actedOn) pushToast('Marked feedback as acted on', 'success');
       } catch (err) {
-        pushToast(
-          err instanceof Error ? err.message : 'Failed to update feedback status.',
-          'error'
-        );
+        pushToast(formatApiErrorForToast(err, 'Failed to update feedback status.'), 'error');
       }
     },
     [pushToast]
@@ -2557,7 +2571,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return data.file;
       } catch (err) {
         setFiles(prevSnapshot);
-        pushToast(err instanceof Error ? err.message : 'File upload failed.', 'error');
+        pushToast(formatApiErrorForToast(err, 'File upload failed.'), 'error');
         return null;
       }
     },
@@ -2576,7 +2590,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         a.click();
         a.remove();
       } catch (err) {
-        pushToast(err instanceof Error ? err.message : 'Could not prepare file download.', 'error');
+        pushToast(formatApiErrorForToast(err, 'Could not prepare file download.'), 'error');
       }
     },
     [pushToast]
@@ -2598,7 +2612,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return data.folder;
       } catch (err) {
         setFolders(prevSnapshot);
-        pushToast(err instanceof Error ? err.message : 'Failed to create folder.', 'error');
+        pushToast(formatApiErrorForToast(err, 'Failed to create folder.'), 'error');
         return null;
       }
     },
@@ -2618,7 +2632,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         pushToast(`Renamed folder to "${data.folder.name}"`, 'info');
       } catch (err) {
         setFolders(prevSnapshot);
-        pushToast(err instanceof Error ? err.message : 'Failed to rename folder.', 'error');
+        pushToast(formatApiErrorForToast(err, 'Failed to rename folder.'), 'error');
       }
     },
     [folders, pushToast]
@@ -2653,7 +2667,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       } catch (err) {
         setFolders(prevFolders);
         setFiles(prevFiles);
-        pushToast(err instanceof Error ? err.message : 'Failed to delete folder.', 'error');
+        pushToast(formatApiErrorForToast(err, 'Failed to delete folder.'), 'error');
       }
     },
     [files, folders, pushToast]
@@ -2670,7 +2684,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         if (successToast) pushToast(successToast.msg, successToast.tone ?? 'info');
       } catch (err) {
         setFiles(prevSnapshot);
-        pushToast(err instanceof Error ? err.message : 'Failed to update file.', 'error');
+        pushToast(formatApiErrorForToast(err, 'Failed to update file.'), 'error');
       }
     },
     [files, pushToast]
@@ -2728,7 +2742,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         pushToast('Restored from Trash', 'success');
       } catch (err) {
         setFiles(prevSnapshot);
-        pushToast(err instanceof Error ? err.message : 'Failed to restore file.', 'error');
+        pushToast(formatApiErrorForToast(err, 'Failed to restore file.'), 'error');
       }
     },
     [files, pushToast]
@@ -2743,7 +2757,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         pushToast('Permanently deleted file', 'info');
       } catch (err) {
         setFiles(prevSnapshot);
-        pushToast(err instanceof Error ? err.message : 'Failed to delete file.', 'error');
+        pushToast(formatApiErrorForToast(err, 'Failed to delete file.'), 'error');
       }
     },
     [files, pushToast]
@@ -2759,7 +2773,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         pushToast('Trash emptied', 'info');
       } catch (err) {
         setFiles(prevSnapshot);
-        pushToast(err instanceof Error ? err.message : 'Failed to empty trash.', 'error');
+        pushToast(formatApiErrorForToast(err, 'Failed to empty trash.'), 'error');
       }
     },
     [files, pushToast]
@@ -2820,10 +2834,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         );
       } catch (err) {
         setRecommendations(prevSnapshot);
-        pushToast(
-          err instanceof Error ? err.message : 'Failed to update recommendation.',
-          'error'
-        );
+        pushToast(formatApiErrorForToast(err, 'Failed to update recommendation.'), 'error');
       }
     },
     [pushToast, recommendations]
@@ -2840,7 +2851,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         pushToast(`Agent draft ready for review: ${data.task.title}`, 'info');
       } catch (err) {
         setAgentTasks(prevSnapshot);
-        pushToast(err instanceof Error ? err.message : 'Failed to launch agent task.', 'error');
+        pushToast(formatApiErrorForToast(err, 'Failed to launch agent task.'), 'error');
       }
     },
     [agentTasks, pushToast]
@@ -2859,7 +2870,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         pushToast(status === 'approved' ? 'Agent draft approved' : 'Agent draft discarded', 'info');
       } catch (err) {
         setAgentTasks(prevSnapshot);
-        pushToast(err instanceof Error ? err.message : 'Failed to update agent task.', 'error');
+        pushToast(formatApiErrorForToast(err, 'Failed to update agent task.'), 'error');
       }
     },
     [agentTasks, pushToast]
@@ -2882,7 +2893,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         pushToast('Announcement posted to all students', 'success');
       } catch (err) {
         setAnnouncements(prevSnapshot);
-        pushToast(err instanceof Error ? err.message : 'Failed to post announcement.', 'error');
+        pushToast(formatApiErrorForToast(err, 'Failed to post announcement.'), 'error');
       }
     },
     [announcements, pushToast]
@@ -2899,7 +2910,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         pushToast('Question posted', 'success');
       } catch (err) {
         setQaPosts(prevSnapshot);
-        pushToast(err instanceof Error ? err.message : 'Failed to post question.', 'error');
+        pushToast(formatApiErrorForToast(err, 'Failed to post question.'), 'error');
       }
     },
     [pushToast, qaPosts]
@@ -2920,7 +2931,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         pushToast('Reply posted', 'success');
       } catch (err) {
         setQaPosts(prevSnapshot);
-        pushToast(err instanceof Error ? err.message : 'Failed to post reply.', 'error');
+        pushToast(formatApiErrorForToast(err, 'Failed to post reply.'), 'error');
       }
     },
     [pushToast, qaPosts]
@@ -2949,7 +2960,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         );
       } catch (err) {
         setQaPosts(prevSnapshot);
-        pushToast(err instanceof Error ? err.message : 'Failed to verify reply.', 'error');
+        pushToast(formatApiErrorForToast(err, 'Failed to verify reply.'), 'error');
       }
     },
     [pushToast, qaPosts]
@@ -2967,7 +2978,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         pushToast(`Reminder sent to ${stu?.name ?? 'student'}`, 'success');
       } catch (err) {
         setRemindedKeys(prevSnapshot);
-        pushToast(err instanceof Error ? err.message : 'Failed to send reminder.', 'error');
+        pushToast(formatApiErrorForToast(err, 'Failed to send reminder.'), 'error');
       }
     },
     [pushToast, remindedKeys, students]
@@ -3042,6 +3053,8 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     currentStudent,
     remindedKeys,
     supportUnreadCount,
+    errors24hCount,
+    setErrors24hCount,
     refreshSupportUnread,
     toasts,
     dismissToast,

@@ -15,6 +15,7 @@ import { createMockRosterApi } from './roster';
 import { createMockScheduleApi } from './schedule';
 import { MockOptions, MockStore } from './state';
 import { createMockSupportApi } from './support';
+import { createMockTelemetryApi } from './telemetry';
 
 export function createMockApi(options: MockOptions = {}): LarasApi & { store: MockStore } {
   const store = new MockStore(options);
@@ -35,5 +36,6 @@ export function createMockApi(options: MockOptions = {}): LarasApi & { store: Mo
     ai: createMockAiApi(store),
     analytics: createMockAnalyticsApi(store),
     audit: createMockAuditApi(store),
+    telemetry: createMockTelemetryApi(store),
   };
 }

@@ -592,19 +592,63 @@ export const AdminUser360View: React.FC<AdminUser360ViewProps> = ({ userId }) =>
             <section className="bento-card p-5 space-y-3">
               <div className="flex items-center justify-between gap-2">
                 <h2 className="text-sm font-semibold text-[var(--text-ink)] flex items-center gap-2">
-                  <AlertTriangle className="w-4 h-4 text-[var(--text-ink-3)]" aria-hidden="true" />
+                  <AlertTriangle className="w-4 h-4 text-[var(--brand-text)]" aria-hidden="true" />
                   Galat terbaru
                 </h2>
-                <span className="px-2 py-0.5 rounded bg-[var(--bg-surface-2)] text-[10px] font-medium text-[var(--text-ink-3)]">
-                  Fase P4
+                <span className="text-[11px] font-mono text-[var(--text-ink-3)]">
+                  {data.recentErrors.length} entri
                 </span>
               </div>
-              <EmptyState
-                compact
-                icon={AlertTriangle}
-                title="Belum ada galat tercatat"
-                description="Telemetri galat klien per pengguna akan tersedia setelah Fase P4 diaktifkan."
-              />
+              {data.recentErrors.length === 0 ? (
+                <EmptyState
+                  compact
+                  icon={AlertTriangle}
+                  title="Belum ada galat tercatat"
+                  description="Belum ada galat server atau klien yang terhubung dengan akun ini."
+                />
+              ) : (
+                <div className="divide-y divide-[var(--border-subtle)] max-h-80 overflow-y-auto pr-1">
+                  {data.recentErrors.map((errItem) => (
+                    <button
+                      key={errItem.id}
+                      type="button"
+                      onClick={() => navigate({ view: 'galat', errorId: errItem.id })}
+                      className="w-full py-2.5 text-left space-y-1 hover:bg-[var(--bg-surface-2)]/60 rounded-lg px-2 -mx-2 transition-colors"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                          <span
+                            className={`px-1.5 py-0.5 rounded font-mono text-[10px] font-semibold ${
+                              errItem.status === 0 || errItem.status >= 500
+                                ? 'bg-[var(--semantic-danger-tint)] text-[var(--semantic-danger)]'
+                                : 'bg-[var(--semantic-warning-tint)] text-[var(--semantic-warning)]'
+                            }`}
+                          >
+                            {errItem.status}
+                          </span>
+                          {errItem.errorCode && (
+                            <span className="font-mono text-[10px] font-semibold text-[var(--text-ink)]">
+                              {errItem.errorCode}
+                            </span>
+                          )}
+                          <span className="px-1.5 py-0.5 rounded bg-[var(--bg-surface-2)] text-[10px] text-[var(--text-ink-3)]">
+                            {errItem.source === 'server' ? 'Server' : 'Klien'}
+                          </span>
+                        </div>
+                        <span className="font-mono text-[10px] text-[var(--text-ink-3)] shrink-0">
+                          {formatDateTimeId(errItem.createdAt)}
+                        </span>
+                      </div>
+                      <p className="font-mono text-[11px] text-[var(--brand-text)] truncate">
+                        {errItem.route}
+                      </p>
+                      <p className="text-[11px] text-[var(--text-ink-2)] line-clamp-2">
+                        {errItem.summary}
+                      </p>
+                    </button>
+                  ))}
+                </div>
+              )}
             </section>
           </div>
         </>

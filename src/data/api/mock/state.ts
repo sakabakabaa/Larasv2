@@ -29,6 +29,7 @@ import {
   AuditEntry,
   ChatContact,
   ChatThreadView,
+  ErrorEventSource,
   GuestMessage,
   ImpersonationSessionInfo,
   InternalNoteDTO,
@@ -42,6 +43,24 @@ import {
   err,
   ok,
 } from '../types';
+
+export interface MockErrorEventRecord {
+  id: string;
+  source: ErrorEventSource;
+  route: string;
+  method: string;
+  status: number;
+  requestId: string | null;
+  errorCode: string | null;
+  summary: string;
+  occurrences: number;
+  redactedUserId: string | null;
+  userRole: string | null;
+  linkedUserId: string | null;
+  linkedTicketId: string | null;
+  aiProviderId: string | null;
+  createdAt: string;
+}
 
 export interface MockCrmTicketRecord {
   id: string;
@@ -113,6 +132,7 @@ const BYPASS_READONLY_OPERATIONS = new Set([
   'auth.logout',
   'auth.revertCredentialPreview',
   'auth.revertCredentialConsume',
+  'telemetry.reportClientError',
 ]);
 
 const BYPASS_EXPIRY_OPERATIONS = new Set([
@@ -201,6 +221,7 @@ export class MockStore {
   readonly chatThreads: ChatThreadView[] = [];
   readonly chatContacts: ChatContact[] = [];
   readonly auditLogs: AuditEntry[] = [];
+  readonly errorEvents: MockErrorEventRecord[] = [];
   readonly lecturers: AuthUser[] = [deepClone(MOCK_LECTURER_USER)];
   readonly admins: AuthUser[] = [deepClone(MOCK_ADMIN_USER)];
   readonly studentAccountOverrides = new Map<string, Partial<AuthUser>>();
@@ -617,6 +638,95 @@ export class MockStore {
         details: 'Verifikasi tampilan kelas dan status dukungan (TIKET-101).',
         actedByAdminId: MOCK_ADMIN_USER.id,
         actedByAdminName: MOCK_ADMIN_USER.name,
+      }
+    );
+
+    const secondStu = this.workspace.students[1];
+    this.errorEvents.push(
+      {
+        id: 'err-mock-1',
+        source: 'server',
+        route: 'ai:generate',
+        method: 'AI',
+        status: 500,
+        requestId: 'req_mock_ai500_01a2b3c4',
+        errorCode: 'AI_PROVIDER_FAILURE',
+        summary: 'Penyedia Gemini mengembalikan galat layanan sementara (503).',
+        occurrences: 3,
+        redactedUserId: 'red_lec_elena',
+        userRole: 'dosen',
+        linkedUserId: MOCK_LECTURER_USER.id,
+        linkedTicketId: 'tik-mock-3',
+        aiProviderId: 'builtin-gemini',
+        createdAt: new Date(nowMs - 26 * 3600_000).toISOString(),
+      },
+      {
+        id: 'err-mock-2',
+        source: 'client',
+        route: '/admin/pengguna',
+        method: 'CLIENT',
+        status: 0,
+        requestId: 'req_mock_cli_02b3c4d5',
+        errorCode: 'UNHANDLEDREJECTION',
+        summary: 'Gagal memuat pratinjau ekspor direktori pengguna.',
+        occurrences: 2,
+        redactedUserId: 'red_adm_1',
+        userRole: 'admin',
+        linkedUserId: null,
+        linkedTicketId: null,
+        aiProviderId: null,
+        createdAt: new Date(nowMs - 30 * 3600_000).toISOString(),
+      },
+      {
+        id: 'err-mock-3',
+        source: 'server',
+        route: 'ai:grading',
+        method: 'AI',
+        status: 502,
+        requestId: 'req_mock_aitmo_03c4d5e6',
+        errorCode: 'AI_TIMEOUT',
+        summary: 'Permintaan draf penilaian AI melebihi batas waktu tunggu.',
+        occurrences: 1,
+        redactedUserId: secondStu ? `red_${secondStu.id}` : null,
+        userRole: secondStu ? 'mahasiswa' : null,
+        linkedUserId: secondStu?.id ?? null,
+        linkedTicketId: 'tik-mock-2',
+        aiProviderId: 'builtin-gemini',
+        createdAt: new Date(nowMs - 36 * 3600_000).toISOString(),
+      },
+      {
+        id: 'err-mock-4',
+        source: 'client',
+        route: '/api/courses/:id',
+        method: 'GET',
+        status: 500,
+        requestId: 'req_mock_4a9b1c2d',
+        errorCode: 'HTTP_500',
+        summary: 'Gagal mengambil rincian kelas dari server.',
+        occurrences: 4,
+        redactedUserId: thirdStu ? `red_${thirdStu.id}` : null,
+        userRole: thirdStu ? 'mahasiswa' : null,
+        linkedUserId: thirdStu?.id ?? null,
+        linkedTicketId: null,
+        aiProviderId: null,
+        createdAt: new Date(nowMs - 48 * 3600_000).toISOString(),
+      },
+      {
+        id: 'err-mock-5',
+        source: 'server',
+        route: '/api/support/threads/:id',
+        method: 'GET',
+        status: 404,
+        requestId: 'req_mock_5e7f8a9b',
+        errorCode: 'NOT_FOUND',
+        summary: 'Utas dukungan yang diminta tidak ditemukan.',
+        occurrences: 1,
+        redactedUserId: null,
+        userRole: null,
+        linkedUserId: null,
+        linkedTicketId: null,
+        aiProviderId: null,
+        createdAt: new Date(nowMs - 60 * 3600_000).toISOString(),
       }
     );
   }

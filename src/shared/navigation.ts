@@ -56,7 +56,7 @@ export type ActiveRoute =
   | { view: 'pengguna' }
   | { view: 'admin_user'; userId: string }
   | { view: 'ai_providers' }
-  | { view: 'galat' }
+  | { view: 'galat'; errorId?: string; preset?: '24h' | 'ai' }
   | { view: 'settings'; section?: SettingsSection }
   | { view: 'help' }
   | { view: 'audit' };
@@ -116,7 +116,7 @@ export interface SidebarItemSpec {
   label: string;
   route?: ActiveRoute;
   action?: 'open_assistant_panel';
-  badgeKey?: 'tugas' | 'dukungan' | 'kelas';
+  badgeKey?: 'tugas' | 'dukungan' | 'kelas' | 'galat';
 }
 
 export interface SidebarSectionSpec {
@@ -215,7 +215,7 @@ export function getSidebarSections(
         items: [
           { id: 'ai_providers', label: 'AI & Penyedia', route: { view: 'ai_providers' } },
           { id: 'audit', label: 'Audit', route: { view: 'audit' } },
-          { id: 'galat', label: 'Galat', route: { view: 'galat' } },
+          { id: 'galat', label: 'Galat', route: { view: 'galat' }, badgeKey: 'galat' },
           { id: 'settings', label: 'Pengaturan', route: { view: 'settings' } },
         ],
       },
@@ -435,10 +435,29 @@ export function resolveRouteRedirect(
         redirectedFrom: input.view,
       };
 
+    case 'galat':
+      if (role === 'admin') {
+        return {
+          route:
+            input.errorId || input.preset
+              ? {
+                  view: 'galat',
+                  ...(input.errorId ? { errorId: input.errorId } : {}),
+                  ...(input.preset ? { preset: input.preset } : {}),
+                }
+              : { view: 'galat' },
+          openAssistantPanel: false,
+        };
+      }
+      return {
+        route: { view: 'beranda' },
+        openAssistantPanel: false,
+        redirectedFrom: input.view,
+      };
+
     case 'pengguna':
     case 'admin_user':
     case 'ai_providers':
-    case 'galat':
     case 'audit':
       if (role === 'admin') {
         return { route: input, openAssistantPanel: false };
@@ -680,7 +699,9 @@ export function resolvePathDeepLink(
       return resolveRouteRedirect({ view: 'ai_providers' }, role);
     }
     if (sub === 'galat') {
-      return resolveRouteRedirect({ view: 'galat' }, role);
+      return third
+        ? resolveRouteRedirect({ view: 'galat', errorId: third }, role)
+        : resolveRouteRedirect({ view: 'galat' }, role);
     }
     if (sub === 'audit') {
       return resolveRouteRedirect({ view: 'audit' }, role);
@@ -744,7 +765,9 @@ export function resolvePathDeepLink(
     return resolveRouteRedirect({ view: 'ai_providers' }, role);
   }
   if (head === 'galat') {
-    return resolveRouteRedirect({ view: 'galat' }, role);
+    return second
+      ? resolveRouteRedirect({ view: 'galat', errorId: second }, role)
+      : resolveRouteRedirect({ view: 'galat' }, role);
   }
   if (head === 'support' || head === 'inbox') {
     return resolveRouteRedirect({ view: 'support' }, role);

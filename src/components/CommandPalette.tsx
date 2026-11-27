@@ -61,7 +61,7 @@ export const CommandPalette: React.FC = () => {
             { id: 'nav-pengguna', label: 'Pengguna', meta: 'Aktivasi roster NIM & direktori akun', onSelect: () => navigate({ view: 'pengguna' }) },
             { id: 'nav-ai-providers', label: 'AI & Penyedia', meta: 'Konfigurasi provider, model, & routing AI', onSelect: () => navigate({ view: 'ai_providers' }) },
             { id: 'nav-audit', label: 'Audit', meta: 'Log audit global seluruh platform', onSelect: () => navigate({ view: 'audit' }) },
-            { id: 'nav-galat', label: 'Galat', meta: 'Ringkasan telemetri & galat klien (P4)', onSelect: () => navigate({ view: 'galat' }) },
+            { id: 'nav-galat', label: 'Galat', meta: 'Pemantauan galat server, klien, & AI', onSelect: () => navigate({ view: 'galat' }) },
             { id: 'nav-settings', label: 'Pengaturan', meta: 'Profil, bahasa, & keamanan akun', onSelect: () => navigate({ view: 'settings' }) },
           ]
         : role === 'dosen'

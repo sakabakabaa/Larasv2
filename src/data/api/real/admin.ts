@@ -1,13 +1,16 @@
 import { buildAdminTicketsQuery, buildAdminUsersQuery } from '../../../shared/adminCrm';
+import { buildAdminErrorsQuery } from '../../../shared/errorScrubbing';
 import { swrCache } from '../cache';
 import { rawApiRequest, safeApiCall, setImpersonationHeaderActive } from '../http';
 import {
   AdminApi,
+  AdminErrorsListResponse,
   AdminOverviewDTO,
   AdminSupportSummaryDTO,
   AdminTicketDetailDTO,
   AdminTicketsListResponse,
   AdminUsersDirectoryResponse,
+  ErrorEventDTO,
   InternalNoteDTO,
   User360DTO,
 } from '../types';
@@ -222,6 +225,32 @@ export function createRealAdminApi(): AdminApi {
         swrCache.invalidate('support:');
         return res;
       });
+    },
+    errors: {
+      list(params = {}) {
+        const qs = buildAdminErrorsQuery(params);
+        const url = qs ? `/api/admin/errors?${qs}` : '/api/admin/errors';
+        return safeApiCall(() => rawApiRequest<AdminErrorsListResponse>(url));
+      },
+      get(id) {
+        return safeApiCall(() =>
+          rawApiRequest<{ errorEvent: ErrorEventDTO }>(`/api/admin/errors/${encodeURIComponent(id)}`)
+        );
+      },
+      link(id, input, requestId) {
+        return safeApiCall(async () => {
+          const res = await rawApiRequest<{ errorEvent: ErrorEventDTO }>(
+            `/api/admin/errors/${encodeURIComponent(id)}/link`,
+            {
+              method: 'PATCH',
+              body: input,
+              requestId,
+            }
+          );
+          swrCache.invalidate('admin:');
+          return res;
+        });
+      },
     },
   };
 }

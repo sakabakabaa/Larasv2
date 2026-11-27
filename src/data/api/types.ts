@@ -57,6 +57,7 @@ export type {
 export type ApiErrorCode =
   | 'OFFLINE'
   | 'NETWORK_ERROR'
+  | 'ABORTED'
   | 'UNAUTHORIZED'
   | 'FORBIDDEN'
   | 'NOT_FOUND'
@@ -72,6 +73,7 @@ export interface ApiErrorOptions {
   message: string;
   status: number;
   retryAfterMs?: number;
+  requestId?: string;
   fieldErrors?: Record<string, string>;
   payload?: unknown;
 }
@@ -80,6 +82,7 @@ export class ApiError extends Error {
   readonly code: ApiErrorCode;
   readonly status: number;
   readonly retryAfterMs?: number;
+  readonly requestId?: string;
   readonly fieldErrors?: Record<string, string>;
   readonly payload?: unknown;
 
@@ -89,6 +92,7 @@ export class ApiError extends Error {
     this.code = options.code;
     this.status = options.status;
     this.retryAfterMs = options.retryAfterMs;
+    this.requestId = options.requestId;
     this.fieldErrors = options.fieldErrors;
     this.payload = options.payload;
   }
@@ -132,19 +136,29 @@ export function toApiError(input: unknown, fallbackMessage = 'Request failed.'):
       status?: number;
       code?: string;
       retryAfterMs?: number;
+      requestId?: string;
       fieldErrors?: Record<string, string>;
       payload?: unknown;
     };
+    const isAborted = input.name === 'AbortError' || raw.code === 'ABORTED';
     const isNetwork =
-      input.name === 'TypeError' ||
-      /network|failed to fetch|offline/i.test(input.message);
-    const status = typeof raw.status === 'number' ? raw.status : isNetwork ? 0 : 500;
-    const code = (raw.code as ApiErrorCode | undefined) ?? statusToErrorCode(status);
+      !isAborted &&
+      (input.name === 'TypeError' ||
+        /network|failed to fetch|offline/i.test(input.message));
+    const status = typeof raw.status === 'number' ? raw.status : isAborted || isNetwork ? 0 : 500;
+    const code = isAborted
+      ? 'ABORTED'
+      : (raw.code as ApiErrorCode | undefined) ?? statusToErrorCode(status);
+    const payloadReqId =
+      raw.payload && typeof raw.payload === 'object' && typeof (raw.payload as { requestId?: unknown }).requestId === 'string'
+        ? (raw.payload as { requestId: string }).requestId
+        : undefined;
     return new ApiError({
       code,
       message: input.message || fallbackMessage,
       status,
       retryAfterMs: raw.retryAfterMs,
+      requestId: raw.requestId ?? payloadReqId,
       fieldErrors: raw.fieldErrors,
       payload: raw.payload,
     });
@@ -686,6 +700,8 @@ export interface AdminOverviewDTO {
   recentAudit: AdminOverviewAuditEntryDTO[];
 }
 
+export type AdminOverviewResponse = AdminOverviewDTO;
+
 export interface AdminSupportSummaryDTO {
   openTickets: number;
   unreadMessages: number;
@@ -795,6 +811,73 @@ export interface TicketLinkedErrorDTO {
   createdAt: string;
   route: string;
   status: number;
+}
+
+export type ErrorEventSource = 'server' | 'client';
+
+export interface ErrorEventDTO {
+  id: string;
+  source: ErrorEventSource;
+  route: string;
+  method: string;
+  status: number;
+  requestId: string | null;
+  errorCode: string | null;
+  summary: string;
+  occurrences: number;
+  redactedUserId: string | null;
+  userRole: string | null;
+  linkedUserId: string | null;
+  linkedTicketId: string | null;
+  linkedTicketRef: string | null;
+  aiProviderId: string | null;
+  createdAt: string;
+}
+
+export interface ErrorSummary24hDTO {
+  last24h: number;
+  serverLast24h: number;
+  clientLast24h: number;
+  aiFailuresLast24h: number;
+  topRoutes: Array<{ route: string; count: number }>;
+}
+
+export interface AdminErrorsListParams {
+  source?: ErrorEventSource;
+  status?: '4xx' | '5xx' | number;
+  route?: string;
+  userId?: string;
+  ticketRef?: string;
+  from?: string;
+  to?: string;
+  page?: number;
+  pageSize?: number;
+}
+
+export interface AdminErrorsListResponse {
+  errors: ErrorEventDTO[];
+  total: number;
+  page: number;
+  pageSize: number;
+  summary: ErrorSummary24hDTO;
+}
+
+export interface AdminErrorLinkInput {
+  ticketRef?: string | null;
+  userId?: string | null;
+  unlink?: boolean;
+}
+
+export type ClientErrorSource = 'window.onerror' | 'unhandledrejection' | 'http' | 'react';
+
+export interface ClientErrorReportInput {
+  message: string;
+  name?: string;
+  source?: ClientErrorSource;
+  route?: string;
+  status?: number;
+  requestId?: string;
+  userAgentFamily?: string;
 }
 
 export interface LinkedTicketUserSummary {
@@ -987,6 +1070,19 @@ export interface AdminApi {
     input: LinkTicketUserInput,
     requestId: string
   ): Promise<Result<{ ticket: AdminTicketDetailDTO }>>;
+  errors: {
+    list(params?: AdminErrorsListParams): Promise<Result<AdminErrorsListResponse>>;
+    get(id: string): Promise<Result<{ errorEvent: ErrorEventDTO }>>;
+    link(
+      id: string,
+      input: AdminErrorLinkInput,
+      requestId: string
+    ): Promise<Result<{ errorEvent: ErrorEventDTO }>>;
+  };
+}
+
+export interface TelemetryApi {
+  reportClientError(input: ClientErrorReportInput): Promise<Result<{ ok: true }>>;
 }
 
 export interface CourseAnalyticsPayload {
@@ -1726,4 +1822,5 @@ export interface LarasApi {
   ai: AiApi;
   analytics: AnalyticsApi;
   audit: AuditApi;
+  telemetry: TelemetryApi;
 }

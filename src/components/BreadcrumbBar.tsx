@@ -128,7 +128,15 @@ export const BreadcrumbBar: React.FC = () => {
         break;
 
       case 'galat':
-        list.push({ label: 'Galat' });
+        if (route.errorId) {
+          list.push({
+            label: 'Galat',
+            onClick: () => navigate({ view: 'galat' }),
+          });
+          list.push({ label: 'Detail Galat' });
+        } else {
+          list.push({ label: 'Galat' });
+        }
         break;
 
       case 'wawasan':

@@ -90,6 +90,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     getNeedsGradingQueue,
     announcements,
     supportUnreadCount,
+    errors24hCount,
     assistantOpen,
     setAssistantOpen,
   } = useLMS();
@@ -162,6 +163,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
     }
     if (badgeKey === 'dukungan' && role === 'admin' && supportUnreadCount > 0) {
       return supportUnreadCount;
+    }
+    if (badgeKey === 'galat' && role === 'admin' && errors24hCount > 0) {
+      return errors24hCount;
     }
     if (badgeKey === 'kelas' && role === 'mahasiswa' && unreadAnnouncements > 0) {
       return unreadAnnouncements;

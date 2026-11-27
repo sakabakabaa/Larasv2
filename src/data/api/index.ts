@@ -17,6 +17,10 @@ import {
   subscribeGlobalApiError,
   subscribeImpersonationSync,
 } from './http';
+import {
+  clientErrorReporter,
+  installClientErrorTelemetry,
+} from './errorReporter';
 import { createMockApi } from './mock';
 import { createRealApi } from './real';
 import { LarasApi } from './types';
@@ -45,12 +49,14 @@ export function resetApiInstances(): void {
 export {
   broadcastAuthChange,
   broadcastImpersonationChange,
+  clientErrorReporter,
   createMockApi,
   createRealApi,
   generateRequestId,
   getActiveMockMode,
   getDataLayerConfig,
   getMemoryToken,
+  installClientErrorTelemetry,
   isImpersonationHeaderActive,
   isMockActive,
   parseMockQueryParam,

@@ -14,6 +14,7 @@ import { createRealLiveClassApi } from './liveClass';
 import { createRealRosterApi } from './roster';
 import { createRealScheduleApi } from './schedule';
 import { createRealSupportApi } from './support';
+import { createRealTelemetryApi } from './telemetry';
 
 export function createRealApi(): LarasApi {
   return {
@@ -32,5 +33,6 @@ export function createRealApi(): LarasApi {
     ai: createRealAiApi(),
     analytics: createRealAnalyticsApi(),
     audit: createRealAuditApi(),
+    telemetry: createRealTelemetryApi(),
   };
 }

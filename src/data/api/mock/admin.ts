@@ -8,10 +8,92 @@ import {
   AdminTicketDetailDTO,
   AdminTicketSummaryDTO,
   ApiError,
+  ErrorEventDTO,
+  ErrorSummary24hDTO,
 } from '../types';
-import { computeMockSlaState, MOCK_STEP_UP_TTL_MS, MockCrmTicketRecord, MockStore } from './state';
+import {
+  computeMockSlaState,
+  MOCK_STEP_UP_TTL_MS,
+  MockCrmTicketRecord,
+  MockErrorEventRecord,
+  MockStore,
+} from './state';
 
 const NON_CONTENT_AUDIT_CATEGORIES = new Set(['auth', 'roster', 'support', 'admin', 'impersonation']);
+const AI_FAILURE_CODES = new Set(['AI_PROVIDER_FAILURE', 'AI_TIMEOUT', 'AI_INVALID_OUTPUT']);
+
+function isAiFailureRecord(e: MockErrorEventRecord): boolean {
+  return (
+    e.route.startsWith('ai:') ||
+    e.aiProviderId !== null ||
+    (e.errorCode !== null && AI_FAILURE_CODES.has(e.errorCode))
+  );
+}
+
+function toErrorEventDTO(store: MockStore, e: MockErrorEventRecord): ErrorEventDTO {
+  const ticket = e.linkedTicketId
+    ? store.crmTickets.find((t) => t.id === e.linkedTicketId) ?? null
+    : null;
+  return {
+    id: e.id,
+    source: e.source,
+    route: e.route,
+    method: e.method,
+    status: e.status,
+    requestId: e.requestId,
+    errorCode: e.errorCode,
+    summary: e.summary,
+    occurrences: e.occurrences,
+    redactedUserId: e.redactedUserId,
+    userRole: e.userRole,
+    linkedUserId: e.linkedUserId,
+    linkedTicketId: e.linkedTicketId,
+    linkedTicketRef: ticket?.ref ?? null,
+    aiProviderId: e.aiProviderId,
+    createdAt: e.createdAt,
+  };
+}
+
+function computeMockErrorSummary24h(store: MockStore): ErrorSummary24hDTO {
+  if (store.isEmptyMode()) {
+    return {
+      last24h: 0,
+      serverLast24h: 0,
+      clientLast24h: 0,
+      aiFailuresLast24h: 0,
+      topRoutes: [],
+    };
+  }
+  const sinceMs = Date.now() - 24 * 3600_000;
+  let last24h = 0;
+  let serverLast24h = 0;
+  let clientLast24h = 0;
+  let aiFailuresLast24h = 0;
+  const routeCounts = new Map<string, number>();
+
+  for (const e of store.errorEvents) {
+    const ts = Date.parse(e.createdAt);
+    if (!Number.isFinite(ts) || ts < sinceMs) continue;
+    last24h += e.occurrences;
+    if (e.source === 'server') serverLast24h += e.occurrences;
+    else clientLast24h += e.occurrences;
+    if (isAiFailureRecord(e)) aiFailuresLast24h += e.occurrences;
+    routeCounts.set(e.route, (routeCounts.get(e.route) ?? 0) + e.occurrences);
+  }
+
+  const topRoutes = Array.from(routeCounts.entries())
+    .map(([route, count]) => ({ route, count }))
+    .sort((a, b) => b.count - a.count || a.route.localeCompare(b.route))
+    .slice(0, 5);
+
+  return {
+    last24h,
+    serverLast24h,
+    clientLast24h,
+    aiFailuresLast24h,
+    topRoutes,
+  };
+}
 
 function toTicketSummaryDTO(store: MockStore, t: MockCrmTicketRecord): AdminTicketSummaryDTO {
   const assigneeUser = t.assigneeId ? store.findAnyUserById(t.assigneeId) : null;
@@ -57,11 +139,23 @@ function toTicketSummaryDTO(store: MockStore, t: MockCrmTicketRecord): AdminTick
 }
 
 function toTicketDetailDTO(store: MockStore, t: MockCrmTicketRecord): AdminTicketDetailDTO {
+  const linkedErrors = store.errorEvents
+    .filter((e) => e.linkedTicketId === t.id)
+    .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))
+    .slice(0, 20)
+    .map((e) => ({
+      id: e.id,
+      createdAt: e.createdAt,
+      route: e.route,
+      status: e.status,
+    }));
+
   return {
     ...toTicketSummaryDTO(store, t),
     verifiedBy: t.verifiedBy,
     messages: JSON.parse(JSON.stringify(t.messages)),
     internalNotes: JSON.parse(JSON.stringify(t.internalNotes)),
+    linkedErrors,
   };
 }
 
@@ -667,6 +761,7 @@ export function createMockAdminApi(store: MockStore): AdminApi {
               .slice(0, 12)
               .map(toOverviewAuditEntry);
 
+        const errorSummary = computeMockErrorSummary24h(store);
         return {
           openTickets: activeTickets.length,
           oldestWaitingTicket: oldest
@@ -692,8 +787,8 @@ export function createMockAdminApi(store: MockStore): AdminApi {
             configured: Boolean(defaultProvider),
             ...(defaultProvider ? { defaultProvider: defaultProvider.name } : {}),
           },
-          errors24h: 0,
-          failedAiCalls24h: 0,
+          errors24h: errorSummary.last24h,
+          failedAiCalls24h: errorSummary.aiFailuresLast24h,
           recentAudit,
         };
       });
@@ -865,6 +960,20 @@ export function createMockAdminApi(store: MockStore): AdminApi {
           .sort((a, b) => Date.parse(b.timestamp) - Date.parse(a.timestamp))
           .slice(0, 50);
 
+        const recentErrors = store.errorEvents
+          .filter((e) => e.linkedUserId === u.id)
+          .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))
+          .slice(0, 10)
+          .map((e) => ({
+            id: e.id,
+            createdAt: e.createdAt,
+            route: e.route,
+            status: e.status,
+            errorCode: e.errorCode,
+            summary: e.summary,
+            source: e.source,
+          }));
+
         return {
           profile: {
             id: u.id,
@@ -901,7 +1010,7 @@ export function createMockAdminApi(store: MockStore): AdminApi {
           },
           openTickets,
           timeline,
-          recentErrors: [],
+          recentErrors,
         };
       });
     },
@@ -1167,6 +1276,216 @@ export function createMockAdminApi(store: MockStore): AdminApi {
         t.updatedAt = new Date().toISOString();
         return { ticket: toTicketDetailDTO(store, t) };
       });
+    },
+
+    errors: {
+      list(params = {}) {
+        return store.runQuery(() => {
+          store.assertAdmin();
+          const page = Math.max(1, Math.floor(params.page ?? 1));
+          const pageSize = Math.min(100, Math.max(1, Math.floor(params.pageSize ?? 25)));
+          const summary = computeMockErrorSummary24h(store);
+          if (store.isEmptyMode()) {
+            return { errors: [], total: 0, page, pageSize, summary };
+          }
+
+          if (params.source && params.source !== 'server' && params.source !== 'client') {
+            throw new ApiError({
+              code: 'VALIDATION_ERROR',
+              status: 400,
+              message: 'Filter source tidak valid (server|client).',
+            });
+          }
+
+          let fromMs: number | null = null;
+          if (params.from) {
+            const parsed = Date.parse(params.from);
+            if (!Number.isFinite(parsed)) {
+              throw new ApiError({
+                code: 'VALIDATION_ERROR',
+                status: 400,
+                message: 'Filter tanggal from tidak valid.',
+              });
+            }
+            fromMs = parsed;
+          }
+
+          let toMs: number | null = null;
+          if (params.to) {
+            const parsed = Date.parse(params.to);
+            if (!Number.isFinite(parsed)) {
+              throw new ApiError({
+                code: 'VALIDATION_ERROR',
+                status: 400,
+                message: 'Filter tanggal to tidak valid.',
+              });
+            }
+            toMs = parsed;
+          }
+
+          let ticketFilterId: string | null | undefined;
+          if (params.ticketRef?.trim()) {
+            const cleanRef = params.ticketRef.trim();
+            const foundTicket = store.crmTickets.find((t) => t.ref === cleanRef);
+            if (!foundTicket) {
+              return { errors: [], total: 0, page, pageSize, summary };
+            }
+            ticketFilterId = foundTicket.id;
+          }
+
+          const routeQuery = params.route?.trim().toLowerCase() ?? '';
+          const userFilter = params.userId?.trim() ?? '';
+
+          const filtered = store.errorEvents
+            .filter((item) => {
+              if (params.source && item.source !== params.source) return false;
+              if (params.status !== undefined) {
+                if (params.status === '5xx') {
+                  if (item.status < 500 || item.status >= 600) return false;
+                } else if (params.status === '4xx') {
+                  if (item.status < 400 || item.status >= 500) return false;
+                } else if (item.status !== params.status) {
+                  return false;
+                }
+              }
+              if (routeQuery && !item.route.toLowerCase().includes(routeQuery)) return false;
+              if (userFilter && item.linkedUserId !== userFilter) return false;
+              if (ticketFilterId && item.linkedTicketId !== ticketFilterId) return false;
+              const ts = Date.parse(item.createdAt);
+              if (fromMs !== null && ts < fromMs) return false;
+              if (toMs !== null && ts > toMs) return false;
+              return true;
+            })
+            .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt) || b.id.localeCompare(a.id));
+
+          const start = (page - 1) * pageSize;
+          const slice = filtered.slice(start, start + pageSize);
+
+          return {
+            errors: slice.map((item) => toErrorEventDTO(store, item)),
+            total: filtered.length,
+            page,
+            pageSize,
+            summary,
+          };
+        });
+      },
+
+      get(id) {
+        return store.runQuery(() => {
+          store.assertAdmin();
+          const found = store.errorEvents.find((item) => item.id === id);
+          if (!found) {
+            throw new ApiError({
+              code: 'NOT_FOUND',
+              status: 404,
+              message: 'Log galat tidak ditemukan.',
+            });
+          }
+          return { errorEvent: toErrorEventDTO(store, found) };
+        });
+      },
+
+      link(id, input, requestId) {
+        return store.runMutation('admin.errors.link', requestId, () => {
+          store.assertAdmin();
+          const actor = store.assertActorAdmin();
+          const existing = store.errorEvents.find((item) => item.id === id);
+          if (!existing) {
+            throw new ApiError({
+              code: 'NOT_FOUND',
+              status: 404,
+              message: 'Log galat tidak ditemukan.',
+            });
+          }
+
+          let isUnlinkOnly = false;
+          let hasMutation = false;
+
+          if (input.unlink === true) {
+            if (
+              (input.ticketRef !== undefined && input.ticketRef !== null) ||
+              (input.userId !== undefined && input.userId !== null)
+            ) {
+              throw new ApiError({
+                code: 'VALIDATION_ERROR',
+                status: 400,
+                message: 'Tidak dapat menggabungkan unlink: true dengan ticketRef atau userId.',
+              });
+            }
+            existing.linkedTicketId = null;
+            existing.linkedUserId = null;
+            existing.redactedUserId = null;
+            existing.userRole = null;
+            isUnlinkOnly = true;
+            hasMutation = true;
+          } else {
+            if (input.ticketRef !== undefined) {
+              hasMutation = true;
+              if (input.ticketRef === null || !input.ticketRef.trim()) {
+                existing.linkedTicketId = null;
+              } else {
+                const ticket = store.crmTickets.find((t) => t.ref === input.ticketRef!.trim());
+                if (!ticket) {
+                  throw new ApiError({
+                    code: 'NOT_FOUND',
+                    status: 404,
+                    message: 'Tiket dukungan tidak ditemukan.',
+                  });
+                }
+                existing.linkedTicketId = ticket.id;
+              }
+            }
+
+            if (input.userId !== undefined) {
+              hasMutation = true;
+              if (input.userId === null || !input.userId.trim()) {
+                existing.linkedUserId = null;
+                existing.redactedUserId = null;
+                existing.userRole = null;
+              } else {
+                const targetUser = store.findAnyUserById(input.userId.trim());
+                if (!targetUser) {
+                  throw new ApiError({
+                    code: 'NOT_FOUND',
+                    status: 404,
+                    message: 'Akun pengguna tidak ditemukan.',
+                  });
+                }
+                existing.linkedUserId = targetUser.id;
+                existing.redactedUserId = `red_${targetUser.id}`;
+                existing.userRole = targetUser.role;
+              }
+            }
+          }
+
+          if (!hasMutation) {
+            throw new ApiError({
+              code: 'VALIDATION_ERROR',
+              status: 400,
+              message: 'Masukkan ticketRef, userId, atau unlink: true.',
+            });
+          }
+
+          const dto = toErrorEventDTO(store, existing);
+          store.auditLogs.unshift({
+            id: `aud-${Date.now().toString(36)}`,
+            timestamp: new Date().toISOString(),
+            category: 'admin',
+            actorId: actor.id,
+            actorName: actor.name,
+            actorRole: 'admin',
+            action: isUnlinkOnly ? 'Unlinked Error' : 'Linked Error',
+            target: existing.id,
+            targetId: existing.linkedUserId ?? existing.linkedTicketId ?? existing.id,
+            details: isUnlinkOnly
+              ? `Unlinked user and ticket from error event ${existing.id}.`
+              : `Updated links on error event ${existing.id} (ticket=${dto.linkedTicketRef ?? 'none'}, user=${dto.linkedUserId ?? 'none'}).`,
+          });
+
+          return { errorEvent: dto };
+        });
+      },
     },
   };
 }

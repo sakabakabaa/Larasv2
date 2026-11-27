@@ -31,7 +31,7 @@ export const ToastContainer: React.FC = () => {
               ) : (
                 <CheckCircle2 className="w-4 h-4 text-[var(--semantic-success)] shrink-0" />
               )}
-              <span className="truncate">{toast.message}</span>
+              <span className="break-words">{toast.message}</span>
             </div>
             <button
               type="button"
