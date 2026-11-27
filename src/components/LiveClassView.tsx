@@ -31,6 +31,7 @@ import {
   SaveStatusKind,
   SessionExpiredBanner,
 } from './states';
+import { useI18n } from '../i18n';
 
 interface LiveClassViewProps {
   courseId: string;
@@ -42,7 +43,22 @@ function localStorageOrNull(): Storage | null {
   try { return window.localStorage; } catch { return null; }
 }
 
+const ISO_TIMESTAMP_RE = /^\d{4}-\d{2}-\d{2}T/;
+const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
 export const LiveClassView: React.FC<LiveClassViewProps> = ({ courseId, sessionId, onRequestReauth }) => {
+  const { t, formatDate, formatTime, formatNumber } = useI18n();
+  const tRef = useRef(t);
+  tRef.current = t;
+
+  const formatMaybeTime = (value?: string) =>
+    value && ISO_TIMESTAMP_RE.test(value) ? formatTime(value) : value ?? '';
+  const formatMaybeDate = (value: string) =>
+    ISO_DATE_RE.test(value)
+      ? formatDate(value, { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })
+      : formatDate(value);
+  const maxCharsFormatted = formatNumber(20000);
+
   const {
     role,
     liveSessions,
@@ -114,7 +130,7 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({ courseId, sessionI
   useEffect(() => subscribeAuthSync((event) => {
     if (event.type === 'login' && event.userId === authUser?.id && autosaverRef.current) {
       setSaveState('unsaved');
-      setSaveMessage('Belum tersimpan.');
+      setSaveMessage(tRef.current('liveClass.save.unsaved'));
       autosaverRef.current.reconnect();
     }
   }), [authUser?.id]);
@@ -130,9 +146,9 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({ courseId, sessionI
     const autosaver = createAutosaver({
       save: async (payload) => {
         if (offlineSimRef.current || (typeof navigator !== 'undefined' && navigator.onLine === false)) {
-          const offlineErr = Object.assign(new Error('Perangkat sedang offline.'), { code: 'OFFLINE', status: 0 });
+          const offlineErr = Object.assign(new Error(tRef.current('liveClass.save.deviceOffline')), { code: 'OFFLINE', status: 0 });
           setSaveState('offline');
-          setSaveMessage('Koneksi terputus. Jawaban disimpan di perangkat ini.');
+          setSaveMessage(tRef.current('liveClass.save.offlineStored'));
           writeLiveDraft(localStorageOrNull(), draftKey, {
             answers: payload.answers,
             baseRevision: payload.baseRevision,
@@ -210,7 +226,7 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({ courseId, sessionI
   if (workspaceLoading && (!course || !session)) {
     return (
       <div className="max-w-5xl mx-auto px-5 sm:px-8 py-6">
-        <LoadingSkeleton variant="detail" label="Memuat sesi kelas live..." />
+        <LoadingSkeleton variant="detail" label={t('liveClass.loading')} />
       </div>
     );
   }
@@ -220,9 +236,9 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({ courseId, sessionI
       <div className="max-w-4xl mx-auto px-5 sm:px-8 py-8">
         <ErrorState
           error={workspaceError}
-          contextLabel="sesi kelas live"
+          contextLabel={t('liveClass.contextLabel')}
           onRetry={refreshWorkspace}
-          secondaryAction={{ label: 'Kembali ke Beranda', onClick: () => navigate({ view: 'beranda' }) }}
+          secondaryAction={{ label: t('common.backToHome'), onClick: () => navigate({ view: 'beranda' }) }}
         />
       </div>
     );
@@ -232,8 +248,8 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({ courseId, sessionI
     return (
       <div className="max-w-4xl mx-auto px-5 sm:px-8 py-8">
         <NotFoundState
-          title="Sesi kelas live tidak ditemukan"
-          description="Sesi yang Anda buka tidak tersedia atau mungkin sudah dihapus oleh dosen."
+          title={t('liveClass.notFound.title')}
+          description={t('liveClass.notFound.description')}
           onBack={() => navigate({ view: 'beranda' })}
         />
       </div>
@@ -246,8 +262,8 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({ courseId, sessionI
     saver?.edit(draftAnswers, saver.getRevision());
     setHasRecoverableDraft(false);
     void saver?.flush().then((ok) => {
-      if (ok) pushToast('Draf dipulihkan dan disimpan.', 'success');
-      else { setSaveState('server'); setSaveMessage('Draf belum tersimpan. Coba lagi.'); }
+      if (ok) pushToast(t('liveClass.toast.draftRecovered'), 'success');
+      else { setSaveState('server'); setSaveMessage(t('liveClass.save.draftFailed')); }
     });
   };
 
@@ -257,7 +273,7 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({ courseId, sessionI
     try {
       const ok = await autosaverRef.current.flush();
       if (ok) {
-        pushToast('Jawaban offline berhasil disinkronkan.', 'success');
+        pushToast(t('liveClass.toast.offlineSynced'), 'success');
       }
     } finally {
       setReplayingSync(false);
@@ -268,7 +284,11 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({ courseId, sessionI
     if (submitting || !session || !myAttempt) return;
     const issue = liveAnswerIssue(session.elements, draftAnswers);
     if (issue) {
-      setSaveMessage(issue === 'too_long' ? 'Jawaban terlalu panjang. Maksimal 20.000 karakter.' : 'Lengkapi semua jawaban wajib sebelum mengumpulkan.');
+      setSaveMessage(
+        issue === 'too_long'
+          ? t('liveClass.validation.tooLong', { limit: maxCharsFormatted })
+          : t('liveClass.validation.incomplete')
+      );
       setSaveState('unsaved');
       return;
     }
@@ -276,7 +296,7 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({ courseId, sessionI
     try {
       const flushed = await autosaverRef.current?.flush();
       if (flushed === false) {
-        setSaveMessage('Jawaban belum tersimpan. Perbaiki koneksi atau konflik sebelum mengumpulkan.');
+        setSaveMessage(t('liveClass.save.flushFailedBeforeSubmit'));
         setSaveState((state) => state === 'conflict' || state === 'expired' ? state : 'server');
         return;
       }
@@ -298,7 +318,7 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({ courseId, sessionI
     if (issue === 'too_long') {
       autosaverRef.current?.hold();
       setSaveState('unsaved');
-      setSaveMessage('Jawaban terlalu panjang. Maksimal 20.000 karakter. Jawaban tetap tersimpan di perangkat, tetapi belum dapat dikirim.');
+      setSaveMessage(t('liveClass.validation.tooLongStored', { limit: maxCharsFormatted }));
       return;
     }
     const saver = autosaverRef.current;
@@ -306,7 +326,7 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({ courseId, sessionI
     const pending = saver?.getPending();
     if (pending) writeLiveDraft(localStorageOrNull(), draftKey, { answers: next, baseRevision: pending.baseRevision, pendingRequestId: pending.requestId, updatedAt: Date.now() });
     setSaveState(offlineSim ? 'offline' : 'unsaved');
-    setSaveMessage(offlineSim ? 'Koneksi terputus. Jawaban disimpan di perangkat ini.' : 'Belum tersimpan.');
+    setSaveMessage(offlineSim ? t('liveClass.save.offlineStored') : t('liveClass.save.unsaved'));
   };
   const checkInClosed = Boolean(session && (session.status !== 'live' || session.joinWindowOpen !== true));
   const overLengthBlocked = Boolean(myAttempt && liveAnswerIssue(session.elements, draftAnswers) === 'too_long');
@@ -342,7 +362,7 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({ courseId, sessionI
             className="inline-flex items-center gap-1.5 text-sm font-medium text-[var(--text-ink-2)] hover:text-[var(--text-ink)]"
           >
             <ArrowLeft className="w-4 h-4" />
-            <span>{course.code} · Live Classes</span>
+            <span>{t('liveClass.backToCourse', { code: course.code })}</span>
           </button>
 
           <div className="flex items-center gap-2.5">
@@ -351,7 +371,7 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({ courseId, sessionI
               className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-[var(--text-ink-2)] bg-[var(--bg-surface)] hover:bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] rounded-lg"
             >
               <Pencil className="w-3.5 h-3.5" />
-              Edit in Builder
+              {t('liveClass.lecturer.editInBuilder')}
             </button>
           </div>
         </div>
@@ -359,7 +379,7 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({ courseId, sessionI
         <header className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl p-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
           <div className="space-y-1">
             <p className="text-xs text-[var(--text-ink-3)]">
-              {course.code} · {session.scheduledDate} · {session.joinWindowLabel}
+              {course.code} · {formatMaybeDate(session.scheduledDate)} · {session.joinWindowLabel}
             </p>
             <h1 className="text-xl font-bold text-[var(--text-ink)]">{session.title}</h1>
           </div>
@@ -374,7 +394,7 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({ courseId, sessionI
               }`}
             >
               <Users className="w-3.5 h-3.5" />
-              Live Answers ({attemptList.length})
+              {t('liveClass.lecturer.tabAnswers', { count: attemptList.length })}
             </button>
             <button
               onClick={() => setLecturerTab('student_mirror')}
@@ -385,7 +405,7 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({ courseId, sessionI
               }`}
             >
               <Eye className="w-3.5 h-3.5" />
-              View as Student (Read-Only)
+              {t('liveClass.lecturer.tabMirror')}
             </button>
           </div>
         </header>
@@ -412,9 +432,15 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({ courseId, sessionI
                       <p className="text-xs text-[var(--text-ink-3)]">
                         {att
                           ? att.submittedAt
-                            ? `Submitted ${att.submittedAt} · ${answeredCount} answers`
-                            : `Checked in ${att.checkedInAt} · Last autosave ${att.lastSavedAt}`
-                          : 'Not checked in yet'}
+                            ? t('liveClass.lecturer.submittedStatus', {
+                                time: formatMaybeTime(att.submittedAt),
+                                count: answeredCount,
+                              })
+                            : t('liveClass.lecturer.checkedInStatus', {
+                                checkedInAt: formatMaybeTime(att.checkedInAt),
+                                lastSavedAt: formatMaybeTime(att.lastSavedAt),
+                              })
+                          : t('liveClass.lecturer.notCheckedIn')}
                       </p>
                     </div>
                   </div>
@@ -422,7 +448,7 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({ courseId, sessionI
                   <div className="flex items-center gap-3 shrink-0">
                     {att?.score !== undefined && (
                       <span className="font-mono-tabular text-xs font-semibold text-[var(--semantic-success)]">
-                        {att.score} / {totalPoints} pts
+                        {t('liveClass.scoreFractionPts', { score: att.score, total: totalPoints })}
                       </span>
                     )}
                     {att && (
@@ -436,7 +462,7 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({ courseId, sessionI
                         className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[var(--brand-text)] bg-[var(--brand-tint)] hover:bg-[var(--brand-tint)] rounded-lg"
                       >
                         <Eye className="w-3.5 h-3.5" />
-                        Inspect Read-Only View
+                        {t('liveClass.lecturer.inspectMirror')}
                       </button>
                     )}
                   </div>
@@ -451,7 +477,7 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({ courseId, sessionI
               <div className="flex flex-wrap items-center gap-3">
                 <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--semantic-warning)]">
                   <Eye className="w-4 h-4" />
-                  Read-Only Mirror:
+                  {t('liveClass.lecturer.mirrorLabel')}
                 </span>
                 <select
                   value={mirrorStudentId}
@@ -466,12 +492,14 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({ courseId, sessionI
                 >
                   {students.map((s) => (
                     <option key={s.id} value={s.id}>
-                      {s.name} ({s.nim}) {session.attempts[s.id] ? '· Checked in' : '· Not joined'}
+                      {session.attempts[s.id]
+                        ? t('liveClass.lecturer.mirrorOptionCheckedIn', { name: s.name, nim: s.nim })
+                        : t('liveClass.lecturer.mirrorOptionNotJoined', { name: s.name, nim: s.nim })}
                     </option>
                   ))}
                 </select>
                 <span className="text-xs text-[var(--semantic-warning)]">
-                  Showing exact screen seen by {mirrorStudent?.name} (editing disabled)
+                  {t('liveClass.lecturer.mirrorHint', { name: mirrorStudent?.name ?? '' })}
                 </span>
               </div>
 
@@ -495,14 +523,14 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({ courseId, sessionI
                     type="text"
                     value={feedbackDraft}
                     onChange={(e) => setFeedbackDraft(e.target.value)}
-                    placeholder="Short feedback for student..."
+                    placeholder={t('liveClass.lecturer.feedbackPlaceholder')}
                     className="w-52 px-2.5 py-1.5 text-xs bg-[var(--bg-surface)] border border-[var(--semantic-warning)]/30 rounded-lg"
                   />
                   <button
                     type="submit"
                     className="px-3 py-1.5 text-xs font-medium bg-[var(--control-dark)] dark:border dark:border-[var(--border-strong)] text-[var(--on-control-dark)] hover:bg-[var(--control-dark-hover)] rounded-lg"
                   >
-                    Save Feedback
+                    {t('liveClass.lecturer.saveFeedback')}
                   </button>
                 </form>
               )}
@@ -547,7 +575,7 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({ courseId, sessionI
           className="inline-flex items-center gap-1.5 text-sm font-medium text-[var(--text-ink-2)] hover:text-[var(--text-ink)]"
         >
           <ArrowLeft className="w-4 h-4" />
-          <span>{course.code} · Live Classes</span>
+          <span>{t('liveClass.backToCourse', { code: course.code })}</span>
         </button>
 
         <div className="flex items-center gap-3">
@@ -566,11 +594,11 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({ courseId, sessionI
               offlineSimRef.current = nextOffline;
               if (!nextOffline) {
                 setSaveState((prev) => (prev === 'offline' ? 'unsaved' : prev));
-                setSaveMessage('Menyambungkan kembali dan mengirim jawaban tertunda...');
+                setSaveMessage(t('liveClass.save.reconnecting'));
                 void autosaverRef.current?.reconnect();
               } else {
                 setSaveState('offline');
-                setSaveMessage('Koneksi terputus. Jawaban disimpan di perangkat ini.');
+                setSaveMessage(t('liveClass.save.offlineStored'));
               }
             }}
             className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border ${
@@ -580,7 +608,7 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({ courseId, sessionI
             }`}
           >
             {offlineSim ? <WifiOff className="w-3.5 h-3.5" /> : <Wifi className="w-3.5 h-3.5 text-[var(--semantic-success)]" />}
-            <span>{offlineSim ? 'Mode Offline Aktif' : 'Terhubung'}</span>
+            <span>{offlineSim ? t('liveClass.connection.offlineActive') : t('liveClass.connection.connected')}</span>
           </button>
         </div>
       </div>
@@ -589,7 +617,7 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({ courseId, sessionI
       <header className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div className="space-y-1">
           <p className="text-xs text-[var(--text-ink-3)]">
-            {course.code} · {session.joinWindowLabel} · Kerjakan aktivitas secara acak
+            {t('liveClass.student.headerMeta', { code: course.code, window: session.joinWindowLabel })}
           </p>
           <h1 className="text-xl font-bold text-[var(--text-ink)]">{session.title}</h1>
         </div>
@@ -600,17 +628,22 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({ courseId, sessionI
             disabled={checkInClosed || session.status !== 'live'}
             className="px-5 py-2.5 bg-[var(--brand-action)] hover:bg-[var(--brand-action-hover)] text-white text-sm font-medium rounded-lg whitespace-nowrap disabled:opacity-50"
           >
-            {checkInClosed || session.status !== 'live' ? 'Check-in Ditutup' : 'Masuk & Mulai'}
+            {checkInClosed || session.status !== 'live'
+              ? t('liveClass.student.checkInClosedBtn')
+              : t('liveClass.student.checkInStartBtn')}
           </button>
         ) : isSubmitted ? (
           <div className="text-right">
             <p className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--semantic-success)] bg-[var(--semantic-success-tint)] border border-[var(--semantic-success)]/30 px-3 py-1 rounded-full">
               <CheckCircle2 className="w-3.5 h-3.5" />
-              Dikumpulkan {myAttempt.submittedAt}
+              {t('liveClass.student.submittedBadge', { time: formatMaybeTime(myAttempt.submittedAt) })}
             </p>
             {(myAttempt.score ?? clientScore) !== undefined && (
               <p className="font-mono-tabular text-sm font-bold text-[var(--text-ink)] mt-1">
-                Nilai: {myAttempt.score ?? clientScore} / {totalPoints} poin
+                {t('liveClass.student.scoreDisplay', {
+                  score: myAttempt.score ?? clientScore,
+                  total: totalPoints,
+                })}
               </p>
             )}
           </div>
@@ -622,7 +655,7 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({ courseId, sessionI
               className="inline-flex items-center gap-1.5 px-4 py-2 bg-[var(--brand-action)] hover:bg-[var(--brand-action-hover)] text-white text-sm font-medium rounded-lg whitespace-nowrap disabled:opacity-50"
             >
               <Send className="w-4 h-4" />
-              {submitting ? 'Mengumpulkan...' : 'Kumpulkan Jawaban'}
+              {submitting ? t('liveClass.student.submitting') : t('liveClass.student.submitAnswers')}
             </button>
           </div>
         )}
@@ -656,10 +689,10 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({ courseId, sessionI
           className="rounded-2xl border border-[var(--semantic-danger)]/40 bg-[var(--semantic-danger-tint)] px-4 py-3 text-xs sm:text-sm text-[var(--text-ink)]"
         >
           <p className="font-semibold text-[var(--semantic-danger)]">
-            Jawaban melebihi batas 20.000 karakter
+            {t('liveClass.overLength.title', { limit: maxCharsFormatted })}
           </p>
           <p className="mt-0.5 text-[var(--text-ink-2)]">
-            Teks yang Anda ketik tetap disimpan di perangkat ini, namun belum dapat dikirim sebelum diringkas.
+            {t('liveClass.overLength.description')}
           </p>
         </div>
       )}
@@ -677,13 +710,13 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({ courseId, sessionI
             role="status"
             className="p-3 bg-[var(--semantic-warning-tint)] border border-[var(--semantic-warning)]/30 rounded-xl flex flex-wrap items-center justify-between gap-3 text-xs sm:text-sm text-[var(--text-ink-2)]"
           >
-            <span>{saveMessage || 'Perubahan belum tersimpan ke server.'}</span>
+            <span>{saveMessage || t('liveClass.save.notSyncedFallback')}</span>
             <button
               type="button"
               onClick={() => void autosaverRef.current?.flush()}
               className="px-3 py-1.5 text-xs font-semibold bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-lg text-[var(--text-ink)]"
             >
-              Coba lagi
+              {t('common.retry')}
             </button>
           </div>
         )}
@@ -693,7 +726,7 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({ courseId, sessionI
           role="status"
           className="p-3 border border-[var(--semantic-warning)]/35 bg-[var(--semantic-warning-tint)] rounded-xl text-xs sm:text-sm text-[var(--text-ink)]"
         >
-          {saveMessage || 'Sesi kelas telah ditutup oleh dosen.'}
+          {saveMessage || t('liveClass.closedBannerFallback')}
         </div>
       )}
 
@@ -702,19 +735,22 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({ courseId, sessionI
           role="alert"
           className="p-3 bg-[var(--semantic-warning-tint)] border border-[var(--semantic-warning)]/30 rounded-xl text-xs sm:text-sm text-[var(--text-ink-2)]"
         >
-          Sesi ini sedang dibuka di tab lain. Perubahan dapat saling menimpa.
+          {t('liveClass.editingElsewhere')}
         </div>
       )}
 
       <ConflictDialog
         open={Boolean(conflictDraft && myAttempt && !isSubmitted)}
-        title="Konflik versi jawaban kelas live"
-        description="Jawaban Anda di server berbeda dengan draf di perangkat ini. Pilih versi yang ingin disimpan untuk tiap bagian."
+        title={t('liveClass.conflict.title')}
+        description={t('liveClass.conflict.description')}
         fields={
           conflictDraft
             ? session.elements.map((el, idx): ConflictField => ({
                 id: el.id,
-                label: `Soal ${idx + 1}: ${el.title || el.instruction}`,
+                label: t('liveClass.conflict.questionLabel', {
+                  index: idx + 1,
+                  title: el.title || el.instruction,
+                }),
                 yours: String(conflictDraft.submitted[el.id] ?? ''),
                 theirs: String(conflictDraft.current[el.id] ?? ''),
               }))
@@ -741,7 +777,7 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({ courseId, sessionI
           }
           setConflictDraft(null);
           setSaveState('unsaved');
-          setSaveMessage('Belum tersimpan.');
+          setSaveMessage(t('liveClass.save.unsaved'));
           void autosaverRef.current?.flush();
         }}
       />
@@ -751,13 +787,13 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({ courseId, sessionI
         <div className="p-4 bg-[var(--brand-tint)] border border-[var(--brand-action)]/25 rounded-xl flex flex-wrap items-center justify-between gap-3 text-sm text-[var(--text-ink)]">
           <div className="flex items-center gap-2">
             <RefreshCw className="w-4 h-4 text-[var(--brand-text)] shrink-0" />
-            <span>Draf jawaban dari koneksi atau tab sebelumnya ditemukan di perangkat ini.</span>
+            <span>{t('liveClass.draftRecovery.banner')}</span>
           </div>
           <button
             onClick={handleRecoverDraft}
             className="px-3 py-1.5 text-xs font-medium bg-[var(--brand-action)] text-white rounded-lg"
           >
-            Pulihkan Jawaban
+            {t('liveClass.draftRecovery.action')}
           </button>
         </div>
       )}
@@ -765,7 +801,7 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({ courseId, sessionI
       {/* Post-class Lecturer Feedback */}
       {isSubmitted && myAttempt?.feedback && (
         <div className="p-4 bg-[var(--semantic-success-tint)] border border-[var(--semantic-success)]/30 rounded-xl text-sm text-[var(--text-ink)]">
-          <p className="text-xs font-semibold text-[var(--semantic-success)]">Umpan Balik Dosen</p>
+          <p className="text-xs font-semibold text-[var(--semantic-success)]">{t('liveClass.student.lecturerFeedback')}</p>
           <p className="mt-1">{myAttempt.feedback}</p>
         </div>
       )}
@@ -801,10 +837,10 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({ courseId, sessionI
             className="bento-card border border-[var(--semantic-warning)]/35 bg-[var(--semantic-warning-tint)]/40 p-8 text-center space-y-3"
           >
             <p className="text-base font-bold text-[var(--text-ink)]">
-              Jendela masuk kelas sudah ditutup
+              {t('liveClass.joinClosed.title')}
             </p>
             <p className="text-xs sm:text-sm text-[var(--text-ink-2)] max-w-md mx-auto leading-relaxed">
-              Waktu check-in untuk sesi ini telah berakhir ({session.joinWindowLabel}). Hubungi dosen pengampu apabila Anda membutuhkan akses susulan.
+              {t('liveClass.joinClosed.description', { window: session.joinWindowLabel })}
             </p>
             <div className="pt-1">
               <button
@@ -812,23 +848,23 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({ courseId, sessionI
                 onClick={() => navigate({ view: 'course', courseId: course.id, tab: 'jadwal' })}
                 className="px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold bg-[var(--bg-surface)] border border-[var(--border-strong)] text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)]"
               >
-                Kembali ke Jadwal Kelas
+                {t('liveClass.joinClosed.backToSchedule')}
               </button>
             </div>
           </div>
         ) : (
           <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl p-10 text-center space-y-3">
             <p className="text-base font-semibold text-[var(--text-ink)]">
-              Jendela masuk terbuka ({session.elements.length} aktivitas · {totalPoints} poin)
+              {t('liveClass.joinOpen.title', { count: session.elements.length, points: totalPoints })}
             </p>
             <p className="text-sm text-[var(--text-ink-3)] max-w-md mx-auto">
-              Lakukan check-in untuk mencatat kehadiran dan mengerjakan semua aktivitas. Jawaban Anda disimpan otomatis.
+              {t('liveClass.joinOpen.description')}
             </p>
             <button
               onClick={() => checkInLiveSession(session.id)}
               className="px-5 py-2.5 bg-[var(--brand-action)] hover:bg-[var(--brand-action-hover)] text-white text-sm font-medium rounded-lg"
             >
-              Check In Sekarang
+              {t('liveClass.joinOpen.action')}
             </button>
           </div>
         )
@@ -865,7 +901,7 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({ courseId, sessionI
                 className="inline-flex items-center gap-2 px-5 py-2.5 bg-[var(--brand-action)] hover:bg-[var(--brand-action-hover)] text-white text-sm font-medium rounded-lg"
               >
                 <Send className="w-4 h-4" />
-                Submit Live Class Work
+                {t('liveClass.student.submitBottom')}
               </button>
             </div>
           )}

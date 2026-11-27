@@ -11,9 +11,28 @@ import {
   Play,
   Volume2,
 } from 'lucide-react';
-import { ActivityElement } from '../types/lms';
+import { ActivityElement, ActivityElementType } from '../types/lms';
 import { isSafeBuilderUrl } from '../shared/publishIssues';
 import { downloadTextFile } from '../utils/formatters';
+import { useI18n, type TranslationKey } from '../i18n';
+
+export const ELEMENT_TYPE_LABEL_KEYS: Record<ActivityElementType, TranslationKey> = {
+  text: 'builder.element.text',
+  passage: 'builder.element.passage',
+  image: 'builder.element.image',
+  video: 'builder.element.video',
+  audio: 'builder.element.audio',
+  link_file: 'builder.element.link_file',
+  explainer: 'builder.element.explainer',
+  mcq: 'builder.element.mcq',
+  short_answer: 'builder.element.short_answer',
+  gap_fill: 'builder.element.gap_fill',
+  sort_list: 'builder.element.sort_list',
+  pair_match: 'builder.element.pair_match',
+  writing: 'builder.element.writing',
+  reflection: 'builder.element.reflection',
+  read_confirm: 'builder.element.read_confirm',
+};
 
 interface ActivityElementRendererProps {
   element: ActivityElement;
@@ -36,6 +55,7 @@ export const ActivityElementRenderer: React.FC<ActivityElementRendererProps> = (
   builderSelected = false,
   onBuilderSelect,
 }) => {
+  const { t, formatNumber } = useI18n();
   const [explainerStep, setExplainerStep] = useState(0);
   const [playingMedia, setPlayingMedia] = useState(false);
 
@@ -94,12 +114,12 @@ export const ActivityElementRenderer: React.FC<ActivityElementRendererProps> = (
               {String(index + 1).padStart(2, '0')}
             </span>
             <span aria-hidden="true">·</span>
-            <span className="capitalize">{element.type.replace('_', ' ')}</span>
+            <span>{t(ELEMENT_TYPE_LABEL_KEYS[element.type])}</span>
             {element.points > 0 && (
               <>
                 <span aria-hidden="true">·</span>
                 <span className="font-mono-tabular font-medium text-[var(--brand-text)]">
-                  {element.points} pts
+                  {t('activity.pointsShort', { count: element.points })}
                 </span>
               </>
             )}
@@ -109,11 +129,11 @@ export const ActivityElementRenderer: React.FC<ActivityElementRendererProps> = (
 
         {element.plannedMinutes !== undefined && element.plannedMinutes > 0 && (
           <span
-            title="Informational pacing guide — never locks"
+            title={t('activity.pacingTitle')}
             className="inline-flex items-center gap-1 text-xs text-[var(--text-ink-3)] font-mono-tabular shrink-0"
           >
             <Clock className="w-3.5 h-3.5 text-[var(--text-ink-3)]" />
-            ~{element.plannedMinutes} min
+            {t('activity.minutesApprox', { count: element.plannedMinutes })}
           </span>
         )}
       </div>
@@ -123,7 +143,7 @@ export const ActivityElementRenderer: React.FC<ActivityElementRendererProps> = (
         <p className="text-sm text-[var(--text-ink-2)] leading-relaxed">{element.instruction}</p>
         {element.showGerman && element.instructionDe && (
           <p className="text-xs text-[var(--text-ink-3)] italic leading-relaxed">
-            Deutsch: {element.instructionDe}
+            {t('activity.germanPrefix', { text: element.instructionDe })}
           </p>
         )}
       </div>
@@ -158,7 +178,7 @@ export const ActivityElementRenderer: React.FC<ActivityElementRendererProps> = (
                 e.stopPropagation();
                 downloadTextFile(
                   element.mediaName!,
-                  `Resource from "${element.title}"\n${element.instruction}\n`
+                  `${t('activity.resourceFrom', { title: element.title })}\n${element.instruction}\n`
                 );
               }}
               className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium text-[var(--text-ink-2)] bg-[var(--bg-canvas)] hover:bg-[var(--bg-surface-3)] border border-[var(--border-subtle)] rounded-lg"
@@ -166,7 +186,9 @@ export const ActivityElementRenderer: React.FC<ActivityElementRendererProps> = (
               <Download className="w-3.5 h-3.5" />
               <span>{element.mediaName}</span>
               {element.mediaSizeKb && (
-                <span className="font-mono-tabular text-[var(--text-ink-3)]">{element.mediaSizeKb} KB</span>
+                <span className="font-mono-tabular text-[var(--text-ink-3)]">
+                  {formatNumber(element.mediaSizeKb)} KB
+                </span>
               )}
             </button>
           )}
@@ -184,11 +206,13 @@ export const ActivityElementRenderer: React.FC<ActivityElementRendererProps> = (
             />
           ) : (
             <div className="h-40 rounded-lg border border-dashed border-[var(--border-strong)] bg-[var(--bg-canvas)] flex items-center justify-center text-xs text-[var(--text-ink-3)]">
-              No image attached yet
+              {t('activity.noImageAttached')}
             </div>
           )}
           {element.altText && (
-            <figcaption className="text-xs text-[var(--text-ink-3)]">Alt text: {element.altText}</figcaption>
+            <figcaption className="text-xs text-[var(--text-ink-3)]">
+              {t('activity.altTextLabel', { text: element.altText })}
+            </figcaption>
           )}
         </figure>
       )}
@@ -203,16 +227,16 @@ export const ActivityElementRenderer: React.FC<ActivityElementRendererProps> = (
                 setPlayingMedia((p) => !p);
               }}
               className="w-9 h-9 rounded-full bg-[var(--brand-action)] hover:bg-[var(--brand-action-hover)] text-white flex items-center justify-center shrink-0"
-              aria-label={playingMedia ? 'Pause audio' : 'Play audio'}
+              aria-label={t(playingMedia ? 'activity.audio.pause' : 'activity.audio.play')}
             >
               {playingMedia ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4 ml-0.5" />}
             </button>
             <div>
               <p className="text-sm font-medium text-[var(--text-ink)]">
-                {element.mediaName || 'Audio clip'}
+                {element.mediaName || t('activity.audio.defaultName')}
               </p>
               <p className="text-xs text-[var(--text-ink-3)] font-mono-tabular">
-                {playingMedia ? 'Playing · 00:24 / 01:15' : 'Ready · 01:15'}
+                {t(playingMedia ? 'activity.audio.playing' : 'activity.audio.ready')}
               </p>
             </div>
           </div>
@@ -229,13 +253,13 @@ export const ActivityElementRenderer: React.FC<ActivityElementRendererProps> = (
               setPlayingMedia((p) => !p);
             }}
             className="w-11 h-11 rounded-full bg-[var(--bg-surface)] text-[var(--text-ink)] hover:bg-[var(--brand-tint)] flex items-center justify-center"
-            aria-label={playingMedia ? 'Pause video' : 'Play video'}
+            aria-label={t(playingMedia ? 'activity.video.pause' : 'activity.video.play')}
           >
             {playingMedia ? <Pause className="w-5 h-5" /> : <Play className="w-5 h-5 ml-0.5" />}
           </button>
-          <p className="text-sm font-medium">{element.mediaName || 'Course Video'}</p>
+          <p className="text-sm font-medium">{element.mediaName || t('activity.video.defaultName')}</p>
           <p className="font-mono-tabular text-xs text-[var(--text-ink-3)]">
-            {playingMedia ? 'Playing · 00:48 / 02:40' : 'Paused · 02:40'}
+            {t(playingMedia ? 'activity.video.playing' : 'activity.video.paused')}
           </p>
         </div>
       )}
@@ -257,7 +281,7 @@ export const ActivityElementRenderer: React.FC<ActivityElementRendererProps> = (
                     : 'text-[var(--text-ink-3)] hover:text-[var(--text-ink)]'
                 }`}
               >
-                Step {idx + 1}
+                {t('activity.explainer.step', { index: idx + 1 })}
               </button>
             ))}
           </div>
@@ -311,7 +335,7 @@ export const ActivityElementRenderer: React.FC<ActivityElementRendererProps> = (
           value={typeof value === 'string' ? value : ''}
           onClick={(e) => e.stopPropagation()}
           onChange={(e) => onChange?.(e.target.value)}
-          placeholder="Type your concise answer..."
+          placeholder={t('activity.shortAnswer.placeholder')}
           className="w-full px-3.5 py-2.5 text-sm text-[var(--text-ink)] bg-[var(--bg-surface)] disabled:bg-[var(--bg-canvas)] border border-[var(--border-subtle)] rounded-lg focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]/40"
         />
       )}
@@ -336,7 +360,7 @@ export const ActivityElementRenderer: React.FC<ActivityElementRendererProps> = (
                       moveSortItem(idx, -1);
                     }}
                     disabled={idx === 0}
-                    aria-label="Move item up"
+                    aria-label={t('activity.sort.moveUp')}
                     className="p-1 text-[var(--text-ink-3)] hover:text-[var(--text-ink)] disabled:opacity-35"
                   >
                     <ArrowUp className="w-3.5 h-3.5" />
@@ -348,7 +372,7 @@ export const ActivityElementRenderer: React.FC<ActivityElementRendererProps> = (
                       moveSortItem(idx, 1);
                     }}
                     disabled={idx === sortOrder.length - 1}
-                    aria-label="Move item down"
+                    aria-label={t('activity.sort.moveDown')}
                     className="p-1 text-[var(--text-ink-3)] hover:text-[var(--text-ink)] disabled:opacity-35"
                   >
                     <ArrowDown className="w-3.5 h-3.5" />
@@ -377,7 +401,7 @@ export const ActivityElementRenderer: React.FC<ActivityElementRendererProps> = (
                 }
                 className="sm:col-span-8 px-3 py-1.5 text-sm bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-lg focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]/40"
               >
-                <option value="">Choose matching definition…</option>
+                <option value="">{t('activity.pairMatch.choose')}</option>
                 {(element.pairs ?? []).map((opt) => (
                   <option key={opt.right} value={opt.right}>
                     {opt.right}
@@ -391,7 +415,7 @@ export const ActivityElementRenderer: React.FC<ActivityElementRendererProps> = (
 
       {element.type === 'gap_fill' && (
         <div className="p-4 bg-[var(--bg-canvas)] border border-[var(--border-subtle)] rounded-lg text-sm leading-loose text-[var(--text-ink-2)] flex flex-wrap items-center gap-1.5">
-          {(element.gapTemplate ?? 'Fill in ___ here.').split('___').map((segment, segIdx, arr) => (
+          {(element.gapTemplate ?? t('activity.gapFill.defaultTemplate')).split('___').map((segment, segIdx, arr) => (
             <React.Fragment key={segIdx}>
               <span>{segment}</span>
               {segIdx < arr.length - 1 && (
@@ -405,7 +429,7 @@ export const ActivityElementRenderer: React.FC<ActivityElementRendererProps> = (
                     next[segIdx] = e.target.value;
                     onChange?.(next);
                   }}
-                  placeholder={`blank ${segIdx + 1}`}
+                  placeholder={t('activity.gapFill.blankPlaceholder', { index: segIdx + 1 })}
                   className="w-28 px-2.5 py-1 text-sm font-medium text-[var(--text-ink)] bg-[var(--bg-surface)] border border-[var(--brand-action)]/25 rounded-md focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]/40"
                 />
               )}
@@ -425,7 +449,7 @@ export const ActivityElementRenderer: React.FC<ActivityElementRendererProps> = (
             value={typeof value === 'string' ? value : ''}
             onClick={(e) => e.stopPropagation()}
             onChange={(e) => onChange?.(e.target.value)}
-            placeholder="Write your analysis of the passage..."
+            placeholder={t('activity.passage.placeholder')}
             className="w-full px-3.5 py-2.5 text-sm text-[var(--text-ink)] bg-[var(--bg-surface)] disabled:bg-[var(--bg-canvas)] border border-[var(--border-subtle)] rounded-lg focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]/40 resize-y"
           />
         </div>
@@ -439,17 +463,19 @@ export const ActivityElementRenderer: React.FC<ActivityElementRendererProps> = (
             value={typeof value === 'string' ? value : ''}
             onClick={(e) => e.stopPropagation()}
             onChange={(e) => onChange?.(e.target.value)}
-            placeholder={
+            placeholder={t(
               element.type === 'reflection'
-                ? 'Share a brief personal reflection...'
-                : 'Write your structured response...'
-            }
+                ? 'activity.reflection.placeholder'
+                : 'activity.writing.placeholder'
+            )}
             className="w-full px-3.5 py-2.5 text-sm text-[var(--text-ink)] bg-[var(--bg-surface)] disabled:bg-[var(--bg-canvas)] border border-[var(--border-subtle)] rounded-lg focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]/40 resize-y"
           />
           {element.type === 'writing' && (
             <div className="flex justify-between text-xs text-[var(--text-ink-3)] font-mono-tabular">
-              <span>{wordCount} words</span>
-              {element.minWords && <span>Suggested min: {element.minWords} words</span>}
+              <span>{t('activity.writing.wordCount', { count: wordCount })}</span>
+              {element.minWords && (
+                <span>{t('activity.writing.suggestedMin', { count: element.minWords })}</span>
+              )}
             </div>
           )}
         </div>
@@ -468,7 +494,7 @@ export const ActivityElementRenderer: React.FC<ActivityElementRendererProps> = (
             className="w-4 h-4 rounded text-[var(--brand-text)] focus:ring-[var(--brand-action)]/40"
           />
           <span className="text-sm font-medium text-[var(--text-ink-2)]">
-            I confirm that I have read and understood this section.
+            {t('activity.readConfirm.label')}
           </span>
         </label>
       )}
@@ -478,10 +504,14 @@ export const ActivityElementRenderer: React.FC<ActivityElementRendererProps> = (
         <div className="p-3.5 bg-[var(--semantic-success-tint)] border border-[var(--semantic-success)]/30 rounded-lg text-xs text-[var(--text-ink)] space-y-1">
           <p className="font-semibold flex items-center gap-1.5">
             <CheckCircle2 className="w-3.5 h-3.5 text-[var(--semantic-success)]" />
-            Answer Key & Explanation
+            {t('activity.results.title')}
           </p>
-          {element.answerKeyText && <p>Key: {element.answerKeyText}</p>}
-          {element.gapAnswers && <p>Expected blanks: {element.gapAnswers.join(', ')}</p>}
+          {element.answerKeyText && (
+            <p>{t('activity.results.key', { text: element.answerKeyText })}</p>
+          )}
+          {element.gapAnswers && (
+            <p>{t('activity.results.expectedBlanks', { answers: element.gapAnswers.join(', ') })}</p>
+          )}
           {element.explanation && <p className="text-[var(--semantic-success)]">{element.explanation}</p>}
         </div>
       )}

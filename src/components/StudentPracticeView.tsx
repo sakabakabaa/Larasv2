@@ -13,6 +13,7 @@ import {
 import { useLMS } from '../context/LMSContext';
 import { api, generateRequestId, unwrapResult } from '../data/api';
 import { EmptyState, ForbiddenState } from './states';
+import { useT } from '../i18n';
 
 type PracticeMode = 'assistant' | 'practice' | 'conversation' | 'speaking' | 'quiz';
 
@@ -31,6 +32,7 @@ export const StudentPracticeView: React.FC<{
   initialCourseId,
   embedded = false,
 }) => {
+  const t = useT();
   const {
     authUser,
     role,
@@ -71,8 +73,8 @@ export const StudentPracticeView: React.FC<{
         <EmptyState
           compact={embedded}
           icon={BookOpen}
-          title="Belum ada kelas tersedia"
-          description="Anda belum terdaftar pada mata kuliah mana pun untuk latihan mandiri."
+          title={t('practice.empty.title')}
+          description={t('practice.empty.description')}
         />
       </div>
     );
@@ -86,11 +88,14 @@ export const StudentPracticeView: React.FC<{
     promptText: string
   ) => {
     if (!limits.enabled) {
-      pushToast('Your lecturer has paused student AI for this course.', 'error');
+      pushToast(t('practice.toast.paused'), 'error');
       return;
     }
     if (limitReached) {
-      pushToast(`Daily message limit (${limits.dailyMessageLimit}) reached for ${course.code}.`, 'error');
+      pushToast(
+        t('practice.toast.limitReached', { limit: limits.dailyMessageLimit, code: course.code }),
+        'error'
+      );
       return;
     }
     if (!promptText.trim()) return;
@@ -119,7 +124,7 @@ export const StudentPracticeView: React.FC<{
           title: string;
           questions: GeneratedQuizQuestion[];
         };
-        setQuizTitle(parsed.title || `${course.code} Practice Quiz`);
+        setQuizTitle(parsed.title || t('practice.quiz.defaultTitle', { code: course.code }));
         setQuizQuestions(parsed.questions ?? []);
         setQuizSources(data.sources ?? []);
         setQuizAnswers({});
@@ -132,7 +137,7 @@ export const StudentPracticeView: React.FC<{
       }
       incrementStudentAIUsage(course.id, data.usedToday);
     } catch (err) {
-      pushToast(err instanceof Error ? err.message : 'AI practice request failed.', 'error');
+      pushToast(err instanceof Error ? err.message : t('practice.toast.requestFailed'), 'error');
     } finally {
       setBusy(false);
     }
@@ -144,7 +149,7 @@ export const StudentPracticeView: React.FC<{
         .SpeechRecognition ||
       (window as unknown as { webkitSpeechRecognition?: new () => unknown }).webkitSpeechRecognition;
     if (!SpeechRec) {
-      pushToast('Browser speech recognition unavailable here; type or paste your spoken response below.', 'info');
+      pushToast(t('practice.toast.speechUnavailable'), 'info');
       return;
     }
     const rec = new SpeechRec() as {
@@ -169,10 +174,10 @@ export const StudentPracticeView: React.FC<{
         {!embedded && (
           <div>
             <p className="text-xs font-medium uppercase tracking-wider text-[var(--text-ink-3)]">
-              Guided Study & Self-Practice
+              {t('practice.eyebrow')}
             </p>
             <h1 className="text-2xl font-semibold text-[var(--text-ink)] tracking-tight mt-1">
-              Practice & Course AI
+              {t('practice.title')}
             </h1>
           </div>
         )}
@@ -180,7 +185,7 @@ export const StudentPracticeView: React.FC<{
         <select
           value={courseId}
           onChange={(e) => setCourseId(e.target.value)}
-          aria-label="Pilih mata kuliah"
+          aria-label={t('practice.selectCourseAria')}
           className="px-3 py-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-medium text-[var(--text-ink-2)]"
         >
           {courses.map((c) => (
@@ -194,22 +199,24 @@ export const StudentPracticeView: React.FC<{
       {/* Lecturer Guardrail Status Strip */}
       <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
         <div className="flex flex-wrap items-center gap-3">
-          <span className="font-medium text-[var(--text-ink)]">{course.code} Course AI Rules:</span>
+          <span className="font-medium text-[var(--text-ink)]">
+            {t('practice.rulesLabel', { code: course.code })}
+          </span>
           <span
             className={`px-2 py-0.5 rounded-full font-medium ${
               limits.enabled ? 'bg-[var(--semantic-success-tint)] text-[var(--semantic-success)]' : 'bg-[var(--semantic-danger-tint)] text-[var(--semantic-danger)]'
             }`}
           >
-            {limits.enabled ? 'Enabled' : 'Paused by lecturer'}
+            {t(limits.enabled ? 'practice.status.enabled' : 'practice.status.paused')}
           </span>
           {limits.hintsOnly && (
             <span className="px-2 py-0.5 rounded-full bg-[var(--brand-tint)] text-[var(--brand-text)] font-medium">
-              Hints-Only Study Mode
+              {t('practice.hintsOnlyBadge')}
             </span>
           )}
         </div>
         <span className="font-mono text-[var(--text-ink-2)] tabular-nums">
-          Daily quota: {limits.usedToday} / {limits.dailyMessageLimit}
+          {t('practice.dailyQuota', { used: limits.usedToday, limit: limits.dailyMessageLimit })}
         </span>
       </div>
 
@@ -217,11 +224,11 @@ export const StudentPracticeView: React.FC<{
       <div className="flex flex-wrap gap-2">
         {(
           [
-            { id: 'assistant', label: 'Course AI Assistant', icon: Sparkles },
-            { id: 'practice', label: 'Personal Practice (Hints & Check)', icon: HelpCircle },
-            { id: 'conversation', label: 'Bilingual Conversation (DE)', icon: Languages },
-            { id: 'speaking', label: 'Speaking Practice', icon: Mic },
-            { id: 'quiz', label: 'Course Quiz Generator', icon: ListChecks },
+            { id: 'assistant', labelKey: 'practice.mode.assistant', icon: Sparkles },
+            { id: 'practice', labelKey: 'practice.mode.practice', icon: HelpCircle },
+            { id: 'conversation', labelKey: 'practice.mode.conversation', icon: Languages },
+            { id: 'speaking', labelKey: 'practice.mode.speaking', icon: Mic },
+            { id: 'quiz', labelKey: 'practice.mode.quiz', icon: ListChecks },
           ] as const
         ).map((m) => {
           const Icon = m.icon;
@@ -237,7 +244,7 @@ export const StudentPracticeView: React.FC<{
               }`}
             >
               <Icon className="w-3.5 h-3.5" />
-              {m.label}
+              {t(m.labelKey)}
             </button>
           );
         })}
@@ -250,7 +257,7 @@ export const StudentPracticeView: React.FC<{
             <input
               value={input}
               onChange={(e) => setInput(e.target.value)}
-              placeholder={`Topic from ${course.code} (e.g., Artikel, Akkusativ & Satzklammer)`}
+              placeholder={t('practice.quiz.topicPlaceholder', { code: course.code })}
               className="flex-1 px-3.5 py-2 rounded-lg border border-[var(--border-strong)] text-sm"
             />
             <button
@@ -260,7 +267,7 @@ export const StudentPracticeView: React.FC<{
               className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-lg text-xs font-medium bg-[var(--brand-action)] text-white hover:bg-[var(--brand-action-hover)] disabled:opacity-50 whitespace-nowrap"
             >
               <Sparkles className="w-3.5 h-3.5" />
-              {busy ? 'Generating Quiz...' : 'Generate 3-Question Quiz'}
+              {busy ? t('practice.quiz.generating') : t('practice.quiz.generate')}
             </button>
           </div>
 
@@ -270,7 +277,7 @@ export const StudentPracticeView: React.FC<{
                 <h2 className="text-base font-semibold text-[var(--text-ink)]">{quizTitle}</h2>
                 {quizSources.length > 0 && (
                   <p className="text-[11px] text-[var(--text-ink-3)] mt-0.5">
-                    Sources: {quizSources.map((s) => s.fileName).join(', ')}
+                    {t('aiStudio.sources', { files: quizSources.map((s) => s.fileName).join(', ') })}
                   </p>
                 )}
               </div>
@@ -281,7 +288,7 @@ export const StudentPracticeView: React.FC<{
                   </p>
                   {q.promptDe && (
                     <p className="text-xs italic text-[var(--brand-text)] bg-[var(--brand-tint-soft)] px-2.5 py-1 rounded">
-                      DE: {q.promptDe}
+                      {t('practice.quiz.dePrefix', { text: q.promptDe })}
                     </p>
                   )}
                   <div className="space-y-1.5">
@@ -324,7 +331,7 @@ export const StudentPracticeView: React.FC<{
                   className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-medium bg-[var(--semantic-success-solid)] text-[var(--on-success-solid)] hover:bg-[var(--semantic-success-solid-hover)]"
                 >
                   <CheckCircle2 className="w-4 h-4" />
-                  Check Quiz Answers
+                  {t('practice.quiz.checkAnswers')}
                 </button>
               </div>
             </div>
@@ -339,12 +346,12 @@ export const StudentPracticeView: React.FC<{
                 <MessageSquare className="w-6 h-6 text-[var(--text-ink-3)] mx-auto" />
                 <p className="text-sm font-medium text-[var(--text-ink)]">
                   {mode === 'assistant'
-                    ? `Ask a study question about ${course.code}`
+                    ? t('practice.emptyChat.assistant', { code: course.code })
                     : mode === 'practice'
-                    ? 'Enter your draft answer to request a Socratic hint or check your reasoning'
+                    ? t('practice.emptyChat.practice')
                     : mode === 'conversation'
-                    ? 'Practice a bilingual conversation in your language + German (Deutsch)'
-                    : 'Record or type your spoken academic explanation for fluency & clarity coaching'}
+                    ? t('practice.emptyChat.conversation')
+                    : t('practice.emptyChat.speaking')}
                 </p>
               </div>
             ) : (
@@ -360,7 +367,7 @@ export const StudentPracticeView: React.FC<{
                   <p>{m.text}</p>
                   {m.sender === 'ai' && m.sources && m.sources.length > 0 && (
                     <p className="mt-2 pt-1.5 border-t border-[var(--border-subtle)] text-[11px] text-[var(--text-ink-3)]">
-                      Sources: {m.sources.map((s) => s.fileName).join(', ')}
+                      {t('aiStudio.sources', { files: m.sources.map((s) => s.fileName).join(', ') })}
                     </p>
                   )}
                 </div>
@@ -381,10 +388,10 @@ export const StudentPracticeView: React.FC<{
                   }`}
                 >
                   <Mic className="w-3.5 h-3.5" />
-                  {listening ? 'Listening...' : 'Transcribe Speech (Mic)'}
+                  {listening ? t('practice.speaking.listening') : t('practice.speaking.transcribe')}
                 </button>
                 <span className="text-[11px] text-[var(--text-ink-3)]">
-                  Speech transcript is sent for clarity & phrasing feedback
+                  {t('practice.speaking.hint')}
                 </span>
               </div>
             )}
@@ -407,8 +414,8 @@ export const StudentPracticeView: React.FC<{
                 }}
                 placeholder={
                   mode === 'speaking'
-                    ? 'Speak with microphone or type your oral response...'
-                    : 'Type your question or practice answer...'
+                    ? t('practice.input.speakingPlaceholder')
+                    : t('practice.input.defaultPlaceholder')
                 }
                 className="flex-1 min-w-52 px-3.5 py-2.5 rounded-lg border border-[var(--border-strong)] text-sm focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]/40 focus:border-[var(--brand-action)]"
               />
@@ -419,25 +426,25 @@ export const StudentPracticeView: React.FC<{
                     type="button"
                     disabled={busy || !input.trim()}
                     onClick={() => {
-                      const t = input.trim();
+                      const text = input.trim();
                       setInput('');
-                      callStudentAI('practice_hint', t);
+                      callStudentAI('practice_hint', text);
                     }}
                     className="px-3.5 py-2 rounded-lg text-xs font-medium border border-[var(--brand-action)]/25 bg-[var(--brand-tint)] text-[var(--brand-text)] hover:bg-[var(--brand-tint)] disabled:opacity-50 whitespace-nowrap"
                   >
-                    Get Hint
+                    {t('practice.action.getHint')}
                   </button>
                   <button
                     type="button"
                     disabled={busy || !input.trim()}
                     onClick={() => {
-                      const t = input.trim();
+                      const text = input.trim();
                       setInput('');
-                      callStudentAI('answer_check', t);
+                      callStudentAI('answer_check', text);
                     }}
                     className="px-4 py-2 rounded-lg text-xs font-medium bg-[var(--brand-action)] text-white hover:bg-[var(--brand-action-hover)] disabled:opacity-50 whitespace-nowrap"
                   >
-                    Check Answer
+                    {t('practice.action.checkAnswer')}
                   </button>
                 </>
               ) : (
@@ -445,14 +452,14 @@ export const StudentPracticeView: React.FC<{
                   type="button"
                   disabled={busy || !input.trim()}
                   onClick={() => {
-                    const t = input.trim();
+                    const text = input.trim();
                     setInput('');
-                    callStudentAI(mode, t);
+                    callStudentAI(mode, text);
                   }}
                   className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-medium bg-[var(--brand-action)] text-white hover:bg-[var(--brand-action-hover)] disabled:opacity-50 whitespace-nowrap"
                 >
                   <Send className="w-3.5 h-3.5" />
-                  {busy ? 'Sending...' : 'Send'}
+                  {busy ? t('common.sending') : t('aiStudio.send')}
                 </button>
               )}
             </div>

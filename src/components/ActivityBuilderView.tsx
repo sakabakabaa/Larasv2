@@ -65,8 +65,13 @@ import {
   hydrateLessonToElements,
   makeElementId,
 } from '../data/builderCatalog';
-import { checkPublishIssues, type BuilderElementLike, type MergeConflict } from '../shared/publishIssues';
-import { ActivityElementRenderer } from './ActivityElementRenderer';
+import {
+  checkPublishIssues,
+  type BuilderElementLike,
+  type MergeConflict,
+  type PublishIssue,
+} from '../shared/publishIssues';
+import { ActivityElementRenderer, ELEMENT_TYPE_LABEL_KEYS } from './ActivityElementRenderer';
 import { isSafeHttpUrl } from '../utils/formatters';
 import { ApiError, Result, api, generateRequestId, getActiveMockMode, unwrapResult } from '../data/api';
 import {
@@ -80,6 +85,118 @@ import {
   SaveStatus,
   SaveStatusKind,
 } from './states';
+import { useI18n, type TranslateFn, type TranslationKey } from '../i18n';
+
+const ISO_TIMESTAMP_RE = /^\d{4}-\d{2}-\d{2}T/;
+
+const ELEMENT_TYPE_SHORT_LABEL_KEYS: Record<ActivityElementType, TranslationKey> = {
+  text: 'builder.elementShort.text',
+  passage: 'builder.elementShort.passage',
+  image: 'builder.elementShort.image',
+  video: 'builder.elementShort.video',
+  audio: 'builder.elementShort.audio',
+  link_file: 'builder.elementShort.link_file',
+  explainer: 'builder.elementShort.explainer',
+  mcq: 'builder.elementShort.mcq',
+  short_answer: 'builder.elementShort.short_answer',
+  gap_fill: 'builder.elementShort.gap_fill',
+  sort_list: 'builder.elementShort.sort_list',
+  pair_match: 'builder.elementShort.pair_match',
+  writing: 'builder.elementShort.writing',
+  reflection: 'builder.elementShort.reflection',
+  read_confirm: 'builder.elementShort.read_confirm',
+};
+
+const ELEMENT_TYPE_DESC_KEYS: Record<ActivityElementType, TranslationKey> = {
+  text: 'builder.elementDesc.text',
+  passage: 'builder.elementDesc.passage',
+  image: 'builder.elementDesc.image',
+  video: 'builder.elementDesc.video',
+  audio: 'builder.elementDesc.audio',
+  link_file: 'builder.elementDesc.link_file',
+  explainer: 'builder.elementDesc.explainer',
+  mcq: 'builder.elementDesc.mcq',
+  short_answer: 'builder.elementDesc.short_answer',
+  gap_fill: 'builder.elementDesc.gap_fill',
+  sort_list: 'builder.elementDesc.sort_list',
+  pair_match: 'builder.elementDesc.pair_match',
+  writing: 'builder.elementDesc.writing',
+  reflection: 'builder.elementDesc.reflection',
+  read_confirm: 'builder.elementDesc.read_confirm',
+};
+
+const WIDGET_CATEGORY_LABEL_KEYS: Record<'content' | 'questions' | 'writing', TranslationKey> = {
+  content: 'builder.category.content',
+  questions: 'builder.category.questions',
+  writing: 'builder.category.writing',
+};
+
+const TEMPLATE_KEYS: Record<string, { name: TranslationKey; tagline: TranslationKey }> = {
+  'tpl-interactive-lesson': {
+    name: 'builder.template.interactiveLesson.name',
+    tagline: 'builder.template.interactiveLesson.tagline',
+  },
+  'tpl-quick-quiz': {
+    name: 'builder.template.quickQuiz.name',
+    tagline: 'builder.template.quickQuiz.tagline',
+  },
+  'tpl-hands-on-lab': {
+    name: 'builder.template.handsOnLab.name',
+    tagline: 'builder.template.handsOnLab.tagline',
+  },
+  'tpl-guided-writing': {
+    name: 'builder.template.guidedWriting.name',
+    tagline: 'builder.template.guidedWriting.tagline',
+  },
+  'tpl-media-split': {
+    name: 'builder.template.mediaSplit.name',
+    tagline: 'builder.template.mediaSplit.tagline',
+  },
+};
+
+const ASSIGNMENT_CATEGORY_LABEL_KEYS: Record<string, TranslationKey> = {
+  Assignments: 'courseAsg.category.assignments',
+  Quizzes: 'courseAsg.category.quizzes',
+  Labs: 'courseAsg.category.labs',
+  Essays: 'courseAsg.category.essays',
+  Midterm: 'courseAsg.category.midterm',
+  Final: 'courseAsg.category.final',
+};
+
+const MEDIA_TYPE_KEYS: Record<string, TranslationKey> = {
+  image: 'builder.mediaType.image',
+  audio: 'builder.mediaType.audio',
+  video: 'builder.mediaType.video',
+  file: 'builder.mediaType.file',
+};
+
+function formatPublishIssue(
+  issue: PublishIssue,
+  elements: ActivityElement[],
+  t: TranslateFn
+): string {
+  switch (issue.code) {
+    case 'requiredTextEmpty':
+      return t('builder.issue.requiredTextEmpty');
+    case 'imageAltMissing':
+      return t('builder.issue.imageAltMissing');
+    case 'mediaMissing': {
+      const el = elements.find((e) => e.id === issue.elementId);
+      const mediaKey = (el && MEDIA_TYPE_KEYS[el.type]) ?? 'builder.mediaType.file';
+      return t('builder.issue.mediaMissing', { mediaType: t(mediaKey) });
+    }
+    case 'linkUrlInvalid':
+      return t('builder.issue.linkUrlInvalid');
+    case 'mediaUrlInvalid':
+      return t('builder.issue.mediaUrlInvalid');
+    case 'mcqAnswerMissing':
+      return t('builder.issue.mcqAnswerMissing');
+    case 'videoCaptionsSuggested':
+      return t('builder.issue.videoCaptionsSuggested');
+    default:
+      return issue.issue;
+  }
+}
 
 interface ActivityBuilderViewProps {
   courseId: string;
@@ -145,6 +262,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
   targetId,
   sessionId,
 }) => {
+  const { t, formatDateTime, formatNumber } = useI18n();
   const resolvedId = targetId ?? sessionId ?? '';
 
   const {
@@ -300,7 +418,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
   }, [targetType, liveSession, lesson, assignment]);
 
   const currentTitle =
-    liveSession?.title ?? lesson?.title ?? assignment?.title ?? 'Untitled Activity';
+    liveSession?.title ?? lesson?.title ?? assignment?.title ?? t('builder.untitledActivity');
 
   // Finder-style collapsible panels & studio UI state
   const [showLeftPanel, setShowLeftPanel] = useState(true);
@@ -508,8 +626,8 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
     a.download = `${(currentTitle || 'aktivitas').toLowerCase().replace(/[^a-z0-9]+/g, '-')}-salinan.json`;
     a.click();
     URL.revokeObjectURL(url);
-    pushToast('Salinan aktivitas berhasil diunduh.', 'success');
-  }, [currentElements, currentTitle, pushToast, resolvedId, targetType]);
+    pushToast(t('builder.toast.backupDownloaded'), 'success');
+  }, [currentElements, currentTitle, pushToast, resolvedId, t, targetType]);
 
   // Commit with undo history snapshot
   const commitElements = useCallback(
@@ -532,8 +650,8 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
     setUndoStack((prev) => prev.slice(0, -1));
     setRedoStack((prev) => [...prev, JSON.parse(JSON.stringify(currentElements))]);
     saveElements(previous);
-    pushToast('Undid last change', 'info');
-  }, [undoStack, currentElements, saveElements, pushToast]);
+    pushToast(t('builder.toast.undid'), 'info');
+  }, [undoStack, currentElements, saveElements, pushToast, t]);
 
   const handleRedo = useCallback(() => {
     if (redoStack.length === 0) return;
@@ -541,8 +659,8 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
     setRedoStack((prev) => prev.slice(0, -1));
     setUndoStack((prev) => [...prev, JSON.parse(JSON.stringify(currentElements))]);
     saveElements(next);
-    pushToast('Redid change', 'info');
-  }, [redoStack, currentElements, saveElements, pushToast]);
+    pushToast(t('builder.toast.redid'), 'info');
+  }, [redoStack, currentElements, saveElements, pushToast, t]);
 
   const handleUpdateTitle = (nextTitle: string) => {
     if (targetType === 'live_class' && liveSession) {
@@ -598,9 +716,9 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
       setSelectedId(created.id);
       setShowRightPanel(true);
       setInspectorTab('content');
-      pushToast(`Added ${created.title}`, 'info');
+      pushToast(t('builder.toast.added', { title: created.title }), 'info');
     },
-    [currentElements, selectedId, commitElements, pushToast]
+    [currentElements, selectedId, commitElements, pushToast, t]
   );
 
   const duplicateElement = useCallback(
@@ -617,9 +735,9 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
       copy.splice(idx + 1, 0, clone);
       commitElements(copy, true);
       setSelectedId(clone.id);
-      pushToast('Duplicated block', 'info');
+      pushToast(t('builder.toast.duplicated'), 'info');
     },
-    [currentElements, commitElements, pushToast]
+    [currentElements, commitElements, pushToast, t]
   );
 
   const removeElement = useCallback(
@@ -808,7 +926,9 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
       setShowRightPanel(true);
       setInspectorTab('content');
       pushToast(
-        isSideDrop ? `Paired "${itemToPlace.title}" in a 2-column row` : `Added "${itemToPlace.title}"`,
+        isSideDrop
+          ? t('builder.toast.pairedTwoCol', { title: itemToPlace.title })
+          : t('builder.toast.addedQuoted', { title: itemToPlace.title }),
         'info'
       );
     }
@@ -834,16 +954,17 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
 
   // Starter Templates
   const applyTemplate = (templateId: string, mode: 'replace' | 'append') => {
-    const tpl = BUILDER_TEMPLATES.find((t) => t.id === templateId);
+    const tpl = BUILDER_TEMPLATES.find((item) => item.id === templateId);
     if (!tpl) return;
     const generated = tpl.build();
     const next = mode === 'replace' ? generated : [...currentElements, ...generated];
     commitElements(next, true);
     setSelectedId(generated[0]?.id ?? null);
+    const tplName = TEMPLATE_KEYS[tpl.id] ? t(TEMPLATE_KEYS[tpl.id].name) : tpl.name;
     pushToast(
       mode === 'replace'
-        ? `Loaded "${tpl.name}" template`
-        : `Appended "${tpl.name}" blocks`,
+        ? t('builder.toast.templateLoaded', { name: tplName })
+        : t('builder.toast.templateAppended', { name: tplName }),
       'success'
     );
   };
@@ -851,7 +972,13 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
   // Pre-Publish Checks
   const prePublishReport = useMemo(() => {
     const shared = checkPublishIssues(currentElements as unknown as BuilderElementLike[]);
-    const mustFix: { elementId: string; title: string; issue: string }[] = [...shared.mustFix];
+    const mustFix: { elementId: string; title: string; issue: string }[] = shared.mustFix.map(
+      (item) => ({
+        elementId: item.elementId,
+        title: item.title,
+        issue: formatPublishIssue(item, currentElements, t),
+      })
+    );
     const suggestions: { elementId: string; title: string; tip: string }[] = [];
 
     for (const el of currentElements) {
@@ -859,7 +986,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
         mustFix.push({
           elementId: el.id,
           title: el.title,
-          issue: 'Link URL must start with http:// or https://.',
+          issue: t('builder.issue.linkUrlProtocol'),
         });
       }
       if (
@@ -869,26 +996,26 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
         mustFix.push({
           elementId: el.id,
           title: el.title,
-          issue: 'Multiple choice block needs an answer key.',
+          issue: t('builder.issue.mcqAnswerKey'),
         });
       }
       if (!el.plannedMinutes) {
         suggestions.push({
           elementId: el.id,
           title: el.title,
-          tip: 'Add an optional pacing estimate so students know how long to spend.',
+          tip: t('builder.suggestion.pacing'),
         });
       }
       if (el.points > 0 && !el.explanation) {
         suggestions.push({
           elementId: el.id,
           title: el.title,
-          tip: 'Add a short post-review explanation to reinforce learning.',
+          tip: t('builder.suggestion.explanation'),
         });
       }
     }
     return { mustFix, suggestions };
-  }, [currentElements]);
+  }, [currentElements, t]);
 
   // Document import parser
   const applyImportedElements = (imported: Array<Record<string, unknown>>) => {
@@ -909,7 +1036,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
     commitElements([...currentElements, ...created], true);
     setShowImport(false);
     setImportDocText('');
-    pushToast(`Imported ${created.length} block(s) from document`, 'success');
+    pushToast(t('builder.toast.importedBlocks', { count: created.length }), 'success');
   };
 
   const handleImportDocument = async () => {
@@ -921,14 +1048,14 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
       );
       applyImportedElements(data.elements);
     } catch (err) {
-      pushToast(err instanceof Error ? err.message : 'Document import failed.', 'error');
+      pushToast(err instanceof Error ? err.message : t('builder.toast.importFailed'), 'error');
     }
   };
 
   const handleImportDocumentFile = async (file: File | undefined) => {
     if (!file) return;
     if (file.size > 1024 * 1024) {
-      pushToast('Document exceeds the 1 MiB limit.', 'error');
+      pushToast(t('builder.toast.importTooLarge'), 'error');
       return;
     }
     const reader = new FileReader();
@@ -944,7 +1071,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
         );
         applyImportedElements(data.elements);
       } catch (err) {
-        pushToast(err instanceof Error ? err.message : 'Document import failed.', 'error');
+        pushToast(err instanceof Error ? err.message : t('builder.toast.importFailed'), 'error');
       }
     };
     reader.readAsDataURL(file);
@@ -963,13 +1090,13 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
         : 'video/';
     const expectedLabel =
       selectedElement.type === 'image'
-        ? 'gambar (JPG, PNG, WebP)'
+        ? t('builder.upload.expectedImage')
         : selectedElement.type === 'audio'
-        ? 'audio (MP3, WAV, M4A)'
-        : 'video (MP4, WebM)';
+        ? t('builder.upload.expectedAudio')
+        : t('builder.upload.expectedVideo');
 
     if (file.type && !file.type.startsWith(expectedPrefix)) {
-      const reason = `Jenis berkas tidak sesuai untuk blok ini. Unggah berkas ${expectedLabel}.`;
+      const reason = t('builder.upload.wrongType', { expected: expectedLabel });
       setUploadError(reason);
       setUploadProgress(null);
       setUploadFileName(file.name);
@@ -978,8 +1105,11 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
     }
 
     if (file.size > 20 * 1024 * 1024) {
-      const mb = (file.size / (1024 * 1024)).toFixed(1);
-      const reason = `Ukuran berkas terlalu besar (${mb} MB). Batas maksimal unggah adalah 20 MB.`;
+      const mb = formatNumber(file.size / (1024 * 1024), {
+        minimumFractionDigits: 1,
+        maximumFractionDigits: 1,
+      });
+      const reason = t('builder.upload.tooLarge', { size: mb });
       setUploadError(reason);
       setUploadProgress(null);
       setUploadFileName(file.name);
@@ -989,7 +1119,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
 
     const activeMock = getActiveMockMode();
     if (isOffline || activeMock === 'offline') {
-      const reason = 'Koneksi terputus sehingga berkas gagal diunggah. Periksa internet Anda lalu coba lagi.';
+      const reason = t('builder.upload.offline');
       setUploadError(reason);
       setUploadProgress(null);
       setUploadFileName(file.name);
@@ -997,7 +1127,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
       return;
     }
     if (activeMock === 'error') {
-      const reason = 'Server penyimpanan menolak unggahan ini. Coba ulang beberapa saat lagi.';
+      const reason = t('builder.upload.serverError');
       setUploadError(reason);
       setUploadProgress(null);
       setUploadFileName(file.name);
@@ -1014,7 +1144,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
       }
     };
     reader.onerror = () => {
-      const reason = 'Berkas tidak dapat dibaca dari perangkat Anda. Pilih berkas lain dan coba lagi.';
+      const reason = t('builder.upload.readError');
       setUploadError(reason);
       setUploadProgress(null);
       pushToast(reason, 'error');
@@ -1029,7 +1159,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
         },
         true
       );
-      pushToast(`${file.name} berhasil dilampirkan`, 'success');
+      pushToast(t('builder.upload.attached', { name: file.name }), 'success');
       window.setTimeout(() => {
         setUploadProgress(null);
       }, 900);
@@ -1048,7 +1178,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
   const handlePublishLive = async () => {
     if (prePublishReport.mustFix.length > 0) {
       setShowPrePublish(true);
-      pushToast('Selesaikan semua pemeriksaan wajib sebelum menerbitkan aktivitas.', 'error');
+      pushToast(t('builder.toast.mustFixBeforePublish'), 'error');
       return;
     }
     if (liveSession) {
@@ -1090,7 +1220,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
   if (workspaceLoading) {
     return (
       <div className="max-w-5xl mx-auto px-6 py-8">
-        <LoadingSkeleton variant="detail" label="Memuat studio aktivitas" />
+        <LoadingSkeleton variant="detail" label={t('builder.loading')} />
       </div>
     );
   }
@@ -1099,7 +1229,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
     return (
       <div className="max-w-3xl mx-auto px-6 py-10">
         <ErrorState
-          title="Studio aktivitas gagal dimuat"
+          title={t('builder.loadErrorTitle')}
           error={workspaceError}
           onRetry={refreshWorkspace}
         />
@@ -1112,9 +1242,9 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
     return (
       <div className="max-w-3xl mx-auto px-6 py-10">
         <NotFoundState
-          title="Aktivitas tidak ditemukan"
-          description="Sesi, materi, atau tugas yang ingin Anda sunting sudah dihapus atau tidak tersedia lagi."
-          actionLabel="Kembali ke Kelas"
+          title={t('builder.notFound.title')}
+          description={t('builder.notFound.description')}
+          actionLabel={t('builder.notFound.action')}
           onBack={() => navigate({ view: 'kelas' })}
         />
       </div>
@@ -1123,10 +1253,10 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
 
   const targetBadgeLabel =
     targetType === 'lesson'
-      ? 'Lesson'
+      ? t('builder.target.lesson')
       : targetType === 'assignment'
-      ? 'Assignment'
-      : 'Live Class';
+      ? t('builder.target.assignment')
+      : t('builder.target.liveClass');
 
   const totalPoints = currentElements.reduce((sum, el) => sum + (el.points || 0), 0);
   const totalMinutes = currentElements.reduce(
@@ -1137,7 +1267,13 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
   const filteredWidgets = BUILDER_WIDGETS.filter((w) => {
     const q = widgetQuery.trim().toLowerCase();
     if (!q) return true;
+    const label = t(ELEMENT_TYPE_LABEL_KEYS[w.type]).toLowerCase();
+    const shortLabel = t(ELEMENT_TYPE_SHORT_LABEL_KEYS[w.type]).toLowerCase();
+    const desc = t(ELEMENT_TYPE_DESC_KEYS[w.type]).toLowerCase();
     return (
+      label.includes(q) ||
+      shortLabel.includes(q) ||
+      desc.includes(q) ||
       w.label.toLowerCase().includes(q) ||
       w.shortLabel.toLowerCase().includes(q) ||
       w.description.toLowerCase().includes(q)
@@ -1170,7 +1306,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
             <button
               type="button"
               onClick={handleBack}
-              title="Exit Visual Builder"
+              title={t('builder.toolbar.exitTitle')}
               className="w-8 h-8 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:bg-[var(--bg-surface-2)] text-[var(--text-ink-2)] hover:text-[var(--text-ink)] flex items-center justify-center transition-colors shrink-0"
             >
               <ArrowLeft className="w-4 h-4" />
@@ -1184,7 +1320,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
               type="text"
               value={currentTitle}
               onChange={(e) => handleUpdateTitle(e.target.value)}
-              aria-label="Activity title"
+              aria-label={t('builder.toolbar.titleAria')}
               className="w-36 sm:w-52 lg:w-64 px-2 py-1 rounded-lg bg-transparent hover:bg-[var(--bg-surface)] focus:bg-[var(--bg-surface)] border border-transparent focus:border-[var(--border-strong)] text-[13.5px] font-bold text-[var(--text-ink)] tracking-tight truncate focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]/40"
             />
 
@@ -1195,8 +1331,8 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                 type="button"
                 onClick={handleUndo}
                 disabled={undoStack.length === 0}
-                title="Undo (⌘Z)"
-                aria-label="Undo"
+                title={t('builder.toolbar.undoTitle')}
+                aria-label={t('builder.toolbar.undoAria')}
                 className="w-8 h-8 rounded-xl flex items-center justify-center text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-3)] disabled:opacity-35 disabled:hover:bg-transparent transition-colors"
               >
                 <Undo2 className="w-4 h-4" />
@@ -1205,8 +1341,8 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                 type="button"
                 onClick={handleRedo}
                 disabled={redoStack.length === 0}
-                title="Redo (⌘⇧Z)"
-                aria-label="Redo"
+                title={t('builder.toolbar.redoTitle')}
+                aria-label={t('builder.toolbar.redoAria')}
                 className="w-8 h-8 rounded-xl flex items-center justify-center text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-3)] disabled:opacity-35 disabled:hover:bg-transparent transition-colors"
               >
                 <Redo2 className="w-4 h-4" />
@@ -1218,25 +1354,26 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
           <div className="flex items-center gap-2 shrink-0">
             <div
               role="group"
-              aria-label="Preview screen width"
+              aria-label={t('builder.viewport.groupAria')}
               className="hidden sm:inline-flex items-center p-0.5 rounded-xl bg-[var(--bg-surface-3)]/90 border border-[var(--border-subtle)]"
             >
               {(
                 [
-                  { id: 'desktop', label: 'Desktop (920px)', icon: Monitor },
-                  { id: 'tablet', label: 'Tablet (720px)', icon: Tablet },
-                  { id: 'mobile', label: 'Mobile (390px)', icon: Smartphone },
+                  { id: 'desktop', labelKey: 'builder.viewport.desktop', icon: Monitor },
+                  { id: 'tablet', labelKey: 'builder.viewport.tablet', icon: Tablet },
+                  { id: 'mobile', labelKey: 'builder.viewport.mobile', icon: Smartphone },
                 ] as const
               ).map((vp) => {
                 const Icon = vp.icon;
                 const active = viewport === vp.id;
+                const vpLabel = t(vp.labelKey);
                 return (
                   <button
                     key={vp.id}
                     type="button"
                     onClick={() => setViewport(vp.id)}
-                    title={vp.label}
-                    aria-label={vp.label}
+                    title={vpLabel}
+                    aria-label={vpLabel}
                     aria-pressed={active}
                     className={`w-7 h-7 rounded-[9px] flex items-center justify-center transition-all ${
                       active
@@ -1260,7 +1397,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                     : 'text-[var(--text-ink-3)] hover:text-[var(--text-ink)]'
                 }`}
               >
-                Design
+                {t('builder.mode.design')}
               </button>
               <button
                 type="button"
@@ -1272,7 +1409,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                 }`}
               >
                 <Eye className="w-3.5 h-3.5" />
-                <span>Preview</span>
+                <span>{t('builder.mode.preview')}</span>
               </button>
             </div>
           </div>
@@ -1284,8 +1421,8 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setShowLeftPanel((v) => !v)}
-                  title={showLeftPanel ? 'Hide elements panel' : 'Show elements panel'}
-                  aria-label="Toggle left elements panel"
+                  title={showLeftPanel ? t('builder.panel.hideElements') : t('builder.panel.showElements')}
+                  aria-label={t('builder.panel.toggleElementsAria')}
                   aria-pressed={showLeftPanel}
                   className={`w-8 h-8 rounded-xl flex items-center justify-center transition-colors ${
                     showLeftPanel
@@ -1298,8 +1435,8 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setShowRightPanel((v) => !v)}
-                  title={showRightPanel ? 'Hide inspector panel' : 'Show inspector panel'}
-                  aria-label="Toggle right inspector panel"
+                  title={showRightPanel ? t('builder.panel.hideInspector') : t('builder.panel.showInspector')}
+                  aria-label={t('builder.panel.toggleInspectorAria')}
                   aria-pressed={showRightPanel}
                   className={`w-8 h-8 rounded-xl flex items-center justify-center transition-colors ${
                     showRightPanel
@@ -1328,7 +1465,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
             <button
               type="button"
               onClick={() => setShowPrePublish(true)}
-              title="Pemeriksaan wajib sebelum diterbitkan"
+              title={t('builder.toolbar.checksTitle')}
               className={`inline-flex items-center gap-1.5 h-8 px-2.5 rounded-xl border text-[11.5px] font-semibold transition-colors whitespace-nowrap ${
                 prePublishReport.mustFix.length > 0
                   ? 'border-[var(--semantic-danger)]/30 bg-[var(--semantic-danger-tint)] text-[var(--semantic-danger)] hover:bg-[var(--semantic-danger-tint)]/70'
@@ -1336,7 +1473,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
               }`}
             >
               <ShieldCheck className="w-3.5 h-3.5" />
-              <span className="hidden xl:inline">Pemeriksaan</span>
+              <span className="hidden xl:inline">{t('builder.toolbar.checks')}</span>
               {prePublishReport.mustFix.length > 0 && (
                 <span className="font-mono-tabular">{prePublishReport.mustFix.length}</span>
               )}
@@ -1345,7 +1482,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
             <button
               type="button"
               onClick={() => setShowVersions(true)}
-              title="Riwayat versi"
+              title={t('files.version.history')}
               className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[11.5px] font-semibold text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)] transition-colors whitespace-nowrap"
             >
               <History className="w-3.5 h-3.5" />
@@ -1360,7 +1497,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
               className="inline-flex items-center gap-1.5 h-8 px-3 rounded-xl bg-[var(--control-dark)] dark:bg-[var(--bg-surface-3)] dark:border dark:border-[var(--border-strong)] hover:bg-[var(--control-dark-hover)] dark:hover:bg-[var(--bg-surface-2)] text-[var(--on-control-dark)] text-[11.5px] font-semibold transition-colors whitespace-nowrap"
             >
               <Save className="w-3.5 h-3.5" />
-              <span>Simpan</span>
+              <span>{t('common.save')}</span>
             </button>
 
             {targetType === 'live_class' && liveSession && (
@@ -1370,14 +1507,14 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                 disabled={prePublishReport.mustFix.length > 0}
                 title={
                   prePublishReport.mustFix.length > 0
-                    ? `Belum dapat diterbitkan: ada ${prePublishReport.mustFix.length} item pemeriksaan yang wajib dilengkapi.`
-                    : 'Terbitkan aktivitas ke kelas'
+                    ? t('builder.toolbar.publishBlockedTitle', { count: prePublishReport.mustFix.length })
+                    : t('builder.toolbar.publishTitle')
                 }
                 aria-disabled={prePublishReport.mustFix.length > 0}
                 className="inline-flex items-center gap-1.5 h-8 px-3 rounded-xl bg-[var(--semantic-success-solid)] hover:bg-[var(--semantic-success-solid-hover)] disabled:opacity-50 disabled:cursor-not-allowed text-[var(--on-success-solid)] text-[11.5px] font-semibold shadow-[0_6px_16px_rgba(34,197,94,0.28)] transition-colors whitespace-nowrap"
               >
                 <Play className="w-3.5 h-3.5" />
-                <span>Terbitkan</span>
+                <span>{t('builder.toolbar.publish')}</span>
               </button>
             )}
           </div>
@@ -1423,9 +1560,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
           >
             <div className="flex items-center gap-2 text-[var(--semantic-danger)] font-medium">
               <AlertTriangle className="w-4 h-4 shrink-0" aria-hidden="true" />
-              <span>
-                Penyimpanan otomatis gagal. Perubahan tetap tersimpan di peramban ini agar tidak hilang.
-              </span>
+              <span>{t('builder.autosave.failedBanner')}</span>
             </div>
             <div className="flex items-center gap-2">
               <button
@@ -1434,7 +1569,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                 className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full border border-[var(--semantic-danger)]/40 bg-[var(--bg-surface)] text-[var(--text-ink)] font-semibold hover:bg-[var(--bg-surface-2)]"
               >
                 <Download className="w-3.5 h-3.5" aria-hidden="true" />
-                Unduh salinan
+                {t('builder.autosave.downloadBackup')}
               </button>
               <button
                 type="button"
@@ -1447,7 +1582,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                 }}
                 className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[var(--semantic-danger-solid)] text-[var(--on-danger-solid)] font-semibold"
               >
-                Coba lagi
+                {t('common.retry')}
               </button>
             </div>
           </div>
@@ -1467,18 +1602,18 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                 <div className="grid grid-cols-3 gap-1 p-0.5 rounded-xl bg-[var(--border-subtle)]/60">
                   {(
                     [
-                      { id: 'elements', label: 'Elements', icon: LayoutGrid },
-                      { id: 'templates', label: 'Templates', icon: LayoutTemplate },
-                      { id: 'outline', label: 'Outline', icon: Layers },
+                      { id: 'elements', labelKey: 'builder.leftTab.elements', icon: LayoutGrid },
+                      { id: 'templates', labelKey: 'builder.leftTab.templates', icon: LayoutTemplate },
+                      { id: 'outline', labelKey: 'builder.leftTab.outline', icon: Layers },
                     ] as const
-                  ).map((t) => {
-                    const Icon = t.icon;
-                    const active = leftTab === t.id;
+                  ).map((tab) => {
+                    const Icon = tab.icon;
+                    const active = leftTab === tab.id;
                     return (
                       <button
-                        key={t.id}
+                        key={tab.id}
                         type="button"
-                        onClick={() => setLeftTab(t.id)}
+                        onClick={() => setLeftTab(tab.id)}
                         className={`flex items-center justify-center gap-1 py-1.5 rounded-[9px] text-[11px] font-semibold transition-all whitespace-nowrap ${
                           active
                             ? 'bg-[var(--bg-surface)] text-[var(--text-ink)] shadow-xs'
@@ -1486,7 +1621,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                         }`}
                       >
                         <Icon className="w-3.5 h-3.5 shrink-0" />
-                        <span>{t.label}</span>
+                        <span>{t(tab.labelKey)}</span>
                       </button>
                     );
                   })}
@@ -1503,14 +1638,14 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                         type="text"
                         value={widgetQuery}
                         onChange={(e) => setWidgetQuery(e.target.value)}
-                        placeholder="Search widgets..."
+                        placeholder={t('builder.palette.searchPlaceholder')}
                         className="w-full pl-8 pr-7 py-1.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs text-[var(--text-ink-2)] placeholder:text-[var(--text-ink-3)] focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]/40 focus:border-[var(--brand-action)]"
                       />
                       {widgetQuery && (
                         <button
                           type="button"
                           onClick={() => setWidgetQuery('')}
-                          aria-label="Clear widget search"
+                          aria-label={t('builder.palette.clearSearchAria')}
                           className="absolute right-2 top-1/2 -translate-y-1/2 text-[var(--text-ink-3)] hover:text-[var(--text-ink)]"
                         >
                           <X className="w-3 h-3" />
@@ -1526,11 +1661,12 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                       return (
                         <div key={cat.id} className="space-y-2">
                           <p className="px-1 text-[11px] font-semibold text-[var(--text-ink-3)]">
-                            {cat.label}
+                            {t(WIDGET_CATEGORY_LABEL_KEYS[cat.id])}
                           </p>
                           <div className="grid grid-cols-2 gap-2">
                             {items.map((w) => {
                               const Icon = getWidgetIcon(w.type);
+                              const widgetLabel = t(ELEMENT_TYPE_LABEL_KEYS[w.type]);
                               return (
                                 <button
                                   key={w.type}
@@ -1539,14 +1675,14 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                                   onDragStart={(e) => handleStartDragNew(e, w.type)}
                                   onDragEnd={handleDragEnd}
                                   onClick={() => insertNewElement(w.type)}
-                                  title={`${w.label} - Drag onto canvas or click to add`}
+                                  title={t('builder.palette.widgetTitle', { label: widgetLabel })}
                                   className="group p-2.5 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] hover:border-[var(--brand-action)]/60 hover:bg-[var(--brand-tint)]/40 shadow-[var(--tile-shadow)] flex flex-col items-center justify-center text-center gap-1.5 cursor-grab active:cursor-grabbing transition-all"
                                 >
                                   <span className="w-8 h-8 rounded-xl bg-[var(--bg-canvas)] group-hover:bg-[var(--brand-tint)]/80 text-[var(--text-ink-2)] group-hover:text-[var(--brand-text)] flex items-center justify-center transition-colors">
                                     <Icon className="w-4 h-4" />
                                   </span>
                                   <span className="text-[11px] font-semibold text-[var(--text-ink-2)] group-hover:text-[var(--text-ink)] leading-tight line-clamp-1">
-                                    {w.shortLabel}
+                                    {t(ELEMENT_TYPE_SHORT_LABEL_KEYS[w.type])}
                                   </span>
                                 </button>
                               );
@@ -1563,7 +1699,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                         className="w-full py-2 px-3 rounded-xl border border-dashed border-[var(--border-strong)] bg-[var(--bg-surface)] hover:bg-[var(--brand-tint)]/50 hover:border-[var(--brand-action)]/50 text-xs font-semibold text-[var(--text-ink-2)] hover:text-[var(--brand-text)] flex items-center justify-center gap-1.5 transition-colors"
                       >
                         <FileUp className="w-3.5 h-3.5" />
-                        <span>Import from Notes</span>
+                        <span>{t('builder.palette.importNotes')}</span>
                       </button>
                     </div>
                   </div>
@@ -1575,6 +1711,8 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                 <div className="flex-1 overflow-y-auto p-2.5 space-y-2.5">
                   {BUILDER_TEMPLATES.map((tpl) => {
                     const previewBlocks = tpl.build();
+                    const tplKeys = TEMPLATE_KEYS[tpl.id];
+                    const tplPoints = previewBlocks.reduce((s, b) => s + (b.points || 0), 0);
                     return (
                       <div
                         key={tpl.id}
@@ -1583,20 +1721,20 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                         <div className="space-y-1">
                           <div className="flex items-center justify-between gap-2">
                             <p className="text-xs font-bold text-[var(--text-ink)] truncate">
-                              {tpl.name}
+                              {tplKeys ? t(tplKeys.name) : tpl.name}
                             </p>
                             {tpl.hasTwoCol && (
                               <span className="text-[10px] font-semibold text-[var(--brand-text)] shrink-0">
-                                2-Col
+                                {t('builder.layout.twoColShort')}
                               </span>
                             )}
                           </div>
                           <p className="text-[11px] text-[var(--text-ink-3)] leading-snug">
-                            {tpl.tagline}
+                            {tplKeys ? t(tplKeys.tagline) : tpl.tagline}
                           </p>
                           <p className="text-[10.5px] font-mono-tabular text-[var(--text-ink-3)]">
-                            {previewBlocks.length} blocks ·{' '}
-                            {previewBlocks.reduce((s, b) => s + (b.points || 0), 0)} pts
+                            {t('builder.blockCount', { count: previewBlocks.length })} ·{' '}
+                            {t('activity.pointsShort', { count: tplPoints })}
                           </p>
                         </div>
                         <div className="grid grid-cols-2 gap-1.5">
@@ -1605,14 +1743,14 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                             onClick={() => applyTemplate(tpl.id, 'append')}
                             className="py-1.5 px-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] hover:bg-[var(--bg-surface-3)] text-[11px] font-semibold text-[var(--text-ink-2)] transition-colors"
                           >
-                            Append
+                            {t('builder.template.append')}
                           </button>
                           <button
                             type="button"
                             onClick={() => applyTemplate(tpl.id, 'replace')}
                             className="py-1.5 px-2 rounded-xl bg-[var(--brand-action)] hover:bg-[var(--brand-action-hover)] text-[11px] font-semibold text-white transition-colors"
                           >
-                            Replace
+                            {t('builder.template.replace')}
                           </button>
                         </div>
                       </div>
@@ -1626,7 +1764,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                 <div className="flex-1 overflow-y-auto p-2.5 space-y-1">
                   {currentElements.length === 0 ? (
                     <p className="text-xs text-[var(--text-ink-3)] text-center py-8">
-                      No blocks on canvas yet.
+                      {t('builder.outline.empty')}
                     </p>
                   ) : (
                     currentElements.map((el, idx) => {
@@ -1667,7 +1805,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                               e.stopPropagation();
                               removeElement(el.id);
                             }}
-                            aria-label="Remove block"
+                            aria-label={t('builder.block.removeAria')}
                             className="opacity-0 group-hover:opacity-100 text-[var(--text-ink-3)] hover:text-[var(--semantic-danger)] transition-opacity"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
@@ -1702,12 +1840,12 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                   {viewport === 'mobile' ? (
                     <>
                       <Smartphone className="w-3.5 h-3.5 text-[var(--brand-text)]" />
-                      Mobile Student View · 390px
+                      {t('builder.viewport.mobileBanner')}
                     </>
                   ) : (
                     <>
                       <Tablet className="w-3.5 h-3.5 text-[var(--brand-text)]" />
-                      Tablet Student View · 720px
+                      {t('builder.viewport.tabletBanner')}
                     </>
                   )}
                 </span>
@@ -1724,27 +1862,33 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                 <div className="min-w-0">
                   <p className="text-[11px] font-semibold text-[var(--brand-text)]">
                     {course.code} · {targetBadgeLabel}
-                    {lesson ? ` · Week ${lesson.week}` : ''}
-                    {assignment ? ` · ${assignment.category}` : ''}
+                    {lesson ? ` · ${t('builder.canvas.week', { week: lesson.week })}` : ''}
+                    {assignment
+                      ? ` · ${
+                          ASSIGNMENT_CATEGORY_LABEL_KEYS[assignment.category]
+                            ? t(ASSIGNMENT_CATEGORY_LABEL_KEYS[assignment.category])
+                            : assignment.category
+                        }`
+                      : ''}
                   </p>
                   <h2 className="text-lg sm:text-xl font-bold text-[var(--text-ink)] tracking-tight truncate mt-0.5">
                     {currentTitle}
                   </h2>
                 </div>
                 <div className="flex items-center gap-3 text-xs font-mono-tabular text-[var(--text-ink-3)] shrink-0">
-                  <span>{currentElements.length} blocks</span>
+                  <span>{t('builder.blockCount', { count: currentElements.length })}</span>
                   {totalPoints > 0 && (
                     <>
                       <span aria-hidden="true">·</span>
                       <span className="text-[var(--brand-text)] font-semibold">
-                        {totalPoints} pts
+                        {t('activity.pointsShort', { count: totalPoints })}
                       </span>
                     </>
                   )}
                   {totalMinutes > 0 && (
                     <>
                       <span aria-hidden="true">·</span>
-                      <span>~{totalMinutes} min</span>
+                      <span>{t('activity.minutesApprox', { count: totalMinutes })}</span>
                     </>
                   )}
                 </div>
@@ -1771,10 +1915,10 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                     </div>
                     <div className="space-y-1">
                       <p className="text-sm font-bold text-[var(--text-ink)]">
-                        Drop your first widget here
+                        {t('builder.canvas.emptyTitle')}
                       </p>
                       <p className="text-xs text-[var(--text-ink-3)]">
-                        Drag any element from the left palette or start from a template.
+                        {t('builder.canvas.emptyDescription')}
                       </p>
                     </div>
                     <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
@@ -1784,7 +1928,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                         className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-[var(--brand-action)] text-white text-xs font-semibold hover:bg-[var(--brand-action-hover)] transition-colors"
                       >
                         <Plus className="w-3.5 h-3.5" />
-                        Add Text Block
+                        {t('builder.canvas.addTextBlock')}
                       </button>
                       <button
                         type="button"
@@ -1792,7 +1936,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                         className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-ink-2)] text-xs font-semibold hover:bg-[var(--bg-surface-2)] transition-colors"
                       >
                         <LayoutTemplate className="w-3.5 h-3.5 text-[var(--brand-text)]" />
-                        Interactive Lesson
+                        {t('builder.template.interactiveLesson.name')}
                       </button>
                       <button
                         type="button"
@@ -1800,7 +1944,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                         className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-ink-2)] text-xs font-semibold hover:bg-[var(--bg-surface-2)] transition-colors"
                       >
                         <ListChecks className="w-3.5 h-3.5 text-[var(--brand-text)]" />
-                        Quick Quiz
+                        {t('builder.canvas.quickQuiz')}
                       </button>
                     </div>
                   </div>
@@ -1866,14 +2010,14 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                               {dropPos === 'left' && (
                                 <div className="pointer-events-none absolute inset-y-0 left-0 w-1/2 z-30 rounded-l-2xl bg-[var(--brand-action)]/12 border-2 border-dashed border-[var(--brand-action)] flex items-center justify-center">
                                   <span className="px-2.5 py-1 rounded-full bg-[var(--brand-action)] text-white text-[11px] font-semibold shadow-sm">
-                                    Drop left · 2-Col
+                                    {t('builder.drop.left')}
                                   </span>
                                 </div>
                               )}
                               {dropPos === 'right' && (
                                 <div className="pointer-events-none absolute inset-y-0 right-0 w-1/2 z-30 rounded-r-2xl bg-[var(--brand-action)]/12 border-2 border-dashed border-[var(--brand-action)] flex items-center justify-center">
                                   <span className="px-2.5 py-1 rounded-full bg-[var(--brand-action)] text-white text-[11px] font-semibold shadow-sm">
-                                    Drop right · 2-Col
+                                    {t('builder.drop.right')}
                                   </span>
                                 </div>
                               )}
@@ -1889,7 +2033,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                                   }`}
                                 >
                                   <span
-                                    title="Drag to reorder or drop beside another block for 2 columns"
+                                    title={t('builder.block.dragTitle')}
                                     className="w-6 h-6 rounded-full flex items-center justify-center cursor-grab active:cursor-grabbing"
                                   >
                                     <GripVertical className="w-3.5 h-3.5" />
@@ -1899,8 +2043,8 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                                     onClick={() => toggleElementWidth(element.id)}
                                     title={
                                       element.layoutWidth === 'half'
-                                        ? 'Expand to full width (1 column)'
-                                        : 'Make half width (2 columns)'
+                                        ? t('builder.block.expandFullWidth')
+                                        : t('builder.block.makeHalfWidth')
                                     }
                                     className={`w-6 h-6 rounded-full flex items-center justify-center transition-colors ${
                                       isSelected
@@ -1918,7 +2062,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                                     type="button"
                                     onClick={() => moveElementByDelta(element.id, -1)}
                                     disabled={index === 0}
-                                    title="Move up"
+                                    title={t('builder.block.moveUp')}
                                     className={`w-6 h-6 rounded-full flex items-center justify-center disabled:opacity-35 ${
                                       isSelected ? 'hover:bg-white/20' : 'hover:bg-[var(--bg-surface-3)]'
                                     }`}
@@ -1929,7 +2073,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                                     type="button"
                                     onClick={() => moveElementByDelta(element.id, 1)}
                                     disabled={index === currentElements.length - 1}
-                                    title="Move down"
+                                    title={t('builder.block.moveDown')}
                                     className={`w-6 h-6 rounded-full flex items-center justify-center disabled:opacity-35 ${
                                       isSelected ? 'hover:bg-white/20' : 'hover:bg-[var(--bg-surface-3)]'
                                     }`}
@@ -1939,7 +2083,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                                   <button
                                     type="button"
                                     onClick={() => duplicateElement(element.id)}
-                                    title="Duplicate (⌘D)"
+                                    title={t('builder.block.duplicateShortcut')}
                                     className={`w-6 h-6 rounded-full flex items-center justify-center ${
                                       isSelected ? 'hover:bg-white/20' : 'hover:bg-[var(--bg-surface-3)]'
                                     }`}
@@ -1952,7 +2096,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                                       setSelectedId(element.id);
                                       setShowRightPanel(true);
                                     }}
-                                    title="Edit in inspector"
+                                    title={t('builder.block.editInInspector')}
                                     className={`w-6 h-6 rounded-full flex items-center justify-center ${
                                       isSelected ? 'hover:bg-white/20' : 'hover:bg-[var(--bg-surface-3)]'
                                     }`}
@@ -1962,7 +2106,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                                   <button
                                     type="button"
                                     onClick={() => removeElement(element.id)}
-                                    title="Delete block"
+                                    title={t('builder.block.delete')}
                                     className={`w-6 h-6 rounded-full flex items-center justify-center ${
                                       isSelected
                                         ? 'hover:bg-[var(--semantic-danger-solid)]'
@@ -1987,7 +2131,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                                   className="absolute -top-2.5 left-3 z-20 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[var(--semantic-danger-tint)] border border-[var(--semantic-danger)]/30 text-[var(--semantic-danger)] text-[10px] font-semibold"
                                 >
                                   <AlertTriangle className="w-3 h-3" />
-                                  Needs fix
+                                  {t('builder.block.needsFix')}
                                 </button>
                               )}
 
@@ -2003,8 +2147,8 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                                     onChange={(e) =>
                                       updateSelectedElement({ title: e.target.value })
                                     }
-                                    placeholder="Block title..."
-                                    aria-label="Inline block title"
+                                    placeholder={t('builder.inline.titlePlaceholder')}
+                                    aria-label={t('builder.inline.titleAria')}
                                     className="px-2.5 py-1 rounded-lg bg-[var(--bg-surface)] border border-[var(--brand-action)]/25/80 text-xs font-semibold text-[var(--text-ink)] focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]/40"
                                   />
                                   <input
@@ -2013,8 +2157,8 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                                     onChange={(e) =>
                                       updateSelectedElement({ instruction: e.target.value })
                                     }
-                                    placeholder="Student instruction..."
-                                    aria-label="Inline student instruction"
+                                    placeholder={t('builder.inline.instructionPlaceholder')}
+                                    aria-label={t('builder.inline.instructionAria')}
                                     className="px-2.5 py-1 rounded-lg bg-[var(--bg-surface)] border border-[var(--brand-action)]/25/80 text-xs text-[var(--text-ink-2)] focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]/40"
                                   />
                                 </div>
@@ -2058,10 +2202,10 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                             >
                               <Columns2 className="w-5 h-5 text-[var(--border-strong)]" />
                               <p className="text-xs font-semibold text-[var(--text-ink-3)]">
-                                2nd Column Slot
+                                {t('builder.slot.secondColTitle')}
                               </p>
                               <p className="text-[11px] text-[var(--text-ink-3)]">
-                                Drop a widget here or expand left block to full width
+                                {t('builder.slot.secondColHint')}
                               </p>
                               <button
                                 type="button"
@@ -2074,7 +2218,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                                 }
                                 className="mt-1 px-3 py-1.5 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] hover:border-[var(--brand-action)]/50 text-[11px] font-semibold text-[var(--brand-text)] transition-colors"
                               >
-                                + Add paired block
+                                {t('builder.slot.addPairedBlock')}
                               </button>
                             </div>
                           )}
@@ -2101,8 +2245,8 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                       >
                         <p className="text-xs font-medium">
                           {bottomDropActive
-                            ? 'Release to add block here'
-                            : 'Drag a widget from the left palette - drop on edges for 2-column rows'}
+                            ? t('builder.drop.releaseHere')
+                            : t('builder.drop.bottomHint')}
                         </p>
                       </div>
                     )}
@@ -2129,11 +2273,10 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                       </span>
                       <div className="min-w-0">
                         <p className="text-xs font-bold text-[var(--text-ink)] truncate">
-                          {BUILDER_WIDGETS.find((w) => w.type === selectedElement.type)
-                            ?.label ?? selectedElement.type}
+                          {t(ELEMENT_TYPE_LABEL_KEYS[selectedElement.type])}
                         </p>
                         <p className="text-[10.5px] text-[var(--text-ink-3)] truncate">
-                          Block Inspector
+                          {t('builder.inspector.subtitle')}
                         </p>
                       </div>
                     </div>
@@ -2141,7 +2284,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                       <button
                         type="button"
                         onClick={() => duplicateElement(selectedElement.id)}
-                        title="Duplicate block"
+                        title={t('builder.block.duplicate')}
                         className="w-7 h-7 rounded-lg text-[var(--text-ink-3)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-3)] flex items-center justify-center"
                       >
                         <Copy className="w-3.5 h-3.5" />
@@ -2149,7 +2292,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                       <button
                         type="button"
                         onClick={() => removeElement(selectedElement.id)}
-                        title="Delete block"
+                        title={t('builder.block.delete')}
                         className="w-7 h-7 rounded-lg text-[var(--text-ink-3)] hover:text-[var(--semantic-danger)] hover:bg-[var(--semantic-danger-tint)] flex items-center justify-center"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
@@ -2157,7 +2300,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                       <button
                         type="button"
                         onClick={() => setSelectedId(null)}
-                        title="Show page settings"
+                        title={t('builder.inspector.showPageSettings')}
                         className="w-7 h-7 rounded-lg text-[var(--text-ink-3)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-3)] flex items-center justify-center"
                       >
                         <X className="w-3.5 h-3.5" />
@@ -2170,9 +2313,9 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                     <div className="grid grid-cols-3 gap-1 p-0.5 rounded-xl bg-[var(--bg-surface-3)]">
                       {(
                         [
-                          { id: 'content', label: 'Content' },
-                          { id: 'layout', label: 'Layout' },
-                          { id: 'grading', label: 'Grading' },
+                          { id: 'content', labelKey: 'builder.inspector.tabContent' },
+                          { id: 'layout', labelKey: 'builder.inspector.tabLayout' },
+                          { id: 'grading', labelKey: 'builder.inspector.tabGrading' },
                         ] as const
                       ).map((tab) => (
                         <button
@@ -2185,7 +2328,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                               : 'text-[var(--text-ink-3)] hover:text-[var(--text-ink)]'
                           }`}
                         >
-                          {tab.label}
+                          {t(tab.labelKey)}
                           {tab.id === 'grading' && selectedBlockIssues.length > 0 && (
                             <span className="ml-1 text-[var(--semantic-danger)]">
                               ({selectedBlockIssues.length})
@@ -2203,7 +2346,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                       <>
                         <div>
                           <label className="block font-semibold text-[var(--text-ink-2)] mb-1">
-                            Title
+                            {t('builder.field.title')}
                           </label>
                           <input
                             value={selectedElement.title}
@@ -2216,7 +2359,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
 
                         <div>
                           <label className="block font-semibold text-[var(--text-ink-2)] mb-1">
-                            Instruction / Prompt
+                            {t('builder.field.instruction')}
                           </label>
                           <textarea
                             rows={2}
@@ -2241,7 +2384,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                               }
                               className="rounded text-[var(--brand-text)]"
                             />
-                            Show German main text
+                            {t('builder.field.showGerman')}
                           </label>
                           {selectedElement.showGerman && (
                             <input
@@ -2251,15 +2394,15 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                                   instructionDe: e.target.value,
                                 })
                               }
-                              placeholder="German main text..."
+                              placeholder={t('builder.field.germanPlaceholder')}
                               className="w-full px-2.5 py-1.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs"
                             />
                           )}
                           <input
                             value={selectedElement.instructionId ?? ''}
                             onChange={(e) => updateSelectedElement({ instructionId: e.target.value })}
-                            placeholder="Indonesian subtitle (optional)"
-                            aria-label="Indonesian subtitle"
+                            placeholder={t('builder.field.subtitlePlaceholder')}
+                            aria-label={t('builder.field.subtitleAria')}
                             className="w-full px-2.5 py-1.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs"
                           />
                           <label className="inline-flex items-center gap-2 font-semibold text-[var(--text-ink-2)] cursor-pointer">
@@ -2267,7 +2410,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                               const enabled = e.target.checked;
                               commitElements(currentElements.map((element) => ({ ...element, showIndonesianSubtitle: enabled })));
                             }} />
-                            Show subtitles for this activity
+                            {t('builder.field.showSubtitlesAll')}
                           </label>
                         </div>
 
@@ -2275,7 +2418,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                         {selectedElement.type === 'text' && (
                           <div>
                             <label className="block font-semibold text-[var(--text-ink-2)] mb-1">
-                              Body Content
+                              {t('builder.field.bodyContent')}
                             </label>
                             <textarea
                               rows={5}
@@ -2291,7 +2434,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                         {selectedElement.type === 'passage' && (
                           <div>
                             <label className="block font-semibold text-[var(--text-ink-2)] mb-1">
-                              Reading Passage
+                              {t('builder.field.readingPassage')}
                             </label>
                             <textarea
                               rows={6}
@@ -2308,7 +2451,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                           <div className="space-y-2.5">
                             <div>
                               <label className="block font-semibold text-[var(--text-ink-2)] mb-1">
-                                Button Label
+                                {t('builder.field.buttonLabel')}
                               </label>
                               <input
                                 value={selectedElement.linkLabel ?? ''}
@@ -2320,7 +2463,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                             </div>
                             <div>
                               <label className="block font-semibold text-[var(--text-ink-2)] mb-1">
-                                URL (http:// or https://)
+                                {t('builder.field.url')}
                               </label>
                               <input
                                 value={selectedElement.linkUrl ?? ''}
@@ -2339,14 +2482,16 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                           <div className="space-y-3 p-3 rounded-2xl bg-[var(--bg-canvas)]">
                             <div className="flex items-center justify-between gap-2">
                               <span className="font-semibold text-[var(--text-ink-2)] capitalize">
-                                {selectedElement.type} Asset
+                                {t('builder.media.assetHeading', {
+                                  type: t(ELEMENT_TYPE_LABEL_KEYS[selectedElement.type]),
+                                })}
                               </span>
                               <button
                                 type="button"
                                 onClick={() => mediaInputRef.current?.click()}
                                 className="px-2.5 py-1 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[11px] font-semibold text-[var(--brand-text)] hover:bg-[var(--brand-tint)]"
                               >
-                                Upload (max 20 MB)
+                                {t('builder.media.uploadBtn')}
                               </button>
                               <input
                                 ref={mediaInputRef}
@@ -2365,12 +2510,12 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                               />
                             </div>
                             <p className="text-[11px] font-mono-tabular text-[var(--text-ink-3)] truncate">
-                              {selectedElement.mediaName ?? 'Belum ada berkas terlampir'}
+                              {selectedElement.mediaName ?? t('builder.media.noFile')}
                             </p>
                             {uploadProgress !== null && (
                               <div className="space-y-1" role="progressbar" aria-valuenow={uploadProgress} aria-valuemin={0} aria-valuemax={100}>
                                 <div className="flex items-center justify-between text-[11px] text-[var(--text-ink-2)] font-medium">
-                                  <span className="truncate">{uploadFileName ?? 'Mengunggah berkas...'}</span>
+                                  <span className="truncate">{uploadFileName ?? t('builder.media.uploading')}</span>
                                   <span className="font-mono-tabular shrink-0">{uploadProgress}%</span>
                                 </div>
                                 <div className="h-1.5 w-full rounded-full bg-[var(--bg-surface-3)] overflow-hidden">
@@ -2393,14 +2538,14 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                             {selectedElement.type === 'image' && (
                               <div>
                                 <label className="block font-semibold text-[var(--text-ink-2)] mb-1">
-                                  Alt Text (required)
+                                  {t('builder.media.altTextRequired')}
                                 </label>
                                 <input
                                   value={selectedElement.altText ?? ''}
                                   onChange={(e) =>
                                     updateSelectedElement({ altText: e.target.value })
                                   }
-                                  placeholder="Describe this image for screen readers"
+                                  placeholder={t('builder.media.altTextPlaceholder')}
                                   className="w-full px-2.5 py-1.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs"
                                 />
                               </div>
@@ -2412,7 +2557,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                           <div className="space-y-2">
                             <div className="flex items-center justify-between">
                               <span className="font-semibold text-[var(--text-ink-2)]">
-                                Options & Correct Key
+                                {t('builder.mcq.optionsHeading')}
                               </span>
                               <button
                                 type="button"
@@ -2429,7 +2574,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                                 }
                                 className="text-[11px] font-semibold text-[var(--brand-text)] hover:underline"
                               >
-                                + Add option
+                                {t('builder.mcq.addOption')}
                               </button>
                             </div>
                             {(selectedElement.options ?? []).map((opt, idx) => (
@@ -2444,7 +2589,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                                       true
                                     )
                                   }
-                                  title="Mark as correct answer"
+                                  title={t('builder.mcq.markCorrect')}
                                   className="text-[var(--brand-text)]"
                                 />
                                 <input
@@ -2487,7 +2632,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                         {selectedElement.type === 'short_answer' && (
                           <div>
                             <label className="block font-semibold text-[var(--text-ink-2)] mb-1">
-                              Reference Answer Key
+                              {t('builder.field.referenceAnswerKey')}
                             </label>
                             <textarea
                               rows={3}
@@ -2506,7 +2651,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                           <div className="space-y-2.5">
                             <div>
                               <label className="block font-semibold text-[var(--text-ink-2)] mb-1">
-                                Sentence (use ___ for blanks)
+                                {t('builder.gapFill.sentenceLabel')}
                               </label>
                               <textarea
                                 rows={3}
@@ -2521,7 +2666,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                             </div>
                             <div>
                               <label className="block font-semibold text-[var(--text-ink-2)] mb-1">
-                                Correct Answers (comma separated)
+                                {t('builder.gapFill.answersLabel')}
                               </label>
                               <input
                                 value={(selectedElement.gapAnswers ?? []).join(', ')}
@@ -2541,7 +2686,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                         {selectedElement.type === 'sort_list' && (
                           <div>
                             <label className="block font-semibold text-[var(--text-ink-2)] mb-1">
-                              Correct Order (one item per line)
+                              {t('builder.sortList.orderLabel')}
                             </label>
                             <textarea
                               rows={4}
@@ -2563,7 +2708,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                           <div className="space-y-2">
                             <div className="flex items-center justify-between">
                               <span className="font-semibold text-[var(--text-ink-2)]">
-                                Matching Pairs
+                                {t('builder.pairMatch.heading')}
                               </span>
                               <button
                                 type="button"
@@ -2580,7 +2725,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                                 }
                                 className="text-[11px] font-semibold text-[var(--brand-text)] hover:underline"
                               >
-                                + Add pair
+                                {t('builder.pairMatch.addPair')}
                               </button>
                             </div>
                             {(selectedElement.pairs ?? []).map((pair, idx) => (
@@ -2595,7 +2740,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                                     copy[idx] = { ...copy[idx], left: e.target.value };
                                     updateSelectedElement({ pairs: copy });
                                   }}
-                                  placeholder="Left term"
+                                  placeholder={t('builder.pairMatch.leftPlaceholder')}
                                   className="w-full px-2.5 py-1 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs font-medium"
                                 />
                                 <input
@@ -2605,7 +2750,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                                     copy[idx] = { ...copy[idx], right: e.target.value };
                                     updateSelectedElement({ pairs: copy });
                                   }}
-                                  placeholder="Matching definition"
+                                  placeholder={t('builder.pairMatch.rightPlaceholder')}
                                   className="w-full px-2.5 py-1 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs"
                                 />
                               </div>
@@ -2616,7 +2761,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                         {selectedElement.type === 'writing' && (
                           <div>
                             <label className="block font-semibold text-[var(--text-ink-2)] mb-1">
-                              Minimum Word Count
+                              {t('builder.field.minWordCount')}
                             </label>
                             <input
                               type="number"
@@ -2636,7 +2781,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                           <div className="space-y-2">
                             <div className="flex items-center justify-between">
                               <span className="font-semibold text-[var(--text-ink-2)]">
-                                Walkthrough Steps
+                                {t('builder.explainer.heading')}
                               </span>
                               <button
                                 type="button"
@@ -2656,7 +2801,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                                 }
                                 className="text-[11px] font-semibold text-[var(--brand-text)] hover:underline"
                               >
-                                + Add step
+                                {t('builder.explainer.addStep')}
                               </button>
                             </div>
                             {(selectedElement.explainerSteps ?? []).map((st, idx) => (
@@ -2699,7 +2844,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                       <>
                         <div className="space-y-2">
                           <label className="block font-semibold text-[var(--text-ink-2)]">
-                            Column Width
+                            {t('builder.layout.columnWidth')}
                           </label>
                           <div className="grid grid-cols-2 gap-2">
                             <button
@@ -2714,8 +2859,8 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                               }`}
                             >
                               <RectangleHorizontal className="w-4 h-4" />
-                              <p className="font-semibold text-[11.5px]">Full Width</p>
-                              <p className="text-[10px] opacity-75">1-column row</p>
+                              <p className="font-semibold text-[11.5px]">{t('builder.layout.fullWidth')}</p>
+                              <p className="text-[10px] opacity-75">{t('builder.layout.oneColHint')}</p>
                             </button>
                             <button
                               type="button"
@@ -2729,15 +2874,15 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                               }`}
                             >
                               <Columns2 className="w-4 h-4" />
-                              <p className="font-semibold text-[11.5px]">Half Width</p>
-                              <p className="text-[10px] opacity-75">Pairs in 2-col row</p>
+                              <p className="font-semibold text-[11.5px]">{t('builder.layout.halfWidth')}</p>
+                              <p className="text-[10px] opacity-75">{t('builder.layout.twoColHint')}</p>
                             </button>
                           </div>
                         </div>
 
                         <div>
                           <label className="block font-semibold text-[var(--text-ink-2)] mb-1">
-                            Suggested Pacing (minutes)
+                            {t('builder.layout.pacingLabel')}
                           </label>
                           <input
                             type="number"
@@ -2751,12 +2896,12 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                             className="w-28 px-3 py-2 rounded-xl border border-[var(--border-subtle)] text-xs font-mono-tabular"
                           />
                           <p className="text-[11px] text-[var(--text-ink-3)] mt-1">
-                            Shown as an informal guide only — never locks students out.
+                            {t('builder.layout.pacingHint')}
                           </p>
                         </div>
 
                         <div className="pt-2 border-t border-[var(--border-subtle)] space-y-2">
-                          <p className="font-semibold text-[var(--text-ink-2)]">Position</p>
+                          <p className="font-semibold text-[var(--text-ink-2)]">{t('builder.layout.position')}</p>
                           <div className="grid grid-cols-2 gap-2">
                             <button
                               type="button"
@@ -2764,7 +2909,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                               className="py-2 px-3 rounded-xl border border-[var(--border-subtle)] hover:bg-[var(--bg-surface-2)] text-xs font-semibold text-[var(--text-ink-2)] inline-flex items-center justify-center gap-1.5"
                             >
                               <ArrowUp className="w-3.5 h-3.5" />
-                              Move Up
+                              {t('builder.block.moveUp')}
                             </button>
                             <button
                               type="button"
@@ -2772,7 +2917,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                               className="py-2 px-3 rounded-xl border border-[var(--border-subtle)] hover:bg-[var(--bg-surface-2)] text-xs font-semibold text-[var(--text-ink-2)] inline-flex items-center justify-center gap-1.5"
                             >
                               <ArrowDown className="w-3.5 h-3.5" />
-                              Move Down
+                              {t('builder.block.moveDown')}
                             </button>
                           </div>
                         </div>
@@ -2784,7 +2929,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                       <>
                         <div>
                           <label className="block font-semibold text-[var(--text-ink-2)] mb-1">
-                            Points Value
+                            {t('builder.grading.pointsValue')}
                           </label>
                           <input
                             type="number"
@@ -2801,7 +2946,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
 
                         <div>
                           <label className="block font-semibold text-[var(--text-ink-2)] mb-1">
-                            Post-Review Explanation
+                            {t('builder.grading.explanationLabel')}
                           </label>
                           <textarea
                             rows={4}
@@ -2809,7 +2954,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                             onChange={(e) =>
                               updateSelectedElement({ explanation: e.target.value })
                             }
-                            placeholder="Explain why the answer is right so students learn from feedback..."
+                            placeholder={t('builder.grading.explanationPlaceholder')}
                             className="w-full px-3 py-2 rounded-xl border border-[var(--border-subtle)] text-xs leading-relaxed"
                           />
                         </div>
@@ -2818,7 +2963,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                           <div className="p-3 rounded-2xl bg-[var(--semantic-danger-tint)] border border-[var(--semantic-danger)]/30 space-y-1.5">
                             <p className="font-semibold text-[var(--semantic-danger)] flex items-center gap-1.5">
                               <AlertTriangle className="w-3.5 h-3.5" />
-                              Pre-Publish Blockers
+                              {t('builder.grading.blockersHeading')}
                             </p>
                             {selectedBlockIssues.map((issue, idx) => (
                               <p key={idx} className="text-[11px] text-[var(--semantic-danger)]">
@@ -2836,37 +2981,37 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                 <div className="flex-1 overflow-y-auto p-4 space-y-5 text-xs">
                   <div className="pb-3 border-b border-[var(--border-subtle)]">
                     <p className="text-xs font-bold text-[var(--text-ink)]">
-                      {targetBadgeLabel} Settings
+                      {t('builder.pageSettings.title', { target: targetBadgeLabel })}
                     </p>
                     <p className="text-[11px] text-[var(--text-ink-3)] mt-0.5">
-                      Click any block on the canvas to customize it, or adjust page details here.
+                      {t('builder.pageSettings.subtitle')}
                     </p>
                   </div>
 
                   <div className="grid grid-cols-3 gap-2">
                     <div className="p-2.5 rounded-2xl bg-[var(--bg-canvas)] text-center">
-                      <p className="text-[10px] text-[var(--text-ink-3)]">Blocks</p>
+                      <p className="text-[10px] text-[var(--text-ink-3)]">{t('builder.pageSettings.blocks')}</p>
                       <p className="text-sm font-bold font-mono-tabular text-[var(--text-ink)] mt-0.5">
                         {currentElements.length}
                       </p>
                     </div>
                     <div className="p-2.5 rounded-2xl bg-[var(--bg-canvas)] text-center">
-                      <p className="text-[10px] text-[var(--text-ink-3)]">Points</p>
+                      <p className="text-[10px] text-[var(--text-ink-3)]">{t('builder.pageSettings.points')}</p>
                       <p className="text-sm font-bold font-mono-tabular text-[var(--brand-text)] mt-0.5">
                         {totalPoints}
                       </p>
                     </div>
                     <div className="p-2.5 rounded-2xl bg-[var(--bg-canvas)] text-center">
-                      <p className="text-[10px] text-[var(--text-ink-3)]">Est. Time</p>
+                      <p className="text-[10px] text-[var(--text-ink-3)]">{t('builder.pageSettings.estTime')}</p>
                       <p className="text-sm font-bold font-mono-tabular text-[var(--text-ink)] mt-0.5">
-                        {totalMinutes}m
+                        {t('builder.pageSettings.minutesShort', { count: totalMinutes })}
                       </p>
                     </div>
                   </div>
 
                   <div>
                     <label className="block font-semibold text-[var(--text-ink-2)] mb-1">
-                      Title
+                      {t('builder.field.title')}
                     </label>
                     <input
                       value={currentTitle}
@@ -2880,7 +3025,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                       <div className="grid grid-cols-2 gap-2">
                         <div>
                           <label className="block font-semibold text-[var(--text-ink-2)] mb-1">
-                            Week
+                            {t('builder.pageSettings.week')}
                           </label>
                           <input
                             type="number"
@@ -2896,7 +3041,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                         </div>
                         <div>
                           <label className="block font-semibold text-[var(--text-ink-2)] mb-1">
-                            Duration
+                            {t('builder.pageSettings.duration')}
                           </label>
                           <input
                             value={lesson.duration}
@@ -2911,7 +3056,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                       </div>
                       <div>
                         <label className="block font-semibold text-[var(--text-ink-2)] mb-1">
-                          Topic
+                          {t('builder.pageSettings.topic')}
                         </label>
                         <input
                           value={lesson.topic}
@@ -2931,7 +3076,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                       <div className="grid grid-cols-2 gap-2">
                         <div>
                           <label className="block font-semibold text-[var(--text-ink-2)] mb-1">
-                            Due Date
+                            {t('builder.pageSettings.dueDate')}
                           </label>
                           <input
                             type="date"
@@ -2946,7 +3091,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                         </div>
                         <div>
                           <label className="block font-semibold text-[var(--text-ink-2)] mb-1">
-                            Due Time
+                            {t('builder.pageSettings.dueTime')}
                           </label>
                           <input
                             value={assignment.dueTime}
@@ -2961,7 +3106,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                       </div>
                       <div>
                         <label className="block font-semibold text-[var(--text-ink-2)] mb-1">
-                          Total Points
+                          {t('builder.pageSettings.totalPoints')}
                         </label>
                         <input
                           type="number"
@@ -2985,7 +3130,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                       className="w-full py-2 px-3 rounded-xl border border-[var(--border-subtle)] hover:bg-[var(--bg-surface-2)] text-xs font-semibold text-[var(--text-ink-2)] inline-flex items-center justify-center gap-1.5"
                     >
                       <FileText className="w-3.5 h-3.5 text-[var(--brand-text)]" />
-                      Import Text / Questions
+                      {t('builder.pageSettings.importBtn')}
                     </button>
                   </div>
                 </div>
@@ -3002,11 +3147,11 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
         <div className="fixed inset-0 top-[var(--impersonation-bar-h)] z-50 bg-[var(--scrim)] backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-[var(--bg-surface)] rounded-[24px] shadow-2xl max-w-lg w-full overflow-hidden">
             <div className="px-5 py-4 border-b border-[var(--border-subtle)] flex items-center justify-between">
-              <h3 className="text-sm font-bold text-[var(--text-ink)]">Pemeriksaan Sebelum Terbit</h3>
+              <h3 className="text-sm font-bold text-[var(--text-ink)]">{t('builder.prePublish.title')}</h3>
               <button
                 type="button"
                 onClick={() => setShowPrePublish(false)}
-                aria-label="Tutup pemeriksaan sebelum terbit"
+                aria-label={t('builder.prePublish.closeAria')}
                 className="w-8 h-8 rounded-full bg-[var(--bg-canvas)] hover:bg-[var(--border-strong)]/70 flex items-center justify-center text-[var(--text-ink-3)]"
               >
                 <X className="w-4 h-4" />
@@ -3015,12 +3160,12 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
             <div className="p-5 space-y-4 max-h-[60vh] overflow-y-auto text-xs">
               <div className="space-y-2">
                 <p className="font-semibold text-[var(--semantic-danger)]">
-                  Wajib diperbaiki ({prePublishReport.mustFix.length})
+                  {t('builder.prePublish.mustFixHeading', { count: prePublishReport.mustFix.length })}
                 </p>
                 {prePublishReport.mustFix.length === 0 ? (
                   <p className="text-[var(--semantic-success)] flex items-center gap-1.5 font-medium">
                     <CheckCircle2 className="w-4 h-4 text-[var(--semantic-success)]" />
-                    Semua pemeriksaan wajib lolos dan siap diterbitkan untuk mahasiswa.
+                    {t('builder.prePublish.allPassed')}
                   </p>
                 ) : (
                   prePublishReport.mustFix.map((m, idx) => (
@@ -3042,7 +3187,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                         }}
                         className="shrink-0 px-2.5 py-1 rounded-full bg-[var(--bg-surface)] border border-[var(--semantic-danger)]/40 text-[11px] font-semibold text-[var(--semantic-danger)] hover:bg-[var(--bg-surface-2)]"
                       >
-                        Lompat ke blok
+                        {t('builder.prePublish.jumpToBlock')}
                       </button>
                     </div>
                   ))
@@ -3051,10 +3196,10 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
 
               <div className="space-y-2">
                 <p className="font-semibold text-[var(--semantic-warning)]">
-                  Saran tambahan ({prePublishReport.suggestions.length})
+                  {t('builder.prePublish.suggestionsHeading', { count: prePublishReport.suggestions.length })}
                 </p>
                 {prePublishReport.suggestions.length === 0 ? (
-                  <p className="text-[var(--text-ink-3)]">Semua panduan durasi dan penjelasan sudah lengkap.</p>
+                  <p className="text-[var(--text-ink-3)]">{t('builder.prePublish.noSuggestions')}</p>
                 ) : (
                   prePublishReport.suggestions.map((s, idx) => (
                     <div
@@ -3075,7 +3220,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                         }}
                         className="shrink-0 px-2.5 py-1 rounded-full bg-[var(--bg-surface)] border border-[var(--semantic-warning)]/40 text-[11px] font-semibold text-[var(--semantic-warning)] hover:bg-[var(--bg-surface-2)]"
                       >
-                        Lompat ke blok
+                        {t('builder.prePublish.jumpToBlock')}
                       </button>
                     </div>
                   ))
@@ -3085,8 +3230,8 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
             <div className="px-5 py-3.5 border-t border-[var(--border-subtle)] bg-[var(--bg-surface-2)] flex flex-wrap items-center justify-between gap-2">
               <p className="text-[11px] text-[var(--text-ink-2)]">
                 {prePublishReport.mustFix.length > 0
-                  ? `Terbitkan dinonaktifkan karena masih ada ${prePublishReport.mustFix.length} masalah wajib diperbaiki.`
-                  : 'Semua persyaratan terpenuhi dan siap diterbitkan.'}
+                  ? t('builder.prePublish.disabledHint', { count: prePublishReport.mustFix.length })
+                  : t('builder.prePublish.readyHint')}
               </p>
               <button
                 type="button"
@@ -3095,7 +3240,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                 className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full bg-[var(--semantic-success-solid)] text-[var(--on-success-solid)] text-xs font-semibold disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 <Play className="w-3.5 h-3.5" aria-hidden="true" />
-                Terbitkan
+                {t('builder.toolbar.publish')}
               </button>
             </div>
           </div>
@@ -3109,7 +3254,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
         <div className="fixed inset-0 top-[var(--impersonation-bar-h)] z-50 bg-[var(--scrim)] backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-[var(--bg-surface)] rounded-[24px] shadow-2xl max-w-md w-full overflow-hidden">
             <div className="px-5 py-4 border-b border-[var(--border-subtle)] flex items-center justify-between">
-              <h3 className="text-sm font-bold text-[var(--text-ink)]">Version History</h3>
+              <h3 className="text-sm font-bold text-[var(--text-ink)]">{t('builder.versions.title')}</h3>
               <button
                 type="button"
                 onClick={() => setShowVersions(false)}
@@ -3121,7 +3266,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
             <div className="p-4 space-y-2 max-h-[60vh] overflow-y-auto text-xs">
               {versions.length === 0 ? (
                 <p className="text-[var(--text-ink-3)] text-center py-8">
-                  Click Save in the toolbar to create a version snapshot.
+                  {t('builder.versions.empty')}
                 </p>
               ) : (
                 versions.map((ver) => (
@@ -3132,7 +3277,8 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                     <div className="min-w-0">
                       <p className="font-semibold text-[var(--text-ink)] truncate">{ver.label}</p>
                       <p className="text-[11px] font-mono-tabular text-[var(--text-ink-3)] mt-0.5">
-                        {ver.savedAt} · {ver.elements.length} blocks
+                        {ISO_TIMESTAMP_RE.test(ver.savedAt) ? formatDateTime(ver.savedAt) : ver.savedAt} ·{' '}
+                        {t('builder.blockCount', { count: ver.elements.length })}
                       </p>
                     </div>
                     <button
@@ -3140,7 +3286,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                       onClick={() => handleRestoreVersion(ver.id)}
                       className="px-3 py-1.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs font-semibold text-[var(--brand-text)] hover:bg-[var(--brand-tint)] shrink-0"
                     >
-                      Restore
+                      {t('files.action.restore')}
                     </button>
                   </div>
                 ))
@@ -3157,7 +3303,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
         <div className="fixed inset-0 top-[var(--impersonation-bar-h)] z-50 bg-[var(--scrim)] backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-[var(--bg-surface)] rounded-[24px] shadow-2xl max-w-lg w-full overflow-hidden">
             <div className="px-5 py-4 border-b border-[var(--border-subtle)] flex items-center justify-between">
-              <h3 className="text-sm font-bold text-[var(--text-ink)]">Import from Notes</h3>
+              <h3 className="text-sm font-bold text-[var(--text-ink)]">{t('builder.palette.importNotes')}</h3>
               <button
                 type="button"
                 onClick={() => setShowImport(false)}
@@ -3168,7 +3314,14 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
             </div>
             <div className="p-5 space-y-3 text-xs">
               <p className="text-[var(--text-ink-3)]">
-                Paste Markdown/text headings (e.g. <code className="px-1 py-0.5 bg-[var(--bg-surface-3)] rounded font-mono"># Topic</code>) and paragraphs, or upload a <code className="px-1 py-0.5 bg-[var(--bg-surface-3)] rounded font-mono">.txt</code>/<code className="px-1 py-0.5 bg-[var(--bg-surface-3)] rounded font-mono">.md</code> file (max 1 MiB).
+                {t('builder.import.hintBeforeHeading')}{' '}
+                <code className="px-1 py-0.5 bg-[var(--bg-surface-3)] rounded font-mono">
+                  {t('builder.import.headingExample')}
+                </code>
+                {t('builder.import.hintBetween')}{' '}
+                <code className="px-1 py-0.5 bg-[var(--bg-surface-3)] rounded font-mono">.txt</code>/
+                <code className="px-1 py-0.5 bg-[var(--bg-surface-3)] rounded font-mono">.md</code>{' '}
+                {t('builder.import.hintAfter')}
               </p>
               <input
                 type="file"
@@ -3184,7 +3337,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                 rows={7}
                 value={importDocText}
                 onChange={(e) => setImportDocText(e.target.value)}
-                placeholder={'# Week 1 Topic\nKey passage or overview...'}
+                placeholder={t('builder.import.placeholder')}
                 className="w-full px-3 py-2.5 rounded-2xl border border-[var(--border-subtle)] text-xs"
               />
               <div className="flex justify-end gap-2 pt-1">
@@ -3193,14 +3346,14 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                   onClick={() => setShowImport(false)}
                   className="px-4 py-2 rounded-full border border-[var(--border-subtle)] text-xs font-semibold text-[var(--text-ink-2)]"
                 >
-                  Cancel
+                  {t('common.cancel')}
                 </button>
                 <button
                   type="button"
                   onClick={handleImportDocument}
                   className="px-4 py-2 rounded-full bg-[var(--brand-action)] text-white text-xs font-semibold hover:bg-[var(--brand-action-hover)]"
                 >
-                  Convert to Blocks
+                  {t('builder.import.convertBtn')}
                 </button>
               </div>
             </div>
@@ -3225,10 +3378,10 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                     id="builder-conflict-title"
                     className="text-base font-semibold text-[var(--text-ink)]"
                   >
-                    Activity Conflict (409)
+                    {t('builder.conflict409.title')}
                   </h2>
                   <p className="text-xs text-[var(--text-ink-2)] mt-0.5">
-                    This session changed on the server while you were editing. Choose how to resolve it.
+                    {t('builder.conflict409.description')}
                   </p>
                 </div>
                 <button
@@ -3236,7 +3389,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                   onClick={() => setConflictInfo(null)}
                   className="px-2 py-1 rounded-lg text-xs text-[var(--text-ink-3)] hover:bg-[var(--bg-surface-2)]"
                 >
-                  Close
+                  {t('common.close')}
                 </button>
               </div>
 
@@ -3244,12 +3397,12 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                 {conflictInfo.merged && (!conflictInfo.conflicts || conflictInfo.conflicts.length === 0) ? (
                   <div className="rounded-xl border border-[var(--semantic-success)]/35 bg-[var(--semantic-success-tint)] p-3.5 space-y-2">
                     <p className="text-xs font-semibold text-[var(--text-ink)]">
-                      Clean merge available ({conflictInfo.merged.length} blocks)
+                      {t('builder.conflict409.cleanMerge', { count: conflictInfo.merged.length })}
                     </p>
                     <ul className="text-xs text-[var(--text-ink-2)] space-y-1 max-h-48 overflow-y-auto">
                       {conflictInfo.merged.map((el, idx) => (
                         <li key={el.id || idx} className="font-mono">
-                          {idx + 1}. {el.title || el.type} ({el.id})
+                          {idx + 1}. {el.title || t(ELEMENT_TYPE_LABEL_KEYS[el.type])} ({el.id})
                         </li>
                       ))}
                     </ul>
@@ -3257,12 +3410,14 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                 ) : (
                   <div className="space-y-2.5">
                     <p className="text-xs font-semibold text-[var(--text-ink)]">
-                      Conflicts ({conflictInfo.conflicts?.length ?? 0})
+                      {t('builder.conflict409.conflictsHeading', {
+                        count: conflictInfo.conflicts?.length ?? 0,
+                      })}
                     </p>
                     {(conflictInfo.conflicts ?? []).map((c, idx) => {
                       const formatVal = (val: unknown) => {
-                        if (val === undefined) return '(deleted)';
-                        if (typeof val === 'string') return val || '(empty)';
+                        if (val === undefined) return t('builder.conflict409.deletedValue');
+                        if (typeof val === 'string') return val || t('builder.conflict409.emptyValue');
                         return JSON.stringify(val);
                       };
                       return (
@@ -3271,13 +3426,15 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                           className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-2)]/60 p-3 space-y-1.5 text-xs"
                         >
                           <div className="font-semibold text-[var(--text-ink)]">
-                            Block <span className="font-mono">{c.elementId}</span> · field{' '}
+                            {t('builder.conflict409.blockPrefix')}{' '}
+                            <span className="font-mono">{c.elementId}</span> ·{' '}
+                            {t('builder.conflict409.fieldPrefix')}{' '}
                             <span className="font-mono">{c.field}</span>
                           </div>
                           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                             <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-2">
                               <div className="text-[11px] font-semibold text-[var(--brand-text)] mb-0.5">
-                                Yours
+                                {t('builder.conflict409.yours')}
                               </div>
                               <div className="text-[var(--text-ink-2)] break-words whitespace-pre-wrap">
                                 {formatVal(c.incoming)}
@@ -3285,7 +3442,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                             </div>
                             <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-2">
                               <div className="text-[11px] font-semibold text-[var(--semantic-info)] mb-0.5">
-                                Server
+                                {t('builder.conflict409.server')}
                               </div>
                               <div className="text-[var(--text-ink-2)] break-words whitespace-pre-wrap">
                                 {formatVal(c.current)}
@@ -3317,11 +3474,11 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                     setSaveStatus('saved');
                     setAutosaveError(null);
                     clearLocalDraft();
-                    pushToast('Loaded latest server version.', 'info');
+                    pushToast(t('builder.conflict409.toastTakeServer'), 'info');
                   }}
                   className="px-3.5 py-2 rounded-xl text-xs font-semibold border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-[var(--text-ink)] hover:bg-[var(--bg-surface-3)]"
                 >
-                  Take server
+                  {t('builder.conflict409.takeServer')}
                 </button>
                 <button
                   type="button"
@@ -3334,11 +3491,11 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                       revision: serverRev,
                       elements: serverElements,
                     });
-                    pushToast('Kept your version and saved.', 'success');
+                    pushToast(t('builder.conflict409.toastKeepMine'), 'success');
                   }}
                   className="px-3.5 py-2 rounded-xl text-xs font-semibold border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)]"
                 >
-                  Keep mine
+                  {t('builder.conflict409.keepMine')}
                 </button>
                 {conflictInfo.merged && (
                   <button
@@ -3352,11 +3509,11 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                         revision: serverRev,
                         elements: serverElements,
                       });
-                      pushToast('Accepted merged result and saved.', 'success');
+                      pushToast(t('builder.conflict409.toastAcceptMerged'), 'success');
                     }}
                     className="btn-brand px-3.5 py-2 rounded-xl text-xs font-semibold"
                   >
-                    Accept merged
+                    {t('builder.conflict409.acceptMerged')}
                   </button>
                 )}
               </div>
@@ -3365,8 +3522,8 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
         ) : (
           <ConflictDialog
             open={Boolean(conflictInfo)}
-            title="Aktivitas diubah di sesi atau tab lain"
-            description="Terdapat perubahan berbeda antara draf Anda dan versi terbaru di server. Pilih perubahan yang ingin dipertahankan."
+            title={t('builder.conflictDialog.title')}
+            description={t('builder.conflictDialog.description')}
             fields={(() => {
               const ids = Array.from(
                 new Set([
@@ -3379,10 +3536,13 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                 const baseEl = conflictInfo.base.find((e) => e.id === id);
                 const yoursEl = conflictInfo.yours.find((e) => e.id === id);
                 const theirsEl = conflictInfo.theirs.find((e) => e.id === id);
-                const blockName = yoursEl?.title ?? theirsEl?.title ?? `Blok ${idx + 1}`;
+                const blockName =
+                  yoursEl?.title ??
+                  theirsEl?.title ??
+                  t('builder.conflictDialog.blockFallback', { index: idx + 1 });
                 result.push({
                   id: `${id}::instruction`,
-                  label: `${blockName} (Instruksi)`,
+                  label: t('builder.conflictDialog.instructionField', { block: blockName }),
                   base: baseEl?.instruction ?? '',
                   yours: yoursEl?.instruction ?? '',
                   theirs: theirsEl?.instruction ?? '',
@@ -3390,7 +3550,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                 if ((yoursEl?.title ?? '') !== (theirsEl?.title ?? '')) {
                   result.push({
                     id: `${id}::title`,
-                    label: `${blockName} (Judul)`,
+                    label: t('builder.conflictDialog.titleField', { block: blockName }),
                     base: baseEl?.title ?? '',
                     yours: yoursEl?.title ?? '',
                     theirs: theirsEl?.title ?? '',
@@ -3408,7 +3568,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
               }));
               setConflictInfo(null);
               await saveElements(merged, 'Hasil penggabungan konflik');
-              pushToast('Perubahan berhasil digabungkan dan disimpan.', 'success');
+              pushToast(t('builder.conflictDialog.toastMerged'), 'success');
             }}
           />
         ))}
