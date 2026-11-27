@@ -12,7 +12,8 @@ export interface BuilderElementLike {
   [key: string]: unknown;
 }
 
-export interface PublishIssue { elementId: string; title: string; issue: string }
+/** `code` is the stable machine id for UI translation; `issue` remains the English server text. */
+export interface PublishIssue { elementId: string; title: string; issue: string; code: string }
 
 const BUILDER_TEXT_FIELD_LIMITS: ReadonlyArray<readonly [string, number]> = [
   ['id', 200],
@@ -121,18 +122,18 @@ export function checkPublishIssues(elements: BuilderElementLike[]) {
   for (const el of elements) {
     const elementId = String(el.id ?? '');
     const title = String(el.title ?? 'Untitled');
-    const add = (issue: string) => mustFix.push({ elementId, title, issue });
-    if (['text', 'short_answer', 'long_answer', 'writing', 'reflection', 'passage'].includes(String(el.type)) && !String(el.instruction ?? el.bodyText ?? el.passageText ?? '').trim()) add('Required text is empty.');
-    if (el.type === 'image' && !String(el.altText ?? '').trim()) add('Missing alt text on image block.');
-    if (['image', 'audio', 'video', 'file'].includes(String(el.type)) && !el.mediaUrl && !el.mediaName) add(`Missing ${el.type} media file.`);
+    const add = (code: string, issue: string) => mustFix.push({ elementId, title, issue, code });
+    if (['text', 'short_answer', 'long_answer', 'writing', 'reflection', 'passage'].includes(String(el.type)) && !String(el.instruction ?? el.bodyText ?? el.passageText ?? '').trim()) add('requiredTextEmpty', 'Required text is empty.');
+    if (el.type === 'image' && !String(el.altText ?? '').trim()) add('imageAltMissing', 'Missing alt text on image block.');
+    if (['image', 'audio', 'video', 'file'].includes(String(el.type)) && !el.mediaUrl && !el.mediaName) add('mediaMissing', `Missing ${el.type} media file.`);
     if (typeof el.linkUrl === 'string' && el.linkUrl.trim() !== '' && !isSafeBuilderUrl(el.linkUrl)) {
-      add('Link URL must be a valid http(s) or app-relative URL.');
+      add('linkUrlInvalid', 'Link URL must be a valid http(s) or app-relative URL.');
     }
     if (typeof el.mediaUrl === 'string' && el.mediaUrl.trim() !== '' && !isSafeBuilderUrl(el.mediaUrl)) {
-      add('Media URL must be a valid http(s) or app-relative URL.');
+      add('mediaUrlInvalid', 'Media URL must be a valid http(s) or app-relative URL.');
     }
-    if (el.type === 'mcq' && (!Array.isArray(el.options) || !el.options.length || !Number.isInteger(el.correctOptionIndex))) add('Multiple choice block needs a correct answer.');
-    if (el.type === 'video' && !String(el.captions ?? '').trim()) warnings.push({ elementId, title, issue: 'Add captions for this video.' });
+    if (el.type === 'mcq' && (!Array.isArray(el.options) || !el.options.length || !Number.isInteger(el.correctOptionIndex))) add('mcqAnswerMissing', 'Multiple choice block needs a correct answer.');
+    if (el.type === 'video' && !String(el.captions ?? '').trim()) warnings.push({ elementId, title, issue: 'Add captions for this video.', code: 'videoCaptionsSuggested' });
   }
   return { mustFix, warnings };
 }

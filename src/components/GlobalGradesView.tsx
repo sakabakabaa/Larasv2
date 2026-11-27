@@ -1,6 +1,7 @@
 import React from 'react';
 import { ArrowRight, CheckCircle2, ClipboardCheck, GraduationCap } from 'lucide-react';
 import { useLMS } from '../context/LMSContext';
+import { useT } from '../i18n';
 import { percentToLetter } from '../utils/formatters';
 import { EmptyState, ForbiddenState } from './states';
 
@@ -14,6 +15,7 @@ export const GlobalGradesView: React.FC = () => {
     getNeedsGradingQueue,
     navigate,
   } = useLMS();
+  const t = useT();
 
   if (role === 'admin') {
     return (
@@ -36,15 +38,15 @@ export const GlobalGradesView: React.FC = () => {
       <header className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
           <p className="text-xs font-medium uppercase tracking-wider text-[var(--text-ink-3)]">
-            Ganjil 2026/2027
+            {t('grades.term')}
           </p>
           <h1 className="text-2xl font-semibold tracking-tight text-[var(--text-ink)] mt-1">
-            {role === 'dosen' ? 'Rekap Nilai Semua Kelas' : 'Nilai & Umpan Balik Anda'}
+            {role === 'dosen' ? t('grades.titleAll') : t('grades.titleMine')}
           </h1>
         </div>
         {role === 'mahasiswa' && overallAvg !== null && (
           <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl px-4 py-2.5 text-right">
-            <p className="text-[11px] uppercase tracking-wider text-[var(--text-ink-3)]">Rata-Rata Resmi</p>
+            <p className="text-[11px] uppercase tracking-wider text-[var(--text-ink-3)]">{t('grades.officialAvg')}</p>
             <p className="text-xl font-mono font-semibold text-[var(--text-ink)] tabular-nums">
               {overallAvg}% ({percentToLetter(overallAvg)})
             </p>
@@ -54,11 +56,11 @@ export const GlobalGradesView: React.FC = () => {
 
       {courses.length === 0 ? (
         <EmptyState
-          title="Belum ada data nilai"
-          description="Nilai yang sudah diterbitkan oleh dosen pengampu akan muncul di ringkasan ini."
+          title={t('grades.emptyTitle')}
+          description={t('grades.emptyDescription')}
           icon={GraduationCap}
           action={{
-            label: 'Lihat Kelas',
+            label: t('grades.viewCourses'),
             onClick: () => navigate({ view: 'kelas' }),
           }}
         />
@@ -97,12 +99,12 @@ export const GlobalGradesView: React.FC = () => {
                     <h2 className="text-base font-semibold text-[var(--text-ink)] truncate">{course.title}</h2>
                     {role === 'mahasiswa' && unreadFeedback > 0 && (
                       <p className="text-xs text-[var(--brand-text)] font-medium mt-0.5">
-                        {unreadFeedback} catatan umpan balik belum dibaca
+                        {t('grades.unreadFeedback', { count: unreadFeedback })}
                       </p>
                     )}
                     {role === 'mahasiswa' && myHiddenGraded && (
                       <p className="text-xs text-[var(--text-ink-3)] mt-0.5">
-                        Nilai baru sedang menunggu rilis dosen
+                        {t('grades.awaitingRelease')}
                       </p>
                     )}
                   </div>
@@ -115,7 +117,7 @@ export const GlobalGradesView: React.FC = () => {
                         {avg !== null ? `${avg}%` : '-'}
                       </p>
                       <p className="text-xs text-[var(--text-ink-3)]">
-                        {avg !== null ? percentToLetter(avg) : 'Tersembunyi hingga dirilis'}
+                        {avg !== null ? percentToLetter(avg) : t('courseGrades.hiddenUntilReleased')}
                       </p>
                     </div>
                     <ArrowRight className="w-4 h-4 text-[var(--text-ink-3)]" />
@@ -132,12 +134,12 @@ export const GlobalGradesView: React.FC = () => {
                         className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-[var(--semantic-warning-tint)] text-[var(--semantic-warning)] border border-[var(--semantic-warning)]/30/80 hover:bg-[var(--semantic-warning-tint)] whitespace-nowrap"
                       >
                         <ClipboardCheck className="w-3.5 h-3.5" />
-                        Nilai ({queueCount})
+                        {t('grades.gradeCount', { count: queueCount })}
                       </button>
                     ) : (
                       <span className="inline-flex items-center gap-1 text-xs font-medium text-[var(--semantic-success)]">
                         <CheckCircle2 className="w-4 h-4" />
-                        Selesai dinilai
+                        {t('tugas.graded')}
                       </span>
                     )}
                     <ArrowRight className="w-4 h-4 text-[var(--text-ink-3)]" />

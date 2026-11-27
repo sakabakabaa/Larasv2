@@ -67,7 +67,8 @@ import {
 } from '../utils/formatters';
 import { EmptyState, ErrorState, ForbiddenState } from './states';
 import { MarkedAnswerScript } from './grading/MarkedAnswerScript';
-import { GradingInspector, GradingInspectorTab } from './grading/GradingInspector';
+import { GradingInspector, GradingInspectorTab, useGradingMessage } from './grading/GradingInspector';
+import { useT, type TKey } from '../i18n';
 import {
   BulkPublishModal,
   PaperExtractModal,
@@ -83,19 +84,19 @@ interface GradingQueueViewProps {
 
 type MobilePane = 'participants' | 'answer' | 'inspector';
 
-const FILTER_OPTIONS: Array<{ value: GradingQueueFilter; label: string }> = [
-  { value: 'all', label: 'Semua' },
-  { value: 'pending_ai', label: 'Menunggu AI' },
-  { value: 'ready_to_approve', label: 'Siap terbit' },
-  { value: 'graded', label: 'Dinilai' },
-  { value: 'late', label: 'Terlambat' },
-  { value: 'not_submitted', label: 'Belum kumpul' },
+const FILTER_OPTIONS: Array<{ value: GradingQueueFilter; labelKey: TKey }> = [
+  { value: 'all', labelKey: 'gradingQueue.filter.all' },
+  { value: 'pending_ai', labelKey: 'gradingQueue.filter.pendingAi' },
+  { value: 'ready_to_approve', labelKey: 'gradingQueue.filter.readyToApprove' },
+  { value: 'graded', labelKey: 'gradingQueue.filter.graded' },
+  { value: 'late', labelKey: 'gradingQueue.filter.late' },
+  { value: 'not_submitted', labelKey: 'gradingQueue.filter.notSubmitted' },
 ];
 
-const SEVERITY_LABEL: Record<AnnotationSeverity, string> = {
-  minor: 'Minor',
-  major: 'Mayor',
-  positive: 'Positif',
+const SEVERITY_LABEL_KEY: Record<AnnotationSeverity, TKey> = {
+  minor: 'aiReview.severity.minor',
+  major: 'aiReview.severity.major',
+  positive: 'aiReview.severity.positive',
 };
 
 function severityChipClass(severity?: AnnotationSeverity): string {
@@ -137,6 +138,8 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
     navigate,
     pushToast,
   } = useLMS();
+  const t = useT();
+  const localizeMessage = useGradingMessage();
 
   // Resolve initial course & assignment
   const initialSubObj = initialSubmissionId
@@ -414,7 +417,7 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
     if (decision.resubmitted) {
       setResubmittedNotice(true);
       pushToast(
-        'Mahasiswa mengirim revisi baru; editor penilaian direset ke pengumpulan terbaru.',
+        t('gradingQueue.toast.resubmitted'),
         'info'
       );
     } else {
@@ -522,7 +525,7 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
       return draftScoreValidation.error;
     }
     if (missingCriteriaCount > 0 && activeAssignment) {
-      return `Lengkapi seluruh ${activeAssignment.rubric.length} kriteria rubrik sebelum menerbitkan nilai.`;
+      return t('gradingQueue.completeRubric', { count: activeAssignment.rubric.length });
     }
     if (!publishScoreValidation.ok) {
       return publishScoreValidation.error;
@@ -537,6 +540,7 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
     missingCriteriaCount,
     publishScoreValidation,
     selectedReadiness,
+    t,
   ]);
 
   const currentFilteredIndex = useMemo(
@@ -577,13 +581,17 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
   const handleSaveDraft = useCallback(async (): Promise<boolean> => {
     if (!selectedSub || !activeAssignment || savingDraft || publishing) return false;
     if (!draftScoreValidation.ok) {
-      pushToast(draftScoreValidation.error ?? 'Periksa skor dan rubrik.', 'error');
+      pushToast(
+        draftScoreValidation.error ? localizeMessage(draftScoreValidation.error) : t('gradingQueue.checkScoreRubric'),
+        'error'
+      );
       return false;
     }
     if (releasedDraftBlocked) {
       pushToast(
-        publishDisabledReason ??
-          'Lengkapi syarat terbit sebelum mengubah nilai yang sudah diterbitkan.',
+        publishDisabledReason
+          ? localizeMessage(publishDisabledReason)
+          : t('gradingQueue.completeBeforeEdit'),
         'error'
       );
       return false;
@@ -606,8 +614,10 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
     gradeSubmission,
     publishDisabledReason,
     publishing,
+    localizeMessage,
     pushToast,
     releasedDraftBlocked,
+    t,
     rubricScores,
     savingDraft,
     score,
@@ -686,9 +696,9 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
       setInspectorTab('grade');
       setShowRightPanel(true);
       setFeedbackFocusSignal((n) => n + 1);
-      pushToast('Saran AI digabungkan ke kolom umpan balik.', 'info');
+      pushToast(t('gradingQueue.toast.aiMerged'), 'info');
     },
-    [pushToast]
+    [pushToast, t]
   );
 
   // Bound AI draft generation
@@ -702,11 +712,11 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
       if (data.submission) {
         applyUpdatedSubmission(data.submission);
       }
-      pushToast('Draf evaluasi AI berhasil dibuat. Tinjau temuan pada teks atau tab Draf AI.', 'success');
+      pushToast(t('gradingQueue.toast.aiDraftCreated'), 'success');
       setInspectorTab('ai_draft');
       setShowRightPanel(true);
     } catch (err) {
-      pushToast(err instanceof Error ? err.message : 'Gagal membuat draf evaluasi AI.', 'error');
+      pushToast(err instanceof Error ? err.message : t('gradingQueue.toast.aiDraftFailed'), 'error');
     } finally {
       setAiBusy(false);
     }
@@ -715,7 +725,7 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
   // Wave-of-3 bulk AI drafting
   const runBulkAiDraftWave = async (targets: Submission[], label: string) => {
     if (targets.length === 0) {
-      pushToast('Tidak ada pengumpulan yang perlu dibuatkan draf AI.', 'info');
+      pushToast(t('gradingQueue.toast.noAiTargets'), 'info');
       return;
     }
     const controller = new AbortController();
@@ -743,16 +753,16 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
     waveAbortRef.current = null;
     if (summary.cancelled) {
       pushToast(
-        `Pembuatan draf AI dihentikan (${summary.succeeded} selesai, ${summary.failed} gagal).`,
+        t('gradingQueue.toast.aiWaveCancelled', { done: summary.succeeded, failed: summary.failed }),
         'info'
       );
     } else if (summary.failed > 0) {
       pushToast(
-        `Draf AI selesai: ${summary.succeeded} berhasil, ${summary.failed} gagal.`,
+        t('gradingQueue.toast.aiWaveDone', { succeeded: summary.succeeded, failed: summary.failed }),
         'error'
       );
     } else {
-      pushToast(`Berhasil membuat ${summary.succeeded} draf evaluasi AI.`, 'success');
+      pushToast(t('gradingQueue.toast.aiWaveSuccess', { count: summary.succeeded }), 'success');
     }
   };
 
@@ -901,7 +911,7 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
     const res = await api.grading.getAttachmentDownload(selectedSub.id);
     setDownloadBusy(false);
     if (!res.ok) {
-      pushToast(res.error.message || 'Gagal menyiapkan unduhan lampiran.', 'error');
+      pushToast(res.error.message || t('gradingQueue.toast.downloadFailed'), 'error');
       return;
     }
     if (res.data.signedUrl) {
@@ -942,7 +952,7 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
     if (!selectedSub || !activeAssignment || !overrideReason.trim()) return;
     const check = validateNumericScore(overrideScore, activeAssignment.points, 'Skor override');
     if (!check.ok) {
-      pushToast(check.error ?? 'Skor override tidak valid.', 'error');
+      pushToast(check.error ?? t('gradingQueue.toast.overrideInvalid'), 'error');
       return;
     }
     const res = await overrideSubmissionGrade(selectedSub.id, overrideScore, overrideReason.trim());
@@ -1004,8 +1014,8 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
             <button
               type="button"
               onClick={() => setShowLeftPanel((v) => !v)}
-              title={showLeftPanel ? 'Sembunyikan daftar peserta' : 'Tampilkan daftar peserta'}
-              aria-label={showLeftPanel ? 'Sembunyikan daftar peserta' : 'Tampilkan daftar peserta'}
+              title={showLeftPanel ? t('gradingQueue.hideParticipants') : t('gradingQueue.showParticipants')}
+              aria-label={showLeftPanel ? t('gradingQueue.hideParticipants') : t('gradingQueue.showParticipants')}
               aria-pressed={showLeftPanel}
               className={`hidden lg:flex w-8 h-8 rounded-xl border items-center justify-center transition-colors shrink-0 ${
                 showLeftPanel
@@ -1017,7 +1027,7 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
             </button>
 
             <select
-              aria-label="Filter mata kuliah"
+              aria-label={t('gradingQueue.filterCourseAria')}
               value={courseFilter}
               onChange={(e) => {
                 const nextCourse = e.target.value;
@@ -1033,7 +1043,7 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
               }}
               className="h-8 px-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-semibold text-[var(--text-ink)] max-w-[136px] truncate"
             >
-              <option value="all">Semua Kelas</option>
+              <option value="all">{t('gradingQueue.allCourses')}</option>
               {courses.map((c) => (
                 <option key={c.id} value={c.id}>
                   {c.code} · {c.title}
@@ -1043,7 +1053,7 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
 
             {visibleAssignments.length > 0 && (
               <select
-                aria-label="Pilih tugas"
+                aria-label={t('gradingQueue.selectAssignmentAria')}
                 value={activeAssignment?.id ?? ''}
                 onChange={(e) => {
                   const nextAsgId = e.target.value;
@@ -1056,7 +1066,7 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
               >
                 {visibleAssignments.map((a) => (
                   <option key={a.id} value={a.id}>
-                    {a.title} ({a.points} poin)
+                    {t('gradingQueue.assignmentOption', { title: a.title, points: a.points })}
                   </option>
                 ))}
               </select>
@@ -1069,8 +1079,8 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
                   type="button"
                   disabled={currentFilteredIndex <= 0}
                   onClick={() => goToRelative(-1)}
-                  title="Peserta sebelumnya (K atau [)"
-                  aria-label="Peserta sebelumnya"
+                  title={t('gradingQueue.prevParticipant')}
+                  aria-label={t('gradingQueue.prevParticipantAria')}
                   className="px-1.5 h-full text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)] disabled:opacity-30 transition-colors"
                 >
                   <ChevronLeft className="w-3.5 h-3.5" />
@@ -1084,8 +1094,8 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
                     currentFilteredIndex < 0 || currentFilteredIndex >= filteredRows.length - 1
                   }
                   onClick={() => goToRelative(1)}
-                  title="Peserta berikutnya (J atau ])"
-                  aria-label="Peserta berikutnya"
+                  title={t('gradingQueue.nextParticipant')}
+                  aria-label={t('gradingQueue.nextParticipantAria')}
                   className="px-1.5 h-full text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)] disabled:opacity-30 transition-colors"
                 >
                   <ChevronRight className="w-3.5 h-3.5" />
@@ -1109,7 +1119,7 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
                       : 'bg-[var(--semantic-warning)]'
                   }`}
                 />
-                {savingDraft ? 'Menyimpan...' : 'Belum disimpan'}
+                {savingDraft ? t('common.saving') : t('gradingQueue.unsaved')}
               </span>
             )}
 
@@ -1119,8 +1129,8 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
                   type="button"
                   onClick={() => setShowInstructions((v) => !v)}
                   aria-pressed={showInstructions}
-                  title="Instruksi tugas"
-                  aria-label="Instruksi tugas"
+                  title={t('gradingQueue.instructionsAria')}
+                  aria-label={t('gradingQueue.instructionsAria')}
                   className={`w-8 h-8 rounded-xl border flex items-center justify-center transition-colors ${
                     showInstructions
                       ? 'bg-[var(--brand-tint)] border-[var(--brand-action)]/25 text-[var(--brand-text)]'
@@ -1138,17 +1148,17 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
                   onClick={() =>
                     void runBulkAiDraftWave(
                       submittedWithoutOrPendingAi,
-                      'Membuat Draf AI Semua Pengumpulan'
+                      t('gradingQueue.wave.generateAll')
                     )
                   }
-                  title={`Jalankan draf AI untuk ${submittedWithoutOrPendingAi.length} pengumpulan`}
-                  aria-label={`Jalankan draf AI untuk ${submittedWithoutOrPendingAi.length} pengumpulan`}
+                  title={t('gradingQueue.runAiDrafts', { count: submittedWithoutOrPendingAi.length })}
+                  aria-label={t('gradingQueue.runAiDrafts', { count: submittedWithoutOrPendingAi.length })}
                   className="relative w-8 h-8 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-ink-2)] hover:text-[var(--brand-text)] hover:bg-[var(--bg-surface-3)] disabled:opacity-40 flex items-center justify-center transition-colors"
                 >
                   <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
                   {staleDraftSubmissions.length > 0 && (
                     <span
-                      title={`${staleDraftSubmissions.length} draf AI kedaluwarsa`}
+                      title={t('gradingQueue.staleDraftsCount', { count: staleDraftSubmissions.length })}
                       className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-[var(--semantic-warning)] ring-2 ring-[var(--bg-surface-2)]"
                     />
                   )}
@@ -1157,8 +1167,8 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setPaperModalOpen(true)}
-                  title="Input lembar kertas (OCR)"
-                  aria-label="Input lembar kertas"
+                  title={t('gradingQueue.paperInputTitle')}
+                  aria-label={t('gradingQueue.paperInputAria')}
                   className="w-8 h-8 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-ink-2)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-3)] flex items-center justify-center transition-colors"
                 >
                   <FileScan className="w-3.5 h-3.5" aria-hidden="true" />
@@ -1171,7 +1181,7 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
                     setBulkResult(null);
                     setBulkModalOpen(true);
                   }}
-                  title={`Terbitkan ${bulkStats.readyCount} nilai siap`}
+                  title={t('gradingQueue.publishReadyTitle', { count: bulkStats.readyCount })}
                   className={`inline-flex items-center gap-1.5 h-8 px-3 rounded-xl text-[11.5px] font-semibold transition-colors whitespace-nowrap disabled:opacity-40 ${
                     bulkStats.readyCount > 0
                       ? 'bg-[var(--semantic-success-solid)] hover:bg-[var(--semantic-success-solid-hover)] text-[var(--on-success-solid)]'
@@ -1179,7 +1189,7 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
                   }`}
                 >
                   <Send className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>Terbitkan</span>
+                  <span>{t('gradingInspector.publish')}</span>
                   {bulkStats.readyCount > 0 && (
                     <span className="font-mono text-[10.5px] tabular-nums opacity-90">
                       {bulkStats.readyCount}
@@ -1192,7 +1202,7 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
                   <button
                     type="button"
                     onClick={() => setOverflowOpen((v) => !v)}
-                    aria-label="Tindakan lainnya"
+                    aria-label={t('gradingQueue.moreActions')}
                     aria-expanded={overflowOpen}
                     className="w-8 h-8 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-3)] flex items-center justify-center transition-colors"
                   >
@@ -1213,13 +1223,13 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
                             setOverflowOpen(false);
                             void runBulkAiDraftWave(
                               staleDraftSubmissions,
-                              'Memperbarui Draf AI Kedaluwarsa'
+                              t('gradingQueue.wave.updateStale')
                             );
                           }}
                           className="w-full px-3 py-2 rounded-xl flex items-center gap-2 text-[var(--semantic-warning)] hover:bg-[var(--semantic-warning-tint)] text-left font-medium"
                         >
                           <RefreshCw className="w-3.5 h-3.5" />
-                          Perbarui Draf Usang ({staleDraftSubmissions.length})
+                          {t('gradingQueue.updateStaleCount', { count: staleDraftSubmissions.length })}
                         </button>
                       )}
 
@@ -1233,7 +1243,7 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
                         className="w-full px-3 py-2 rounded-xl flex items-center gap-2 text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)] hover:text-[var(--text-ink)] text-left font-medium"
                       >
                         <FileScan className="w-3.5 h-3.5 text-[var(--text-ink-3)]" />
-                        Input Lembar Kertas (OCR)
+                        {t('gradingQueue.paperInputMenu')}
                       </button>
 
                       <button
@@ -1250,7 +1260,7 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
                         className="w-full px-3 py-2 rounded-xl flex items-center gap-2 text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)] hover:text-[var(--text-ink)] text-left font-medium"
                       >
                         <GraduationCap className="w-3.5 h-3.5 text-[var(--text-ink-3)]" />
-                        Buku Nilai Kelas
+                        {t('gradingQueue.gradeBook')}
                       </button>
 
                       <button
@@ -1267,13 +1277,13 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
                         className="w-full px-3 py-2 rounded-xl flex items-center gap-2 text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)] hover:text-[var(--text-ink)] text-left font-medium"
                       >
                         <ExternalLink className="w-3.5 h-3.5 text-[var(--text-ink-3)]" />
-                        Detail Tugas
+                        {t('gradingQueue.assignmentDetail')}
                       </button>
 
                       <div className="my-1 border-t border-[var(--border-subtle)]" />
 
                       <label className="w-full px-3 py-2 rounded-xl flex items-center justify-between gap-2 text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)] cursor-pointer">
-                        <span className="font-medium">Otomatis lanjut</span>
+                        <span className="font-medium">{t('gradingQueue.autoAdvance')}</span>
                         <input
                           type="checkbox"
                           checked={autoAdvance}
@@ -1289,9 +1299,9 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
             <button
               type="button"
               onClick={() => setShowRightPanel((v) => !v)}
-              title={showRightPanel ? 'Sembunyikan panel penilaian' : 'Tampilkan panel penilaian'}
+              title={showRightPanel ? t('gradingQueue.hideInspector') : t('gradingQueue.showInspector')}
               aria-label={
-                showRightPanel ? 'Sembunyikan panel penilaian' : 'Tampilkan panel penilaian'
+                showRightPanel ? t('gradingQueue.hideInspector') : t('gradingQueue.showInspector')
               }
               aria-pressed={showRightPanel}
               className={`hidden lg:flex w-8 h-8 rounded-xl border items-center justify-center transition-colors shrink-0 ${
@@ -1311,14 +1321,14 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
             <div className="grid grid-cols-3 gap-1 p-0.5 rounded-xl bg-[var(--bg-surface-3)]">
               {(
                 [
-                  { id: 'participants', label: `Peserta (${filteredRows.length})` },
-                  { id: 'answer', label: 'Jawaban' },
+                  { id: 'participants', label: t('gradingQueue.participantsCount', { count: filteredRows.length }) },
+                  { id: 'answer', label: t('gradingQueue.answer') },
                   {
                     id: 'inspector',
                     label:
                       pendingFindingsForSelected > 0
-                        ? `Penilaian (${pendingFindingsForSelected})`
-                        : 'Penilaian',
+                        ? t('gradingQueue.inspectorCount', { count: pendingFindingsForSelected })
+                        : t('gradingQueue.inspector'),
                   },
                 ] as const
               ).map((p) => (
@@ -1346,18 +1356,17 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
               <div className="flex items-center gap-2 min-w-0">
                 <BookOpen className="w-3.5 h-3.5 text-[var(--brand-text)] shrink-0" />
                 <span className="font-bold text-[var(--text-ink)] truncate">
-                  Instruksi: {activeAssignment.title}
+                  {t('gradingQueue.instructionsLabel')} {activeAssignment.title}
                 </span>
                 <span className="px-2 py-0.5 rounded-md bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[10.5px] font-mono text-[var(--text-ink-3)]">
-                  Tenggat {activeAssignment.dueDate} {activeAssignment.dueTime} · Maks{' '}
-                  {activeAssignment.points} poin
+                  {t('gradingQueue.dueMax', { date: activeAssignment.dueDate, time: activeAssignment.dueTime, points: activeAssignment.points })}
                 </span>
               </div>
               <button
                 type="button"
                 onClick={() => setShowInstructions(false)}
                 className="p-1 rounded-lg text-[var(--text-ink-3)] hover:bg-[var(--bg-surface-3)]"
-                aria-label="Tutup instruksi"
+                aria-label={t('gradingQueue.closeInstructionsAria')}
               >
                 <X className="w-3.5 h-3.5" />
               </button>
@@ -1382,8 +1391,8 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
               <div className="flex items-center justify-between gap-2">
                 <span className="font-semibold text-[var(--text-ink)]">{waveLabel}</span>
                 <span className="font-mono text-[var(--text-ink-2)] tabular-nums">
-                  {waveProgress.completed}/{waveProgress.total} · Berhasil {waveProgress.succeeded}
-                  {waveProgress.failed > 0 ? ` · Gagal ${waveProgress.failed}` : ''}
+                  {waveProgress.completed}/{waveProgress.total} · {t('gradingQueue.succeeded')} {waveProgress.succeeded}
+                  {waveProgress.failed > 0 ? ` · ${t('gradingQueue.failed')} ${waveProgress.failed}` : ''}
                 </span>
               </div>
               <div className="h-1.5 w-full rounded-full bg-[var(--bg-surface-3)] overflow-hidden">
@@ -1406,13 +1415,13 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
                 className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold border border-[var(--semantic-danger)]/40 bg-[var(--semantic-danger-tint)] text-[var(--semantic-danger)] whitespace-nowrap shrink-0"
               >
                 <Square className="w-3 h-3" aria-hidden="true" />
-                Hentikan
+                {t('gradingQueue.stop')}
               </button>
             ) : (
               <button
                 type="button"
                 onClick={() => setWaveProgress(null)}
-                aria-label="Tutup status batch"
+                aria-label={t('gradingQueue.closeBatchAria')}
                 className="p-1 rounded-lg text-[var(--text-ink-3)] hover:bg-[var(--bg-surface-3)] shrink-0"
               >
                 <X className="w-3.5 h-3.5" />
@@ -1426,7 +1435,7 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
           <div className="px-4 py-2.5 border-b border-[var(--semantic-danger)]/30 bg-[var(--semantic-danger-tint)] shrink-0">
             <ErrorState
               error={publishError}
-              title="Gagal memproses penilaian"
+              title={t('gradingQueue.processFailed')}
               onRetry={() => setPublishError(null)}
             />
           </div>
@@ -1438,8 +1447,8 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
         {!activeAssignment ? (
           <div className="flex-1 flex items-center justify-center p-8 bg-[var(--bg-canvas)]">
             <EmptyState
-              title="Belum ada tugas untuk dinilai"
-              description="Buat tugas pada salah satu mata kuliah terlebih dahulu untuk menggunakan ruang penilaian."
+              title={t('gradingQueue.noAssignmentsTitle')}
+              description={t('gradingQueue.noAssignmentsDescription')}
               icon={CheckCircle2}
             />
           </div>
@@ -1460,11 +1469,11 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between text-[11px] tabular-nums">
                     <span className="font-semibold text-[var(--text-ink-2)]">
-                      {scoreStats.collectedCount}/{scoreStats.totalParticipants} terkumpul
+                      {scoreStats.collectedCount}/{scoreStats.totalParticipants} {t('gradingQueue.collected')}
                     </span>
                     <span className="font-mono text-[var(--text-ink-3)]">
                       {scoreStats.averageScore !== null
-                        ? `Avg ${scoreStats.averageScore}`
+                        ? t('gradingQueue.avg', { value: scoreStats.averageScore })
                         : `${scoreStats.collectionPct}%`}
                     </span>
                   </div>
@@ -1484,14 +1493,14 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
                   <input
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder="Cari mahasiswa..."
+                    placeholder={t('gradingQueue.searchPlaceholder')}
                     className="w-full pl-8 pr-7 py-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs text-[var(--text-ink)] placeholder:text-[var(--text-ink-3)] focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]/30"
                   />
                   {searchQuery && (
                     <button
                       type="button"
                       onClick={() => setSearchQuery('')}
-                      aria-label="Hapus pencarian"
+                      aria-label={t('gradingQueue.clearSearch')}
                       className="absolute right-2 top-1/2 -translate-y-1/2 text-[var(--text-ink-3)] hover:text-[var(--text-ink)]"
                     >
                       <X className="w-3 h-3" />
@@ -1501,27 +1510,27 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
 
                 <div className="grid grid-cols-2 gap-1.5">
                   <select
-                    aria-label="Filter status pengumpulan"
+                    aria-label={t('gradingQueue.filterStatusAria')}
                     value={queueFilter}
                     onChange={(e) => setQueueFilter(e.target.value as GradingQueueFilter)}
                     className="px-2 py-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[11px] font-medium text-[var(--text-ink-2)]"
                   >
                     {FILTER_OPTIONS.map((opt) => (
                       <option key={opt.value} value={opt.value}>
-                        {opt.label}
+                        {t(opt.labelKey)}
                       </option>
                     ))}
                   </select>
 
                   <select
-                    aria-label="Urutkan peserta"
+                    aria-label={t('gradingQueue.sortAria')}
                     value={sortBy}
                     onChange={(e) => setSortBy(e.target.value as GradingQueueSort)}
                     className="px-2 py-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[11px] font-medium text-[var(--text-ink-2)]"
                   >
-                    <option value="name">Nama</option>
-                    <option value="grade">Nilai</option>
-                    <option value="newest">Terbaru</option>
+                    <option value="name">{t('gradingQueue.sort.name')}</option>
+                    <option value="grade">{t('gradingQueue.sort.grade')}</option>
+                    <option value="newest">{t('gradingQueue.sort.newest')}</option>
                   </select>
                 </div>
               </div>
@@ -1529,10 +1538,10 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
               {/* Clean Airy Participant List */}
               <div className="flex-1 min-h-0 overflow-y-auto p-2 space-y-0.5">
                 {participantsLoading && filteredRows.length === 0 ? (
-                  <p className="p-4 text-center text-xs text-[var(--text-ink-3)]">Memuat...</p>
+                  <p className="p-4 text-center text-xs text-[var(--text-ink-3)]">{t('common.loading')}</p>
                 ) : filteredRows.length === 0 ? (
                   <p className="p-6 text-center text-xs text-[var(--text-ink-3)]">
-                    Tidak ada peserta
+                    {t('gradingQueue.noParticipants')}
                   </p>
                 ) : (
                   filteredRows.map((row) => {
@@ -1554,12 +1563,12 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
                       : 'bg-[var(--semantic-warning-tint)] text-[var(--semantic-warning)]';
 
                     const subtitle = isMissing
-                      ? 'Belum kumpul'
+                      ? t('gradingQueue.filter.notSubmitted')
                       : sub.released
-                      ? 'Terbit'
+                      ? t('gradingInspector.status.published')
                       : sub.status === 'graded'
-                      ? 'Draf'
-                      : 'Perlu dinilai';
+                      ? t('gradingInspector.status.draft')
+                      : t('tugas.group.needsGrading');
 
                     return (
                       <button
@@ -1599,14 +1608,14 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
                             <span className="truncate">{subtitle}</span>
                             {row.isLate && (
                               <span
-                                title="Terlambat"
+                                title={t('gradingQueue.filter.late')}
                                 className="w-1.5 h-1.5 rounded-full bg-[var(--semantic-danger)] shrink-0"
                               />
                             )}
                             {(stale || pendingAiCount > 0) && (
                               <span
                                 title={
-                                  stale ? 'Draf AI usang' : `${pendingAiCount} temuan AI menunggu`
+                                  stale ? t('gradingQueue.staleDraftTitle') : t('gradingInspector.pendingAi', { count: pendingAiCount })
                                 }
                                 className="w-1.5 h-1.5 rounded-full bg-[var(--semantic-warning)] shrink-0"
                               />
@@ -1628,7 +1637,7 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
                           </span>
                         ) : (
                           <span
-                            title="Perlu dinilai"
+                            title={t('tugas.group.needsGrading')}
                             className="w-2 h-2 rounded-full bg-[var(--semantic-warning)] shrink-0"
                           />
                         )}
@@ -1660,7 +1669,7 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
                         </div>
                         <div className="space-y-1">
                           <h2 className="text-sm font-bold text-[var(--text-ink)]">
-                            {selectedStudent.name} · belum mengumpulkan
+                            {selectedStudent.name} · {t('gradingQueue.notSubmittedYet')}
                           </h2>
                           <p className="text-xs text-[var(--text-ink-3)] font-mono">
                             NIM {selectedStudent.nim}
@@ -1678,8 +1687,8 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
                             className="px-3.5 py-2 rounded-xl text-xs font-semibold border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-3)] disabled:opacity-45"
                           >
                             {remindedKeys[`${activeAssignment.id}:${selectedStudent.id}`]
-                              ? 'Pengingat terkirim'
-                              : 'Ingatkan'}
+                              ? t('gradingQueue.reminderSent')
+                              : t('gradingQueue.remind')}
                           </button>
                           <button
                             type="button"
@@ -1687,7 +1696,7 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
                             className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold bg-[var(--brand-action)] text-white hover:bg-[var(--brand-action-hover)]"
                           >
                             <FileScan className="w-3.5 h-3.5" aria-hidden="true" />
-                            Input Kertas
+                            {t('gradingQueue.paperInputShort')}
                           </button>
                         </div>
                       </div>
@@ -1700,12 +1709,12 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
                             className="px-4 py-2.5 rounded-xl bg-[var(--semantic-warning-tint)] border border-[var(--semantic-warning)]/30 flex items-center justify-between gap-2 text-xs"
                           >
                             <span className="text-[var(--text-ink)] font-medium">
-                              Revisi baru diterima — editor direset ke pengumpulan terbaru.
+                              {t('gradingQueue.revisionNotice')}
                             </span>
                             <button
                               type="button"
                               onClick={() => setResubmittedNotice(false)}
-                              aria-label="Tutup pemberitahuan revisi"
+                              aria-label={t('gradingQueue.closeRevisionAria')}
                               className="p-1 rounded-lg text-[var(--text-ink-3)] hover:bg-[var(--bg-surface-3)]"
                             >
                               <X className="w-3.5 h-3.5" />
@@ -1719,7 +1728,7 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
                             role="status"
                             className="px-4 py-2.5 rounded-xl bg-[var(--semantic-info-tint)] border border-[var(--semantic-info)]/25 text-xs text-[var(--text-ink-2)]"
                           >
-                            Pengumpulan ulang — nilai sebelumnya ({selectedSub.previousGradeSnapshot.score ?? '-'}) direset.
+                            {t('gradingQueue.priorGradeReset', { score: selectedSub.previousGradeSnapshot.score ?? '-' })}
                           </div>
                         )}
 
@@ -1731,7 +1740,7 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
                           >
                             <span className="inline-flex items-center gap-2 text-[var(--semantic-warning)] font-medium">
                               <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-                              Draf AI usang — perbarui untuk menyegarkan tanda.
+                              {t('gradingQueue.staleDraftNotice')}
                             </span>
                             <button
                               type="button"
@@ -1739,7 +1748,7 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
                               onClick={() => void handleGenerateAiDraft()}
                               className="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-[var(--semantic-warning-solid)] text-[var(--on-warning-solid)] hover:bg-[var(--semantic-warning-solid-hover)] disabled:opacity-50 whitespace-nowrap"
                             >
-                              {aiBusy ? '...' : 'Perbarui'}
+                              {aiBusy ? '...' : t('gradingQueue.update')}
                             </button>
                           </div>
                         )}
@@ -1759,7 +1768,7 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
                                   </h2>
                                   {selectedSub.isLate && (
                                     <span className="px-1.5 py-0.5 rounded-md bg-[var(--semantic-danger-tint)] text-[var(--semantic-danger)] text-[10px] font-semibold">
-                                      Terlambat
+                                      {t('gradingQueue.filter.late')}
                                     </span>
                                   )}
                                 </div>
@@ -1778,8 +1787,8 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
                                 type="button"
                                 disabled={downloadBusy}
                                 onClick={() => void handleDownloadAttachment()}
-                                title={`Unduh ${selectedSub.attachmentName}`}
-                                aria-label="Unduh lampiran"
+                                title={t('gradingQueue.downloadNamed', { name: selectedSub.attachmentName })}
+                                aria-label={t('gradingQueue.downloadAttachmentAria')}
                                 className="w-8 h-8 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-[var(--text-ink-2)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-3)] disabled:opacity-45 flex items-center justify-center shrink-0"
                               >
                                 <Download className="w-3.5 h-3.5" aria-hidden="true" />
@@ -1823,7 +1832,7 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
                             />
                           ) : !selectedSub.attachmentName && !selectedSub.linkUrl ? (
                             <p className="px-5 py-8 text-center text-xs text-[var(--text-ink-3)]">
-                              Tidak ada teks jawaban.
+                              {t('gradingQueue.noAnswerText')}
                             </p>
                           ) : null}
                         </article>
@@ -1848,7 +1857,7 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
                                 className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)] disabled:opacity-45 whitespace-nowrap"
                               >
                                 <Download className="w-3.5 h-3.5" aria-hidden="true" />
-                                Unduh
+                                {t('gradingQueue.download')}
                               </button>
                             </div>
 
@@ -1890,7 +1899,7 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
                                       setManualFormOpen(true);
                                     }}
                                     reviewBusy={reviewBusy}
-                                    label="Teks ekstraksi lampiran"
+                                    label={t('gradingQueue.attachmentText')}
                                   />
                                 </div>
                               ) : (
@@ -1920,7 +1929,7 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
                         {selectedSub.audioDurationSec !== undefined && (
                           <div className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs text-[var(--text-ink-2)] tabular-nums">
                             <Mic className="w-3.5 h-3.5 text-[var(--brand-text)]" aria-hidden="true" />
-                            Audio ({selectedSub.audioDurationSec} dtk)
+                            {t('gradingQueue.audioDuration', { seconds: selectedSub.audioDurationSec })}
                           </div>
                         )}
 
@@ -1941,7 +1950,7 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
                                     findingsTrayOpen ? '' : '-rotate-90'
                                   }`}
                                 />
-                                <span>Temuan &amp; Catatan</span>
+                                <span>{t('gradingQueue.findingsNotes')}</span>
                                 <span className="font-mono text-[11px] font-normal text-[var(--text-ink-3)] tabular-nums">
                                   ({scriptMarks.length})
                                 </span>
@@ -1957,7 +1966,7 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
                                   className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold text-[var(--semantic-success)] hover:bg-[var(--semantic-success-tint)] disabled:opacity-45"
                                 >
                                   <CheckCheck className="w-3.5 h-3.5" />
-                                  Setujui Semua ({pendingFindingsForSelected})
+                                  {t('aiReview.approveAll', { count: pendingFindingsForSelected })}
                                 </button>
                               )}
                             </div>
@@ -1972,38 +1981,38 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
                                     <input
                                       value={annQuote}
                                       onChange={(e) => setAnnQuote(e.target.value)}
-                                      placeholder="Kutipan frasa..."
+                                      placeholder={t('gradingQueue.quotePlaceholder')}
                                       className="sm:col-span-4 px-2.5 py-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] text-xs text-[var(--text-ink)]"
                                     />
                                     <input
                                       value={annComment}
                                       onChange={(e) => setAnnComment(e.target.value)}
-                                      placeholder="Catatan..."
+                                      placeholder={t('gradingQueue.notePlaceholder')}
                                       className="sm:col-span-4 px-2.5 py-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] text-xs text-[var(--text-ink)]"
                                     />
                                     <select
-                                      aria-label="Tingkat catatan"
+                                      aria-label={t('gradingQueue.noteLevelAria')}
                                       value={annSeverity}
                                       onChange={(e) =>
                                         setAnnSeverity(e.target.value as AnnotationSeverity)
                                       }
                                       className="sm:col-span-2 px-2 py-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] text-xs text-[var(--text-ink-2)]"
                                     >
-                                      <option value="minor">Minor</option>
-                                      <option value="major">Mayor</option>
-                                      <option value="positive">Positif</option>
+                                      <option value="minor">{t('aiReview.severity.minor')}</option>
+                                      <option value="major">{t('aiReview.severity.major')}</option>
+                                      <option value="positive">{t('aiReview.severity.positive')}</option>
                                     </select>
                                     <div className="sm:col-span-2 flex gap-1">
                                       <button
                                         type="submit"
                                         className="flex-1 px-2 py-1.5 rounded-lg text-xs font-semibold bg-[var(--brand-action)] text-white hover:bg-[var(--brand-action-hover)]"
                                       >
-                                        Simpan
+                                        {t('common.save')}
                                       </button>
                                       <button
                                         type="button"
                                         onClick={() => setManualFormOpen(false)}
-                                        aria-label="Batal"
+                                        aria-label={t('common.cancel')}
                                         className="p-1.5 rounded-lg text-[var(--text-ink-3)] hover:bg-[var(--bg-surface-3)]"
                                       >
                                         <X className="w-3.5 h-3.5" />
@@ -2051,9 +2060,9 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
                                               }
                                               className="sm:col-span-4 px-2 py-1 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] text-xs"
                                             >
-                                              <option value="minor">Minor</option>
-                                              <option value="major">Mayor</option>
-                                              <option value="positive">Positif</option>
+                                              <option value="minor">{t('aiReview.severity.minor')}</option>
+                                              <option value="major">{t('aiReview.severity.major')}</option>
+                                              <option value="positive">{t('aiReview.severity.positive')}</option>
                                             </select>
                                           </div>
                                           <textarea
@@ -2068,7 +2077,7 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
                                               onClick={() => setEditingAnnId(null)}
                                               className="px-2.5 py-1 rounded-lg text-[11px] text-[var(--text-ink-3)]"
                                             >
-                                              Batal
+                                              {t('common.cancel')}
                                             </button>
                                             <button
                                               type="button"
@@ -2077,7 +2086,7 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
                                               }
                                               className="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-[var(--brand-action)] text-white"
                                             >
-                                              Simpan
+                                              {t('common.save')}
                                             </button>
                                           </div>
                                         </div>
@@ -2090,10 +2099,10 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
                                                   mark.severity
                                                 )}`}
                                               >
-                                                {SEVERITY_LABEL[mark.severity]}
+                                                {t(SEVERITY_LABEL_KEY[mark.severity])}
                                               </span>
                                               <span className="text-[10.5px] font-medium text-[var(--text-ink-3)]">
-                                                {mark.source === 'ai' ? 'AI' : 'Dosen'}
+                                                {mark.source === 'ai' ? t('markedScript.source.ai') : t('markedScript.source.lecturer')}
                                               </span>
                                               {mark.quote && (
                                                 <span className="font-mono text-[11px] text-[var(--brand-text)] truncate">
@@ -2112,7 +2121,7 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
                                                     <button
                                                       type="button"
                                                       disabled={reviewBusy}
-                                                      aria-label="Setujui temuan"
+                                                      aria-label={t('aiReview.approveFinding')}
                                                       onClick={() =>
                                                         void handleReviewAiFinding({
                                                           action: 'approve',
@@ -2127,7 +2136,7 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
                                                   <button
                                                     type="button"
                                                     disabled={reviewBusy}
-                                                    aria-label="Tolak temuan"
+                                                    aria-label={t('aiReview.rejectFinding')}
                                                     onClick={() =>
                                                       void handleReviewAiFinding({
                                                         action: 'reject',
@@ -2143,7 +2152,7 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
                                                 <>
                                                   <button
                                                     type="button"
-                                                    aria-label="Edit catatan inline"
+                                                    aria-label={t('gradingQueue.editNoteAria')}
                                                     onClick={() => {
                                                       setEditingAnnId(mark.id);
                                                       setEditingAnnQuote(mark.quote);
@@ -2156,7 +2165,7 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
                                                   </button>
                                                   <button
                                                     type="button"
-                                                    aria-label="Hapus catatan inline"
+                                                    aria-label={t('gradingQueue.deleteNoteAria')}
                                                     onClick={() =>
                                                       void deleteSubmissionAnnotation(
                                                         selectedSub.id,
@@ -2192,7 +2201,7 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
                                           rejectedOpen ? '' : '-rotate-90'
                                         }`}
                                       />
-                                      Ditolak ({rejectedAiFindings.length})
+                                      {t('gradingQueue.rejectedCount', { count: rejectedAiFindings.length })}
                                     </button>
                                     {rejectedOpen && (
                                       <div className="mt-2 space-y-1.5">
@@ -2215,7 +2224,7 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
                                               }
                                               className="text-[10.5px] font-semibold text-[var(--text-ink-2)] hover:text-[var(--text-ink)] shrink-0"
                                             >
-                                              Pulihkan
+                                              {t('gradingQueue.restore')}
                                             </button>
                                           </div>
                                         ))}
@@ -2232,8 +2241,8 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
                   </>
                 ) : (
                   <EmptyState
-                    title="Pilih peserta di sisi kiri"
-                    description="Pilih salah satu mahasiswa dari daftar untuk mulai menilai."
+                    title={t('gradingQueue.selectParticipantTitle')}
+                    description={t('gradingQueue.selectParticipantDescription')}
                     icon={CheckCircle2}
                   />
                 )}
@@ -2306,10 +2315,10 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
                     <CheckCircle2 className="w-5 h-5" />
                   </div>
                   <p className="text-xs font-bold text-[var(--text-ink)]">
-                    Panel Penilaian Nonaktif
+                    {t('gradingQueue.inactiveTitle')}
                   </p>
                   <p className="text-[11.5px] text-[var(--text-ink-3)] max-w-[240px] leading-relaxed">
-                    Pilih mahasiswa yang sudah mengumpulkan tugas, atau masukkan lembar kertas untuk mulai menilai.
+                    {t('gradingQueue.inactiveDescription')}
                   </p>
                 </div>
               )}
@@ -2325,20 +2334,20 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
             <div className="flex items-center gap-3 min-w-0 truncate">
               <span>
                 <strong className="text-[var(--text-ink-2)]">{summaryCounts.graded}</strong>/
-                {scoreStats.collectedCount} dinilai
+                {scoreStats.collectedCount} {t('gradingQueue.gradedLower')}
               </span>
               <span>·</span>
               <span>
                 <strong className="text-[var(--semantic-success)]">
                   {scoreStats.releasedCount}
                 </strong>{' '}
-                terbit
+                {t('gradingQueue.publishedLower')}
               </span>
               {scoreStats.averageScore !== null && (
                 <>
                   <span>·</span>
                   <span>
-                    Rata-rata{' '}
+                    {t('gradingQueue.averageLabel')}{' '}
                     <strong className="font-mono text-[var(--text-ink-2)]">
                       {scoreStats.averageScore}/{activeAssignment.points}
                       {avgPct !== null ? ` (${percentToLetter(avgPct)})` : ''}
@@ -2357,15 +2366,15 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
                 <kbd className="px-1 py-0.2 rounded bg-[var(--bg-surface)] border border-[var(--border-subtle)] font-mono text-[10px]">
                   K
                 </kbd>{' '}
-                pindah ·{' '}
+                {t('gradingQueue.shortcutMove')} ·{' '}
                 <kbd className="px-1 py-0.2 rounded bg-[var(--bg-surface)] border border-[var(--border-subtle)] font-mono text-[10px]">
                   G
                 </kbd>{' '}
-                skor ·{' '}
+                {t('gradingQueue.shortcutScore')} ·{' '}
                 <kbd className="px-1 py-0.2 rounded bg-[var(--bg-surface)] border border-[var(--border-subtle)] font-mono text-[10px]">
                   ⌘S
                 </kbd>{' '}
-                draf
+                {t('gradingQueue.shortcutDraft')}
               </span>
             </div>
           </footer>

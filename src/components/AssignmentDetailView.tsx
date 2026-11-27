@@ -15,6 +15,7 @@ import {
   Upload,
 } from 'lucide-react';
 import { useLMS } from '../context/LMSContext';
+import { useT, type TKey } from '../i18n';
 import {
   downloadTextFile,
   formatDueLabel,
@@ -24,6 +25,14 @@ import {
 } from '../utils/formatters';
 import { VisualBlocksRenderer } from './VisualBlocksRenderer';
 import { ForbiddenState } from './states';
+
+/** Revision modes are stored enum values; the UI shows translated labels for them. */
+const SUBMISSION_MODE_KEY: Record<string, TKey> = {
+  typed: 'assignmentDetail.mode.typed',
+  file: 'assignmentDetail.mode.file',
+  audio: 'assignmentDetail.mode.audio',
+  paper_scan: 'assignmentDetail.mode.paperScan',
+};
 
 interface AssignmentDetailViewProps {
   courseId: string;
@@ -46,6 +55,7 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
     markFeedbackRead,
     navigate,
   } = useLMS();
+  const t = useT();
 
   const course = getCourseById(courseId);
   const assignment = assignments.find((a) => a.id === assignmentId);
@@ -75,13 +85,13 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
   if (!course || !assignment) {
     return (
       <div className="max-w-4xl mx-auto px-6 py-12 text-center">
-        <p className="text-sm text-[var(--text-ink-2)]">Assignment not found.</p>
+        <p className="text-sm text-[var(--text-ink-2)]">{t('assignmentDetail.notFound')}</p>
         <button
           type="button"
           onClick={() => navigate({ view: authUser ? 'home' : 'login' })}
           className="mt-4 px-4 py-2 rounded-lg text-xs font-medium bg-[var(--brand-action)] text-white"
         >
-          Go back
+          {t('assignmentDetail.goBack')}
         </button>
       </div>
     );
@@ -145,13 +155,13 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
           className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--text-ink-2)] hover:text-[var(--text-ink)]"
         >
           <ArrowLeft className="w-4 h-4" />
-          {authUser ? `Back to ${course.code} Tugas` : 'Sign in to LARAS'}
+          {authUser ? t('assignmentDetail.backToCourse', { code: course.code }) : t('assignmentDetail.signInLaras')}
         </button>
 
         {viaToken && (
           <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-[var(--brand-tint)] text-[var(--brand-text)] border border-[var(--brand-action)]/25/80">
             <Link2 className="w-3.5 h-3.5" />
-            Opened via direct assignment token
+            {t('assignmentDetail.viaToken')}
           </span>
         )}
       </div>
@@ -177,11 +187,11 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
           <p className="text-xs text-[var(--text-ink-3)] tabular-nums flex flex-wrap items-center gap-3">
             <span className="inline-flex items-center gap-1">
               <Clock className="w-3.5 h-3.5" />
-              Due {formatDueLabel(assignment.dueDate, assignment.dueTime)}
+              {t('assignmentDetail.due', { date: formatDueLabel(assignment.dueDate, assignment.dueTime) })}
             </span>
-            <span>{assignment.points} points</span>
+            <span>{t('assignmentDetail.points', { points: assignment.points })}</span>
             <span>
-              Revisions: {revisionsUsed} / {assignment.allowedAttempts}
+              {t('assignmentDetail.revisions', { used: revisionsUsed, max: assignment.allowedAttempts })}
             </span>
           </p>
         </div>
@@ -201,7 +211,7 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
               className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold bg-[var(--brand-tint)] text-[var(--brand-text)] hover:bg-[var(--brand-tint)] whitespace-nowrap transition-colors"
             >
               <LayoutGrid className="w-4 h-4" />
-              Visual Builder
+              {t('assignmentDetail.visualBuilder')}
             </button>
             <button
               type="button"
@@ -211,7 +221,7 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
               className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-medium bg-[var(--brand-action)] text-white hover:bg-[var(--brand-action-hover)] whitespace-nowrap"
             >
               <ClipboardCheck className="w-4 h-4" />
-              Open Grading Queue
+              {t('assignmentDetail.openGradingQueue')}
             </button>
           </div>
         )}
@@ -222,7 +232,7 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
         {/* Left: Brief, Instructions, Rubric */}
         <div className="lg:col-span-7 space-y-5">
           <section className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl p-5 space-y-4">
-            <h2 className="text-sm font-semibold text-[var(--text-ink)]">Brief & Instructions</h2>
+            <h2 className="text-sm font-semibold text-[var(--text-ink)]">{t('assignmentDetail.briefTitle')}</h2>
             <p className="text-sm text-[var(--text-ink-2)] leading-relaxed">{assignment.brief}</p>
             <ol className="list-decimal list-inside space-y-1.5 text-sm text-[var(--text-ink-2)]">
               {assignment.instructions.map((step, i) => (
@@ -233,7 +243,7 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
             {assignment.attachments.length > 0 && (
               <div className="pt-2 space-y-2">
                 <p className="text-xs font-semibold uppercase tracking-wider text-[var(--text-ink-3)]">
-                  Reference Files
+                  {t('assignmentDetail.referenceFiles')}
                 </p>
                 {assignment.attachments.map((att) => (
                   <button
@@ -259,10 +269,10 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
             <section className="space-y-3">
               <div className="flex items-center justify-between">
                 <h2 className="text-sm font-semibold text-[var(--text-ink)]">
-                  Interactive Assignment Blocks
+                  {t('assignmentDetail.blocksTitle')}
                 </h2>
                 <span className="text-xs font-mono-tabular text-[var(--text-ink-3)]">
-                  {assignment.elements.length} blocks
+                  {t('assignmentDetail.blocks', { count: assignment.elements.length })}
                 </span>
               </div>
               <VisualBlocksRenderer elements={assignment.elements} />
@@ -271,9 +281,9 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
 
           <section className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl p-5 space-y-3">
             <div className="flex items-center justify-between">
-              <h2 className="text-sm font-semibold text-[var(--text-ink)]">Grading Rubric</h2>
+              <h2 className="text-sm font-semibold text-[var(--text-ink)]">{t('assignmentDetail.rubricTitle')}</h2>
               <span className="text-xs font-mono text-[var(--text-ink-3)] tabular-nums">
-                {assignment.points} pts total
+                {t('assignmentDetail.ptsTotal', { points: assignment.points })}
               </span>
             </div>
             <div className="space-y-3">
@@ -284,7 +294,7 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
                     <div className="flex items-center justify-between gap-2">
                       <p className="text-xs font-semibold text-[var(--text-ink)]">{crit.title}</p>
                       <span className="text-xs font-mono font-medium text-[var(--text-ink-2)] tabular-nums">
-                        {earned !== undefined ? `${earned} / ${crit.maxPoints} pts` : `${crit.maxPoints} pts`}
+                        {earned !== undefined ? t('assignmentDetail.criterionEarned', { earned, max: crit.maxPoints }) : t('assignmentDetail.criterionMax', { max: crit.maxPoints })}
                       </span>
                     </div>
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
@@ -312,7 +322,7 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
               <div className="flex items-center justify-between">
                 <div>
                   <p className="text-xs font-medium uppercase tracking-wider text-[var(--semantic-success)]">
-                    Released Grade
+                    {t('assignmentDetail.releasedGrade')}
                   </p>
                   <p className="text-2xl font-mono font-semibold text-[var(--text-ink)] tabular-nums mt-0.5">
                     {effScore} / {assignment.points}{' '}
@@ -326,7 +336,7 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
 
               {submission.feedback && (
                 <div className="p-3.5 rounded-lg bg-[var(--semantic-success-tint)] border border-[var(--semantic-success)]/30/70 space-y-1">
-                  <p className="text-xs font-semibold text-[var(--semantic-success)]">Lecturer Feedback</p>
+                  <p className="text-xs font-semibold text-[var(--semantic-success)]">{t('assignmentDetail.lecturerFeedback')}</p>
                   <p className="text-xs text-[var(--text-ink-2)] leading-relaxed">{submission.feedback}</p>
                 </div>
               )}
@@ -336,7 +346,7 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
                 <div className="space-y-2">
                   <p className="text-xs font-semibold text-[var(--text-ink-2)] flex items-center gap-1.5">
                     <MessageSquareText className="w-3.5 h-3.5 text-[var(--brand-text)]" />
-                    Inline Annotations ({submission.annotations.length})
+                    {t('assignmentDetail.annotations', { count: submission.annotations.length })}
                   </p>
                   {submission.annotations.map((ann) => (
                     <div key={ann.id} className="p-3 rounded-lg bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] text-xs space-y-1">
@@ -357,10 +367,10 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
                 <div className="pt-2 border-t border-[var(--border-subtle)] flex items-center justify-between gap-2">
                   <span className="text-xs text-[var(--text-ink-3)]">
                     {submission.feedbackActedOn
-                      ? 'Marked read & acted on'
+                      ? t('assignmentDetail.markedRead')
                       : submission.feedbackReadAt
-                      ? `Read (${submission.feedbackReadAt})`
-                      : 'Confirm you reviewed this feedback'}
+                      ? t('assignmentDetail.readAt', { at: submission.feedbackReadAt })
+                      : t('assignmentDetail.confirmReviewed')}
                   </span>
                   <div className="flex items-center gap-1.5">
                     {!submission.feedbackReadAt && (
@@ -369,7 +379,7 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
                         onClick={() => markFeedbackRead(submission.id, false)}
                         className="px-2.5 py-1 rounded-md text-xs font-medium border border-[var(--border-subtle)] text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)]"
                       >
-                        Mark Read
+                        {t('assignmentDetail.markRead')}
                       </button>
                     )}
                     {!submission.feedbackActedOn && (
@@ -378,7 +388,7 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
                         onClick={() => markFeedbackRead(submission.id, true)}
                         className="px-2.5 py-1 rounded-md text-xs font-medium bg-[var(--semantic-success-solid)] text-[var(--on-success-solid)] hover:bg-[var(--semantic-success-solid-hover)]"
                       >
-                        Apply & Act On
+                        {t('assignmentDetail.applyAct')}
                       </button>
                     )}
                   </div>
@@ -395,9 +405,9 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
             >
               <Clock className="w-4 h-4 text-[var(--semantic-info)] shrink-0 mt-0.5" aria-hidden="true" />
               <div>
-                <p className="font-semibold text-[var(--text-ink)]">Nilai masih tersembunyi</p>
+                <p className="font-semibold text-[var(--text-ink)]">{t('assignmentDetail.hiddenTitle')}</p>
                 <p className="text-[var(--text-ink-2)] mt-0.5">
-                  Tugas Anda sudah diterima dan sedang ditinjau dosen. Nilai dan umpan balik akan muncul di sini setelah dosen menerbitkannya.
+                  {t('assignmentDetail.hiddenBody')}
                 </p>
               </div>
             </div>
@@ -406,23 +416,23 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
           {/* Student Hand-In Box */}
           {!authUser ? (
             <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl p-5 space-y-3 text-center">
-              <p className="text-sm font-medium text-[var(--text-ink)]">Sign in to hand in this assignment</p>
+              <p className="text-sm font-medium text-[var(--text-ink)]">{t('assignmentDetail.signInToSubmit')}</p>
               <button
                 type="button"
                 onClick={() => navigate({ view: 'login' })}
                 className="w-full py-2.5 rounded-lg text-xs font-medium bg-[var(--brand-action)] text-white hover:bg-[var(--brand-action-hover)]"
               >
-                Sign In with Email or NIM
+                {t('assignmentDetail.signInEmailNim')}
               </button>
             </div>
           ) : role === 'mahasiswa' ? (
             <section className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl p-5 space-y-4">
               <div className="flex items-center justify-between">
                 <h2 className="text-sm font-semibold text-[var(--text-ink)]">
-                  {revisionsUsed > 0 ? 'Hand In New Revision' : 'Hand In Your Work'}
+                  {revisionsUsed > 0 ? t('assignmentDetail.submitNewRevision') : t('assignmentDetail.submitWork')}
                 </h2>
                 <span className="text-xs font-mono text-[var(--text-ink-3)] tabular-nums">
-                  {attemptsLeft} left
+                  {t('assignmentDetail.attemptsLeft', { count: attemptsLeft })}
                 </span>
               </div>
 
@@ -430,9 +440,9 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
               <div className="grid grid-cols-3 gap-1.5 p-1 rounded-lg bg-[var(--bg-surface-3)]">
                 {(
                   [
-                    { id: 'typed', label: 'Type' },
-                    { id: 'file', label: 'Upload File' },
-                    { id: 'audio', label: 'Record Audio' },
+                    { id: 'typed', labelKey: 'assignmentDetail.tab.typed' },
+                    { id: 'file', labelKey: 'assignmentDetail.tab.file' },
+                    { id: 'audio', labelKey: 'assignmentDetail.tab.audio' },
                   ] as const
                 ).map((m) => (
                   <button
@@ -443,7 +453,7 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
                       mode === m.id ? 'bg-[var(--bg-surface)] text-[var(--text-ink)] shadow-xs' : 'text-[var(--text-ink-2)] hover:text-[var(--text-ink)]'
                     }`}
                   >
-                    {m.label}
+                    {t(m.labelKey)}
                   </button>
                 ))}
               </div>
@@ -454,7 +464,7 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
                     rows={6}
                     value={textResponse}
                     onChange={(e) => setTextResponse(e.target.value)}
-                    placeholder="Write your response clearly..."
+                    placeholder={t('assignmentDetail.responsePlaceholder')}
                     className="w-full px-3 py-2.5 rounded-lg border border-[var(--border-strong)] text-sm focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]/40 focus:border-[var(--brand-action)]"
                   />
                 )}
@@ -463,7 +473,7 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
                   <div className="space-y-2.5">
                     <label className="flex flex-col items-center justify-center gap-2 p-6 rounded-xl border border-dashed border-[var(--border-strong)] bg-[var(--bg-surface-2)] hover:bg-[var(--bg-surface-3)] cursor-pointer text-xs text-[var(--text-ink-2)]">
                       <Upload className="w-5 h-5 text-[var(--brand-text)]" />
-                      <span>{attachmentName || 'Choose PDF, DOCX, CSV, or ZIP file'}</span>
+                      <span>{attachmentName || t('assignmentDetail.choosePlaceholder')}</span>
                       <input
                         type="file"
                         className="hidden"
@@ -477,7 +487,7 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
                       rows={2}
                       value={textResponse}
                       onChange={(e) => setTextResponse(e.target.value)}
-                      placeholder="Optional note for your lecturer..."
+                      placeholder={t('assignmentDetail.notePlaceholder')}
                       className="w-full px-3 py-2 rounded-lg border border-[var(--border-strong)] text-xs"
                     />
                   </div>
@@ -498,10 +508,10 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
                       }`}
                     >
                       {recording ? <Square className="w-3.5 h-3.5" /> : <Mic className="w-3.5 h-3.5" />}
-                      {recording ? 'Stop Recording' : audioSec > 0 ? 'Re-Record Audio' : 'Start Recording'}
+                      {recording ? t('assignmentDetail.stopRecording') : audioSec > 0 ? t('assignmentDetail.reRecord') : t('assignmentDetail.startRecording')}
                     </button>
                     <p className="text-[11px] text-[var(--text-ink-3)]">
-                      Record an oral explanation or language speaking submission.
+                      {t('assignmentDetail.recordHint')}
                     </p>
                   </div>
                 )}
@@ -512,10 +522,10 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
                   className="w-full py-2.5 rounded-lg text-sm font-medium bg-[var(--brand-action)] text-white hover:bg-[var(--brand-action-hover)] disabled:opacity-40 transition-colors"
                 >
                   {attemptsLeft === 0
-                    ? 'Maximum attempts reached'
+                    ? t('assignmentDetail.maxAttempts')
                     : revisionsUsed > 0
-                    ? `Hand In Revision #${revisionsUsed + 1}`
-                    : 'Hand In'}
+                    ? t('assignmentDetail.submitRevision', { number: revisionsUsed + 1 })
+                    : t('assignmentDetail.submit')}
                 </button>
               </form>
 
@@ -524,7 +534,7 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
                 <div className="pt-3 border-t border-[var(--border-subtle)] space-y-2">
                   <p className="text-xs font-semibold text-[var(--text-ink-2)] flex items-center gap-1.5">
                     <History className="w-3.5 h-3.5 text-[var(--text-ink-3)]" />
-                    Revision History ({submission.revisions.length})
+                    {t('assignmentDetail.revisionHistory', { count: submission.revisions.length })}
                   </p>
                   <div className="space-y-1.5">
                     {submission.revisions.map((rev) => (
@@ -534,7 +544,7 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
                       >
                         <div className="min-w-0">
                           <p className="font-medium text-[var(--text-ink)]">
-                            v{rev.version} · {rev.mode.replace('_', ' ')}
+                            {t('assignmentDetail.revisionLabel', { version: rev.version, mode: SUBMISSION_MODE_KEY[rev.mode] ? t(SUBMISSION_MODE_KEY[rev.mode]) : rev.mode.replace('_', ' ') })}
                           </p>
                           {rev.attachmentName && (
                             <p className="text-[11px] text-[var(--text-ink-3)] truncate">{rev.attachmentName}</p>

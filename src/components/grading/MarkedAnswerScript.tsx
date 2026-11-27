@@ -12,6 +12,7 @@ import {
   X,
 } from 'lucide-react';
 import type { AnnotationSeverity } from '../../types/lms';
+import { useT, type TKey } from '../../i18n';
 import {
   ScriptMarkItem,
   buildMarkedSegments,
@@ -44,10 +45,10 @@ export interface MarkedAnswerScriptProps {
   embedded?: boolean;
 }
 
-const SEVERITY_LABEL: Record<AnnotationSeverity, string> = {
-  major: 'Mayor',
-  minor: 'Minor',
-  positive: 'Positif',
+const SEVERITY_LABEL_KEY: Record<AnnotationSeverity, TKey> = {
+  major: 'aiReview.severity.major',
+  minor: 'aiReview.severity.minor',
+  positive: 'aiReview.severity.positive',
 };
 
 function severityBadgeClasses(severity: AnnotationSeverity): string {
@@ -92,9 +93,10 @@ export const MarkedAnswerScript: React.FC<MarkedAnswerScriptProps> = ({
   onFocusFeedback,
   onOpenManualNote,
   reviewBusy = false,
-  label = 'Jawaban mahasiswa',
+  label,
   embedded = false,
 }) => {
+  const t = useT();
   const scriptRef = useRef<HTMLDivElement | null>(null);
   const popupRef = useRef<HTMLDivElement | null>(null);
   const markPopoverRef = useRef<HTMLDivElement | null>(null);
@@ -376,7 +378,7 @@ export const MarkedAnswerScript: React.FC<MarkedAnswerScriptProps> = ({
                       : 'text-[var(--text-ink-3)] hover:bg-[var(--bg-surface)]'
                   }`}
                 >
-                  {SEVERITY_LABEL[sev]}
+                  {t(SEVERITY_LABEL_KEY[sev])}
                 </button>
               ))}
             </div>
@@ -387,16 +389,16 @@ export const MarkedAnswerScript: React.FC<MarkedAnswerScriptProps> = ({
               ref={correctionInputRef}
               value={draftCorrection}
               onChange={(e) => setDraftCorrection(e.target.value)}
-              placeholder="Koreksi (opsional, mis. einen Kaffee)"
-              aria-label="Saran koreksi"
+              placeholder={t('markedScript.correctionPlaceholder')}
+              aria-label={t('markedScript.correctionAria')}
               lang="de"
               className="sm:col-span-5 px-3 py-1.5 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] text-xs text-[var(--text-ink)] focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]/30"
             />
             <input
               value={draftComment}
               onChange={(e) => setDraftComment(e.target.value)}
-              placeholder="Penjelasan singkat (mis. Akkusativ maskulin)..."
-              aria-label="Penjelasan koreksi"
+              placeholder={t('markedScript.explanationPlaceholder')}
+              aria-label={t('markedScript.explanationAria')}
               className="sm:col-span-7 px-3 py-1.5 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] text-xs text-[var(--text-ink)] focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]/30"
             />
           </div>
@@ -411,14 +413,14 @@ export const MarkedAnswerScript: React.FC<MarkedAnswerScriptProps> = ({
               }}
               className="px-2.5 py-1 rounded-lg text-xs text-[var(--text-ink-3)] hover:text-[var(--text-ink)]"
             >
-              Batal
+              {t('common.cancel')}
             </button>
             <button
               type="submit"
               disabled={savingAnn || (!draftCorrection.trim() && !draftComment.trim())}
               className="px-3 py-1 rounded-lg text-xs font-semibold bg-[var(--brand-action)] text-white hover:bg-[var(--brand-action-hover)] disabled:opacity-45"
             >
-              {savingAnn ? '...' : 'Simpan Koreksi'}
+              {savingAnn ? '...' : t('markedScript.saveCorrection')}
             </button>
           </div>
         </form>
@@ -427,7 +429,7 @@ export const MarkedAnswerScript: React.FC<MarkedAnswerScriptProps> = ({
       {/* Calm, Airy Reading Body */}
       <div
         ref={scriptRef}
-        aria-label={label}
+        aria-label={label ?? t('markedScript.label')}
         lang="de"
         className="py-5 px-3 sm:px-5 text-[14.5px] leading-[1.85] text-[var(--text-ink)] select-text"
       >
@@ -458,7 +460,7 @@ export const MarkedAnswerScript: React.FC<MarkedAnswerScriptProps> = ({
                       key={idx}
                       data-mark-id={seg.markId}
                       tabIndex={0}
-                      title={item ? `${SEVERITY_LABEL[seg.severity]}: ${item.comment}` : undefined}
+                      title={item ? `${t(SEVERITY_LABEL_KEY[seg.severity])}: ${item.comment}` : undefined}
                       onClick={(e) => {
                         e.stopPropagation();
                         onSelectMark(isFocused ? null : seg.markId!);
@@ -484,25 +486,25 @@ export const MarkedAnswerScript: React.FC<MarkedAnswerScriptProps> = ({
       {/* Quiet Minimal Footer Strip */}
       <div className="px-5 py-2.5 border-t border-[var(--border-subtle)]/70 flex items-center justify-between gap-2 text-[11px] text-[var(--text-ink-3)] tabular-nums">
         <div className="flex items-center gap-3">
-          <span className="font-mono">{wordCount} kata</span>
+          <span className="font-mono">{t('markedScript.words', { count: wordCount })}</span>
           {anchoredMarks.length > 0 && (
             <div className="flex items-center gap-2.5">
               {majorCount > 0 && (
                 <span className="inline-flex items-center gap-1 text-[var(--semantic-danger)] font-medium">
                   <span className="w-1.5 h-1.5 rounded-full bg-[var(--semantic-danger)]" />
-                  {majorCount} mayor
+                  {t('markedScript.major', { count: majorCount })}
                 </span>
               )}
               {minorCount > 0 && (
                 <span className="inline-flex items-center gap-1 text-[var(--semantic-warning)] font-medium">
                   <span className="w-1.5 h-1.5 rounded-full bg-[var(--semantic-warning)]" />
-                  {minorCount} minor
+                  {t('markedScript.minor', { count: minorCount })}
                 </span>
               )}
               {positiveCount > 0 && (
                 <span className="inline-flex items-center gap-1 text-[var(--semantic-success)] font-medium">
                   <span className="w-1.5 h-1.5 rounded-full bg-[var(--semantic-success)]" />
-                  {positiveCount} positif
+                  {t('markedScript.positive', { count: positiveCount })}
                 </span>
               )}
             </div>
@@ -511,7 +513,7 @@ export const MarkedAnswerScript: React.FC<MarkedAnswerScriptProps> = ({
 
         <div className="flex items-center gap-2">
           <span className="hidden sm:inline text-[var(--text-ink-3)]/75">
-            Blok teks untuk koreksi inline
+            {t('markedScript.hint')}
           </span>
           {onOpenManualNote && (
             <button
@@ -520,7 +522,7 @@ export const MarkedAnswerScript: React.FC<MarkedAnswerScriptProps> = ({
               className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-medium text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)] transition-colors"
             >
               <Plus className="w-3 h-3" />
-              Koreksi
+              {t('markedScript.correction')}
             </button>
           )}
         </div>
@@ -534,7 +536,7 @@ export const MarkedAnswerScript: React.FC<MarkedAnswerScriptProps> = ({
           <div
             ref={markPopoverRef}
             role="dialog"
-            aria-label="Koreksi inline"
+            aria-label={t('markedScript.popoverAria')}
             style={{
               left: markPopoverPos.left,
               top: markPopoverPos.top,
@@ -549,10 +551,10 @@ export const MarkedAnswerScript: React.FC<MarkedAnswerScriptProps> = ({
                     activeMark.severity
                   )}`}
                 >
-                  {SEVERITY_LABEL[activeMark.severity]}
+                  {t(SEVERITY_LABEL_KEY[activeMark.severity])}
                 </span>
                 <span className="text-[11px] font-medium text-[var(--text-ink-3)]">
-                  {activeMark.source === 'ai' ? 'AI' : 'Dosen'}
+                  {activeMark.source === 'ai' ? t('markedScript.source.ai') : t('markedScript.source.lecturer')}
                 </span>
                 {activeMark.source === 'ai' && (
                   <span
@@ -562,7 +564,7 @@ export const MarkedAnswerScript: React.FC<MarkedAnswerScriptProps> = ({
                         : 'text-[var(--semantic-warning)]'
                     }`}
                   >
-                    · {activeMark.status === 'approved' ? 'Disetujui' : 'Menunggu'}
+                    · {activeMark.status === 'approved' ? t('aiReview.status.approved') : t('aiReview.status.pending')}
                   </span>
                 )}
               </div>
@@ -574,7 +576,7 @@ export const MarkedAnswerScript: React.FC<MarkedAnswerScriptProps> = ({
                       type="button"
                       disabled={activeNavIndex <= 0}
                       onClick={() => onSelectMark(navMarkIds[activeNavIndex - 1])}
-                      aria-label="Tanda sebelumnya"
+                      aria-label={t('markedScript.prevMark')}
                       className="p-1 text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-3)] disabled:opacity-30"
                     >
                       <ChevronLeft className="w-3 h-3" />
@@ -586,7 +588,7 @@ export const MarkedAnswerScript: React.FC<MarkedAnswerScriptProps> = ({
                       type="button"
                       disabled={activeNavIndex >= navMarkIds.length - 1}
                       onClick={() => onSelectMark(navMarkIds[activeNavIndex + 1])}
-                      aria-label="Tanda berikutnya"
+                      aria-label={t('markedScript.nextMark')}
                       className="p-1 text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-3)] disabled:opacity-30"
                     >
                       <ChevronRight className="w-3 h-3" />
@@ -596,7 +598,7 @@ export const MarkedAnswerScript: React.FC<MarkedAnswerScriptProps> = ({
                 <button
                   type="button"
                   onClick={() => onSelectMark(null)}
-                  aria-label="Tutup koreksi inline"
+                  aria-label={t('markedScript.closePopover')}
                   className="p-1 rounded-lg text-[var(--text-ink-3)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)]"
                 >
                   <X className="w-3.5 h-3.5" />
@@ -619,7 +621,7 @@ export const MarkedAnswerScript: React.FC<MarkedAnswerScriptProps> = ({
                             : 'bg-[var(--bg-surface-2)] text-[var(--text-ink-3)]'
                         }`}
                       >
-                        {SEVERITY_LABEL[sev]}
+                        {t(SEVERITY_LABEL_KEY[sev])}
                       </button>
                     ))}
                   </div>
@@ -627,7 +629,7 @@ export const MarkedAnswerScript: React.FC<MarkedAnswerScriptProps> = ({
                 <input
                   value={editCorrection}
                   onChange={(e) => setEditCorrection(e.target.value)}
-                  placeholder="Koreksi (opsional)..."
+                  placeholder={t('markedScript.correctionOptional')}
                   lang="de"
                   className="w-full px-2.5 py-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface-2)]/50 text-xs text-[var(--text-ink)]"
                 />
@@ -635,7 +637,7 @@ export const MarkedAnswerScript: React.FC<MarkedAnswerScriptProps> = ({
                   rows={2}
                   value={editComment}
                   onChange={(e) => setEditComment(e.target.value)}
-                  placeholder="Penjelasan..."
+                  placeholder={t('markedScript.explanation')}
                   className="w-full px-2.5 py-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface-2)]/50 text-xs text-[var(--text-ink)]"
                 />
                 <div className="flex justify-end gap-1.5">
@@ -644,7 +646,7 @@ export const MarkedAnswerScript: React.FC<MarkedAnswerScriptProps> = ({
                     onClick={() => setEditingActive(false)}
                     className="px-2.5 py-1 rounded-lg text-[11px] text-[var(--text-ink-3)] hover:text-[var(--text-ink)]"
                   >
-                    Batal
+                    {t('common.cancel')}
                   </button>
                   <button
                     type="button"
@@ -652,7 +654,7 @@ export const MarkedAnswerScript: React.FC<MarkedAnswerScriptProps> = ({
                     onClick={() => void handleCommitActiveEdit()}
                     className="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-[var(--brand-action)] text-white disabled:opacity-45"
                   >
-                    Simpan
+                    {t('common.save')}
                   </button>
                 </div>
               </div>
@@ -692,7 +694,7 @@ export const MarkedAnswerScript: React.FC<MarkedAnswerScriptProps> = ({
                         className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-[var(--semantic-success-tint)] text-[var(--semantic-success)] hover:brightness-95 disabled:opacity-45"
                       >
                         <Check className="w-3 h-3" />
-                        Setujui
+                        {t('gradingInspector.approveAll')}
                       </button>
                     )}
 
@@ -709,7 +711,7 @@ export const MarkedAnswerScript: React.FC<MarkedAnswerScriptProps> = ({
                       className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-medium text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)]"
                     >
                       <Edit3 className="w-3 h-3" />
-                      Edit
+                      {t('markedScript.edit')}
                     </button>
                   )}
 
@@ -724,7 +726,7 @@ export const MarkedAnswerScript: React.FC<MarkedAnswerScriptProps> = ({
                       className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-medium text-[var(--semantic-danger)] hover:bg-[var(--semantic-danger-tint)] disabled:opacity-45"
                     >
                       <X className="w-3 h-3" />
-                      Tolak
+                      {t('markedScript.reject')}
                     </button>
                   ) : activeMark.source === 'lecturer' ? (
                     <button
@@ -736,7 +738,7 @@ export const MarkedAnswerScript: React.FC<MarkedAnswerScriptProps> = ({
                       className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-medium text-[var(--semantic-danger)] hover:bg-[var(--semantic-danger-tint)]"
                     >
                       <Trash2 className="w-3 h-3" />
-                      Hapus
+                      {t('markedScript.delete')}
                     </button>
                   ) : null}
                 </div>
@@ -753,7 +755,7 @@ export const MarkedAnswerScript: React.FC<MarkedAnswerScriptProps> = ({
           <div
             ref={popupRef}
             role="toolbar"
-            aria-label="Alat penanda teks"
+            aria-label={t('markedScript.toolbarAria')}
             style={{ left: selectionPopup.left, top: selectionPopup.top }}
             className="fixed z-50 inline-flex items-center gap-1 px-1.5 py-1 rounded-full bg-[var(--bg-surface)] border border-[var(--border-strong)] shadow-xl text-[11.5px]"
           >
@@ -764,7 +766,7 @@ export const MarkedAnswerScript: React.FC<MarkedAnswerScriptProps> = ({
               className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full font-medium text-[var(--text-ink)] hover:bg-[var(--semantic-warning-tint)] transition-colors"
             >
               <span className="w-2 h-2 rounded-full bg-[var(--semantic-warning)]" />
-              Minor
+              {t('aiReview.severity.minor')}
             </button>
             <button
               type="button"
@@ -773,7 +775,7 @@ export const MarkedAnswerScript: React.FC<MarkedAnswerScriptProps> = ({
               className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full font-medium text-[var(--text-ink)] hover:bg-[var(--semantic-danger-tint)] transition-colors"
             >
               <span className="w-2 h-2 rounded-full bg-[var(--semantic-danger)]" />
-              Mayor
+              {t('aiReview.severity.major')}
             </button>
             <button
               type="button"
@@ -782,7 +784,7 @@ export const MarkedAnswerScript: React.FC<MarkedAnswerScriptProps> = ({
               className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full font-medium text-[var(--text-ink)] hover:bg-[var(--semantic-success-tint)] transition-colors"
             >
               <span className="w-2 h-2 rounded-full bg-[var(--semantic-success)]" />
-              Positif
+              {t('aiReview.severity.positive')}
             </button>
             {onFocusFeedback && (
               <button
@@ -793,7 +795,7 @@ export const MarkedAnswerScript: React.FC<MarkedAnswerScriptProps> = ({
                   onFocusFeedback();
                 }}
                 className="p-1.5 rounded-full text-[var(--text-ink-3)] hover:bg-[var(--bg-surface-2)] hover:text-[var(--text-ink)]"
-                title="Umpan balik"
+                title={t('markedScript.feedbackTitle')}
               >
                 <MessageSquare className="w-3.5 h-3.5" />
               </button>
@@ -802,7 +804,7 @@ export const MarkedAnswerScript: React.FC<MarkedAnswerScriptProps> = ({
               type="button"
               onMouseDown={(e) => e.preventDefault()}
               onClick={() => setSelectionPopup(null)}
-              aria-label="Tutup"
+              aria-label={t('common.close')}
               className="p-1 rounded-full text-[var(--text-ink-3)] hover:bg-[var(--bg-surface-2)]"
             >
               <X className="w-3 h-3" />

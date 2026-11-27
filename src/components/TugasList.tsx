@@ -16,6 +16,7 @@ import {
 import { formatDueLabel, getStatusPillClasses } from '../utils/formatters';
 import type { StatusDisplay } from '../utils/formatters';
 import { EmptyState } from './states';
+import { useT, type TKey } from '../i18n';
 
 export interface TugasListItem extends TugasRow {
   accentColor?: string;
@@ -43,24 +44,24 @@ interface TugasListProps {
 const INITIAL_VISIBLE = 15;
 const LOAD_MORE_STEP = 25;
 
-const GROUP_LABEL: Record<TugasGroupKey, { dosen: string; mahasiswa: string }> = {
-  perhatian: { dosen: 'Perlu dinilai', mahasiswa: 'Perlu perhatian' },
-  minggu_ini: { dosen: 'Dalam 7 hari', mahasiswa: 'Dalam 7 hari' },
-  nanti: { dosen: 'Nanti', mahasiswa: 'Nanti' },
-  selesai: { dosen: 'Selesai', mahasiswa: 'Sudah dikumpulkan' },
+const GROUP_LABEL: Record<TugasGroupKey, { dosen: TKey; mahasiswa: TKey }> = {
+  perhatian: { dosen: 'tugas.group.needsGrading', mahasiswa: 'tugas.group.needsAttention' },
+  minggu_ini: { dosen: 'tugas.group.within7Days', mahasiswa: 'tugas.group.within7Days' },
+  nanti: { dosen: 'tugas.group.later', mahasiswa: 'tugas.group.later' },
+  selesai: { dosen: 'tugas.group.done', mahasiswa: 'tugas.group.submitted' },
 };
 
-const STATUS_OPTIONS: { value: TugasStatusFilter; label: string }[] = [
-  { value: 'all', label: 'Semua status' },
-  { value: 'perhatian', label: 'Perlu perhatian' },
-  { value: 'akan_datang', label: 'Akan datang' },
-  { value: 'selesai', label: 'Selesai' },
+const STATUS_OPTIONS: { value: TugasStatusFilter; labelKey: TKey }[] = [
+  { value: 'all', labelKey: 'tugas.status.all' },
+  { value: 'perhatian', labelKey: 'tugas.status.attention' },
+  { value: 'akan_datang', labelKey: 'tugas.status.upcoming' },
+  { value: 'selesai', labelKey: 'tugas.status.done' },
 ];
 
-const SORT_OPTIONS: { value: TugasSort; label: string }[] = [
-  { value: 'tenggat', label: 'Tenggat (dikelompokkan)' },
-  { value: 'judul', label: 'Judul A–Z' },
-  { value: 'kelas', label: 'Kelas' },
+const SORT_OPTIONS: { value: TugasSort; labelKey: TKey }[] = [
+  { value: 'tenggat', labelKey: 'tugas.sort.dueGrouped' },
+  { value: 'judul', labelKey: 'tugas.sort.title' },
+  { value: 'kelas', labelKey: 'tugas.sort.course' },
 ];
 
 const selectClass =
@@ -79,6 +80,7 @@ export const TugasList: React.FC<TugasListProps> = ({
   onOpen,
   onCreate,
 }) => {
+  const t = useT();
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState('all');
   const [status, setStatus] = useState<TugasStatusFilter>('all');
@@ -153,7 +155,7 @@ export const TugasList: React.FC<TugasListProps> = ({
           </span>
 
           {role === 'dosen' ? (
-            <span className="flex items-center gap-2 w-28 col-start-2 row-start-2 md:w-auto md:col-start-auto md:row-start-auto" title={`${item.submitted} dari ${item.enrolled} terkumpul`}>
+            <span className="flex items-center gap-2 w-28 col-start-2 row-start-2 md:w-auto md:col-start-auto md:row-start-auto" title={t('tugas.submittedOf', { submitted: item.submitted, enrolled: item.enrolled })}>
               <span className="h-1.5 flex-1 rounded-full bg-[var(--bg-surface-3)] overflow-hidden">
                 <span
                   className="block h-full rounded-full bg-[var(--brand-action)]"
@@ -166,7 +168,7 @@ export const TugasList: React.FC<TugasListProps> = ({
             </span>
           ) : (
             <span className="font-mono-tabular text-xs font-semibold text-[var(--text-ink)] col-start-2 row-start-2 justify-self-end md:col-start-auto md:row-start-auto md:justify-self-auto">
-              {item.scoreLabel ?? `${item.points} poin`}
+              {item.scoreLabel ?? t('tugas.points', { points: item.points })}
             </span>
           )}
 
@@ -174,16 +176,16 @@ export const TugasList: React.FC<TugasListProps> = ({
             {role === 'dosen' ? (
               item.needsGrading > 0 ? (
                 <span className="inline-flex px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-[var(--semantic-warning-tint)] text-[var(--semantic-warning)] whitespace-nowrap">
-                  {item.needsGrading} perlu dinilai
+                  {t('tugas.needsGrading', { count: item.needsGrading })}
                 </span>
               ) : item.done ? (
                 <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-[var(--semantic-success-tint)] text-[var(--semantic-success)] whitespace-nowrap">
                   <CheckCircle2 className="w-3 h-3" aria-hidden="true" />
-                  Selesai dinilai
+                  {t('tugas.graded')}
                 </span>
               ) : (
                 <span className="inline-flex px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-[var(--bg-surface-2)] text-[var(--text-ink-2)] border border-[var(--border-subtle)] whitespace-nowrap">
-                  Berjalan
+                  {t('tugas.inProgress')}
                 </span>
               )
             ) : (
@@ -216,7 +218,7 @@ export const TugasList: React.FC<TugasListProps> = ({
             onClick={() => setVisible((v) => ({ ...v, [key]: limit + LOAD_MORE_STEP }))}
             className="w-full px-4 py-2.5 text-xs font-semibold text-[var(--brand-text)] hover:bg-[var(--bg-surface-2)] border-t border-[var(--border-subtle)]"
           >
-            Tampilkan {Math.min(rest, LOAD_MORE_STEP)} lainnya ({rest} tersisa)
+            {t('tugas.showMore', { shown: Math.min(rest, LOAD_MORE_STEP), rest })}
           </button>
         )}
       </>
@@ -224,10 +226,10 @@ export const TugasList: React.FC<TugasListProps> = ({
   };
 
   return (
-    <section aria-label="Daftar tugas" className="space-y-3">
+    <section aria-label={t('tugas.listAria')} className="space-y-3">
       <div className="flex flex-wrap items-center gap-2">
         <label className="relative w-full md:flex-1 md:min-w-[200px] md:max-w-md">
-          <span className="sr-only">Cari tugas</span>
+          <span className="sr-only">{t('tugas.searchLabel')}</span>
           <Search
             className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-[var(--text-ink-3)]"
             aria-hidden="true"
@@ -236,19 +238,19 @@ export const TugasList: React.FC<TugasListProps> = ({
             type="search"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Cari judul, kelas, atau kategori…"
+            placeholder={t('tugas.searchPlaceholder')}
             className="h-9 w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] pl-9 pr-3 text-xs text-[var(--text-ink)] placeholder:text-[var(--text-ink-3)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-action)]"
           />
         </label>
 
         <div className="flex items-center gap-2 w-full md:w-auto md:contents overflow-x-auto no-scrollbar pb-0.5 md:pb-0">
         <select
-          aria-label="Filter kelas"
+          aria-label={t('tugas.filterCourseAria')}
           value={courseFilter}
           onChange={(e) => onCourseFilterChange(e.target.value)}
           className={selectClass}
         >
-          <option value="all">Semua kelas</option>
+          <option value="all">{t('tugas.allCourses')}</option>
           {courses.map((c) => (
             <option key={c.id} value={c.id}>
               {c.code}
@@ -257,12 +259,12 @@ export const TugasList: React.FC<TugasListProps> = ({
         </select>
 
         <select
-          aria-label="Filter kategori"
+          aria-label={t('tugas.filterCategoryAria')}
           value={category}
           onChange={(e) => setCategory(e.target.value)}
           className={selectClass}
         >
-          <option value="all">Semua kategori</option>
+          <option value="all">{t('tugas.allCategories')}</option>
           {categories.map((c) => (
             <option key={c} value={c}>
               {c}
@@ -271,27 +273,27 @@ export const TugasList: React.FC<TugasListProps> = ({
         </select>
 
         <select
-          aria-label="Filter status"
+          aria-label={t('tugas.filterStatusAria')}
           value={status}
           onChange={(e) => setStatus(e.target.value as TugasStatusFilter)}
           className={selectClass}
         >
           {STATUS_OPTIONS.map((o) => (
             <option key={o.value} value={o.value}>
-              {o.label}
+              {t(o.labelKey)}
             </option>
           ))}
         </select>
 
         <select
-          aria-label="Urutkan"
+          aria-label={t('tugas.sortAria')}
           value={sort}
           onChange={(e) => setSort(e.target.value as TugasSort)}
           className={`${selectClass} md:ml-auto`}
         >
           {SORT_OPTIONS.map((o) => (
             <option key={o.value} value={o.value}>
-              Urut: {o.label}
+              {t('tugas.sortPrefix', { label: t(o.labelKey) })}
             </option>
           ))}
         </select>
@@ -301,8 +303,8 @@ export const TugasList: React.FC<TugasListProps> = ({
       <div className="flex items-center justify-between text-[11px] text-[var(--text-ink-3)]" aria-live="polite">
         <span>
           {filtered.length === items.length
-            ? `${items.length} tugas`
-            : `${filtered.length} dari ${items.length} tugas`}
+            ? t('tugas.countAll', { count: items.length })
+            : t('tugas.countFiltered', { shown: filtered.length, total: items.length })}
         </span>
         {filtering && (
           <button
@@ -311,21 +313,21 @@ export const TugasList: React.FC<TugasListProps> = ({
             className="inline-flex items-center gap-1 font-semibold text-[var(--brand-text)] hover:underline"
           >
             <X className="w-3 h-3" aria-hidden="true" />
-            Reset filter
+            {t('tugas.resetFilter')}
           </button>
         )}
       </div>
 
       {filtered.length === 0 ? (
         <EmptyState
-          title="Tidak ada tugas yang cocok"
-          description="Coba ubah kata kunci atau filter."
+          title={t('tugas.emptyTitle')}
+          description={t('tugas.emptyDescription')}
           icon={FileText}
           action={
             filtering
-              ? { label: 'Reset filter', onClick: resetFilters }
+              ? { label: t('tugas.resetFilter'), onClick: resetFilters }
               : role === 'dosen' && onCreate
-              ? { label: 'Buat Tugas Baru', onClick: onCreate }
+              ? { label: t('tugas.createNew'), onClick: onCreate }
               : undefined
           }
         />
@@ -335,10 +337,10 @@ export const TugasList: React.FC<TugasListProps> = ({
             className={`hidden md:grid md:grid-cols-[minmax(0,1fr)_132px_150px_148px] gap-4 px-4 py-2 text-[10px] font-bold uppercase tracking-wide text-[var(--text-ink-3)] border-b border-[var(--border-subtle)] bg-[var(--bg-surface-2)]`}
             aria-hidden="true"
           >
-            <span>Tugas</span>
-            <span>Tenggat</span>
-            <span>{role === 'dosen' ? 'Terkumpul' : 'Nilai'}</span>
-            <span className="justify-self-end">Status</span>
+            <span>{t('tugas.colAssignment')}</span>
+            <span>{t('tugas.colDue')}</span>
+            <span>{role === 'dosen' ? t('tugas.colSubmitted') : t('tugas.colScore')}</span>
+            <span className="justify-self-end">{t('tugas.colStatus')}</span>
           </div>
 
           {sort === 'tenggat' ? (
@@ -346,7 +348,7 @@ export const TugasList: React.FC<TugasListProps> = ({
               if (!group) return null;
               const isCollapsed =
                 Boolean(collapsed[group.key]) && !(query.trim() || status === 'selesai');
-              const label = GROUP_LABEL[group.key][role];
+              const label = t(GROUP_LABEL[group.key][role]);
               return (
                 <div key={group.key} className="border-b border-[var(--border-subtle)] last:border-b-0">
                   <button

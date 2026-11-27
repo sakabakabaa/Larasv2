@@ -11,6 +11,8 @@ import type { Assignment, StudentProfile, Submission } from '../../types/lms';
 import type { BatchReleaseItemResult, PaperExtractResponse } from '../../data/api';
 import { api, generateRequestId } from '../../data/api';
 import { countDraftFindings } from '../../shared/gradingRules';
+import { useT } from '../../i18n';
+import { t as translateNow } from '../../i18n/store';
 
 // ==========================================
 // 1. PUBLISH CONFIRMATION MODAL (G5)
@@ -40,6 +42,7 @@ export const PublishConfirmModal: React.FC<PublishConfirmModalProps> = ({
   onConfirm,
   onClose,
 }) => {
+  const t = useT();
   if (!open) return null;
   const counts = countDraftFindings(submission.aiDraft);
 
@@ -54,7 +57,7 @@ export const PublishConfirmModal: React.FC<PublishConfirmModalProps> = ({
         <div className="px-5 py-4 border-b border-[var(--border-subtle)] flex items-center justify-between gap-2">
           <div>
             <h3 id="publish-confirm-title" className="text-base font-semibold text-[var(--text-ink)]">
-              {mode === 'republish' ? 'Konfirmasi Terbit Ulang Nilai' : 'Konfirmasi Penerbitan Nilai'}
+              {mode === 'republish' ? t('gradingModals.publishTitleRepublish') : t('gradingModals.publishTitle')}
             </h3>
             <p className="text-xs text-[var(--text-ink-3)] mt-0.5">
               {student.name} (NIM {student.nim}) · {assignment.title}
@@ -63,7 +66,7 @@ export const PublishConfirmModal: React.FC<PublishConfirmModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            aria-label="Tutup dialog"
+            aria-label={t('gradingModals.closeDialog')}
             className="p-1.5 rounded-lg text-[var(--text-ink-3)] hover:bg-[var(--bg-surface-3)]"
           >
             <X className="w-4 h-4" />
@@ -74,7 +77,7 @@ export const PublishConfirmModal: React.FC<PublishConfirmModalProps> = ({
           <div className="grid grid-cols-2 gap-3">
             <div className="p-3 rounded-xl bg-[var(--bg-surface-2)] border border-[var(--border-subtle)]">
               <p className="text-[11px] uppercase tracking-wider text-[var(--text-ink-3)] font-medium">
-                Skor Akhir
+                {t('gradingModals.finalScore')}
               </p>
               <p className="text-xl font-mono font-semibold text-[var(--text-ink)] tabular-nums mt-0.5">
                 {finalScore} / {assignment.points}
@@ -82,10 +85,10 @@ export const PublishConfirmModal: React.FC<PublishConfirmModalProps> = ({
             </div>
             <div className="p-3 rounded-xl bg-[var(--bg-surface-2)] border border-[var(--border-subtle)]">
               <p className="text-[11px] uppercase tracking-wider text-[var(--text-ink-3)] font-medium">
-                Temuan AI
+                {t('gradingModals.aiFindings')}
               </p>
               <p className="text-xs text-[var(--text-ink-2)] tabular-nums mt-1">
-                Disetujui: <strong>{counts.approved}</strong> · Diedit: <strong>{counts.edited}</strong> · Ditolak:{' '}
+                {t('gradingModals.approvedLabel')} <strong>{counts.approved}</strong> · {t('gradingModals.editedLabel')} <strong>{counts.edited}</strong> · {t('gradingModals.rejectedLabel')}{' '}
                 <strong>{counts.rejected}</strong>
               </p>
             </div>
@@ -93,15 +96,15 @@ export const PublishConfirmModal: React.FC<PublishConfirmModalProps> = ({
 
           <div className="space-y-1.5">
             <p className="text-xs font-medium text-[var(--text-ink-2)]">
-              Pratinjau Umpan Balik Mahasiswa
+              {t('gradingModals.feedbackPreview')}
             </p>
             <div className="p-3 rounded-xl bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] text-xs text-[var(--text-ink-2)] whitespace-pre-wrap max-h-44 overflow-y-auto leading-relaxed">
-              {feedbackPreview.trim() || '(Tidak ada catatan umpan balik tertulis)'}
+              {feedbackPreview.trim() || t('gradingModals.feedbackEmpty')}
             </div>
           </div>
 
           <p className="text-xs text-[var(--text-ink-3)]">
-            Setelah diterbitkan, mahasiswa langsung dapat melihat skor akhir dan umpan balik ini pada halaman tugas dan buku nilai.
+            {t('gradingModals.publishNote')}
           </p>
         </div>
 
@@ -112,7 +115,7 @@ export const PublishConfirmModal: React.FC<PublishConfirmModalProps> = ({
             onClick={onClose}
             className="px-3.5 py-2 rounded-lg text-xs font-medium text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-3)]"
           >
-            Batal
+            {t('common.cancel')}
           </button>
           <button
             type="button"
@@ -122,10 +125,10 @@ export const PublishConfirmModal: React.FC<PublishConfirmModalProps> = ({
           >
             <Send className="w-3.5 h-3.5" aria-hidden="true" />
             {busy
-              ? 'Menerbitkan...'
+              ? t('gradingModals.publishing')
               : mode === 'republish'
-              ? 'Terbitkan Ulang Sekarang'
-              : 'Terbitkan Sekarang'}
+              ? t('gradingModals.republishNow')
+              : t('gradingModals.publishNow')}
           </button>
         </div>
       </div>
@@ -166,6 +169,7 @@ export const BulkPublishModal: React.FC<BulkPublishModalProps> = ({
   onClose,
 }) => {
   const [approvePending, setApprovePending] = useState(false);
+  const t = useT();
 
   if (!open) return null;
 
@@ -184,16 +188,16 @@ export const BulkPublishModal: React.FC<BulkPublishModalProps> = ({
         <div className="px-5 py-4 border-b border-[var(--border-subtle)] flex items-center justify-between gap-2">
           <div>
             <h3 id="bulk-publish-title" className="text-base font-semibold text-[var(--text-ink)]">
-              Terbitkan Semua Nilai Siap
+              {t('gradingModals.bulkTitle')}
             </h3>
             <p className="text-xs text-[var(--text-ink-3)] mt-0.5">
-              Server memverifikasi ulang kesiapan setiap pengumpulan (maksimal 300 per batch).
+              {t('gradingModals.bulkSubtitle')}
             </p>
           </div>
           <button
             type="button"
             onClick={onClose}
-            aria-label="Tutup dialog"
+            aria-label={t('gradingModals.closeDialog')}
             className="p-1.5 rounded-lg text-[var(--text-ink-3)] hover:bg-[var(--bg-surface-3)]"
           >
             <X className="w-4 h-4" />
@@ -208,24 +212,24 @@ export const BulkPublishModal: React.FC<BulkPublishModalProps> = ({
                   <p className="text-lg font-mono font-semibold text-[var(--semantic-success)] tabular-nums">
                     {lastResult.count}
                   </p>
-                  <p className="text-[11px] text-[var(--semantic-success)]">Diterbitkan</p>
+                  <p className="text-[11px] text-[var(--semantic-success)]">{t('gradingModals.result.published')}</p>
                 </div>
                 <div className="p-2.5 rounded-lg bg-[var(--bg-surface-2)] border border-[var(--border-subtle)]">
                   <p className="text-lg font-mono font-semibold text-[var(--text-ink)] tabular-nums">
                     {lastResult.skippedCount}
                   </p>
-                  <p className="text-[11px] text-[var(--text-ink-3)]">Dilewati</p>
+                  <p className="text-[11px] text-[var(--text-ink-3)]">{t('gradingModals.result.skipped')}</p>
                 </div>
                 <div className="p-2.5 rounded-lg bg-[var(--semantic-danger-tint)] border border-[var(--semantic-danger)]/30">
                   <p className="text-lg font-mono font-semibold text-[var(--semantic-danger)] tabular-nums">
                     {lastResult.failedCount}
                   </p>
-                  <p className="text-[11px] text-[var(--semantic-danger)]">Gagal</p>
+                  <p className="text-[11px] text-[var(--semantic-danger)]">{t('gradingModals.result.failed')}</p>
                 </div>
               </div>
               {lastResult.capped && (
                 <p className="text-xs text-[var(--semantic-warning)]">
-                  Batch dibatasi maksimal 300 pengumpulan per proses. Jalankan lagi untuk sisanya.
+                  {t('gradingModals.bulkCapped')}
                 </p>
               )}
               {lastResult.results.length > 0 && (
@@ -253,10 +257,10 @@ export const BulkPublishModal: React.FC<BulkPublishModalProps> = ({
                         }`}
                       >
                         {item.status === 'released'
-                          ? 'Terbit'
+                          ? t('gradingModals.result.statusReleased')
                           : item.status === 'failed'
-                          ? 'Gagal'
-                          : 'Dilewati'}
+                          ? t('gradingModals.result.failed')
+                          : t('gradingModals.result.skipped')}
                       </span>
                     </div>
                   ))}
@@ -267,10 +271,10 @@ export const BulkPublishModal: React.FC<BulkPublishModalProps> = ({
             <>
               <div className="p-3.5 rounded-xl bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] text-xs space-y-1">
                 <p className="text-[var(--text-ink)] font-medium tabular-nums">
-                  Pengumpulan siap diterbitkan sekarang: <strong>{readyCount}</strong>
+                  {t('gradingModals.readyNow')} <strong>{readyCount}</strong>
                 </p>
                 <p className="text-[var(--text-ink-3)]">
-                  Satu kegagalan tidak menghentikan pengumpulan lainnya; setiap item yang tidak memenuhi syarat akan dilewati dan dilaporkan alasannya.
+                  {t('gradingModals.bulkOneFailure')}
                 </p>
               </div>
 
@@ -280,10 +284,10 @@ export const BulkPublishModal: React.FC<BulkPublishModalProps> = ({
                     <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
                     <div>
                       <p className="font-semibold">
-                        Ada {pendingFindingsSubmissionsCount} pengumpulan dengan {totalPendingFindings} temuan AI menunggu tinjauan
+                        {t('gradingModals.pendingSummary', { submissions: pendingFindingsSubmissionsCount, findings: totalPendingFindings })}
                       </p>
                       <p className="text-[var(--text-ink-2)] mt-0.5">
-                        Secara default, pengumpulan dengan temuan AI yang belum ditinjau akan dilewati. Centang opsi di bawah jika Anda ingin menyetujui otomatis temuan menunggu tersebut sekaligus menerbitkannya.
+                        {t('gradingModals.pendingExplain')}
                       </p>
                     </div>
                   </div>
@@ -295,8 +299,7 @@ export const BulkPublishModal: React.FC<BulkPublishModalProps> = ({
                       className="mt-0.5"
                     />
                     <span>
-                      Setujui otomatis {totalPendingFindings} temuan AI menunggu pada{' '}
-                      {pendingFindingsSubmissionsCount} pengumpulan dan ikut terbitkan
+                      {t('gradingModals.autoApprove', { findings: totalPendingFindings, submissions: pendingFindingsSubmissionsCount })}
                     </span>
                   </label>
                 </div>
@@ -312,7 +315,7 @@ export const BulkPublishModal: React.FC<BulkPublishModalProps> = ({
             onClick={onClose}
             className="px-3.5 py-2 rounded-lg text-xs font-medium text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-3)]"
           >
-            {lastResult ? 'Tutup' : 'Batal'}
+            {lastResult ? t('common.close') : t('common.cancel')}
           </button>
           {!lastResult && (
             <button
@@ -322,7 +325,7 @@ export const BulkPublishModal: React.FC<BulkPublishModalProps> = ({
               className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-medium bg-[var(--semantic-success-solid)] text-[var(--on-success-solid)] hover:bg-[var(--semantic-success-solid-hover)] disabled:opacity-50"
             >
               <Send className="w-3.5 h-3.5" aria-hidden="true" />
-              {busy ? 'Menerbitkan...' : `Terbitkan (${targetCount})`}
+              {busy ? t('gradingModals.publishing') : t('gradingModals.publishCount', { count: targetCount })}
             </button>
           )}
         </div>
@@ -349,6 +352,7 @@ export const UnsavedChangesModal: React.FC<UnsavedChangesModalProps> = ({
   onSaveAndSwitch,
   onCancel,
 }) => {
+  const t = useT();
   if (!open) return null;
 
   return (
@@ -363,10 +367,10 @@ export const UnsavedChangesModal: React.FC<UnsavedChangesModalProps> = ({
           <AlertTriangle className="w-5 h-5 text-[var(--semantic-warning)] shrink-0 mt-0.5" aria-hidden="true" />
           <div>
             <h3 id="unsaved-guard-title" className="text-sm font-semibold text-[var(--text-ink)]">
-              Perubahan Penilaian Belum Disimpan
+              {t('gradingModals.unsavedTitle')}
             </h3>
             <p className="text-xs text-[var(--text-ink-2)] mt-1">
-              Anda memiliki perubahan skor, rubrik, atau umpan balik yang belum disimpan. Simpan sebagai draf sebelum berpindah pengumpulan?
+              {t('gradingModals.unsavedBody')}
             </p>
           </div>
         </div>
@@ -377,7 +381,7 @@ export const UnsavedChangesModal: React.FC<UnsavedChangesModalProps> = ({
             onClick={onCancel}
             className="px-3 py-1.5 rounded-lg text-xs text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-3)]"
           >
-            Tetap di Sini
+            {t('gradingModals.stayHere')}
           </button>
           <button
             type="button"
@@ -385,7 +389,7 @@ export const UnsavedChangesModal: React.FC<UnsavedChangesModalProps> = ({
             onClick={onDiscard}
             className="px-3 py-1.5 rounded-lg text-xs font-medium border border-[var(--semantic-danger)]/35 text-[var(--semantic-danger)] hover:bg-[var(--semantic-danger-tint)]"
           >
-            Buang Perubahan
+            {t('gradingModals.discardChanges')}
           </button>
           <button
             type="button"
@@ -393,7 +397,7 @@ export const UnsavedChangesModal: React.FC<UnsavedChangesModalProps> = ({
             onClick={onSaveAndSwitch}
             className="px-3.5 py-1.5 rounded-lg text-xs font-medium bg-[var(--brand-action)] text-white hover:bg-[var(--brand-action-hover)] disabled:opacity-50"
           >
-            {saving ? 'Menyimpan...' : 'Simpan Draf & Pindah'}
+            {saving ? t('common.saving') : t('gradingModals.saveAndSwitch')}
           </button>
         </div>
       </div>
@@ -427,7 +431,7 @@ function readFileAsBase64(file: File): Promise<string> {
       const comma = result.indexOf(',');
       resolve(comma >= 0 ? result.slice(comma + 1) : result);
     };
-    reader.onerror = () => reject(new Error('Gagal membaca berkas.'));
+    reader.onerror = () => reject(new Error(translateNow('gradingModals.paper.readFailed')));
     reader.readAsDataURL(file);
   });
 }
@@ -448,6 +452,7 @@ export const PaperExtractModal: React.FC<PaperExtractModalProps> = ({
   const [extracting, setExtracting] = useState(false);
   const [extractError, setExtractError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const t = useT();
 
   if (!open || !assignment) return null;
 
@@ -462,7 +467,7 @@ export const PaperExtractModal: React.FC<PaperExtractModalProps> = ({
     const res = await api.assignments.extractPaper(assignment.id, params, generateRequestId());
     setExtracting(false);
     if (!res.ok) {
-      setExtractError(res.error.message || 'Gagal mengekstrak teks lembar kertas.');
+      setExtractError(res.error.message || t('gradingModals.paper.extractFailed'));
       return;
     }
     setExtractResult(res.data);
@@ -488,7 +493,7 @@ export const PaperExtractModal: React.FC<PaperExtractModalProps> = ({
         contentBase64: b64,
       });
     } catch (err) {
-      setExtractError(err instanceof Error ? err.message : 'Gagal membaca berkas.');
+      setExtractError(err instanceof Error ? err.message : t('gradingModals.paper.readFailed'));
     }
   };
 
@@ -532,7 +537,7 @@ export const PaperExtractModal: React.FC<PaperExtractModalProps> = ({
             <FileScan className="w-4 h-4 text-[var(--brand-text)]" aria-hidden="true" />
             <div>
               <h3 id="paper-extract-title" className="text-base font-semibold text-[var(--text-ink)]">
-                Input Lembar Kertas (Ekstraksi &amp; Pencocokan)
+                {t('gradingModals.paper.title')}
               </h3>
               <p className="text-xs text-[var(--text-ink-3)] mt-0.5">{assignment.title}</p>
             </div>
@@ -540,7 +545,7 @@ export const PaperExtractModal: React.FC<PaperExtractModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            aria-label="Tutup dialog"
+            aria-label={t('gradingModals.closeDialog')}
             className="p-1.5 rounded-lg text-[var(--text-ink-3)] hover:bg-[var(--bg-surface-3)]"
           >
             <X className="w-4 h-4" />
@@ -550,14 +555,14 @@ export const PaperExtractModal: React.FC<PaperExtractModalProps> = ({
         <form onSubmit={handleSubmit} className="p-5 overflow-y-auto space-y-4">
           <div>
             <label className="block text-xs font-medium text-[var(--text-ink-2)] mb-1.5">
-              Unggah pindaian lembar kertas (.txt, .pdf, .png, .jpg)
+              {t('gradingModals.paper.uploadLabel')}
             </label>
             <label className="flex items-center justify-center gap-2 px-4 py-4 rounded-xl border border-dashed border-[var(--border-strong)] bg-[var(--bg-surface-2)] hover:bg-[var(--bg-surface-3)] cursor-pointer text-xs text-[var(--text-ink-2)]">
               <Upload className="w-4 h-4 text-[var(--brand-text)]" aria-hidden="true" />
               <span>
                 {extracting
-                  ? 'Mengekstrak teks & mencocokkan NIM...'
-                  : fileName || 'Pilih pindaian gambar, PDF, atau berkas teks'}
+                  ? t('gradingModals.paper.extracting')
+                  : fileName || t('gradingModals.paper.chooseFile')}
               </span>
               <input
                 type="file"
@@ -593,16 +598,16 @@ export const PaperExtractModal: React.FC<PaperExtractModalProps> = ({
               <div>
                 <p className="font-semibold">
                   {extractResult.matchStatus === 'matched' && extractResult.matchedStudent
-                    ? `Cocok otomatis: ${extractResult.matchedStudent.name} (NIM ${extractResult.matchedStudent.nim})`
+                    ? t('gradingModals.paper.matchedAuto', { name: extractResult.matchedStudent.name, nim: extractResult.matchedStudent.nim })
                     : extractResult.matchStatus === 'ambiguous'
-                    ? 'Pencocokan ambigu — dilewati otomatis'
-                    : 'Tidak ditemukan NIM/nama mahasiswa terdaftar'}
+                    ? t('gradingModals.paper.ambiguous')
+                    : t('gradingModals.paper.noMatch')}
                 </p>
                 {extractResult.skippedReason && (
                   <p className="text-[var(--text-ink-2)] mt-0.5">{extractResult.skippedReason}</p>
                 )}
                 <p className="text-[11px] text-[var(--text-ink-3)] mt-0.5">
-                  Metode ekstraksi: {extractResult.method === 'ai_ocr' ? 'OCR AI' : 'Pembacaan teks langsung'}
+                  {t('gradingModals.paper.method', { method: extractResult.method === 'ai_ocr' ? t('gradingModals.paper.methodOcr') : t('gradingModals.paper.methodText') })}
                 </p>
               </div>
             </div>
@@ -611,7 +616,7 @@ export const PaperExtractModal: React.FC<PaperExtractModalProps> = ({
           <div>
             <div className="flex items-center justify-between mb-1">
               <label className="text-xs font-medium text-[var(--text-ink-2)]">
-                Teks hasil ekstraksi (dapat diedit)
+                {t('gradingModals.paper.extractedLabel')}
               </label>
               <button
                 type="button"
@@ -619,7 +624,7 @@ export const PaperExtractModal: React.FC<PaperExtractModalProps> = ({
                 onClick={() => void handleMatchFromPastedText()}
                 className="text-[11px] font-medium text-[var(--brand-text)] hover:underline disabled:opacity-50"
               >
-                Cocokkan NIM dari Teks
+                {t('gradingModals.paper.matchFromText')}
               </button>
             </div>
             <textarea
@@ -627,14 +632,14 @@ export const PaperExtractModal: React.FC<PaperExtractModalProps> = ({
               rows={5}
               value={extractedText}
               onChange={(e) => setExtractedText(e.target.value)}
-              placeholder="Tempel hasil transkripsi atau unggah berkas di atas..."
+              placeholder={t('gradingModals.paper.textPlaceholder')}
               className="w-full px-3 py-2 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] font-mono text-xs text-[var(--text-ink)]"
             />
           </div>
 
           <div>
             <label className="block text-xs font-medium text-[var(--text-ink-2)] mb-1">
-              Mahasiswa terdaftar di kelas ini
+              {t('gradingModals.paper.studentLabel')}
             </label>
             <select
               required
@@ -642,7 +647,7 @@ export const PaperExtractModal: React.FC<PaperExtractModalProps> = ({
               onChange={(e) => setSelectedStudentId(e.target.value)}
               className="w-full px-3 py-2 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] text-sm text-[var(--text-ink)]"
             >
-              <option value="">-- Pilih mahasiswa terdaftar --</option>
+              <option value="">{t('gradingModals.paper.studentPlaceholder')}</option>
               {enrolledStudents.map((s) => (
                 <option key={s.id} value={s.id}>
                   {s.name} (NIM {s.nim})
@@ -657,14 +662,14 @@ export const PaperExtractModal: React.FC<PaperExtractModalProps> = ({
               onClick={onClose}
               className="px-4 py-2 rounded-lg text-xs text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-3)]"
             >
-              Batal
+              {t('common.cancel')}
             </button>
             <button
               type="submit"
               disabled={submitting || !selectedStudentId || !extractedText.trim()}
               className="px-4 py-2 rounded-lg text-xs font-medium bg-[var(--brand-action)] text-white hover:bg-[var(--brand-action-hover)] disabled:opacity-50"
             >
-              {submitting ? 'Mengirim...' : 'Kirim Atas Nama Mahasiswa'}
+              {submitting ? t('gradingModals.paper.submitting') : t('gradingModals.paper.submit')}
             </button>
           </div>
         </form>

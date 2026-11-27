@@ -7,6 +7,7 @@ import {
   X,
 } from 'lucide-react';
 import { useLMS } from '../context/LMSContext';
+import { useT } from '../i18n';
 import { AssignmentCategory } from '../types/lms';
 import { api } from '../data/api';
 import {
@@ -47,6 +48,7 @@ export const TugasView: React.FC<TugasViewProps> = ({
     workspaceError,
     refreshWorkspace,
   } = useLMS();
+  const t = useT();
 
   const [activeTab, setActiveTab] = useState<'semua' | 'perlu_dinilai' | 'nilai'>(
     role === 'dosen' && initialTab === 'perlu_dinilai'
@@ -141,11 +143,11 @@ export const TugasView: React.FC<TugasViewProps> = ({
           effectiveScore !== undefined
             ? `${effectiveScore}/${asg.points}`
             : isHiddenGraded
-            ? 'Menunggu rilis'
-            : `${asg.points} poin`,
+            ? t('courseGrades.awaitingRelease')
+            : t('tugas.points', { points: asg.points }),
       };
     });
-  }, [assignments, role, submissions, todayIso, getCourseById, getStudentSubmission, getNeedsGradingQueue]);
+  }, [assignments, role, submissions, todayIso, getCourseById, getStudentSubmission, getNeedsGradingQueue, t]);
 
   const handleCreateAssignment = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -193,7 +195,7 @@ export const TugasView: React.FC<TugasViewProps> = ({
         <div>
           {!isGradingStudio && (
             <p className="text-xs font-semibold text-[var(--text-ink-3)]">
-              {role === 'dosen' ? 'Semua Kelas · Tugas & Penilaian' : 'Semua Kelas · Tugas & Nilai'}
+              {role === 'dosen' ? t('tugas.headerAll') : t('tugas.headerGrades')}
             </p>
           )}
           <h1
@@ -203,14 +205,14 @@ export const TugasView: React.FC<TugasViewProps> = ({
                 : 'text-2xl sm:text-3xl font-bold tracking-tight text-[var(--text-ink)] mt-0.5'
             }
           >
-            {isGradingStudio ? 'Ruang Penilaian' : 'Tugas'}
+            {isGradingStudio ? t('tugas.gradingStudioTitle') : t('tugas.title')}
           </h1>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
           <div
             role="tablist"
-            aria-label="Tampilan Tugas"
+            aria-label={t('tugas.viewAria')}
             className="inline-flex items-center gap-1 p-1 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)]"
           >
             <button
@@ -225,7 +227,7 @@ export const TugasView: React.FC<TugasViewProps> = ({
               }`}
             >
               <FileText className="w-3.5 h-3.5" />
-              <span>Semua Tugas ({listItems.length})</span>
+              <span>{t('tugas.tabAll', { count: listItems.length })}</span>
             </button>
 
             {role === 'dosen' ? (
@@ -241,7 +243,7 @@ export const TugasView: React.FC<TugasViewProps> = ({
                 }`}
               >
                 <ClipboardCheck className="w-3.5 h-3.5" />
-                <span>Perlu dinilai</span>
+                <span>{t('tugas.group.needsGrading')}</span>
                 {queueTotal > 0 && (
                   <span
                     className={`px-1.5 py-0.5 rounded-full text-[10px] font-mono-tabular font-bold ${
@@ -267,7 +269,7 @@ export const TugasView: React.FC<TugasViewProps> = ({
                 }`}
               >
                 <GraduationCap className="w-3.5 h-3.5" />
-                <span>Ringkasan Nilai</span>
+                <span>{t('tugas.gradeSummary')}</span>
               </button>
             )}
           </div>
@@ -279,7 +281,7 @@ export const TugasView: React.FC<TugasViewProps> = ({
               className="inline-flex items-center gap-2 px-4 py-2 rounded-full text-xs sm:text-sm font-semibold bg-[var(--brand-action)] hover:bg-[var(--brand-action-hover)] text-white shadow-[0_8px_20px_rgba(179,38,30,0.24)] transition-all whitespace-nowrap"
             >
               <Plus className="w-4 h-4 shrink-0" />
-              <span>Buat Tugas</span>
+              <span>{t('tugas.newButton')}</span>
             </button>
           )}
         </div>
@@ -287,14 +289,14 @@ export const TugasView: React.FC<TugasViewProps> = ({
 
       {isGradingStudio ? (
         workspaceLoading && assignments.length === 0 ? (
-          <LoadingSkeleton variant="list" count={3} label="Memuat antrean penilaian..." />
+          <LoadingSkeleton variant="list" count={3} label={t('tugas.loadingQueue')} />
         ) : workspaceError && assignments.length === 0 ? (
           workspaceError.code === 'FORBIDDEN' ? (
             <ForbiddenState onBack={() => navigate({ view: 'beranda' })} />
           ) : (
             <ErrorState
               error={workspaceError}
-              contextLabel="antrean penilaian"
+              contextLabel={t('tugas.contextQueue')}
               onRetry={refreshWorkspace}
             />
           )
@@ -308,14 +310,14 @@ export const TugasView: React.FC<TugasViewProps> = ({
       ) : activeTab === 'nilai' && role === 'mahasiswa' ? (
         <GlobalGradesView />
       ) : workspaceLoading && assignments.length === 0 ? (
-        <LoadingSkeleton variant="list" count={6} label="Memuat daftar tugas..." />
+        <LoadingSkeleton variant="list" count={6} label={t('tugas.loadingList')} />
       ) : workspaceError && assignments.length === 0 ? (
         workspaceError.code === 'FORBIDDEN' ? (
           <ForbiddenState onBack={() => navigate({ view: 'beranda' })} />
         ) : (
           <ErrorState
             error={workspaceError}
-            contextLabel="daftar tugas"
+            contextLabel={t('tugas.contextList')}
             onRetry={refreshWorkspace}
           />
         )
@@ -342,11 +344,11 @@ export const TugasView: React.FC<TugasViewProps> = ({
             className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl max-w-lg w-full p-6 space-y-4 shadow-2xl"
           >
             <div className="flex items-center justify-between">
-              <h2 className="text-base font-bold text-[var(--text-ink)]">Buat Tugas Baru</h2>
+              <h2 className="text-base font-bold text-[var(--text-ink)]">{t('tugas.createNew')}</h2>
               <button
                 type="button"
                 onClick={() => setCreateOpen(false)}
-                aria-label="Tutup modal"
+                aria-label={t('tugas.closeDialogAria')}
                 className="p-1.5 rounded-lg text-[var(--text-ink-3)] hover:text-[var(--text-ink)]"
               >
                 <X className="w-4 h-4" />
@@ -356,7 +358,7 @@ export const TugasView: React.FC<TugasViewProps> = ({
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label className="block text-xs font-semibold text-[var(--text-ink-2)] mb-1">
-                  Kelas
+                  {t('tugas.form.course')}
                 </label>
                 <select
                   value={targetCourseId}
@@ -372,30 +374,30 @@ export const TugasView: React.FC<TugasViewProps> = ({
               </div>
               <div>
                 <label className="block text-xs font-semibold text-[var(--text-ink-2)] mb-1">
-                  Kategori
+                  {t('tugas.form.category')}
                 </label>
                 <select
                   value={category}
                   onChange={(e) => setCategory(e.target.value as AssignmentCategory)}
                   className="w-full px-3 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-sm text-[var(--text-ink)]"
                 >
-                  <option value="Assignments">Tugas</option>
-                  <option value="Labs">Praktikum</option>
-                  <option value="Quizzes">Kuis</option>
-                  <option value="Exams">Ujian</option>
+                  <option value="Assignments">{t('courseAsg.category.assignments')}</option>
+                  <option value="Labs">{t('courseAsg.category.labs')}</option>
+                  <option value="Quizzes">{t('courseAsg.category.quizzes')}</option>
+                  <option value="Exams">{t('tugas.form.categoryExams')}</option>
                 </select>
               </div>
             </div>
 
             <div>
               <label className="block text-xs font-semibold text-[var(--text-ink-2)] mb-1">
-                Judul tugas
+                {t('tugas.form.titleLabel')}
               </label>
               <input
                 required
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
-                placeholder="Analisis Kasus Minggu 5"
+                placeholder={t('tugas.form.titlePlaceholder')}
                 className="w-full px-3 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-sm text-[var(--text-ink)]"
               />
             </div>
@@ -403,7 +405,7 @@ export const TugasView: React.FC<TugasViewProps> = ({
             <div className="grid grid-cols-3 gap-3">
               <div>
                 <label className="block text-xs font-semibold text-[var(--text-ink-2)] mb-1">
-                  Tenggat tanggal
+                  {t('tugas.form.dueDate')}
                 </label>
                 <input
                   type="date"
@@ -414,7 +416,7 @@ export const TugasView: React.FC<TugasViewProps> = ({
               </div>
               <div>
                 <label className="block text-xs font-semibold text-[var(--text-ink-2)] mb-1">
-                  Jam
+                  {t('tugas.form.time')}
                 </label>
                 <input
                   type="time"
@@ -425,7 +427,7 @@ export const TugasView: React.FC<TugasViewProps> = ({
               </div>
               <div>
                 <label className="block text-xs font-semibold text-[var(--text-ink-2)] mb-1">
-                  Poin
+                  {t('tugas.form.points')}
                 </label>
                 <input
                   type="number"
@@ -440,13 +442,13 @@ export const TugasView: React.FC<TugasViewProps> = ({
 
             <div>
               <label className="block text-xs font-semibold text-[var(--text-ink-2)] mb-1">
-                Ringkasan instruksi
+                {t('tugas.form.brief')}
               </label>
               <textarea
                 rows={3}
                 value={brief}
                 onChange={(e) => setBrief(e.target.value)}
-                placeholder="Tuliskan tujuan tugas dan berkas yang harus dikumpulkan mahasiswa."
+                placeholder={t('tugas.form.briefPlaceholder')}
                 className="w-full px-3 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-sm text-[var(--text-ink)]"
               />
             </div>
@@ -457,13 +459,13 @@ export const TugasView: React.FC<TugasViewProps> = ({
                 onClick={() => setCreateOpen(false)}
                 className="px-4 py-2 rounded-full text-xs font-semibold text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)]"
               >
-                Batal
+                {t('common.cancel')}
               </button>
               <button
                 type="submit"
                 className="px-5 py-2 rounded-full text-xs font-semibold bg-[var(--brand-action)] hover:bg-[var(--brand-action-hover)] text-white"
               >
-                Simpan Tugas
+                {t('tugas.form.save')}
               </button>
             </div>
           </form>

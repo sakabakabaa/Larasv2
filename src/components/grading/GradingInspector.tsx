@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Check,
   CheckCheck,
@@ -21,12 +21,26 @@ import {
   ScoreValidationResult,
   buildFeedbackFromApprovedFindings,
   countDraftFindings,
+  describeGradingMessage,
 } from '../../shared/gradingRules';
 import { percentToLetter } from '../../utils/formatters';
+import { useT } from '../../i18n';
 import { AiDraftReviewPanel } from './AiDraftReviewPanel';
 import { GradeHistoryPanel } from './GradeHistoryPanel';
 
 export type GradingInspectorTab = 'grade' | 'ai_draft' | 'history';
+
+/** Translates a shared grading message by its code; unknown messages render unchanged. */
+export function useGradingMessage(): (message: string) => string {
+  const t = useT();
+  return useCallback(
+    (message: string) => {
+      const match = describeGradingMessage(message);
+      return match ? t(`grading.issue.${match.code}`, match.params) : message;
+    },
+    [t]
+  );
+}
 
 export interface GradingInspectorProps {
   assignment: Assignment;
@@ -121,6 +135,8 @@ export const GradingInspector: React.FC<GradingInspectorProps> = ({
   onSelectMark,
   historyRefreshKey,
 }) => {
+  const t = useT();
+  const localizeMessage = useGradingMessage();
   // Compact by default so all rubric rows + feedback fit calmly without scrolling
   const [expandedCriteria, setExpandedCriteria] = useState<Set<string>>(() => new Set());
   const [moreOpen, setMoreOpen] = useState(false);
@@ -161,12 +177,12 @@ export const GradingInspector: React.FC<GradingInspectorProps> = ({
   const canPublish = Boolean(readiness?.ready && publishScoreValidation.ok && !publishing);
 
   const statusDot = submission.released
-    ? { color: 'bg-[var(--semantic-success)]', label: 'Terbit' }
+    ? { color: 'bg-[var(--semantic-success)]', label: t('gradingInspector.status.published') }
     : isDirty
-    ? { color: 'bg-[var(--semantic-warning)]', label: 'Belum disimpan' }
+    ? { color: 'bg-[var(--semantic-warning)]', label: t('gradingInspector.status.unsaved') }
     : submission.status === 'graded'
-    ? { color: 'bg-[var(--brand-action)]', label: 'Draf' }
-    : { color: 'bg-[var(--text-ink-3)]', label: 'Baru' };
+    ? { color: 'bg-[var(--brand-action)]', label: t('gradingInspector.status.draft') }
+    : { color: 'bg-[var(--text-ink-3)]', label: t('gradingInspector.status.new') };
 
   return (
     <div className="flex flex-col h-full min-h-0 bg-[var(--bg-surface)]">
@@ -174,14 +190,14 @@ export const GradingInspector: React.FC<GradingInspectorProps> = ({
       <div className="px-3.5 py-2.5 border-b border-[var(--border-subtle)] flex items-center gap-2 shrink-0">
         <div
           role="tablist"
-          aria-label="Panel penilaian"
+          aria-label={t('gradingInspector.tabsAria')}
           className="flex-1 grid grid-cols-3 gap-0.5 p-0.5 rounded-xl bg-[var(--bg-surface-2)]"
         >
           {(
             [
-              { id: 'grade', label: 'Nilai', icon: ListChecks },
-              { id: 'ai_draft', label: 'AI', icon: Sparkles },
-              { id: 'history', label: 'Riwayat', icon: History },
+              { id: 'grade', labelKey: 'gradingInspector.tab.grade', icon: ListChecks },
+              { id: 'ai_draft', labelKey: 'gradingInspector.tab.ai', icon: Sparkles },
+              { id: 'history', labelKey: 'gradingInspector.tab.history', icon: History },
             ] as const
           ).map((tab) => {
             const Icon = tab.icon;
@@ -200,7 +216,7 @@ export const GradingInspector: React.FC<GradingInspectorProps> = ({
                 }`}
               >
                 <Icon className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                <span>{tab.label}</span>
+                <span>{t(tab.labelKey)}</span>
                 {tab.id === 'ai_draft' && pendingFindings > 0 && (
                   <span className="w-4 h-4 rounded-full bg-[var(--semantic-warning-tint)] text-[var(--semantic-warning)] font-mono text-[9.5px] flex items-center justify-center tabular-nums">
                     {pendingFindings}
@@ -215,8 +231,8 @@ export const GradingInspector: React.FC<GradingInspectorProps> = ({
           <button
             type="button"
             onClick={onCloseMobileOrRail}
-            title="Sembunyikan panel"
-            aria-label="Sembunyikan panel"
+            title={t('gradingInspector.hidePanel')}
+            aria-label={t('gradingInspector.hidePanel')}
             className="w-7 h-7 rounded-lg text-[var(--text-ink-3)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] flex items-center justify-center shrink-0"
           >
             <X className="w-3.5 h-3.5" />
@@ -234,7 +250,7 @@ export const GradingInspector: React.FC<GradingInspectorProps> = ({
                 <input
                   id="grading-final-score-input"
                   type="number"
-                  aria-label="Total skor"
+                  aria-label={t('gradingInspector.scoreAria')}
                   min={0}
                   max={assignment.points}
                   value={score}
@@ -261,8 +277,8 @@ export const GradingInspector: React.FC<GradingInspectorProps> = ({
                   type="button"
                   disabled={aiBusy}
                   onClick={onGenerateAiDraft}
-                  title={submission.aiDraft ? 'Buat ulang draf AI' : 'Buat draf AI'}
-                  aria-label={submission.aiDraft ? 'Buat ulang draf AI' : 'Buat draf AI'}
+                  title={submission.aiDraft ? t('gradingInspector.regenerateAi') : t('gradingInspector.generateAi')}
+                  aria-label={submission.aiDraft ? t('gradingInspector.regenerateAi') : t('gradingInspector.generateAi')}
                   className="w-8 h-8 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-[var(--text-ink-2)] hover:text-[var(--brand-text)] hover:border-[var(--brand-action)]/30 hover:bg-[var(--brand-tint-soft)] disabled:opacity-45 flex items-center justify-center transition-colors"
                 >
                   {aiBusy ? (
@@ -277,7 +293,7 @@ export const GradingInspector: React.FC<GradingInspectorProps> = ({
             {submission.overrideScore !== undefined && (
               <div className="flex items-center justify-between text-[11px] px-3 py-2 rounded-xl bg-[var(--semantic-warning-tint)] text-[var(--semantic-warning)]">
                 <span className="font-medium">
-                  Override: <strong className="font-mono">{submission.overrideScore}</strong>
+                  {t('gradingInspector.overrideLabel')} <strong className="font-mono">{submission.overrideScore}</strong>
                 </span>
                 <span className="truncate ml-2 opacity-85">{submission.overrideReason}</span>
               </div>
@@ -291,17 +307,17 @@ export const GradingInspector: React.FC<GradingInspectorProps> = ({
                   onClick={() => onTabChange('ai_draft')}
                   className="text-[11.5px] font-medium text-[var(--semantic-warning)] hover:underline text-left"
                 >
-                  {pendingFindings} temuan AI menunggu
+                  {t('gradingInspector.pendingAi', { count: pendingFindings })}
                 </button>
                 <button
                   type="button"
                   disabled={reviewBusy}
                   onClick={() => void onReviewAiFinding({ action: 'approve_all' })}
-                  title="Setujui semua temuan AI"
+                  title={t('gradingInspector.approveAllTitle')}
                   className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-semibold text-[var(--semantic-success)] hover:bg-[var(--semantic-success-tint)] disabled:opacity-45"
                 >
                   <CheckCheck className="w-3.5 h-3.5" />
-                  Setujui
+                  {t('gradingInspector.approveAll')}
                 </button>
               </div>
             )}
@@ -311,7 +327,7 @@ export const GradingInspector: React.FC<GradingInspectorProps> = ({
               <section className="space-y-2">
                 <div className="flex items-center justify-between">
                   <span className="text-[11px] font-semibold text-[var(--text-ink-3)] uppercase tracking-wider">
-                    Rubrik
+                    {t('gradingInspector.rubric')}
                   </span>
                   <span className="text-[11px] font-mono text-[var(--text-ink-3)] tabular-nums">
                     {assignment.rubric.length - missingCriteriaCount}/{assignment.rubric.length}
@@ -320,7 +336,7 @@ export const GradingInspector: React.FC<GradingInspectorProps> = ({
 
                 {!draftScoreValidation.ok && (
                   <p className="text-[11px] text-[var(--semantic-danger)]">
-                    {draftScoreValidation.error}
+                    {draftScoreValidation.error ? localizeMessage(draftScoreValidation.error) : null}
                   </p>
                 )}
 
@@ -364,7 +380,7 @@ export const GradingInspector: React.FC<GradingInspectorProps> = ({
                           <div className="flex items-center gap-1 shrink-0">
                             <input
                               type="number"
-                              aria-label={`Skor kriteria ${crit.title}`}
+                              aria-label={t('gradingInspector.criterionScoreAria', { title: crit.title })}
                               min={0}
                               max={crit.maxPoints}
                               placeholder="—"
@@ -387,7 +403,7 @@ export const GradingInspector: React.FC<GradingInspectorProps> = ({
                             </span>
                             <button
                               type="button"
-                              aria-label={`Detail ${crit.title}`}
+                              aria-label={t('gradingInspector.criterionDetailAria', { title: crit.title })}
                               onClick={() => toggleCriterion(crit.id)}
                               className="p-0.5 text-[var(--text-ink-3)] hover:text-[var(--text-ink)]"
                             >
@@ -448,17 +464,17 @@ export const GradingInspector: React.FC<GradingInspectorProps> = ({
                   htmlFor="grading-feedback-textarea"
                   className="text-[11px] font-semibold text-[var(--text-ink-3)] uppercase tracking-wider"
                 >
-                  Umpan Balik
+                  {t('gradingInspector.feedback')}
                 </label>
                 {aiFeedbackText && (
                   <button
                     type="button"
                     onClick={() => onMergeAiFeedback(aiFeedbackText)}
-                    title="Tambahkan saran AI ke umpan balik"
+                    title={t('gradingInspector.insertAiTitle')}
                     className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--brand-text)] hover:underline"
                   >
                     <Sparkles className="w-3 h-3" />
-                    Sisipkan AI
+                    {t('gradingInspector.insertAi')}
                   </button>
                 )}
               </div>
@@ -469,7 +485,7 @@ export const GradingInspector: React.FC<GradingInspectorProps> = ({
                 maxLength={MAX_FEEDBACK_LENGTH}
                 value={feedback}
                 onChange={(e) => onFeedbackChange(e.target.value)}
-                placeholder="Catatan singkat untuk mahasiswa..."
+                placeholder={t('gradingInspector.feedbackPlaceholder')}
                 className="w-full px-3 py-2.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-2)]/50 focus:bg-[var(--bg-surface)] focus:border-[var(--border-strong)] text-xs text-[var(--text-ink)] leading-relaxed focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]/25 resize-y"
               />
             </section>
@@ -483,7 +499,7 @@ export const GradingInspector: React.FC<GradingInspectorProps> = ({
                 className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[var(--text-ink-3)] hover:text-[var(--text-ink-2)]"
               >
                 <SlidersHorizontal className="w-3 h-3" />
-                <span>Opsi lanjutan</span>
+                <span>{t('gradingInspector.advanced')}</span>
                 <ChevronDown
                   className={`w-3 h-3 transition-transform ${moreOpen ? 'rotate-180' : ''}`}
                 />
@@ -494,7 +510,7 @@ export const GradingInspector: React.FC<GradingInspectorProps> = ({
                   <form onSubmit={onSaveOverride} className="space-y-2">
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-[11px] font-semibold text-[var(--text-ink-2)]">
-                        Override skor
+                        {t('gradingInspector.overrideScore')}
                       </span>
                       <input
                         type="number"
@@ -509,14 +525,14 @@ export const GradingInspector: React.FC<GradingInspectorProps> = ({
                       required
                       value={overrideReason}
                       onChange={(e) => onOverrideReasonChange(e.target.value)}
-                      placeholder="Alasan override (audit)..."
+                      placeholder={t('gradingInspector.overrideReasonPlaceholder')}
                       className="w-full px-2.5 py-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] text-xs text-[var(--text-ink)]"
                     />
                     <button
                       type="submit"
                       className="w-full py-1.5 rounded-lg text-[11px] font-semibold border border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--text-ink)] hover:bg-[var(--bg-surface-3)]"
                     >
-                      Terapkan Override
+                      {t('gradingInspector.applyOverride')}
                     </button>
                   </form>
 
@@ -529,7 +545,7 @@ export const GradingInspector: React.FC<GradingInspectorProps> = ({
                         className="w-full inline-flex items-center justify-center gap-1.5 py-1.5 rounded-lg text-[11px] font-semibold text-[var(--semantic-danger)] hover:bg-[var(--semantic-danger-tint)] disabled:opacity-45 transition-colors"
                       >
                         <RotateCcw className="w-3.5 h-3.5" />
-                        {unreleaseBusy ? 'Menarik...' : 'Tarik Kembali Nilai'}
+                        {unreleaseBusy ? t('gradingInspector.withdrawing') : t('gradingInspector.withdrawGrade')}
                       </button>
                     </div>
                   )}
@@ -563,11 +579,11 @@ export const GradingInspector: React.FC<GradingInspectorProps> = ({
       <div className="shrink-0 border-t border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-3 space-y-2">
         {publishDisabledReason && (
           <p
-            title={publishDisabledReason}
+            title={localizeMessage(publishDisabledReason)}
             className="flex items-center gap-1.5 text-[11px] text-[var(--text-ink-3)] truncate"
           >
             <Lock className="w-3 h-3 text-[var(--semantic-warning)] shrink-0" aria-hidden="true" />
-            <span className="truncate">{publishDisabledReason}</span>
+            <span className="truncate">{localizeMessage(publishDisabledReason)}</span>
           </p>
         )}
 
@@ -577,12 +593,12 @@ export const GradingInspector: React.FC<GradingInspectorProps> = ({
             disabled={
               savingDraft || publishing || !draftScoreValidation.ok || releasedDraftBlocked
             }
-            title="Simpan draf (⌘S)"
+            title={t('gradingInspector.saveDraftTitle')}
             onClick={onSaveDraft}
             className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-3)] hover:text-[var(--text-ink)] disabled:opacity-40 whitespace-nowrap"
           >
             <Save className="w-3.5 h-3.5" aria-hidden="true" />
-            {savingDraft ? '...' : 'Simpan'}
+            {savingDraft ? '...' : t('gradingInspector.save')}
           </button>
 
           <button
@@ -603,8 +619,8 @@ export const GradingInspector: React.FC<GradingInspectorProps> = ({
             {publishing
               ? '...'
               : submission.released
-              ? 'Terbit Ulang'
-              : 'Terbitkan'}
+              ? t('gradingInspector.republish')
+              : t('gradingInspector.publish')}
           </button>
         </div>
       </div>

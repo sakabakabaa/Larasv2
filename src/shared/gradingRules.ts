@@ -8,6 +8,7 @@ import type {
   StudentProfile,
   Submission,
 } from '../types/lms';
+import { t } from '../i18n/store';
 
 /**
  * Deterministic 64-bit FNV-1a hex hash that runs identically on Node and browsers
@@ -456,6 +457,79 @@ export function checkSubmissionPublishReadiness(params: {
   };
 }
 
+/**
+ * Stable UI codes for the publish/score validation messages above. The English
+ * strings remain the server/API output (tests and responses assert them verbatim);
+ * the UI translates by code via `t('grading.issue.<code>', params)` and falls
+ * back to the raw message when `describeGradingMessage` returns null.
+ */
+export type GradingIssueCode =
+  | 'scoreNotSet'
+  | 'baseScoreRequired'
+  | 'rubricAllRequired'
+  | 'aiDraftStale'
+  | 'aiFindingsPending'
+  | 'scoreInvalid'
+  | 'scoreNotWhole'
+  | 'scoreOutOfRange'
+  | 'baseScoreInvalid'
+  | 'baseScoreNotWhole'
+  | 'baseScoreOutOfRange'
+  | 'criterionScoreInvalid'
+  | 'criterionScoreNotWhole'
+  | 'criterionScoreOutOfRange'
+  | 'rubricUnknown'
+  | 'rubricMissing'
+  | 'rubricSumMismatch';
+
+export interface GradingIssueMatch {
+  code: GradingIssueCode;
+  params?: Record<string, string | number>;
+}
+
+const EXACT_GRADING_ISSUES: ReadonlyArray<readonly [string, GradingIssueCode]> = [
+  ['Score is not set.', 'scoreNotSet'],
+  ['Base grade score must be set before releasing.', 'baseScoreRequired'],
+  ['Every rubric criterion must be scored before publishing.', 'rubricAllRequired'],
+  [
+    'AI draft is stale because the submission or rubric changed. Regenerate it before releasing.',
+    'aiDraftStale',
+  ],
+];
+
+const PATTERN_GRADING_ISSUES: ReadonlyArray<readonly [RegExp, GradingIssueCode, readonly string[]]> = [
+  [/^(\d+) AI finding\(s\) are still pending review\. Approve, edit, or reject them before publishing\.$/, 'aiFindingsPending', ['count']],
+  [/^Score must be a valid number\.$/, 'scoreInvalid', []],
+  [/^Score must be a whole number\.$/, 'scoreNotWhole', []],
+  [/^Score must be between 0 and (.+)\.$/, 'scoreOutOfRange', ['max']],
+  [/^Base score must be a valid number\.$/, 'baseScoreInvalid', []],
+  [/^Base score must be a whole number\.$/, 'baseScoreNotWhole', []],
+  [/^Base score must be between 0 and (.+)\.$/, 'baseScoreOutOfRange', ['max']],
+  [/^Score for "(.*)" must be a valid number\.$/, 'criterionScoreInvalid', ['title']],
+  [/^Score for "(.*)" must be a whole number\.$/, 'criterionScoreNotWhole', ['title']],
+  [/^Score for "(.*)" must be between 0 and (.+)\.$/, 'criterionScoreOutOfRange', ['title', 'max']],
+  [/^Unknown rubric criterion: (.+)\.$/, 'rubricUnknown', ['key']],
+  [/^Missing score for rubric criteria: (.+)\.$/, 'rubricMissing', ['titles']],
+  [/^Rubric criteria sum \((.+)\) must equal total score \((.+)\)\.$/, 'rubricSumMismatch', ['sum', 'total']],
+];
+
+/** Maps a server validation/blocker message to its UI code and params, or null if unknown. */
+export function describeGradingMessage(message: string): GradingIssueMatch | null {
+  const exact = EXACT_GRADING_ISSUES.find(([text]) => text === message);
+  if (exact) return { code: exact[1] };
+  for (const [pattern, code, names] of PATTERN_GRADING_ISSUES) {
+    const match = pattern.exec(message);
+    if (!match) continue;
+    const params: Record<string, string | number> = {};
+    names.forEach((name, index) => {
+      const raw = match[index + 1] ?? '';
+      params[name] = /^-?\d+(\.\d+)?$/.test(raw) ? Number(raw) : raw;
+    });
+    return { code, params };
+  }
+  return null;
+}
+
 export const DEFAULT_COURSE_TIMEZONE = 'Asia/Jakarta';
 
 const warnedInvalidTimeZones = new Set<string>();
@@ -829,7 +903,7 @@ export async function runInWaves<T>(
           failed++;
           errors.push({
             item,
-            message: err instanceof Error ? err.message : 'Request failed.',
+            message: err instanceof Error ? err.message : t('grading.batch.requestFailed'),
           });
         } finally {
           if (!signal.aborted) {

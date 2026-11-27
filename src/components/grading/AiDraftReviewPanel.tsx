@@ -18,6 +18,7 @@ import {
   evaluateAiDraftStaleness,
 } from '../../shared/gradingRules';
 import { formatIsoTimestamp } from '../../utils/formatters';
+import { useT, type TKey } from '../../i18n';
 
 interface AiDraftReviewPanelProps {
   submission: Submission;
@@ -36,10 +37,10 @@ interface AiDraftReviewPanelProps {
   onFlagMissedError: (note: string) => Promise<void>;
 }
 
-const SEVERITY_LABEL: Record<AnnotationSeverity, string> = {
-  major: 'Mayor',
-  minor: 'Minor',
-  positive: 'Positif',
+const SEVERITY_LABEL_KEY: Record<AnnotationSeverity, TKey> = {
+  major: 'aiReview.severity.major',
+  minor: 'aiReview.severity.minor',
+  positive: 'aiReview.severity.positive',
 };
 
 function severityBadgeClass(severity: AnnotationSeverity): string {
@@ -52,26 +53,26 @@ function severityBadgeClass(severity: AnnotationSeverity): string {
   return 'bg-[var(--semantic-warning-tint)] text-[var(--semantic-warning)] border border-[var(--semantic-warning)]/30';
 }
 
-function statusBadge(status: AIDraftFinding['status']): { label: string; cls: string } {
+function statusBadge(status: AIDraftFinding['status']): { labelKey: TKey; cls: string } {
   switch (status) {
     case 'approved':
       return {
-        label: 'Disetujui',
+        labelKey: 'aiReview.status.approved',
         cls: 'bg-[var(--semantic-success-tint)] text-[var(--semantic-success)] border border-[var(--semantic-success)]/30',
       };
     case 'edited':
       return {
-        label: 'Diedit',
+        labelKey: 'aiReview.status.edited',
         cls: 'bg-[var(--brand-tint)] text-[var(--brand-text)] border border-[var(--brand-action)]/25',
       };
     case 'rejected':
       return {
-        label: 'Ditolak',
+        labelKey: 'aiReview.status.rejected',
         cls: 'bg-[var(--bg-surface-3)] text-[var(--text-ink-3)] border border-[var(--border-subtle)]',
       };
     default:
       return {
-        label: 'Menunggu',
+        labelKey: 'aiReview.status.pending',
         cls: 'bg-[var(--semantic-warning-tint)] text-[var(--semantic-warning)] border border-[var(--semantic-warning)]/30',
       };
   }
@@ -89,6 +90,7 @@ export const AiDraftReviewPanel: React.FC<AiDraftReviewPanelProps> = ({
   onApplyApprovedFeedback,
   onFlagMissedError,
 }) => {
+  const t = useT();
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editValue, setEditValue] = useState('');
   const [missedErrorInput, setMissedErrorInput] = useState('');
@@ -112,11 +114,14 @@ export const AiDraftReviewPanel: React.FC<AiDraftReviewPanelProps> = ({
 
   const staleSummary = staleEval.reasons
     .map((r) => {
-      if (r === 'rubric_changed') return 'rubrik tugas telah diperbarui';
-      if (r === 'text_changed') return 'isi jawaban/lampiran telah berubah';
+      if (r === 'rubric_changed') return t('aiReview.stale.rubric');
+      if (r === 'text_changed') return t('aiReview.stale.text');
       if (r === 'revision_changed')
-        return `mahasiswa mengirim revisi #${submission.revisions.length} (draf untuk revisi #${draft?.generatedForRevision ?? 0})`;
-      return 'waktu draf tidak valid';
+        return t('aiReview.stale.revision', {
+          revision: submission.revisions.length,
+          draftRevision: draft?.generatedForRevision ?? 0,
+        });
+      return t('aiReview.stale.invalid');
     })
     .join('; ');
 
@@ -153,9 +158,9 @@ export const AiDraftReviewPanel: React.FC<AiDraftReviewPanelProps> = ({
           <Sparkles className="w-4 h-4" aria-hidden="true" />
         </div>
         <div className="space-y-1">
-          <h3 className="text-xs font-bold text-[var(--text-ink)]">Belum Ada Draf Evaluasi AI</h3>
+          <h3 className="text-xs font-bold text-[var(--text-ink)]">{t('aiReview.emptyTitle')}</h3>
           <p className="text-[11px] text-[var(--text-ink-3)] leading-relaxed">
-            Buat draf temuan rubrik dari jawaban dan teks lampiran mahasiswa. Semua temuan tetap perlu ditinjau dosen.
+            {t('aiReview.emptyDescription')}
           </p>
         </div>
         <button
@@ -165,7 +170,7 @@ export const AiDraftReviewPanel: React.FC<AiDraftReviewPanelProps> = ({
           className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold bg-[var(--brand-action)] text-white hover:bg-[var(--brand-action-hover)] disabled:opacity-50 transition-colors"
         >
           <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
-          {aiBusy ? 'Membuat draf...' : 'Buat Draf AI'}
+          {aiBusy ? t('aiReview.generating') : t('aiReview.generate')}
         </button>
       </div>
     );
@@ -181,7 +186,7 @@ export const AiDraftReviewPanel: React.FC<AiDraftReviewPanelProps> = ({
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-1.5 min-w-0">
             <Sparkles className="w-3.5 h-3.5 text-[var(--brand-text)] shrink-0" aria-hidden="true" />
-            <h3 className="text-xs font-bold text-[var(--text-ink)] truncate">Tinjauan Draf AI</h3>
+            <h3 className="text-xs font-bold text-[var(--text-ink)] truncate">{t('aiReview.heading')}</h3>
             {draft.suggestedScore !== undefined && (
               <span className="px-1.5 py-0.5 rounded-md bg-[var(--brand-tint)] text-[var(--brand-text)] font-mono text-[10.5px] font-semibold tabular-nums">
                 {draft.suggestedScore}/{assignment.points}
@@ -192,36 +197,36 @@ export const AiDraftReviewPanel: React.FC<AiDraftReviewPanelProps> = ({
             type="button"
             disabled={aiBusy}
             onClick={onGenerateDraft}
-            title="Buat ulang draf AI"
+            title={t('aiReview.regenerate')}
             className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-semibold border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-3)] disabled:opacity-50 whitespace-nowrap"
           >
             <RefreshCw className={`w-3 h-3 ${aiBusy ? 'animate-spin' : ''}`} aria-hidden="true" />
-            {aiBusy ? 'Memuat...' : 'Ulangi'}
+            {aiBusy ? t('aiReview.busy') : t('aiReview.redo')}
           </button>
         </div>
         <p className="text-[10.5px] text-[var(--text-ink-3)] tabular-nums">
-          {formatIsoTimestamp(draft.generatedAt)} · Revisi #{draft.generatedForRevision}
+          {t('aiReview.generatedFor', { time: formatIsoTimestamp(draft.generatedAt), revision: draft.generatedForRevision })}
         </p>
 
         {/* Counters + Quick Actions */}
         <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 pt-1.5 border-t border-[var(--border-subtle)] text-[11px] tabular-nums">
           <span className="text-[var(--text-ink-2)]">
-            Total <strong className="text-[var(--text-ink)]">{counts.total}</strong>
+            {t('aiReview.count.total')} <strong className="text-[var(--text-ink)]">{counts.total}</strong>
           </span>
           <span className="text-[var(--semantic-warning)]">
-            Menunggu <strong>{counts.pending}</strong>
+            {t('aiReview.count.pending')} <strong>{counts.pending}</strong>
           </span>
           <span className="text-[var(--semantic-success)]">
-            Setuju <strong>{counts.approved}</strong>
+            {t('aiReview.count.approved')} <strong>{counts.approved}</strong>
           </span>
           {counts.edited > 0 && (
             <span className="text-[var(--brand-text)]">
-              Edit <strong>{counts.edited}</strong>
+              {t('aiReview.count.edited')} <strong>{counts.edited}</strong>
             </span>
           )}
           {counts.rejected > 0 && (
             <span className="text-[var(--text-ink-3)]">
-              Tolak <strong>{counts.rejected}</strong>
+              {t('aiReview.count.rejected')} <strong>{counts.rejected}</strong>
             </span>
           )}
         </div>
@@ -235,7 +240,7 @@ export const AiDraftReviewPanel: React.FC<AiDraftReviewPanelProps> = ({
               className="flex-1 inline-flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold bg-[var(--semantic-success-solid)] text-[var(--on-success-solid)] hover:bg-[var(--semantic-success-solid-hover)] disabled:opacity-50 whitespace-nowrap"
             >
               <CheckCheck className="w-3.5 h-3.5" aria-hidden="true" />
-              Setujui Semua ({counts.pending})
+              {t('aiReview.approveAll', { count: counts.pending })}
             </button>
           )}
           <button
@@ -244,7 +249,7 @@ export const AiDraftReviewPanel: React.FC<AiDraftReviewPanelProps> = ({
             onClick={() => onApplyApprovedFeedback(buildFeedbackFromApprovedFindings(draft))}
             className="flex-1 inline-flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold border border-[var(--brand-action)]/35 bg-[var(--brand-tint)] text-[var(--brand-text)] hover:bg-[var(--brand-tint-soft)] disabled:opacity-50 whitespace-nowrap"
           >
-            Gunakan ke Umpan Balik
+            {t('aiReview.useFeedback')}
           </button>
         </div>
       </div>
@@ -258,9 +263,9 @@ export const AiDraftReviewPanel: React.FC<AiDraftReviewPanelProps> = ({
           <div className="flex items-start gap-2 text-[var(--semantic-warning)]">
             <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" aria-hidden="true" />
             <div>
-              <p className="font-semibold">Draf AI Kedaluwarsa · Penerbitan Diblokir</p>
+              <p className="font-semibold">{t('aiReview.staleTitle')}</p>
               <p className="text-[var(--text-ink-2)] mt-0.5 text-[11px]">
-                {staleSummary}. Keputusan dosen yang tersimpan tetap dipertahankan saat diperbarui.
+                {t('aiReview.stale.summary', { summary: staleSummary })}
               </p>
             </div>
           </div>
@@ -270,7 +275,7 @@ export const AiDraftReviewPanel: React.FC<AiDraftReviewPanelProps> = ({
             onClick={onGenerateDraft}
             className="w-full py-1.5 rounded-lg text-[11px] font-semibold bg-[var(--semantic-warning-solid)] text-[var(--on-warning-solid)] hover:bg-[var(--semantic-warning-solid-hover)] disabled:opacity-50"
           >
-            {aiBusy ? 'Memperbarui...' : 'Perbarui Draf Sekarang'}
+            {aiBusy ? t('aiReview.updating') : t('aiReview.updateNow')}
           </button>
         </div>
       )}
@@ -278,7 +283,7 @@ export const AiDraftReviewPanel: React.FC<AiDraftReviewPanelProps> = ({
       {/* Findings List */}
       {findings.length === 0 ? (
         <p className="text-[11.5px] text-[var(--text-ink-3)] px-1">
-          Belum ada temuan terstruktur pada draf ini.
+          {t('aiReview.noFindings')}
         </p>
       ) : (
         <div className="space-y-2">
@@ -316,10 +321,10 @@ export const AiDraftReviewPanel: React.FC<AiDraftReviewPanelProps> = ({
                         finding.severity
                       )}`}
                     >
-                      {SEVERITY_LABEL[finding.severity]}
+                      {t(SEVERITY_LABEL_KEY[finding.severity])}
                     </span>
                     <span className={`px-1.5 py-0.5 rounded-md text-[10px] font-medium ${st.cls}`}>
-                      {st.label}
+                      {t(st.labelKey)}
                     </span>
                   </div>
 
@@ -334,8 +339,8 @@ export const AiDraftReviewPanel: React.FC<AiDraftReviewPanelProps> = ({
                         onClick={() =>
                           void onReviewFinding({ action: 'approve', findingId: finding.id })
                         }
-                        title="Setujui temuan"
-                        aria-label="Setujui temuan"
+                        title={t('aiReview.approveFinding')}
+                        aria-label={t('aiReview.approveFinding')}
                         className={`p-1 rounded-md border transition-colors ${
                           finding.status === 'approved'
                             ? 'bg-[var(--semantic-success-tint)] border-[var(--semantic-success)]/40 text-[var(--semantic-success)]'
@@ -348,8 +353,8 @@ export const AiDraftReviewPanel: React.FC<AiDraftReviewPanelProps> = ({
                         type="button"
                         disabled={reviewBusy}
                         onClick={() => startEdit(finding)}
-                        title="Edit temuan"
-                        aria-label="Edit temuan"
+                        title={t('aiReview.editFinding')}
+                        aria-label={t('aiReview.editFinding')}
                         className="p-1 rounded-md text-[var(--text-ink-3)] hover:bg-[var(--bg-surface-2)] hover:text-[var(--text-ink)]"
                       >
                         <Edit3 className="w-3.5 h-3.5" aria-hidden="true" />
@@ -360,8 +365,8 @@ export const AiDraftReviewPanel: React.FC<AiDraftReviewPanelProps> = ({
                         onClick={() =>
                           void onReviewFinding({ action: 'reject', findingId: finding.id })
                         }
-                        title="Tolak temuan"
-                        aria-label="Tolak temuan"
+                        title={t('aiReview.rejectFinding')}
+                        aria-label={t('aiReview.rejectFinding')}
                         className={`p-1 rounded-md border transition-colors ${
                           finding.status === 'rejected'
                             ? 'bg-[var(--semantic-danger-tint)] border-[var(--semantic-danger)]/40 text-[var(--semantic-danger)]'
@@ -394,7 +399,7 @@ export const AiDraftReviewPanel: React.FC<AiDraftReviewPanelProps> = ({
                         onClick={() => setEditingId(null)}
                         className="px-2 py-1 rounded-md text-[11px] text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-3)]"
                       >
-                        Batal
+                        {t('common.cancel')}
                       </button>
                       <button
                         type="button"
@@ -402,7 +407,7 @@ export const AiDraftReviewPanel: React.FC<AiDraftReviewPanelProps> = ({
                         onClick={() => void commitEdit(finding.id)}
                         className="px-2.5 py-1 rounded-md text-[11px] font-semibold bg-[var(--brand-action)] text-white hover:bg-[var(--brand-action-hover)] disabled:opacity-50"
                       >
-                        Simpan
+                        {t('common.save')}
                       </button>
                     </div>
                   </div>
@@ -428,7 +433,7 @@ export const AiDraftReviewPanel: React.FC<AiDraftReviewPanelProps> = ({
         <div className="space-y-2 text-[11.5px]">
           {draft.strengths.length > 0 && (
             <div className="p-3 rounded-xl bg-[var(--semantic-success-tint)] border border-[var(--semantic-success)]/25">
-              <p className="font-semibold text-[var(--semantic-success)]">Kekuatan Jawaban</p>
+              <p className="font-semibold text-[var(--semantic-success)]">{t('aiReview.strengths')}</p>
               <ul className="mt-1 list-disc list-inside text-[var(--text-ink-2)] space-y-0.5">
                 {draft.strengths.map((s, i) => (
                   <li key={i}>{s}</li>
@@ -438,7 +443,7 @@ export const AiDraftReviewPanel: React.FC<AiDraftReviewPanelProps> = ({
           )}
           {draft.improvements.length > 0 && (
             <div className="p-3 rounded-xl bg-[var(--semantic-warning-tint)] border border-[var(--semantic-warning)]/25">
-              <p className="font-semibold text-[var(--semantic-warning)]">Saran Perbaikan</p>
+              <p className="font-semibold text-[var(--semantic-warning)]">{t('aiReview.improvements')}</p>
               <ul className="mt-1 list-disc list-inside text-[var(--text-ink-2)] space-y-0.5">
                 {draft.improvements.map((s, i) => (
                   <li key={i}>{s}</li>
@@ -452,13 +457,13 @@ export const AiDraftReviewPanel: React.FC<AiDraftReviewPanelProps> = ({
       {/* Flag Error AI Missed */}
       <div className="pt-2.5 border-t border-[var(--border-subtle)] space-y-2">
         <p className="text-[11px] font-semibold text-[var(--text-ink-2)]">
-          Kesalahan Terlewat AI
+          {t('aiReview.missedTitle')}
         </p>
         <form onSubmit={handleFlagSubmit} className="space-y-1.5">
           <input
             value={missedErrorInput}
             onChange={(e) => setMissedErrorInput(e.target.value)}
-            placeholder="Catat kesalahan yang terlewat AI..."
+            placeholder={t('aiReview.missedPlaceholder')}
             className="w-full px-2.5 py-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] text-xs text-[var(--text-ink)]"
           />
           <button
@@ -467,7 +472,7 @@ export const AiDraftReviewPanel: React.FC<AiDraftReviewPanelProps> = ({
             className="w-full inline-flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold border border-[var(--semantic-danger)]/35 bg-[var(--semantic-danger-tint)] text-[var(--semantic-danger)] disabled:opacity-50"
           >
             <Flag className="w-3 h-3" aria-hidden="true" />
-            {flagBusy ? 'Menyimpan...' : 'Tandai Terlewat AI'}
+            {flagBusy ? t('common.saving') : t('aiReview.flagMissed')}
           </button>
         </form>
         {draft.missedErrors.length > 0 && (
