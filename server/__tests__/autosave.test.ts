@@ -28,3 +28,31 @@ test('a changed answer after a lost response replays the old payload before usin
   ]);
   saver.dispose();
 });
+
+test('default timers work when setTimeout rejects any this other than the global (browser Illegal invocation)', async () => {
+  const realSet = globalThis.setTimeout;
+  const realClear = globalThis.clearTimeout;
+  // Browsers throw "Illegal invocation" when these are invoked as methods of another object.
+  const strictSet = function (this: unknown, ...args: Parameters<typeof setTimeout>) {
+    if (this !== undefined && this !== globalThis) throw new TypeError('Illegal invocation');
+    return realSet(...args);
+  } as typeof setTimeout;
+  const strictClear = function (this: unknown, id?: Parameters<typeof clearTimeout>[0]) {
+    if (this !== undefined && this !== globalThis) throw new TypeError('Illegal invocation');
+    return realClear(id);
+  } as typeof clearTimeout;
+  globalThis.setTimeout = strictSet;
+  globalThis.clearTimeout = strictClear;
+  try {
+    let saved = 0;
+    const saver = createAutosaver({ delayMs: 1, save: async () => { saved++; return { revision: 1 }; } });
+    saver.edit({ answer: 'x' }); // schedules through the default timers
+    saver.edit({ answer: 'y' }); // reschedules, clearing the earlier timer
+    await new Promise((resolve) => realSet(resolve, 30));
+    assert.ok(saved >= 1, "the debounced save fired through the default timers");
+    saver.dispose();
+  } finally {
+    globalThis.setTimeout = realSet;
+    globalThis.clearTimeout = realClear;
+  }
+});

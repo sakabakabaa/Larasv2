@@ -300,7 +300,8 @@ export async function checkInLiveAttemptRecord(
 ): Promise<LiveStudentAttempt> {
   const db = getDb();
   const now = new Date();
-  const nowLabel = now.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+  // Store real ISO timestamps; the UI formats them in Asia/Jakarta and late detection parses them.
+  const nowLabel = now.toISOString();
 
   const [existing] = await db
     .select()
@@ -353,11 +354,7 @@ export async function saveLiveAnswerRecord(
 ): Promise<{ attempt: LiveStudentAttempt; conflict?: { current: Record<string, unknown>; revision: number }; final?: true }> {
   const db = getDb();
   const now = new Date();
-  const nowLabel = now.toLocaleTimeString('en-US', {
-    hour: 'numeric',
-    minute: '2-digit',
-    second: '2-digit',
-  });
+  const nowLabel = now.toISOString();
 
   return await db.transaction(async (tx) => {
     const [existing] = await tx
@@ -416,7 +413,8 @@ export async function submitLiveAttemptRecord(
 ): Promise<LiveStudentAttempt | null | { issue: 'incomplete' | 'too_long' }> {
   const db = getDb();
   const now = new Date();
-  const nowLabel = now.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+  // Store real ISO timestamps; the UI formats them in Asia/Jakarta and late detection parses them.
+  const nowLabel = now.toISOString();
 
   return await db.transaction(async (tx) => {
     const [sess] = await tx

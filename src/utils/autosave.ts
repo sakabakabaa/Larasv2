@@ -1,7 +1,12 @@
 export interface SavePayload { answers: Record<string, unknown>; requestId: string; baseRevision: number; }
 export interface AutosaveOptions { save: (payload: SavePayload) => Promise<{ revision?: number }>; delayMs?: number; timers?: { set: typeof setTimeout; clear: typeof clearTimeout }; requestId?: () => string; }
 export function createAutosaver(options: AutosaveOptions) {
-  const timers = options.timers ?? { set: setTimeout, clear: clearTimeout };
+  // Browsers throw "Illegal invocation" when setTimeout/clearTimeout are called with any `this`
+  // other than the window, so the defaults must be wrapped instead of stored as methods.
+  const timers = options.timers ?? {
+    set: ((handler: TimerHandler, delay?: number) => setTimeout(handler, delay)) as typeof setTimeout,
+    clear: ((id?: Parameters<typeof clearTimeout>[0]) => clearTimeout(id)) as typeof clearTimeout,
+  };
   let timer: ReturnType<typeof setTimeout> | undefined;
   let snapshot: Record<string, unknown> = {};
   let revision = 0;
