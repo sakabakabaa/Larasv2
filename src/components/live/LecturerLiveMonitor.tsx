@@ -1,6 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
-  ArrowLeft,
   BarChart3,
   CheckCheck,
   Clock,
@@ -37,6 +36,7 @@ import { downloadTextFile } from '../../utils/formatters';
 import { ActivityElementRenderer } from '../ActivityElementRenderer';
 import { SlidingTabIndicator } from '../motion';
 import { ConfirmDialog } from '../states';
+import { BackButton } from '../ui/BackButton';
 import { useI18n } from '../../i18n';
 
 interface LecturerLiveMonitorProps {
@@ -44,7 +44,6 @@ interface LecturerLiveMonitorProps {
   session: LiveClassSession;
   students: StudentProfile[];
   linkedAttendance?: AttendanceSession;
-  onBackToCourse: () => void;
   onEditInBuilder: () => void;
   onEndClass: () => Promise<void>;
   onGradeAttempt: (studentId: string, score: number, feedback: string) => void;
@@ -59,7 +58,6 @@ export const LecturerLiveMonitor: React.FC<LecturerLiveMonitorProps> = ({
   session,
   students,
   linkedAttendance,
-  onBackToCourse,
   onEditInBuilder,
   onEndClass,
   onGradeAttempt,
@@ -253,14 +251,12 @@ export const LecturerLiveMonitor: React.FC<LecturerLiveMonitorProps> = ({
     return (
       <div className="max-w-5xl mx-auto px-4 sm:px-6 py-6 space-y-5 overflow-x-hidden">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <button
-            type="button"
+          <BackButton
+            fallback={{ view: 'course', courseId: course.id, tab: 'jadwal' }}
+            variant="link"
+            label={t('liveClass.lecturer.backToRoster')}
             onClick={() => setMirrorStudentId(null)}
-            className="inline-flex items-center gap-1.5 text-sm font-medium text-[var(--text-ink-2)] hover:text-[var(--text-ink)]"
-          >
-            <ArrowLeft className="w-4 h-4" />
-            <span>{t('liveClass.lecturer.backToRoster')}</span>
-          </button>
+          />
 
           <select
             value={mirrorStudentId}
@@ -354,14 +350,10 @@ export const LecturerLiveMonitor: React.FC<LecturerLiveMonitorProps> = ({
     <div className="max-w-6xl mx-auto px-4 sm:px-6 py-6 space-y-5 overflow-x-hidden">
       {/* Top nav row */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <button
-          type="button"
-          onClick={onBackToCourse}
-          className="inline-flex items-center gap-1.5 text-sm font-medium text-[var(--text-ink-2)] hover:text-[var(--text-ink)]"
-        >
-          <ArrowLeft className="w-4 h-4" />
-          <span>{t('liveClass.backToCourse', { code: course.code })}</span>
-        </button>
+        <BackButton
+          fallback={{ view: 'course', courseId: course.id, tab: 'jadwal' }}
+          variant="link"
+        />
 
         <div className="flex flex-wrap items-center gap-2">
           <label className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs text-[var(--text-ink-2)] cursor-pointer">

@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ArrowLeft,
   Download,
   MessageCircle,
   Search,
@@ -11,6 +10,7 @@ import {
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { useLMS } from '../context/LMSContext';
+import { BackButton } from './ui/BackButton';
 import { useMotionPreference } from '../context/MotionContext';
 import { useT } from '../i18n';
 import { t as tStatic } from '../i18n/store';
@@ -1097,18 +1097,16 @@ export const FloatingChatWidget: React.FC = () => {
                   {/* Mobile Screen 2 Header: Conversation */}
                   <div className="h-[56px] px-2 bg-[var(--bg-surface)] border-b border-[var(--border-subtle)] flex items-center justify-between gap-2 shrink-0">
                     <div className="flex items-center gap-1.5 min-w-0 flex-1">
-                      <button
-                        type="button"
+                      <BackButton
+                        fallback={{ view: 'beranda' }}
+                        variant="icon"
+                        label={t('chat.mobile.backToList')}
                         onClick={() => {
                           emitTyping(mobileActiveThread.id, false);
                           setMobileDirection(-1);
                           setMobileThreadId(null);
                         }}
-                        aria-label={t('chat.mobile.backToList')}
-                        className={`min-w-[44px] min-h-[44px] rounded-xl inline-flex items-center justify-center text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] shrink-0 ${FOCUS_RING}`}
-                      >
-                        <ArrowLeft className="w-5 h-5" aria-hidden="true" />
-                      </button>
+                      />
 
                       <span className="relative w-9 h-9 rounded-full bg-[var(--brand-tint)] text-[var(--brand-text)] text-xs font-semibold flex items-center justify-center shrink-0">
                         {mobileActiveThread.kind === 'course' ? (

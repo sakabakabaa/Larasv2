@@ -1,6 +1,5 @@
 import React, { useMemo, useState } from 'react';
 import {
-  ChevronLeft,
   ClipboardCheck,
   Play,
   Plus,
@@ -23,6 +22,7 @@ import { CourseRpsModal } from './course/CourseRpsModal';
 import { ErrorState, ForbiddenState, LoadingSkeleton, NotFoundState } from './states';
 import { useI18n } from '../i18n';
 import { SlidingTabIndicator } from './motion';
+import { BackButton } from './ui/BackButton';
 import { resolveCoursePrimaryAction } from '../shared/courseWorkspaceHelpers';
 import { computeLiveSessionWindow } from '../shared/liveClassHelpers';
 
@@ -203,14 +203,11 @@ export const CourseWorkspace: React.FC<CourseWorkspaceProps> = ({
       {/* 1. Slim Course Header with Inline Tabular Stats & Contextual Next-Up CTA */}
       <header className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div className="flex items-start sm:items-center gap-3 min-w-0">
-          <button
-            type="button"
-            onClick={() => goBack({ view: 'kelas' })}
-            aria-label={t('courseWs.backToList')}
-            className="w-9 h-9 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:bg-[var(--bg-surface-2)] flex items-center justify-center text-[var(--text-ink-2)] hover:text-[var(--text-ink)] transition-colors shrink-0 mt-0.5 sm:mt-0"
-          >
-            <ChevronLeft className="w-4 h-4" />
-          </button>
+          <BackButton
+            fallback={{ view: 'kelas' }}
+            variant="icon"
+            className="mt-0.5 sm:mt-0"
+          />
 
           <div className="min-w-0">
             <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-[var(--text-ink)] truncate leading-tight">

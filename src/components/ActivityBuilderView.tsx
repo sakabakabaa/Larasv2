@@ -3,7 +3,6 @@ import {
   AlertTriangle,
   AlignLeft,
   ArrowDown,
-  ArrowLeft,
   ArrowUp,
   BookOpen,
   CheckCircle2,
@@ -82,6 +81,7 @@ import {
   PANE_SPRING,
   SlidingTabIndicator,
 } from './motion';
+import { BackButton } from './ui/BackButton';
 import { ApiError, Result, api, generateRequestId, getActiveMockMode, unwrapResult } from '../data/api';
 import {
   ConfirmDialog,
@@ -1254,15 +1254,12 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
     setShowVersions(false);
   };
 
-  const handleBack = () => {
-    const fallback: LegacyRoute =
-      targetType === 'lesson'
-        ? { view: 'course', courseId, tab: 'ringkasan' }
-        : targetType === 'assignment' && assignment
-        ? { view: 'assignment', courseId, assignmentId: assignment.id }
-        : { view: 'course', courseId, tab: 'jadwal' };
-    goBack(fallback);
-  };
+  const backFallback: LegacyRoute =
+    targetType === 'lesson'
+      ? { view: 'course', courseId, tab: 'ringkasan' }
+      : targetType === 'assignment' && assignment
+      ? { view: 'assignment', courseId, assignmentId: assignment.id }
+      : { view: 'course', courseId, tab: 'jadwal' };
 
   if (role !== 'dosen') {
     return (
@@ -1358,14 +1355,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
         <header className="h-[54px] px-3.5 bg-[var(--bg-surface-2)] border-b border-[var(--border-subtle)] flex items-center justify-between gap-2 shrink-0 overflow-x-auto no-scrollbar">
           {/* Left: Back + Target + Editable Title + Undo/Redo */}
           <div className="flex items-center gap-2 min-w-0 shrink-0">
-            <button
-              type="button"
-              onClick={handleBack}
-              title={t('builder.toolbar.exitTitle')}
-              className="w-8 h-8 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:bg-[var(--bg-surface-2)] text-[var(--text-ink-2)] hover:text-[var(--text-ink)] flex items-center justify-center transition-colors shrink-0"
-            >
-              <ArrowLeft className="w-4 h-4" />
-            </button>
+            <BackButton fallback={backFallback} variant="icon" />
 
             <span className="hidden sm:inline-flex items-center px-2 py-0.5 rounded-lg bg-[var(--brand-tint)] text-[var(--brand-text)] text-[11px] font-semibold whitespace-nowrap shrink-0">
               {targetBadgeLabel}

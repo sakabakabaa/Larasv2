@@ -24,6 +24,7 @@ import { ActivityElementRenderer } from './ActivityElementRenderer';
 import { StudentKegiatanDrawer } from './live/StudentKegiatanDrawer';
 import { StudentResultsView } from './live/StudentResultsView';
 import { LecturerLiveMonitor } from './live/LecturerLiveMonitor';
+import { BackButton } from './ui/BackButton';
 import { createAutosaver } from '../utils/autosave';
 import { liveDraftKey, readLiveDraft, writeLiveDraft, clearLiveDraft } from '../utils/liveDraft';
 import { classifySaveError } from '../utils/saveError';
@@ -610,7 +611,15 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({
   // 1c. Kosong ("Belum ada kelas terjadwal")
   if (!course || !session) {
     return (
-      <div className="max-w-2xl mx-auto px-4 sm:px-6 py-10">
+      <div className="max-w-2xl mx-auto px-4 sm:px-6 py-10 space-y-5">
+        <BackButton
+          fallback={
+            course
+              ? { view: 'course', courseId: course.id, tab: 'jadwal' }
+              : { view: 'beranda' }
+          }
+          variant="link"
+        />
         <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl p-6 sm:p-8 text-center space-y-4">
           <div className="w-11 h-11 rounded-2xl bg-[var(--bg-surface-2)] text-[var(--text-ink-3)] flex items-center justify-center mx-auto">
             <Calendar className="w-5 h-5" />
@@ -623,20 +632,6 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({
               {t('liveClass.pre.emptyDesc')}
             </p>
           </div>
-          <button
-            type="button"
-            onClick={() =>
-              goBack(
-                course
-                  ? { view: 'course', courseId: course.id, tab: 'jadwal' }
-                  : { view: 'beranda' }
-              )
-            }
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-sm font-medium border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)]"
-          >
-            <ArrowLeft className="w-4 h-4" />
-            {t('liveClass.pre.backToSchedule')}
-          </button>
         </div>
       </div>
     );
@@ -656,7 +651,6 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({
         session={session}
         students={students}
         linkedAttendance={linkedAttendance}
-        onBackToCourse={() => goBack({ view: 'course', courseId: course.id, tab: 'jadwal' })}
         onEditInBuilder={() =>
           navigate({ view: 'builder', courseId: course.id, sessionId: session.id })
         }
@@ -712,14 +706,10 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({
 
     return (
       <div className="max-w-3xl mx-auto px-4 sm:px-6 py-6 space-y-5 overflow-x-hidden">
-        <button
-          type="button"
-          onClick={() => goBack({ view: 'course', courseId: course.id, tab: 'jadwal' })}
-          className="inline-flex items-center gap-1.5 text-sm font-medium text-[var(--text-ink-2)] hover:text-[var(--text-ink)]"
-        >
-          <ArrowLeft className="w-4 h-4" />
-          <span>{course.code} · {course.title}</span>
-        </button>
+        <BackButton
+          fallback={{ view: 'course', courseId: course.id, tab: 'jadwal' }}
+          variant="link"
+        />
 
         <section className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl p-6 sm:p-8 space-y-5">
           <div className="space-y-2">
@@ -1004,14 +994,10 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({
       {/* Slim Top Bar (NOT sticky, NOT fixed) */}
       <header className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl px-3.5 sm:px-4 py-3 flex items-center justify-between gap-2.5">
         <div className="flex items-center gap-2.5 min-w-0">
-          <button
-            type="button"
-            onClick={() => goBack({ view: 'course', courseId: course.id, tab: 'jadwal' })}
-            aria-label={t('liveClass.backToCourse', { code: course.code })}
-            className="p-1.5 rounded-lg text-[var(--text-ink-2)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] shrink-0"
-          >
-            <ArrowLeft className="w-4 h-4" />
-          </button>
+          <BackButton
+            fallback={{ view: 'course', courseId: course.id, tab: 'jadwal' }}
+            variant="icon"
+          />
           <div className="min-w-0">
             <p className="text-[11px] font-medium text-[var(--text-ink-3)] truncate">
               {course.code} · {course.title}

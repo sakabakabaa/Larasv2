@@ -1,8 +1,8 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   AlertCircle,
-  ArrowLeft,
   CheckCircle2,
+  ChevronLeft,
   Loader2,
   RotateCcw,
   ShieldAlert,
@@ -203,7 +203,7 @@ export const RevertCredentialPage: React.FC<RevertCredentialPageProps> = ({ toke
                     onClick={onDone}
                     className="flex-1 min-h-[44px] py-2.5 px-4 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-semibold text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] inline-flex items-center justify-center gap-1.5"
                   >
-                    <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
+                    <ChevronLeft className="w-4 h-4" aria-hidden="true" />
                     <span>{t('revert.backToLaras')}</span>
                   </button>
                   {errorCode !== 'INVALID_REVERT_TOKEN' &&

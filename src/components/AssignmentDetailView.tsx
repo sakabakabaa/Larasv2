@@ -1,6 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
-  ArrowLeft,
   ClipboardCheck,
   Clock,
   Download,
@@ -25,6 +24,7 @@ import {
 import { VisualBlocksRenderer } from './VisualBlocksRenderer';
 import { ForbiddenState } from './states';
 import { MilestoneCheckBurst, SlidingTabIndicator } from './motion';
+import { BackButton } from './ui/BackButton';
 
 /** Revision modes are stored enum values; the UI shows translated labels for them. */
 const SUBMISSION_MODE_KEY: Record<string, TKey> = {
@@ -144,18 +144,11 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
     <div className="max-w-6xl mx-auto px-5 sm:px-8 py-6 space-y-6">
       {/* Top Bar */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <button
-          type="button"
-          onClick={() =>
-            authUser
-              ? goBack({ view: 'tugas', courseId: course.id })
-              : navigate({ view: 'login' })
-          }
-          className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--text-ink-2)] hover:text-[var(--text-ink)]"
-        >
-          <ArrowLeft className="w-4 h-4" />
-          {authUser ? t('assignmentDetail.backToCourse', { code: course.code }) : t('assignmentDetail.signInLaras')}
-        </button>
+        <BackButton
+          fallback={authUser ? { view: 'tugas', courseId: course.id } : { view: 'login' }}
+          variant="link"
+          label={authUser ? undefined : t('assignmentDetail.signInLaras')}
+        />
 
         {viaToken && (
           <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-[var(--brand-tint)] text-[var(--brand-text)] border border-[var(--brand-action)]/25/80">

@@ -1,7 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
-  ArrowLeft,
   CheckCircle2,
   ChevronDown,
   Clock,
@@ -36,6 +35,7 @@ import {
   getErrorCopy,
 } from './states';
 import { AnimatedAccordion, AnimatedPopover, ErrorShake } from './motion';
+import { BackButton } from './ui/BackButton';
 
 interface LoginPageProps {
   initialResetToken?: string;
@@ -473,14 +473,12 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialResetToken }) => {
             {/* Back navigation for secondary modes */}
             {(mode === 'forgot' || mode === 'reset') && (
               <div className="-mt-1 -mb-2">
-                <button
-                  type="button"
+                <BackButton
+                  fallback={{ view: 'login' }}
+                  variant="link"
+                  label={t('auth.backToSignIn')}
                   onClick={() => switchMode('login')}
-                  className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--text-ink-2)] hover:text-[var(--text-ink)] transition-colors py-1"
-                >
-                  <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>{t('auth.backToSignIn')}</span>
-                </button>
+                />
               </div>
             )}
 

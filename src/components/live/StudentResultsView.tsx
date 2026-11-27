@@ -1,6 +1,5 @@
 import React from 'react';
 import {
-  ArrowLeft,
   ArrowRight,
   BookOpen,
   Calendar,
@@ -17,6 +16,7 @@ import {
 } from '../../shared/liveClassHelpers';
 import { scoreLiveAnswers } from '../../shared/liveScoring';
 import { ActivityElementRenderer } from '../ActivityElementRenderer';
+import { BackButton } from '../ui/BackButton';
 import { useI18n } from '../../i18n';
 
 interface StudentResultsViewProps {
@@ -55,14 +55,10 @@ export const StudentResultsView: React.FC<StudentResultsViewProps> = ({
     <div className="max-w-4xl mx-auto px-4 sm:px-6 py-6 space-y-6 overflow-x-hidden">
       {/* Slim top header (not sticky) */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <button
-          type="button"
-          onClick={onBackToSchedule}
-          className="inline-flex items-center gap-1.5 text-sm font-medium text-[var(--text-ink-2)] hover:text-[var(--text-ink)]"
-        >
-          <ArrowLeft className="w-4 h-4" />
-          <span>{course.code} · {course.title}</span>
-        </button>
+        <BackButton
+          fallback={{ view: 'course', courseId: course.id, tab: 'jadwal' }}
+          variant="link"
+        />
         <span className="text-xs font-mono-tabular text-[var(--text-ink-3)]">
           {formatJakartaDateShort(session.scheduledDate, localeKey)} · {formatJakartaTime24(session.startTime)}
         </span>

@@ -2,7 +2,6 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Activity,
   AlertTriangle,
-  ArrowLeft,
   BookOpen,
   CheckCircle2,
   KeyRound,
@@ -30,6 +29,7 @@ import {
 import { useI18n, type TranslationKey } from '../../i18n';
 import { EmptyState, ErrorState, ForbiddenState, LoadingSkeleton } from '../states';
 import { AnimatedPopover } from '../motion';
+import { BackButton } from '../ui/BackButton';
 import {
   AdminAccountActionDialog,
   AdminAccountActionType,
@@ -161,14 +161,7 @@ export const AdminUser360View: React.FC<AdminUser360ViewProps> = ({ userId }) =>
   return (
     <div className="max-w-6xl mx-auto px-5 sm:px-8 pt-4 pb-12 space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <button
-          type="button"
-          onClick={() => goBack({ view: 'pengguna' })}
-          className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--text-ink-2)] hover:text-[var(--brand-text)]"
-        >
-          <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
-          {t('adminUser360.backToDirectory')}
-        </button>
+        <BackButton fallback={{ view: 'pengguna' }} variant="icon" />
 
         <button
           type="button"
