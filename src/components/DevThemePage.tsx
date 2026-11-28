@@ -4,9 +4,13 @@ import {
   AlertTriangle,
   Check,
   CheckCircle2,
+  Columns3,
   Info,
+  LayoutGrid,
+  List,
   Monitor,
   Moon,
+  Plus,
   ShieldCheck,
   Sun,
 } from 'lucide-react';
@@ -18,6 +22,18 @@ import {
   THEME_TOKENS,
   type ThemeTokenName,
 } from '../utils/contrast';
+import {
+  InspectorTabs,
+  PanelHeader,
+  PanelToggle,
+  SegmentedControl,
+  StatusPill,
+  ToolbarPrimaryButton,
+  ToolbarSecondaryButton,
+  ToolbarSelect,
+  ToolbarTitle,
+  WorkspaceToolbar,
+} from './workspace';
 
 interface TokenGroup {
   title: string;
@@ -82,6 +98,10 @@ const TOKEN_GROUPS: TokenGroup[] = [
 const ThemeShowcasePanel: React.FC<{ mode: 'light' | 'dark' }> = ({ mode }) => {
   const [activeTab, setActiveTab] = useState<'overview' | 'submissions' | 'rubric'>('overview');
   const [toggleOn, setToggleOn] = useState(true);
+  const [wsLeftOpen, setWsLeftOpen] = useState(true);
+  const [wsRightOpen, setWsRightOpen] = useState(false);
+  const [wsView, setWsView] = useState<'icons' | 'list' | 'columns'>('icons');
+  const [wsInspectorTab, setWsInspectorTab] = useState<'grade' | 'ai' | 'history'>('grade');
   const paletteVars = THEME_TOKENS[mode] as unknown as React.CSSProperties;
 
   return (
@@ -363,6 +383,88 @@ const ThemeShowcasePanel: React.FC<{ mode: 'light' | 'dark' }> = ({ mode }) => {
               </tr>
             </tbody>
           </table>
+        </div>
+      </div>
+      {/* Workspace Chrome */}
+      <div className="rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] overflow-hidden">
+        <div className="px-4 py-2.5 border-b border-[var(--border-subtle)] bg-[var(--bg-surface-2)]/50 flex items-center justify-between gap-2">
+          <p className="text-xs font-semibold uppercase tracking-wider text-[var(--text-ink-3)]">
+            Workspace Chrome
+          </p>
+          <span className="text-[11px] font-mono-tabular text-[var(--text-ink-3)]">
+            52px toolbar · 32px controls
+          </span>
+        </div>
+
+        <WorkspaceToolbar
+          leading={
+            <>
+              <PanelToggle
+                side="left"
+                open={wsLeftOpen}
+                onToggle={() => setWsLeftOpen((v) => !v)}
+                label="Toggle left rail"
+              />
+              <ToolbarTitle>Workspace Title</ToolbarTitle>
+              <ToolbarSelect ariaLabel="Course filter" defaultValue="de101" className="max-w-[118px]">
+                <option value="de101">DEUTSCH-101</option>
+                <option value="de201">DEUTSCH-201</option>
+              </ToolbarSelect>
+            </>
+          }
+          center={
+            <SegmentedControl
+              ariaLabel="View mode"
+              value={wsView}
+              onChange={setWsView}
+              options={[
+                { id: 'icons', label: 'Icons', icon: <LayoutGrid className="w-3.5 h-3.5" />, iconOnlyBelow: 'always' },
+                { id: 'list', label: 'List', icon: <List className="w-3.5 h-3.5" />, iconOnlyBelow: 'always' },
+                { id: 'columns', label: 'Columns', icon: <Columns3 className="w-3.5 h-3.5" />, iconOnlyBelow: 'always' },
+              ]}
+            />
+          }
+          trailing={
+            <>
+              <StatusPill tone="success" dot>
+                Saved
+              </StatusPill>
+              <ToolbarSecondaryButton collapseLabelBelow="xl">Secondary</ToolbarSecondaryButton>
+              <ToolbarPrimaryButton icon={<Plus className="w-3.5 h-3.5" />}>
+                Primary
+              </ToolbarPrimaryButton>
+              <PanelToggle
+                side="right"
+                open={wsRightOpen}
+                onToggle={() => setWsRightOpen((v) => !v)}
+                label="Toggle inspector"
+              />
+            </>
+          }
+        />
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 divide-y sm:divide-y-0 sm:divide-x divide-[var(--border-subtle)] bg-[var(--bg-canvas)]/40">
+          <div className="bg-[var(--bg-surface)]">
+            <PanelHeader
+              eyebrow="Inspector"
+              title="Submission Details"
+              subtitle="Shared PanelHeader chrome"
+              onClose={() => setWsRightOpen(false)}
+              closeLabel="Close panel"
+            />
+          </div>
+          <div className="bg-[var(--bg-surface)]">
+            <InspectorTabs
+              ariaLabel="Inspector tabs"
+              activeTab={wsInspectorTab}
+              onChange={setWsInspectorTab}
+              tabs={[
+                { id: 'grade', label: 'Grade' },
+                { id: 'ai', label: 'AI' },
+                { id: 'history', label: 'History' },
+              ]}
+            />
+          </div>
         </div>
       </div>
     </section>

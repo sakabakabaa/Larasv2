@@ -31,8 +31,8 @@ import {
   AnimatedAccordion,
   AnimatedProgressBar,
   CountBadgePop,
-  SlidingTabIndicator,
 } from '../motion';
+import { InspectorTabs, WorkspacePanel } from '../workspace';
 
 export type GradingInspectorTab = 'grade' | 'ai_draft' | 'history';
 
@@ -191,71 +191,53 @@ export const GradingInspector: React.FC<GradingInspectorProps> = ({
     : { color: 'bg-[var(--text-ink-3)]', label: t('gradingInspector.status.new') };
 
   return (
-    <div className="flex flex-col h-full min-h-0 bg-[var(--bg-surface)]">
-      {/* Quiet Inspector Top Tabs */}
-      <div className="px-3.5 py-2.5 border-b border-[var(--border-subtle)] flex items-center gap-2 shrink-0">
-        <div
-          role="tablist"
-          aria-label={t('gradingInspector.tabsAria')}
-          className="flex-1 grid grid-cols-3 gap-0.5 p-0.5 rounded-xl bg-[var(--bg-surface-2)]"
-        >
-          {(
-            [
-              { id: 'grade', labelKey: 'gradingInspector.tab.grade', icon: ListChecks },
-              { id: 'ai_draft', labelKey: 'gradingInspector.tab.ai', icon: Sparkles },
-              { id: 'history', labelKey: 'gradingInspector.tab.history', icon: History },
-            ] as const
-          ).map((tab) => {
-            const Icon = tab.icon;
-            const active = activeTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                onClick={() => onTabChange(tab.id)}
-                className={`relative inline-flex items-center justify-center gap-1.5 py-1.5 rounded-[9px] text-[11.5px] font-semibold transition-colors whitespace-nowrap ${
-                  active
-                    ? 'text-[var(--text-ink)]'
-                    : 'text-[var(--text-ink-3)] hover:text-[var(--text-ink)]'
-                }`}
-              >
-                {active && (
-                  <SlidingTabIndicator
-                    layoutId="grading-inspector-tab"
-                    className="bg-[var(--bg-surface)] rounded-[9px] shadow-2xs"
-                  />
-                )}
-                <span className="relative z-10 inline-flex items-center gap-1.5">
-                  <Icon className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                  <span>{t(tab.labelKey)}</span>
-                  {tab.id === 'ai_draft' && pendingFindings > 0 && (
-                    <CountBadgePop
-                      count={pendingFindings}
-                      className="w-4 h-4 rounded-full bg-[var(--semantic-warning-tint)] text-[var(--semantic-warning)] font-mono text-[9.5px] flex items-center justify-center tabular-nums"
-                    >
-                      {pendingFindings}
-                    </CountBadgePop>
-                  )}
-                </span>
-              </button>
-            );
-          })}
-        </div>
-
-        {onCloseMobileOrRail && (
-          <button
-            type="button"
-            onClick={onCloseMobileOrRail}
-            title={t('gradingInspector.hidePanel')}
-            aria-label={t('gradingInspector.hidePanel')}
-            className="w-7 h-7 rounded-lg text-[var(--text-ink-3)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] flex items-center justify-center shrink-0"
-          >
-            <X className="w-3.5 h-3.5" />
-          </button>
-        )}
-      </div>
+    <WorkspacePanel>
+      {/* Unified Inspector Top Tabs */}
+      <InspectorTabs<GradingInspectorTab>
+        ariaLabel={t('gradingInspector.tabsAria')}
+        layoutId="grading-inspector-tab"
+        activeTab={activeTab}
+        onChange={onTabChange}
+        tabs={[
+          {
+            id: 'grade',
+            label: t('gradingInspector.tab.grade'),
+            icon: <ListChecks className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />,
+          },
+          {
+            id: 'ai_draft',
+            label: t('gradingInspector.tab.ai'),
+            icon: <Sparkles className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />,
+            badge:
+              pendingFindings > 0 ? (
+                <CountBadgePop
+                  count={pendingFindings}
+                  className="w-4 h-4 rounded-full bg-[var(--semantic-warning-tint)] text-[var(--semantic-warning)] font-mono text-[9.5px] flex items-center justify-center tabular-nums"
+                >
+                  {pendingFindings}
+                </CountBadgePop>
+              ) : undefined,
+          },
+          {
+            id: 'history',
+            label: t('gradingInspector.tab.history'),
+            icon: <History className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />,
+          },
+        ]}
+        trailing={
+          onCloseMobileOrRail && (
+            <button
+              type="button"
+              onClick={onCloseMobileOrRail}
+              title={t('gradingInspector.hidePanel')}
+              aria-label={t('gradingInspector.hidePanel')}
+              className="w-7 h-7 rounded-[8px] text-[var(--text-ink-3)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] flex items-center justify-center shrink-0 transition-colors"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          )
+        }
+      />
 
       {/* Scrollable Inspector Body */}
       <div className="flex-1 min-h-0 overflow-y-auto px-4 py-4 space-y-5 text-xs">
@@ -640,6 +622,6 @@ export const GradingInspector: React.FC<GradingInspectorProps> = ({
           </button>
         </div>
       </div>
-    </div>
+    </WorkspacePanel>
   );
 };

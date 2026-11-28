@@ -1692,6 +1692,10 @@ export const en = {
   'tugas.headerAll': 'All courses · Assignments & grading',
   'tugas.headerGrades': 'All courses · Assignments & grades',
   'tugas.gradingStudioTitle': 'Grading studio',
+  'workspace.desktopOnly.title': '{name} is designed for larger screens',
+  'workspace.desktopOnly.body': 'Open it on a tablet or computer to continue. Your work is saved and nothing is lost.',
+  'workspace.desktopOnly.nameBuilder': 'The visual builder',
+  'workspace.desktopOnly.nameGrading': 'The grading studio',
   'tugas.title': 'Assignments',
   'tugas.viewAria': 'Assignments view',
   'tugas.gradeSummary': 'Grade summary',
@@ -3316,6 +3320,20 @@ export const en = {
   'courseLive.week.emptyDay': 'Nothing scheduled',
   'courseLive.week.emptyWeek': 'No live classes or assignment deadlines this week.',
   'courseLive.disabledDraftReason': 'Still a lecturer draft.',
+
+  // Unified workspace chrome & inspector headers
+  'workspace.closePanel': 'Close panel',
+  'workspace.sidebar': 'Sidebar',
+  'workspace.inspector': 'Inspector',
+  'calendar.clearSearch': 'Clear search',
+  'files.inspector.title': 'Details',
+  'tugas.tabAllShort': 'All',
+  'gradingQueue.participantsTitle': 'Participants',
+  'builder.mode.groupAria': 'Builder mode',
+  'builder.leftTab.aria': 'Builder tools',
+  'builder.inspector.tabsAria': 'Block settings',
+  'builder.panel.elementsTitle': 'Elements',
+  'builder.panel.inspectorTitle': 'Inspector',
 } as const;
 
 export type PluralCategory = 'zero' | 'one' | 'two' | 'few' | 'many' | 'other';

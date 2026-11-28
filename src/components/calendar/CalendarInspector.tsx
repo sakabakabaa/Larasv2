@@ -12,7 +12,6 @@ import {
   Plus,
   Radio,
   Trash2,
-  X,
 } from 'lucide-react';
 import type { CalendarDisplayEvent } from '../../shared/calendarLayout';
 import type { ActiveRoute } from '../../shared/navigation';
@@ -24,6 +23,7 @@ import {
   CALM_EASE,
   getStaggerDelay,
 } from '../motion';
+import { PanelHeader, WorkspacePanel } from '../workspace';
 import { EVENT_KIND_META, formatFullDateLabel } from './calendarFormatting';
 import { useI18n } from '../../i18n';
 
@@ -91,26 +91,13 @@ export const CalendarInspector: React.FC<CalendarInspectorProps> = ({
   };
 
   const renderDaySummary = () => (
-    <div className="flex flex-col h-full bg-[var(--bg-surface)]">
-      <div className="px-4 py-3.5 border-b border-[var(--border-subtle)] flex items-center justify-between gap-2 shrink-0">
-        <div className="min-w-0">
-          <p className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-ink-3)]">
-            {t('calendar.daySummary')}
-          </p>
-          <h2 className="text-[14px] font-semibold text-[var(--text-ink)] truncate mt-0.5">
-            {formatFullDateLabel(selectedDateIso, lang)}
-          </h2>
-        </div>
-        <motion.button
-          type="button"
-          whileTap={reducedMotion ? undefined : { scale: 0.9 }}
-          onClick={onClose}
-          aria-label={t('calendar.toggleInspector')}
-          className="w-7 h-7 rounded-lg inline-flex items-center justify-center text-[var(--text-ink-3)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] transition-colors shrink-0"
-        >
-          <X className="w-4 h-4" />
-        </motion.button>
-      </div>
+    <WorkspacePanel>
+      <PanelHeader
+        eyebrow={t('calendar.daySummary')}
+        title={formatFullDateLabel(selectedDateIso, lang)}
+        onClose={onClose}
+        closeLabel={t('calendar.toggleInspector')}
+      />
 
       <div className="flex-1 overflow-y-auto px-4 py-3.5 space-y-3">
         <div className="flex items-center justify-between">
@@ -182,7 +169,7 @@ export const CalendarInspector: React.FC<CalendarInspectorProps> = ({
           </div>
         )}
       </div>
-    </div>
+    </WorkspacePanel>
   );
 
   const renderEventDetail = (ev: CalendarDisplayEvent) => {
@@ -193,36 +180,30 @@ export const CalendarInspector: React.FC<CalendarInspectorProps> = ({
     const canDelete = canEdit;
 
     return (
-      <div className="flex flex-col h-full bg-[var(--bg-surface)]">
-        {/* Header */}
-        <div className="px-4 py-3 border-b border-[var(--border-subtle)] flex items-center justify-between gap-2 shrink-0">
-          <div className="flex items-center gap-2 min-w-0">
+      <WorkspacePanel>
+        <PanelHeader
+          leading={
             <span
               className="w-2.5 h-2.5 rounded-full shrink-0"
               style={{ backgroundColor: ev.accentColor }}
             />
-            <span className="text-[11.5px] font-semibold uppercase tracking-wider text-[var(--text-ink-2)] truncate">
-              {kindLabel}
+          }
+          title={
+            <span className="inline-flex items-center gap-2 uppercase tracking-wider text-[11.5px] font-semibold text-[var(--text-ink-2)]">
+              <span className="truncate">{kindLabel}</span>
+              {ev.kind === 'live_class' && ev.status === 'live' && (
+                <span className="w-1.5 h-1.5 rounded-full bg-[var(--semantic-danger)] animate-pulse shrink-0" />
+              )}
+              {ev.kind === 'live_class' && ev.status === 'cancelled' && (
+                <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-[var(--semantic-danger-tint)] text-[var(--semantic-danger)] border border-[var(--semantic-danger)]/30 shrink-0 normal-case tracking-normal">
+                  {t('courseLive.status.cancelled')}
+                </span>
+              )}
             </span>
-            {ev.kind === 'live_class' && ev.status === 'live' && (
-              <span className="w-1.5 h-1.5 rounded-full bg-[var(--semantic-danger)] animate-pulse shrink-0" />
-            )}
-            {ev.kind === 'live_class' && ev.status === 'cancelled' && (
-              <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-[var(--semantic-danger-tint)] text-[var(--semantic-danger)] border border-[var(--semantic-danger)]/30 shrink-0">
-                {t('courseLive.status.cancelled')}
-              </span>
-            )}
-          </div>
-          <motion.button
-            type="button"
-            whileTap={reducedMotion ? undefined : { scale: 0.9 }}
-            onClick={onClose}
-            aria-label={t('calendar.toggleInspector')}
-            className="w-7 h-7 rounded-lg inline-flex items-center justify-center text-[var(--text-ink-3)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] transition-colors shrink-0"
-          >
-            <X className="w-4 h-4" />
-          </motion.button>
-        </div>
+          }
+          onClose={onClose}
+          closeLabel={t('calendar.toggleInspector')}
+        />
 
         {/* Body */}
         <div className="flex-1 overflow-y-auto px-4 py-4 space-y-4">
@@ -525,7 +506,7 @@ export const CalendarInspector: React.FC<CalendarInspectorProps> = ({
             </div>
           )}
         </div>
-      </div>
+      </WorkspacePanel>
     );
   };
 

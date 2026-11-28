@@ -15,6 +15,7 @@ import {
   getStudentAssignmentStatus,
 } from '../utils/formatters';
 import { GradingQueueView } from './GradingQueueView';
+import { DesktopOnlyGate } from './workspace';
 import { TugasList, type TugasListItem } from './TugasList';
 import { daysUntil } from '../shared/tugasList';
 import { GlobalGradesView } from './GlobalGradesView';
@@ -188,130 +189,124 @@ export const TugasView: React.FC<TugasViewProps> = ({
     <div
       className={
         isGradingStudio
-          ? 'w-full max-w-[1640px] mx-auto px-4 sm:px-6 pt-2 pb-4 space-y-3'
+          ? 'w-full max-w-[1640px] mx-auto px-3 sm:px-6 pt-3 pb-4'
           : 'max-w-6xl mx-auto px-5 sm:px-8 pt-5 pb-12 space-y-6'
       }
     >
-      <header className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div>
-          {!isGradingStudio && (
+      {!isGradingStudio && (
+        <header className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
             <p className="text-xs font-semibold text-[var(--text-ink-3)]">
               {role === 'dosen' ? t('tugas.headerAll') : t('tugas.headerGrades')}
             </p>
-          )}
-          <h1
-            className={
-              isGradingStudio
-                ? 'text-lg sm:text-xl font-bold tracking-tight text-[var(--text-ink)]'
-                : 'text-2xl sm:text-3xl font-bold tracking-tight text-[var(--text-ink)] mt-0.5'
-            }
-          >
-            {isGradingStudio ? t('tugas.gradingStudioTitle') : t('tugas.title')}
-          </h1>
-        </div>
+            <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-[var(--text-ink)] mt-0.5">
+              {t('tugas.title')}
+            </h1>
+          </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <div
-            role="tablist"
-            aria-label={t('tugas.viewAria')}
-            className="inline-flex items-center gap-1 p-1 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)]"
-          >
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeTab === 'semua'}
-              onClick={() => setActiveTab('semua')}
-              className={`relative inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-colors whitespace-nowrap ${
-                activeTab === 'semua'
-                  ? 'text-white'
-                  : 'text-[var(--text-ink-2)] hover:text-[var(--text-ink)]'
-              }`}
+          <div className="flex flex-wrap items-center gap-2">
+            <div
+              role="tablist"
+              aria-label={t('tugas.viewAria')}
+              className="inline-flex items-center gap-1 p-1 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)]"
             >
-              {activeTab === 'semua' && (
-                <SlidingTabIndicator
-                  layoutId="tugas-view-tab"
-                  className="bg-[var(--brand-action)] rounded-xl"
-                />
-              )}
-              <span className="relative z-10 inline-flex items-center gap-1.5">
-                <FileText className="w-3.5 h-3.5" />
-                <span>{t('tugas.tabAll', { count: listItems.length })}</span>
-              </span>
-            </button>
-
-            {role === 'dosen' ? (
               <button
                 type="button"
                 role="tab"
-                aria-selected={activeTab === 'perlu_dinilai'}
-                onClick={() => setActiveTab('perlu_dinilai')}
+                aria-selected={activeTab === 'semua'}
+                onClick={() => setActiveTab('semua')}
                 className={`relative inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-colors whitespace-nowrap ${
-                  activeTab === 'perlu_dinilai'
+                  activeTab === 'semua'
                     ? 'text-white'
                     : 'text-[var(--text-ink-2)] hover:text-[var(--text-ink)]'
                 }`}
               >
-                {activeTab === 'perlu_dinilai' && (
+                {activeTab === 'semua' && (
                   <SlidingTabIndicator
                     layoutId="tugas-view-tab"
                     className="bg-[var(--brand-action)] rounded-xl"
                   />
                 )}
                 <span className="relative z-10 inline-flex items-center gap-1.5">
-                  <ClipboardCheck className="w-3.5 h-3.5" />
-                  <span>{t('tugas.group.needsGrading')}</span>
-                  {queueTotal > 0 && (
-                    <CountBadgePop
-                      count={queueTotal}
-                      className={`px-1.5 py-0.5 rounded-full text-[10px] font-mono-tabular font-bold ${
-                        activeTab === 'perlu_dinilai'
-                          ? 'bg-white/20 text-white'
-                          : 'bg-[var(--brand-tint)] text-[var(--brand-text)]'
-                      }`}
-                    >
-                      {queueTotal}
-                    </CountBadgePop>
-                  )}
+                  <FileText className="w-3.5 h-3.5" />
+                  <span>{t('tugas.tabAll', { count: listItems.length })}</span>
                 </span>
               </button>
-            ) : (
+
+              {role === 'dosen' ? (
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={activeTab === 'perlu_dinilai'}
+                  onClick={() => setActiveTab('perlu_dinilai')}
+                  className={`relative inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-colors whitespace-nowrap ${
+                    activeTab === 'perlu_dinilai'
+                      ? 'text-white'
+                      : 'text-[var(--text-ink-2)] hover:text-[var(--text-ink)]'
+                  }`}
+                >
+                  {activeTab === 'perlu_dinilai' && (
+                    <SlidingTabIndicator
+                      layoutId="tugas-view-tab"
+                      className="bg-[var(--brand-action)] rounded-xl"
+                    />
+                  )}
+                  <span className="relative z-10 inline-flex items-center gap-1.5">
+                    <ClipboardCheck className="w-3.5 h-3.5" />
+                    <span>{t('tugas.group.needsGrading')}</span>
+                    {queueTotal > 0 && (
+                      <CountBadgePop
+                        count={queueTotal}
+                        className={`px-1.5 py-0.5 rounded-full text-[10px] font-mono-tabular font-bold ${
+                          activeTab === 'perlu_dinilai'
+                            ? 'bg-white/20 text-white'
+                            : 'bg-[var(--brand-tint)] text-[var(--brand-text)]'
+                        }`}
+                      >
+                        {queueTotal}
+                      </CountBadgePop>
+                    )}
+                  </span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={activeTab === 'nilai'}
+                  onClick={() => setActiveTab('nilai')}
+                  className={`relative inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-colors whitespace-nowrap ${
+                    activeTab === 'nilai'
+                      ? 'text-white'
+                      : 'text-[var(--text-ink-2)] hover:text-[var(--text-ink)]'
+                  }`}
+                >
+                  {activeTab === 'nilai' && (
+                    <SlidingTabIndicator
+                      layoutId="tugas-view-tab"
+                      className="bg-[var(--brand-action)] rounded-xl"
+                    />
+                  )}
+                  <span className="relative z-10 inline-flex items-center gap-1.5">
+                    <GraduationCap className="w-3.5 h-3.5" />
+                    <span>{t('tugas.gradeSummary')}</span>
+                  </span>
+                </button>
+              )}
+            </div>
+
+            {role === 'dosen' && (
               <button
                 type="button"
-                role="tab"
-                aria-selected={activeTab === 'nilai'}
-                onClick={() => setActiveTab('nilai')}
-                className={`relative inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-colors whitespace-nowrap ${
-                  activeTab === 'nilai'
-                    ? 'text-white'
-                    : 'text-[var(--text-ink-2)] hover:text-[var(--text-ink)]'
-                }`}
+                onClick={() => setCreateOpen(true)}
+                className="inline-flex items-center gap-2 px-4 py-2 rounded-full text-xs sm:text-sm font-semibold bg-[var(--brand-action)] hover:bg-[var(--brand-action-hover)] text-white shadow-[0_8px_20px_rgba(179,38,30,0.24)] transition-all whitespace-nowrap"
               >
-                {activeTab === 'nilai' && (
-                  <SlidingTabIndicator
-                    layoutId="tugas-view-tab"
-                    className="bg-[var(--brand-action)] rounded-xl"
-                  />
-                )}
-                <span className="relative z-10 inline-flex items-center gap-1.5">
-                  <GraduationCap className="w-3.5 h-3.5" />
-                  <span>{t('tugas.gradeSummary')}</span>
-                </span>
+                <Plus className="w-4 h-4 shrink-0" />
+                <span>{t('tugas.newButton')}</span>
               </button>
             )}
           </div>
-
-          {role === 'dosen' && !isGradingStudio && (
-            <button
-              type="button"
-              onClick={() => setCreateOpen(true)}
-              className="inline-flex items-center gap-2 px-4 py-2 rounded-full text-xs sm:text-sm font-semibold bg-[var(--brand-action)] hover:bg-[var(--brand-action-hover)] text-white shadow-[0_8px_20px_rgba(179,38,30,0.24)] transition-all whitespace-nowrap"
-            >
-              <Plus className="w-4 h-4 shrink-0" />
-              <span>{t('tugas.newButton')}</span>
-            </button>
-          )}
-        </div>
-      </header>
+        </header>
+      )}
 
       {isGradingStudio ? (
         workspaceLoading && assignments.length === 0 ? (
@@ -327,11 +322,19 @@ export const TugasView: React.FC<TugasViewProps> = ({
             />
           )
         ) : (
-          <GradingQueueView
-            initialCourseId={courseFilter === 'all' ? undefined : courseFilter}
-            initialAssignmentId={initialAssignmentId}
-            initialSubmissionId={initialSubmissionId}
-          />
+          <DesktopOnlyGate
+            name={t('workspace.desktopOnly.nameGrading')}
+            backFallback={{ view: 'beranda' }}
+          >
+            <GradingQueueView
+              initialCourseId={courseFilter === 'all' ? undefined : courseFilter}
+              initialAssignmentId={initialAssignmentId}
+              initialSubmissionId={initialSubmissionId}
+              allAssignmentsCount={listItems.length}
+              needsGradingCount={queueTotal}
+              onSelectAllAssignments={() => setActiveTab('semua')}
+            />
+          </DesktopOnlyGate>
         )
       ) : activeTab === 'nilai' && role === 'mahasiswa' ? (
         <GlobalGradesView />

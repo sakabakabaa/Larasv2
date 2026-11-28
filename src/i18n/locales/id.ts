@@ -1694,6 +1694,10 @@ export const id: Record<TranslationKey, string> = {
   'tugas.headerAll': 'Semua Kelas · Tugas & Penilaian',
   'tugas.headerGrades': 'Semua Kelas · Tugas & Nilai',
   'tugas.gradingStudioTitle': 'Ruang Penilaian',
+  'workspace.desktopOnly.title': '{name} dirancang untuk layar yang lebih besar',
+  'workspace.desktopOnly.body': 'Buka di tablet atau komputer untuk melanjutkan. Pekerjaan Anda tersimpan dan tidak ada yang hilang.',
+  'workspace.desktopOnly.nameBuilder': 'Visual builder',
+  'workspace.desktopOnly.nameGrading': 'Ruang penilaian',
   'tugas.title': 'Tugas',
   'tugas.viewAria': 'Tampilan Tugas',
   'tugas.gradeSummary': 'Ringkasan Nilai',
@@ -3318,6 +3322,20 @@ export const id: Record<TranslationKey, string> = {
   'courseLive.week.emptyDay': 'Tidak ada jadwal',
   'courseLive.week.emptyWeek': 'Belum ada kelas terjadwal atau tenggat tugas pada minggu ini.',
   'courseLive.disabledDraftReason': 'Masih berupa draf dosen.',
+
+  // Unified workspace chrome & inspector headers
+  'workspace.closePanel': 'Tutup panel',
+  'workspace.sidebar': 'Panel samping',
+  'workspace.inspector': 'Inspektor',
+  'calendar.clearSearch': 'Hapus pencarian',
+  'files.inspector.title': 'Detail',
+  'tugas.tabAllShort': 'Semua',
+  'gradingQueue.participantsTitle': 'Peserta',
+  'builder.mode.groupAria': 'Mode pembuat',
+  'builder.leftTab.aria': 'Alat pembuat',
+  'builder.inspector.tabsAria': 'Pengaturan blok',
+  'builder.panel.elementsTitle': 'Elemen',
+  'builder.panel.inspectorTitle': 'Inspektor',
 };
 
 export default id;

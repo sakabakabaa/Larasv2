@@ -114,6 +114,13 @@
     --card-shadow: 0 8px 24px rgba(20, 24, 31, 0.04);
     --tile-shadow: 0 4px 16px rgba(20, 24, 31, 0.035);
     --pill-shadow: 0 4px 14px rgba(20, 24, 31, 0.04);
+
+    /* Unified Workspace Chrome Tokens */
+    --ws-toolbar-h: 52px;
+    --ws-control-h: 32px;
+    --ws-control-radius: 10px;
+    --ws-panel-left-w: 256px;
+    --ws-panel-right-w: 320px;
   }
 
   .dark,

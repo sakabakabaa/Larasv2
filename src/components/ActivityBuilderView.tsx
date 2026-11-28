@@ -17,7 +17,6 @@ import {
   Headphones,
   History,
   Image as ImageIcon,
-  Layers,
   LayoutGrid,
   LayoutTemplate,
   Link2,
@@ -25,8 +24,6 @@ import {
   ListOrdered,
   MessageSquare,
   Monitor,
-  PanelLeft,
-  PanelRight,
   PenTool,
   Play,
   Plus,
@@ -75,13 +72,24 @@ import {
 } from '../shared/publishIssues';
 import { ActivityElementRenderer, ELEMENT_TYPE_LABEL_KEYS } from './ActivityElementRenderer';
 import { isSafeHttpUrl } from '../utils/formatters';
-import {
-  AnimatedModal,
-  CollapsiblePane,
-  PANE_SPRING,
-  SlidingTabIndicator,
-} from './motion';
+import { AnimatedModal, PANE_SPRING } from './motion';
 import { BackButton } from './ui/BackButton';
+import {
+  InspectorTabs,
+  PanelHeader,
+  PanelToggle,
+  SegmentedControl,
+  ToolbarDivider,
+  ToolbarIconButton,
+  ToolbarPrimaryButton,
+  ToolbarSecondaryButton,
+  useWorkspacePanelState,
+  WorkspacePanel,
+  WorkspaceShell,
+  WorkspaceToolbar,
+  WS_CONTROL_H,
+  WS_CONTROL_RADIUS,
+} from './workspace';
 import { ApiError, Result, api, generateRequestId, getActiveMockMode, unwrapResult } from '../data/api';
 import {
   ConfirmDialog,
@@ -473,9 +481,16 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
 
   const { reducedMotion } = useMotionPreference();
 
-  // Finder-style collapsible panels & studio UI state
-  const [showLeftPanel, setShowLeftPanel] = useState(true);
-  const [showRightPanel, setShowRightPanel] = useState(true);
+  // Unified collapsible panels & studio UI state
+  const leftPanel = useWorkspacePanelState({
+    storageKey: 'larasv2:ws:builder:left',
+    defaultOpen: true,
+  });
+  const rightPanel = useWorkspacePanelState({
+    storageKey: 'larasv2:ws:builder:right',
+    defaultOpen: true,
+  });
+  const openRightPanel = rightPanel.open;
   const [leftTab, setLeftTab] = useState<LeftTab>('elements');
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>('content');
   const [widgetQuery, setWidgetQuery] = useState('');
@@ -769,11 +784,11 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
       }
       commitElements(copy, true);
       setSelectedId(created.id);
-      setShowRightPanel(true);
+      openRightPanel();
       setInspectorTab('content');
       pushToast(t('builder.toast.added', { title: created.title }), 'info');
     },
-    [currentElements, selectedId, commitElements, pushToast, t]
+    [currentElements, selectedId, commitElements, openRightPanel, pushToast, t]
   );
 
   const duplicateElement = useCallback(
@@ -978,7 +993,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
     commitElements(working, true);
     setSelectedId(itemToPlace.id);
     if (payload.kind === 'new') {
-      setShowRightPanel(true);
+      openRightPanel();
       setInspectorTab('content');
       pushToast(
         isSideDrop
@@ -1345,365 +1360,323 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
     ? prePublishReport.mustFix.filter((m) => m.elementId === selectedElement.id)
     : [];
 
+  const hasPublishAction = targetType === 'live_class' && Boolean(liveSession);
+
   return (
     <div className="w-full max-w-[1640px] mx-auto px-4 sm:px-6 pb-5 pt-1">
-      {/* Unified Finder-Inspired 3-Pane Visual Studio Frame */}
-      <div className="bg-[var(--bg-surface)] rounded-[22px] border border-[var(--border-subtle)] shadow-[0_14px_38px_rgba(15,23,42,0.08)] overflow-hidden flex flex-col h-[calc(100vh-116px)] min-h-[620px]">
-        {/* ============================================================
-            TOP STUDIO TOOLBAR
-           ============================================================ */}
-        <header className="h-[54px] px-3.5 bg-[var(--bg-surface-2)] border-b border-[var(--border-subtle)] flex items-center justify-between gap-2 shrink-0 overflow-x-auto no-scrollbar">
-          {/* Left: Back + Target + Editable Title + Undo/Redo */}
-          <div className="flex items-center gap-2 min-w-0 shrink-0">
-            <BackButton fallback={backFallback} variant="icon" />
+      <WorkspaceShell
+        workspaceId="builder"
+        variant="framed"
+        className="h-[calc(100vh-116px)] min-h-[560px]"
+        closePanelLabel={t('workspace.closePanel')}
+        leftPanelOpen={!previewMode && leftPanel.isOpen}
+        onLeftPanelClose={leftPanel.close}
+        leftPanelTitle={t('builder.panel.elementsTitle')}
+        leftPanelAriaLabel={t('builder.panel.elementsTitle')}
+        leftPanelWidthClass="w-[260px]"
+        leftPanelClassName="border-r border-[var(--border-subtle)] bg-[var(--bg-surface-2)]"
+        rightPanelOpen={!previewMode && rightPanel.isOpen}
+        onRightPanelClose={rightPanel.close}
+        rightPanelTitle={t('builder.panel.inspectorTitle')}
+        rightPanelAriaLabel={t('builder.panel.inspectorTitle')}
+        rightPanelWidthClass="w-[312px]"
+        hideRightDrawerHeader
+        toolbar={
+          <WorkspaceToolbar
+            density="dense"
+            leading={
+              <>
+                <BackButton fallback={backFallback} variant="icon" />
 
-            <span className="hidden sm:inline-flex items-center px-2 py-0.5 rounded-lg bg-[var(--brand-tint)] text-[var(--brand-text)] text-[11px] font-semibold whitespace-nowrap shrink-0">
-              {targetBadgeLabel}
-            </span>
-
-            <input
-              type="text"
-              value={currentTitle}
-              onChange={(e) => handleUpdateTitle(e.target.value)}
-              aria-label={t('builder.toolbar.titleAria')}
-              className="w-36 sm:w-52 lg:w-64 px-2 py-1 rounded-lg bg-transparent hover:bg-[var(--bg-surface)] focus:bg-[var(--bg-surface)] border border-transparent focus:border-[var(--border-strong)] text-[13.5px] font-bold text-[var(--text-ink)] tracking-tight truncate focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]/40"
-            />
-
-            <div className="h-5 w-px bg-[var(--border-subtle)]/80 mx-0.5 hidden md:block" />
-
-            <div className="hidden md:flex items-center gap-0.5">
-              <button
-                type="button"
-                onClick={handleUndo}
-                disabled={undoStack.length === 0}
-                title={t('builder.toolbar.undoTitle')}
-                aria-label={t('builder.toolbar.undoAria')}
-                className="w-8 h-8 rounded-xl flex items-center justify-center text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-3)] disabled:opacity-35 disabled:hover:bg-transparent transition-colors"
-              >
-                <Undo2 className="w-4 h-4" />
-              </button>
-              <button
-                type="button"
-                onClick={handleRedo}
-                disabled={redoStack.length === 0}
-                title={t('builder.toolbar.redoTitle')}
-                aria-label={t('builder.toolbar.redoAria')}
-                className="w-8 h-8 rounded-xl flex items-center justify-center text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-3)] disabled:opacity-35 disabled:hover:bg-transparent transition-colors"
-              >
-                <Redo2 className="w-4 h-4" />
-              </button>
-            </div>
-          </div>
-
-          {/* Center: Responsive Viewport Switcher + Edit / Preview Toggle */}
-          <div className="flex items-center gap-2 shrink-0">
-            <div
-              role="group"
-              aria-label={t('builder.viewport.groupAria')}
-              className="hidden sm:inline-flex items-center p-0.5 rounded-xl bg-[var(--bg-surface-3)]/90 border border-[var(--border-subtle)]"
-            >
-              {(
-                [
-                  { id: 'desktop', labelKey: 'builder.viewport.desktop', icon: Monitor },
-                  { id: 'tablet', labelKey: 'builder.viewport.tablet', icon: Tablet },
-                  { id: 'mobile', labelKey: 'builder.viewport.mobile', icon: Smartphone },
-                ] as const
-              ).map((vp) => {
-                const Icon = vp.icon;
-                const active = viewport === vp.id;
-                const vpLabel = t(vp.labelKey);
-                return (
-                  <button
-                    key={vp.id}
-                    type="button"
-                    onClick={() => setViewport(vp.id)}
-                    title={vpLabel}
-                    aria-label={vpLabel}
-                    aria-pressed={active}
-                    className={`relative w-7 h-7 rounded-[9px] flex items-center justify-center transition-colors ${
-                      active
-                        ? 'text-[var(--brand-text)]'
-                        : 'text-[var(--text-ink-3)] hover:text-[var(--text-ink)]'
-                    }`}
-                  >
-                    {active && (
-                      <SlidingTabIndicator
-                        layoutId="builder-viewport-pill"
-                        className="bg-[var(--bg-surface)] rounded-[9px] shadow-xs"
-                      />
-                    )}
-                    <Icon className="relative z-10 w-3.5 h-3.5" />
-                  </button>
-                );
-              })}
-            </div>
-
-            <div className="inline-flex items-center p-0.5 rounded-xl bg-[var(--bg-surface-3)]/90 border border-[var(--border-subtle)]">
-              <button
-                type="button"
-                onClick={() => setPreviewMode(false)}
-                className={`relative px-2.5 h-7 rounded-[9px] text-[11.5px] font-semibold transition-colors whitespace-nowrap ${
-                  !previewMode
-                    ? 'text-[var(--text-ink)]'
-                    : 'text-[var(--text-ink-3)] hover:text-[var(--text-ink)]'
-                }`}
-              >
                 {!previewMode && (
-                  <SlidingTabIndicator
-                    layoutId="builder-mode-pill"
-                    className="bg-[var(--bg-surface)] rounded-[9px] shadow-xs"
+                  <PanelToggle
+                    side="left"
+                    open={leftPanel.isOpen}
+                    onToggle={leftPanel.toggle}
+                    label={t('builder.panel.toggleElementsAria')}
+                    title={
+                      leftPanel.isOpen
+                        ? t('builder.panel.hideElements')
+                        : t('builder.panel.showElements')
+                    }
                   />
                 )}
-                <span className="relative z-10">{t('builder.mode.design')}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setPreviewMode(true)}
-                className={`relative inline-flex items-center gap-1 px-2.5 h-7 rounded-[9px] text-[11.5px] font-semibold transition-colors whitespace-nowrap ${
-                  previewMode
-                    ? 'text-white'
-                    : 'text-[var(--text-ink-3)] hover:text-[var(--text-ink)]'
-                }`}
-              >
-                {previewMode && (
-                  <SlidingTabIndicator
-                    layoutId="builder-mode-pill"
-                    className="bg-[var(--brand-action)] rounded-[9px] shadow-xs"
-                  />
-                )}
-                <span className="relative z-10 inline-flex items-center gap-1">
-                  <Eye className="w-3.5 h-3.5" />
-                  <span>{t('builder.mode.preview')}</span>
-                </span>
-              </button>
-            </div>
-          </div>
 
-          {/* Right: Finder Panel Toggles + Checks + History + Save / Publish */}
-          <div className="flex items-center gap-1.5 shrink-0">
-            {!previewMode && (
-              <div className="hidden lg:flex items-center gap-0.5 mr-1">
-                <button
-                  type="button"
-                  onClick={() => setShowLeftPanel((v) => !v)}
-                  title={showLeftPanel ? t('builder.panel.hideElements') : t('builder.panel.showElements')}
-                  aria-label={t('builder.panel.toggleElementsAria')}
-                  aria-pressed={showLeftPanel}
-                  className={`w-8 h-8 rounded-xl flex items-center justify-center transition-colors ${
-                    showLeftPanel
-                      ? 'bg-[var(--brand-tint)] text-[var(--brand-text)]'
-                      : 'text-[var(--text-ink-3)] hover:bg-[var(--bg-surface-3)] hover:text-[var(--text-ink)]'
-                  }`}
+                <span className="hidden 2xl:inline-flex items-center px-2 py-0.5 rounded-lg bg-[var(--brand-tint)] text-[var(--brand-text)] text-[11px] font-semibold whitespace-nowrap shrink-0">
+                  {targetBadgeLabel}
+                </span>
+
+                <input
+                  type="text"
+                  value={currentTitle}
+                  onChange={(e) => handleUpdateTitle(e.target.value)}
+                  aria-label={t('builder.toolbar.titleAria')}
+                  className={`hidden sm:block w-32 sm:w-40 2xl:w-56 ${WS_CONTROL_H} px-2 ${WS_CONTROL_RADIUS} bg-transparent hover:bg-[var(--bg-surface-2)] focus:bg-[var(--bg-surface)] border border-transparent focus:border-[var(--border-strong)] text-[13.5px] font-semibold text-[var(--text-ink)] tracking-tight truncate focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]/35`}
+                />
+
+                <ToolbarDivider className="hidden md:block" />
+
+                <div className="hidden md:flex items-center gap-0.5 shrink-0">
+                  <ToolbarIconButton
+                    onClick={handleUndo}
+                    disabled={undoStack.length === 0}
+                    title={t('builder.toolbar.undoTitle')}
+                    label={t('builder.toolbar.undoAria')}
+                    icon={<Undo2 className="w-4 h-4" aria-hidden="true" />}
+                  />
+                  <ToolbarIconButton
+                    onClick={handleRedo}
+                    disabled={redoStack.length === 0}
+                    title={t('builder.toolbar.redoTitle')}
+                    label={t('builder.toolbar.redoAria')}
+                    icon={<Redo2 className="w-4 h-4" aria-hidden="true" />}
+                  />
+                </div>
+              </>
+            }
+            center={
+              <>
+                <div className="hidden sm:block">
+                <SegmentedControl<ViewportSize>
+                  ariaLabel={t('builder.viewport.groupAria')}
+                  layoutId="builder-viewport-pill"
+                  value={viewport}
+                  onChange={setViewport}
+                  options={[
+                    {
+                      id: 'desktop',
+                      label: t('builder.viewport.desktop'),
+                      icon: <Monitor className="w-3.5 h-3.5" aria-hidden="true" />,
+                      iconOnlyBelow: 'always',
+                    },
+                    {
+                      id: 'tablet',
+                      label: t('builder.viewport.tablet'),
+                      icon: <Tablet className="w-3.5 h-3.5" aria-hidden="true" />,
+                      iconOnlyBelow: 'always',
+                    },
+                    {
+                      id: 'mobile',
+                      label: t('builder.viewport.mobile'),
+                      icon: <Smartphone className="w-3.5 h-3.5" aria-hidden="true" />,
+                      iconOnlyBelow: 'always',
+                    },
+                  ]}
+                />
+                </div>
+
+                <SegmentedControl<'design' | 'preview'>
+                  ariaLabel={t('builder.mode.groupAria')}
+                  layoutId="builder-mode-pill"
+                  value={previewMode ? 'preview' : 'design'}
+                  onChange={(next) => setPreviewMode(next === 'preview')}
+                  options={[
+                    {
+                      id: 'design',
+                      label: t('builder.mode.design'),
+                    },
+                    {
+                      id: 'preview',
+                      label: t('builder.mode.preview'),
+                      icon: <Eye className="w-3.5 h-3.5" aria-hidden="true" />,
+                    },
+                  ]}
+                />
+              </>
+            }
+            trailing={
+              <>
+                <SaveStatus
+                  status={saveStatus}
+                  pendingCount={queuedChanges}
+                  onRetry={() => {
+                    void saveElements(
+                      currentElements,
+                      undefined,
+                      pendingRequestIdRef.current ?? undefined
+                    );
+                  }}
+                  className="hidden sm:inline-flex"
+                />
+
+                <ToolbarSecondaryButton
+                  onClick={() => setShowPrePublish(true)}
+                  tone={prePublishReport.mustFix.length > 0 ? 'danger' : 'neutral'}
+                  icon={<ShieldCheck className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />}
+                  label={t('builder.toolbar.checks')}
+                  title={t('builder.toolbar.checksTitle')}
+                  collapseLabelBelow="2xl"
+                  badge={
+                    prePublishReport.mustFix.length > 0 ? (
+                      <span className="font-mono-tabular">{prePublishReport.mustFix.length}</span>
+                    ) : undefined
+                  }
                 >
-                  <PanelLeft className="w-4 h-4" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setShowRightPanel((v) => !v)}
-                  title={showRightPanel ? t('builder.panel.hideInspector') : t('builder.panel.showInspector')}
-                  aria-label={t('builder.panel.toggleInspectorAria')}
-                  aria-pressed={showRightPanel}
-                  className={`w-8 h-8 rounded-xl flex items-center justify-center transition-colors ${
-                    showRightPanel
-                      ? 'bg-[var(--brand-tint)] text-[var(--brand-text)]'
-                      : 'text-[var(--text-ink-3)] hover:bg-[var(--bg-surface-3)] hover:text-[var(--text-ink)]'
-                  }`}
-                >
-                  <PanelRight className="w-4 h-4" />
-                </button>
+                  {t('builder.toolbar.checks')}
+                </ToolbarSecondaryButton>
+
+                <div className="hidden sm:block">
+                  <ToolbarSecondaryButton
+                    onClick={() => setShowVersions(true)}
+                    icon={<History className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />}
+                    label={t('files.version.history')}
+                    title={t('files.version.history')}
+                    badge={
+                      <span className="hidden 2xl:inline font-mono-tabular">{versions.length}</span>
+                    }
+                  />
+                </div>
+
+                {hasPublishAction ? (
+                  <>
+                    <ToolbarSecondaryButton
+                      onClick={handleSaveSnapshot}
+                      icon={<Save className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />}
+                      label={t('common.save')}
+                      collapseLabelBelow="2xl"
+                    >
+                      {t('common.save')}
+                    </ToolbarSecondaryButton>
+                    <ToolbarPrimaryButton
+                      onClick={handlePublishLive}
+                      disabled={prePublishReport.mustFix.length > 0}
+                      aria-disabled={prePublishReport.mustFix.length > 0}
+                      icon={<Play className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />}
+                      label={t('builder.toolbar.publish')}
+                      title={
+                        prePublishReport.mustFix.length > 0
+                          ? t('builder.toolbar.publishBlockedTitle', {
+                              count: prePublishReport.mustFix.length,
+                            })
+                          : t('builder.toolbar.publishTitle')
+                      }
+                      collapseLabelBelow="sm"
+                    >
+                      {t('builder.toolbar.publish')}
+                    </ToolbarPrimaryButton>
+                  </>
+                ) : (
+                  <ToolbarPrimaryButton
+                    onClick={handleSaveSnapshot}
+                    icon={<Save className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />}
+                    label={t('common.save')}
+                    collapseLabelBelow="sm"
+                  >
+                    {t('common.save')}
+                  </ToolbarPrimaryButton>
+                )}
+
+                {!previewMode && (
+                  <PanelToggle
+                    side="right"
+                    open={rightPanel.isOpen}
+                    onToggle={rightPanel.toggle}
+                    label={t('builder.panel.toggleInspectorAria')}
+                    title={
+                      rightPanel.isOpen
+                        ? t('builder.panel.hideInspector')
+                        : t('builder.panel.showInspector')
+                    }
+                  />
+                )}
+              </>
+            }
+          />
+        }
+        banners={
+          <>
+            {saveStatus !== 'saved' && (
+              <div className="sm:hidden px-3.5 py-1.5 border-b border-[var(--border-subtle)] bg-[var(--bg-canvas)] flex items-center justify-between shrink-0">
+                <SaveStatus
+                  status={saveStatus}
+                  pendingCount={queuedChanges}
+                  onRetry={() => {
+                    void saveElements(
+                      currentElements,
+                      undefined,
+                      pendingRequestIdRef.current ?? undefined
+                    );
+                  }}
+                />
               </div>
             )}
 
-            <SaveStatus
-              status={saveStatus}
-              pendingCount={queuedChanges}
-              onRetry={() => {
-                void saveElements(
-                  currentElements,
-                  undefined,
-                  pendingRequestIdRef.current ?? undefined
-                );
-              }}
-              className="hidden sm:inline-flex"
-            />
-
-            <button
-              type="button"
-              onClick={() => setShowPrePublish(true)}
-              title={t('builder.toolbar.checksTitle')}
-              className={`inline-flex items-center gap-1.5 h-8 px-2.5 rounded-xl border text-[11.5px] font-semibold transition-colors whitespace-nowrap ${
-                prePublishReport.mustFix.length > 0
-                  ? 'border-[var(--semantic-danger)]/30 bg-[var(--semantic-danger-tint)] text-[var(--semantic-danger)] hover:bg-[var(--semantic-danger-tint)]/70'
-                  : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)]'
-              }`}
-            >
-              <ShieldCheck className="w-3.5 h-3.5" />
-              <span className="hidden xl:inline">{t('builder.toolbar.checks')}</span>
-              {prePublishReport.mustFix.length > 0 && (
-                <span className="font-mono-tabular">{prePublishReport.mustFix.length}</span>
-              )}
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setShowVersions(true)}
-              title={t('files.version.history')}
-              className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[11.5px] font-semibold text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)] transition-colors whitespace-nowrap"
-            >
-              <History className="w-3.5 h-3.5" />
-              <span className="hidden xl:inline font-mono-tabular">
-                {versions.length}
-              </span>
-            </button>
-
-            <button
-              type="button"
-              onClick={handleSaveSnapshot}
-              className="inline-flex items-center gap-1.5 h-8 px-3 rounded-xl bg-[var(--control-dark)] dark:bg-[var(--bg-surface-3)] dark:border dark:border-[var(--border-strong)] hover:bg-[var(--control-dark-hover)] dark:hover:bg-[var(--bg-surface-2)] text-[var(--on-control-dark)] text-[11.5px] font-semibold transition-colors whitespace-nowrap"
-            >
-              <Save className="w-3.5 h-3.5" />
-              <span>{t('common.save')}</span>
-            </button>
-
-            {targetType === 'live_class' && liveSession && (
-              <button
-                type="button"
-                onClick={handlePublishLive}
-                disabled={prePublishReport.mustFix.length > 0}
-                title={
-                  prePublishReport.mustFix.length > 0
-                    ? t('builder.toolbar.publishBlockedTitle', { count: prePublishReport.mustFix.length })
-                    : t('builder.toolbar.publishTitle')
-                }
-                aria-disabled={prePublishReport.mustFix.length > 0}
-                className="inline-flex items-center gap-1.5 h-8 px-3 rounded-xl bg-[var(--semantic-success-solid)] hover:bg-[var(--semantic-success-solid-hover)] disabled:opacity-50 disabled:cursor-not-allowed text-[var(--on-success-solid)] text-[11.5px] font-semibold shadow-[0_6px_16px_rgba(34,197,94,0.28)] transition-colors whitespace-nowrap"
-              >
-                <Play className="w-3.5 h-3.5" />
-                <span>{t('builder.toolbar.publish')}</span>
-              </button>
-            )}
-          </div>
-        </header>
-
-        {saveStatus !== 'saved' && (
-          <div className="sm:hidden px-3.5 py-1.5 border-b border-[var(--border-subtle)] bg-[var(--bg-canvas)] flex items-center justify-between shrink-0">
-            <SaveStatus
-              status={saveStatus}
-              pendingCount={queuedChanges}
-              onRetry={() => {
-                void saveElements(
-                  currentElements,
-                  undefined,
-                  pendingRequestIdRef.current ?? undefined
-                );
-              }}
-            />
-          </div>
-        )}
-
-        {(isOffline || queuedChanges > 0 || saveStatus === 'offline') && (
-          <div className="px-3.5 py-2 border-b border-[var(--border-subtle)] bg-[var(--bg-canvas)] shrink-0">
-            <OfflineBanner
-              visible={isOffline || saveStatus === 'offline' || queuedChanges > 0}
-              queuedCount={queuedChanges}
-              onRetrySync={() => {
-                void saveElements(
-                  currentElements,
-                  undefined,
-                  pendingRequestIdRef.current ?? undefined
-                );
-              }}
-            />
-          </div>
-        )}
-
-        {autosaveError && (
-          <div
-            role="alert"
-            aria-live="assertive"
-            className="px-3.5 py-2.5 border-b border-[var(--semantic-danger)]/30 bg-[var(--semantic-danger-tint)] flex flex-wrap items-center justify-between gap-2 text-xs shrink-0"
-          >
-            <div className="flex items-center gap-2 text-[var(--semantic-danger)] font-medium">
-              <AlertTriangle className="w-4 h-4 shrink-0" aria-hidden="true" />
-              <span>{t('builder.autosave.failedBanner')}</span>
-            </div>
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={handleDownloadBackup}
-                className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full border border-[var(--semantic-danger)]/40 bg-[var(--bg-surface)] text-[var(--text-ink)] font-semibold hover:bg-[var(--bg-surface-2)]"
-              >
-                <Download className="w-3.5 h-3.5" aria-hidden="true" />
-                {t('builder.autosave.downloadBackup')}
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  void saveElements(
-                    currentElements,
-                    undefined,
-                    pendingRequestIdRef.current ?? undefined
-                  );
-                }}
-                className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[var(--semantic-danger-solid)] text-[var(--on-danger-solid)] font-semibold"
-              >
-                {t('common.retry')}
-              </button>
-            </div>
-          </div>
-        )}
-
-        {/* ============================================================
-            3-PANE STUDIO WORKSPACE
-           ============================================================ */}
-        <div className="flex-1 min-h-0 flex overflow-hidden">
-          {/* ----------------------------------------------------------
-              LEFT PANE: COLLAPSIBLE ELEMENTOR WIDGET PALETTE / TEMPLATES / OUTLINE
-             ---------------------------------------------------------- */}
-          <CollapsiblePane
-            open={!previewMode && showLeftPanel}
-            side="left"
-            className="border-r border-[var(--border-subtle)] bg-[var(--bg-surface-2)]"
-            innerClassName="w-[260px] h-full flex flex-col overflow-hidden"
-          >
-              {/* 3-Tab Switcher */}
-              <div className="p-2.5 border-b border-[var(--border-subtle)] shrink-0">
-                <div className="grid grid-cols-3 gap-1 p-0.5 rounded-xl bg-[var(--border-subtle)]/60">
-                  {(
-                    [
-                      { id: 'elements', labelKey: 'builder.leftTab.elements', icon: LayoutGrid },
-                      { id: 'templates', labelKey: 'builder.leftTab.templates', icon: LayoutTemplate },
-                      { id: 'outline', labelKey: 'builder.leftTab.outline', icon: Layers },
-                    ] as const
-                  ).map((tab) => {
-                    const Icon = tab.icon;
-                    const active = leftTab === tab.id;
-                    return (
-                      <button
-                        key={tab.id}
-                        type="button"
-                        onClick={() => setLeftTab(tab.id)}
-                        className={`relative flex items-center justify-center gap-1 py-1.5 rounded-[9px] text-[11px] font-semibold transition-colors whitespace-nowrap ${
-                          active
-                            ? 'text-[var(--text-ink)]'
-                            : 'text-[var(--text-ink-3)] hover:text-[var(--text-ink)]'
-                        }`}
-                      >
-                        {active && (
-                          <SlidingTabIndicator
-                            layoutId="builder-left-tab"
-                            className="bg-[var(--bg-surface)] rounded-[9px] shadow-xs"
-                          />
-                        )}
-                        <span className="relative z-10 inline-flex items-center gap-1">
-                          <Icon className="w-3.5 h-3.5 shrink-0" />
-                          <span>{t(tab.labelKey)}</span>
-                        </span>
-                      </button>
+            {(isOffline || queuedChanges > 0 || saveStatus === 'offline') && (
+              <div className="px-3.5 py-2 border-b border-[var(--border-subtle)] bg-[var(--bg-canvas)] shrink-0">
+                <OfflineBanner
+                  visible={isOffline || saveStatus === 'offline' || queuedChanges > 0}
+                  queuedCount={queuedChanges}
+                  onRetrySync={() => {
+                    void saveElements(
+                      currentElements,
+                      undefined,
+                      pendingRequestIdRef.current ?? undefined
                     );
-                  })}
+                  }}
+                />
+              </div>
+            )}
+
+            {autosaveError && (
+              <div
+                role="alert"
+                aria-live="assertive"
+                className="px-3.5 py-2.5 border-b border-[var(--semantic-danger)]/30 bg-[var(--semantic-danger-tint)] flex flex-wrap items-center justify-between gap-2 text-xs shrink-0"
+              >
+                <div className="flex items-center gap-2 text-[var(--semantic-danger)] font-medium">
+                  <AlertTriangle className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <span>{t('builder.autosave.failedBanner')}</span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handleDownloadBackup}
+                    className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full border border-[var(--semantic-danger)]/40 bg-[var(--bg-surface)] text-[var(--text-ink)] font-semibold hover:bg-[var(--bg-surface-2)]"
+                  >
+                    <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                    {t('builder.autosave.downloadBackup')}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void saveElements(
+                        currentElements,
+                        undefined,
+                        pendingRequestIdRef.current ?? undefined
+                      );
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[var(--semantic-danger-solid)] text-[var(--on-danger-solid)] font-semibold"
+                  >
+                    {t('common.retry')}
+                  </button>
                 </div>
               </div>
+            )}
+          </>
+        }
+        leftPanel={
+          <WorkspacePanel surface="muted">
+            <InspectorTabs<LeftTab>
+              ariaLabel={t('builder.leftTab.aria')}
+              layoutId="builder-left-tab"
+              activeTab={leftTab}
+              onChange={setLeftTab}
+              className="bg-[var(--bg-surface-2)]/70"
+              tabs={[
+                {
+                  id: 'elements',
+                  label: t('builder.leftTab.elements'),
+                },
+                {
+                  id: 'templates',
+                  label: t('builder.leftTab.templates'),
+                },
+                {
+                  id: 'outline',
+                  label: t('builder.leftTab.outline'),
+                },
+              ]}
+            />
 
               {/* TAB 1: DRAGGABLE ELEMENTS PALETTE */}
               {leftTab === 'elements' && (
@@ -1857,7 +1830,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                           onDrop={(e) => handleBlockDrop(e, el.id)}
                           onClick={() => {
                             setSelectedId(el.id);
-                            setShowRightPanel(true);
+                            openRightPanel();
                           }}
                           className={`group flex items-center gap-2 px-2.5 py-2 rounded-xl text-xs cursor-pointer transition-colors ${
                             active
@@ -1893,11 +1866,9 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                   )}
                 </div>
               )}
-          </CollapsiblePane>
-
-          {/* ----------------------------------------------------------
-              CENTER PANE: INTERACTIVE WYSIWYG DRAG-AND-DROP CANVAS
-             ---------------------------------------------------------- */}
+          </WorkspacePanel>
+        }
+        main={
           <div
             onClick={() => {
               if (!previewMode) setSelectedId(null);
@@ -2172,7 +2143,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                                     type="button"
                                     onClick={() => {
                                       setSelectedId(element.id);
-                                      setShowRightPanel(true);
+                                      openRightPanel();
                                     }}
                                     title={t('builder.block.editInInspector')}
                                     className={`w-6 h-6 rounded-full flex items-center justify-center ${
@@ -2203,7 +2174,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                                   onClick={(e) => {
                                     e.stopPropagation();
                                     setSelectedId(element.id);
-                                    setShowRightPanel(true);
+                                    openRightPanel();
                                     setInspectorTab('grading');
                                   }}
                                   className="absolute -top-2.5 left-3 z-20 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[var(--semantic-danger-tint)] border border-[var(--semantic-danger)]/30 text-[var(--semantic-danger)] text-[10px] font-semibold"
@@ -2333,101 +2304,73 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
               </div>
             </div>
           </div>
-
-          {/* ----------------------------------------------------------
-              RIGHT PANE: COLLAPSIBLE CONTEXTUAL INSPECTOR
-             ---------------------------------------------------------- */}
-          <CollapsiblePane
-            open={!previewMode && showRightPanel}
-            side="right"
-            className="border-l border-[var(--border-subtle)] bg-[var(--bg-surface)]"
-            innerClassName="w-[312px] h-full flex flex-col overflow-hidden"
-          >
+        }
+        rightPanel={({ isDrawer, close }) => (
+          <WorkspacePanel>
               {selectedElement ? (
                 <>
                   {/* Selected Block Header */}
-                  <div className="px-4 py-3 border-b border-[var(--border-subtle)] flex items-center justify-between gap-2 shrink-0">
-                    <div className="flex items-center gap-2 min-w-0">
+                  <PanelHeader
+                    leading={
                       <span className="w-7 h-7 rounded-xl bg-[var(--brand-tint)] text-[var(--brand-text)] flex items-center justify-center shrink-0">
                         {React.createElement(getWidgetIcon(selectedElement.type), {
                           className: 'w-3.5 h-3.5',
                         })}
                       </span>
-                      <div className="min-w-0">
-                        <p className="text-xs font-bold text-[var(--text-ink)] truncate">
-                          {t(ELEMENT_TYPE_LABEL_KEYS[selectedElement.type])}
-                        </p>
-                        <p className="text-[10.5px] text-[var(--text-ink-3)] truncate">
-                          {t('builder.inspector.subtitle')}
-                        </p>
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-0.5 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => duplicateElement(selectedElement.id)}
-                        title={t('builder.block.duplicate')}
-                        className="w-7 h-7 rounded-lg text-[var(--text-ink-3)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-3)] flex items-center justify-center"
-                      >
-                        <Copy className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => removeElement(selectedElement.id)}
-                        title={t('builder.block.delete')}
-                        className="w-7 h-7 rounded-lg text-[var(--text-ink-3)] hover:text-[var(--semantic-danger)] hover:bg-[var(--semantic-danger-tint)] flex items-center justify-center"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setSelectedId(null)}
-                        title={t('builder.inspector.showPageSettings')}
-                        className="w-7 h-7 rounded-lg text-[var(--text-ink-3)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-3)] flex items-center justify-center"
-                      >
-                        <X className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  </div>
+                    }
+                    title={t(ELEMENT_TYPE_LABEL_KEYS[selectedElement.type])}
+                    subtitle={t('builder.inspector.subtitle')}
+                    actions={
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => duplicateElement(selectedElement.id)}
+                          title={t('builder.block.duplicate')}
+                          aria-label={t('builder.block.duplicate')}
+                          className="w-7 h-7 rounded-lg text-[var(--text-ink-3)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] flex items-center justify-center transition-colors"
+                        >
+                          <Copy className="w-3.5 h-3.5" aria-hidden="true" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => removeElement(selectedElement.id)}
+                          title={t('builder.block.delete')}
+                          aria-label={t('builder.block.delete')}
+                          className="w-7 h-7 rounded-lg text-[var(--text-ink-3)] hover:text-[var(--semantic-danger)] hover:bg-[var(--semantic-danger-tint)] flex items-center justify-center transition-colors"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                        </button>
+                      </>
+                    }
+                    onClose={isDrawer ? close : () => setSelectedId(null)}
+                    closeLabel={
+                      isDrawer
+                        ? t('workspace.closePanel')
+                        : t('builder.inspector.showPageSettings')
+                    }
+                  />
 
                   {/* Inspector Tabs */}
-                  <div className="px-3 py-2 border-b border-[var(--border-subtle)] shrink-0">
-                    <div className="grid grid-cols-3 gap-1 p-0.5 rounded-xl bg-[var(--bg-surface-3)]">
-                      {(
-                        [
-                          { id: 'content', labelKey: 'builder.inspector.tabContent' },
-                          { id: 'layout', labelKey: 'builder.inspector.tabLayout' },
-                          { id: 'grading', labelKey: 'builder.inspector.tabGrading' },
-                        ] as const
-                      ).map((tab) => (
-                        <button
-                          key={tab.id}
-                          type="button"
-                          onClick={() => setInspectorTab(tab.id)}
-                          className={`relative py-1.5 rounded-[9px] text-[11px] font-semibold transition-colors ${
-                            inspectorTab === tab.id
-                              ? 'text-[var(--text-ink)]'
-                              : 'text-[var(--text-ink-3)] hover:text-[var(--text-ink)]'
-                          }`}
-                        >
-                          {inspectorTab === tab.id && (
-                            <SlidingTabIndicator
-                              layoutId="builder-inspector-tab"
-                              className="bg-[var(--bg-surface)] rounded-[9px] shadow-xs"
-                            />
-                          )}
-                          <span className="relative z-10">
-                            {t(tab.labelKey)}
-                            {tab.id === 'grading' && selectedBlockIssues.length > 0 && (
-                              <span className="ml-1 text-[var(--semantic-danger)]">
-                                ({selectedBlockIssues.length})
-                              </span>
-                            )}
-                          </span>
-                        </button>
-                      ))}
-                    </div>
-                  </div>
+                  <InspectorTabs<InspectorTab>
+                    ariaLabel={t('builder.inspector.tabsAria')}
+                    layoutId="builder-inspector-tab"
+                    activeTab={inspectorTab}
+                    onChange={setInspectorTab}
+                    tabs={[
+                      { id: 'content', label: t('builder.inspector.tabContent') },
+                      { id: 'layout', label: t('builder.inspector.tabLayout') },
+                      {
+                        id: 'grading',
+                        label: t('builder.inspector.tabGrading'),
+                        badge:
+                          selectedBlockIssues.length > 0 ? (
+                            <span className="text-[var(--semantic-danger)] font-mono-tabular">
+                              ({selectedBlockIssues.length})
+                            </span>
+                          ) : undefined,
+                      },
+                    ]}
+                  />
 
                   {/* Inspector Body */}
                   <div className="flex-1 overflow-y-auto p-4 space-y-4 text-xs">
@@ -3068,15 +3011,14 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                 </>
               ) : (
                 /* PAGE SETTINGS (WHEN NO BLOCK IS SELECTED) */
-                <div className="flex-1 overflow-y-auto p-4 space-y-5 text-xs">
-                  <div className="pb-3 border-b border-[var(--border-subtle)]">
-                    <p className="text-xs font-bold text-[var(--text-ink)]">
-                      {t('builder.pageSettings.title', { target: targetBadgeLabel })}
-                    </p>
-                    <p className="text-[11px] text-[var(--text-ink-3)] mt-0.5">
-                      {t('builder.pageSettings.subtitle')}
-                    </p>
-                  </div>
+                <>
+                  <PanelHeader
+                    title={t('builder.pageSettings.title', { target: targetBadgeLabel })}
+                    subtitle={t('builder.pageSettings.subtitle')}
+                    onClose={isDrawer ? close : undefined}
+                    closeLabel={t('workspace.closePanel')}
+                  />
+                  <div className="flex-1 overflow-y-auto p-4 space-y-5 text-xs">
 
                   <div className="grid grid-cols-3 gap-2">
                     <div className="p-2.5 rounded-2xl bg-[var(--bg-canvas)] text-center">
@@ -3224,10 +3166,11 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                     </button>
                   </div>
                 </div>
+                </>
               )}
-          </CollapsiblePane>
-        </div>
-      </div>
+          </WorkspacePanel>
+        )}
+      />
 
       {/* ============================================================
           PRE-PUBLISH CHECK MODAL
@@ -3273,7 +3216,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                         type="button"
                         onClick={() => {
                           setSelectedId(m.elementId);
-                          setShowRightPanel(true);
+                          openRightPanel();
                           setInspectorTab('content');
                           setShowPrePublish(false);
                         }}
@@ -3306,7 +3249,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                         type="button"
                         onClick={() => {
                           setSelectedId(s.elementId);
-                          setShowRightPanel(true);
+                          openRightPanel();
                           setInspectorTab('grading');
                           setShowPrePublish(false);
                         }}
@@ -3329,7 +3272,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                 type="button"
                 onClick={handlePublishLive}
                 disabled={prePublishReport.mustFix.length > 0 || targetType !== 'live_class' || !liveSession}
-                className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full bg-[var(--semantic-success-solid)] text-[var(--on-success-solid)] text-xs font-semibold disabled:opacity-50 disabled:cursor-not-allowed"
+                className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full bg-[var(--brand-action)] hover:bg-[var(--brand-action-hover)] text-[var(--on-brand)] text-xs font-semibold transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 <Play className="w-3.5 h-3.5" aria-hidden="true" />
                 {t('builder.toolbar.publish')}

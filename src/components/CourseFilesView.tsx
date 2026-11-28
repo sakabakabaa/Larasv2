@@ -14,11 +14,8 @@ import {
   LayoutGrid,
   List,
   MoreHorizontal,
-  PanelLeft,
-  PanelRight,
   Pencil,
   RotateCcw,
-  Search,
   Sparkles,
   Star,
   Trash2,
@@ -37,10 +34,24 @@ import { ForbiddenState } from './states';
 import {
   AnimatedAccordion,
   AnimatedModal,
-  CollapsiblePane,
   FAST_TRANSITION,
-  SlidingTabIndicator,
 } from './motion';
+import {
+  PanelHeader,
+  PanelToggle,
+  SegmentedControl,
+  ToolbarPrimaryButton,
+  ToolbarSearchInput,
+  ToolbarSecondaryButton,
+  ToolbarSelect,
+  ToolbarTitle,
+  useWorkspacePanelState,
+  WorkspacePanel,
+  WorkspaceShell,
+  WorkspaceToolbar,
+  WS_CONTROL_H,
+  WS_CONTROL_RADIUS,
+} from './workspace';
 
 interface CourseFilesViewProps {
   filterCourseId?: string;
@@ -144,8 +155,14 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
   const [sortKey, setSortKey] = useState<SortKey>('name');
   const [sortAsc, setSortAsc] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
-  const [sidebarOpen, setSidebarOpen] = useState(true);
-  const [inspectorOpen, setInspectorOpen] = useState(true);
+  const leftPanel = useWorkspacePanelState({
+    storageKey: embedded ? undefined : 'larasv2:ws:files:left',
+    defaultOpen: true,
+  });
+  const rightPanel = useWorkspacePanelState({
+    storageKey: embedded ? undefined : 'larasv2:ws:files:right',
+    defaultOpen: true,
+  });
   const [selection, setSelection] = useState<FinderSelection | null>(null);
   const [quickLookFileId, setQuickLookFileId] = useState<string | null>(null);
 
@@ -642,283 +659,667 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
     );
   }
 
-  return (
-    <div className={outerWrapperClass} ref={finderRootRef} tabIndex={-1} onKeyDown={handleKeyDown}>
-      {/* Main macOS Finder Window Container */}
-      <div
-        className={`bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl shadow-xs overflow-hidden flex flex-col ${windowHeightClass}`}
-      >
-        {/* 1. FINDER TOP TOOLBAR */}
-        <div className="bg-[var(--bg-surface-2)] border-b border-[var(--border-subtle)] px-3 py-2 flex flex-wrap items-center justify-between gap-2 shrink-0">
-          {/* Left: Sidebar Toggle + History Back/Forward + Location Title */}
-          <div className="flex items-center gap-2 min-w-0">
-            <button
-              type="button"
-              onClick={() => setSidebarOpen((v) => !v)}
-              title={sidebarOpen ? t('files.sidebar.hide') : t('files.sidebar.show')}
-              aria-label={sidebarOpen ? t('files.sidebar.hide') : t('files.sidebar.show')}
-              aria-pressed={sidebarOpen}
-              className={`p-1.5 rounded-lg border transition-colors shrink-0 ${
-                sidebarOpen
-                  ? 'bg-[var(--brand-tint)] border-[var(--brand-action)]/25 text-[var(--brand-text)]'
-                  : 'bg-[var(--bg-surface)] border-[var(--border-subtle)] text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)]'
-              }`}
-            >
-              <PanelLeft className="w-4 h-4" />
-            </button>
+  const finderSidebar = (
+    <WorkspacePanel surface="muted">
+      <div className="flex-1 overflow-y-auto flex flex-col p-2.5 gap-4 select-none">
+        {/* Favorites */}
+        <div className="space-y-0.5">
+          <p className="px-2 pb-1 text-[11px] font-semibold text-[var(--text-ink-3)]">{t('files.sidebar.favorites')}</p>
+          <SidebarItem
+            active={location.kind === 'all' && !currentFolderId}
+            icon={<HardDrive className="w-3.5 h-3.5 text-[var(--brand-text)]" />}
+            label={filterCourseId ? t('files.location.courseRoot') : t('files.location.all')}
+            onClick={() => pushNav(filterCourseId ? { kind: 'course', courseId: filterCourseId } : { kind: 'all' }, null)}
+          />
+          <SidebarItem
+            active={location.kind === 'recents'}
+            icon={<Clock className="w-3.5 h-3.5 text-[var(--semantic-info)]" />}
+            label={t('files.location.recents')}
+            onClick={() => pushNav({ kind: 'recents' }, null)}
+          />
+          <SidebarItem
+            active={location.kind === 'starred'}
+            icon={<Star className="w-3.5 h-3.5 text-[var(--semantic-warning)]" />}
+            label={t('files.location.starred')}
+            onClick={() => pushNav({ kind: 'starred' }, null)}
+          />
+          <SidebarItem
+            active={location.kind === 'ai_context'}
+            icon={<Sparkles className="w-3.5 h-3.5 text-[var(--semantic-success)]" />}
+            label={t('files.location.aiContext')}
+            count={aiActiveCount}
+            onClick={() => pushNav({ kind: 'ai_context' }, null)}
+          />
+        </div>
 
-            <div className="inline-flex items-center rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] overflow-hidden shrink-0">
-              <button
-                type="button"
-                disabled={!canGoBack}
-                onClick={() => canGoBack && setNavIdx((i) => i - 1)}
-                aria-label={t('files.nav.back')}
-                className="p-1.5 text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)] disabled:opacity-30 disabled:hover:bg-[var(--bg-surface)] transition-colors"
-              >
-                <ChevronLeft className="w-4 h-4" />
-              </button>
-              <div className="w-px h-4 bg-[var(--border-subtle)]" />
-              <button
-                type="button"
-                disabled={!canGoForward}
-                onClick={() => canGoForward && setNavIdx((i) => i + 1)}
-                aria-label={t('files.nav.forward')}
-                className="p-1.5 text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)] disabled:opacity-30 disabled:hover:bg-[var(--bg-surface)] transition-colors"
-              >
-                <ChevronRight className="w-4 h-4" />
-              </button>
-            </div>
-
-            <h1 className="text-sm font-semibold text-[var(--text-ink)] truncate max-w-[200px] sm:max-w-[260px]">
-              {locationTitle}
-            </h1>
-          </div>
-
-          {/* Center: Finder View Switcher (Icons | List | Columns) */}
-          <div
-            className="inline-flex items-center p-0.5 rounded-lg bg-[var(--border-subtle)]/75 border border-[var(--border-subtle)] shrink-0"
-            role="tablist"
-            aria-label={t('files.view.mode')}
-          >
-            {(
-              [
-                { id: 'icons', label: t('files.view.icons'), icon: LayoutGrid },
-                { id: 'list', label: t('files.view.list'), icon: List },
-                { id: 'columns', label: t('files.view.columns'), icon: Columns3 },
-              ] as const
-            ).map((v) => {
-              const Icon = v.icon;
-              const active = viewMode === v.id;
+        {/* Courses (Locations) */}
+        {!filterCourseId && (
+          <div className="space-y-0.5">
+            <p className="px-2 pb-1 text-[11px] font-semibold text-[var(--text-ink-3)]">{t('files.location.courses')}</p>
+            {courses.map((c) => {
+              const active = location.kind === 'course' && location.courseId === c.id;
+              const count = files.filter((f) => f.courseId === c.id && !f.trashed).length;
+              const isDropTarget = dropTargetId === `course:${c.id}`;
               return (
-                <button
-                  key={v.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={active}
-                  title={t('files.view.title', { label: v.label })}
-                  onClick={() => setViewMode(v.id)}
-                  className={`relative inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
-                    active
-                      ? 'text-[var(--text-ink)]'
-                      : 'text-[var(--text-ink-2)] hover:text-[var(--text-ink)]'
-                  }`}
+                <div
+                  key={c.id}
+                  onDragOver={(e) => {
+                    if (!draggingFileId) return;
+                    e.preventDefault();
+                    setDropTargetId(`course:${c.id}`);
+                  }}
+                  onDragLeave={() => setDropTargetId(null)}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    setDropTargetId(null);
+                    if (draggingFileId) {
+                      moveFileToFolder(draggingFileId, null, c.id);
+                      setDraggingFileId(null);
+                    }
+                  }}
+                  className={`rounded-md ${isDropTarget ? 'ring-2 ring-[var(--brand-action)] bg-[var(--brand-tint)]' : ''}`}
                 >
-                  {active && (
-                    <SlidingTabIndicator
-                      layoutId="files-view-mode"
-                      className="bg-[var(--bg-surface)] rounded-md shadow-2xs"
-                    />
-                  )}
-                  <span className="relative z-10 inline-flex items-center gap-1.5">
-                    <Icon className="w-3.5 h-3.5" />
-                    <span className="hidden sm:inline">{v.label}</span>
-                  </span>
-                </button>
+                  <SidebarItem
+                    active={active}
+                    icon={<MacFolderIcon size="sm" />}
+                    label={c.code}
+                    count={count}
+                    onClick={() => pushNav({ kind: 'course', courseId: c.id }, null)}
+                  />
+                </div>
               );
             })}
           </div>
+        )}
 
-          {/* Right: Sort, Search, New Folder, Upload, Preview Toggle */}
-          <div className="flex items-center gap-1.5 flex-wrap">
-            <div className="relative">
-              <Search className="w-3.5 h-3.5 text-[var(--text-ink-3)] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-              <input
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder={t('files.search.placeholder')}
-                className="w-36 sm:w-44 pl-8 pr-2.5 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs text-[var(--text-ink)] placeholder:text-[var(--text-ink-3)] focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]/40 focus:border-[var(--brand-action)]"
-              />
-              {searchQuery && (
-                <button
-                  type="button"
-                  onClick={() => setSearchQuery('')}
-                  className="absolute right-2 top-1/2 -translate-y-1/2 text-[var(--text-ink-3)] hover:text-[var(--text-ink)]"
-                  aria-label={t('files.search.clear')}
-                >
-                  <X className="w-3 h-3" />
-                </button>
-              )}
-            </div>
-
-            <select
-              aria-label={t('files.sort.by')}
-              value={sortKey}
-              onChange={(e) => setSortKey(e.target.value as SortKey)}
-              className="px-2 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs text-[var(--text-ink-2)] font-medium hidden xl:block"
-            >
-              <option value="name">{t('files.sort.option', { field: t('files.col.name') })}</option>
-              <option value="date">{t('files.sort.option', { field: t('files.col.date') })}</option>
-              <option value="size">{t('files.sort.option', { field: t('files.col.size') })}</option>
-              <option value="kind">{t('files.sort.option', { field: t('files.col.kind') })}</option>
-            </select>
-
-            {role === 'dosen' && location.kind !== 'trash' && (
-              <>
-                <button
-                  type="button"
-                  onClick={() => setNewFolderOpen(true)}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-medium text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)] transition-colors whitespace-nowrap shrink-0"
-                >
-                  <FolderPlus className="w-3.5 h-3.5 text-[var(--semantic-info)]" />
-                  <span className="hidden sm:inline">{t('files.folder.new')}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setUploadCourseId(activeCourseScopeId ?? courses[0]?.id ?? 'data-101');
-                    setUploadOpen(true);
-                  }}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[var(--brand-action)] text-white text-xs font-medium hover:bg-[var(--brand-action-hover)] transition-colors whitespace-nowrap shrink-0"
-                >
-                  <Upload className="w-3.5 h-3.5" />
-                  {t('files.action.upload')}
-                </button>
-              </>
-            )}
-
-            <button
-              type="button"
-              onClick={() => setInspectorOpen((v) => !v)}
-              title={inspectorOpen ? t('files.inspector.hide') : t('files.inspector.show')}
-              aria-label={inspectorOpen ? t('files.inspector.hide') : t('files.inspector.show')}
-              aria-pressed={inspectorOpen}
-              className={`p-1.5 rounded-lg border transition-colors shrink-0 ${
-                inspectorOpen
-                  ? 'bg-[var(--brand-tint)] border-[var(--brand-action)]/25 text-[var(--brand-text)]'
-                  : 'bg-[var(--bg-surface)] border-[var(--border-subtle)] text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)]'
-              }`}
-            >
-              <PanelRight className="w-4 h-4" />
-            </button>
-          </div>
+        {/* Finder Colored Tags */}
+        <div className="space-y-0.5">
+          <p className="px-2 pb-1 text-[11px] font-semibold text-[var(--text-ink-3)]">{t('files.tags.title')}</p>
+          {FINDER_TAGS.map((tg) => (
+            <SidebarItem
+              key={tg.color}
+              active={location.kind === 'tag' && location.tag === tg.color}
+              icon={<span className={`w-2.5 h-2.5 rounded-full ${tg.dotClass} shrink-0`} />}
+              label={t(tg.labelKey)}
+              onClick={() => pushNav({ kind: 'tag', tag: tg.color }, null)}
+            />
+          ))}
         </div>
 
-        {/* 2. BODY: FINDER SIDEBAR + MAIN CANVAS + PREVIEW INSPECTOR */}
-        <div className="flex-1 min-h-0 flex overflow-hidden">
-          {/* LEFT FINDER SIDEBAR */}
-          <CollapsiblePane
-            open={sidebarOpen}
-            side="left"
-            className="bg-[var(--bg-surface-2)]/80 border-r border-[var(--border-subtle)]"
-            innerClassName="w-[208px] h-full overflow-y-auto flex flex-col p-2.5 gap-4 select-none"
-          >
-            {/* Favorites */}
-            <div className="space-y-0.5">
-              <p className="px-2 pb-1 text-[11px] font-semibold text-[var(--text-ink-3)]">{t('files.sidebar.favorites')}</p>
-              <SidebarItem
-                active={location.kind === 'all' && !currentFolderId}
-                icon={<HardDrive className="w-3.5 h-3.5 text-[var(--brand-text)]" />}
-                label={filterCourseId ? t('files.location.courseRoot') : t('files.location.all')}
-                onClick={() => pushNav(filterCourseId ? { kind: 'course', courseId: filterCourseId } : { kind: 'all' }, null)}
-              />
-              <SidebarItem
-                active={location.kind === 'recents'}
-                icon={<Clock className="w-3.5 h-3.5 text-[var(--semantic-info)]" />}
-                label={t('files.location.recents')}
-                onClick={() => pushNav({ kind: 'recents' }, null)}
-              />
-              <SidebarItem
-                active={location.kind === 'starred'}
-                icon={<Star className="w-3.5 h-3.5 text-[var(--semantic-warning)]" />}
-                label={t('files.location.starred')}
-                onClick={() => pushNav({ kind: 'starred' }, null)}
-              />
-              <SidebarItem
-                active={location.kind === 'ai_context'}
-                icon={<Sparkles className="w-3.5 h-3.5 text-[var(--semantic-success)]" />}
-                label={t('files.location.aiContext')}
-                count={aiActiveCount}
-                onClick={() => pushNav({ kind: 'ai_context' }, null)}
-              />
+        {/* Trash */}
+        {role === 'dosen' && (
+          <div className="mt-auto pt-2 border-t border-[var(--border-subtle)]">
+            <SidebarItem
+              active={location.kind === 'trash'}
+              icon={<Trash2 className="w-3.5 h-3.5 text-[var(--text-ink-3)]" />}
+              label={t('files.location.trash')}
+              count={trashCount > 0 ? trashCount : undefined}
+              onClick={() => pushNav({ kind: 'trash' }, null)}
+            />
+          </div>
+        )}
+      </div>
+    </WorkspacePanel>
+  );
+
+  const finderInspector = (
+    <WorkspacePanel>
+      <PanelHeader
+        title={t('files.inspector.title')}
+        subtitle={
+          selectedFile
+            ? selectedFile.name
+            : selectedFolder
+            ? selectedFolder.name
+            : locationTitle
+        }
+        onClose={rightPanel.close}
+        closeLabel={t('files.inspector.hide')}
+      />
+      <div className="flex-1 overflow-y-auto flex flex-col bg-[var(--bg-surface-2)]/40">
+        {selectedFile ? (
+          <div className="p-4 space-y-4">
+            {/* Top Preview Header */}
+            <div className="flex flex-col items-center text-center pt-1 pb-3 border-b border-[var(--border-subtle)]">
+              <MacFileIcon kind={selectedFile.kind} size="lg" />
+              <h2 className="text-sm font-semibold text-[var(--text-ink)] mt-3 break-all leading-snug">
+                {selectedFile.name}
+              </h2>
+              <p className="text-xs text-[var(--text-ink-3)] mt-0.5 font-mono tabular-nums">
+                {t(FILE_KIND_LABEL_KEYS[selectedFile.kind]).toUpperCase()} · {selectedFile.size} · {selectedFile.uploadedAt}
+              </p>
+
+              {/* Quick Action Bar */}
+              <div className="flex flex-wrap items-center justify-center gap-1.5 mt-3">
+                <button
+                  type="button"
+                  onClick={() => setQuickLookFileId(selectedFile.id)}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-medium text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)]"
+                >
+                  <Eye className="w-3.5 h-3.5" />
+                  {t('files.action.quickLook')}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void downloadCourseFile(selectedFile.id)}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-medium text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)]"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  {t('files.action.download')}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => toggleFileStar(selectedFile.id)}
+                  aria-label={t('files.action.toggleStar')}
+                  className={`p-1.5 rounded-lg border bg-[var(--bg-surface)] hover:bg-[var(--bg-surface-2)] ${
+                    selectedFile.starred ? 'border-[var(--semantic-warning)]/30 text-[var(--semantic-warning)]' : 'border-[var(--border-subtle)] text-[var(--text-ink-3)]'
+                  }`}
+                >
+                  <Star className={`w-3.5 h-3.5 ${selectedFile.starred ? 'fill-[var(--semantic-warning)]' : ''}`} />
+                </button>
+              </div>
             </div>
 
-            {/* Courses (Locations) */}
-            {!filterCourseId && (
-              <div className="space-y-0.5">
-                <p className="px-2 pb-1 text-[11px] font-semibold text-[var(--text-ink-3)]">{t('files.location.courses')}</p>
-                {courses.map((c) => {
-                  const active = location.kind === 'course' && location.courseId === c.id;
-                  const count = files.filter((f) => f.courseId === c.id && !f.trashed).length;
-                  const isDropTarget = dropTargetId === `course:${c.id}`;
+            {/* Unboxed Information Grid */}
+            <div className="space-y-1.5 text-xs border-b border-[var(--border-subtle)] pb-3.5">
+              <div className="flex justify-between gap-2">
+                <span className="text-[var(--text-ink-3)]">{t('files.info.course')}</span>
+                <span className="font-medium text-[var(--text-ink)] font-mono">
+                  {courses.find((c) => c.id === selectedFile.courseId)?.code}
+                </span>
+              </div>
+              <div className="flex justify-between gap-2">
+                <span className="text-[var(--text-ink-3)]">{t('files.kind.folder')}</span>
+                <span className="font-medium text-[var(--text-ink)] truncate max-w-[160px]">
+                  {selectedFile.folderId
+                    ? folders.find((f) => f.id === selectedFile.folderId)?.name ?? t('files.location.root')
+                    : t('files.location.courseRoot')}
+                </span>
+              </div>
+              <div className="flex justify-between gap-2">
+                <span className="text-[var(--text-ink-3)]">{t('files.version.versions')}</span>
+                <span className="font-medium text-[var(--text-ink)] font-mono tabular-nums">
+                  {selectedFile.versions.length}
+                </span>
+              </div>
+              <div className="flex justify-between items-center gap-2 pt-1">
+                <span className="text-[var(--text-ink-3)]">{t('files.location.aiContext')}</span>
+                {role === 'dosen' ? (
+                  <button
+                    type="button"
+                    onClick={() => toggleFileAIContext(selectedFile.id)}
+                    className={`text-xs font-medium transition-colors ${
+                      selectedFile.attachedToAI
+                        ? 'text-[var(--semantic-success)] hover:opacity-80'
+                        : 'text-[var(--text-ink-3)] hover:text-[var(--text-ink)]'
+                    }`}
+                  >
+                    {selectedFile.attachedToAI ? t('files.ai.activeDetach') : t('files.ai.offAttach')}
+                  </button>
+                ) : (
+                  <span className="font-medium text-[var(--text-ink-2)]">
+                    {selectedFile.attachedToAI ? t('files.ai.active') : t('files.ai.off')}
+                  </span>
+                )}
+              </div>
+            </div>
+
+            {/* Finder Tags */}
+            <div className="space-y-2 border-b border-[var(--border-subtle)] pb-3.5">
+              <p className="text-[11px] font-semibold text-[var(--text-ink-3)]">{t('files.tags.title')}</p>
+              <div className="flex flex-wrap items-center gap-2">
+                {FINDER_TAGS.map((tg) => {
+                  const active = selectedFile.tags?.includes(tg.color);
                   return (
-                    <div
-                      key={c.id}
-                      onDragOver={(e) => {
-                        if (!draggingFileId) return;
-                        e.preventDefault();
-                        setDropTargetId(`course:${c.id}`);
-                      }}
-                      onDragLeave={() => setDropTargetId(null)}
-                      onDrop={(e) => {
-                        e.preventDefault();
-                        setDropTargetId(null);
-                        if (draggingFileId) {
-                          moveFileToFolder(draggingFileId, null, c.id);
-                          setDraggingFileId(null);
-                        }
-                      }}
-                      className={`rounded-md ${isDropTarget ? 'ring-2 ring-[var(--brand-action)] bg-[var(--brand-tint)]' : ''}`}
+                    <button
+                      key={tg.color}
+                      type="button"
+                      onClick={() => toggleFileTag(selectedFile.id, tg.color)}
+                      title={t(tg.labelKey)}
+                      className={`inline-flex items-center gap-1.5 px-2 py-1 rounded-md text-[11px] transition-colors ${
+                        active
+                          ? 'bg-[var(--control-dark)] dark:bg-[var(--bg-surface-3)] dark:border dark:border-[var(--border-strong)] text-[var(--on-control-dark)] font-medium'
+                          : 'bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-3)]'
+                      }`}
                     >
-                      <SidebarItem
-                        active={active}
-                        icon={<MacFolderIcon size="sm" />}
-                        label={c.code}
-                        count={count}
-                        onClick={() => pushNav({ kind: 'course', courseId: c.id }, null)}
-                      />
-                    </div>
+                      <span className={`w-2 h-2 rounded-full ${tg.dotClass}`} />
+                      {t(tg.labelKey)}
+                    </button>
                   );
                 })}
               </div>
-            )}
-
-            {/* Finder Colored Tags */}
-            <div className="space-y-0.5">
-              <p className="px-2 pb-1 text-[11px] font-semibold text-[var(--text-ink-3)]">{t('files.tags.title')}</p>
-              {FINDER_TAGS.map((tg) => (
-                <SidebarItem
-                  key={tg.color}
-                  active={location.kind === 'tag' && location.tag === tg.color}
-                  icon={<span className={`w-2.5 h-2.5 rounded-full ${tg.dotClass} shrink-0`} />}
-                  label={t(tg.labelKey)}
-                  onClick={() => pushNav({ kind: 'tag', tag: tg.color }, null)}
-                />
-              ))}
             </div>
 
-            {/* Trash */}
-            {role === 'dosen' && (
-              <div className="mt-auto pt-2 border-t border-[var(--border-subtle)]">
-                <SidebarItem
-                  active={location.kind === 'trash'}
-                  icon={<Trash2 className="w-3.5 h-3.5 text-[var(--text-ink-3)]" />}
-                  label={t('files.location.trash')}
-                  count={trashCount > 0 ? trashCount : undefined}
-                  onClick={() => pushNav({ kind: 'trash' }, null)}
-                />
+            {/* Extracted Text + Version Snapshot */}
+            <div className="space-y-2 border-b border-[var(--border-subtle)] pb-3.5">
+              <div className="flex items-center justify-between">
+                <p className="text-[11px] font-semibold text-[var(--text-ink-3)]">{t('files.preview.extractedText')}</p>
+                {role === 'dosen' && !selectedFile.trashed && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingText((v) => !v);
+                      setDraftText(selectedFile.extractedText);
+                    }}
+                    className="text-[11px] font-medium text-[var(--brand-text)] hover:underline"
+                  >
+                    {editingText ? t('common.cancel') : t('files.version.edit')}
+                  </button>
+                )}
+              </div>
+              {editingText ? (
+                <div className="space-y-2">
+                  <textarea
+                    rows={5}
+                    value={draftText}
+                    onChange={(e) => setDraftText(e.target.value)}
+                    className="w-full p-2 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] text-xs font-mono"
+                  />
+                  <input
+                    value={verLabel}
+                    onChange={(e) => setVerLabel(e.target.value)}
+                    placeholder={t('files.version.labelPlaceholder')}
+                    className="w-full px-2.5 py-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] text-xs"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      snapshotFileVersion(selectedFile.id, verLabel || 'Updated notes', draftText);
+                      setEditingText(false);
+                    }}
+                    className="w-full py-1.5 rounded-lg bg-[var(--brand-action)] text-white text-xs font-medium hover:bg-[var(--brand-action-hover)]"
+                  >
+                    {t('files.version.saveNew')}
+                  </button>
+                </div>
+              ) : (
+                <p className="text-xs text-[var(--text-ink-2)] leading-relaxed whitespace-pre-wrap max-h-36 overflow-y-auto">
+                  {selectedFile.extractedText}
+                </p>
+              )}
+            </div>
+
+            {/* AI Teaching Suggestions (Dosen) */}
+            {role === 'dosen' && !selectedFile.trashed && (
+              <div className="space-y-2 border-b border-[var(--border-subtle)] pb-3.5">
+                <div className="flex items-center justify-between">
+                  <p className="text-[11px] font-semibold text-[var(--text-ink-3)]">{t('files.ai.ideas')}</p>
+                  <button
+                    type="button"
+                    disabled={aiBusyId === selectedFile.id}
+                    onClick={() => handleGetAiSuggestions(selectedFile)}
+                    className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--brand-text)] hover:underline disabled:opacity-50"
+                  >
+                    <Sparkles className="w-3 h-3" />
+                    {aiBusyId === selectedFile.id ? t('files.ai.drafting') : t('files.ai.generate')}
+                  </button>
+                </div>
+                {selectedFile.aiSuggestions ? (
+                  <p className="text-xs text-[var(--text-ink-2)] whitespace-pre-wrap leading-relaxed">
+                    {selectedFile.aiSuggestions}
+                  </p>
+                ) : (
+                  <p className="text-xs text-[var(--text-ink-3)]">
+                    {t('files.ai.hint')}
+                  </p>
+                )}
               </div>
             )}
-          </CollapsiblePane>
+
+            {/* Version History */}
+            <div className="space-y-2">
+              <p className="text-[11px] font-semibold text-[var(--text-ink-3)] flex items-center gap-1.5">
+                <History className="w-3.5 h-3.5" />
+                {t('files.version.history')}
+              </p>
+              {selectedFile.versions.length === 0 ? (
+                <p className="text-xs text-[var(--text-ink-3)]">{t('files.version.emptyTitle')}</p>
+              ) : (
+                <div className="space-y-1.5">
+                  {selectedFile.versions.map((v) => (
+                    <div
+                      key={v.id}
+                      className="p-2 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] flex items-center justify-between gap-2 text-[11px]"
+                    >
+                      <div className="min-w-0">
+                        <p className="font-medium text-[var(--text-ink)] truncate">{v.label}</p>
+                        <p className="text-[var(--text-ink-3)] font-mono">{v.savedAt}</p>
+                      </div>
+                      {role === 'dosen' && !selectedFile.trashed && (
+                        <button
+                          type="button"
+                          onClick={() => restoreFileVersion(selectedFile.id, v.id)}
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded border border-[var(--border-subtle)] text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)] shrink-0"
+                        >
+                          <RotateCcw className="w-3 h-3" />
+                          {t('files.action.restore')}
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        ) : selectedFolder ? (
+          <div className="p-5 flex flex-col items-center text-center space-y-3">
+            <div className="pt-3">
+              <MacFolderIcon size="lg" />
+            </div>
+            <div>
+              <h2 className="text-sm font-semibold text-[var(--text-ink)]">{selectedFolder.name}</h2>
+              <p className="text-xs text-[var(--text-ink-3)] mt-0.5">
+                {t('files.folder.created', { date: selectedFolder.createdAt })}
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center justify-center gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => openFolder(selectedFolder)}
+                className="px-3 py-1.5 rounded-lg bg-[var(--brand-action)] text-white text-xs font-medium hover:bg-[var(--brand-action-hover)]"
+              >
+                {t('files.action.openFolder')}
+              </button>
+              {role === 'dosen' && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setRenaming({
+                        type: 'folder',
+                        id: selectedFolder.id,
+                        value: selectedFolder.name,
+                      })
+                    }
+                    className="px-3 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-medium text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)]"
+                  >
+                    {t('files.action.rename')}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      deleteFolder(selectedFolder.id);
+                      setSelection(null);
+                    }}
+                    className="px-3 py-1.5 rounded-lg border border-[var(--semantic-danger)]/30 bg-[var(--bg-surface)] text-xs font-medium text-[var(--semantic-danger)] hover:bg-[var(--semantic-danger-tint)]"
+                  >
+                    {t('files.action.delete')}
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+        ) : (
+          <div className="flex-1 flex flex-col items-center justify-center p-6 text-center text-xs text-[var(--text-ink-3)]">
+            <MacFolderIcon size="lg" />
+            <p className="text-sm font-medium text-[var(--text-ink-2)] mt-3">{locationTitle}</p>
+            <p className="mt-1 tabular-nums">
+              {t('files.itemCount', { count: totalVisibleItems })}
+            </p>
+            <p className="mt-3 text-[11px] text-[var(--text-ink-3)]">
+              {t('files.inspector.hintBefore')}{' '}
+              <kbd className="px-1.5 py-0.5 rounded bg-[var(--bg-surface)] border border-[var(--border-subtle)] font-mono text-[var(--text-ink-2)]">
+                {t('files.inspector.spaceKey')}
+              </kbd>{' '}
+              {t('files.inspector.hintAfter')}
+            </p>
+          </div>
+        )}
+      </div>
+    </WorkspacePanel>
+  );
+
+  const finderFooter = (
+    <div className="bg-[var(--bg-surface-2)] border-t border-[var(--border-subtle)] px-3.5 py-1.5 flex items-center justify-between gap-4 text-[11px] text-[var(--text-ink-2)] shrink-0 select-none">
+      {/* Interactive Path Bar (drop files on parent segments to move up!) */}
+      <nav className="flex items-center gap-1 overflow-x-auto min-w-0" aria-label={t('files.nav.path')}>
+        <button
+          type="button"
+          onClick={() =>
+            pushNav(
+              filterCourseId ? { kind: 'course', courseId: filterCourseId } : { kind: 'all' },
+              null
+            )
+          }
+          onDragOver={(e) => {
+            if (!draggingFileId) return;
+            e.preventDefault();
+            setDropTargetId('crumb:root');
+          }}
+          onDragLeave={() => setDropTargetId(null)}
+          onDrop={(e) => {
+            e.preventDefault();
+            setDropTargetId(null);
+            if (draggingFileId) {
+              moveFileToFolder(draggingFileId, null);
+              setDraggingFileId(null);
+            }
+          }}
+          className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded hover:bg-[var(--border-strong)]/70 whitespace-nowrap ${
+            dropTargetId === 'crumb:root' ? 'ring-2 ring-[var(--brand-action)] bg-[var(--brand-tint)]' : ''
+          }`}
+        >
+          <HardDrive className="w-3 h-3 text-[var(--text-ink-3)]" />
+          {filterCourseId ? courses.find((c) => c.id === filterCourseId)?.code ?? t('files.location.course') : t('files.title')}
+        </button>
+
+        {!filterCourseId && location.kind === 'course' && (
+          <>
+            <ChevronRight className="w-3 h-3 text-[var(--text-ink-3)] shrink-0" />
+            <button
+              type="button"
+              onClick={() => pushNav({ kind: 'course', courseId: location.courseId }, null)}
+              onDragOver={(e) => {
+                if (!draggingFileId) return;
+                e.preventDefault();
+                setDropTargetId(`crumb:${location.courseId}`);
+              }}
+              onDragLeave={() => setDropTargetId(null)}
+              onDrop={(e) => {
+                e.preventDefault();
+                setDropTargetId(null);
+                if (draggingFileId) {
+                  moveFileToFolder(draggingFileId, null, location.courseId);
+                  setDraggingFileId(null);
+                }
+              }}
+              className={`px-1.5 py-0.5 rounded hover:bg-[var(--border-strong)]/70 whitespace-nowrap ${
+                dropTargetId === `crumb:${location.courseId}` ? 'ring-2 ring-[var(--brand-action)] bg-[var(--brand-tint)]' : ''
+              }`}
+            >
+              {courses.find((c) => c.id === location.courseId)?.code}
+            </button>
+          </>
+        )}
+
+        {folderAncestry.map((anc) => (
+          <React.Fragment key={anc.id}>
+            <ChevronRight className="w-3 h-3 text-[var(--text-ink-3)] shrink-0" />
+            <button
+              type="button"
+              onClick={() => openFolder(anc)}
+              onDragOver={(e) => {
+                if (!draggingFileId) return;
+                e.preventDefault();
+                setDropTargetId(`crumb:${anc.id}`);
+              }}
+              onDragLeave={() => setDropTargetId(null)}
+              onDrop={(e) => {
+                e.preventDefault();
+                setDropTargetId(null);
+                if (draggingFileId) {
+                  moveFileToFolder(draggingFileId, anc.id, anc.courseId);
+                  setDraggingFileId(null);
+                }
+              }}
+              className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded hover:bg-[var(--border-strong)]/70 whitespace-nowrap ${
+                dropTargetId === `crumb:${anc.id}` ? 'ring-2 ring-[var(--brand-action)] bg-[var(--brand-tint)]' : ''
+              }`}
+            >
+              <MacFolderIcon size="sm" />
+              <span>{anc.name}</span>
+            </button>
+          </React.Fragment>
+        ))}
+      </nav>
+
+      {/* Quiet Status Count */}
+      <div className="font-mono tabular-nums text-[var(--text-ink-3)] whitespace-nowrap shrink-0">
+        {t('files.mobile.summary', { files: t('files.itemCount', { count: totalVisibleItems }), ai: aiActiveCount })}
+      </div>
+    </div>
+  );
+
+  return (
+    <div className={outerWrapperClass} ref={finderRootRef} tabIndex={-1} onKeyDown={handleKeyDown}>
+      {/* Main Unified Workspace Finder Window */}
+      <WorkspaceShell
+        workspaceId={embedded ? 'files-embedded' : 'files'}
+        variant="framed"
+        className={windowHeightClass}
+        closePanelLabel={t('workspace.closePanel')}
+        toolbar={
+          <WorkspaceToolbar
+            leading={
+              <>
+                <PanelToggle
+                  side="left"
+                  open={leftPanel.isOpen}
+                  onToggle={leftPanel.toggle}
+                  label={leftPanel.isOpen ? t('files.sidebar.hide') : t('files.sidebar.show')}
+                />
+
+                <div
+                  className={`inline-flex items-center ${WS_CONTROL_H} ${WS_CONTROL_RADIUS} border border-[var(--border-subtle)] bg-[var(--bg-surface)] overflow-hidden shrink-0`}
+                >
+                  <button
+                    type="button"
+                    disabled={!canGoBack}
+                    onClick={() => canGoBack && setNavIdx((i) => i - 1)}
+                    aria-label={t('files.nav.back')}
+                    title={t('files.nav.back')}
+                    className="w-7 h-full inline-flex items-center justify-center text-[var(--text-ink-2)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] disabled:opacity-30 disabled:hover:bg-[var(--bg-surface)] transition-colors"
+                  >
+                    <ChevronLeft className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!canGoForward}
+                    onClick={() => canGoForward && setNavIdx((i) => i + 1)}
+                    aria-label={t('files.nav.forward')}
+                    title={t('files.nav.forward')}
+                    className="w-7 h-full inline-flex items-center justify-center border-l border-[var(--border-subtle)] text-[var(--text-ink-2)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] disabled:opacity-30 disabled:hover:bg-[var(--bg-surface)] transition-colors"
+                  >
+                    <ChevronRight className="w-4 h-4" />
+                  </button>
+                </div>
+
+                <ToolbarTitle as="h1" className="max-w-[180px] sm:max-w-[240px]">
+                  {locationTitle}
+                </ToolbarTitle>
+              </>
+            }
+            center={
+              <SegmentedControl
+                ariaLabel={t('files.view.mode')}
+                layoutId="files-view-mode"
+                value={viewMode}
+                onChange={setViewMode}
+                options={[
+                  {
+                    id: 'icons',
+                    label: t('files.view.icons'),
+                    title: t('files.view.title', { label: t('files.view.icons') }),
+                    icon: <LayoutGrid className="w-3.5 h-3.5" />,
+                    iconOnlyBelow: 'sm',
+                  },
+                  {
+                    id: 'list',
+                    label: t('files.view.list'),
+                    title: t('files.view.title', { label: t('files.view.list') }),
+                    icon: <List className="w-3.5 h-3.5" />,
+                    iconOnlyBelow: 'sm',
+                  },
+                  {
+                    id: 'columns',
+                    label: t('files.view.columns'),
+                    title: t('files.view.title', { label: t('files.view.columns') }),
+                    icon: <Columns3 className="w-3.5 h-3.5" />,
+                    iconOnlyBelow: 'sm',
+                  },
+                ]}
+              />
+            }
+            trailing={
+              <>
+                <ToolbarSearchInput
+                  value={searchQuery}
+                  onChange={setSearchQuery}
+                  placeholder={t('files.search.placeholder')}
+                  clearLabel={t('files.search.clear')}
+                  className="w-36 shrink-0 xl:w-40 2xl:w-44"
+                />
+
+                <ToolbarSelect
+                  ariaLabel={t('files.sort.by')}
+                  value={sortKey}
+                  onChange={(e) => setSortKey(e.target.value as SortKey)}
+                  className="hidden 2xl:block"
+                >
+                  <option value="name">{t('files.sort.option', { field: t('files.col.name') })}</option>
+                  <option value="date">{t('files.sort.option', { field: t('files.col.date') })}</option>
+                  <option value="size">{t('files.sort.option', { field: t('files.col.size') })}</option>
+                  <option value="kind">{t('files.sort.option', { field: t('files.col.kind') })}</option>
+                </ToolbarSelect>
+
+                {role === 'dosen' && location.kind !== 'trash' && (
+                  <>
+                    <ToolbarSecondaryButton
+                      onClick={() => setNewFolderOpen(true)}
+                      icon={<FolderPlus className="w-3.5 h-3.5 text-[var(--semantic-info)] shrink-0" />}
+                      label={t('files.folder.new')}
+                      collapseLabelBelow="2xl"
+                    >
+                      {t('files.folder.new')}
+                    </ToolbarSecondaryButton>
+                    <ToolbarPrimaryButton
+                      onClick={() => {
+                        setUploadCourseId(activeCourseScopeId ?? courses[0]?.id ?? 'data-101');
+                        setUploadOpen(true);
+                      }}
+                      icon={<Upload className="w-3.5 h-3.5 shrink-0" />}
+                      label={t('files.action.upload')}
+                      collapseLabelBelow="sm"
+                    >
+                      {t('files.action.upload')}
+                    </ToolbarPrimaryButton>
+                  </>
+                )}
+
+                <PanelToggle
+                  side="right"
+                  open={rightPanel.isOpen}
+                  onToggle={rightPanel.toggle}
+                  label={rightPanel.isOpen ? t('files.inspector.hide') : t('files.inspector.show')}
+                />
+              </>
+            }
+          />
+        }
+        leftPanel={finderSidebar}
+        leftPanelOpen={leftPanel.isOpen}
+        onLeftPanelClose={leftPanel.close}
+        leftPanelTitle={t('files.sidebar.favorites')}
+        leftPanelWidthClass="w-[216px]"
+        leftPanelClassName="bg-[var(--bg-surface-2)]/70 border-r border-[var(--border-subtle)]"
+        rightPanel={finderInspector}
+        rightPanelOpen={rightPanel.isOpen}
+        onRightPanelClose={rightPanel.close}
+        rightPanelTitle={t('files.inspector.title')}
+        rightPanelWidthClass="w-[304px]"
+        hideRightDrawerHeader
+        footer={finderFooter}
+      >
 
           {/* CENTER FINDER CANVAS */}
           <div
@@ -1117,7 +1518,7 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
                 ))}
 
                 {/* Rightmost Miller Preview Column when a file is selected and preview is enabled */}
-                {inspectorOpen && selectedFile && (
+                {rightPanel.isOpen && selectedFile && (
                   <div className="w-72 shrink-0 p-5 bg-[var(--bg-surface-2)] flex flex-col items-center text-center overflow-y-auto">
                     <MacFileIcon kind={selectedFile.kind} size="lg" />
                     <p className="text-sm font-semibold text-[var(--text-ink)] mt-3 break-all">
@@ -1342,7 +1743,7 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
               /* VIEW 3: LIST VIEW (High-Density Sortable Table)       */
               /* ===================================================== */
               <div className="flex-1 overflow-auto">
-                <table className="w-full text-left text-xs border-collapse">
+                <table className="w-full text-left text-xs border-collapse [&_td:not(:first-child)]:whitespace-nowrap [&_th:not(:first-child)]:whitespace-nowrap [&_td:not(:first-child)]:px-1.5 [&_th:not(:first-child)]:px-1.5">
                   <thead className="bg-[var(--bg-surface-2)] border-b border-[var(--border-subtle)] text-[11px] font-medium text-[var(--text-ink-3)] select-none">
                     <tr>
                       <th className="py-2 pl-4 pr-2 font-medium">
@@ -1358,7 +1759,7 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
                           {sortKey === 'name' && <ArrowDownAZ className="w-3 h-3 text-[var(--brand-text)]" />}
                         </button>
                       </th>
-                      <th className="py-2 px-2 font-medium hidden sm:table-cell">
+                      <th className="py-2 px-2 font-medium hidden 2xl:table-cell">
                         <button
                           type="button"
                           onClick={(e) => {
@@ -1472,7 +1873,7 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
                             </div>
                           </td>
                           <td
-                            className={`py-2 px-2 hidden sm:table-cell ${
+                            className={`py-2 px-2 hidden 2xl:table-cell ${
                               isSelected ? 'text-white/85' : 'text-[var(--text-ink-3)]'
                             }`}
                           >
@@ -1593,7 +1994,7 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
                             </div>
                           </td>
                           <td
-                            className={`py-2 px-2 hidden sm:table-cell uppercase font-mono text-[11px] ${
+                            className={`py-2 px-2 hidden 2xl:table-cell uppercase font-mono text-[11px] ${
                               isSelected ? 'text-white/85' : 'text-[var(--text-ink-3)]'
                             }`}
                           >
@@ -1647,404 +2048,7 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
             )}
           </div>
 
-          {/* RIGHT FINDER PREVIEW / INSPECTOR PANE */}
-          <CollapsiblePane
-            open={inspectorOpen}
-            side="right"
-            className="bg-[var(--bg-surface-2)] border-l border-[var(--border-subtle)]"
-            innerClassName="w-[304px] h-full overflow-y-auto flex flex-col"
-          >
-              {selectedFile ? (
-                <div className="p-4 space-y-4">
-                  {/* Top Preview Header */}
-                  <div className="flex flex-col items-center text-center pt-2 pb-3 border-b border-[var(--border-subtle)]">
-                    <MacFileIcon kind={selectedFile.kind} size="lg" />
-                    <h2 className="text-sm font-semibold text-[var(--text-ink)] mt-3 break-all leading-snug">
-                      {selectedFile.name}
-                    </h2>
-                    <p className="text-xs text-[var(--text-ink-3)] mt-0.5 font-mono tabular-nums">
-                      {t(FILE_KIND_LABEL_KEYS[selectedFile.kind]).toUpperCase()} · {selectedFile.size} · {selectedFile.uploadedAt}
-                    </p>
-
-                    {/* Quick Action Bar */}
-                    <div className="flex flex-wrap items-center justify-center gap-1.5 mt-3">
-                      <button
-                        type="button"
-                        onClick={() => setQuickLookFileId(selectedFile.id)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-medium text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)]"
-                      >
-                        <Eye className="w-3.5 h-3.5" />
-                        {t('files.action.quickLook')}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => void downloadCourseFile(selectedFile.id)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-medium text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)]"
-                      >
-                        <Download className="w-3.5 h-3.5" />
-                        {t('files.action.download')}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => toggleFileStar(selectedFile.id)}
-                        aria-label={t('files.action.toggleStar')}
-                        className={`p-1.5 rounded-lg border bg-[var(--bg-surface)] hover:bg-[var(--bg-surface-2)] ${
-                          selectedFile.starred ? 'border-[var(--semantic-warning)]/30 text-[var(--semantic-warning)]' : 'border-[var(--border-subtle)] text-[var(--text-ink-3)]'
-                        }`}
-                      >
-                        <Star className={`w-3.5 h-3.5 ${selectedFile.starred ? 'fill-[var(--semantic-warning)]' : ''}`} />
-                      </button>
-                    </div>
-                  </div>
-
-                  {/* Unboxed Information Grid */}
-                  <div className="space-y-1.5 text-xs border-b border-[var(--border-subtle)] pb-3.5">
-                    <div className="flex justify-between gap-2">
-                      <span className="text-[var(--text-ink-3)]">{t('files.info.course')}</span>
-                      <span className="font-medium text-[var(--text-ink)] font-mono">
-                        {courses.find((c) => c.id === selectedFile.courseId)?.code}
-                      </span>
-                    </div>
-                    <div className="flex justify-between gap-2">
-                      <span className="text-[var(--text-ink-3)]">{t('files.kind.folder')}</span>
-                      <span className="font-medium text-[var(--text-ink)] truncate max-w-[160px]">
-                        {selectedFile.folderId
-                          ? folders.find((f) => f.id === selectedFile.folderId)?.name ?? t('files.location.root')
-                          : t('files.location.courseRoot')}
-                      </span>
-                    </div>
-                    <div className="flex justify-between gap-2">
-                      <span className="text-[var(--text-ink-3)]">{t('files.version.versions')}</span>
-                      <span className="font-medium text-[var(--text-ink)] font-mono tabular-nums">
-                        {selectedFile.versions.length}
-                      </span>
-                    </div>
-                    <div className="flex justify-between items-center gap-2 pt-1">
-                      <span className="text-[var(--text-ink-3)]">{t('files.location.aiContext')}</span>
-                      {role === 'dosen' ? (
-                        <button
-                          type="button"
-                          onClick={() => toggleFileAIContext(selectedFile.id)}
-                          className={`text-xs font-medium transition-colors ${
-                            selectedFile.attachedToAI
-                              ? 'text-[var(--semantic-success)] hover:opacity-80'
-                              : 'text-[var(--text-ink-3)] hover:text-[var(--text-ink)]'
-                          }`}
-                        >
-                          {selectedFile.attachedToAI ? t('files.ai.activeDetach') : t('files.ai.offAttach')}
-                        </button>
-                      ) : (
-                        <span className="font-medium text-[var(--text-ink-2)]">
-                          {selectedFile.attachedToAI ? t('files.ai.active') : t('files.ai.off')}
-                        </span>
-                      )}
-                    </div>
-                  </div>
-
-                  {/* Finder Tags */}
-                  <div className="space-y-2 border-b border-[var(--border-subtle)] pb-3.5">
-                    <p className="text-[11px] font-semibold text-[var(--text-ink-3)]">{t('files.tags.title')}</p>
-                    <div className="flex flex-wrap items-center gap-2">
-                      {FINDER_TAGS.map((tg) => {
-                        const active = selectedFile.tags?.includes(tg.color);
-                        return (
-                          <button
-                            key={tg.color}
-                            type="button"
-                            onClick={() => toggleFileTag(selectedFile.id, tg.color)}
-                            title={t(tg.labelKey)}
-                            className={`inline-flex items-center gap-1.5 px-2 py-1 rounded-md text-[11px] transition-colors ${
-                              active
-                                ? 'bg-[var(--control-dark)] dark:bg-[var(--bg-surface-3)] dark:border dark:border-[var(--border-strong)] text-[var(--on-control-dark)] font-medium'
-                                : 'bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-3)]'
-                            }`}
-                          >
-                            <span className={`w-2 h-2 rounded-full ${tg.dotClass}`} />
-                            {t(tg.labelKey)}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-
-                  {/* Extracted Text + Version Snapshot */}
-                  <div className="space-y-2 border-b border-[var(--border-subtle)] pb-3.5">
-                    <div className="flex items-center justify-between">
-                      <p className="text-[11px] font-semibold text-[var(--text-ink-3)]">{t('files.preview.extractedText')}</p>
-                      {role === 'dosen' && !selectedFile.trashed && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setEditingText((v) => !v);
-                            setDraftText(selectedFile.extractedText);
-                          }}
-                          className="text-[11px] font-medium text-[var(--brand-text)] hover:underline"
-                        >
-                          {editingText ? t('common.cancel') : t('files.version.edit')}
-                        </button>
-                      )}
-                    </div>
-                    {editingText ? (
-                      <div className="space-y-2">
-                        <textarea
-                          rows={5}
-                          value={draftText}
-                          onChange={(e) => setDraftText(e.target.value)}
-                          className="w-full p-2 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] text-xs font-mono"
-                        />
-                        <input
-                          value={verLabel}
-                          onChange={(e) => setVerLabel(e.target.value)}
-                          placeholder={t('files.version.labelPlaceholder')}
-                          className="w-full px-2.5 py-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] text-xs"
-                        />
-                        <button
-                          type="button"
-                          onClick={() => {
-                            snapshotFileVersion(selectedFile.id, verLabel || 'Updated notes', draftText);
-                            setEditingText(false);
-                          }}
-                          className="w-full py-1.5 rounded-lg bg-[var(--brand-action)] text-white text-xs font-medium hover:bg-[var(--brand-action-hover)]"
-                        >
-                          {t('files.version.saveNew')}
-                        </button>
-                      </div>
-                    ) : (
-                      <p className="text-xs text-[var(--text-ink-2)] leading-relaxed whitespace-pre-wrap max-h-36 overflow-y-auto">
-                        {selectedFile.extractedText}
-                      </p>
-                    )}
-                  </div>
-
-                  {/* AI Teaching Suggestions (Dosen) */}
-                  {role === 'dosen' && !selectedFile.trashed && (
-                    <div className="space-y-2 border-b border-[var(--border-subtle)] pb-3.5">
-                      <div className="flex items-center justify-between">
-                        <p className="text-[11px] font-semibold text-[var(--text-ink-3)]">{t('files.ai.ideas')}</p>
-                        <button
-                          type="button"
-                          disabled={aiBusyId === selectedFile.id}
-                          onClick={() => handleGetAiSuggestions(selectedFile)}
-                          className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--brand-text)] hover:underline disabled:opacity-50"
-                        >
-                          <Sparkles className="w-3 h-3" />
-                          {aiBusyId === selectedFile.id ? t('files.ai.drafting') : t('files.ai.generate')}
-                        </button>
-                      </div>
-                      {selectedFile.aiSuggestions ? (
-                        <p className="text-xs text-[var(--text-ink-2)] whitespace-pre-wrap leading-relaxed">
-                          {selectedFile.aiSuggestions}
-                        </p>
-                      ) : (
-                        <p className="text-xs text-[var(--text-ink-3)]">
-                          {t('files.ai.hint')}
-                        </p>
-                      )}
-                    </div>
-                  )}
-
-                  {/* Version History */}
-                  <div className="space-y-2">
-                    <p className="text-[11px] font-semibold text-[var(--text-ink-3)] flex items-center gap-1.5">
-                      <History className="w-3.5 h-3.5" />
-                      {t('files.version.history')}
-                    </p>
-                    {selectedFile.versions.length === 0 ? (
-                      <p className="text-xs text-[var(--text-ink-3)]">{t('files.version.emptyTitle')}</p>
-                    ) : (
-                      <div className="space-y-1.5">
-                        {selectedFile.versions.map((v) => (
-                          <div
-                            key={v.id}
-                            className="p-2 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] flex items-center justify-between gap-2 text-[11px]"
-                          >
-                            <div className="min-w-0">
-                              <p className="font-medium text-[var(--text-ink)] truncate">{v.label}</p>
-                              <p className="text-[var(--text-ink-3)] font-mono">{v.savedAt}</p>
-                            </div>
-                            {role === 'dosen' && !selectedFile.trashed && (
-                              <button
-                                type="button"
-                                onClick={() => restoreFileVersion(selectedFile.id, v.id)}
-                                className="inline-flex items-center gap-1 px-2 py-1 rounded border border-[var(--border-subtle)] text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)] shrink-0"
-                              >
-                                <RotateCcw className="w-3 h-3" />
-                                {t('files.action.restore')}
-                              </button>
-                            )}
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                </div>
-              ) : selectedFolder ? (
-                <div className="p-5 flex flex-col items-center text-center space-y-3">
-                  <div className="pt-3">
-                    <MacFolderIcon size="lg" />
-                  </div>
-                  <div>
-                    <h2 className="text-sm font-semibold text-[var(--text-ink)]">{selectedFolder.name}</h2>
-                    <p className="text-xs text-[var(--text-ink-3)] mt-0.5">
-                      {t('files.folder.created', { date: selectedFolder.createdAt })}
-                    </p>
-                  </div>
-                  <div className="flex flex-wrap items-center justify-center gap-2 pt-2">
-                    <button
-                      type="button"
-                      onClick={() => openFolder(selectedFolder)}
-                      className="px-3 py-1.5 rounded-lg bg-[var(--brand-action)] text-white text-xs font-medium hover:bg-[var(--brand-action-hover)]"
-                    >
-                      {t('files.action.openFolder')}
-                    </button>
-                    {role === 'dosen' && (
-                      <>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setRenaming({
-                              type: 'folder',
-                              id: selectedFolder.id,
-                              value: selectedFolder.name,
-                            })
-                          }
-                          className="px-3 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-medium text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)]"
-                        >
-                          {t('files.action.rename')}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            deleteFolder(selectedFolder.id);
-                            setSelection(null);
-                          }}
-                          className="px-3 py-1.5 rounded-lg border border-[var(--semantic-danger)]/30 bg-[var(--bg-surface)] text-xs font-medium text-[var(--semantic-danger)] hover:bg-[var(--semantic-danger-tint)]"
-                        >
-                          {t('files.action.delete')}
-                        </button>
-                      </>
-                    )}
-                  </div>
-                </div>
-              ) : (
-                <div className="flex-1 flex flex-col items-center justify-center p-6 text-center text-xs text-[var(--text-ink-3)]">
-                  <MacFolderIcon size="lg" />
-                  <p className="text-sm font-medium text-[var(--text-ink-2)] mt-3">{locationTitle}</p>
-                  <p className="mt-1 tabular-nums">
-                    {t('files.itemCount', { count: totalVisibleItems })}
-                  </p>
-                  <p className="mt-3 text-[11px] text-[var(--text-ink-3)]">
-                    {t('files.inspector.hintBefore')}{' '}
-                    <kbd className="px-1.5 py-0.5 rounded bg-[var(--bg-surface)] border border-[var(--border-subtle)] font-mono text-[var(--text-ink-2)]">
-                      {t('files.inspector.spaceKey')}
-                    </kbd>{' '}
-                    {t('files.inspector.hintAfter')}
-                  </p>
-                </div>
-              )}
-          </CollapsiblePane>
-        </div>
-
-        {/* 3. FINDER BOTTOM PATH BAR & STATUS BAR */}
-        <div className="bg-[var(--bg-surface-2)] border-t border-[var(--border-subtle)] px-3.5 py-1.5 flex items-center justify-between gap-4 text-[11px] text-[var(--text-ink-2)] shrink-0 select-none">
-          {/* Interactive Path Bar (drop files on parent segments to move up!) */}
-          <nav className="flex items-center gap-1 overflow-x-auto min-w-0" aria-label={t('files.nav.path')}>
-            <button
-              type="button"
-              onClick={() =>
-                pushNav(
-                  filterCourseId ? { kind: 'course', courseId: filterCourseId } : { kind: 'all' },
-                  null
-                )
-              }
-              onDragOver={(e) => {
-                if (!draggingFileId) return;
-                e.preventDefault();
-                setDropTargetId('crumb:root');
-              }}
-              onDragLeave={() => setDropTargetId(null)}
-              onDrop={(e) => {
-                e.preventDefault();
-                setDropTargetId(null);
-                if (draggingFileId) {
-                  moveFileToFolder(draggingFileId, null);
-                  setDraggingFileId(null);
-                }
-              }}
-              className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded hover:bg-[var(--border-strong)]/70 whitespace-nowrap ${
-                dropTargetId === 'crumb:root' ? 'ring-2 ring-[var(--brand-action)] bg-[var(--brand-tint)]' : ''
-              }`}
-            >
-              <HardDrive className="w-3 h-3 text-[var(--text-ink-3)]" />
-              {filterCourseId ? courses.find((c) => c.id === filterCourseId)?.code ?? t('files.location.course') : t('files.title')}
-            </button>
-
-            {!filterCourseId && location.kind === 'course' && (
-              <>
-                <ChevronRight className="w-3 h-3 text-[var(--text-ink-3)] shrink-0" />
-                <button
-                  type="button"
-                  onClick={() => pushNav({ kind: 'course', courseId: location.courseId }, null)}
-                  onDragOver={(e) => {
-                    if (!draggingFileId) return;
-                    e.preventDefault();
-                    setDropTargetId(`crumb:${location.courseId}`);
-                  }}
-                  onDragLeave={() => setDropTargetId(null)}
-                  onDrop={(e) => {
-                    e.preventDefault();
-                    setDropTargetId(null);
-                    if (draggingFileId) {
-                      moveFileToFolder(draggingFileId, null, location.courseId);
-                      setDraggingFileId(null);
-                    }
-                  }}
-                  className={`px-1.5 py-0.5 rounded hover:bg-[var(--border-strong)]/70 whitespace-nowrap ${
-                    dropTargetId === `crumb:${location.courseId}` ? 'ring-2 ring-[var(--brand-action)] bg-[var(--brand-tint)]' : ''
-                  }`}
-                >
-                  {courses.find((c) => c.id === location.courseId)?.code}
-                </button>
-              </>
-            )}
-
-            {folderAncestry.map((anc) => (
-              <React.Fragment key={anc.id}>
-                <ChevronRight className="w-3 h-3 text-[var(--text-ink-3)] shrink-0" />
-                <button
-                  type="button"
-                  onClick={() => openFolder(anc)}
-                  onDragOver={(e) => {
-                    if (!draggingFileId) return;
-                    e.preventDefault();
-                    setDropTargetId(`crumb:${anc.id}`);
-                  }}
-                  onDragLeave={() => setDropTargetId(null)}
-                  onDrop={(e) => {
-                    e.preventDefault();
-                    setDropTargetId(null);
-                    if (draggingFileId) {
-                      moveFileToFolder(draggingFileId, anc.id, anc.courseId);
-                      setDraggingFileId(null);
-                    }
-                  }}
-                  className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded hover:bg-[var(--border-strong)]/70 whitespace-nowrap ${
-                    dropTargetId === `crumb:${anc.id}` ? 'ring-2 ring-[var(--brand-action)] bg-[var(--brand-tint)]' : ''
-                  }`}
-                >
-                  <MacFolderIcon size="sm" />
-                  <span>{anc.name}</span>
-                </button>
-              </React.Fragment>
-            ))}
-          </nav>
-
-          {/* Quiet Status Count */}
-          <div className="font-mono tabular-nums text-[var(--text-ink-3)] whitespace-nowrap shrink-0">
-            {t('files.mobile.summary', { files: t('files.itemCount', { count: totalVisibleItems }), ai: aiActiveCount })}
-          </div>
-        </div>
-      </div>
+      </WorkspaceShell>
 
       {/* RIGHT-CLICK FINDER CONTEXT MENU */}
       <AnimatePresence>

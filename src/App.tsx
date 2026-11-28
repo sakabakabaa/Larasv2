@@ -40,6 +40,7 @@ import { CourseWorkspace } from './components/CourseWorkspace';
 import { AssignmentDetailView } from './components/AssignmentDetailView';
 import { LiveClassView } from './components/LiveClassView';
 import { ActivityBuilderView } from './components/ActivityBuilderView';
+import { DesktopOnlyGate } from './components/workspace';
 import { TugasView } from './components/TugasView';
 import { CourseFilesView } from './components/CourseFilesView';
 import { StudentPracticeView } from './components/StudentPracticeView';
@@ -537,11 +538,16 @@ const AppShell: React.FC = () => {
             ))}
           {route.view === 'builder' &&
             (role === 'dosen' ? (
-              <ActivityBuilderView
-                courseId={route.courseId}
-                targetType={route.targetType ?? 'live_class'}
-                targetId={route.targetId ?? route.sessionId ?? ''}
-              />
+              <DesktopOnlyGate
+                name={t('workspace.desktopOnly.nameBuilder')}
+                backFallback={{ view: 'course', courseId: route.courseId, tab: 'jadwal' }}
+              >
+                <ActivityBuilderView
+                  courseId={route.courseId}
+                  targetType={route.targetType ?? 'live_class'}
+                  targetId={route.targetId ?? route.sessionId ?? ''}
+                />
+              </DesktopOnlyGate>
             ) : (
               <div className="max-w-3xl mx-auto px-5 sm:px-8 pt-6">
                 <ForbiddenState onBack={() => navigate({ view: 'beranda' })} />
