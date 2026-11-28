@@ -60,6 +60,17 @@ export function createRealCoursesApi(): CoursesApi {
         return res;
       });
     },
+    saveRpsPlan(courseId, plan, requestId) {
+      return safeApiCall(async () => {
+        const res = await rawApiRequest<{ courseId: string; plan: typeof plan }>(
+          `/api/courses/${encodeURIComponent(courseId)}/rps/plan`,
+          { method: 'PUT', body: plan, requestId }
+        );
+        swrCache.invalidate('workspace');
+        swrCache.invalidate(`rps-coverage:${courseId}`);
+        return res;
+      });
+    },
     getRpsCoverage(courseId) {
       return safeApiCall(() =>
         swrCache.getOrFetch(`rps-coverage:${courseId}`, () =>

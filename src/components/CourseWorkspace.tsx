@@ -18,7 +18,7 @@ import { CourseFilesView } from './CourseFilesView';
 import { CourseQATab } from './CourseQATab';
 import { CourseAuditTab } from './CourseAuditTab';
 import { CalendarView } from './CalendarView';
-import { CourseRpsModal } from './course/CourseRpsModal';
+import { CourseAiLimitsModal } from './course/CourseAiLimitsModal';
 import { ErrorState, ForbiddenState, LoadingSkeleton, NotFoundState } from './states';
 import { useI18n } from '../i18n';
 import { SlidingTabIndicator } from './motion';
@@ -56,7 +56,7 @@ export const CourseWorkspace: React.FC<CourseWorkspaceProps> = ({
   const { t, locale } = useI18n();
   const displayLocale: 'id' | 'en' = locale === 'en' ? 'en' : 'id';
 
-  const [rpsModalOpen, setRpsModalOpen] = useState(false);
+  const [aiLimitsOpen, setAiLimitsOpen] = useState(false);
   const [addLessonSignal, setAddLessonSignal] = useState(0);
 
   const course = getCourseById(courseId);
@@ -271,14 +271,24 @@ export const CourseWorkspace: React.FC<CourseWorkspaceProps> = ({
         {/* Right Contextual Actions */}
         <div className="flex items-center gap-2 shrink-0">
           {role === 'dosen' && (
-            <button
-              type="button"
-              onClick={() => setRpsModalOpen(true)}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:bg-[var(--bg-surface-2)] text-[var(--text-ink-2)] hover:text-[var(--text-ink)] transition-colors whitespace-nowrap"
-            >
-              <SlidersHorizontal className="w-3.5 h-3.5" />
-              <span>{t('courseWs.rpsButton')}</span>
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={() => navigate({ view: 'rps', courseId: course.id })}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:bg-[var(--bg-surface-2)] text-[var(--text-ink-2)] hover:text-[var(--text-ink)] transition-colors whitespace-nowrap"
+              >
+                <SlidersHorizontal className="w-3.5 h-3.5" />
+                <span>{t('courseWs.rpsButton')}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setAiLimitsOpen(true)}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:bg-[var(--bg-surface-2)] text-[var(--text-ink-2)] hover:text-[var(--text-ink)] transition-colors whitespace-nowrap"
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                <span>{t('courseWs.aiButton')}</span>
+              </button>
+            </>
           )}
 
           {role === 'mahasiswa' && primaryAction.kind !== 'practice' && (
@@ -393,12 +403,11 @@ export const CourseWorkspace: React.FC<CourseWorkspaceProps> = ({
         {activeTab === 'audit' && role === 'dosen' && <CourseAuditTab course={course} />}
       </div>
 
-      {/* On-Demand Lecturer RPS & AI Settings Modal */}
       {role === 'dosen' && (
-        <CourseRpsModal
+        <CourseAiLimitsModal
           course={course}
-          open={rpsModalOpen}
-          onClose={() => setRpsModalOpen(false)}
+          open={aiLimitsOpen}
+          onClose={() => setAiLimitsOpen(false)}
         />
       )}
     </div>

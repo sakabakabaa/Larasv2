@@ -74,7 +74,8 @@ import * as assignmentsRepo from './server/repositories/assignmentsRepo.ts';
 import * as submissionsRepo from './server/repositories/submissionsRepo.ts';
 import * as gradesRepo from './server/repositories/gradesRepo.ts';
 import * as filesRepo from './server/repositories/filesRepo.ts';
-import { computeOutcomeCoverage, diffRpsSections } from './server/rpsDiff.ts';
+import { computeOutcomeCoverage, diffRpsSections, validateRpsSections } from './server/rpsDiff.ts';
+import { normalizeRpsPlanPayload } from './server/rpsPlanPayload.ts';
 import * as liveSessionsRepo from './server/repositories/liveSessionsRepo.ts';
 import { parseLiveStart } from './server/liveClassTime.ts';
 import * as calendarEventsRepo from './server/repositories/calendarEventsRepo.ts';
@@ -1488,6 +1489,24 @@ app.patch('/api/courses/:courseId/rps', requireAuth, requireDosen, async (req: A
     }
     await coursesRepo.updateCourseRpsSections(courseId, sections);
     res.json({ courseId, sections });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.put('/api/courses/:courseId/rps/plan', requireAuth, requireDosen, async (req: AuthedRequest, res, next) => {
+  try {
+    const courseId = String(req.params.courseId);
+    const check = await assertLecturerOwnsCourse(req.authUser!, courseId);
+    if (!check.ok) return res.status(check.status).json({ error: check.error });
+
+    const plan = normalizeRpsPlanPayload(req.body, (sections) =>
+      validateRpsSections(sections, { allowEmptyTitle: true })
+    );
+    if (!plan.ok) return res.status(400).json({ error: plan.error });
+    const row = await coursesRepo.updateCoursePlan(courseId, plan.value);
+    if (!row) return res.status(404).json({ error: 'Course not found.' });
+    res.json({ courseId, plan: plan.value });
   } catch (err) {
     next(err);
   }

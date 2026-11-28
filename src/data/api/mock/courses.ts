@@ -64,7 +64,10 @@ export function createMockCoursesApi(store: MockStore): CoursesApi {
           cpmkOutcomes: [
             { code: 'CPMK-1', cplCode: 'CPL-1', description: 'Foundational analysis', linkedSectionIds: [] },
           ],
+          subCpmkOutcomes: [],
           sections: [],
+          assessmentComponents: [],
+          courseDetails: {},
           studentAILimits: {
             enabled: true,
             dailyMessageLimit: 20,
@@ -110,6 +113,14 @@ export function createMockCoursesApi(store: MockStore): CoursesApi {
         );
         store.workspace.courses[idx] = { ...store.workspace.courses[idx], sections: resolved };
         return { courseId, sections: resolved };
+      });
+    },
+    saveRpsPlan(courseId, plan, requestId) {
+      return store.runMutation('courses.saveRpsPlan', requestId, () => {
+        const idx = store.workspace.courses.findIndex((c) => c.id === courseId);
+        if (idx < 0) throw new ApiError({ code: 'NOT_FOUND', status: 404, message: 'Course not found.' });
+        store.workspace.courses[idx] = { ...store.workspace.courses[idx], ...plan };
+        return { courseId, plan };
       });
     },
     getRpsCoverage(courseId) {

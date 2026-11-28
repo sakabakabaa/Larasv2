@@ -273,6 +273,20 @@ export const BreadcrumbBar: React.FC = () => {
         break;
       }
 
+      case 'rps': {
+        const course = getCourseById(route.courseId);
+        list.push({
+          label: t('nav.item.kelas'),
+          onClick: () => navigate({ view: 'kelas' }),
+        });
+        list.push({
+          label: course ? `${course.code} · ${course.title}` : t('nav.item.kelas'),
+          onClick: () => navigate({ view: 'course', courseId: route.courseId, tab: 'materi' }),
+        });
+        list.push({ label: t('rps.title') });
+        break;
+      }
+
       case 'builder': {
         const course = getCourseById(route.courseId);
         const targetType = route.targetType ?? 'live_class';

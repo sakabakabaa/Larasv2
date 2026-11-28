@@ -29,6 +29,7 @@ import type {
 } from '../../src/types/lms.ts';
 import { countActiveEnrollmentsByCourse, enrollAllExistingStudentsInCourse } from './enrollmentsRepo.ts';
 import { applyRpsDecisions, type RpsChange } from '../rpsDiff.ts';
+import type { RpsPlanPayload } from '../rpsPlanPayload.ts';
 import type { ServerUserRole } from './usersRepo.ts';
 
 export async function findCourseRowById(courseId: string) {
@@ -77,7 +78,10 @@ export function mapCourseRow(row: typeof courses.$inferSelect, enrolledCount: nu
     weights: row.weights as Course['weights'],
     cplOutcomes: row.cplOutcomes as Course['cplOutcomes'],
     cpmkOutcomes: row.cpmkOutcomes as Course['cpmkOutcomes'],
+    subCpmkOutcomes: (row.subCpmkOutcomes ?? []) as Course['subCpmkOutcomes'],
     sections: row.sections as Course['sections'],
+    assessmentComponents: (row.assessmentComponents ?? []) as Course['assessmentComponents'],
+    courseDetails: (row.courseDetails ?? {}) as Course['courseDetails'],
     studentAILimits: row.studentAILimits as Course['studentAILimits'],
   };
 }
@@ -156,6 +160,24 @@ export async function updateCourseRpsSections(courseId: string, sections: Course
   const [row] = await db
     .update(courses)
     .set({ sections, updatedAt: new Date() })
+    .where(eq(courses.id, courseId))
+    .returning();
+  return row ?? null;
+}
+
+export async function updateCoursePlan(courseId: string, plan: RpsPlanPayload) {
+  const db = getDb();
+  const [row] = await db
+    .update(courses)
+    .set({
+      cplOutcomes: plan.cplOutcomes,
+      cpmkOutcomes: plan.cpmkOutcomes,
+      subCpmkOutcomes: plan.subCpmkOutcomes,
+      sections: plan.sections,
+      assessmentComponents: plan.assessmentComponents,
+      courseDetails: plan.courseDetails,
+      updatedAt: new Date(),
+    })
     .where(eq(courses.id, courseId))
     .returning();
   return row ?? null;

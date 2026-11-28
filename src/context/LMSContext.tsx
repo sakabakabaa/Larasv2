@@ -20,6 +20,7 @@ import {
   CourseFileKind,
   CourseFolder,
   CourseSection,
+  RpsPlan,
   FileTagColor,
   GradeReleaseRecord,
   LanguageCode,
@@ -294,6 +295,8 @@ interface LMSContextValue {
   // Course, RPS, Roster, Attendance actions (API-first with rollback)
   createCourse: (input: NewCourseInput) => Promise<Course | null>;
   updateCourseRPS: (courseId: string, sections: CourseSection[]) => Promise<void>;
+  /** Saves the whole RPS silently (used by autosave). Resolves true when stored. */
+  saveCourseRpsPlan: (courseId: string, plan: RpsPlan) => Promise<boolean>;
   resolveCourseRpsDiff: (courseId: string, proposed: CourseSection[], decisions: Record<string, 'accept' | 'reject'>) => Promise<CourseSection[] | null>;
   updateCourseAILimits: (courseId: string, limits: StudentAILimits) => Promise<void>;
   incrementStudentAIUsage: (courseId: string, usedToday?: number) => void;
@@ -1938,6 +1941,20 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
     },
     [courses, pushToast]
+  );
+
+  const saveCourseRpsPlan = useCallback(
+    async (courseId: string, plan: RpsPlan): Promise<boolean> => {
+      try {
+        const data = unwrapResult(await api.courses.saveRpsPlan(courseId, plan, generateRequestId()));
+        setCourses((prev) => prev.map((c) => (c.id === courseId ? { ...c, ...data.plan } : c)));
+        return true;
+      } catch (err) {
+        pushToast(formatApiErrorForToast(err, t('lms.toast.rpsSaveFailed')), 'error');
+        return false;
+      }
+    },
+    [pushToast]
   );
 
   const resolveCourseRpsDiff = useCallback(
@@ -3826,6 +3843,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     getCourseAIContext,
     createCourse,
     updateCourseRPS,
+    saveCourseRpsPlan,
     resolveCourseRpsDiff,
     updateCourseAILimits,
     incrementStudentAIUsage,

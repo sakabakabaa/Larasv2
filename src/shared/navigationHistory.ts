@@ -78,6 +78,9 @@ export function routeToPath(route: ActiveRoute): string {
       });
     }
 
+    case 'rps':
+      return `/rps/${encodeURIComponent(route.courseId)}`;
+
     case 'lesson':
       return `/lesson/${encodeURIComponent(route.courseId)}/${encodeURIComponent(route.lessonId)}`;
 
@@ -186,6 +189,10 @@ export function isSameRoute(a: ActiveRoute, b: ActiveRoute): boolean {
         (a.assignmentId ?? undefined) === (other.assignmentId ?? undefined) &&
         (a.submissionId ?? undefined) === (other.submissionId ?? undefined)
       );
+    }
+    case 'rps': {
+      const other = b as typeof a;
+      return a.courseId === other.courseId;
     }
     case 'lesson': {
       const other = b as typeof a;

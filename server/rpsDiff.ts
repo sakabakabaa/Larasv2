@@ -1,6 +1,16 @@
 import type { CPLOutcome, CPMKOutcome, CourseSection } from '../src/types/lms.ts';
+import { normalizeSectionExtras } from './rpsPlanPayload.ts';
 
 export interface RpsChange { id: string; before?: CourseSection; after?: CourseSection }
+
+/** JSON with sorted keys, so two sections with the same content never differ by key order. */
+function canonicalJson(value: unknown): string {
+  return JSON.stringify(value, (_key, v) =>
+    v && typeof v === 'object' && !Array.isArray(v)
+      ? Object.fromEntries(Object.entries(v as Record<string, unknown>).sort(([a], [b]) => a.localeCompare(b)))
+      : v
+  );
+}
 
 export function diffRpsSections(before: CourseSection[], after: CourseSection[]): RpsChange[] {
   const oldById = new Map(before.map((section) => [section.id, section]));
@@ -8,13 +18,14 @@ export function diffRpsSections(before: CourseSection[], after: CourseSection[])
   const ids = [...new Set([...oldById.keys(), ...newById.keys()])];
   return ids.flatMap((id) => {
     const old = oldById.get(id), next = newById.get(id);
-    if (JSON.stringify(old) === JSON.stringify(next)) return [];
+    if (canonicalJson(old) === canonicalJson(next)) return [];
     return [{ id, ...(old ? { before: old } : {}), ...(next ? { after: next } : {}) }];
   });
 }
 
 export function validateRpsSections(
-  sections: unknown
+  sections: unknown,
+  options: { allowEmptyTitle?: boolean } = {}
 ): { ok: true; sections: CourseSection[] } | { ok: false; error: string } {
   if (!Array.isArray(sections)) {
     return { ok: false, error: 'Proposed sections must be an array.' };
@@ -48,7 +59,7 @@ export function validateRpsSections(
     ) {
       return { ok: false, error: `Section ${item.id} week must be an integer between 1 and 100.` };
     }
-    if (typeof item.title !== 'string' || !item.title.trim()) {
+    if (typeof item.title !== 'string' || (!options.allowEmptyTitle && !item.title.trim())) {
       return { ok: false, error: `Section ${item.id} title is required.` };
     }
     if (item.title.length > 500) {
@@ -81,6 +92,9 @@ export function validateRpsSections(
       }
     }
 
+    const extras = normalizeSectionExtras(item, `Section ${item.id}`);
+    if (!extras.ok) return { ok: false, error: extras.error };
+
     normalized.push({
       id: item.id,
       week: item.week,
@@ -89,6 +103,7 @@ export function validateRpsSections(
       cpmkCodes: item.cpmkCodes as string[],
       learningActivity: item.learningActivity,
       assessmentNote: item.assessmentNote,
+      ...extras.value,
     });
   }
   return { ok: true, sections: normalized };

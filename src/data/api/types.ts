@@ -18,6 +18,7 @@ import {
   CourseFileKind,
   CourseFolder,
   CourseSection,
+  RpsPlan,
   FileTagColor,
   GradeReleaseRecord,
   LanguageCode,
@@ -1195,6 +1196,7 @@ export interface CoursesApi {
     requestId: string
   ): Promise<Result<{ courseId: string; sections: CourseSection[] }>>;
   getRpsCoverage(courseId: string): Promise<Result<{ coverage: RpsCoverageRow[] }>>;
+  saveRpsPlan(courseId: string, plan: RpsPlan, requestId: string): Promise<Result<{ courseId: string; plan: RpsPlan }>>;
   updateAiLimits(
     courseId: string,
     limits: StudentAILimits,

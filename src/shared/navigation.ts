@@ -47,6 +47,7 @@ export type ActiveRoute =
     }
   | { view: 'assignment'; courseId: string; assignmentId: string; viaToken?: boolean }
   | { view: 'lesson'; courseId: string; lessonId: string }
+  | { view: 'rps'; courseId: string }
   | { view: 'berkas'; courseId?: string }
   | { view: 'latihan'; courseId?: string }
   | { view: 'live_class'; courseId: string; sessionId: string }
@@ -655,6 +656,7 @@ export function resolveRouteRedirect(
 
     case 'wawasan':
     case 'builder':
+    case 'rps':
       if (role === 'dosen') {
         return { route: input, openAssistantPanel: false };
       }
@@ -871,6 +873,9 @@ export function resolvePathDeepLink(
       },
       role
     );
+  }
+  if (head === 'rps' && second) {
+    return resolveRouteRedirect({ view: 'rps', courseId: second }, role);
   }
   if (head === 'lesson' && second && third) {
     return resolveRouteRedirect({ view: 'lesson', courseId: second, lessonId: third }, role);

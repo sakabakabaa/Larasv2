@@ -126,7 +126,7 @@ test('seedData preserves all snapshot IDs, array lengths, points, and rubric tot
   assert.equal(TODAY_ISO, '2026-11-25');
   assert.deepEqual(STUDENTS.map((s) => s.id), EXPECTED_IDS.students);
   assert.deepEqual(INITIAL_COURSES.map((c) => c.id), EXPECTED_IDS.courses);
-  assert.deepEqual(INITIAL_COURSES.map((c) => c.sections.length), [4, 2, 1, 1]);
+  assert.deepEqual(INITIAL_COURSES.map((c) => c.sections.length), [6, 2, 1, 1]);
   assert.deepEqual(INITIAL_EXAMS.map((e) => e.id), EXPECTED_IDS.exams);
   assert.deepEqual(INITIAL_ATTENDANCE.map((a) => a.id), EXPECTED_IDS.attendance);
   assert.deepEqual(INITIAL_LIVE_SESSIONS.map((l) => l.id), EXPECTED_IDS.liveSessions);

@@ -40,6 +40,7 @@ import { CourseWorkspace } from './components/CourseWorkspace';
 import { AssignmentDetailView } from './components/AssignmentDetailView';
 import { LiveClassView } from './components/LiveClassView';
 import { ActivityBuilderView } from './components/ActivityBuilderView';
+import { RpsEditorView } from './components/rps/RpsEditorView';
 import { DesktopOnlyGate } from './components/workspace';
 import { LessonView } from './components/LessonView';
 import { TugasView } from './components/TugasView';
@@ -244,7 +245,7 @@ const AppShell: React.FC = () => {
   const isMobileTabActive = (id: PrimaryNavId) => {
     if (id === 'beranda') return route.view === 'beranda';
     if (id === 'kelas') {
-      return route.view === 'kelas' || route.view === 'course' || route.view === 'lesson' || route.view === 'live_class' || route.view === 'builder';
+      return route.view === 'kelas' || route.view === 'course' || route.view === 'lesson' || route.view === 'rps' || route.view === 'live_class' || route.view === 'builder';
     }
     if (id === 'tugas') return route.view === 'tugas' || route.view === 'assignment';
     if (id === 'berkas') return route.view === 'berkas';
@@ -555,6 +556,19 @@ const AppShell: React.FC = () => {
                   targetType={route.targetType ?? 'live_class'}
                   targetId={route.targetId ?? route.sessionId ?? ''}
                 />
+              </DesktopOnlyGate>
+            ) : (
+              <div className="max-w-3xl mx-auto px-5 sm:px-8 pt-6">
+                <ForbiddenState onBack={() => navigate({ view: 'beranda' })} />
+              </div>
+            ))}
+          {route.view === 'rps' &&
+            (role === 'dosen' ? (
+              <DesktopOnlyGate
+                name={t('workspace.desktopOnly.nameRps')}
+                backFallback={{ view: 'course', courseId: route.courseId, tab: 'materi' }}
+              >
+                <RpsEditorView courseId={route.courseId} />
               </DesktopOnlyGate>
             ) : (
               <div className="max-w-3xl mx-auto px-5 sm:px-8 pt-6">

@@ -192,7 +192,10 @@ export async function runOneTimeSeedIfEnabled(): Promise<{ seeded: boolean; reas
         weights: c.weights,
         cplOutcomes: c.cplOutcomes,
         cpmkOutcomes: c.cpmkOutcomes,
+        subCpmkOutcomes: c.subCpmkOutcomes,
         sections: c.sections,
+        assessmentComponents: c.assessmentComponents,
+        courseDetails: c.courseDetails,
         studentAILimits: c.studentAILimits,
       }))
     );

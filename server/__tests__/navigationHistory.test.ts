@@ -134,6 +134,10 @@ test('routeToPath round-trips every ActiveRoute view for matching roles', () => 
     'live_class mahasiswa'
   );
 
+  // RPS editor (lecturer only)
+  assertRoundTrip({ view: 'rps', courseId: 'crs-1' }, 'dosen', 'rps editor');
+  assertRoundTrip({ view: 'rps', courseId: 'crs/odd 1' }, 'dosen', 'rps editor with encoded id');
+
   // Visual Builder (live_class, lesson, assignment targets)
   assertRoundTrip({ view: 'builder', courseId: 'crs-1' }, 'dosen', 'builder courseId only');
   assertRoundTrip(
@@ -485,4 +489,12 @@ test('old ?lesson= deep links open the dedicated lesson page, admins are redirec
   assert.equal(routeToPath({ view: 'lesson', courseId: 'c', lessonId: 'l' }), '/lesson/c/l');
   const adminRoute = resolveRouteRedirect({ view: 'lesson', courseId: 'c', lessonId: 'l' }, 'admin').route;
   assert.equal(adminRoute.view, 'beranda');
+});
+
+test('the RPS editor is lecturer-only: students and admins are redirected to the home view', () => {
+  for (const role of ['mahasiswa', 'admin'] as const) {
+    const resolved = resolvePathDeepLink('/rps/crs-1', '', role);
+    assert.deepEqual(resolved?.route, { view: 'beranda' }, role);
+  }
+  assert.deepEqual(resolvePathDeepLink('/rps/crs-1', '', 'dosen')?.route, { view: 'rps', courseId: 'crs-1' });
 });

@@ -61,6 +61,34 @@ export interface CPMKOutcome {
   cplCode: string;
   description: string;
   linkedSectionIds: string[];
+  /** Bloom taxonomy level 1-6 (detail). */
+  taxonomy?: number | null;
+  /** Share of the final grade this outcome carries, in percent (detail). */
+  weight?: number | null;
+  /** "Kriteria pencapaian" text (detail). */
+  criteria?: string;
+}
+
+export interface SubCPMKOutcome {
+  code: string;
+  cpmkCode: string;
+  description: string;
+}
+
+/** normal = a teaching week; uts/uas = exam weeks; khusus = any other special week. */
+export type SpecialWeek = 'normal' | 'uts' | 'uas' | 'khusus';
+
+/** Rarely edited per-week fields, shown under "More details" in the RPS editor. */
+export interface SectionDetails {
+  objectives?: string;
+  learningIndicator?: string;
+  learningMaterial?: string;
+  duration?: string;
+  synchronousMethod?: string;
+  asynchronousMethod?: string;
+  assessmentMethod?: string;
+  assessmentWeight?: number | null;
+  references?: string;
 }
 
 export interface CourseSection {
@@ -71,6 +99,75 @@ export interface CourseSection {
   cpmkCodes: string[];
   learningActivity: string;
   assessmentNote: string;
+  subCpmkCodes?: string[];
+  assessmentCodes?: string[];
+  specialWeek?: SpecialWeek;
+  details?: SectionDetails;
+}
+
+/** Extra fields for collaborative tasks and detailed assessment components. */
+export interface AssessmentDetails {
+  description?: string;
+  objectives?: string;
+  schedule?: string;
+  groupInfo?: string;
+  method?: string;
+  subCpmkNote?: string;
+  steps?: string;
+  outputs?: string;
+  indicators?: string;
+  notes?: string;
+}
+
+/** One graded part of the course: a plain component (UTS, UAS, ...) or a collaborative task. */
+export interface AssessmentComponent {
+  code: string;
+  title: string;
+  weight: number | null;
+  kind: 'component' | 'task';
+  componentType?: string;
+  bonusMax?: number | null;
+  subCpmkCodes?: string[];
+  details?: AssessmentDetails;
+}
+
+export interface WorkloadDetails {
+  lecture?: number | null;
+  tutorial?: number | null;
+  practice?: number | null;
+  independent?: number | null;
+  total?: number | null;
+  ideal?: number | null;
+  breakdown?: string;
+}
+
+/** Course-level RPS fields that rarely change (identity extras, workload, approvals). */
+export interface CourseDetails {
+  credits?: number | null;
+  prerequisites?: string;
+  courseGroup?: string;
+  academicYear?: string;
+  publishedAt?: string;
+  description?: string;
+  syllabus?: string;
+  strategies?: string;
+  references?: string;
+  demonstrableOutcomes?: string;
+  learningSteps?: string;
+  assessmentNotes?: string;
+  reviewerName?: string;
+  approverName?: string;
+  workload?: WorkloadDetails;
+}
+
+/** The editable RPS of a course, saved as one unit. */
+export interface RpsPlan {
+  cplOutcomes: CPLOutcome[];
+  cpmkOutcomes: CPMKOutcome[];
+  subCpmkOutcomes: SubCPMKOutcome[];
+  sections: CourseSection[];
+  assessmentComponents: AssessmentComponent[];
+  courseDetails: CourseDetails;
 }
 
 export interface Lesson {
@@ -532,7 +629,10 @@ export interface Course {
   weights: GradeWeight[];
   cplOutcomes: CPLOutcome[];
   cpmkOutcomes: CPMKOutcome[];
+  subCpmkOutcomes: SubCPMKOutcome[];
   sections: CourseSection[];
+  assessmentComponents: AssessmentComponent[];
+  courseDetails: CourseDetails;
   studentAILimits: StudentAILimits;
 }
 

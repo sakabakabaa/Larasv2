@@ -127,6 +127,9 @@ export function describeRouteForBack(
     case 'builder':
       return t('assignmentDetail.visualBuilder');
 
+    case 'rps':
+      return t('rps.title');
+
     case 'wawasan':
       return route.tab === 'riset' ? t('nav.item.riset') : t('nav.item.analitik');
 
