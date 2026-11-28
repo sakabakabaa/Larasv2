@@ -26,7 +26,7 @@ test('admin sidebar, mobile nav, user menu, and course tabs match P1.4 spec', ()
       {
         label: 'Sistem',
         collapsible: true,
-        items: ['AI & Penyedia', 'Audit', 'Galat', 'Pengaturan'],
+        items: ['Kalender Akademik', 'AI & Penyedia', 'Audit', 'Galat', 'Pengaturan'],
       },
     ]
   );

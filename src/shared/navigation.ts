@@ -62,6 +62,7 @@ export type ActiveRoute =
   | { view: 'dukungan'; ticketRef?: string }
   | { view: 'pengguna' }
   | { view: 'admin_user'; userId: string }
+  | { view: 'academic_calendar' }
   | { view: 'ai_providers' }
   | { view: 'galat'; errorId?: string; preset?: '24h' | 'ai' }
   | { view: 'settings'; section?: SettingsSection }
@@ -105,6 +106,7 @@ export type SidebarItemId =
   | 'asisten'
   | 'analitik'
   | 'riset'
+  | 'academic_calendar'
   | 'ai_providers'
   | 'galat'
   | 'settings';
@@ -238,6 +240,7 @@ export function getSidebarSections(
         labelKey: 'nav.admin.system',
         collapsible: true,
         items: [
+          { id: 'academic_calendar', label: 'Kalender Akademik', labelKey: 'nav.item.academicCalendar', route: { view: 'academic_calendar' } },
           { id: 'ai_providers', label: 'AI & Penyedia', labelKey: 'nav.item.aiProviders', route: { view: 'ai_providers' } },
           { id: 'audit', label: 'Audit', labelKey: 'nav.item.audit', route: { view: 'audit' } },
           { id: 'galat', label: 'Galat', labelKey: 'nav.item.galat', route: { view: 'galat' }, badgeKey: 'galat' },
@@ -502,6 +505,7 @@ export function resolveRouteRedirect(
 
     case 'pengguna':
     case 'admin_user':
+    case 'academic_calendar':
     case 'ai_providers':
     case 'audit':
       if (role === 'admin') {
@@ -770,6 +774,9 @@ export function resolvePathDeepLink(
         ? resolveRouteRedirect({ view: 'dukungan', ticketRef: third }, role)
         : resolveRouteRedirect({ view: 'dukungan' }, role);
     }
+    if (sub === 'academic-calendar' || sub === 'academic_calendar' || sub === 'kalender-akademik') {
+      return resolveRouteRedirect({ view: 'academic_calendar' }, role);
+    }
     if (sub === 'ai-providers' || sub === 'ai_providers') {
       return resolveRouteRedirect({ view: 'ai_providers' }, role);
     }
@@ -932,6 +939,9 @@ export function resolvePathDeepLink(
     return second
       ? resolveRouteRedirect({ view: 'admin_user', userId: second }, role)
       : resolveRouteRedirect({ view: 'pengguna' }, role);
+  }
+  if (head === 'academic-calendar' || head === 'academic_calendar' || head === 'kalender-akademik') {
+    return resolveRouteRedirect({ view: 'academic_calendar' }, role);
   }
   if (head === 'ai-providers' || head === 'ai_providers') {
     return resolveRouteRedirect({ view: 'ai_providers' }, role);

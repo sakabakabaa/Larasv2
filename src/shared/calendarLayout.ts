@@ -1,4 +1,5 @@
 import type {
+  AcademicCalendarEvent,
   Assignment,
   Course,
   CourseExam,
@@ -12,7 +13,9 @@ export type CalendarEventKind =
   | 'live_class'
   | 'assignment'
   | 'exam'
-  | 'personal';
+  | 'personal'
+  | 'holiday'
+  | 'academic';
 
 export interface CalendarDisplayEvent {
   id: string;
@@ -39,6 +42,11 @@ export interface CalendarDisplayEvent {
   assignment?: Assignment;
   exam?: CourseExam;
   personalEvent?: PersonalCalendarEvent;
+  academicEvent?: AcademicCalendarEvent;
+  blocksTeaching?: boolean;
+  isMultiDay?: boolean;
+  daySpanIndex?: number;
+  daySpanTotal?: number;
 }
 
 export interface PositionedCalendarEvent {
@@ -331,6 +339,7 @@ export interface BuildCalendarEventsParams {
   assignments: Assignment[];
   exams: CourseExam[];
   personalEvents: PersonalCalendarEvent[];
+  academicEvents?: AcademicCalendarEvent[];
   rangeStartIso: string;
   rangeEndIso: string;
   filterCourseId?: string;
@@ -354,6 +363,7 @@ export function buildCalendarEvents(params: BuildCalendarEventsParams): Calendar
     assignments,
     exams,
     personalEvents,
+    academicEvents = [],
     rangeStartIso,
     rangeEndIso,
     filterCourseId,
@@ -414,7 +424,32 @@ export function buildCalendarEvents(params: BuildCalendarEventsParams): Calendar
     if (session.scheduledDate < rangeStartIso || session.scheduledDate > rangeEndIso) continue;
     const course = courseById.get(session.courseId);
     const startMin = parseTimeToMinutes(session.startTime) ?? 10 * 60;
-    const endMin = Math.min(23 * 60 + 59, startMin + 60);
+    let durationMin =
+      typeof session.durationMinutes === 'number' &&
+      Number.isFinite(session.durationMinutes) &&
+      session.durationMinutes > 0
+        ? Math.round(session.durationMinutes)
+        : 60;
+    if (
+      (session.durationMinutes === undefined || session.durationMinutes === null) &&
+      session.endsAt
+    ) {
+      const endDt = new Date(session.endsAt);
+      const joinUntilDt = session.joinUntil ? new Date(session.joinUntil) : null;
+      if (
+        !Number.isNaN(endDt.getTime()) &&
+        joinUntilDt &&
+        !Number.isNaN(joinUntilDt.getTime())
+      ) {
+        // joinUntil is start + 15m, so start = joinUntil - 15m
+        const derivedStartMs = joinUntilDt.getTime() - 15 * 60_000;
+        const derivedMin = Math.round((endDt.getTime() - derivedStartMs) / 60_000);
+        if (derivedMin >= 15 && derivedMin <= 480) {
+          durationMin = derivedMin;
+        }
+      }
+    }
+    const endMin = Math.min(23 * 60 + 59, startMin + durationMin);
     events.push({
       id: `live:${session.id}`,
       sourceId: session.id,
@@ -526,9 +561,82 @@ export function buildCalendarEvents(params: BuildCalendarEventsParams): Calendar
     });
   }
 
+  // 6. Academic calendar events (national holidays, collective leave, institutional dates)
+  for (const ev of academicEvents) {
+    if (!isValidIsoDate(ev.startDate)) continue;
+    const effectiveEnd =
+      ev.endDate && isValidIsoDate(ev.endDate) && ev.endDate >= ev.startDate
+        ? ev.endDate
+        : ev.startDate;
+    if (effectiveEnd < rangeStartIso || ev.startDate > rangeEndIso) continue;
+
+    const spanStart = ev.startDate < rangeStartIso ? rangeStartIso : ev.startDate;
+    const spanEnd = effectiveEnd > rangeEndIso ? rangeEndIso : effectiveEnd;
+
+    const totalEventDays =
+      Math.max(
+        0,
+        Math.round(
+          (parseIsoDate(effectiveEnd).getTime() - parseIsoDate(ev.startDate).getTime()) / 86_400_000
+        )
+      ) + 1;
+    const visibleSpanDays = Math.min(
+      180,
+      Math.max(
+        0,
+        Math.round(
+          (parseIsoDate(spanEnd).getTime() - parseIsoDate(spanStart).getTime()) / 86_400_000
+        )
+      )
+    );
+
+    const isHoliday =
+      ev.category === 'national_holiday' || ev.category === 'collective_leave';
+    const kind: CalendarEventKind = isHoliday ? 'holiday' : 'academic';
+    const accentColor = isHoliday ? 'var(--semantic-danger)' : 'var(--semantic-info)';
+
+    for (let offset = 0; offset <= visibleSpanDays; offset++) {
+      const dateIso = addDaysIso(spanStart, offset);
+      const daySpanIndex = Math.round(
+        (parseIsoDate(dateIso).getTime() - parseIsoDate(ev.startDate).getTime()) / 86_400_000
+      );
+      events.push({
+        id: `academic:${ev.id}:${dateIso}`,
+        sourceId: ev.id,
+        kind,
+        courseId: null,
+        title: ev.title,
+        date: dateIso,
+        startMinutes: 0,
+        endMinutes: 23 * 60 + 59,
+        startTimeLabel: '00:00',
+        endTimeLabel: '23:59',
+        allDay: true,
+        notes: ev.note ?? undefined,
+        accentColor,
+        category: ev.category,
+        academicEvent: ev,
+        blocksTeaching: ev.blocksTeaching,
+        isMultiDay: totalEventDays > 1,
+        daySpanIndex,
+        daySpanTotal: totalEventDays,
+      });
+    }
+  }
+
+  const allDayKindRank = (kind: CalendarEventKind): number => {
+    if (kind === 'holiday') return 0;
+    if (kind === 'academic') return 1;
+    return 2;
+  };
+
   events.sort((a, b) => {
     if (a.date !== b.date) return a.date.localeCompare(b.date);
     if (a.allDay !== b.allDay) return a.allDay ? -1 : 1;
+    if (a.allDay && b.allDay) {
+      const rankDiff = allDayKindRank(a.kind) - allDayKindRank(b.kind);
+      if (rankDiff !== 0) return rankDiff;
+    }
     if (a.startMinutes !== b.startMinutes) return a.startMinutes - b.startMinutes;
     return a.title.localeCompare(b.title);
   });

@@ -1,13 +1,17 @@
-import React, { useState } from 'react';
-import { ChevronDown } from 'lucide-react';
-import type { CourseDetails, WorkloadDetails } from '../../types/lms';
+import React, { useId, useState } from 'react';
+import { ChevronDown, Lock } from 'lucide-react';
+import type { AcademicTerm, CourseDetails, WorkloadDetails } from '../../types/lms';
 import { useI18n } from '../../i18n';
-import { NumberField, TextField } from './rpsFields';
+import { FieldShell, NumberField, RPS_INPUT_CLASS, TextField } from './rpsFields';
 
 interface RpsDetailsPanelProps {
   details: CourseDetails;
   instructor: string;
   onChange: (patch: Partial<CourseDetails>) => void;
+  terms?: AcademicTerm[];
+  selectedTermId?: string | null;
+  savingTerm?: boolean;
+  onChangeTerm?: (termId: string | null) => Promise<void> | void;
 }
 
 const Group: React.FC<{ title: string; defaultOpen?: boolean; children: React.ReactNode }> = ({
@@ -32,17 +36,63 @@ const Group: React.FC<{ title: string; defaultOpen?: boolean; children: React.Re
   );
 };
 
-export const RpsDetailsPanel: React.FC<RpsDetailsPanelProps> = ({ details, instructor, onChange }) => {
+export const RpsDetailsPanel: React.FC<RpsDetailsPanelProps> = ({
+  details,
+  instructor,
+  onChange,
+  terms = [],
+  selectedTermId = null,
+  savingTerm = false,
+  onChangeTerm,
+}) => {
   const { t } = useI18n();
+  const termSelectId = useId();
   const workload = details.workload ?? {};
   const patchWorkload = (patch: Partial<WorkloadDetails>) => onChange({ workload: { ...workload, ...patch } });
   const partSum =
     (workload.lecture ?? 0) + (workload.tutorial ?? 0) + (workload.practice ?? 0) + (workload.independent ?? 0);
 
+  const selectedTerm = selectedTermId ? terms.find((item) => item.id === selectedTermId) ?? null : null;
+
   return (
     <div data-rps-details="">
       <Group title={t('rps.details.identity')} defaultOpen>
         <p className="text-[11px] text-[var(--text-ink-3)]">{t('rps.details.lecturer', { name: instructor })}</p>
+
+        {onChangeTerm && (
+          <FieldShell
+            htmlFor={termSelectId}
+            label={t('rps.details.term')}
+            hint={
+              selectedTerm
+                ? `${selectedTerm.startDate} – ${selectedTerm.endDate} · ${t('rps.details.termWeeks', {
+                    weeks: selectedTerm.teachingWeeks,
+                  })}`
+                : terms.length === 0
+                ? t('rps.details.noTermsConfigured')
+                : t('rps.details.noTermHint')
+            }
+          >
+            <select
+              id={termSelectId}
+              value={selectedTermId ?? ''}
+              disabled={savingTerm}
+              onChange={(event) => {
+                const next = event.target.value.trim();
+                void onChangeTerm(next || null);
+              }}
+              className={`${RPS_INPUT_CLASS} disabled:opacity-60`}
+            >
+              <option value="">{t('rps.details.termNone')}</option>
+              {terms.map((term) => (
+                <option key={term.id} value={term.id}>
+                  {term.name}
+                </option>
+              ))}
+            </select>
+          </FieldShell>
+        )}
+
         <div className="grid grid-cols-2 gap-3">
           <NumberField
             label={t('rps.details.credits')}
@@ -52,12 +102,24 @@ export const RpsDetailsPanel: React.FC<RpsDetailsPanelProps> = ({ details, instr
             step={0.5}
             onChange={(credits) => onChange({ credits })}
           />
-          <TextField
-            label={t('rps.details.academicYear')}
-            value={details.academicYear ?? ''}
-            placeholder="2026/2027"
-            onChange={(academicYear) => onChange({ academicYear })}
-          />
+          {selectedTerm ? (
+            <FieldShell
+              label={t('rps.details.academicYear')}
+              hint={t('rps.details.academicYearLocked')}
+            >
+              <div className={`${RPS_INPUT_CLASS} bg-[var(--bg-surface-2)] text-[var(--text-ink-2)] flex items-center justify-between gap-1.5`}>
+                <span className="font-mono-tabular truncate">{selectedTerm.academicYear}</span>
+                <Lock className="w-3.5 h-3.5 text-[var(--text-ink-3)] shrink-0" aria-hidden="true" />
+              </div>
+            </FieldShell>
+          ) : (
+            <TextField
+              label={t('rps.details.academicYear')}
+              value={details.academicYear ?? ''}
+              placeholder="2026/2027"
+              onChange={(academicYear) => onChange({ academicYear })}
+            />
+          )}
         </div>
         <TextField
           label={t('rps.details.prerequisites')}

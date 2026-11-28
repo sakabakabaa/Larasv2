@@ -102,6 +102,8 @@ export interface CourseSection {
   subCpmkCodes?: string[];
   assessmentCodes?: string[];
   specialWeek?: SpecialWeek;
+  date?: string; // YYYY-MM-DD
+  dateManual?: boolean;
   details?: SectionDetails;
 }
 
@@ -289,6 +291,8 @@ export interface LiveClassSession {
   title: string;
   scheduledDate: string; // YYYY-MM-DD
   startTime: string;
+  rpsWeek?: number | null;
+  durationMinutes?: number;
   joinWindowLabel: string;
   joinWindowOpen: boolean;
   joinUntil?: string;
@@ -618,12 +622,54 @@ export interface PersonalCalendarEvent {
   updatedAt: string;
 }
 
+export type AcademicSemester = 'ganjil' | 'genap';
+
+export interface AcademicTerm {
+  id: string;
+  name: string;
+  academicYear: string;
+  semester: AcademicSemester;
+  startDate: string; // YYYY-MM-DD
+  endDate: string; // YYYY-MM-DD
+  teachingWeeks: number; // 1..24
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export type AcademicCalendarEventCategory =
+  | 'national_holiday'
+  | 'collective_leave'
+  | 'term_marker'
+  | 'exam_period'
+  | 'registration'
+  | 'graduation'
+  | 'other';
+
+export type AcademicExamKind = 'uts' | 'uas';
+
+export interface AcademicCalendarEvent {
+  id: string;
+  termId: string | null;
+  title: string;
+  startDate: string; // YYYY-MM-DD
+  endDate: string | null; // YYYY-MM-DD inclusive
+  category: AcademicCalendarEventCategory;
+  examKind: AcademicExamKind | null;
+  blocksTeaching: boolean;
+  sourceLabel?: string | null;
+  sourceUrl?: string | null;
+  note?: string | null;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
 export interface Course {
   id: string;
   code: string;
   title: string;
   instructor: string;
   semester: string;
+  termId?: string | null;
   accentColor: string;
   coverImage: string;
   scheduleLabel: string;

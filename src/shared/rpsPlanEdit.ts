@@ -217,6 +217,52 @@ export function patchSection(plan: RpsPlan, sectionId: string, patch: Partial<Co
   };
 }
 
+/** Manually set or clear a section's ISO date. Non-empty manual edits set dateManual: true. */
+export function setSectionDate(plan: RpsPlan, sectionId: string, rawDate: string): RpsPlan {
+  const trimmed = rawDate.trim();
+  return {
+    ...plan,
+    sections: plan.sections.map((section) => {
+      if (section.id !== sectionId) return section;
+      if (!trimmed) {
+        const { date: _d, dateManual: _m, ...rest } = section;
+        return rest;
+      }
+      return { ...section, date: trimmed, dateManual: true };
+    }),
+  };
+}
+
+/** Clear the manual date lock on a section so the date generator can manage it again. */
+export function unlockSectionDate(plan: RpsPlan, sectionId: string): RpsPlan {
+  return {
+    ...plan,
+    sections: plan.sections.map((section) => {
+      if (section.id !== sectionId) return section;
+      const { dateManual: _m, ...rest } = section;
+      return rest;
+    }),
+  };
+}
+
+/** Apply accepted generated week dates from the preview modal, clearing dateManual on accepted rows. */
+export function applyGeneratedWeekDates(
+  plan: RpsPlan,
+  proposedBySectionId: Record<string, string>
+): RpsPlan {
+  const keys = Object.keys(proposedBySectionId);
+  if (keys.length === 0) return plan;
+  return {
+    ...plan,
+    sections: plan.sections.map((section) => {
+      const nextDate = proposedBySectionId[section.id];
+      if (!nextDate) return section;
+      const { dateManual: _m, ...rest } = section;
+      return { ...rest, date: nextDate };
+    }),
+  };
+}
+
 export function patchCpmk(plan: RpsPlan, code: string, patch: Partial<CPMKOutcome>): RpsPlan {
   return {
     ...plan,

@@ -1,4 +1,5 @@
 import { LarasApi } from '../types';
+import { createRealAcademicCalendarApi } from './academicCalendar';
 import { createRealAdminApi } from './admin';
 import { createRealAiApi } from './ai';
 import { createRealAnalyticsApi } from './analytics';
@@ -23,6 +24,7 @@ export function createRealApi(): LarasApi {
     courses: createRealCoursesApi(),
     roster: createRealRosterApi(),
     schedule: createRealScheduleApi(),
+    academicCalendar: createRealAcademicCalendarApi(),
     liveClass: createRealLiveClassApi(),
     builder: createRealBuilderApi(),
     assignments: createRealAssignmentsApi(),

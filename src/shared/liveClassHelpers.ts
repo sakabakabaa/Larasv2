@@ -269,7 +269,7 @@ export function formatCountdownClock(ms: number): string {
 export function computeLiveSessionWindow(
   session: Pick<
     LiveClassSession,
-    'scheduledDate' | 'startTime' | 'status' | 'joinWindowOpen' | 'joinUntil' | 'endsAt' | 'classWindowOpen'
+    'scheduledDate' | 'startTime' | 'status' | 'joinWindowOpen' | 'joinUntil' | 'endsAt' | 'classWindowOpen' | 'durationMinutes'
   >,
   now: Date = new Date(),
   locale: 'id' | 'en' = 'id'
@@ -287,12 +287,18 @@ export function computeLiveSessionWindow(
       ? new Date(startsAt.getTime() + 15 * 60_000)
       : null;
 
+  const fallbackDurationMin =
+    typeof session.durationMinutes === 'number' &&
+    Number.isFinite(session.durationMinutes) &&
+    session.durationMinutes > 0
+      ? session.durationMinutes
+      : 90;
   const parsedEndsAt = session.endsAt ? new Date(session.endsAt) : null;
   const endsAt =
     parsedEndsAt && !Number.isNaN(parsedEndsAt.getTime())
       ? parsedEndsAt
       : startsAt
-      ? new Date(startsAt.getTime() + 90 * 60_000)
+      ? new Date(startsAt.getTime() + fallbackDurationMin * 60_000)
       : null;
 
   const nowMs = now.getTime();

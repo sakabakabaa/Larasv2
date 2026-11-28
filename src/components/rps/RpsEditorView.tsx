@@ -66,15 +66,30 @@ export const RpsEditorView: React.FC<RpsEditorViewProps> = ({ courseId }) => {
 };
 
 const RpsEditor: React.FC<{ course: Course }> = ({ course }) => {
+  const { academicTerms, academicCalendarEvents, setCourseTerm } = useLMS();
   const { t } = useI18n();
   const { plan, status, update, flush } = useRpsDraft(course);
   const [tab, setTab] = useState<RpsTab>('plan');
   const [panelTab, setPanelTab] = useState<PanelTab>('details');
   const [importOpen, setImportOpen] = useState(false);
+  const [savingTerm, setSavingTerm] = useState(false);
   const [focusTarget, setFocusTarget] = useState<RpsFocusTarget | null>(null);
   const rightPanel = useWorkspacePanelState({ storageKey: 'rps-right-panel', defaultOpen: false });
 
-  const issues = useMemo(() => validateRpsPlan(plan), [plan]);
+  const courseTerm = useMemo(
+    () => (course.termId ? academicTerms.find((item) => item.id === course.termId) ?? null : null),
+    [academicTerms, course.termId]
+  );
+
+  const issues = useMemo(
+    () =>
+      validateRpsPlan(plan, {
+        term: courseTerm,
+        events: academicCalendarEvents,
+        checkMissingTerm: true,
+      }),
+    [plan, courseTerm, academicCalendarEvents]
+  );
   const coverage = useMemo(() => computePlanCoverage(plan), [plan]);
   const attention = issues.filter((issue) => issue.severity !== 'info').length;
 
@@ -82,6 +97,7 @@ const RpsEditor: React.FC<{ course: Course }> = ({ course }) => {
     setTab(issue.tab === 'details' ? tab : issue.tab);
     if (issue.tab === 'details') {
       setPanelTab('details');
+      if (!rightPanel.isOpen) rightPanel.open();
       return;
     }
     if (issue.targetId) setFocusTarget({ id: issue.targetId, nonce: Date.now() });
@@ -94,6 +110,21 @@ const RpsEditor: React.FC<{ course: Course }> = ({ course }) => {
 
   const patchDetails = (patch: Partial<CourseDetails>) =>
     update((previous) => ({ ...previous, courseDetails: { ...previous.courseDetails, ...patch } }));
+
+  const handleChangeTerm = async (nextTermId: string | null) => {
+    setSavingTerm(true);
+    try {
+      const ok = await setCourseTerm(course.id, nextTermId);
+      if (ok && nextTermId) {
+        const nextTerm = academicTerms.find((item) => item.id === nextTermId);
+        if (nextTerm) {
+          patchDetails({ academicYear: nextTerm.academicYear });
+        }
+      }
+    } finally {
+      setSavingTerm(false);
+    }
+  };
 
   const statusLabel = t(`rps.status.${status}` as 'rps.status.saved');
 
@@ -187,7 +218,17 @@ const RpsEditor: React.FC<{ course: Course }> = ({ course }) => {
         main={
           <div className="h-full overflow-y-auto bg-[var(--bg-canvas)]" data-rps-main={tab}>
             {tab === 'outcomes' && <RpsOutcomesTab plan={plan} update={update} />}
-            {tab === 'plan' && <RpsPlanTab plan={plan} update={update} focusTarget={focusTarget} />}
+            {tab === 'plan' && (
+              <RpsPlanTab
+                plan={plan}
+                update={update}
+                focusTarget={focusTarget}
+                courseTerm={courseTerm}
+                courseMeeting={course.meeting}
+                academicEvents={academicCalendarEvents}
+                onOpenDetails={() => openPanel('details')}
+              />
+            )}
             {tab === 'assessment' && <RpsAssessmentTab plan={plan} update={update} />}
           </div>
         }
@@ -218,7 +259,15 @@ const RpsEditor: React.FC<{ course: Course }> = ({ course }) => {
             />
             <div className="flex-1 overflow-y-auto">
               {panelTab === 'details' ? (
-                <RpsDetailsPanel details={plan.courseDetails} instructor={course.instructor} onChange={patchDetails} />
+                <RpsDetailsPanel
+                  details={plan.courseDetails}
+                  instructor={course.instructor}
+                  onChange={patchDetails}
+                  terms={academicTerms}
+                  selectedTermId={course.termId ?? null}
+                  savingTerm={savingTerm}
+                  onChangeTerm={handleChangeTerm}
+                />
               ) : (
                 <RpsChecksPanel issues={issues} coverage={coverage} onGo={goToIssue} />
               )}

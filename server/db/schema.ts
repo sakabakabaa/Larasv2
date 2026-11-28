@@ -214,6 +214,61 @@ export const emailVerificationTokens = pgTable(
 );
 
 // ==========================================
+// 1b. ACADEMIC CALENDAR (TERMS & EVENTS)
+// ==========================================
+export const academicTerms = pgTable(
+  'academic_terms',
+  {
+    id: text('id').primaryKey(),
+    name: text('name').notNull(),
+    academicYear: text('academic_year').notNull(),
+    semester: text('semester').notNull(),
+    startDate: text('start_date').notNull(),
+    endDate: text('end_date').notNull(),
+    teachingWeeks: integer('teaching_weeks').notNull().default(16),
+    ...timestamps,
+  },
+  (table) => [
+    uniqueIndex('academic_terms_year_semester_uq').on(table.academicYear, table.semester),
+    check('academic_terms_semester_check', sql`${table.semester} IN ('ganjil', 'genap')`),
+    check(
+      'academic_terms_weeks_check',
+      sql`${table.teachingWeeks} >= 1 AND ${table.teachingWeeks} <= 24`
+    ),
+  ]
+);
+
+export const academicCalendarEvents = pgTable(
+  'academic_calendar_events',
+  {
+    id: text('id').primaryKey(),
+    termId: text('term_id').references(() => academicTerms.id, { onDelete: 'set null' }),
+    title: text('title').notNull(),
+    startDate: text('start_date').notNull(),
+    endDate: text('end_date'),
+    category: text('category').notNull(),
+    examKind: text('exam_kind'),
+    blocksTeaching: boolean('blocks_teaching').notNull().default(false),
+    sourceLabel: text('source_label'),
+    sourceUrl: text('source_url'),
+    note: text('note'),
+    ...timestamps,
+  },
+  (table) => [
+    index('academic_calendar_events_term_id_idx').on(table.termId),
+    index('academic_calendar_events_start_date_idx').on(table.startDate),
+    check(
+      'academic_calendar_events_category_check',
+      sql`${table.category} IN ('national_holiday', 'collective_leave', 'term_marker', 'exam_period', 'registration', 'graduation', 'other')`
+    ),
+    check(
+      'academic_calendar_events_exam_kind_check',
+      sql`${table.examKind} IS NULL OR ${table.examKind} IN ('uts', 'uas')`
+    ),
+  ]
+);
+
+// ==========================================
 // 2. COURSES, ENROLLMENTS, LESSONS & EXAMS
 // ==========================================
 export const courses = pgTable(
@@ -223,6 +278,7 @@ export const courses = pgTable(
     lecturerId: text('lecturer_id')
       .notNull()
       .references(() => users.id, { onDelete: 'cascade' }),
+    termId: text('term_id').references(() => academicTerms.id, { onDelete: 'set null' }),
     code: text('code').notNull(),
     title: text('title').notNull(),
     instructor: text('instructor').notNull(),
@@ -242,7 +298,10 @@ export const courses = pgTable(
     studentAILimits: jsonb('student_ai_limits').notNull(),
     ...timestamps,
   },
-  (table) => [index('courses_lecturer_id_idx').on(table.lecturerId)]
+  (table) => [
+    index('courses_lecturer_id_idx').on(table.lecturerId),
+    index('courses_term_id_idx').on(table.termId),
+  ]
 );
 
 export const enrollments = pgTable(
@@ -406,6 +465,8 @@ export const liveSessions = pgTable(
     title: text('title').notNull(),
     scheduledDate: text('scheduled_date').notNull(),
     startTime: text('start_time').notNull(),
+    rpsWeek: integer('rps_week'),
+    durationMinutes: integer('duration_minutes').notNull().default(60),
     joinWindowLabel: text('join_window_label').notNull(),
     joinWindowOpen: boolean('join_window_open').notNull().default(false),
     joinUntil: timestamp('join_until', { withTimezone: true }).notNull().defaultNow(),
@@ -422,6 +483,10 @@ export const liveSessions = pgTable(
     check(
       'live_sessions_status_check',
       sql`${table.status} IN ('draft', 'scheduled', 'live', 'completed', 'cancelled')`
+    ),
+    check(
+      'live_sessions_duration_check',
+      sql`${table.durationMinutes} >= 15 AND ${table.durationMinutes} <= 240`
     ),
   ]
 );

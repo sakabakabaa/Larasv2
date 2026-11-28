@@ -1,5 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AcademicCalendarEvent,
+  AcademicTerm,
   ActiveRoute,
   ActivityElement,
   ActivityMeta,
@@ -61,6 +63,9 @@ import { isStepUpValid, shouldAutoOpenWelcomeTour } from '../shared/impersonatio
 import { formatApiErrorForToast } from '../shared/errorScrubbing';
 import { t } from '../i18n/store';
 import {
+  AcademicCalendarEventInput,
+  AcademicCalendarImportResult,
+  AcademicTermInput,
   ApiError,
   AuditCategory,
   BatchReleaseItemResult,
@@ -102,6 +107,7 @@ function clearGuestSupportSessionStorage() {
 }
 import { clearRecoverySnooze } from '../utils/recoverySnooze';
 import { getEffectiveScore } from '../utils/formatters';
+import type { V1CalendarJsonPayload } from '../shared/academicSchedule';
 
 interface NewLessonInput {
   title: string;
@@ -158,6 +164,8 @@ interface WorkspacePayload {
   qaPosts: QAPost[];
   exams: CourseExam[];
   personalEvents?: PersonalCalendarEvent[];
+  academicTerms?: AcademicTerm[];
+  academicCalendarEvents?: AcademicCalendarEvent[];
   students: StudentProfile[];
   remindedKeys: Record<string, boolean>;
 }
@@ -268,6 +276,8 @@ interface LMSContextValue {
   qaPosts: QAPost[];
   exams: CourseExam[];
   personalEvents: PersonalCalendarEvent[];
+  academicTerms: AcademicTerm[];
+  academicCalendarEvents: AcademicCalendarEvent[];
   students: StudentProfile[];
   currentStudent: StudentProfile;
   remindedKeys: Record<string, boolean>;
@@ -298,6 +308,7 @@ interface LMSContextValue {
   updateCourseRPS: (courseId: string, sections: CourseSection[]) => Promise<void>;
   /** Saves the whole RPS silently (used by autosave). Resolves true when stored. */
   saveCourseRpsPlan: (courseId: string, plan: RpsPlan) => Promise<boolean>;
+  setCourseTerm: (courseId: string, termId: string | null) => Promise<Course | null>;
   resolveCourseRpsDiff: (courseId: string, proposed: CourseSection[], decisions: Record<string, 'accept' | 'reject'>) => Promise<CourseSection[] | null>;
   updateCourseAILimits: (courseId: string, limits: StudentAILimits) => Promise<void>;
   incrementStudentAIUsage: (courseId: string, usedToday?: number) => void;
@@ -315,11 +326,18 @@ interface LMSContextValue {
     courseId: string,
     title: string,
     scheduledDate: string,
-    startTime: string
+    startTime: string,
+    options?: { rpsWeek?: number | null; durationMinutes?: number }
   ) => Promise<LiveClassSession | null>;
   updateLiveSessionMeta: (
     sessionId: string,
-    patch: { title?: string; scheduledDate?: string; startTime?: string }
+    patch: {
+      title?: string;
+      scheduledDate?: string;
+      startTime?: string;
+      rpsWeek?: number | null;
+      durationMinutes?: number;
+    }
   ) => Promise<boolean>;
   deleteLiveSession: (sessionId: string) => Promise<boolean>;
   createPersonalEvent: (input: PersonalEventInput) => Promise<PersonalCalendarEvent | null>;
@@ -331,6 +349,29 @@ interface LMSContextValue {
   createCourseExam: (courseId: string, input: CourseExamInput) => Promise<CourseExam | null>;
   updateCourseExam: (examId: string, patch: Partial<CourseExamInput>) => Promise<CourseExam | null>;
   deleteCourseExam: (examId: string) => Promise<boolean>;
+  // Academic Calendar actions (Admin CRUD + import/export)
+  refreshAcademicCalendar: () => Promise<void>;
+  createAcademicTerm: (input: AcademicTermInput) => Promise<Result<{ term: AcademicTerm }>>;
+  updateAcademicTerm: (
+    termId: string,
+    patch: Partial<AcademicTermInput>
+  ) => Promise<Result<{ term: AcademicTerm }>>;
+  deleteAcademicTerm: (termId: string) => Promise<Result<{ deleted: boolean; termId: string }>>;
+  createAcademicCalendarEvent: (
+    input: AcademicCalendarEventInput
+  ) => Promise<Result<{ event: AcademicCalendarEvent }>>;
+  updateAcademicCalendarEvent: (
+    eventId: string,
+    patch: Partial<AcademicCalendarEventInput>
+  ) => Promise<Result<{ event: AcademicCalendarEvent }>>;
+  deleteAcademicCalendarEvent: (
+    eventId: string
+  ) => Promise<Result<{ deleted: boolean; eventId: string }>>;
+  importAcademicCalendarEvents: (
+    payload: V1CalendarJsonPayload & { termId?: string | null },
+    options: { dryRun: boolean }
+  ) => Promise<Result<AcademicCalendarImportResult>>;
+  exportAcademicCalendarEvents: () => Promise<Result<V1CalendarJsonPayload>>;
   updateLiveSessionElements: (
     sessionId: string,
     elements: ActivityElement[],
@@ -778,6 +819,8 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [qaPosts, setQaPosts] = useState<QAPost[]>([]);
   const [exams, setExams] = useState<CourseExam[]>([]);
   const [personalEvents, setPersonalEvents] = useState<PersonalCalendarEvent[]>([]);
+  const [academicTerms, setAcademicTerms] = useState<AcademicTerm[]>([]);
+  const [academicCalendarEvents, setAcademicCalendarEvents] = useState<AcademicCalendarEvent[]>([]);
   const [students, setStudents] = useState<StudentProfile[]>([]);
   const [remindedKeys, setRemindedKeys] = useState<Record<string, boolean>>({});
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
@@ -849,6 +892,8 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setQaPosts([]);
     setExams([]);
     setPersonalEvents([]);
+    setAcademicTerms([]);
+    setAcademicCalendarEvents([]);
     setStudents([]);
     setRemindedKeys({});
     setSupportUnreadCount(0);
@@ -885,6 +930,8 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setQaPosts(data.qaPosts ?? []);
       setExams(data.exams ?? []);
       setPersonalEvents(data.personalEvents ?? []);
+      setAcademicTerms(data.academicTerms ?? []);
+      setAcademicCalendarEvents(data.academicCalendarEvents ?? []);
       setStudents(data.students ?? []);
       setRemindedKeys(data.remindedKeys ?? {});
       setSessionExpired(false);
@@ -2080,6 +2127,22 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [pushToast]
   );
 
+  const setCourseTerm = useCallback(
+    async (courseId: string, termId: string | null): Promise<Course | null> => {
+      try {
+        const data = unwrapResult(
+          await api.courses.setCourseTerm(courseId, termId, generateRequestId())
+        );
+        setCourses((prev) => prev.map((c) => (c.id === courseId ? data.course : c)));
+        return data.course;
+      } catch (err) {
+        pushToast(formatApiErrorForToast(err, t('academicCalendar.toast.termAssignFailed')), 'error');
+        return null;
+      }
+    },
+    [pushToast]
+  );
+
   const resolveCourseRpsDiff = useCallback(
     async (
       courseId: string,
@@ -2220,14 +2283,23 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       courseId: string,
       title: string,
       scheduledDate: string,
-      startTime: string
+      startTime: string,
+      options?: { rpsWeek?: number | null; durationMinutes?: number }
     ): Promise<LiveClassSession | null> => {
       const prevSnapshot = liveSessions;
       try {
         const data = unwrapResult(
           await api.liveClass.create(
             courseId,
-            { title, scheduledDate, startTime },
+            {
+              title,
+              scheduledDate,
+              startTime,
+              ...(options?.rpsWeek !== undefined ? { rpsWeek: options.rpsWeek } : {}),
+              ...(options?.durationMinutes !== undefined
+                ? { durationMinutes: options.durationMinutes }
+                : {}),
+            },
             generateRequestId()
           )
         );
@@ -2247,7 +2319,13 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const updateLiveSessionMeta = useCallback(
     async (
       sessionId: string,
-      patch: { title?: string; scheduledDate?: string; startTime?: string }
+      patch: {
+        title?: string;
+        scheduledDate?: string;
+        startTime?: string;
+        rpsWeek?: number | null;
+        durationMinutes?: number;
+      }
     ): Promise<boolean> => {
       const prevSnapshot = liveSessions;
       try {
@@ -2265,6 +2343,9 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               scheduledDate:
                 data.scheduledDate !== undefined ? data.scheduledDate : sess.scheduledDate,
               startTime: data.startTime !== undefined ? data.startTime : sess.startTime,
+              rpsWeek: data.rpsWeek !== undefined ? data.rpsWeek : sess.rpsWeek,
+              durationMinutes:
+                data.durationMinutes !== undefined ? data.durationMinutes : sess.durationMinutes,
               joinWindowLabel:
                 data.joinWindowLabel !== undefined ? data.joinWindowLabel : sess.joinWindowLabel,
               joinUntil: data.joinUntil !== undefined ? data.joinUntil : sess.joinUntil,
@@ -2282,6 +2363,126 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     },
     [liveSessions, pushToast, recordLiveSessionSync]
   );
+
+  const refreshAcademicCalendar = useCallback(async () => {
+    const [termsRes, eventsRes] = await Promise.all([
+      api.academicCalendar.listTerms(),
+      api.academicCalendar.listEvents(),
+    ]);
+    if (termsRes.ok) setAcademicTerms(termsRes.data.terms);
+    if (eventsRes.ok) setAcademicCalendarEvents(eventsRes.data.events);
+  }, []);
+
+  const createAcademicTerm = useCallback(async (input: AcademicTermInput) => {
+    const res = await api.academicCalendar.createTerm(input, generateRequestId());
+    if (res.ok) {
+      setAcademicTerms((prev) =>
+        [...prev.filter((tItem) => tItem.id !== res.data.term.id), res.data.term].sort((a, b) =>
+          a.startDate.localeCompare(b.startDate)
+        )
+      );
+      pushToast(t('academicCalendar.toast.termSaved'), 'success');
+    }
+    return res;
+  }, [pushToast]);
+
+  const updateAcademicTerm = useCallback(
+    async (termId: string, patch: Partial<AcademicTermInput>) => {
+      const res = await api.academicCalendar.updateTerm(termId, patch, generateRequestId());
+      if (res.ok) {
+        setAcademicTerms((prev) =>
+          prev
+            .map((tItem) => (tItem.id === termId ? res.data.term : tItem))
+            .sort((a, b) => a.startDate.localeCompare(b.startDate))
+        );
+        pushToast(t('academicCalendar.toast.termSaved'), 'success');
+      }
+      return res;
+    },
+    [pushToast]
+  );
+
+  const deleteAcademicTerm = useCallback(
+    async (termId: string) => {
+      const res = await api.academicCalendar.deleteTerm(termId, generateRequestId());
+      if (res.ok) {
+        setAcademicTerms((prev) => prev.filter((tItem) => tItem.id !== termId));
+        pushToast(t('academicCalendar.toast.termDeleted'), 'info');
+      }
+      return res;
+    },
+    [pushToast]
+  );
+
+  const createAcademicCalendarEvent = useCallback(
+    async (input: AcademicCalendarEventInput) => {
+      const res = await api.academicCalendar.createEvent(input, generateRequestId());
+      if (res.ok) {
+        setAcademicCalendarEvents((prev) =>
+          [...prev.filter((e) => e.id !== res.data.event.id), res.data.event].sort((a, b) =>
+            a.startDate.localeCompare(b.startDate)
+          )
+        );
+        pushToast(t('academicCalendar.toast.eventSaved'), 'success');
+      }
+      return res;
+    },
+    [pushToast]
+  );
+
+  const updateAcademicCalendarEvent = useCallback(
+    async (eventId: string, patch: Partial<AcademicCalendarEventInput>) => {
+      const res = await api.academicCalendar.updateEvent(eventId, patch, generateRequestId());
+      if (res.ok) {
+        setAcademicCalendarEvents((prev) =>
+          prev
+            .map((e) => (e.id === eventId ? res.data.event : e))
+            .sort((a, b) => a.startDate.localeCompare(b.startDate))
+        );
+        pushToast(t('academicCalendar.toast.eventSaved'), 'success');
+      }
+      return res;
+    },
+    [pushToast]
+  );
+
+  const deleteAcademicCalendarEvent = useCallback(
+    async (eventId: string) => {
+      const res = await api.academicCalendar.deleteEvent(eventId, generateRequestId());
+      if (res.ok) {
+        setAcademicCalendarEvents((prev) => prev.filter((e) => e.id !== eventId));
+        pushToast(t('academicCalendar.toast.eventDeleted'), 'info');
+      }
+      return res;
+    },
+    [pushToast]
+  );
+
+  const importAcademicCalendarEvents = useCallback(
+    async (
+      payload: V1CalendarJsonPayload & { termId?: string | null },
+      options: { dryRun: boolean }
+    ) => {
+      const res = await api.academicCalendar.importEvents(payload, options, generateRequestId());
+      if (res.ok && !options.dryRun && res.data.createdEvents.length > 0) {
+        setAcademicCalendarEvents((prev) => {
+          const existingIds = new Set(prev.map((e) => e.id));
+          const added = res.data.createdEvents.filter((e) => !existingIds.has(e.id));
+          return [...prev, ...added].sort((a, b) => a.startDate.localeCompare(b.startDate));
+        });
+        pushToast(
+          t('academicCalendar.toast.imported', { count: res.data.createdEvents.length }),
+          'success'
+        );
+      }
+      return res;
+    },
+    [pushToast]
+  );
+
+  const exportAcademicCalendarEvents = useCallback(async () => {
+    return api.academicCalendar.exportEvents();
+  }, []);
 
   const deleteLiveSession = useCallback(
     async (sessionId: string): Promise<boolean> => {
@@ -3972,6 +4173,8 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     qaPosts,
     exams,
     personalEvents,
+    academicTerms,
+    academicCalendarEvents,
     students,
     currentStudent,
     remindedKeys,
@@ -3993,6 +4196,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     createCourse,
     updateCourseRPS,
     saveCourseRpsPlan,
+    setCourseTerm,
     resolveCourseRpsDiff,
     updateCourseAILimits,
     incrementStudentAIUsage,
@@ -4009,6 +4213,15 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     createCourseExam,
     updateCourseExam,
     deleteCourseExam,
+    refreshAcademicCalendar,
+    createAcademicTerm,
+    updateAcademicTerm,
+    deleteAcademicTerm,
+    createAcademicCalendarEvent,
+    updateAcademicCalendarEvent,
+    deleteAcademicCalendarEvent,
+    importAcademicCalendarEvents,
+    exportAcademicCalendarEvents,
     updateLiveSessionElements,
     acceptLiveSessionServerVersion,
     restoreLiveSessionVersion,

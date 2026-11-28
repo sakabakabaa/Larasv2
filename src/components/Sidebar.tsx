@@ -62,6 +62,7 @@ const SIDEBAR_ICONS: Record<SidebarItemId, React.FC<{ className?: string }>> = {
   asisten: Sparkles,
   dukungan: Inbox,
   pengguna: Users,
+  academic_calendar: Calendar,
   ai_providers: Cpu,
   audit: Shield,
   galat: AlertTriangle,
@@ -161,6 +162,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     if (id === 'asisten') return assistantOpen;
     if (id === 'dukungan') return route.view === 'dukungan';
     if (id === 'pengguna') return route.view === 'pengguna' || route.view === 'admin_user';
+    if (id === 'academic_calendar') return route.view === 'academic_calendar';
     if (id === 'ai_providers') return route.view === 'ai_providers';
     if (id === 'audit') return route.view === 'audit';
     if (id === 'galat') return route.view === 'galat';

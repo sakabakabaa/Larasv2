@@ -86,12 +86,20 @@ import { normalizeRpsPlanPayload } from './server/rpsPlanPayload.ts';
 import * as liveSessionsRepo from './server/repositories/liveSessionsRepo.ts';
 import { parseLiveStart } from './server/liveClassTime.ts';
 import * as calendarEventsRepo from './server/repositories/calendarEventsRepo.ts';
+import * as academicCalendarRepo from './server/repositories/academicCalendarRepo.ts';
 import {
   isValidIsoDate,
   parseTimeToMinutes,
   validateExamInput,
   validatePersonalEventInput,
 } from './src/shared/calendarLayout.ts';
+import {
+  ACADEMIC_EVENT_CATEGORIES,
+  ACADEMIC_EXAM_KINDS,
+  ACADEMIC_SEMESTERS,
+  defaultBlocksTeachingForCategory,
+  exportAcademicEventsToV1Json,
+} from './src/shared/academicSchedule.ts';
 import { liveAnswerIssue } from './src/utils/answerCompleteness.ts';
 import * as supportRepo from './server/repositories/supportRepo.ts';
 import * as guestSupportRepo from './server/repositories/guestSupportRepo.ts';
@@ -144,6 +152,9 @@ import {
   validateStringField,
 } from './src/shared/gradingRules.ts';
 import type {
+  AcademicCalendarEventCategory,
+  AcademicExamKind,
+  AcademicSemester,
   ActivityElement,
   ActivityMeta,
   AgentTask,
@@ -1241,6 +1252,10 @@ app.get('/api/workspace', requireAuth, async (req: AuthedRequest, res, next) => 
     const user = req.authUser!;
 
     if (user.role === 'admin') {
+      const [academicTerms, academicCalendarEvents] = await Promise.all([
+        academicCalendarRepo.listAcademicTerms(),
+        academicCalendarRepo.listAcademicCalendarEvents(),
+      ]);
       return res.json({
         courses: [],
         lessons: [],
@@ -1257,6 +1272,8 @@ app.get('/api/workspace', requireAuth, async (req: AuthedRequest, res, next) => 
         qaPosts: [],
         exams: [],
         personalEvents: [],
+        academicTerms,
+        academicCalendarEvents,
         students: [],
         remindedKeys: {},
       });
@@ -1297,6 +1314,8 @@ app.get('/api/workspace', requireAuth, async (req: AuthedRequest, res, next) => 
       qaPosts,
       exams,
       personalEvents,
+      academicTerms,
+      academicCalendarEvents,
       enrolledStudents,
     ] = await Promise.all([
       coursesRepo.listLessonsForCourses(courseIds, user.id),
@@ -1328,6 +1347,8 @@ app.get('/api/workspace', requireAuth, async (req: AuthedRequest, res, next) => 
       coursesRepo.listQaPostsForCourses(courseIds),
       coursesRepo.listExamsForCourses(courseIds),
       calendarEventsRepo.listPersonalEventsForUser(user.id),
+      academicCalendarRepo.listAcademicTerms(),
+      academicCalendarRepo.listAcademicCalendarEvents(),
       user.role === 'dosen'
         ? enrollmentsRepo.listStudentsForCourses(courseIds)
         : Promise.resolve([user]),
@@ -1388,6 +1409,8 @@ app.get('/api/workspace', requireAuth, async (req: AuthedRequest, res, next) => 
       qaPosts,
       exams,
       personalEvents,
+      academicTerms,
+      academicCalendarEvents,
       students,
       remindedKeys,
     });
@@ -1531,6 +1554,41 @@ app.put('/api/courses/:courseId/rps/plan', requireAuth, requireDosen, async (req
     const row = await coursesRepo.updateCoursePlan(courseId, plan.value);
     if (!row) return res.status(404).json({ error: 'Course not found.' });
     res.json({ courseId, plan: plan.value });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.patch('/api/courses/:courseId/term', requireAuth, requireDosen, async (req: AuthedRequest, res, next) => {
+  try {
+    const courseId = String(req.params.courseId);
+    const check = await assertLecturerOwnsCourse(req.authUser!, courseId);
+    if (!check.ok) return res.status(check.status).json({ error: check.error });
+
+    if (!isPlainObject(req.body)) {
+      return res.status(400).json({ error: 'Request body must be a JSON object.' });
+    }
+    const rawTermId = (req.body as { termId?: unknown }).termId;
+    let termId: string | null = null;
+    if (rawTermId !== null && rawTermId !== undefined && rawTermId !== '') {
+      if (typeof rawTermId !== 'string' || rawTermId.trim().length > 100) {
+        return res.status(400).json({ error: 'termId must be a valid string or null.' });
+      }
+      termId = rawTermId.trim();
+    }
+
+    let termAcademicYear: string | undefined;
+    if (termId) {
+      const term = await academicCalendarRepo.findAcademicTermById(termId);
+      if (!term) {
+        return res.status(404).json({ error: 'Academic term not found.' });
+      }
+      termAcademicYear = term.academicYear;
+    }
+
+    const updated = await coursesRepo.updateCourseTerm(courseId, termId, termAcademicYear);
+    if (!updated) return res.status(404).json({ error: 'Course not found.' });
+    res.json({ course: updated });
   } catch (err) {
     next(err);
   }
@@ -2042,19 +2100,21 @@ app.post('/api/courses/:courseId/live-sessions', requireAuth, requireDosen, asyn
     if (!isPlainObject(body)) {
       return res.status(400).json({ error: 'Request body must be a JSON object.' });
     }
-    const { title, scheduledDate, startTime } = body as {
+    const { title, scheduledDate, startTime, rpsWeek, durationMinutes } = body as {
       title?: unknown;
       scheduledDate?: unknown;
       startTime?: unknown;
+      rpsWeek?: unknown;
+      durationMinutes?: unknown;
     };
     const titleCheck = validateStringField(title, 'title', { required: false, maxLen: 200 });
     if (!titleCheck.ok) return res.status(400).json({ error: titleCheck.error });
-    const dateCheck = validateStringField(scheduledDate, 'scheduledDate', { required: false, maxLen: 40 });
-    if (!dateCheck.ok) return res.status(400).json({ error: dateCheck.error });
+    const dateCheck = validateStringField(scheduledDate, 'scheduledDate', { required: true, maxLen: 40 });
+    if (!dateCheck.ok) return res.status(400).json({ error: 'scheduledDate is required and must be a valid YYYY-MM-DD date.' });
     const timeCheck = validateStringField(startTime, 'startTime', { required: false, maxLen: 40 });
     if (!timeCheck.ok) return res.status(400).json({ error: timeCheck.error });
 
-    const finalDate = dateCheck.value || '2026-11-26';
+    const finalDate = dateCheck.value!;
     if (!isValidIsoDate(finalDate)) {
       return res.status(400).json({ error: 'scheduledDate must be a valid YYYY-MM-DD date.' });
     }
@@ -2063,11 +2123,34 @@ app.post('/api/courses/:courseId/live-sessions', requireAuth, requireDosen, asyn
       return res.status(400).json({ error: 'startTime must be a valid time (e.g. 10:00 or 10:00 AM).' });
     }
 
+    let parsedRpsWeek: number | null = null;
+    if (rpsWeek !== undefined && rpsWeek !== null && rpsWeek !== '') {
+      if (typeof rpsWeek !== 'number' || !Number.isInteger(rpsWeek) || rpsWeek < 1 || rpsWeek > 100) {
+        return res.status(400).json({ error: 'rpsWeek must be an integer between 1 and 100.' });
+      }
+      parsedRpsWeek = rpsWeek;
+    }
+
+    let parsedDuration = 60;
+    if (durationMinutes !== undefined && durationMinutes !== null && durationMinutes !== '') {
+      if (
+        typeof durationMinutes !== 'number' ||
+        !Number.isInteger(durationMinutes) ||
+        durationMinutes < 15 ||
+        durationMinutes > 240
+      ) {
+        return res.status(400).json({ error: 'durationMinutes must be an integer between 15 and 240.' });
+      }
+      parsedDuration = durationMinutes;
+    }
+
     const session = await liveSessionsRepo.createLiveSessionRecord({
       courseId,
       title: titleCheck.value || 'New Live Session',
       scheduledDate: finalDate,
       startTime: finalTime,
+      rpsWeek: parsedRpsWeek,
+      durationMinutes: parsedDuration,
     });
     res.status(201).json({ session });
   } catch (err) {
@@ -2087,10 +2170,12 @@ app.patch('/api/live-sessions/:sessionId/meta', requireAuth, requireDosen, async
     if (!isPlainObject(req.body)) {
       return res.status(400).json({ error: 'Request body must be a JSON object.' });
     }
-    const { title, scheduledDate, startTime } = req.body as {
+    const { title, scheduledDate, startTime, rpsWeek, durationMinutes } = req.body as {
       title?: unknown;
       scheduledDate?: unknown;
       startTime?: unknown;
+      rpsWeek?: unknown;
+      durationMinutes?: unknown;
     };
     const titleCheck = validateStringField(title, 'title', { required: false, minLen: 1, maxLen: 200 });
     if (!titleCheck.ok) return res.status(400).json({ error: titleCheck.error });
@@ -2106,16 +2191,44 @@ app.patch('/api/live-sessions/:sessionId/meta', requireAuth, requireDosen, async
       return res.status(400).json({ error: 'startTime must be a valid time (e.g. 10:00 or 10:00 AM).' });
     }
 
+    let parsedRpsWeek: number | null | undefined;
+    if (rpsWeek !== undefined) {
+      if (rpsWeek === null || rpsWeek === '') {
+        parsedRpsWeek = null;
+      } else if (typeof rpsWeek === 'number' && Number.isInteger(rpsWeek) && rpsWeek >= 1 && rpsWeek <= 100) {
+        parsedRpsWeek = rpsWeek;
+      } else {
+        return res.status(400).json({ error: 'rpsWeek must be an integer between 1 and 100, or null.' });
+      }
+    }
+
+    let parsedDuration: number | undefined;
+    if (durationMinutes !== undefined) {
+      if (
+        typeof durationMinutes !== 'number' ||
+        !Number.isInteger(durationMinutes) ||
+        durationMinutes < 15 ||
+        durationMinutes > 240
+      ) {
+        return res.status(400).json({ error: 'durationMinutes must be an integer between 15 and 240.' });
+      }
+      parsedDuration = durationMinutes;
+    }
+
     const updated = await liveSessionsRepo.updateLiveSessionMetaRecord(sessionId, {
       title: titleCheck.value,
       scheduledDate: dateCheck.value,
       startTime: timeCheck.value,
+      rpsWeek: parsedRpsWeek,
+      durationMinutes: parsedDuration,
     });
     res.json({
       sessionId,
       title: updated?.title,
       scheduledDate: updated?.scheduledDate,
       startTime: updated?.startTime,
+      rpsWeek: updated?.rpsWeek ?? null,
+      durationMinutes: updated?.durationMinutes ?? 60,
       joinWindowLabel: updated?.joinWindowLabel,
       joinUntil: updated?.joinUntil ? updated.joinUntil.toISOString() : undefined,
       endsAt: updated?.endsAt ? updated.endsAt.toISOString() : undefined,
@@ -7708,6 +7821,605 @@ app.patch('/api/admin/errors/:id/link', requireAuth, requireAdmin, async (req: A
 
     res.setHeader('Cache-Control', 'private, no-store');
     return res.json({ errorEvent: updated });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// ==========================================
+// ACADEMIC CALENDAR (TERMS, HOLIDAYS & INSTITUTIONAL EVENTS)
+// ==========================================
+function validateSafeHttpUrl(raw: unknown, label: string): { ok: true; value: string | null } | { ok: false; error: string } {
+  if (raw === undefined || raw === null || raw === '') return { ok: true, value: null };
+  if (typeof raw !== 'string') return { ok: false, error: `${label} must be a string.` };
+  const trimmed = raw.trim();
+  if (!trimmed) return { ok: true, value: null };
+  if (trimmed.length > 500) return { ok: false, error: `${label} must be at most 500 characters.` };
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return { ok: false, error: `${label} must use http or https.` };
+    }
+    return { ok: true, value: parsed.toString() };
+  } catch {
+    return { ok: false, error: `${label} must be a valid http(s) URL.` };
+  }
+}
+
+app.get('/api/academic-calendar/terms', requireAuth, async (_req: AuthedRequest, res, next) => {
+  try {
+    const terms = await academicCalendarRepo.listAcademicTerms();
+    return res.json({ terms });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.post('/api/academic-calendar/terms', requireAuth, requireAdmin, async (req: AuthedRequest, res, next) => {
+  try {
+    const admin = req.authUser!;
+    if (!isPlainObject(req.body)) {
+      return res.status(400).json({ error: 'Request body must be a JSON object.' });
+    }
+    const body = req.body as Record<string, unknown>;
+    const nameCheck = validateStringField(body.name, 'name', { required: true, minLen: 1, maxLen: 120 });
+    if (!nameCheck.ok) return res.status(400).json({ error: nameCheck.error });
+    const yearCheck = validateStringField(body.academicYear, 'academicYear', { required: true, minLen: 4, maxLen: 40 });
+    if (!yearCheck.ok) return res.status(400).json({ error: yearCheck.error });
+
+    const semester = typeof body.semester === 'string' ? body.semester.trim().toLowerCase() : '';
+    if (!ACADEMIC_SEMESTERS.includes(semester as AcademicSemester)) {
+      return res.status(400).json({ error: 'semester must be ganjil or genap.' });
+    }
+
+    const startDate = typeof body.startDate === 'string' ? body.startDate.trim() : '';
+    const endDate = typeof body.endDate === 'string' ? body.endDate.trim() : '';
+    if (!isValidIsoDate(startDate) || !isValidIsoDate(endDate)) {
+      return res.status(400).json({ error: 'startDate and endDate must be valid YYYY-MM-DD dates.' });
+    }
+    if (endDate < startDate) {
+      return res.status(400).json({ error: 'endDate must be on or after startDate.' });
+    }
+
+    let teachingWeeks = 16;
+    if (body.teachingWeeks !== undefined && body.teachingWeeks !== null && body.teachingWeeks !== '') {
+      if (
+        typeof body.teachingWeeks !== 'number' ||
+        !Number.isInteger(body.teachingWeeks) ||
+        body.teachingWeeks < 1 ||
+        body.teachingWeeks > 24
+      ) {
+        return res.status(400).json({ error: 'teachingWeeks must be an integer between 1 and 24.' });
+      }
+      teachingWeeks = body.teachingWeeks;
+    }
+
+    const dup = await academicCalendarRepo.findAcademicTermByYearSemester(
+      yearCheck.value!,
+      semester as AcademicSemester
+    );
+    if (dup) {
+      return res.status(409).json({
+        error: `A term for ${yearCheck.value!} (${semester}) already exists.`,
+      });
+    }
+
+    const term = await academicCalendarRepo.createAcademicTerm({
+      name: nameCheck.value!,
+      academicYear: yearCheck.value!,
+      semester: semester as AcademicSemester,
+      startDate,
+      endDate,
+      teachingWeeks,
+    });
+
+    await auditRepo.appendAudit({
+      category: 'admin',
+      actorId: admin.id,
+      actorName: admin.name,
+      actorRole: 'admin',
+      action: 'Created Academic Term',
+      target: term.name,
+      targetId: term.id,
+      details: `${term.academicYear} (${term.semester}), ${term.startDate}..${term.endDate}, ${term.teachingWeeks} weeks.`,
+    });
+
+    return res.status(201).json({ term });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.patch('/api/academic-calendar/terms/:termId', requireAuth, requireAdmin, async (req: AuthedRequest, res, next) => {
+  try {
+    const admin = req.authUser!;
+    const termId = String(req.params.termId);
+    const existing = await academicCalendarRepo.findAcademicTermById(termId);
+    if (!existing) return res.status(404).json({ error: 'Academic term not found.' });
+
+    if (!isPlainObject(req.body)) {
+      return res.status(400).json({ error: 'Request body must be a JSON object.' });
+    }
+    const body = req.body as Record<string, unknown>;
+    const patch: Parameters<typeof academicCalendarRepo.updateAcademicTerm>[1] = {};
+
+    if (body.name !== undefined) {
+      const nameCheck = validateStringField(body.name, 'name', { required: true, minLen: 1, maxLen: 120 });
+      if (!nameCheck.ok) return res.status(400).json({ error: nameCheck.error });
+      patch.name = nameCheck.value!;
+    }
+    if (body.academicYear !== undefined) {
+      const yearCheck = validateStringField(body.academicYear, 'academicYear', { required: true, minLen: 4, maxLen: 40 });
+      if (!yearCheck.ok) return res.status(400).json({ error: yearCheck.error });
+      patch.academicYear = yearCheck.value!;
+    }
+    if (body.semester !== undefined) {
+      const semester = typeof body.semester === 'string' ? body.semester.trim().toLowerCase() : '';
+      if (!ACADEMIC_SEMESTERS.includes(semester as AcademicSemester)) {
+        return res.status(400).json({ error: 'semester must be ganjil or genap.' });
+      }
+      patch.semester = semester as AcademicSemester;
+    }
+    if (body.startDate !== undefined) {
+      const startDate = typeof body.startDate === 'string' ? body.startDate.trim() : '';
+      if (!isValidIsoDate(startDate)) {
+        return res.status(400).json({ error: 'startDate must be a valid YYYY-MM-DD date.' });
+      }
+      patch.startDate = startDate;
+    }
+    if (body.endDate !== undefined) {
+      const endDate = typeof body.endDate === 'string' ? body.endDate.trim() : '';
+      if (!isValidIsoDate(endDate)) {
+        return res.status(400).json({ error: 'endDate must be a valid YYYY-MM-DD date.' });
+      }
+      patch.endDate = endDate;
+    }
+    if (body.teachingWeeks !== undefined) {
+      if (
+        typeof body.teachingWeeks !== 'number' ||
+        !Number.isInteger(body.teachingWeeks) ||
+        body.teachingWeeks < 1 ||
+        body.teachingWeeks > 24
+      ) {
+        return res.status(400).json({ error: 'teachingWeeks must be an integer between 1 and 24.' });
+      }
+      patch.teachingWeeks = body.teachingWeeks;
+    }
+
+    const nextStart = patch.startDate ?? existing.startDate;
+    const nextEnd = patch.endDate ?? existing.endDate;
+    if (nextEnd < nextStart) {
+      return res.status(400).json({ error: 'endDate must be on or after startDate.' });
+    }
+
+    const nextYear = patch.academicYear ?? existing.academicYear;
+    const nextSemester = patch.semester ?? existing.semester;
+    const dup = await academicCalendarRepo.findAcademicTermByYearSemester(nextYear, nextSemester, termId);
+    if (dup) {
+      return res.status(409).json({
+        error: `A term for ${nextYear} (${nextSemester}) already exists.`,
+      });
+    }
+
+    const term = await academicCalendarRepo.updateAcademicTerm(termId, patch);
+    if (!term) return res.status(404).json({ error: 'Academic term not found.' });
+
+    await auditRepo.appendAudit({
+      category: 'admin',
+      actorId: admin.id,
+      actorName: admin.name,
+      actorRole: 'admin',
+      action: 'Updated Academic Term',
+      target: term.name,
+      targetId: term.id,
+      details: `${term.academicYear} (${term.semester}), ${term.startDate}..${term.endDate}, ${term.teachingWeeks} weeks.`,
+    });
+
+    return res.json({ term });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.delete('/api/academic-calendar/terms/:termId', requireAuth, requireAdmin, async (req: AuthedRequest, res, next) => {
+  try {
+    const admin = req.authUser!;
+    const termId = String(req.params.termId);
+    const existing = await academicCalendarRepo.findAcademicTermById(termId);
+    if (!existing) return res.status(404).json({ error: 'Academic term not found.' });
+
+    const referencingCourseCount = await academicCalendarRepo.countCoursesReferencingTerm(termId);
+    if (referencingCourseCount > 0) {
+      return res.status(409).json({
+        error: `Cannot delete "${existing.name}" because ${referencingCourseCount} course(s) are currently assigned to it.`,
+        referencingCourseCount,
+      });
+    }
+
+    await academicCalendarRepo.deleteAcademicTerm(termId);
+    await auditRepo.appendAudit({
+      category: 'admin',
+      actorId: admin.id,
+      actorName: admin.name,
+      actorRole: 'admin',
+      action: 'Deleted Academic Term',
+      target: existing.name,
+      targetId: existing.id,
+      details: `Removed term ${existing.academicYear} (${existing.semester}).`,
+    });
+
+    return res.json({ deleted: true, termId });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.get('/api/academic-calendar/events', requireAuth, async (_req: AuthedRequest, res, next) => {
+  try {
+    const events = await academicCalendarRepo.listAcademicCalendarEvents();
+    return res.json({ events });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.post('/api/academic-calendar/events', requireAuth, requireAdmin, async (req: AuthedRequest, res, next) => {
+  try {
+    const admin = req.authUser!;
+    if (!isPlainObject(req.body)) {
+      return res.status(400).json({ error: 'Request body must be a JSON object.' });
+    }
+    const body = req.body as Record<string, unknown>;
+    const titleCheck = validateStringField(body.title, 'title', { required: true, minLen: 1, maxLen: 200 });
+    if (!titleCheck.ok) return res.status(400).json({ error: titleCheck.error });
+
+    let termId: string | null = null;
+    if (body.termId !== undefined && body.termId !== null && body.termId !== '') {
+      if (typeof body.termId !== 'string') {
+        return res.status(400).json({ error: 'termId must be a string or null.' });
+      }
+      const term = await academicCalendarRepo.findAcademicTermById(body.termId.trim());
+      if (!term) return res.status(404).json({ error: 'Referenced academic term not found.' });
+      termId = term.id;
+    }
+
+    const startDate = typeof body.startDate === 'string' ? body.startDate.trim() : '';
+    if (!isValidIsoDate(startDate)) {
+      return res.status(400).json({ error: 'startDate must be a valid YYYY-MM-DD date.' });
+    }
+    let endDate: string | null = null;
+    if (body.endDate !== undefined && body.endDate !== null && body.endDate !== '') {
+      if (typeof body.endDate !== 'string' || !isValidIsoDate(body.endDate.trim())) {
+        return res.status(400).json({ error: 'endDate must be a valid YYYY-MM-DD date.' });
+      }
+      const candidateEnd = body.endDate.trim();
+      if (candidateEnd < startDate) {
+        return res.status(400).json({ error: 'endDate must be on or after startDate.' });
+      }
+      endDate = candidateEnd === startDate ? null : candidateEnd;
+    }
+
+    const category = typeof body.category === 'string' ? body.category.trim() : '';
+    if (!ACADEMIC_EVENT_CATEGORIES.includes(category as AcademicCalendarEventCategory)) {
+      return res.status(400).json({ error: 'Invalid event category.' });
+    }
+    const typedCategory = category as AcademicCalendarEventCategory;
+
+    let examKind: AcademicExamKind | null = null;
+    if (typedCategory === 'exam_period' && body.examKind !== undefined && body.examKind !== null && body.examKind !== '') {
+      const ek = typeof body.examKind === 'string' ? body.examKind.trim().toLowerCase() : '';
+      if (!ACADEMIC_EXAM_KINDS.includes(ek as AcademicExamKind)) {
+        return res.status(400).json({ error: 'examKind must be uts or uas.' });
+      }
+      examKind = ek as AcademicExamKind;
+    }
+
+    let blocksTeaching = defaultBlocksTeachingForCategory(typedCategory);
+    if (body.blocksTeaching !== undefined) {
+      if (typeof body.blocksTeaching !== 'boolean') {
+        return res.status(400).json({ error: 'blocksTeaching must be a boolean.' });
+      }
+      blocksTeaching = body.blocksTeaching;
+    }
+
+    const sourceLabelCheck = validateStringField(body.sourceLabel, 'sourceLabel', { required: false, maxLen: 200 });
+    if (!sourceLabelCheck.ok) return res.status(400).json({ error: sourceLabelCheck.error });
+    const sourceUrlCheck = validateSafeHttpUrl(body.sourceUrl, 'sourceUrl');
+    if (!sourceUrlCheck.ok) return res.status(400).json({ error: sourceUrlCheck.error });
+    const noteCheck = validateStringField(body.note, 'note', { required: false, maxLen: 1000 });
+    if (!noteCheck.ok) return res.status(400).json({ error: noteCheck.error });
+
+    const isDup = await academicCalendarRepo.hasDuplicateAcademicEvent({
+      termId,
+      title: titleCheck.value!,
+      startDate,
+    });
+    if (isDup) {
+      return res.status(409).json({
+        error: 'An event with the same term, title, and start date already exists.',
+      });
+    }
+
+    const event = await academicCalendarRepo.createAcademicCalendarEvent({
+      termId,
+      title: titleCheck.value!,
+      startDate,
+      endDate,
+      category: typedCategory,
+      examKind,
+      blocksTeaching,
+      sourceLabel: sourceLabelCheck.value ?? null,
+      sourceUrl: sourceUrlCheck.value,
+      note: noteCheck.value ?? null,
+    });
+
+    await auditRepo.appendAudit({
+      category: 'admin',
+      actorId: admin.id,
+      actorName: admin.name,
+      actorRole: 'admin',
+      action: 'Created Academic Calendar Event',
+      target: event.title,
+      targetId: event.id,
+      details: `${event.category} (${event.startDate}${event.endDate ? `..${event.endDate}` : ''}), blocksTeaching=${event.blocksTeaching}.`,
+    });
+
+    return res.status(201).json({ event });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.patch('/api/academic-calendar/events/:eventId', requireAuth, requireAdmin, async (req: AuthedRequest, res, next) => {
+  try {
+    const admin = req.authUser!;
+    const eventId = String(req.params.eventId);
+    const existing = await academicCalendarRepo.findAcademicCalendarEventById(eventId);
+    if (!existing) return res.status(404).json({ error: 'Academic calendar event not found.' });
+
+    if (!isPlainObject(req.body)) {
+      return res.status(400).json({ error: 'Request body must be a JSON object.' });
+    }
+    const body = req.body as Record<string, unknown>;
+    const patch: Parameters<typeof academicCalendarRepo.updateAcademicCalendarEvent>[1] = {};
+
+    if (body.termId !== undefined) {
+      if (body.termId === null || body.termId === '') {
+        patch.termId = null;
+      } else if (typeof body.termId === 'string') {
+        const term = await academicCalendarRepo.findAcademicTermById(body.termId.trim());
+        if (!term) return res.status(404).json({ error: 'Referenced academic term not found.' });
+        patch.termId = term.id;
+      } else {
+        return res.status(400).json({ error: 'termId must be a string or null.' });
+      }
+    }
+
+    if (body.title !== undefined) {
+      const titleCheck = validateStringField(body.title, 'title', { required: true, minLen: 1, maxLen: 200 });
+      if (!titleCheck.ok) return res.status(400).json({ error: titleCheck.error });
+      patch.title = titleCheck.value!;
+    }
+
+    if (body.startDate !== undefined) {
+      const startDate = typeof body.startDate === 'string' ? body.startDate.trim() : '';
+      if (!isValidIsoDate(startDate)) {
+        return res.status(400).json({ error: 'startDate must be a valid YYYY-MM-DD date.' });
+      }
+      patch.startDate = startDate;
+    }
+
+    if (body.endDate !== undefined) {
+      if (body.endDate === null || body.endDate === '') {
+        patch.endDate = null;
+      } else if (typeof body.endDate === 'string' && isValidIsoDate(body.endDate.trim())) {
+        patch.endDate = body.endDate.trim();
+      } else {
+        return res.status(400).json({ error: 'endDate must be a valid YYYY-MM-DD date or null.' });
+      }
+    }
+
+    if (body.category !== undefined) {
+      const cat = typeof body.category === 'string' ? body.category.trim() : '';
+      if (!ACADEMIC_EVENT_CATEGORIES.includes(cat as AcademicCalendarEventCategory)) {
+        return res.status(400).json({ error: 'Invalid event category.' });
+      }
+      patch.category = cat as AcademicCalendarEventCategory;
+    }
+
+    const nextCategory = patch.category ?? existing.category;
+    if (nextCategory !== 'exam_period') {
+      patch.examKind = null;
+    } else if (body.examKind !== undefined) {
+      if (body.examKind === null || body.examKind === '') {
+        patch.examKind = null;
+      } else if (
+        typeof body.examKind === 'string' &&
+        ACADEMIC_EXAM_KINDS.includes(body.examKind.trim().toLowerCase() as AcademicExamKind)
+      ) {
+        patch.examKind = body.examKind.trim().toLowerCase() as AcademicExamKind;
+      } else {
+        return res.status(400).json({ error: 'examKind must be uts, uas, or null.' });
+      }
+    }
+
+    if (body.blocksTeaching !== undefined) {
+      if (typeof body.blocksTeaching !== 'boolean') {
+        return res.status(400).json({ error: 'blocksTeaching must be a boolean.' });
+      }
+      patch.blocksTeaching = body.blocksTeaching;
+    }
+
+    if (body.sourceLabel !== undefined) {
+      if (body.sourceLabel === null || body.sourceLabel === '') {
+        patch.sourceLabel = null;
+      } else {
+        const sourceLabelCheck = validateStringField(body.sourceLabel, 'sourceLabel', { required: false, maxLen: 200 });
+        if (!sourceLabelCheck.ok) return res.status(400).json({ error: sourceLabelCheck.error });
+        patch.sourceLabel = sourceLabelCheck.value ?? null;
+      }
+    }
+
+    if (body.sourceUrl !== undefined) {
+      const sourceUrlCheck = validateSafeHttpUrl(body.sourceUrl, 'sourceUrl');
+      if (!sourceUrlCheck.ok) return res.status(400).json({ error: sourceUrlCheck.error });
+      patch.sourceUrl = sourceUrlCheck.value;
+    }
+
+    if (body.note !== undefined) {
+      if (body.note === null || body.note === '') {
+        patch.note = null;
+      } else {
+        const noteCheck = validateStringField(body.note, 'note', { required: false, maxLen: 1000 });
+        if (!noteCheck.ok) return res.status(400).json({ error: noteCheck.error });
+        patch.note = noteCheck.value ?? null;
+      }
+    }
+
+    const nextStart = patch.startDate ?? existing.startDate;
+    let nextEnd = patch.endDate !== undefined ? patch.endDate : existing.endDate;
+    if (nextEnd && nextEnd < nextStart) {
+      return res.status(400).json({ error: 'endDate must be on or after startDate.' });
+    }
+    if (nextEnd === nextStart) {
+      nextEnd = null;
+      patch.endDate = null;
+    }
+
+    const nextTermId = patch.termId !== undefined ? patch.termId : existing.termId;
+    const nextTitle = patch.title ?? existing.title;
+    const isDup = await academicCalendarRepo.hasDuplicateAcademicEvent({
+      termId: nextTermId,
+      title: nextTitle,
+      startDate: nextStart,
+      excludeId: eventId,
+    });
+    if (isDup) {
+      return res.status(409).json({
+        error: 'An event with the same term, title, and start date already exists.',
+      });
+    }
+
+    const event = await academicCalendarRepo.updateAcademicCalendarEvent(eventId, patch);
+    if (!event) return res.status(404).json({ error: 'Academic calendar event not found.' });
+
+    await auditRepo.appendAudit({
+      category: 'admin',
+      actorId: admin.id,
+      actorName: admin.name,
+      actorRole: 'admin',
+      action: 'Updated Academic Calendar Event',
+      target: event.title,
+      targetId: event.id,
+      details: `${event.category} (${event.startDate}${event.endDate ? `..${event.endDate}` : ''}), blocksTeaching=${event.blocksTeaching}.`,
+    });
+
+    return res.json({ event });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.delete('/api/academic-calendar/events/:eventId', requireAuth, requireAdmin, async (req: AuthedRequest, res, next) => {
+  try {
+    const admin = req.authUser!;
+    const eventId = String(req.params.eventId);
+    const existing = await academicCalendarRepo.findAcademicCalendarEventById(eventId);
+    if (!existing) return res.status(404).json({ error: 'Academic calendar event not found.' });
+
+    await academicCalendarRepo.deleteAcademicCalendarEvent(eventId);
+    await auditRepo.appendAudit({
+      category: 'admin',
+      actorId: admin.id,
+      actorName: admin.name,
+      actorRole: 'admin',
+      action: 'Deleted Academic Calendar Event',
+      target: existing.title,
+      targetId: existing.id,
+      details: `Removed ${existing.category} on ${existing.startDate}.`,
+    });
+
+    return res.json({ deleted: true, eventId });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.post('/api/academic-calendar/import', requireAuth, requireAdmin, async (req: AuthedRequest, res, next) => {
+  try {
+    const admin = req.authUser!;
+    if (!isPlainObject(req.body)) {
+      return res.status(400).json({ error: 'Request body must be a JSON object.' });
+    }
+    const body = req.body as Record<string, unknown>;
+    const dryRun =
+      String(req.query.dryRun ?? '').toLowerCase() === 'true' ||
+      body.dryRun === true;
+
+    const rawEvents = body.events;
+    if (!Array.isArray(rawEvents)) {
+      return res.status(400).json({ error: 'Payload must include an "events" array.' });
+    }
+    if (rawEvents.length > 500) {
+      return res.status(400).json({ error: 'Import payload cannot exceed 500 events at once.' });
+    }
+
+    let termId: string | null = null;
+    if (body.termId !== undefined && body.termId !== null && body.termId !== '') {
+      if (typeof body.termId !== 'string') {
+        return res.status(400).json({ error: 'termId must be a string or null.' });
+      }
+      const term = await academicCalendarRepo.findAcademicTermById(body.termId.trim());
+      if (!term) return res.status(404).json({ error: 'Referenced academic term not found.' });
+      termId = term.id;
+    }
+
+    let sourceLabel: string | null = null;
+    let sourceUrl: string | null = null;
+    if (Array.isArray(body.sources) && body.sources.length > 0 && isPlainObject(body.sources[0])) {
+      const first = body.sources[0] as Record<string, unknown>;
+      if (typeof first.label === 'string' && first.label.trim()) {
+        sourceLabel = first.label.trim().slice(0, 200);
+      }
+      if (typeof first.url === 'string' && first.url.trim()) {
+        const checkedUrl = validateSafeHttpUrl(first.url, 'sources[0].url');
+        if (checkedUrl.ok) sourceUrl = checkedUrl.value;
+      }
+    }
+
+    const result = await academicCalendarRepo.importAcademicCalendarEventsFromV1({
+      rawEvents,
+      termId,
+      sourceLabel,
+      sourceUrl,
+      dryRun,
+    });
+
+    if (!dryRun && result.createdEvents.length > 0) {
+      await auditRepo.appendAudit({
+        category: 'admin',
+        actorId: admin.id,
+        actorName: admin.name,
+        actorRole: 'admin',
+        action: 'Imported Academic Calendar Events',
+        target: termId ? `Term ${termId}` : 'Global Calendar',
+        targetId: termId ?? 'global',
+        details: `Created ${result.summary.willCreate}, skipped ${result.summary.willSkipDuplicates} duplicates, ${result.summary.willSkipCategories} non-calendar, ${result.summary.invalid} invalid.`,
+      });
+    }
+
+    return res.json(result);
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.get('/api/academic-calendar/export', requireAuth, requireAdmin, async (_req: AuthedRequest, res, next) => {
+  try {
+    const events = await academicCalendarRepo.listAcademicCalendarEvents();
+    const payload = exportAcademicEventsToV1Json(events);
+    res.setHeader('Cache-Control', 'private, no-store');
+    return res.json(payload);
   } catch (err) {
     next(err);
   }

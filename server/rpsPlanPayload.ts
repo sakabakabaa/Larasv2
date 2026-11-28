@@ -11,6 +11,7 @@ import type {
   SubCPMKOutcome,
   WorkloadDetails,
 } from '../src/types/lms.ts';
+import { isValidIsoDate } from '../src/shared/calendarLayout.ts';
 
 export type RpsPlanPayload = RpsPlan;
 
@@ -120,6 +121,20 @@ export function normalizeSectionExtras(
   const details = normalizeSectionDetails(item.details, `${label}.details`);
   if (!details.ok) return details;
   if (details.value) extras.details = details.value;
+  if (item.date !== undefined && item.date !== null && item.date !== '') {
+    if (typeof item.date !== 'string' || !isValidIsoDate(item.date.trim())) {
+      return fail(`${label}.date must be a valid YYYY-MM-DD date.`);
+    }
+    extras.date = item.date.trim();
+  }
+  if (item.dateManual !== undefined && item.dateManual !== null) {
+    if (typeof item.dateManual !== 'boolean') {
+      return fail(`${label}.dateManual must be a boolean.`);
+    }
+    if (item.dateManual && extras.date) {
+      extras.dateManual = true;
+    }
+  }
   return { ok: true, value: extras };
 }
 

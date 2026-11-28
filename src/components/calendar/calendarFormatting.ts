@@ -85,6 +85,8 @@ export const EVENT_KIND_META: Record<
   assignment: { labelKey: 'calendar.kind.assignment', color: '#D97706' },
   exam: { labelKey: 'calendar.kind.exam', color: '#7C3AED' },
   personal: { labelKey: 'calendar.kind.personal', color: '#0D9488' },
+  holiday: { labelKey: 'calendar.kind.holiday', color: 'var(--semantic-danger)' },
+  academic: { labelKey: 'calendar.kind.academic', color: 'var(--semantic-info)' },
 };
 
 export const ALL_EVENT_KINDS: CalendarEventKind[] = [
@@ -93,4 +95,6 @@ export const ALL_EVENT_KINDS: CalendarEventKind[] = [
   'assignment',
   'exam',
   'personal',
+  'holiday',
+  'academic',
 ];

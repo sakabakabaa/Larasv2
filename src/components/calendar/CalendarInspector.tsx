@@ -4,16 +4,20 @@ import {
   ArrowUpRight,
   BookOpen,
   Calendar as CalendarIcon,
+  CalendarOff,
   Check,
   Clock,
   Edit3,
+  ExternalLink,
   FileText,
   MapPin,
   Plus,
   Radio,
+  Tag,
   Trash2,
 } from 'lucide-react';
 import type { CalendarDisplayEvent } from '../../shared/calendarLayout';
+import type { AcademicCalendarEventCategory } from '../../types/lms';
 import type { ActiveRoute } from '../../shared/navigation';
 import type { UserRole } from '../../types/lms';
 import { useMotionPreference } from '../../context/MotionContext';
@@ -26,6 +30,31 @@ import {
 import { PanelHeader, WorkspacePanel } from '../workspace';
 import { EVENT_KIND_META, formatFullDateLabel } from './calendarFormatting';
 import { useI18n } from '../../i18n';
+
+function getSafeHttpUrl(raw?: string | null): string | null {
+  if (!raw || typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+      return parsed.toString();
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+const ACADEMIC_CATEGORY_KEY: Record<AcademicCalendarEventCategory, string> = {
+  national_holiday: 'academicCalendar.category.national_holiday',
+  collective_leave: 'academicCalendar.category.collective_leave',
+  term_marker: 'academicCalendar.category.term_marker',
+  exam_period: 'academicCalendar.category.exam_period',
+  registration: 'academicCalendar.category.registration',
+  graduation: 'academicCalendar.category.graduation',
+  other: 'academicCalendar.category.other',
+};
 
 interface CalendarInspectorProps {
   event: CalendarDisplayEvent | null;
@@ -246,7 +275,13 @@ export const CalendarInspector: React.FC<CalendarInspectorProps> = ({
               <CalendarIcon className="w-4 h-4 text-[var(--text-ink-3)] shrink-0 mt-0.5" />
               <div className="min-w-0">
                 <p className="font-medium text-[var(--text-ink)]">
-                  {formatFullDateLabel(ev.date, lang)}
+                  {ev.academicEvent?.endDate &&
+                  ev.academicEvent.endDate !== ev.academicEvent.startDate
+                    ? `${formatFullDateLabel(ev.academicEvent.startDate, lang)} – ${formatFullDateLabel(
+                        ev.academicEvent.endDate,
+                        lang
+                      )}`
+                    : formatFullDateLabel(ev.date, lang)}
                 </p>
               </div>
             </div>
@@ -313,6 +348,60 @@ export const CalendarInspector: React.FC<CalendarInspectorProps> = ({
                     : ev.status}
                 </p>
               </div>
+            )}
+
+            {ev.academicEvent && (
+              <>
+                <div className="flex items-start gap-2.5">
+                  <Tag className="w-4 h-4 text-[var(--text-ink-3)] shrink-0 mt-0.5" />
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="font-medium text-[var(--text-ink)]">
+                      {t(ACADEMIC_CATEGORY_KEY[ev.academicEvent.category] as Parameters<typeof t>[0])}
+                    </span>
+                    {ev.academicEvent.examKind && (
+                      <span className="px-1.5 py-0.5 rounded text-[10.5px] font-semibold uppercase bg-[var(--semantic-info-tint)] text-[var(--semantic-info)] border border-[var(--semantic-info)]/25">
+                        {ev.academicEvent.examKind.toUpperCase()}
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                {ev.academicEvent.blocksTeaching && (
+                  <div className="flex items-start gap-2.5">
+                    <CalendarOff className="w-4 h-4 text-[var(--semantic-danger)] shrink-0 mt-0.5" />
+                    <p className="text-[var(--semantic-danger)] font-medium">
+                      {t('calendar.detail.blocksTeaching')}
+                    </p>
+                  </div>
+                )}
+
+                {(() => {
+                  const safeUrl = getSafeHttpUrl(ev.academicEvent.sourceUrl);
+                  if (!ev.academicEvent.sourceLabel && !safeUrl) return null;
+                  return (
+                    <div className="flex items-start gap-2.5">
+                      <ExternalLink className="w-4 h-4 text-[var(--text-ink-3)] shrink-0 mt-0.5" />
+                      <div className="min-w-0">
+                        <p className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-ink-3)] mb-0.5">
+                          {t('calendar.detail.source')}
+                        </p>
+                        {safeUrl ? (
+                          <a
+                            href={safeUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="text-[var(--brand-text)] hover:underline font-medium break-words"
+                          >
+                            {ev.academicEvent.sourceLabel || safeUrl}
+                          </a>
+                        ) : (
+                          <p className="text-[var(--text-ink-2)]">{ev.academicEvent.sourceLabel}</p>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })()}
+              </>
             )}
 
             {ev.notes && (
@@ -425,6 +514,18 @@ export const CalendarInspector: React.FC<CalendarInspectorProps> = ({
                   <ArrowUpRight className="w-3.5 h-3.5" />
                 </motion.button>
               )}
+
+            {(ev.kind === 'holiday' || ev.kind === 'academic') && role === 'admin' && (
+              <motion.button
+                type="button"
+                whileTap={reducedMotion ? undefined : { scale: 0.98 }}
+                onClick={() => onNavigate({ view: 'academic_calendar' })}
+                className="w-full px-3.5 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-[var(--text-ink)] text-xs font-semibold inline-flex items-center justify-center gap-1.5 hover:bg-[var(--bg-surface-3)] transition-colors"
+              >
+                {t('calendar.detail.manageAcademicCalendar')}
+                <ArrowUpRight className="w-3.5 h-3.5" />
+              </motion.button>
+            )}
           </div>
 
           {/* Mutation Actions (Complete / Edit / Smooth 2-step Delete) */}

@@ -22,6 +22,9 @@ export function createMockCoursesApi(store: MockStore): CoursesApi {
             announcements: [],
             qaPosts: [],
             exams: [],
+            personalEvents: [],
+            academicTerms: store.workspace.academicTerms ?? [],
+            academicCalendarEvents: store.workspace.academicCalendarEvents ?? [],
             students: [],
             remindedKeys: {},
           };
@@ -121,6 +124,28 @@ export function createMockCoursesApi(store: MockStore): CoursesApi {
         if (idx < 0) throw new ApiError({ code: 'NOT_FOUND', status: 404, message: 'Course not found.' });
         store.workspace.courses[idx] = { ...store.workspace.courses[idx], ...plan };
         return { courseId, plan };
+      });
+    },
+    setCourseTerm(courseId, termId, requestId) {
+      return store.runMutation('courses.setCourseTerm', requestId, () => {
+        const idx = store.workspace.courses.findIndex((c) => c.id === courseId);
+        if (idx < 0) throw new ApiError({ code: 'NOT_FOUND', status: 404, message: 'Course not found.' });
+        const term = termId
+          ? (store.workspace.academicTerms ?? []).find((t) => t.id === termId)
+          : null;
+        if (termId && !term) {
+          throw new ApiError({ code: 'NOT_FOUND', status: 404, message: 'Academic term not found.' });
+        }
+        const current = store.workspace.courses[idx];
+        const nextCourse: Course = {
+          ...current,
+          termId: termId ?? null,
+          courseDetails: term
+            ? { ...(current.courseDetails ?? {}), academicYear: term.academicYear }
+            : current.courseDetails,
+        };
+        store.workspace.courses[idx] = nextCourse;
+        return { course: nextCourse };
       });
     },
     getRpsCoverage(courseId) {

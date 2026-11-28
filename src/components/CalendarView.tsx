@@ -18,7 +18,14 @@ import {
   type CalendarEventKind,
   getMonthGridIso,
   getWeekDatesIso,
+  isValidIsoDate,
+  parseIsoDate,
 } from '../shared/calendarLayout';
+import {
+  filterEventsForTerm,
+  findActiveTermForDate,
+  getTeachingWeekForDate,
+} from '../shared/academicSchedule';
 import {
   type CalendarNavDirection,
   type CalendarViewMode,
@@ -74,6 +81,8 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
     assignments,
     exams,
     personalEvents,
+    academicTerms,
+    academicCalendarEvents,
     navigate,
     updatePersonalEvent,
     deletePersonalEvent,
@@ -177,6 +186,16 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
     };
   }, [anchorIso, miniMonthAnchorIso, viewMode, visibleMonthGrid, visibleWeekDates]);
 
+  const scopedAcademicEvents = useMemo(() => {
+    if (filterCourseId) {
+      const course = courses.find((c) => c.id === filterCourseId);
+      if (course?.termId) {
+        return filterEventsForTerm(academicCalendarEvents, course.termId);
+      }
+    }
+    return academicCalendarEvents;
+  }, [academicCalendarEvents, courses, filterCourseId]);
+
   const rawEvents = useMemo(
     () =>
       buildCalendarEvents({
@@ -185,6 +204,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
         assignments,
         exams,
         personalEvents,
+        academicEvents: scopedAcademicEvents,
         rangeStartIso,
         rangeEndIso,
         filterCourseId: embedded ? filterCourseId : undefined,
@@ -195,6 +215,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
       assignments,
       exams,
       personalEvents,
+      scopedAcademicEvents,
       rangeStartIso,
       rangeEndIso,
       embedded,
@@ -207,7 +228,8 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
     const q = searchQuery.trim().toLowerCase();
     return rawEvents.filter((ev) => {
       if (!enabledKinds.has(ev.kind)) return false;
-      if (selectedCourseIds.size > 0) {
+      const isInstitutional = ev.kind === 'holiday' || ev.kind === 'academic';
+      if (selectedCourseIds.size > 0 && !isInstitutional) {
         if (!ev.courseId || !selectedCourseIds.has(ev.courseId)) {
           if (!(ev.kind === 'personal' && !ev.courseId && !filterCourseId)) {
             return false;
@@ -230,6 +252,70 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
       return true;
     });
   }, [rawEvents, enabledKinds, selectedCourseIds, searchQuery, filterCourseId]);
+
+  // Map of YYYY-MM-DD -> blocking holiday/event titles for shading & tooltips
+  const blockedTitlesByDate = useMemo(() => {
+    const map = new Map<string, string[]>();
+    for (const ev of scopedAcademicEvents) {
+      if (!ev.blocksTeaching || ev.category === 'exam_period') continue;
+      if (!isValidIsoDate(ev.startDate)) continue;
+      const isHoliday =
+        ev.category === 'national_holiday' || ev.category === 'collective_leave';
+      const kind: CalendarEventKind = isHoliday ? 'holiday' : 'academic';
+      if (!enabledKinds.has(kind)) continue;
+      const effectiveEnd =
+        ev.endDate && isValidIsoDate(ev.endDate) && ev.endDate >= ev.startDate
+          ? ev.endDate
+          : ev.startDate;
+      if (effectiveEnd < rangeStartIso || ev.startDate > rangeEndIso) continue;
+      const spanStart = ev.startDate < rangeStartIso ? rangeStartIso : ev.startDate;
+      const spanEnd = effectiveEnd > rangeEndIso ? rangeEndIso : effectiveEnd;
+      const spanDays = Math.min(
+        180,
+        Math.max(
+          0,
+          Math.round(
+            (parseIsoDate(spanEnd).getTime() - parseIsoDate(spanStart).getTime()) / 86_400_000
+          )
+        )
+      );
+      for (let offset = 0; offset <= spanDays; offset++) {
+        const iso = addDaysIso(spanStart, offset);
+        const existing = map.get(iso);
+        if (existing) {
+          if (!existing.includes(ev.title)) existing.push(ev.title);
+        } else {
+          map.set(iso, [ev.title]);
+        }
+      }
+    }
+    return map;
+  }, [scopedAcademicEvents, enabledKinds, rangeStartIso, rangeEndIso]);
+
+  // Active academic term & teaching week for the currently viewed anchor date
+  const activeTermInfo = useMemo(() => {
+    if (academicTerms.length === 0) return null;
+    let term = null;
+    if (filterCourseId) {
+      const course = courses.find((c) => c.id === filterCourseId);
+      if (course?.termId) {
+        const courseTerm = academicTerms.find((item) => item.id === course.termId) ?? null;
+        if (
+          courseTerm &&
+          anchorIso >= courseTerm.startDate &&
+          anchorIso <= courseTerm.endDate
+        ) {
+          term = courseTerm;
+        }
+      }
+    }
+    if (!term) {
+      term = findActiveTermForDate(anchorIso, academicTerms);
+    }
+    if (!term) return null;
+    const week = getTeachingWeekForDate(anchorIso, term);
+    return { term, week };
+  }, [academicTerms, courses, filterCourseId, anchorIso]);
 
   // Agenda view events scoped to [anchorIso, anchorIso + 45d]
   const agendaEvents = useMemo(() => {
@@ -630,6 +716,33 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                     {rangeHeading}
                   </CalendarHeadingFlip>
                 </ToolbarTitle>
+
+                {activeTermInfo && (
+                  <span
+                    className="hidden xl:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-medium bg-[var(--semantic-info-tint)] text-[var(--semantic-info)] border border-[var(--semantic-info)]/20 shrink-0 max-w-[260px] truncate"
+                    title={
+                      activeTermInfo.week !== null
+                        ? `${activeTermInfo.term.name} · ${t('calendar.teachingWeek', {
+                            week: activeTermInfo.week,
+                            total: activeTermInfo.term.teachingWeeks,
+                          })}`
+                        : activeTermInfo.term.name
+                    }
+                  >
+                    <span className="truncate">{activeTermInfo.term.name}</span>
+                    {activeTermInfo.week !== null && (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <span className="font-mono-tabular shrink-0">
+                          {t('calendar.teachingWeek', {
+                            week: activeTermInfo.week,
+                            total: activeTermInfo.term.teachingWeeks,
+                          })}
+                        </span>
+                      </>
+                    )}
+                  </span>
+                )}
               </>
             }
             center={
@@ -738,6 +851,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
               todayIso={todayIso}
               selectedDateIso={selectedDateIso}
               events={filteredEvents}
+              blockedTitlesByDate={blockedTitlesByDate}
               selectedEventId={selectedEventId}
               lang={lang}
               allDayLabel={t('calendar.allDay')}
@@ -763,6 +877,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
               selectedDateIso={selectedDateIso}
               todayIso={todayIso}
               events={filteredEvents}
+              blockedTitlesByDate={blockedTitlesByDate}
               selectedEventId={selectedEventId}
               lang={lang}
               emptyDayLabel={t('calendar.emptyDay')}

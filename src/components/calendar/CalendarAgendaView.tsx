@@ -138,7 +138,25 @@ export const CalendarAgendaView: React.FC<CalendarAgendaViewProps> = ({
                         {dayEvents.map((ev) => {
                           const selected = ev.id === selectedEventId;
                           const kindLabel = t(EVENT_KIND_META[ev.kind].labelKey);
-                          const metaParts = [ev.courseCode, ev.location, kindLabel].filter(Boolean);
+                          const spanLabel =
+                            ev.isMultiDay &&
+                            ev.daySpanIndex !== undefined &&
+                            ev.daySpanTotal
+                              ? t('calendar.detail.daySpan', {
+                                  day: ev.daySpanIndex + 1,
+                                  total: ev.daySpanTotal,
+                                })
+                              : undefined;
+                          const blockingLabel = ev.blocksTeaching
+                            ? t('calendar.detail.blocksTeachingShort')
+                            : undefined;
+                          const metaParts = [
+                            ev.courseCode,
+                            ev.location,
+                            kindLabel,
+                            spanLabel,
+                            blockingLabel,
+                          ].filter(Boolean);
 
                           return (
                             <motion.div

@@ -1,4 +1,6 @@
 import type {
+  AcademicCalendarEvent,
+  AcademicTerm,
   AssessmentComponent,
   CPLOutcome,
   CPMKOutcome,
@@ -7,6 +9,12 @@ import type {
   SubCPMKOutcome,
   WorkloadDetails,
 } from '../types/lms';
+import {
+  filterEventsForTerm,
+  getBlockingEventsOnDate,
+  isDateInEventRange,
+} from './academicSchedule';
+import { isValidIsoDate } from './calendarLayout';
 
 export type RpsIssueSeverity = 'error' | 'warning' | 'info';
 
@@ -27,7 +35,18 @@ export type RpsIssueKind =
   | 'orphanCpmk'
   | 'orphanSubCpmk'
   | 'unassessedCpmk'
-  | 'unknownCode';
+  | 'unknownCode'
+  | 'weekDateBlocked'
+  | 'weekDateOutsideTerm'
+  | 'weekDateOutOfOrder'
+  | 'examWeekOutsidePeriod'
+  | 'noTermSet';
+
+export interface RpsAcademicContext {
+  term?: AcademicTerm | null;
+  events?: AcademicCalendarEvent[];
+  checkMissingTerm?: boolean;
+}
 
 export interface RpsIssue {
   kind: RpsIssueKind;
@@ -159,7 +178,10 @@ const gradeSeverity = (total: number): RpsIssueSeverity | null => {
   return null;
 };
 
-export function validateRpsPlan(input: RpsPlanInput): RpsIssue[] {
+export function validateRpsPlan(
+  input: RpsPlanInput,
+  academicContext?: RpsAcademicContext
+): RpsIssue[] {
   const plan = readPlan(input);
   const issues: RpsIssue[] = [];
   const normal = plan.sections.filter(isNormal);
@@ -350,6 +372,98 @@ export function validateRpsPlan(input: RpsPlanInput): RpsIssue[] {
             tab: 'plan',
             targetId: s.id,
             params: { code, where: kind },
+          });
+        }
+      }
+    }
+  }
+
+  // Academic calendar checks (only run when academicContext is provided)
+  if (academicContext) {
+    const term = academicContext.term ?? null;
+    const events = academicContext.events ?? [];
+
+    if (!term && academicContext.checkMissingTerm !== false) {
+      issues.push({
+        kind: 'noTermSet',
+        severity: 'info',
+        tab: 'details',
+        params: {},
+      });
+    }
+
+    const applicableEvents = term ? filterEventsForTerm(events, term.id) : events;
+    let prevDated: { week: number; date: string } | null = null;
+
+    for (const s of plan.sections) {
+      const iso = typeof s.date === 'string' && isValidIsoDate(s.date) ? s.date.trim() : null;
+      if (!iso) continue;
+
+      const blocking = getBlockingEventsOnDate(iso, events, term?.id ?? null);
+      if (blocking.length > 0) {
+        issues.push({
+          kind: 'weekDateBlocked',
+          severity: 'warning',
+          tab: 'plan',
+          targetId: s.id,
+          params: {
+            week: s.week,
+            date: iso,
+            holiday: blocking.map((e) => e.title).join(', '),
+          },
+        });
+      }
+
+      if (
+        term &&
+        isValidIsoDate(term.startDate) &&
+        isValidIsoDate(term.endDate) &&
+        (iso < term.startDate || iso > term.endDate)
+      ) {
+        issues.push({
+          kind: 'weekDateOutsideTerm',
+          severity: 'warning',
+          tab: 'plan',
+          targetId: s.id,
+          params: {
+            week: s.week,
+            date: iso,
+            term: term.name,
+          },
+        });
+      }
+
+      if (prevDated && iso < prevDated.date) {
+        issues.push({
+          kind: 'weekDateOutOfOrder',
+          severity: 'warning',
+          tab: 'plan',
+          targetId: s.id,
+          params: {
+            week: s.week,
+            date: iso,
+            prevWeek: prevDated.week,
+            prevDate: prevDated.date,
+          },
+        });
+      }
+      prevDated = { week: s.week, date: iso };
+
+      if (s.specialWeek === 'uts' || s.specialWeek === 'uas') {
+        const examPeriods = applicableEvents.filter(
+          (e) => e.category === 'exam_period' && e.examKind === s.specialWeek
+        );
+        if (examPeriods.length > 0 && !examPeriods.some((e) => isDateInEventRange(iso, e))) {
+          issues.push({
+            kind: 'examWeekOutsidePeriod',
+            severity: 'warning',
+            tab: 'plan',
+            targetId: s.id,
+            params: {
+              week: s.week,
+              examKind: s.specialWeek.toUpperCase(),
+              date: iso,
+            },
           });
         }
       }

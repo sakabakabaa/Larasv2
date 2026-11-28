@@ -1,4 +1,5 @@
 import { LarasApi } from '../types';
+import { createMockAcademicCalendarApi } from './academicCalendar';
 import { createMockAdminApi } from './admin';
 import { createMockAiApi } from './ai';
 import { createMockAnalyticsApi } from './analytics';
@@ -26,6 +27,7 @@ export function createMockApi(options: MockOptions = {}): LarasApi & { store: Mo
     courses: createMockCoursesApi(store),
     roster: createMockRosterApi(store),
     schedule: createMockScheduleApi(store),
+    academicCalendar: createMockAcademicCalendarApi(store),
     liveClass: createMockLiveClassApi(store),
     builder: createMockBuilderApi(store),
     assignments: createMockAssignmentsApi(store),

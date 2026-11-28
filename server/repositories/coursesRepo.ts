@@ -69,6 +69,7 @@ export function mapCourseRow(row: typeof courses.$inferSelect, enrolledCount: nu
     title: row.title,
     instructor: row.instructor,
     semester: row.semester,
+    termId: row.termId ?? null,
     accentColor: row.accentColor,
     coverImage: row.coverImage,
     scheduleLabel: row.scheduleLabel,
@@ -181,6 +182,33 @@ export async function updateCoursePlan(courseId: string, plan: RpsPlanPayload) {
     .where(eq(courses.id, courseId))
     .returning();
   return row ?? null;
+}
+
+export async function updateCourseTerm(
+  courseId: string,
+  termId: string | null,
+  academicYear?: string
+): Promise<Course | null> {
+  const db = getDb();
+  const existing = await findCourseRowById(courseId);
+  if (!existing) return null;
+  const currentDetails = (existing.courseDetails ?? {}) as NonNullable<Course['courseDetails']>;
+  const nextDetails =
+    academicYear !== undefined
+      ? { ...currentDetails, academicYear }
+      : currentDetails;
+  const [row] = await db
+    .update(courses)
+    .set({
+      termId,
+      ...(academicYear !== undefined ? { courseDetails: nextDetails } : {}),
+      updatedAt: new Date(),
+    })
+    .where(eq(courses.id, courseId))
+    .returning();
+  if (!row) return null;
+  const counts = await countActiveEnrollmentsByCourse([row.id]);
+  return mapCourseRow(row, counts[row.id] ?? 0);
 }
 
 export async function resolveCourseRpsSectionsAtomic(params: {

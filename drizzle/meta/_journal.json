@@ -127,6 +127,13 @@
       "when": 1795867134429,
       "tag": "0017_milky_thanos",
       "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1795869678297,
+      "tag": "0018_futuristic_blue_marvel",
+      "breakpoints": true
     }
   ]
 }

@@ -1,11 +1,12 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { motion } from 'motion/react';
-import { X } from 'lucide-react';
+import { AlertTriangle, X } from 'lucide-react';
 import {
   addMinutesToTime,
   type CalendarDisplayEvent,
   parseTimeToMinutes,
 } from '../../shared/calendarLayout';
+import { evaluateLiveSessionDateWarnings } from '../../shared/academicSchedule';
 import type { Course, PersonalEventCategory, UserRole } from '../../types/lms';
 import { useMotionPreference } from '../../context/MotionContext';
 import {
@@ -16,6 +17,8 @@ import {
 } from '../motion';
 import { useLMS } from '../../context/LMSContext';
 import { useI18n } from '../../i18n';
+
+const DURATION_PRESETS = [45, 60, 90, 120] as const;
 
 type ModalEventMode = 'personal' | 'live_class' | 'exam';
 
@@ -45,6 +48,9 @@ export const CalendarEventModal: React.FC<CalendarEventModalProps> = ({
   const { t } = useI18n();
   const { reducedMotion } = useMotionPreference();
   const {
+    liveSessions,
+    academicTerms,
+    academicCalendarEvents,
     createPersonalEvent,
     updatePersonalEvent,
     createLiveSession,
@@ -65,11 +71,38 @@ export const CalendarEventModal: React.FC<CalendarEventModalProps> = ({
   const [allDay, setAllDay] = useState(false);
   const [startTime, setStartTime] = useState('09:00');
   const [endTime, setEndTime] = useState('10:00');
+  const [durationMinutes, setDurationMinutes] = useState<number>(60);
   const [location, setLocation] = useState('');
   const [notes, setNotes] = useState('');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [errorTick, setErrorTick] = useState(0);
   const [saving, setSaving] = useState(false);
+
+  const liveWarnings = useMemo(() => {
+    if (mode !== 'live_class' || !courseId) return [];
+    const targetCourse = courses.find((c) => c.id === courseId);
+    const courseTerm = targetCourse?.termId
+      ? academicTerms.find((item) => item.id === targetCourse.termId) ?? null
+      : null;
+    return evaluateLiveSessionDateWarnings({
+      dateIso: date,
+      courseTerm,
+      events: academicCalendarEvents,
+      existingSessions: liveSessions.filter((s) => s.courseId === courseId),
+      excludeSessionId:
+        isEditing && editingEvent?.kind === 'live_class' ? editingEvent.sourceId : undefined,
+    });
+  }, [
+    mode,
+    courseId,
+    courses,
+    academicTerms,
+    academicCalendarEvents,
+    liveSessions,
+    date,
+    isEditing,
+    editingEvent,
+  ]);
 
   // Sync form state whenever modal opens or target event changes
   useEffect(() => {
@@ -86,6 +119,7 @@ export const CalendarEventModal: React.FC<CalendarEventModalProps> = ({
         setAllDay(false);
         setStartTime(editingEvent.startTimeLabel || '10:00');
         setEndTime(editingEvent.endTimeLabel || '11:00');
+        setDurationMinutes(editingEvent.liveSession?.durationMinutes ?? 60);
         setLocation(editingEvent.location ?? '');
         setNotes('');
         return;
@@ -128,6 +162,7 @@ export const CalendarEventModal: React.FC<CalendarEventModalProps> = ({
     setAllDay(false);
     setStartTime(start);
     setEndTime(addMinutesToTime(start, 60));
+    setDurationMinutes(60);
     setLocation('');
     setNotes('');
   }, [open, editingEvent, initialDateIso, initialStartTime, defaultCourseId, courses]);
@@ -208,11 +243,13 @@ export const CalendarEventModal: React.FC<CalendarEventModalProps> = ({
       }
 
       if (mode === 'live_class') {
+        const clampedDuration = Math.max(15, Math.min(240, Math.round(durationMinutes || 60)));
         if (isEditing && editingEvent) {
           const ok = await updateLiveSessionMeta(editingEvent.sourceId, {
             title: trimmedTitle,
             scheduledDate: date,
             startTime,
+            durationMinutes: clampedDuration,
           });
           if (ok) {
             pushToast(t('calendar.toast.liveUpdated'), 'success');
@@ -220,7 +257,9 @@ export const CalendarEventModal: React.FC<CalendarEventModalProps> = ({
             onClose();
           }
         } else {
-          const created = await createLiveSession(courseId, trimmedTitle, date, startTime);
+          const created = await createLiveSession(courseId, trimmedTitle, date, startTime, {
+            durationMinutes: clampedDuration,
+          });
           if (created) {
             onSaved?.(date);
             onClose();
@@ -490,6 +529,75 @@ export const CalendarEventModal: React.FC<CalendarEventModalProps> = ({
                 className="w-full px-3 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-2)]/50 text-[13px] font-mono-tabular text-[var(--text-ink)] focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]"
               />
             </div>
+          </div>
+        </AnimatedAccordion>
+
+        {/* Live Class Duration & Non-Blocking Academic Calendar Warnings */}
+        <AnimatedAccordion open={mode === 'live_class'}>
+          <div className="space-y-2.5">
+            <div>
+              <span className="block text-[11.5px] font-semibold text-[var(--text-ink-2)] mb-1">
+                {t('courseLive.duration')}
+              </span>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {DURATION_PRESETS.map((preset) => {
+                  const active = durationMinutes === preset;
+                  return (
+                    <button
+                      key={preset}
+                      type="button"
+                      onClick={() => setDurationMinutes(preset)}
+                      className={`px-2.5 py-1 rounded-lg text-xs font-mono-tabular font-semibold border transition-colors ${
+                        active
+                          ? 'bg-[var(--brand-tint)] text-[var(--brand-text)] border-[var(--brand-action)]'
+                          : 'bg-[var(--bg-surface-2)]/50 text-[var(--text-ink-2)] border-[var(--border-subtle)] hover:bg-[var(--bg-surface-2)]'
+                      }`}
+                    >
+                      {t('courseLive.durationMinutesShort', { minutes: preset })}
+                    </button>
+                  );
+                })}
+                <div className="inline-flex items-center gap-1 ml-0.5">
+                  <input
+                    type="number"
+                    min={15}
+                    max={240}
+                    step={5}
+                    aria-label={t('courseLive.durationCustomAria')}
+                    value={durationMinutes}
+                    onChange={(e) => setDurationMinutes(Number(e.target.value))}
+                    className="w-16 px-2 py-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-2)]/50 text-xs font-mono-tabular text-[var(--text-ink)]"
+                  />
+                  <span className="text-[11px] text-[var(--text-ink-3)]">
+                    {t('courseLive.minutesUnit')}
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            {liveWarnings.length > 0 && (
+              <div className="rounded-xl border border-[var(--semantic-warning)]/35 bg-[var(--semantic-warning-tint)] px-3 py-2 space-y-1">
+                {liveWarnings.map((w, idx) => (
+                  <p
+                    key={`cal-warn-${w.kind}-${idx}`}
+                    className="text-xs text-[var(--semantic-warning)] flex items-start gap-1.5"
+                  >
+                    <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" aria-hidden="true" />
+                    <span>
+                      {w.kind === 'blocked_day'
+                        ? t('courseLive.warn.blockedDay', { titles: w.titles.join(', ') })
+                        : w.kind === 'outside_term'
+                        ? t('courseLive.warn.outsideTerm', {
+                            term: w.termName,
+                            start: w.startDate,
+                            end: w.endDate,
+                          })
+                        : t('courseLive.warn.sameDayConflict', { title: w.sessionTitle })}
+                    </span>
+                  </p>
+                ))}
+              </div>
+            )}
           </div>
         </AnimatedAccordion>
 

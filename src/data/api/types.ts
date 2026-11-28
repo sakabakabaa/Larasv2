@@ -1,4 +1,9 @@
 import {
+  AcademicCalendarEvent,
+  AcademicCalendarEventCategory,
+  AcademicExamKind,
+  AcademicSemester,
+  AcademicTerm,
   ActivityElement,
   ActivityMeta,
   ActivityVersion,
@@ -46,6 +51,7 @@ import type {
   TicketPriority,
   TicketSource,
 } from '../../shared/adminCrm';
+import type { V1CalendarJsonPayload } from '../../shared/academicSchedule';
 
 export type {
   DirectoryRoleFilter,
@@ -249,6 +255,8 @@ export interface WorkspacePayload {
   qaPosts: QAPost[];
   exams: CourseExam[];
   personalEvents?: PersonalCalendarEvent[];
+  academicTerms?: AcademicTerm[];
+  academicCalendarEvents?: AcademicCalendarEvent[];
   students: StudentProfile[];
   remindedKeys: Record<string, boolean>;
 }
@@ -1197,6 +1205,7 @@ export interface CoursesApi {
   ): Promise<Result<{ courseId: string; sections: CourseSection[] }>>;
   getRpsCoverage(courseId: string): Promise<Result<{ coverage: RpsCoverageRow[] }>>;
   saveRpsPlan(courseId: string, plan: RpsPlan, requestId: string): Promise<Result<{ courseId: string; plan: RpsPlan }>>;
+  setCourseTerm(courseId: string, termId: string | null, requestId: string): Promise<Result<{ course: Course }>>;
   updateAiLimits(
     courseId: string,
     limits: StudentAILimits,
@@ -1343,12 +1352,24 @@ export interface LiveClassApi {
   ): Promise<Result<{ session: LiveClassSession; attendance: AttendanceSession | null }>>;
   create(
     courseId: string,
-    input: { title: string; scheduledDate: string; startTime: string },
+    input: {
+      title: string;
+      scheduledDate: string;
+      startTime: string;
+      rpsWeek?: number | null;
+      durationMinutes?: number;
+    },
     requestId: string
   ): Promise<Result<{ session: LiveClassSession }>>;
   updateMeta(
     sessionId: string,
-    patch: { title?: string; scheduledDate?: string; startTime?: string },
+    patch: {
+      title?: string;
+      scheduledDate?: string;
+      startTime?: string;
+      rpsWeek?: number | null;
+      durationMinutes?: number;
+    },
     requestId: string
   ): Promise<
     Result<{
@@ -1356,6 +1377,8 @@ export interface LiveClassApi {
       title?: string;
       scheduledDate?: string;
       startTime?: string;
+      rpsWeek?: number | null;
+      durationMinutes?: number;
       joinWindowLabel?: string;
       joinUntil?: string;
       endsAt?: string;
@@ -1925,12 +1948,91 @@ export interface AuditApi {
   ): Promise<Result<{ ok: boolean }>>;
 }
 
+export interface AcademicTermInput {
+  name: string;
+  academicYear: string;
+  semester: AcademicSemester;
+  startDate: string;
+  endDate: string;
+  teachingWeeks?: number;
+}
+
+export interface AcademicCalendarEventInput {
+  termId?: string | null;
+  title: string;
+  startDate: string;
+  endDate?: string | null;
+  category: AcademicCalendarEventCategory;
+  examKind?: AcademicExamKind | null;
+  blocksTeaching?: boolean;
+  sourceLabel?: string | null;
+  sourceUrl?: string | null;
+  note?: string | null;
+}
+
+export interface AcademicCalendarImportRowPreview {
+  index: number;
+  title: string;
+  startDate: string;
+  endDate: string | null;
+  category?: AcademicCalendarEventCategory;
+  examKind?: AcademicExamKind | null;
+  blocksTeaching?: boolean;
+  status: 'create' | 'skip_duplicate' | 'skip_category' | 'invalid';
+  reason?: string;
+}
+
+export interface AcademicCalendarImportResult {
+  dryRun: boolean;
+  summary: {
+    total: number;
+    willCreate: number;
+    willSkipDuplicates: number;
+    willSkipCategories: number;
+    invalid: number;
+  };
+  rows: AcademicCalendarImportRowPreview[];
+  createdEvents: AcademicCalendarEvent[];
+}
+
+export interface AcademicCalendarApi {
+  listTerms(): Promise<Result<{ terms: AcademicTerm[] }>>;
+  createTerm(input: AcademicTermInput, requestId: string): Promise<Result<{ term: AcademicTerm }>>;
+  updateTerm(
+    termId: string,
+    patch: Partial<AcademicTermInput>,
+    requestId: string
+  ): Promise<Result<{ term: AcademicTerm }>>;
+  deleteTerm(termId: string, requestId: string): Promise<Result<{ deleted: boolean; termId: string }>>;
+  listEvents(): Promise<Result<{ events: AcademicCalendarEvent[] }>>;
+  createEvent(
+    input: AcademicCalendarEventInput,
+    requestId: string
+  ): Promise<Result<{ event: AcademicCalendarEvent }>>;
+  updateEvent(
+    eventId: string,
+    patch: Partial<AcademicCalendarEventInput>,
+    requestId: string
+  ): Promise<Result<{ event: AcademicCalendarEvent }>>;
+  deleteEvent(
+    eventId: string,
+    requestId: string
+  ): Promise<Result<{ deleted: boolean; eventId: string }>>;
+  importEvents(
+    payload: V1CalendarJsonPayload & { termId?: string | null },
+    options: { dryRun: boolean },
+    requestId: string
+  ): Promise<Result<AcademicCalendarImportResult>>;
+  exportEvents(): Promise<Result<V1CalendarJsonPayload>>;
+}
+
 export interface LarasApi {
   auth: AuthApi;
   admin: AdminApi;
   courses: CoursesApi;
   roster: RosterApi;
   schedule: ScheduleApi;
+  academicCalendar: AcademicCalendarApi;
   liveClass: LiveClassApi;
   builder: BuilderApi;
   assignments: AssignmentsApi;

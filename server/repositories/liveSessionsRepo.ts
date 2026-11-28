@@ -59,6 +59,8 @@ function formatLiveSessionRow(
     title: s.title,
     scheduledDate: s.scheduledDate,
     startTime: s.startTime,
+    rpsWeek: s.rpsWeek ?? null,
+    durationMinutes: s.durationMinutes ?? 60,
     joinWindowLabel: s.joinWindowLabel,
     joinUntil: s.joinUntil.toISOString(),
     endsAt: s.endsAt.toISOString(),
@@ -179,11 +181,18 @@ export async function createLiveSessionRecord(params: {
   title: string;
   scheduledDate: string;
   startTime: string;
+  rpsWeek?: number | null;
+  durationMinutes?: number;
 }): Promise<LiveClassSession> {
   const db = getDb();
   const now = new Date();
+  const durationMinutes =
+    typeof params.durationMinutes === 'number' && Number.isInteger(params.durationMinutes)
+      ? Math.max(15, Math.min(240, params.durationMinutes))
+      : 60;
   const start = parseLiveStart(params.scheduledDate, params.startTime) ?? now;
   const joinUntil = new Date((Number.isNaN(start.getTime()) ? now.getTime() : start.getTime()) + 15 * 60 * 1000);
+  const endsAt = new Date((Number.isNaN(start.getTime()) ? now.getTime() : start.getTime()) + durationMinutes * 60 * 1000);
   const id = `live-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`;
   const initialElements: ActivityElement[] = [
     {
@@ -207,10 +216,12 @@ export async function createLiveSessionRecord(params: {
       title: params.title.trim() || 'New Live Session',
       scheduledDate: params.scheduledDate,
       startTime: params.startTime,
+      rpsWeek: params.rpsWeek ?? null,
+      durationMinutes,
       joinWindowLabel: `Check-in until 15 min after ${params.startTime}`,
       joinWindowOpen: true,
       joinUntil,
-      endsAt: new Date(start.getTime() + 60 * 60 * 1000),
+      endsAt,
       status: 'draft',
       elements: initialElements,
       versions: [],
@@ -225,6 +236,8 @@ export async function createLiveSessionRecord(params: {
     title: row.title,
     scheduledDate: row.scheduledDate,
     startTime: row.startTime,
+    rpsWeek: row.rpsWeek ?? null,
+    durationMinutes: row.durationMinutes ?? 60,
     joinWindowLabel: row.joinWindowLabel,
     joinWindowOpen: row.joinWindowOpen,
     joinUntil: row.joinUntil.toISOString(),
@@ -239,7 +252,13 @@ export async function createLiveSessionRecord(params: {
 
 export async function updateLiveSessionMetaRecord(
   sessionId: string,
-  patch: { title?: string; scheduledDate?: string; startTime?: string }
+  patch: {
+    title?: string;
+    scheduledDate?: string;
+    startTime?: string;
+    rpsWeek?: number | null;
+    durationMinutes?: number;
+  }
 ) {
   const db = getDb();
   const [existing] = await db
@@ -251,8 +270,14 @@ export async function updateLiveSessionMetaRecord(
 
   const nextDate = patch.scheduledDate ?? existing.scheduledDate;
   const nextTime = patch.startTime ?? existing.startTime;
+  const nextDuration =
+    patch.durationMinutes !== undefined
+      ? Math.max(15, Math.min(240, patch.durationMinutes))
+      : existing.durationMinutes ?? 60;
   const scheduleChanged =
-    patch.scheduledDate !== undefined || patch.startTime !== undefined;
+    patch.scheduledDate !== undefined ||
+    patch.startTime !== undefined ||
+    patch.durationMinutes !== undefined;
 
   let scheduleUpdates: Partial<typeof liveSessions.$inferInsert> = {};
   if (scheduleChanged) {
@@ -260,9 +285,10 @@ export async function updateLiveSessionMetaRecord(
     scheduleUpdates = {
       scheduledDate: nextDate,
       startTime: nextTime,
+      durationMinutes: nextDuration,
       joinWindowLabel: `Check-in until 15 min after ${nextTime}`,
       joinUntil: new Date(start.getTime() + 15 * 60 * 1000),
-      endsAt: new Date(start.getTime() + 60 * 60 * 1000),
+      endsAt: new Date(start.getTime() + nextDuration * 60 * 1000),
     };
   }
 
@@ -270,6 +296,7 @@ export async function updateLiveSessionMetaRecord(
     .update(liveSessions)
     .set({
       ...(patch.title !== undefined ? { title: patch.title } : {}),
+      ...(patch.rpsWeek !== undefined ? { rpsWeek: patch.rpsWeek } : {}),
       ...scheduleUpdates,
       updatedAt: new Date(),
     })

@@ -27,6 +27,7 @@ interface CalendarMonthViewProps {
   selectedDateIso: string;
   todayIso: string;
   events: CalendarDisplayEvent[];
+  blockedTitlesByDate?: Map<string, string[]>;
   selectedEventId: string | null;
   lang: string;
   emptyDayLabel: string;
@@ -46,6 +47,7 @@ export const CalendarMonthView: React.FC<CalendarMonthViewProps> = ({
   selectedDateIso,
   todayIso,
   events,
+  blockedTitlesByDate,
   selectedEventId,
   lang,
   emptyDayLabel,
@@ -113,6 +115,8 @@ export const CalendarMonthView: React.FC<CalendarMonthViewProps> = ({
               const inMonth = isSameMonthIso(iso, anchorIso);
               const isToday = iso === todayIso;
               const isSelected = iso === selectedDateIso;
+              const blockingTitles = blockedTitlesByDate?.get(iso) ?? [];
+              const isBlocked = blockingTitles.length > 0;
               const dayEvents = eventsByDate.get(iso) ?? [];
               const visible = dayEvents.slice(0, 3);
               const overflowCount = Math.max(0, dayEvents.length - visible.length);
@@ -121,11 +125,14 @@ export const CalendarMonthView: React.FC<CalendarMonthViewProps> = ({
               return (
                 <div
                   key={iso}
+                  title={isBlocked ? blockingTitles.join(' · ') : undefined}
                   onClick={() => onSelectDate(iso)}
                   onDoubleClick={() => onCreateOnDate(iso)}
                   className={`group relative flex flex-col border-r border-b border-[var(--border-subtle)]/65 p-1.5 min-h-[96px] transition-colors cursor-pointer ${
                     isSelected
                       ? 'bg-[var(--brand-tint)]/25'
+                      : isBlocked
+                      ? 'bg-[var(--semantic-danger-tint)]/55 hover:bg-[var(--semantic-danger-tint)]/75'
                       : inMonth
                       ? 'bg-[var(--bg-surface)] hover:bg-[var(--bg-surface-2)]/40'
                       : 'bg-[var(--bg-surface-2)]/35 hover:bg-[var(--bg-surface-2)]/55'
@@ -163,6 +170,15 @@ export const CalendarMonthView: React.FC<CalendarMonthViewProps> = ({
                     <AnimatePresence initial={false}>
                       {visible.map((ev) => {
                         const selected = ev.id === selectedEventId;
+                        const spanContinuesLeft = Boolean(ev.isMultiDay && (ev.daySpanIndex ?? 0) > 0);
+                        const spanContinuesRight = Boolean(
+                          ev.isMultiDay &&
+                            ev.daySpanTotal &&
+                            (ev.daySpanIndex ?? 0) < ev.daySpanTotal - 1
+                        );
+                        const radiusClass = `${spanContinuesLeft ? 'rounded-l-none' : 'rounded-l-[5px]'} ${
+                          spanContinuesRight ? 'rounded-r-none' : 'rounded-r-[5px]'
+                        }`;
                         return (
                           <motion.button
                             key={ev.id}
@@ -185,7 +201,7 @@ export const CalendarMonthView: React.FC<CalendarMonthViewProps> = ({
                                 ? `color-mix(in srgb, ${ev.accentColor} 15%, var(--bg-surface))`
                                 : undefined,
                             }}
-                            className={`w-full text-left px-1.5 py-0.5 rounded-[5px] flex items-center gap-1.5 transition-colors hover:bg-[var(--bg-surface-2)] ${
+                            className={`w-full text-left px-1.5 py-0.5 ${radiusClass} flex items-center gap-1.5 transition-colors hover:bg-[var(--bg-surface-2)] ${
                               selected
                                 ? 'ring-1 ring-[var(--brand-action)] bg-[var(--brand-tint)]/45'
                                 : ''
@@ -260,6 +276,8 @@ export const CalendarMonthView: React.FC<CalendarMonthViewProps> = ({
                 const inMonth = isSameMonthIso(iso, anchorIso);
                 const isToday = iso === todayIso;
                 const isSelected = iso === selectedDateIso;
+                const blockingTitles = blockedTitlesByDate?.get(iso) ?? [];
+                const isBlocked = blockingTitles.length > 0;
                 const dayEvents = eventsByDate.get(iso) ?? [];
                 const dayNum = Number(iso.slice(8, 10));
 
@@ -267,6 +285,7 @@ export const CalendarMonthView: React.FC<CalendarMonthViewProps> = ({
                   <motion.button
                     key={`m-${iso}`}
                     type="button"
+                    title={isBlocked ? blockingTitles.join(' · ') : undefined}
                     whileTap={reducedMotion ? undefined : { scale: 0.9 }}
                     onClick={() => onSelectDate(iso)}
                     className="flex flex-col items-center justify-center py-0.5"
@@ -288,6 +307,8 @@ export const CalendarMonthView: React.FC<CalendarMonthViewProps> = ({
                             ? 'bg-[var(--brand-action)] text-[var(--on-brand)] font-bold shadow-xs'
                             : isSelected
                             ? 'text-[var(--brand-text)] font-bold'
+                            : isBlocked
+                            ? 'bg-[var(--semantic-danger-tint)] text-[var(--semantic-danger)] font-semibold'
                             : inMonth
                             ? 'text-[var(--text-ink)] font-medium'
                             : 'text-[var(--text-ink-3)]/50'

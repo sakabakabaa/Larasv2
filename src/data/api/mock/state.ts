@@ -283,6 +283,8 @@ export class MockStore {
       qaPosts: deepClone(INITIAL_QA_POSTS),
       exams: deepClone(INITIAL_EXAMS),
       personalEvents: [],
+      academicTerms: [],
+      academicCalendarEvents: [],
       students: deepClone(STUDENTS),
       remindedKeys: {},
     };

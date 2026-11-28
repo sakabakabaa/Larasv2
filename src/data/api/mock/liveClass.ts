@@ -31,6 +31,8 @@ export function createMockLiveClassApi(store: MockStore): LiveClassApi {
           title: input.title,
           scheduledDate: input.scheduledDate,
           startTime: input.startTime,
+          rpsWeek: input.rpsWeek ?? null,
+          durationMinutes: input.durationMinutes ?? 60,
           joinWindowLabel: 'Open 15 min before start',
           joinWindowOpen: false,
           status: 'draft',
@@ -50,11 +52,15 @@ export function createMockLiveClassApi(store: MockStore): LiveClassApi {
         if (patch.title !== undefined) sess.title = patch.title;
         if (patch.scheduledDate !== undefined) sess.scheduledDate = patch.scheduledDate;
         if (patch.startTime !== undefined) sess.startTime = patch.startTime;
+        if (patch.rpsWeek !== undefined) sess.rpsWeek = patch.rpsWeek;
+        if (patch.durationMinutes !== undefined) sess.durationMinutes = patch.durationMinutes;
         return {
           sessionId,
           title: sess.title,
           scheduledDate: sess.scheduledDate,
           startTime: sess.startTime,
+          rpsWeek: sess.rpsWeek ?? null,
+          durationMinutes: sess.durationMinutes ?? 60,
         };
       });
     },

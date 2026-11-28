@@ -57,6 +57,7 @@ import { AdminSupportView } from './components/admin/AdminSupportView';
 import { AdminUsersView } from './components/admin/AdminUsersView';
 import { AdminUser360View } from './components/admin/AdminUser360View';
 import { AdminAiProvidersView } from './components/admin/AdminAiProvidersView';
+import { AdminAcademicCalendarView } from './components/admin/AdminAcademicCalendarView';
 import { AdminAuditView } from './components/admin/AdminAuditView';
 import { AdminErrorsView } from './components/admin/AdminErrorsView';
 import { CommandPalette } from './components/CommandPalette';
@@ -496,6 +497,14 @@ const AppShell: React.FC = () => {
           {route.view === 'admin_user' &&
             (role === 'admin' ? (
               <AdminUser360View userId={route.userId} />
+            ) : (
+              <div className="max-w-3xl mx-auto px-5 sm:px-8 pt-6">
+                <ForbiddenState onBack={() => navigate({ view: 'beranda' })} />
+              </div>
+            ))}
+          {route.view === 'academic_calendar' &&
+            (role === 'admin' ? (
+              <AdminAcademicCalendarView />
             ) : (
               <div className="max-w-3xl mx-auto px-5 sm:px-8 pt-6">
                 <ForbiddenState onBack={() => navigate({ view: 'beranda' })} />

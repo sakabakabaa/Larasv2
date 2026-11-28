@@ -127,6 +127,10 @@ export const BreadcrumbBar: React.FC = () => {
         list.push({ label: t('breadcrumb.userProfile') });
         break;
 
+      case 'academic_calendar':
+        list.push({ label: t('nav.item.academicCalendar') });
+        break;
+
       case 'ai_providers':
         list.push({ label: t('nav.item.aiProviders') });
         break;

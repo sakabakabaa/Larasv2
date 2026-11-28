@@ -134,6 +134,9 @@ export function routeToPath(route: ActiveRoute): string {
     case 'admin_user':
       return `/admin/pengguna/${encodeURIComponent(route.userId)}`;
 
+    case 'academic_calendar':
+      return '/admin/academic-calendar';
+
     case 'ai_providers':
       return '/admin/ai-providers';
 
@@ -174,6 +177,7 @@ export function isSameRoute(a: ActiveRoute, b: ActiveRoute): boolean {
       return (a.resetToken ?? undefined) === ((b as typeof a).resetToken ?? undefined);
     case 'beranda':
     case 'pengguna':
+    case 'academic_calendar':
     case 'ai_providers':
     case 'help':
     case 'audit':

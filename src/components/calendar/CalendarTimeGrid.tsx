@@ -30,6 +30,7 @@ interface CalendarTimeGridProps {
   todayIso: string;
   selectedDateIso: string;
   events: CalendarDisplayEvent[];
+  blockedTitlesByDate?: Map<string, string[]>;
   selectedEventId: string | null;
   lang: string;
   allDayLabel: string;
@@ -46,6 +47,7 @@ export const CalendarTimeGrid: React.FC<CalendarTimeGridProps> = ({
   todayIso,
   selectedDateIso,
   events,
+  blockedTitlesByDate,
   selectedEventId,
   lang,
   allDayLabel,
@@ -130,6 +132,8 @@ export const CalendarTimeGrid: React.FC<CalendarTimeGridProps> = ({
               {dates.map((iso) => {
                 const isToday = iso === todayIso;
                 const isSelected = iso === selectedDateIso;
+                const blockingTitles = blockedTitlesByDate?.get(iso) ?? [];
+                const isBlocked = blockingTitles.length > 0;
                 const dayNum = Number(iso.slice(8, 10));
                 const weekday = formatWeekdayShort(iso, lang);
 
@@ -137,15 +141,24 @@ export const CalendarTimeGrid: React.FC<CalendarTimeGridProps> = ({
                   <motion.button
                     key={iso}
                     type="button"
+                    title={isBlocked ? blockingTitles.join(' · ') : undefined}
                     whileTap={reducedMotion ? undefined : { scale: 0.96 }}
                     onClick={() => onSelectDate(iso)}
                     className={`py-2.5 px-1.5 flex flex-col items-center justify-center gap-0.5 border-r last:border-r-0 border-[var(--border-subtle)]/60 transition-colors hover:bg-[var(--bg-surface-2)]/60 ${
-                      isSelected && !isSingleDay ? 'bg-[var(--bg-surface-2)]/40' : ''
+                      isBlocked
+                        ? 'bg-[var(--semantic-danger-tint)]/50'
+                        : isSelected && !isSingleDay
+                        ? 'bg-[var(--bg-surface-2)]/40'
+                        : ''
                     }`}
                   >
                     <span
                       className={`text-[10.5px] font-semibold uppercase tracking-wider ${
-                        isToday ? 'text-[var(--brand-text)]' : 'text-[var(--text-ink-3)]'
+                        isToday
+                          ? 'text-[var(--brand-text)]'
+                          : isBlocked
+                          ? 'text-[var(--semantic-danger)]'
+                          : 'text-[var(--text-ink-3)]'
                       }`}
                     >
                       {weekday}
@@ -206,6 +219,15 @@ export const CalendarTimeGrid: React.FC<CalendarTimeGridProps> = ({
                   <AnimatePresence initial={false}>
                     {items.map((ev) => {
                       const selected = ev.id === selectedEventId;
+                      const spanContinuesLeft = Boolean(ev.isMultiDay && (ev.daySpanIndex ?? 0) > 0);
+                      const spanContinuesRight = Boolean(
+                        ev.isMultiDay &&
+                          ev.daySpanTotal &&
+                          (ev.daySpanIndex ?? 0) < ev.daySpanTotal - 1
+                      );
+                      const radiusClass = `${spanContinuesLeft ? 'rounded-l-none' : 'rounded-l-md'} ${
+                        spanContinuesRight ? 'rounded-r-none' : 'rounded-r-md'
+                      }`;
                       return (
                         <motion.button
                           key={ev.id}
@@ -224,7 +246,7 @@ export const CalendarTimeGrid: React.FC<CalendarTimeGridProps> = ({
                             backgroundColor: `color-mix(in srgb, ${ev.accentColor} 14%, var(--bg-surface))`,
                             borderColor: `color-mix(in srgb, ${ev.accentColor} 32%, transparent)`,
                           }}
-                          className={`w-full text-left px-1.5 py-1 rounded-md border flex items-center gap-1.5 transition-[filter,box-shadow] hover:brightness-97 ${
+                          className={`w-full text-left px-1.5 py-1 ${radiusClass} border flex items-center gap-1.5 transition-[filter,box-shadow] hover:brightness-97 ${
                             selected
                               ? 'ring-2 ring-[var(--brand-action)] ring-offset-1 ring-offset-[var(--bg-surface)]'
                               : ''
@@ -285,13 +307,20 @@ export const CalendarTimeGrid: React.FC<CalendarTimeGridProps> = ({
               >
                 {dates.map((iso, dayIdx) => {
                   const isToday = iso === todayIso;
+                  const blockingTitles = blockedTitlesByDate?.get(iso) ?? [];
+                  const isBlocked = blockingTitles.length > 0;
                   const positioned = layoutOverlappingEvents(eventsByDate.timedMap.get(iso) ?? []);
 
                   return (
                     <div
                       key={`col-${iso}`}
+                      title={isBlocked ? blockingTitles.join(' · ') : undefined}
                       className={`relative border-r last:border-r-0 border-[var(--border-subtle)]/60 ${
-                        isToday ? 'bg-[var(--brand-tint)]/18' : ''
+                        isBlocked
+                          ? 'bg-[var(--semantic-danger-tint)]/28'
+                          : isToday
+                          ? 'bg-[var(--brand-tint)]/18'
+                          : ''
                       }`}
                     >
                       {/* Interactive Hour Slots */}

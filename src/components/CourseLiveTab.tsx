@@ -1,17 +1,20 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowRight,
   Calendar,
+  CalendarClock,
   ChevronLeft,
   ChevronRight,
   ClipboardList,
+  Clock,
   Plus,
   Radio,
   Users,
   Wrench,
 } from 'lucide-react';
 import { useLMS } from '../context/LMSContext';
-import { Course } from '../types/lms';
+import { Course, LiveClassSession } from '../types/lms';
 import {
   computeLiveSessionWindow,
   formatJakartaDateShort,
@@ -21,7 +24,15 @@ import {
   isLiveResultsReleased,
   shiftIsoDate,
 } from '../shared/liveClassHelpers';
+import { isValidIsoDate, normalizeTimeToHHMM } from '../shared/calendarLayout';
+import {
+  evaluateLiveSessionDateWarnings,
+  getBlockingEventsOnDate,
+  type LiveSessionDateWarning,
+} from '../shared/academicSchedule';
 import { useI18n } from '../i18n';
+
+const DURATION_PRESETS = [45, 60, 90, 120] as const;
 
 export const CourseLiveTab: React.FC<{ course: Course }> = ({ course }) => {
   const {
@@ -30,12 +41,30 @@ export const CourseLiveTab: React.FC<{ course: Course }> = ({ course }) => {
     assignments,
     students,
     currentStudent,
+    academicTerms,
+    academicCalendarEvents,
     createLiveSession,
+    updateLiveSessionMeta,
     checkInLiveSession,
     navigate,
   } = useLMS();
   const { t, locale } = useI18n();
   const localeKey: 'id' | 'en' = locale === 'en' ? 'en' : 'id';
+
+  const defaultMeetingStart = useMemo(
+    () => normalizeTimeToHHMM(course.meeting?.startTime ?? '', '10:00'),
+    [course.meeting?.startTime]
+  );
+
+  const courseTerm = useMemo(
+    () => (course.termId ? academicTerms.find((item) => item.id === course.termId) ?? null : null),
+    [academicTerms, course.termId]
+  );
+
+  const sortedSections = useMemo(
+    () => [...course.sections].sort((a, b) => a.week - b.week),
+    [course.sections]
+  );
 
   const [now, setNow] = useState(() => new Date());
   useEffect(() => {
@@ -48,7 +77,19 @@ export const CourseLiveTab: React.FC<{ course: Course }> = ({ course }) => {
   const [creating, setCreating] = useState(false);
   const [title, setTitle] = useState('');
   const [date, setDate] = useState(() => getJakartaTodayIso(new Date()));
-  const [startTime, setStartTime] = useState('10:00');
+  const [startTime, setStartTime] = useState(defaultMeetingStart);
+  const [selectedRpsWeek, setSelectedRpsWeek] = useState<number | null>(null);
+  const [durationMinutes, setDurationMinutes] = useState<number>(60);
+  const [titleAutoFilled, setTitleAutoFilled] = useState(false);
+
+  // Inline schedule editor for existing sessions (dosen)
+  const [editingSessionId, setEditingSessionId] = useState<string | null>(null);
+  const [editTitle, setEditTitle] = useState('');
+  const [editDate, setEditDate] = useState('');
+  const [editStartTime, setEditStartTime] = useState('10:00');
+  const [editRpsWeek, setEditRpsWeek] = useState<number | null>(null);
+  const [editDurationMinutes, setEditDurationMinutes] = useState<number>(60);
+  const [savingEdit, setSavingEdit] = useState(false);
 
   const week = useMemo(
     () => getJakartaMondayWeek(weekAnchorIso, localeKey, now),
@@ -82,14 +123,127 @@ export const CourseLiveTab: React.FC<{ course: Course }> = ({ course }) => {
     return map;
   }, [courseAssignments, courseSessions, week.days]);
 
+  const createWarnings = useMemo(
+    () =>
+      evaluateLiveSessionDateWarnings({
+        dateIso: date,
+        courseTerm,
+        events: academicCalendarEvents,
+        existingSessions: courseSessions,
+      }),
+    [date, courseTerm, academicCalendarEvents, courseSessions]
+  );
+
+  const editWarnings = useMemo(
+    () =>
+      editingSessionId
+        ? evaluateLiveSessionDateWarnings({
+            dateIso: editDate,
+            courseTerm,
+            events: academicCalendarEvents,
+            existingSessions: courseSessions,
+            excludeSessionId: editingSessionId,
+          })
+        : [],
+    [editingSessionId, editDate, courseTerm, academicCalendarEvents, courseSessions]
+  );
+
+  const renderWarningText = (w: LiveSessionDateWarning): string => {
+    if (w.kind === 'blocked_day') {
+      return t('courseLive.warn.blockedDay', { titles: w.titles.join(', ') });
+    }
+    if (w.kind === 'outside_term') {
+      return t('courseLive.warn.outsideTerm', {
+        term: w.termName,
+        start: w.startDate,
+        end: w.endDate,
+      });
+    }
+    return t('courseLive.warn.sameDayConflict', { title: w.sessionTitle });
+  };
+
+  const clampDuration = (val: number) => Math.max(15, Math.min(240, Math.round(val || 60)));
+
+  const handleSelectRpsWeekForCreate = (raw: string) => {
+    if (!raw) {
+      setSelectedRpsWeek(null);
+      return;
+    }
+    const wk = Number(raw);
+    const sec = sortedSections.find((s) => s.week === wk);
+    if (!sec) return;
+    setSelectedRpsWeek(sec.week);
+    if (sec.date && isValidIsoDate(sec.date)) {
+      setDate(sec.date);
+    }
+    setStartTime(defaultMeetingStart);
+    if (!title.trim() || titleAutoFilled) {
+      const suggested = sec.title
+        ? `${t('rps.weekShort', { week: sec.week })} · ${sec.title}`
+        : t('rps.weekShort', { week: sec.week });
+      setTitle(suggested);
+      setTitleAutoFilled(true);
+    }
+  };
+
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!title.trim()) return;
-    const created = await createLiveSession(course.id, title, date, startTime);
+    if (!title.trim() || !isValidIsoDate(date)) return;
+    const created = await createLiveSession(course.id, title, date, startTime, {
+      rpsWeek: selectedRpsWeek,
+      durationMinutes: clampDuration(durationMinutes),
+    });
     if (!created) return;
     setCreating(false);
     setTitle('');
+    setTitleAutoFilled(false);
+    setSelectedRpsWeek(null);
+    setDurationMinutes(60);
     navigate({ view: 'builder', courseId: course.id, sessionId: created.id });
+  };
+
+  const startEditSession = (session: LiveClassSession) => {
+    setEditingSessionId(session.id);
+    setEditTitle(session.title);
+    setEditDate(session.scheduledDate);
+    setEditStartTime(normalizeTimeToHHMM(session.startTime, defaultMeetingStart));
+    setEditRpsWeek(session.rpsWeek ?? null);
+    setEditDurationMinutes(session.durationMinutes ?? 60);
+  };
+
+  const handleSelectRpsWeekForEdit = (raw: string) => {
+    if (!raw) {
+      setEditRpsWeek(null);
+      return;
+    }
+    const wk = Number(raw);
+    const sec = sortedSections.find((s) => s.week === wk);
+    if (!sec) return;
+    setEditRpsWeek(sec.week);
+    if (sec.date && isValidIsoDate(sec.date)) {
+      setEditDate(sec.date);
+    }
+    setEditStartTime(defaultMeetingStart);
+  };
+
+  const handleSaveEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingSessionId || !editTitle.trim() || !isValidIsoDate(editDate) || savingEdit) return;
+    setSavingEdit(true);
+    try {
+      const ok = await updateLiveSessionMeta(editingSessionId, {
+        title: editTitle.trim(),
+        scheduledDate: editDate,
+        startTime: editStartTime,
+        rpsWeek: editRpsWeek,
+        durationMinutes: clampDuration(editDurationMinutes),
+      });
+      if (ok) {
+        setEditingSessionId(null);
+      }
+    } finally {
+      setSavingEdit(false);
+    }
   };
 
   if (role === 'admin') {
@@ -142,21 +296,34 @@ export const CourseLiveTab: React.FC<{ course: Course }> = ({ course }) => {
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-7 gap-2.5">
           {week.days.map((day) => {
             const bucket = weekItemsByDay[day.iso];
+            const blockingEvents = getBlockingEventsOnDate(
+              day.iso,
+              academicCalendarEvents,
+              courseTerm?.id ?? null
+            );
+            const isBlockedDay = blockingEvents.length > 0;
             const hasItems = bucket.sessions.length > 0 || bucket.deadlines.length > 0;
 
             return (
               <div
                 key={day.iso}
+                title={isBlockedDay ? blockingEvents.map((e) => e.title).join(' · ') : undefined}
                 className={`rounded-xl border p-3 flex flex-col gap-2 min-h-[116px] ${
                   day.isToday
                     ? 'bg-[var(--brand-tint)]/35 border-[var(--brand-action)]/45'
+                    : isBlockedDay
+                    ? 'bg-[var(--semantic-danger-tint)]/55 border-[var(--semantic-danger)]/30'
                     : 'bg-[var(--bg-canvas)] border-[var(--border-subtle)]'
                 }`}
               >
                 <div className="flex items-center justify-between gap-1.5">
                   <span
                     className={`text-xs font-semibold truncate ${
-                      day.isToday ? 'text-[var(--brand-text)]' : 'text-[var(--text-ink)]'
+                      day.isToday
+                        ? 'text-[var(--brand-text)]'
+                        : isBlockedDay
+                        ? 'text-[var(--semantic-danger)]'
+                        : 'text-[var(--text-ink)]'
                     }`}
                   >
                     {day.label}
@@ -167,6 +334,12 @@ export const CourseLiveTab: React.FC<{ course: Course }> = ({ course }) => {
                     </span>
                   )}
                 </div>
+
+                {isBlockedDay && (
+                  <p className="text-[10.5px] font-medium text-[var(--semantic-danger)] line-clamp-2 leading-snug">
+                    {blockingEvents.map((e) => e.title).join(' · ')}
+                  </p>
+                )}
 
                 {!hasItems ? (
                   <p className="text-[11px] text-[var(--text-ink-3)] mt-auto">
@@ -279,54 +452,139 @@ export const CourseLiveTab: React.FC<{ course: Course }> = ({ course }) => {
         {creating && role === 'dosen' && (
           <form
             onSubmit={handleCreate}
-            className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl p-4 grid grid-cols-1 sm:grid-cols-4 gap-3 items-end"
+            className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl p-4 space-y-3"
           >
-            <div className="sm:col-span-2">
-              <label className="block text-xs font-medium text-[var(--text-ink-2)] mb-1">
-                {t('courseLive.sessionTitle')}
-              </label>
-              <input
-                required
-                value={title}
-                onChange={(e) => setTitle(e.target.value)}
-                placeholder="Woche 5 · Hörverstehen & Dialog am Bahnhof"
-                className="w-full px-3 py-2 rounded-lg border border-[var(--border-strong)] text-sm bg-[var(--bg-surface)] text-[var(--text-ink)]"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-[var(--text-ink-2)] mb-1">
-                {t('courseLive.dateTime')}
-              </label>
-              <div className="flex gap-1.5">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 items-end">
+              {sortedSections.length > 0 && (
+                <div>
+                  <label className="block text-xs font-medium text-[var(--text-ink-2)] mb-1">
+                    {t('courseLive.fromRpsWeek')}
+                  </label>
+                  <select
+                    value={selectedRpsWeek ?? ''}
+                    onChange={(e) => handleSelectRpsWeekForCreate(e.target.value)}
+                    className="w-full px-2.5 py-2 rounded-lg border border-[var(--border-strong)] text-xs bg-[var(--bg-surface)] text-[var(--text-ink)]"
+                  >
+                    <option value="">{t('courseLive.fromRpsWeekManual')}</option>
+                    {sortedSections.map((sec) => (
+                      <option key={sec.id} value={sec.week}>
+                        {t('rps.weekShort', { week: sec.week })}
+                        {sec.title ? ` · ${sec.title}` : ''}
+                        {sec.date ? ` (${sec.date})` : ''}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              <div className={sortedSections.length > 0 ? 'sm:col-span-1 lg:col-span-2' : 'sm:col-span-2'}>
+                <label className="block text-xs font-medium text-[var(--text-ink-2)] mb-1">
+                  {t('courseLive.sessionTitle')}
+                </label>
                 <input
-                  type="date"
-                  value={date}
-                  onChange={(e) => setDate(e.target.value)}
-                  className="w-full px-2 py-2 rounded-lg border border-[var(--border-strong)] text-xs font-mono bg-[var(--bg-surface)] text-[var(--text-ink)]"
-                />
-                <input
-                  type="time"
-                  value={startTime}
-                  onChange={(e) => setStartTime(e.target.value)}
-                  className="w-24 px-2 py-2 rounded-lg border border-[var(--border-strong)] text-xs font-mono bg-[var(--bg-surface)] text-[var(--text-ink)]"
+                  required
+                  value={title}
+                  onChange={(e) => {
+                    setTitle(e.target.value);
+                    setTitleAutoFilled(false);
+                  }}
+                  placeholder="Woche 5 · Hörverstehen & Dialog am Bahnhof"
+                  className="w-full px-3 py-2 rounded-lg border border-[var(--border-strong)] text-sm bg-[var(--bg-surface)] text-[var(--text-ink)]"
                 />
               </div>
+
+              <div>
+                <label className="block text-xs font-medium text-[var(--text-ink-2)] mb-1">
+                  {t('courseLive.dateTime')}
+                </label>
+                <div className="flex gap-1.5">
+                  <input
+                    required
+                    type="date"
+                    value={date}
+                    onChange={(e) => setDate(e.target.value)}
+                    className="w-full px-2 py-2 rounded-lg border border-[var(--border-strong)] text-xs font-mono bg-[var(--bg-surface)] text-[var(--text-ink)]"
+                  />
+                  <input
+                    required
+                    type="time"
+                    value={startTime}
+                    onChange={(e) => setStartTime(e.target.value)}
+                    className="w-24 px-2 py-2 rounded-lg border border-[var(--border-strong)] text-xs font-mono bg-[var(--bg-surface)] text-[var(--text-ink)]"
+                  />
+                </div>
+              </div>
             </div>
-            <div className="flex gap-2">
-              <button
-                type="submit"
-                className="flex-1 py-2 rounded-lg text-xs font-medium bg-[var(--brand-action)] text-white hover:bg-[var(--brand-action-hover)] whitespace-nowrap"
-              >
-                {t('courseLive.openBuilder')}
-              </button>
-              <button
-                type="button"
-                onClick={() => setCreating(false)}
-                className="px-3 py-2 rounded-lg text-xs text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-3)]"
-              >
-                {t('common.cancel')}
-              </button>
+
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-xs font-medium text-[var(--text-ink-2)] mr-1">
+                  {t('courseLive.duration')}
+                </span>
+                {DURATION_PRESETS.map((preset) => {
+                  const active = durationMinutes === preset;
+                  return (
+                    <button
+                      key={preset}
+                      type="button"
+                      onClick={() => setDurationMinutes(preset)}
+                      className={`px-2.5 py-1 rounded-lg text-xs font-mono-tabular font-semibold border transition-colors ${
+                        active
+                          ? 'bg-[var(--brand-tint)] text-[var(--brand-text)] border-[var(--brand-action)]'
+                          : 'bg-[var(--bg-canvas)] text-[var(--text-ink-2)] border-[var(--border-subtle)] hover:bg-[var(--bg-surface-2)]'
+                      }`}
+                    >
+                      {t('courseLive.durationMinutesShort', { minutes: preset })}
+                    </button>
+                  );
+                })}
+                <div className="inline-flex items-center gap-1 ml-1">
+                  <input
+                    type="number"
+                    min={15}
+                    max={240}
+                    step={5}
+                    aria-label={t('courseLive.durationCustomAria')}
+                    value={durationMinutes}
+                    onChange={(e) => setDurationMinutes(Number(e.target.value))}
+                    className="w-16 px-2 py-1 rounded-lg border border-[var(--border-strong)] text-xs font-mono-tabular bg-[var(--bg-surface)] text-[var(--text-ink)]"
+                  />
+                  <span className="text-[11px] text-[var(--text-ink-3)]">
+                    {t('courseLive.minutesUnit')}
+                  </span>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2 ml-auto">
+                <button
+                  type="button"
+                  onClick={() => setCreating(false)}
+                  className="px-3 py-2 rounded-lg text-xs text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-3)]"
+                >
+                  {t('common.cancel')}
+                </button>
+                <button
+                  type="submit"
+                  className="px-4 py-2 rounded-lg text-xs font-medium bg-[var(--brand-action)] text-white hover:bg-[var(--brand-action-hover)] whitespace-nowrap"
+                >
+                  {t('courseLive.openBuilder')}
+                </button>
+              </div>
             </div>
+
+            {createWarnings.length > 0 && (
+              <div className="rounded-lg border border-[var(--semantic-warning)]/35 bg-[var(--semantic-warning-tint)] px-3 py-2 space-y-1">
+                {createWarnings.map((w, idx) => (
+                  <p
+                    key={`${w.kind}-${idx}`}
+                    className="text-xs text-[var(--semantic-warning)] flex items-start gap-1.5"
+                  >
+                    <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" aria-hidden="true" />
+                    <span>{renderWarningText(w)}</span>
+                  </p>
+                ))}
+              </div>
+            )}
           </form>
         )}
 
@@ -355,11 +613,15 @@ export const CourseLiveTab: React.FC<{ course: Course }> = ({ course }) => {
               const win = computeLiveSessionWindow(session, now, localeKey);
               const released = isLiveResultsReleased(session, myAttempt);
 
+              const isEditingThis = editingSessionId === session.id;
+              const sessionDuration = session.durationMinutes ?? 60;
+
               return (
                 <div
                   key={session.id}
-                  className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl p-5 flex flex-col md:flex-row md:items-center justify-between gap-4"
+                  className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl p-5 space-y-4"
                 >
+                  <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
                   <div className="space-y-1.5 min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
                       <span
@@ -386,10 +648,19 @@ export const CourseLiveTab: React.FC<{ course: Course }> = ({ course }) => {
                           ? t('liveClass.lecturer.statusCancelled')
                           : t('liveClass.lecturer.statusNotStarted')}
                       </span>
+                      {typeof session.rpsWeek === 'number' && (
+                        <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-semibold font-mono-tabular bg-[var(--semantic-info-tint)] text-[var(--semantic-info)] border border-[var(--semantic-info)]/25">
+                          {t('courseLive.rpsWeekBadge', { week: session.rpsWeek })}
+                        </span>
+                      )}
                       <span className="text-xs font-mono-tabular text-[var(--text-ink-3)] inline-flex items-center gap-1">
                         <Calendar className="w-3.5 h-3.5" />
                         {formatJakartaDateShort(session.scheduledDate, localeKey)} ·{' '}
                         {formatJakartaTime24(session.startTime)}
+                      </span>
+                      <span className="text-xs font-mono-tabular text-[var(--text-ink-3)] inline-flex items-center gap-1">
+                        <Clock className="w-3.5 h-3.5" />
+                        {t('courseLive.durationMinutesShort', { minutes: sessionDuration })}
                       </span>
                       <span className="text-xs text-[var(--text-ink-3)] tabular-nums">
                         {t('courseLive.activities', {
@@ -439,6 +710,16 @@ export const CourseLiveTab: React.FC<{ course: Course }> = ({ course }) => {
                   <div className="flex flex-wrap items-center gap-2 shrink-0">
                     {role === 'dosen' ? (
                       <>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            isEditingThis ? setEditingSessionId(null) : startEditSession(session)
+                          }
+                          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium border border-[var(--border-subtle)] text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)] whitespace-nowrap shrink-0"
+                        >
+                          <CalendarClock className="w-3.5 h-3.5" />
+                          {t('courseLive.editSchedule')}
+                        </button>
                         <button
                           type="button"
                           onClick={() =>
@@ -496,6 +777,141 @@ export const CourseLiveTab: React.FC<{ course: Course }> = ({ course }) => {
                       </div>
                     )}
                   </div>
+                  </div>
+
+                  {role === 'dosen' && isEditingThis && (
+                    <form
+                      onSubmit={handleSaveEdit}
+                      className="pt-3 border-t border-[var(--border-subtle)] space-y-3"
+                    >
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 items-end">
+                        {sortedSections.length > 0 && (
+                          <div>
+                            <label className="block text-xs font-medium text-[var(--text-ink-2)] mb-1">
+                              {t('courseLive.fromRpsWeek')}
+                            </label>
+                            <select
+                              value={editRpsWeek ?? ''}
+                              onChange={(e) => handleSelectRpsWeekForEdit(e.target.value)}
+                              className="w-full px-2.5 py-2 rounded-lg border border-[var(--border-strong)] text-xs bg-[var(--bg-surface)] text-[var(--text-ink)]"
+                            >
+                              <option value="">{t('courseLive.fromRpsWeekManual')}</option>
+                              {sortedSections.map((sec) => (
+                                <option key={sec.id} value={sec.week}>
+                                  {t('rps.weekShort', { week: sec.week })}
+                                  {sec.title ? ` · ${sec.title}` : ''}
+                                  {sec.date ? ` (${sec.date})` : ''}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                        )}
+                        <div className={sortedSections.length > 0 ? 'sm:col-span-1 lg:col-span-2' : 'sm:col-span-2'}>
+                          <label className="block text-xs font-medium text-[var(--text-ink-2)] mb-1">
+                            {t('courseLive.sessionTitle')}
+                          </label>
+                          <input
+                            required
+                            value={editTitle}
+                            onChange={(e) => setEditTitle(e.target.value)}
+                            className="w-full px-3 py-2 rounded-lg border border-[var(--border-strong)] text-sm bg-[var(--bg-surface)] text-[var(--text-ink)]"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-xs font-medium text-[var(--text-ink-2)] mb-1">
+                            {t('courseLive.dateTime')}
+                          </label>
+                          <div className="flex gap-1.5">
+                            <input
+                              required
+                              type="date"
+                              value={editDate}
+                              onChange={(e) => setEditDate(e.target.value)}
+                              className="w-full px-2 py-2 rounded-lg border border-[var(--border-strong)] text-xs font-mono bg-[var(--bg-surface)] text-[var(--text-ink)]"
+                            />
+                            <input
+                              required
+                              type="time"
+                              value={editStartTime}
+                              onChange={(e) => setEditStartTime(e.target.value)}
+                              className="w-24 px-2 py-2 rounded-lg border border-[var(--border-strong)] text-xs font-mono bg-[var(--bg-surface)] text-[var(--text-ink)]"
+                            />
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="text-xs font-medium text-[var(--text-ink-2)] mr-1">
+                            {t('courseLive.duration')}
+                          </span>
+                          {DURATION_PRESETS.map((preset) => {
+                            const active = editDurationMinutes === preset;
+                            return (
+                              <button
+                                key={preset}
+                                type="button"
+                                onClick={() => setEditDurationMinutes(preset)}
+                                className={`px-2.5 py-1 rounded-lg text-xs font-mono-tabular font-semibold border transition-colors ${
+                                  active
+                                    ? 'bg-[var(--brand-tint)] text-[var(--brand-text)] border-[var(--brand-action)]'
+                                    : 'bg-[var(--bg-canvas)] text-[var(--text-ink-2)] border-[var(--border-subtle)] hover:bg-[var(--bg-surface-2)]'
+                                }`}
+                              >
+                                {t('courseLive.durationMinutesShort', { minutes: preset })}
+                              </button>
+                            );
+                          })}
+                          <div className="inline-flex items-center gap-1 ml-1">
+                            <input
+                              type="number"
+                              min={15}
+                              max={240}
+                              step={5}
+                              aria-label={t('courseLive.durationCustomAria')}
+                              value={editDurationMinutes}
+                              onChange={(e) => setEditDurationMinutes(Number(e.target.value))}
+                              className="w-16 px-2 py-1 rounded-lg border border-[var(--border-strong)] text-xs font-mono-tabular bg-[var(--bg-surface)] text-[var(--text-ink)]"
+                            />
+                            <span className="text-[11px] text-[var(--text-ink-3)]">
+                              {t('courseLive.minutesUnit')}
+                            </span>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-2 ml-auto">
+                          <button
+                            type="button"
+                            onClick={() => setEditingSessionId(null)}
+                            className="px-3 py-1.5 rounded-lg text-xs text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-3)]"
+                          >
+                            {t('common.cancel')}
+                          </button>
+                          <button
+                            type="submit"
+                            disabled={savingEdit}
+                            className="px-3.5 py-1.5 rounded-lg text-xs font-medium bg-[var(--brand-action)] text-white hover:bg-[var(--brand-action-hover)] disabled:opacity-50"
+                          >
+                            {t('calendar.modal.save')}
+                          </button>
+                        </div>
+                      </div>
+
+                      {editWarnings.length > 0 && (
+                        <div className="rounded-lg border border-[var(--semantic-warning)]/35 bg-[var(--semantic-warning-tint)] px-3 py-2 space-y-1">
+                          {editWarnings.map((w, idx) => (
+                            <p
+                              key={`edit-${w.kind}-${idx}`}
+                              className="text-xs text-[var(--semantic-warning)] flex items-start gap-1.5"
+                            >
+                              <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" aria-hidden="true" />
+                              <span>{renderWarningText(w)}</span>
+                            </p>
+                          ))}
+                        </div>
+                      )}
+                    </form>
+                  )}
                 </div>
               );
             })}
