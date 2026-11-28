@@ -422,12 +422,17 @@ export function isElementAnswered(element: ActivityElement, answer: unknown): bo
           answer.length === element.sortItems.length &&
           answer.every((item) => Boolean(item))
       );
-    case 'gap_fill':
+    case 'gap_fill': {
+      const blankCount =
+        element.gapAnswers?.length ?? Math.max(0, (element.gapTemplate ?? '').split('___').length - 1);
       return Boolean(
         Array.isArray(answer) &&
-          element.gapAnswers?.length &&
-          element.gapAnswers.every((_, idx) => typeof answer[idx] === 'string' && Boolean((answer[idx] as string).trim()))
+          blankCount > 0 &&
+          Array.from({ length: blankCount }).every(
+            (_, idx) => typeof answer[idx] === 'string' && Boolean((answer[idx] as string).trim())
+          )
       );
+    }
     case 'read_confirm':
       return answer === true;
     default:
@@ -475,15 +480,16 @@ export function countActivityProgress(
 
 /**
  * Correct/wrong colours and the Results screen appear ONLY after the class has ended
- * AND results have been released (scored/feedback available on a completed session).
+ * AND the lecturer has explicitly released results (`resultsReleasedAt` is set).
  */
 export function isLiveResultsReleased(
-  session: Pick<LiveClassSession, 'status'>,
+  session: Pick<LiveClassSession, 'status' | 'resultsReleasedAt'>,
   attempt?: Pick<LiveStudentAttempt, 'submittedAt' | 'score' | 'feedback'>
 ): boolean {
   if (session.status !== 'completed') return false;
+  if (!session.resultsReleasedAt) return false;
   if (!attempt?.submittedAt) return false;
-  return attempt.score !== undefined || Boolean(attempt.feedback);
+  return true;
 }
 
 /**
@@ -513,21 +519,100 @@ export function splitBilingualOption(option: string): { german: string; indonesi
   return { german, indonesian };
 }
 
-/** Evaluate a single element's auto-score for Results review and Per-Kegiatan stats. */
+export const OPEN_ENDED_ELEMENT_TYPES: ReadonlySet<ActivityElementType> = new Set([
+  'short_answer',
+  'writing',
+  'reflection',
+  'passage',
+]);
+
+export function isOpenEndedElement(element: Pick<ActivityElement, 'type'>): boolean {
+  return OPEN_ENDED_ELEMENT_TYPES.has(element.type);
+}
+
+export function isAttemptLecturerGraded(
+  attempt?: Pick<LiveStudentAttempt, 'gradedAt' | 'feedback'>
+): boolean {
+  return Boolean(attempt?.gradedAt || attempt?.feedback?.trim());
+}
+
+/**
+ * Derive per-element scores for open-ended elements once a lecturer has graded the attempt.
+ * Distributes `attempt.score - autoOnlyScore` across open-ended elements with points > 0.
+ */
+export function computeOpenEndedElementScores(
+  elements: ActivityElement[],
+  attempt?: Pick<LiveStudentAttempt, 'answers' | 'score' | 'gradedAt' | 'feedback'>
+): Record<string, number> {
+  if (!attempt || attempt.score === undefined || !isAttemptLecturerGraded(attempt)) {
+    return {};
+  }
+  const openElements = elements.filter((el) => el.points > 0 && isOpenEndedElement(el));
+  if (openElements.length === 0) return {};
+
+  const autoElements = elements.filter((el) => el.points > 0 && !isOpenEndedElement(el));
+  const autoScore = scoreLiveAnswers(autoElements, attempt.answers);
+  const openTotalMax = openElements.reduce((sum, el) => sum + el.points, 0);
+  const openEarnedTotal = Math.max(0, Math.min(openTotalMax, attempt.score - autoScore));
+
+  if (openElements.length === 1) {
+    return { [openElements[0].id]: openEarnedTotal };
+  }
+
+  const result: Record<string, number> = {};
+  let allocated = 0;
+  openElements.forEach((el, idx) => {
+    if (idx === openElements.length - 1) {
+      result[el.id] = Math.max(0, Math.min(el.points, openEarnedTotal - allocated));
+    } else {
+      const share = Math.max(
+        0,
+        Math.min(el.points, Math.round((openEarnedTotal * el.points) / openTotalMax))
+      );
+      result[el.id] = share;
+      allocated += share;
+    }
+  });
+  return result;
+}
+
+/** Evaluate a single element's score for Results review and Per-Kegiatan stats. */
 export function evaluateSingleElement(
   element: ActivityElement,
-  answer: unknown
-): { earned: number; max: number; isGradable: boolean; isCorrect: boolean | null } {
+  answer: unknown,
+  options?: { lecturerGraded?: boolean; openEndedScore?: number }
+): {
+  earned: number;
+  max: number;
+  isGradable: boolean;
+  isCorrect: boolean | null;
+  awaitingGrading: boolean;
+} {
   const max = element.points ?? 0;
   if (max <= 0) {
-    return { earned: 0, max: 0, isGradable: false, isCorrect: null };
+    return { earned: 0, max: 0, isGradable: false, isCorrect: null, awaitingGrading: false };
+  }
+  if (isOpenEndedElement(element)) {
+    if (options?.lecturerGraded && typeof options.openEndedScore === 'number') {
+      return {
+        earned: options.openEndedScore,
+        max,
+        isGradable: true,
+        isCorrect: null,
+        awaitingGrading: false,
+      };
+    }
+    return {
+      earned: 0,
+      max,
+      isGradable: true,
+      isCorrect: null,
+      awaitingGrading: true,
+    };
   }
   const earned = scoreLiveAnswers([element], { [element.id]: answer });
-  const isCorrect =
-    element.type === 'writing' || element.type === 'reflection' || element.type === 'passage'
-      ? null
-      : earned === max;
-  return { earned, max, isGradable: true, isCorrect };
+  const isCorrect = earned === max;
+  return { earned, max, isGradable: true, isCorrect, awaitingGrading: false };
 }
 
 export interface PerActivityStatRow {
@@ -538,6 +623,7 @@ export interface PerActivityStatRow {
   totalStudents: number;
   averageScore: number | null;
   maxPoints: number;
+  awaitingGrading: boolean;
 }
 
 /** Aggregate lecturer "Per kegiatan" completion count and average score per element. */
@@ -547,22 +633,35 @@ export function computePerActivityStats(
   totalStudents: number
 ): PerActivityStatRow[] {
   const attemptValues = Object.values(attempts);
+  const openScoresByAttempt = attemptValues.map((att) => computeOpenEndedElementScores(elements, att));
+
   return elements.map((element, index) => {
     const required = isElementRequired(element);
+    const openEnded = isOpenEndedElement(element);
     let completedCount = 0;
     let scoreSum = 0;
     let scoredCount = 0;
 
-    for (const att of attemptValues) {
+    attemptValues.forEach((att, attIdx) => {
       const val = att.answers[element.id];
       const done = required ? isElementAnswered(element, val) : Boolean(att.checkedInAt);
       if (done) completedCount += 1;
 
       if (element.points > 0 && isElementAnswered(element, val)) {
-        scoreSum += scoreLiveAnswers([element], { [element.id]: val });
-        scoredCount += 1;
+        if (openEnded) {
+          const openScore = openScoresByAttempt[attIdx][element.id];
+          if (typeof openScore === 'number') {
+            scoreSum += openScore;
+            scoredCount += 1;
+          }
+        } else {
+          scoreSum += scoreLiveAnswers([element], { [element.id]: val });
+          scoredCount += 1;
+        }
       }
-    }
+    });
+
+    const awaitingGrading = openEnded && element.points > 0 && completedCount > 0 && scoredCount === 0;
 
     return {
       element,
@@ -572,6 +671,7 @@ export function computePerActivityStats(
       totalStudents,
       averageScore: scoredCount > 0 ? Math.round((scoreSum / scoredCount) * 10) / 10 : null,
       maxPoints: element.points,
+      awaitingGrading,
     };
   });
 }

@@ -407,6 +407,7 @@ export const liveSessions = pgTable(
     joinUntil: timestamp('join_until', { withTimezone: true }).notNull().defaultNow(),
     endsAt: timestamp('ends_at', { withTimezone: true }).notNull().defaultNow(),
     status: text('status').notNull().default('draft'),
+    resultsReleasedAt: timestamp('results_released_at', { withTimezone: true }),
     elements: jsonb('elements').notNull(),
     versions: jsonb('versions').notNull(),
     ...timestamps,
@@ -415,7 +416,7 @@ export const liveSessions = pgTable(
     index('live_sessions_course_id_idx').on(table.courseId),
     check(
       'live_sessions_status_check',
-      sql`${table.status} IN ('draft', 'scheduled', 'live', 'completed')`
+      sql`${table.status} IN ('draft', 'scheduled', 'live', 'completed', 'cancelled')`
     ),
   ]
 );
@@ -437,6 +438,7 @@ export const liveAttempts = pgTable(
     revision: integer('revision').notNull().default(0),
     feedback: text('feedback'),
     score: integer('score'),
+    gradedAt: timestamp('graded_at', { withTimezone: true }),
     ...timestamps,
   },
   (table) => [uniqueIndex('live_attempts_session_student_uq').on(table.sessionId, table.studentId)]

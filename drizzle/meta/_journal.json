@@ -99,6 +99,13 @@
       "when": 1795750000000,
       "tag": "0013_personal_calendar_events",
       "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1795825241030,
+      "tag": "0014_live_session_release_and_cancel",
+      "breakpoints": true
     }
   ]
 }

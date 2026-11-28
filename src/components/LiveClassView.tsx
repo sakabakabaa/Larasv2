@@ -312,7 +312,9 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({
     submitLiveSession,
     gradeLiveAttempt,
     publishLiveSession,
-    updateAttendanceStatus,
+    releaseLiveSessionResults,
+    updateLiveSessionAttendance,
+    refreshLiveSession,
     navigate,
     goBack,
     pushToast,
@@ -334,6 +336,39 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({
     const id = window.setInterval(() => setNow(new Date()), 1000);
     return () => window.clearInterval(id);
   }, []);
+
+  // Student focus / visibilitychange refresh so students see when the class ends or results release
+  const sessionIdForFocus = session?.id;
+  const sessionStatusForFocus = session?.status;
+  const sessionReleasedForFocus = Boolean(session?.resultsReleasedAt);
+  useEffect(() => {
+    if (role !== 'mahasiswa' || !sessionIdForFocus) return;
+    if (sessionStatusForFocus === 'cancelled') return;
+    if (sessionStatusForFocus === 'completed' && sessionReleasedForFocus) return;
+    const triggerRefresh = () => {
+      if (document.hidden) return;
+      void refreshLiveSession(sessionIdForFocus);
+    };
+    const onVisibility = () => {
+      if (!document.hidden) triggerRefresh();
+    };
+    window.addEventListener('focus', triggerRefresh);
+    document.addEventListener('visibilitychange', onVisibility);
+    // While the class is running or waiting for the lecturer to release results, also poll lightly
+    // so the student sees the class end / results release without switching tabs.
+    const pollId = window.setInterval(triggerRefresh, 20_000);
+    return () => {
+      window.clearInterval(pollId);
+      window.removeEventListener('focus', triggerRefresh);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [
+    refreshLiveSession,
+    role,
+    sessionIdForFocus,
+    sessionReleasedForFocus,
+    sessionStatusForFocus,
+  ]);
 
   // Student focus state
   const [activeIndex, setActiveIndex] = useState(0);
@@ -363,6 +398,7 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({
   const autosaverRef = useRef<ReturnType<typeof createAutosaver> | null>(null);
   const offlineSimRef = useRef(offlineSim);
   offlineSimRef.current = offlineSim;
+  const draftCheckedKeyRef = useRef<string | null>(null);
   const draftKey = liveDraftKey(authUser?.id || currentStudent.id, sessionId);
 
   // Clamp activeIndex if session elements change
@@ -393,21 +429,50 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({
     }
   }, [myAttempt?.lastSavedAt]);
 
-  // Recover local draft on load
+  // Recover local draft once per session load (clears automatically once recovered, dismissed, or synced)
   useEffect(() => {
     if (role !== 'mahasiswa' || !session || !draftKey) return;
-    if (session.attempts[currentStudent.id]?.submittedAt) {
+    const attempt = session.attempts[currentStudent.id];
+    if (attempt?.submittedAt || session.status === 'cancelled') {
       clearLiveDraft(localStorageOrNull(), draftKey);
-      setDraftAnswers(session.attempts[currentStudent.id].answers);
+      if (attempt) setDraftAnswers(attempt.answers);
+      setHasRecoverableDraft(false);
+      draftCheckedKeyRef.current = null;
+      return;
+    }
+    const checkToken = `${session.id}:${draftKey}`;
+    if (draftCheckedKeyRef.current === checkToken) return;
+    draftCheckedKeyRef.current = checkToken;
+
+    const saved = readLiveDraft(localStorageOrNull(), draftKey);
+    if (!saved) {
       setHasRecoverableDraft(false);
       return;
     }
-    const saved = readLiveDraft(localStorageOrNull(), draftKey);
-    if (saved && !session.attempts[currentStudent.id]?.submittedAt) {
-      setDraftAnswers(saved.answers);
-      setHasRecoverableDraft(true);
+    const serverAnswers = attempt?.answers ?? {};
+    if (JSON.stringify(saved.answers) === JSON.stringify(serverAnswers)) {
+      clearLiveDraft(localStorageOrNull(), draftKey);
+      setDraftAnswers(serverAnswers);
+      setHasRecoverableDraft(false);
+      return;
     }
+    setDraftAnswers(saved.answers);
+    setHasRecoverableDraft(true);
   }, [currentStudent.id, draftKey, role, session]);
+
+  // Clear stale offline saveState once connectivity returns and no pending edits remain
+  useEffect(() => {
+    if (
+      !offlineSim &&
+      !isOffline &&
+      (typeof navigator === 'undefined' || navigator.onLine !== false) &&
+      saveState === 'offline' &&
+      !autosaverRef.current?.getPending()
+    ) {
+      setSaveState('saved');
+      setSaveMessage('');
+    }
+  }, [isOffline, offlineSim, saveState]);
 
   useEffect(
     () =>
@@ -424,7 +489,7 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({
   // Autosaver + BroadcastChannel + online/storage listeners (unchanged contract)
   useEffect(() => {
     if (role !== 'mahasiswa' || !session || !myAttempt || !draftKey) return;
-    if (myAttempt.submittedAt) {
+    if (myAttempt.submittedAt || session.status === 'cancelled') {
       clearLiveDraft(localStorageOrNull(), draftKey);
       setDraftAnswers(myAttempt.answers);
       setHasRecoverableDraft(false);
@@ -461,8 +526,9 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({
           const savedCurrentDraft =
             stored?.pendingRequestId === payload.requestId &&
             JSON.stringify(stored.answers) === JSON.stringify(payload.answers);
-          if (savedCurrentDraft) {
-            clearLiveDraft(localStorageOrNull(), draftKey);
+          if (savedCurrentDraft || !stored) {
+            if (stored) clearLiveDraft(localStorageOrNull(), draftKey);
+            setHasRecoverableDraft(false);
             setSaveState('saved');
             setSaveMessage('');
           }
@@ -515,8 +581,19 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({
     autosaverRef.current = autosaver;
     const onOnline = () => {
       if (!offlineSimRef.current) {
-        autosaver.reconnect();
+        if (autosaver.getPending()) {
+          setSaveState('unsaved');
+          setSaveMessage(tRef.current('liveClass.save.reconnecting'));
+          autosaver.reconnect();
+        } else {
+          setSaveState((prev) => (prev === 'offline' ? 'saved' : prev));
+          setSaveMessage('');
+        }
       }
+    };
+    const onOffline = () => {
+      setSaveState('offline');
+      setSaveMessage(tRef.current('liveClass.save.offlineStored'));
     };
     const onStorage = (event: StorageEvent) => {
       if (event.key === draftKey && event.newValue) setEditingElsewhere(true);
@@ -532,15 +609,17 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({
       };
     }
     window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
     window.addEventListener('storage', onStorage);
     return () => {
       autosaver.dispose();
       autosaverRef.current = null;
       channel?.close();
       window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
       window.removeEventListener('storage', onStorage);
     };
-  }, [draftKey, myAttempt?.studentId, myAttempt?.submittedAt, role, saveLiveAnswer, session?.id]);
+  }, [draftKey, myAttempt?.studentId, myAttempt?.submittedAt, role, saveLiveAnswer, session?.id, session?.status]);
 
   useEffect(() => {
     if (!myAttempt || myAttempt.submittedAt) return;
@@ -657,10 +736,17 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({
         onEndClass={async () => {
           await publishLiveSession(session.id, 'completed');
         }}
+        onCancelClass={async () => {
+          await publishLiveSession(session.id, 'cancelled');
+        }}
+        onReleaseResults={() => releaseLiveSessionResults(session.id)}
         onGradeAttempt={(studentId, score, feedback) => {
           gradeLiveAttempt(session.id, studentId, score, feedback);
         }}
-        onUpdateAttendance={updateAttendanceStatus}
+        onSetLiveAttendance={(studentIds, status) =>
+          updateLiveSessionAttendance(session.id, studentIds, status)
+        }
+        onRefresh={() => refreshLiveSession(session.id)}
         onToast={pushToast}
       />
     );
@@ -681,6 +767,34 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({
   // Reference scoreLiveAnswers to ensure shared scoring consistency
   const _previewAutoScore = myAttempt ? scoreLiveAnswers(session.elements, mergedAnswers) : 0;
   void _previewAutoScore;
+
+  // Cancelled class state (always shown for students — never show check-in, editor, or results)
+  if (session.status === 'cancelled') {
+    return (
+      <div className="max-w-3xl mx-auto px-4 sm:px-6 py-6 space-y-5 overflow-x-hidden">
+        <BackButton
+          fallback={{ view: 'course', courseId: course.id, tab: 'jadwal' }}
+          variant="link"
+        />
+        <section className="bg-[var(--bg-surface)] border border-[var(--semantic-danger)]/35 rounded-2xl p-6 sm:p-8 space-y-4">
+          <div className="space-y-2">
+            <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--text-ink-3)]">
+              <span className="px-2.5 py-0.5 rounded-full font-semibold bg-[var(--semantic-danger-tint)] text-[var(--semantic-danger)] border border-[var(--semantic-danger)]/35">
+                {t('liveClass.pre.cancelledPill')}
+              </span>
+              <span className="font-mono-tabular">
+                {formatJakartaDateShort(session.scheduledDate, localeKey)} · {windowInfo.classRangeText}
+              </span>
+            </div>
+            <h1 className="text-xl sm:text-2xl font-bold text-[var(--text-ink)] line-through decoration-[var(--semantic-danger)]/60">
+              {session.title}
+            </h1>
+          </div>
+          <p className="text-sm text-[var(--text-ink-2)]">{t('liveClass.pre.cancelledDesc')}</p>
+        </section>
+      </div>
+    );
+  }
 
   // 7. Results screen (ONLY after class ends and lecturer releases results)
   if (myAttempt && resultsReleased) {
@@ -822,17 +936,34 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({
   // ==========================================
   // STUDENT FOCUS LAYOUT (CHECKED IN)
   // ==========================================
+  const sessionClosed = session.status === 'completed';
+  const browserOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
+  const effectiveOffline = offlineSim || isOffline || browserOffline || saveState === 'offline';
+  const effectiveExpired = saveState === 'expired' || sessionExpired;
+
   const handleRecoverDraft = () => {
     const saver = autosaverRef.current;
     saver?.edit(draftAnswers, saver.getRevision());
     setHasRecoverableDraft(false);
     void saver?.flush().then((ok) => {
-      if (ok) pushToast(t('liveClass.toast.draftRecovered'), 'success');
-      else {
+      if (ok) {
+        if (draftKey) clearLiveDraft(localStorageOrNull(), draftKey);
+        pushToast(t('liveClass.toast.draftRecovered'), 'success');
+      } else {
         setSaveState('server');
         setSaveMessage(t('liveClass.save.draftFailed'));
       }
     });
+  };
+
+  const handleDismissDraft = () => {
+    if (draftKey) clearLiveDraft(localStorageOrNull(), draftKey);
+    const serverAnswers = myAttempt.answers ?? {};
+    setDraftAnswers(serverAnswers);
+    autosaverRef.current?.restore(serverAnswers, myAttempt.revision ?? 0);
+    setHasRecoverableDraft(false);
+    setSaveState('saved');
+    setSaveMessage('');
   };
 
   const handleReplayOfflineSync = async () => {
@@ -841,6 +972,7 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({
     try {
       const ok = await autosaverRef.current.flush();
       if (ok) {
+        setHasRecoverableDraft(false);
         pushToast(t('liveClass.toast.offlineSynced'), 'success');
       }
     } finally {
@@ -849,7 +981,7 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({
   };
 
   const handleManualSave = async () => {
-    if (isSubmitted || effectiveOffline || manualSaving) return;
+    if (isSubmitted || sessionClosed || effectiveOffline || manualSaving) return;
     setManualSaving(true);
     try {
       const saver = autosaverRef.current;
@@ -857,6 +989,7 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({
         saver.edit(mergedAnswers, saver.getRevision());
         const ok = await saver.flush();
         if (ok) {
+          setHasRecoverableDraft(false);
           setSaveState('saved');
           setLastSavedIso(new Date().toISOString());
         }
@@ -872,6 +1005,7 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({
     setDraftAnswers(serverAnswers);
     autosaverRef.current?.restore(serverAnswers, conflictDraft.revision);
     if (draftKey) clearLiveDraft(localStorageOrNull(), draftKey);
+    setHasRecoverableDraft(false);
     setConflictDraft(null);
     setConflictDialogOpen(false);
     setSaveState('saved');
@@ -879,7 +1013,7 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({
   };
 
   const handleSubmit = async () => {
-    if (submitting || !session || !myAttempt) return;
+    if (submitting || !session || !myAttempt || effectiveOffline || sessionClosed) return;
     const issue = liveAnswerIssue(session.elements, mergedAnswers);
     if (issue) {
       setSaveMessage(
@@ -902,6 +1036,7 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({
       if (submitted) {
         autosaverRef.current?.finalize();
         if (draftKey) clearLiveDraft(localStorageOrNull(), draftKey);
+        setHasRecoverableDraft(false);
         setSaveState('final');
         setDrawerOpen(false);
       }
@@ -911,7 +1046,7 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({
   };
 
   const handleAnswerChange = (elementId: string, value: unknown) => {
-    if (!session || !myAttempt || !draftKey || isSubmitted) return;
+    if (!session || !myAttempt || !draftKey || isSubmitted || sessionClosed) return;
     const next = { ...myAttempt.answers, ...draftAnswers, [elementId]: value };
     setDraftAnswers(next);
     writeLiveDraft(localStorageOrNull(), draftKey, {
@@ -937,15 +1072,14 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({
         updatedAt: Date.now(),
       });
     }
-    setSaveState(offlineSim ? 'offline' : 'unsaved');
+    const isNowOffline = offlineSim || isOffline || (typeof navigator !== 'undefined' && navigator.onLine === false);
+    setSaveState(isNowOffline ? 'offline' : 'unsaved');
     setSaveMessage(
-      offlineSim ? t('liveClass.save.offlineStored') : t('liveClass.save.unsaved')
+      isNowOffline ? t('liveClass.save.offlineStored') : t('liveClass.save.unsaved')
     );
   };
 
   const overLengthBlocked = liveAnswerIssue(session.elements, mergedAnswers) === 'too_long';
-  const effectiveOffline = offlineSim || isOffline || saveState === 'offline';
-  const effectiveExpired = saveState === 'expired' || sessionExpired;
 
   const progress = countActivityProgress(session.elements, mergedAnswers, viewedOptionalIds);
   const currentElement = session.elements[activeIndex];
@@ -982,11 +1116,22 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({
     ? currentElement.linkLabel || currentElement.mediaName || ''
     : '';
 
-  const saveButtonDisabled = isSubmitted || effectiveOffline || manualSaving;
+  const saveButtonDisabled = isSubmitted || sessionClosed || effectiveOffline || manualSaving;
   const saveDisabledReason = isSubmitted
     ? t('liveClass.focus.saveDisabledSubmitted')
+    : sessionClosed
+    ? t('liveClass.banner.resultsPendingRelease')
     : effectiveOffline
     ? t('liveClass.focus.saveDisabledOffline')
+    : '';
+
+  const finishDisabled = isLastActivity && (effectiveOffline || isSubmitted || sessionClosed);
+  const finishDisabledReason = isLastActivity
+    ? effectiveOffline
+      ? t('liveClass.banner.offlineSubmitDisabled')
+      : sessionClosed && !isSubmitted
+      ? t('liveClass.banner.resultsPendingRelease')
+      : ''
     : '';
 
   return (
@@ -1036,9 +1181,14 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({
               setOfflineSim(nextOffline);
               offlineSimRef.current = nextOffline;
               if (!nextOffline) {
-                setSaveState((prev) => (prev === 'offline' ? 'unsaved' : prev));
-                setSaveMessage(t('liveClass.save.reconnecting'));
-                void autosaverRef.current?.reconnect();
+                if (autosaverRef.current?.getPending()) {
+                  setSaveState('unsaved');
+                  setSaveMessage(t('liveClass.save.reconnecting'));
+                  void autosaverRef.current.reconnect();
+                } else {
+                  setSaveState('saved');
+                  setSaveMessage('');
+                }
               } else {
                 setSaveState('offline');
                 setSaveMessage(t('liveClass.save.offlineStored'));
@@ -1194,7 +1344,14 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({
         </div>
       )}
 
-      {isSubmitted && !resultsReleased && (
+      {sessionClosed && !resultsReleased ? (
+        <div
+          role="status"
+          className="p-3.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs sm:text-sm text-[var(--text-ink-2)]"
+        >
+          {t('liveClass.banner.resultsPendingRelease')}
+        </div>
+      ) : isSubmitted && !resultsReleased ? (
         <div
           role="status"
           className="p-3.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs sm:text-sm text-[var(--text-ink-2)]"
@@ -1203,7 +1360,7 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({
             time: formatJakartaTime24(myAttempt.submittedAt ?? myAttempt.lastSavedAt),
           })}
         </div>
-      )}
+      ) : null}
 
       {effectiveExpired && !isSubmitted && (
         <SessionExpiredBanner
@@ -1250,19 +1407,28 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({
         </div>
       )}
 
-      {hasRecoverableDraft && !isSubmitted && (
+      {hasRecoverableDraft && !isSubmitted && !sessionClosed && (
         <div className="p-3.5 bg-[var(--brand-tint)] border border-[var(--brand-action)]/25 rounded-xl flex flex-wrap items-center justify-between gap-2.5 text-xs sm:text-sm text-[var(--text-ink)]">
           <div className="flex items-center gap-2">
             <RefreshCw className="w-4 h-4 text-[var(--brand-text)] shrink-0" />
             <span>{t('liveClass.draftRecovery.banner')}</span>
           </div>
-          <button
-            type="button"
-            onClick={handleRecoverDraft}
-            className="px-3 py-1.5 text-xs font-medium bg-[var(--brand-action)] text-white rounded-lg"
-          >
-            {t('liveClass.draftRecovery.action')}
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={handleDismissDraft}
+              className="px-3 py-1.5 text-xs font-medium border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-ink-2)] hover:text-[var(--text-ink)] rounded-lg"
+            >
+              {t('liveClass.draftRecovery.dismiss')}
+            </button>
+            <button
+              type="button"
+              onClick={handleRecoverDraft}
+              className="px-3 py-1.5 text-xs font-medium bg-[var(--brand-action)] text-white rounded-lg"
+            >
+              {t('liveClass.draftRecovery.action')}
+            </button>
+          </div>
         </div>
       )}
 
@@ -1361,7 +1527,7 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({
                 index={activeIndex}
                 value={mergedAnswers[currentElement.id]}
                 onChange={(val) => handleAnswerChange(currentElement.id, val)}
-                readOnly={isSubmitted}
+                readOnly={isSubmitted || sessionClosed}
                 showResults={false}
                 focusMode
                 activityShowIndonesianSubtitle
@@ -1400,14 +1566,15 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({
 
                 <button
                   type="button"
+                  disabled={finishDisabled}
                   onClick={() => {
                     if (isLastActivity) {
-                      setDrawerOpen(true);
+                      if (!finishDisabled) setDrawerOpen(true);
                     } else {
                       setActiveIndex((idx) => Math.min(session.elements.length - 1, idx + 1));
                     }
                   }}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold bg-[var(--brand-action)] hover:bg-[var(--brand-action-hover)] text-white whitespace-nowrap"
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold bg-[var(--brand-action)] hover:bg-[var(--brand-action-hover)] text-white disabled:opacity-45 disabled:cursor-not-allowed whitespace-nowrap"
                 >
                   <span>
                     {t(isLastActivity ? 'liveClass.focus.finishBtn' : 'liveClass.focus.nextBtn')}
@@ -1420,6 +1587,13 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({
             {saveButtonDisabled && saveDisabledReason && (
               <p className="text-[11px] text-[var(--text-ink-3)]">{saveDisabledReason}</p>
             )}
+            {finishDisabled &&
+              finishDisabledReason &&
+              finishDisabledReason !== saveDisabledReason && (
+                <p className="text-[11px] text-[var(--semantic-warning)] font-medium">
+                  {finishDisabledReason}
+                </p>
+              )}
           </div>
         </article>
       ) : (
@@ -1443,6 +1617,8 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({
         totalRequired={progress.totalRequired}
         remainingRequired={progress.remainingRequired}
         isSubmitted={isSubmitted}
+        isOffline={effectiveOffline}
+        sessionClosed={sessionClosed}
         submitting={submitting}
         overLengthBlocked={overLengthBlocked}
         onSubmitAll={() => void handleSubmit()}

@@ -76,6 +76,7 @@ import * as gradesRepo from './server/repositories/gradesRepo.ts';
 import * as filesRepo from './server/repositories/filesRepo.ts';
 import { computeOutcomeCoverage, diffRpsSections } from './server/rpsDiff.ts';
 import * as liveSessionsRepo from './server/repositories/liveSessionsRepo.ts';
+import { parseLiveStart } from './server/liveClassTime.ts';
 import * as calendarEventsRepo from './server/repositories/calendarEventsRepo.ts';
 import {
   isValidIsoDate,
@@ -2339,6 +2340,44 @@ app.post('/api/live-sessions/:sessionId/versions/:versionId/restore', requireAut
   }
 });
 
+app.get('/api/live-sessions/:sessionId', requireAuth, async (req: AuthedRequest, res, next) => {
+  try {
+    const sessionId = String(req.params.sessionId);
+    const rawSess = await liveSessionsRepo.findLiveSessionById(sessionId);
+    if (!rawSess) return res.status(404).json({ error: 'Live session not found.' });
+
+    const isStudent = req.authUser!.role === 'mahasiswa';
+    const check = isStudent
+      ? await assertUserCanAccessCourse(req.authUser!, rawSess.courseId)
+      : await assertLecturerOwnsCourse(req.authUser!, rawSess.courseId);
+    if (!check.ok) return res.status(check.status).json({ error: check.error });
+
+    const session = await liveSessionsRepo.getLiveSessionByIdFormatted(
+      sessionId,
+      isStudent ? { studentId: req.authUser!.id } : undefined
+    );
+    if (!session) return res.status(404).json({ error: 'Live session not found.' });
+
+    const rawAttendance = await enrollmentsRepo.findAttendanceSessionForCourseDate(
+      rawSess.courseId,
+      rawSess.scheduledDate
+    );
+    const attendance =
+      rawAttendance && isStudent
+        ? {
+            ...rawAttendance,
+            records: rawAttendance.records[req.authUser!.id]
+              ? { [req.authUser!.id]: rawAttendance.records[req.authUser!.id] }
+              : {},
+          }
+        : rawAttendance;
+
+    res.json({ session, attendance });
+  } catch (err) {
+    next(err);
+  }
+});
+
 app.post('/api/live-sessions/:sessionId/publish', requireAuth, requireDosen, async (req: AuthedRequest, res, next) => {
   try {
     const sessionId = String(req.params.sessionId);
@@ -2356,14 +2395,141 @@ app.post('/api/live-sessions/:sessionId/publish', requireAuth, requireDosen, asy
       status !== 'draft' &&
       status !== 'live' &&
       status !== 'scheduled' &&
-      status !== 'completed'
+      status !== 'completed' &&
+      status !== 'cancelled'
     ) {
       return res.status(400).json({ error: 'Valid live session status is required.' });
     }
+    if (status === 'cancelled' && sess.status === 'completed') {
+      return res.status(409).json({
+        code: 'already_completed',
+        error: 'Completed live classes cannot be cancelled.',
+      });
+    }
     const issues = checkPublishIssues((sess.elements ?? []) as unknown as BuilderElementLike[]);
-    if (status !== 'draft' && issues.mustFix.length) return res.status(422).json({ error: 'Activity has issues that must be fixed before publishing.', issues: issues.mustFix });
+    if (status !== 'draft' && status !== 'cancelled' && issues.mustFix.length) {
+      return res.status(422).json({
+        error: 'Activity has issues that must be fixed before publishing.',
+        issues: issues.mustFix,
+      });
+    }
     const updated = await liveSessionsRepo.publishLiveSessionRecord(sessionId, status);
-    res.json({ sessionId, status: updated?.status, joinWindowOpen: updated?.joinWindowOpen, revision: updated?.updatedAt ? new Date(updated.updatedAt).getTime() : undefined });
+    if (status === 'cancelled') {
+      await auditRepo.appendAudit({
+        category: 'live_class',
+        actorId: req.authUser!.id,
+        actorName: req.authUser!.name,
+        actorRole: req.authUser!.role,
+        action: 'Cancelled Live Session',
+        target: sess.title,
+        targetId: sessionId,
+        courseId: sess.courseId,
+        details: `Live session status changed from ${sess.status} to cancelled.`,
+      });
+    }
+    res.json({
+      sessionId,
+      status: updated?.status,
+      joinWindowOpen: updated?.joinWindowOpen,
+      resultsReleasedAt: updated?.resultsReleasedAt
+        ? new Date(updated.resultsReleasedAt).toISOString()
+        : null,
+      revision: updated?.updatedAt ? new Date(updated.updatedAt).getTime() : undefined,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.post('/api/live-sessions/:sessionId/release-results', requireAuth, requireDosen, async (req: AuthedRequest, res, next) => {
+  try {
+    const sessionId = String(req.params.sessionId);
+    const sess = await liveSessionsRepo.findLiveSessionById(sessionId);
+    if (!sess) return res.status(404).json({ error: 'Live session not found.' });
+
+    const check = await assertLecturerOwnsCourse(req.authUser!, sess.courseId);
+    if (!check.ok) return res.status(check.status).json({ error: check.error });
+
+    const result = await liveSessionsRepo.releaseLiveSessionResultsRecord(sessionId, {
+      actorId: req.authUser!.id,
+      actorName: req.authUser!.name,
+      actorRole: req.authUser!.role,
+      courseId: sess.courseId,
+      sessionTitle: sess.title,
+    });
+    if (!result) return res.status(404).json({ error: 'Live session not found.' });
+    if ('error' in result) {
+      return res.status(409).json({
+        code: result.error,
+        error: 'End the live class before releasing results.',
+      });
+    }
+    res.json({
+      sessionId,
+      resultsReleasedAt: result.resultsReleasedAt,
+      alreadyReleased: result.alreadyReleased,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.post('/api/live-sessions/:sessionId/attendance', requireAuth, requireDosen, async (req: AuthedRequest, res, next) => {
+  try {
+    const sessionId = String(req.params.sessionId);
+    const sess = await liveSessionsRepo.findLiveSessionById(sessionId);
+    if (!sess) return res.status(404).json({ error: 'Live session not found.' });
+
+    const check = await assertLecturerOwnsCourse(req.authUser!, sess.courseId);
+    if (!check.ok) return res.status(check.status).json({ error: check.error });
+
+    if (!isPlainObject(req.body)) {
+      return res.status(400).json({ error: 'Request body must be a JSON object.' });
+    }
+    const { studentId, studentIds, status } = req.body as {
+      studentId?: unknown;
+      studentIds?: unknown;
+      status?: unknown;
+    };
+    const validStatuses = new Set(['present', 'late', 'absent', 'excused']);
+    if (typeof status !== 'string' || !validStatuses.has(status)) {
+      return res.status(400).json({ error: 'Valid attendance status (present|late|absent|excused) is required.' });
+    }
+
+    let targets: string[] = [];
+    if (Array.isArray(studentIds)) {
+      targets = studentIds
+        .filter((id): id is string => typeof id === 'string' && id.trim().length > 0)
+        .map((id) => id.trim());
+    } else if (typeof studentId === 'string' && studentId.trim().length > 0) {
+      targets = [studentId.trim()];
+    }
+
+    if (targets.length === 0) {
+      return res.status(400).json({ error: 'At least one studentId is required.' });
+    }
+
+    const enrolledIds = new Set(
+      await enrollmentsRepo.listActiveEnrolledStudentIdsForCourse(sess.courseId)
+    );
+    const invalidStudentIds = targets.filter((id) => !enrolledIds.has(id));
+    if (invalidStudentIds.length > 0) {
+      return res.status(400).json({
+        code: 'not_enrolled',
+        error: 'Only students actively enrolled in this course can be marked for attendance.',
+        invalidStudentIds,
+      });
+    }
+
+    const attendance = await enrollmentsRepo.upsertLiveSessionAttendance({
+      courseId: sess.courseId,
+      title: sess.title,
+      date: sess.scheduledDate,
+      studentIds: targets,
+      status: status as AttendanceStatus,
+      overwriteExisting: true,
+    });
+    res.json({ sessionId, attendance });
   } catch (err) {
     next(err);
   }
@@ -2454,13 +2620,40 @@ app.post('/api/live-sessions/:sessionId/check-in', requireAuth, async (req: Auth
     const check = await assertUserCanAccessCourse(req.authUser!, sess.courseId);
     if (!check.ok) return res.status(check.status).json({ error: check.error });
 
+    if (sess.status === 'cancelled') {
+      return res.status(409).json({ code: 'cancelled', error: 'Kelas ini telah dibatalkan.' });
+    }
+
     const existingAttempt = await liveSessionsRepo.findLiveAttemptRecord(sessionId, req.authUser!.id);
     if (!existingAttempt && liveSessionsRepo.liveCheckInClosed(sess)) {
       return res.status(403).json({ code: 'closed', error: 'Waktu check-in sudah ditutup. Hubungi dosen jika Anda belum sempat masuk.' });
     }
-    if (existingAttempt && liveSessionsRepo.liveSessionEnded(sess)) return res.status(403).json({ code: 'closed', error: 'Kelas sudah berakhir.' });
+    if (existingAttempt && (sess.status === 'completed' || liveSessionsRepo.liveSessionEnded(sess))) {
+      return res.status(403).json({ code: 'closed', error: 'Kelas sudah berakhir.' });
+    }
     const attempt = await liveSessionsRepo.checkInLiveAttemptRecord(sessionId, req.authUser!.id);
-    res.json({ sessionId, attempt });
+
+    // Auto-record attendance (present, or late if checked in after scheduled start time)
+    const startsAt = parseLiveStart(sess.scheduledDate, sess.startTime);
+    const checkedMs = Date.parse(attempt.checkedInAt);
+    const autoStatus: AttendanceStatus =
+      startsAt && Number.isFinite(checkedMs) && checkedMs > startsAt.getTime() ? 'late' : 'present';
+    const attendance = await enrollmentsRepo.upsertLiveSessionAttendance({
+      courseId: sess.courseId,
+      title: sess.title,
+      date: sess.scheduledDate,
+      studentIds: [req.authUser!.id],
+      status: autoStatus,
+      overwriteExisting: false,
+    });
+
+    const released =
+      sess.status === 'completed' && Boolean(sess.resultsReleasedAt) && Boolean(attempt.submittedAt);
+    res.json({
+      sessionId,
+      attempt: liveSessionsRepo.sanitizeLiveAttemptForStudent(attempt, released),
+      attendanceStatus: attendance.records[req.authUser!.id] ?? autoStatus,
+    });
   } catch (err) {
     next(err);
   }
@@ -2478,10 +2671,16 @@ app.post('/api/live-sessions/:sessionId/answer', requireAuth, async (req: Authed
     const check = await assertUserCanAccessCourse(req.authUser!, sess.courseId);
     if (!check.ok) return res.status(check.status).json({ error: check.error });
 
+    if (sess.status === 'cancelled') {
+      return res.status(409).json({ code: 'cancelled', error: 'Kelas ini telah dibatalkan.' });
+    }
+
     const currentAttempt = await liveSessionsRepo.findLiveAttemptRecord(sessionId, req.authUser!.id);
     if (!currentAttempt) return res.status(403).json({ code: 'not_joined', error: 'Check in before saving answers.' });
     if (currentAttempt.submittedAt) return res.status(409).json({ code: 'final', error: 'Jawaban sudah dikumpulkan.' });
-    if (liveSessionsRepo.liveSessionEnded(sess)) return res.status(403).json({ code: 'closed', error: 'Kelas sudah berakhir.' });
+    if (sess.status === 'completed' || liveSessionsRepo.liveSessionEnded(sess)) {
+      return res.status(403).json({ code: 'closed', error: 'Kelas sudah berakhir.' });
+    }
     const body = req.body as { elementId?: string; value?: unknown; answers?: Record<string, unknown>; baseRevision?: number };
     const patch = body.answers && typeof body.answers === 'object' && !Array.isArray(body.answers) ? body.answers : body.elementId ? { [body.elementId]: body.value } : null;
     if (!patch || !Object.keys(patch).length) return res.status(400).json({ error: 'An answer is required.' });
@@ -2496,7 +2695,10 @@ app.post('/api/live-sessions/:sessionId/answer', requireAuth, async (req: Authed
     );
     if (result.final) return res.status(409).json({ code: 'final', error: 'Jawaban sudah dikumpulkan.' });
     if (result.conflict) return res.status(409).json({ code: 'conflict', error: 'Jawaban berubah di tab lain. Periksa kedua versi.', currentAnswers: result.conflict.current, currentRevision: result.conflict.revision, submittedAnswers: patch, submittedRevision: body.baseRevision });
-    res.json({ sessionId, attempt: result.attempt });
+    res.json({
+      sessionId,
+      attempt: liveSessionsRepo.sanitizeLiveAttemptForStudent(result.attempt, false),
+    });
   } catch (err) {
     next(err);
   }
@@ -2514,16 +2716,26 @@ app.post('/api/live-sessions/:sessionId/submit', requireAuth, async (req: Authed
     const check = await assertUserCanAccessCourse(req.authUser!, sess.courseId);
     if (!check.ok) return res.status(check.status).json({ error: check.error });
 
+    if (sess.status === 'cancelled') {
+      return res.status(409).json({ code: 'cancelled', error: 'Kelas ini telah dibatalkan.' });
+    }
+
     const currentAttempt = await liveSessionsRepo.findLiveAttemptRecord(sessionId, req.authUser!.id);
     if (!currentAttempt) return res.status(400).json({ code: 'not_joined', error: 'Check in before submitting.' });
-    if (liveSessionsRepo.liveSessionEnded(sess)) return res.status(403).json({ code: 'closed', error: 'Kelas sudah berakhir.' });
+    if (sess.status === 'completed' || liveSessionsRepo.liveSessionEnded(sess)) {
+      return res.status(403).json({ code: 'closed', error: 'Kelas sudah berakhir.' });
+    }
     const issue = liveAnswerIssue((sess.elements as ActivityElement[]) ?? [], currentAttempt.answers);
     if (issue === 'too_long') return res.status(400).json({ code: 'too_long', error: 'Jawaban terlalu panjang. Maksimal 20.000 karakter.' });
     if (issue === 'incomplete') return res.status(400).json({ code: 'incomplete', error: 'Lengkapi semua jawaban wajib sebelum mengumpulkan.' });
     const attempt = await liveSessionsRepo.submitLiveAttemptRecord(sessionId, req.authUser!.id);
     if (!attempt) return res.status(400).json({ error: 'Check in before submitting.' });
     if ('issue' in attempt) return res.status(400).json({ code: attempt.issue, error: attempt.issue === 'incomplete' ? 'Lengkapi semua jawaban wajib sebelum mengumpulkan.' : 'Jawaban terlalu panjang. Maksimal 20.000 karakter.' });
-    res.json({ sessionId, attempt });
+    const released = sess.status === 'completed' && Boolean(sess.resultsReleasedAt);
+    res.json({
+      sessionId,
+      attempt: liveSessionsRepo.sanitizeLiveAttemptForStudent(attempt, released),
+    });
   } catch (err) {
     next(err);
   }

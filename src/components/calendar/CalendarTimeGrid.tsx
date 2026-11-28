@@ -417,7 +417,10 @@ export const CalendarTimeGrid: React.FC<CalendarTimeGridProps> = ({
                                   </span>
                                   <span
                                     className={`text-[11px] font-semibold text-[var(--text-ink)] truncate ${
-                                      event.completed ? 'line-through opacity-60' : ''
+                                      event.completed ||
+                                      (event.kind === 'live_class' && event.status === 'cancelled')
+                                        ? 'line-through opacity-60'
+                                        : ''
                                     }`}
                                   >
                                     {event.title}
@@ -434,7 +437,10 @@ export const CalendarTimeGrid: React.FC<CalendarTimeGridProps> = ({
                                     )}
                                     <span
                                       className={`text-[11.5px] font-semibold text-[var(--text-ink)] truncate leading-snug ${
-                                        event.completed ? 'line-through opacity-60' : ''
+                                        event.completed ||
+                                        (event.kind === 'live_class' && event.status === 'cancelled')
+                                          ? 'line-through opacity-60'
+                                          : ''
                                       }`}
                                     >
                                       {event.title}
@@ -442,7 +448,11 @@ export const CalendarTimeGrid: React.FC<CalendarTimeGridProps> = ({
                                   </div>
                                   <span className="text-[10.5px] font-mono-tabular text-[var(--text-ink-2)] truncate leading-tight mt-0.5">
                                     {event.startTimeLabel}–{event.endTimeLabel}
-                                    {event.location ? ` · ${event.location}` : ''}
+                                    {event.kind === 'live_class' && event.status === 'cancelled'
+                                      ? ` · ${lang === 'en' ? 'Cancelled' : 'Dibatalkan'}`
+                                      : event.location
+                                      ? ` · ${event.location}`
+                                      : ''}
                                   </span>
                                 </div>
                               )}

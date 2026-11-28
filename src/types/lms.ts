@@ -172,6 +172,7 @@ export interface LiveStudentAttempt {
   answers: Record<string, unknown>; // elementId -> answer value
   feedback?: string;
   score?: number;
+  gradedAt?: string;
   revision?: number;
 }
 
@@ -187,7 +188,8 @@ export interface LiveClassSession {
   endsAt?: string;
   serverNow?: string;
   classWindowOpen?: boolean;
-  status: 'draft' | 'scheduled' | 'live' | 'completed';
+  status: 'draft' | 'scheduled' | 'live' | 'completed' | 'cancelled';
+  resultsReleasedAt?: string | null;
   elements: ActivityElement[];
   versions: ActivityVersion[];
   revision?: number;

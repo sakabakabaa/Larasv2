@@ -199,11 +199,19 @@ export const CalendarAgendaView: React.FC<CalendarAgendaViewProps> = ({
                                   )}
                                   <span
                                     className={`text-[13.5px] font-semibold text-[var(--text-ink)] truncate transition-opacity ${
-                                      ev.completed ? 'line-through opacity-60' : ''
+                                      ev.completed ||
+                                      (ev.kind === 'live_class' && ev.status === 'cancelled')
+                                        ? 'line-through opacity-60'
+                                        : ''
                                     }`}
                                   >
                                     {ev.title}
                                   </span>
+                                  {ev.kind === 'live_class' && ev.status === 'cancelled' && (
+                                    <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-[var(--semantic-danger-tint)] text-[var(--semantic-danger)] border border-[var(--semantic-danger)]/30 shrink-0">
+                                      {t('courseLive.status.cancelled')}
+                                    </span>
+                                  )}
                                 </div>
                                 <p className="text-[12px] text-[var(--text-ink-3)] truncate mt-0.5">
                                   {metaParts.join(' · ')}

@@ -14,6 +14,13 @@ export function createRealLiveClassApi(): LiveClassApi {
         return paginateArray(sessions, params);
       });
     },
+    get(sessionId) {
+      return safeApiCall(() =>
+        rawApiRequest<any>(`/api/live-sessions/${encodeURIComponent(sessionId)}`, {
+          method: 'GET',
+        })
+      );
+    },
     create(courseId, input, requestId) {
       return safeApiCall(async () => {
         const res = await rawApiRequest<any>(
@@ -49,6 +56,26 @@ export function createRealLiveClassApi(): LiveClassApi {
         const res = await rawApiRequest<any>(
           `/api/live-sessions/${encodeURIComponent(sessionId)}/publish`,
           { method: 'POST', body: { status }, requestId }
+        );
+        swrCache.invalidate('workspace');
+        return res;
+      });
+    },
+    releaseResults(sessionId, requestId) {
+      return safeApiCall(async () => {
+        const res = await rawApiRequest<any>(
+          `/api/live-sessions/${encodeURIComponent(sessionId)}/release-results`,
+          { method: 'POST', requestId }
+        );
+        swrCache.invalidate('workspace');
+        return res;
+      });
+    },
+    setAttendance(sessionId, payload, requestId) {
+      return safeApiCall(async () => {
+        const res = await rawApiRequest<any>(
+          `/api/live-sessions/${encodeURIComponent(sessionId)}/attendance`,
+          { method: 'POST', body: payload, requestId }
         );
         swrCache.invalidate('workspace');
         return res;

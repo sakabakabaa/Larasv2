@@ -19,6 +19,8 @@ interface StudentKegiatanDrawerProps {
   totalRequired: number;
   remainingRequired: number;
   isSubmitted: boolean;
+  isOffline?: boolean;
+  sessionClosed?: boolean;
   submitting: boolean;
   overLengthBlocked: boolean;
   onSubmitAll: () => void;
@@ -38,6 +40,8 @@ export const StudentKegiatanDrawer: React.FC<StudentKegiatanDrawerProps> = ({
   totalRequired,
   remainingRequired,
   isSubmitted,
+  isOffline = false,
+  sessionClosed = false,
   submitting,
   overLengthBlocked,
   onSubmitAll,
@@ -45,11 +49,15 @@ export const StudentKegiatanDrawer: React.FC<StudentKegiatanDrawerProps> = ({
   const { t } = useI18n();
 
   const submitDisabled =
-    isSubmitted || submitting || overLengthBlocked || remainingRequired > 0;
+    isSubmitted || submitting || isOffline || sessionClosed || overLengthBlocked || remainingRequired > 0;
 
   let submitDisabledReason = '';
   if (isSubmitted) {
     submitDisabledReason = t('liveClass.drawer.submitDisabledAlready');
+  } else if (isOffline) {
+    submitDisabledReason = t('liveClass.banner.offlineSubmitDisabled');
+  } else if (sessionClosed) {
+    submitDisabledReason = t('liveClass.closedBannerFallback');
   } else if (overLengthBlocked) {
     submitDisabledReason = t('liveClass.drawer.submitDisabledOverLength');
   } else if (remainingRequired > 0) {

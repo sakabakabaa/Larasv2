@@ -294,6 +294,12 @@ export async function runOneTimeSeedIfEnabled(): Promise<{ seeded: boolean; reas
         joinWindowOpen: sess.joinWindowOpen,
         joinUntil: new Date((Number.isNaN(start.getTime()) ? Date.now() : start.getTime()) + 15 * 60_000),
         status: sess.status,
+        resultsReleasedAt:
+          sess.resultsReleasedAt != null
+            ? new Date(sess.resultsReleasedAt)
+            : sess.status === 'completed'
+              ? new Date()
+              : null,
         elements: sess.elements,
         versions: sess.versions,
       });
@@ -311,6 +317,7 @@ export async function runOneTimeSeedIfEnabled(): Promise<{ seeded: boolean; reas
             revision: a.revision ?? 0,
             feedback: a.feedback ?? null,
             score: a.score ?? null,
+            gradedAt: a.gradedAt ? new Date(a.gradedAt) : a.feedback ? new Date() : null,
           }))
         );
       }

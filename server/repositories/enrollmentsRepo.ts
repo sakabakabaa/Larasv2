@@ -930,3 +930,123 @@ export async function upsertAttendanceStatus(
       set: { status, updatedAt: now },
     });
 }
+
+export async function listActiveEnrolledStudentIdsForCourse(courseId: string): Promise<string[]> {
+  const db = getDb();
+  const rows = await db
+    .select({ studentId: enrollments.studentId })
+    .from(enrollments)
+    .where(and(eq(enrollments.courseId, courseId), eq(enrollments.status, 'active')));
+  return rows.map((r) => r.studentId);
+}
+
+export async function findAttendanceSessionForCourseDate(courseId: string, date: string) {
+  const db = getDb();
+  const [sess] = await db
+    .select()
+    .from(attendanceSessions)
+    .where(and(eq(attendanceSessions.courseId, courseId), eq(attendanceSessions.date, date)))
+    .orderBy(asc(attendanceSessions.createdAt))
+    .limit(1);
+  if (!sess) return null;
+
+  const recRows = await db
+    .select()
+    .from(attendanceRecords)
+    .where(eq(attendanceRecords.sessionId, sess.id));
+
+  const records: Record<string, 'present' | 'late' | 'absent' | 'excused'> = {};
+  for (const r of recRows) {
+    records[r.studentId] = r.status as 'present' | 'late' | 'absent' | 'excused';
+  }
+  return {
+    id: sess.id,
+    courseId: sess.courseId,
+    title: sess.title,
+    date: sess.date,
+    records,
+  };
+}
+
+export async function upsertLiveSessionAttendance(params: {
+  courseId: string;
+  title: string;
+  date: string;
+  studentIds: string[];
+  status: 'present' | 'late' | 'absent' | 'excused';
+  overwriteExisting?: boolean;
+}) {
+  const db = getDb();
+  const now = new Date();
+  const uniqueStudentIds = Array.from(new Set(params.studentIds.filter(Boolean)));
+  const overwrite = params.overwriteExisting !== false;
+
+  return await db.transaction(async (tx) => {
+    await tx.execute(
+      sql`SELECT pg_advisory_xact_lock(hashtext(${`att:${params.courseId}:${params.date}`}))`
+    );
+
+    let [sess] = await tx
+      .select()
+      .from(attendanceSessions)
+      .where(and(eq(attendanceSessions.courseId, params.courseId), eq(attendanceSessions.date, params.date)))
+      .orderBy(asc(attendanceSessions.createdAt))
+      .limit(1);
+
+    if (!sess) {
+      const id = `att-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      const [inserted] = await tx
+        .insert(attendanceSessions)
+        .values({
+          id,
+          courseId: params.courseId,
+          title: params.title,
+          date: params.date,
+          createdAt: now,
+          updatedAt: now,
+        })
+        .returning();
+      sess = inserted;
+    }
+
+    for (const studentId of uniqueStudentIds) {
+      const insertQuery = tx.insert(attendanceRecords).values({
+        id: `ar-${sess.id}-${studentId}`,
+        sessionId: sess.id,
+        studentId,
+        status: params.status,
+        createdAt: now,
+        updatedAt: now,
+      });
+
+      if (overwrite) {
+        await insertQuery.onConflictDoUpdate({
+          target: [attendanceRecords.sessionId, attendanceRecords.studentId],
+          set: { status: params.status, updatedAt: now },
+        });
+      } else {
+        await insertQuery.onConflictDoNothing({
+          target: [attendanceRecords.sessionId, attendanceRecords.studentId],
+        });
+      }
+    }
+
+    const recRows = await tx
+      .select()
+      .from(attendanceRecords)
+      .where(eq(attendanceRecords.sessionId, sess.id));
+
+    const records: Record<string, 'present' | 'late' | 'absent' | 'excused'> = {};
+    for (const r of recRows) {
+      records[r.studentId] = r.status as 'present' | 'late' | 'absent' | 'excused';
+    }
+
+    return {
+      id: sess.id,
+      courseId: sess.courseId,
+      title: sess.title,
+      date: sess.date,
+      records,
+    };
+  });
+}

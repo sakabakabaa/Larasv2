@@ -12,6 +12,93 @@ import { liveAnswerIssue } from '../../src/utils/answerCompleteness.ts';
 import { parseLiveStart } from '../liveClassTime.ts';
 import { appendAudit } from './auditRepo.ts';
 
+export function sanitizeLiveAttemptForStudent(
+  attempt: LiveStudentAttempt,
+  released: boolean
+): LiveStudentAttempt {
+  if (released) return attempt;
+  const { score: _score, feedback: _feedback, gradedAt: _gradedAt, ...rest } = attempt;
+  return rest;
+}
+
+export function sanitizeActivityElementForStudent(element: ActivityElement): ActivityElement {
+  const {
+    correctOptionIndex: _correctOptionIndex,
+    answerKeyText: _answerKeyText,
+    gapAnswers: _gapAnswers,
+    explanation: _explanation,
+    ...rest
+  } = element;
+
+  if (rest.type === 'pair_match' && Array.isArray(rest.pairs) && rest.pairs.length > 0) {
+    const originalRights = rest.pairs.map((p) => p.right);
+    const sortedRights = [...originalRights].sort((a, b) => a.localeCompare(b));
+    const decoupledRights =
+      sortedRights.length > 1 && sortedRights.every((r, idx) => r === originalRights[idx])
+        ? [...sortedRights.slice(1), sortedRights[0]]
+        : sortedRights;
+    return {
+      ...rest,
+      pairs: rest.pairs.map((p, idx) => ({ left: p.left, right: decoupledRights[idx] })),
+    };
+  }
+
+  return rest;
+}
+
+export function sanitizeLiveSessionForStudent(session: LiveClassSession): LiveClassSession {
+  const sessionReleased = session.status === 'completed' && Boolean(session.resultsReleasedAt);
+  const sanitizedAttempts: Record<string, LiveStudentAttempt> = {};
+  let hasSubmittedAttempt = false;
+  for (const [sid, att] of Object.entries(session.attempts)) {
+    if (att.submittedAt) hasSubmittedAttempt = true;
+    sanitizedAttempts[sid] = sanitizeLiveAttemptForStudent(
+      att,
+      sessionReleased && Boolean(att.submittedAt)
+    );
+  }
+  const revealAnswers = sessionReleased && hasSubmittedAttempt;
+  return {
+    ...session,
+    versions: [],
+    elements: revealAnswers ? session.elements : session.elements.map(sanitizeActivityElementForStudent),
+    attempts: sanitizedAttempts,
+  };
+}
+
+function formatLiveSessionRow(
+  s: typeof liveSessions.$inferSelect,
+  attempts: Record<string, LiveStudentAttempt>,
+  now: Date
+): LiveClassSession {
+  const startsAt = parseLiveStart(s.scheduledDate, s.startTime) ?? s.createdAt;
+  const isCancelled = s.status === 'cancelled';
+  return {
+    id: s.id,
+    courseId: s.courseId,
+    title: s.title,
+    scheduledDate: s.scheduledDate,
+    startTime: s.startTime,
+    joinWindowLabel: s.joinWindowLabel,
+    joinUntil: s.joinUntil.toISOString(),
+    endsAt: s.endsAt.toISOString(),
+    serverNow: now.toISOString(),
+    classWindowOpen: !isCancelled && s.status !== 'completed' && now >= startsAt && now < s.endsAt,
+    joinWindowOpen:
+      !isCancelled &&
+      s.status === 'live' &&
+      now >= new Date(startsAt.getTime() - 15 * 60_000) &&
+      now <= s.joinUntil &&
+      now < s.endsAt,
+    status: s.status as LiveClassSession['status'],
+    resultsReleasedAt: s.resultsReleasedAt ? s.resultsReleasedAt.toISOString() : null,
+    elements: (s.elements as ActivityElement[]) ?? [],
+    versions: (s.versions as ActivityVersion[]) ?? [],
+    revision: s.updatedAt.getTime(),
+    attempts,
+  };
+}
+
 export async function listLiveSessionsForCourses(
   courseIds: string[],
   options?: { studentId?: string }
@@ -42,39 +129,43 @@ export async function listLiveSessionsForCourses(
   const now = new Date();
   for (const a of attRows) {
     if (!attBySession[a.sessionId]) attBySession[a.sessionId] = {};
-    attBySession[a.sessionId][a.studentId] = {
-      studentId: a.studentId,
-      checkedInAt: a.checkedInAt,
-      submittedAt: a.submittedAt ?? undefined,
-      lastSavedAt: a.lastSavedAt,
-      answers: (a.answers as Record<string, unknown>) ?? {},
-      feedback: a.feedback ?? undefined,
-      score: a.score ?? undefined,
-      revision: a.revision,
-    };
+    attBySession[a.sessionId][a.studentId] = mapAttempt(a);
   }
 
   return sessRows.map((s) => {
-    const startsAt = parseLiveStart(s.scheduledDate, s.startTime) ?? s.createdAt;
-    return {
-    id: s.id,
-    courseId: s.courseId,
-    title: s.title,
-    scheduledDate: s.scheduledDate,
-    startTime: s.startTime,
-    joinWindowLabel: s.joinWindowLabel,
-    joinUntil: s.joinUntil.toISOString(),
-    endsAt: s.endsAt.toISOString(),
-    serverNow: now.toISOString(),
-    classWindowOpen: now >= startsAt && now < s.endsAt,
-    joinWindowOpen: s.status === 'live' && now >= new Date(startsAt.getTime() - 15 * 60_000) && now <= s.joinUntil && now < s.endsAt,
-    status: s.status as LiveClassSession['status'],
-    elements: (s.elements as ActivityElement[]) ?? [],
-    versions: (s.versions as ActivityVersion[]) ?? [],
-    revision: s.updatedAt.getTime(),
-    attempts: attBySession[s.id] ?? {},
-    };
+    const formatted = formatLiveSessionRow(s, attBySession[s.id] ?? {}, now);
+    return options?.studentId ? sanitizeLiveSessionForStudent(formatted) : formatted;
   });
+}
+
+export async function getLiveSessionByIdFormatted(
+  sessionId: string,
+  options?: { studentId?: string }
+): Promise<LiveClassSession | null> {
+  const db = getDb();
+  const [row] = await db
+    .select()
+    .from(liveSessions)
+    .where(eq(liveSessions.id, sessionId))
+    .limit(1);
+  if (!row) return null;
+
+  const attRows = options?.studentId
+    ? await db
+        .select()
+        .from(liveAttempts)
+        .where(
+          and(eq(liveAttempts.sessionId, sessionId), eq(liveAttempts.studentId, options.studentId))
+        )
+    : await db.select().from(liveAttempts).where(eq(liveAttempts.sessionId, sessionId));
+
+  const attempts: Record<string, LiveStudentAttempt> = {};
+  for (const a of attRows) {
+    attempts[a.studentId] = mapAttempt(a);
+  }
+
+  const formatted = formatLiveSessionRow(row, attempts, new Date());
+  return options?.studentId ? sanitizeLiveSessionForStudent(formatted) : formatted;
 }
 
 export async function findLiveSessionById(sessionId: string) {
@@ -404,7 +495,17 @@ export async function saveLiveAnswerRecord(
 }
 
 function mapAttempt(row: typeof liveAttempts.$inferSelect): LiveStudentAttempt {
-  return { studentId: row.studentId, checkedInAt: row.checkedInAt, submittedAt: row.submittedAt ?? undefined, lastSavedAt: row.lastSavedAt, answers: (row.answers as Record<string, unknown>) ?? {}, feedback: row.feedback ?? undefined, score: row.score ?? undefined, revision: row.revision };
+  return {
+    studentId: row.studentId,
+    checkedInAt: row.checkedInAt,
+    submittedAt: row.submittedAt ?? undefined,
+    lastSavedAt: row.lastSavedAt,
+    answers: (row.answers as Record<string, unknown>) ?? {},
+    feedback: row.feedback ?? undefined,
+    score: row.score ?? undefined,
+    gradedAt: row.gradedAt ? row.gradedAt.toISOString() : undefined,
+    revision: row.revision,
+  };
 }
 
 export async function submitLiveAttemptRecord(
@@ -454,16 +555,7 @@ export async function submitLiveAttemptRecord(
       .where(eq(liveAttempts.id, att.id))
       .returning();
 
-    return {
-      studentId: updated.studentId,
-      checkedInAt: updated.checkedInAt,
-      submittedAt: updated.submittedAt ?? undefined,
-      lastSavedAt: updated.lastSavedAt,
-      answers,
-      feedback: updated.feedback ?? undefined,
-      score: updated.score ?? undefined,
-      revision: updated.revision,
-    };
+    return mapAttempt(updated);
   });
 }
 
@@ -482,10 +574,11 @@ export async function gradeLiveAttemptRecord(
   }
 ): Promise<LiveStudentAttempt | null> {
   const db = getDb();
+  const now = new Date();
   return await db.transaction(async (tx) => {
     const [updated] = await tx
       .update(liveAttempts)
-      .set({ score, feedback, updatedAt: new Date() })
+      .set({ score, feedback, gradedAt: now, updatedAt: now })
       .where(and(eq(liveAttempts.sessionId, sessionId), eq(liveAttempts.studentId, studentId)))
       .returning();
 
@@ -508,15 +601,67 @@ export async function gradeLiveAttemptRecord(
       );
     }
 
+    return mapAttempt(updated);
+  });
+}
+
+export async function releaseLiveSessionResultsRecord(
+  sessionId: string,
+  audit?: {
+    actorId: string;
+    actorName: string;
+    actorRole?: string;
+    courseId: string;
+    sessionTitle: string;
+  }
+): Promise<
+  | null
+  | { error: 'not_completed' }
+  | { resultsReleasedAt: string; alreadyReleased: boolean }
+> {
+  const db = getDb();
+  const now = new Date();
+  return await db.transaction(async (tx) => {
+    const [existing] = await tx
+      .select()
+      .from(liveSessions)
+      .where(eq(liveSessions.id, sessionId))
+      .for('update');
+    if (!existing) return null;
+    if (existing.status !== 'completed') return { error: 'not_completed' as const };
+    if (existing.resultsReleasedAt) {
+      return {
+        resultsReleasedAt: existing.resultsReleasedAt.toISOString(),
+        alreadyReleased: true,
+      };
+    }
+
+    const [updated] = await tx
+      .update(liveSessions)
+      .set({ resultsReleasedAt: now, updatedAt: now })
+      .where(eq(liveSessions.id, sessionId))
+      .returning();
+
+    if (audit) {
+      await appendAudit(
+        {
+          category: 'grades',
+          actorId: audit.actorId,
+          actorName: audit.actorName,
+          actorRole: audit.actorRole ?? 'dosen',
+          action: 'Released Live Class Results',
+          target: audit.sessionTitle,
+          targetId: sessionId,
+          courseId: audit.courseId,
+          details: 'Lecturer explicitly released live class results to students.',
+        },
+        tx
+      );
+    }
+
     return {
-      studentId: updated.studentId,
-      checkedInAt: updated.checkedInAt,
-      submittedAt: updated.submittedAt ?? undefined,
-      lastSavedAt: updated.lastSavedAt,
-      answers: (updated.answers as Record<string, unknown>) ?? {},
-      feedback: updated.feedback ?? undefined,
-      score: updated.score ?? undefined,
-      revision: updated.revision,
+      resultsReleasedAt: (updated?.resultsReleasedAt ?? now).toISOString(),
+      alreadyReleased: false,
     };
   });
 }

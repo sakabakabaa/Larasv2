@@ -76,6 +76,39 @@ function getDisplayRightItems(pairs: { left: string; right: string }[]): string[
   return [...rights.slice(1), rights[0]];
 }
 
+const PAIR_PALETTE = [
+  {
+    stroke: '#2563eb',
+    card: 'bg-blue-500/10 border-blue-500/55 text-[var(--text-ink)]',
+    badge: 'bg-blue-600 text-white border-blue-600',
+  },
+  {
+    stroke: '#059669',
+    card: 'bg-emerald-500/10 border-emerald-500/55 text-[var(--text-ink)]',
+    badge: 'bg-emerald-600 text-white border-emerald-600',
+  },
+  {
+    stroke: '#7c3aed',
+    card: 'bg-violet-500/10 border-violet-500/55 text-[var(--text-ink)]',
+    badge: 'bg-violet-600 text-white border-violet-600',
+  },
+  {
+    stroke: '#d97706',
+    card: 'bg-amber-500/10 border-amber-500/55 text-[var(--text-ink)]',
+    badge: 'bg-amber-600 text-white border-amber-600',
+  },
+  {
+    stroke: '#e11d48',
+    card: 'bg-rose-500/10 border-rose-500/55 text-[var(--text-ink)]',
+    badge: 'bg-rose-600 text-white border-rose-600',
+  },
+  {
+    stroke: '#0891b2',
+    card: 'bg-cyan-500/10 border-cyan-500/55 text-[var(--text-ink)]',
+    badge: 'bg-cyan-600 text-white border-cyan-600',
+  },
+];
+
 interface DesktopPairMatchProps {
   pairs: { left: string; right: string }[];
   rightItems: string[];
@@ -95,8 +128,9 @@ const PairMatchInteractive: React.FC<DesktopPairMatchProps> = ({
 }) => {
   const { t } = useI18n();
   const [selectedLeft, setSelectedLeft] = useState<string | null>(null);
+  const [selectedRight, setSelectedRight] = useState<string | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
-  const leftRefs = useRef<Record<string, HTMLButtonElement | null>>({});
+  const leftRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const rightRefs = useRef<Record<string, HTMLButtonElement | null>>({});
   const [coords, setCoords] = useState<{
     height: number;
@@ -113,9 +147,9 @@ const PairMatchInteractive: React.FC<DesktopPairMatchProps> = ({
     const leftY: Record<string, number> = {};
     const rightY: Record<string, number> = {};
     for (const p of pairs) {
-      const btn = leftRefs.current[p.left];
-      if (btn) {
-        const r = btn.getBoundingClientRect();
+      const node = leftRefs.current[p.left];
+      if (node) {
+        const r = node.getBoundingClientRect();
         leftY[p.left] = r.top - containerRect.top + r.height / 2;
       }
     }
@@ -130,28 +164,52 @@ const PairMatchInteractive: React.FC<DesktopPairMatchProps> = ({
   };
 
   useEffect(() => {
-    recomputeCoords();
+    const rafId = window.requestAnimationFrame(() => recomputeCoords());
+    const onResize = () => recomputeCoords();
+    window.addEventListener('resize', onResize);
     const container = containerRef.current;
-    if (!container || typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(() => recomputeCoords());
-    observer.observe(container);
-    return () => observer.disconnect();
-  }, [pairs, rightItems, answers, selectedLeft]);
+    const observer =
+      container && typeof ResizeObserver !== 'undefined'
+        ? new ResizeObserver(() => recomputeCoords())
+        : null;
+    if (container && observer) observer.observe(container);
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      window.removeEventListener('resize', onResize);
+      observer?.disconnect();
+    };
+  }, [pairs, rightItems, answers, selectedLeft, selectedRight]);
+
+  const assignPair = (leftText: string, rightText: string) => {
+    if (disabled || !onChange) return;
+    const next: Record<string, string> = {};
+    for (const [k, v] of Object.entries(answers)) {
+      if (v !== rightText && k !== leftText) next[k] = v;
+    }
+    next[leftText] = rightText;
+    onChange(next);
+    setSelectedLeft(null);
+    setSelectedRight(null);
+  };
 
   const handleSelectLeft = (leftText: string) => {
     if (disabled) return;
+    if (selectedRight) {
+      assignPair(leftText, selectedRight);
+      return;
+    }
+    setSelectedRight(null);
     setSelectedLeft((prev) => (prev === leftText ? null : leftText));
   };
 
   const handleSelectRight = (rightText: string) => {
-    if (disabled || !onChange || !selectedLeft) return;
-    const next: Record<string, string> = {};
-    for (const [k, v] of Object.entries(answers)) {
-      if (v !== rightText) next[k] = v;
+    if (disabled) return;
+    if (selectedLeft) {
+      assignPair(selectedLeft, rightText);
+      return;
     }
-    next[selectedLeft] = rightText;
-    onChange(next);
     setSelectedLeft(null);
+    setSelectedRight((prev) => (prev === rightText ? null : rightText));
   };
 
   const handleUnpair = (leftText: string) => {
@@ -170,13 +228,37 @@ const PairMatchInteractive: React.FC<DesktopPairMatchProps> = ({
     return map;
   }, [answers]);
 
+  const leftIndexByText = useMemo(() => {
+    const map: Record<string, number> = {};
+    pairs.forEach((p, i) => {
+      map[p.left] = i;
+    });
+    return map;
+  }, [pairs]);
+
+  const pairedCount = pairs.filter((p) => Boolean(answers[p.left])).length;
+
   return (
-    <div className="space-y-3">
+    <div
+      className="space-y-3"
+      onKeyDown={(e) => {
+        if (e.key === 'Escape' && (selectedLeft || selectedRight)) {
+          e.stopPropagation();
+          setSelectedLeft(null);
+          setSelectedRight(null);
+        }
+      }}
+    >
       {!disabled && (
-        <p className="text-xs text-[var(--text-ink-3)]">{t('liveClass.elements.pairSelectHint')}</p>
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--text-ink-3)]">
+          <p>{t('liveClass.elements.pairSelectHint')}</p>
+          <span className="font-mono-tabular" aria-live="polite">
+            {pairedCount}/{pairs.length}
+          </span>
+        </div>
       )}
 
-      {/* Desktop: Two columns with connecting SVG lines + dashed stub for active selection */}
+      {/* Desktop: Two columns with connecting color-coded SVG lines + dashed stub for active selection */}
       <div
         ref={containerRef}
         className="hidden md:grid grid-cols-[minmax(0,1fr)_96px_minmax(0,1fr)] items-stretch relative"
@@ -186,63 +268,87 @@ const PairMatchInteractive: React.FC<DesktopPairMatchProps> = ({
           {pairs.map((pair, idx) => {
             const isSelected = selectedLeft === pair.left;
             const matchedRight = answers[pair.left];
+            const matchedLetterIdx = matchedRight ? rightItems.indexOf(matchedRight) : -1;
+            const palette = PAIR_PALETTE[idx % PAIR_PALETTE.length];
             const isCorrect = showResults && matchedRight === pair.right;
             const isWrong = showResults && Boolean(matchedRight) && matchedRight !== pair.right;
 
             let cardTone =
               'bg-[var(--bg-canvas)] border-[var(--border-subtle)] text-[var(--text-ink)] hover:border-[var(--border-strong)]';
             if (isCorrect) {
-              cardTone = 'bg-[var(--semantic-success-tint)] border-[var(--semantic-success)]/55 text-[var(--text-ink)]';
+              cardTone =
+                'bg-[var(--semantic-success-tint)] border-[var(--semantic-success)]/55 text-[var(--text-ink)]';
             } else if (isWrong) {
-              cardTone = 'bg-[var(--semantic-danger-tint)] border-[var(--semantic-danger)]/50 text-[var(--text-ink)]';
+              cardTone =
+                'bg-[var(--semantic-danger-tint)] border-[var(--semantic-danger)]/50 text-[var(--text-ink)]';
             } else if (isSelected) {
-              cardTone = 'bg-[var(--bg-surface)] border-[var(--text-ink)] ring-2 ring-[var(--text-ink)]/80 text-[var(--text-ink)]';
+              cardTone =
+                'bg-[var(--bg-surface)] border-[var(--text-ink)] ring-2 ring-[var(--text-ink)]/80 text-[var(--text-ink)]';
             } else if (matchedRight) {
-              cardTone = 'bg-[var(--brand-tint)]/55 border-[var(--brand-action)]/45 text-[var(--text-ink)]';
+              cardTone = palette.card;
+            } else if (selectedRight && !disabled) {
+              cardTone =
+                'bg-[var(--bg-surface)] border-[var(--text-ink)]/40 text-[var(--text-ink)] hover:border-[var(--text-ink)] cursor-pointer';
             }
 
             return (
-              <div key={pair.left} className="relative flex items-center gap-1.5">
+              <div
+                key={pair.left}
+                ref={(node) => {
+                  leftRefs.current[pair.left] = node;
+                }}
+                className={`relative flex items-center rounded-xl border transition-colors ${cardTone}`}
+              >
                 <button
-                  ref={(node) => {
-                    leftRefs.current[pair.left] = node;
-                  }}
                   type="button"
                   disabled={disabled}
+                  aria-pressed={isSelected}
                   onClick={(e) => {
                     e.stopPropagation();
                     handleSelectLeft(pair.left);
                   }}
-                  className={`w-full text-left px-3.5 py-3 rounded-xl border text-sm font-medium transition-colors flex items-center justify-between gap-2 ${cardTone}`}
+                  className="flex-1 min-w-0 text-left px-3.5 py-3 text-sm font-medium flex items-center justify-between gap-2 disabled:cursor-default"
                 >
                   <span className="flex items-center gap-2 min-w-0">
-                    <span className="font-mono-tabular text-xs text-[var(--text-ink-3)] shrink-0">
-                      {idx + 1}.
-                    </span>
-                    <span className="truncate">{pair.left}</span>
-                  </span>
-                  {matchedRight && !disabled && (
                     <span
-                      role="button"
-                      tabIndex={0}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        handleUnpair(pair.left);
-                      }}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter' || e.key === ' ') {
-                          e.preventDefault();
-                          e.stopPropagation();
-                          handleUnpair(pair.left);
-                        }
-                      }}
-                      aria-label={t('liveClass.elements.pairUnpair')}
-                      className="p-0.5 rounded text-[var(--text-ink-3)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface)] shrink-0"
+                      className={`w-5 h-5 rounded-md text-xs font-mono-tabular font-semibold inline-flex items-center justify-center shrink-0 border ${
+                        matchedRight && !showResults
+                          ? palette.badge
+                          : 'bg-[var(--bg-surface-2)] text-[var(--text-ink-2)] border-transparent'
+                      }`}
                     >
-                      <X className="w-3.5 h-3.5" />
+                      {idx + 1}
+                    </span>
+                    <span className="break-words">{pair.left}</span>
+                  </span>
+                  {matchedRight && matchedLetterIdx >= 0 && (
+                    <span
+                      className={`w-5 h-5 rounded-md text-[11px] font-mono-tabular font-semibold inline-flex items-center justify-center shrink-0 border ${
+                        showResults
+                          ? isCorrect
+                            ? 'bg-[var(--semantic-success)] text-white border-[var(--semantic-success)]'
+                            : 'bg-[var(--semantic-danger)] text-white border-[var(--semantic-danger)]'
+                          : palette.badge
+                      }`}
+                    >
+                      {LETTERS[matchedLetterIdx] ?? matchedLetterIdx + 1}
                     </span>
                   )}
                 </button>
+                {matchedRight && !disabled && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handleUnpair(pair.left);
+                    }}
+                    aria-label={t('liveClass.elements.pairUnpair')}
+                    title={t('liveClass.elements.pairUnpair')}
+                    className="mr-2 p-1 rounded-lg text-[var(--text-ink-3)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface)] shrink-0"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
               </div>
             );
           })}
@@ -266,12 +372,13 @@ const PairMatchInteractive: React.FC<DesktopPairMatchProps> = ({
               const fallbackRightY = (rIdx >= 0 ? rIdx : idx) * 58 + 24;
               const y1 = coords.leftY[pair.left] ?? fallbackLeftY;
               const y2 = coords.rightY[matchedRight] ?? fallbackRightY;
+              const palette = PAIR_PALETTE[idx % PAIR_PALETTE.length];
 
               const stroke = showResults
                 ? matchedRight === pair.right
                   ? 'var(--semantic-success)'
                   : 'var(--semantic-danger)'
-                : 'var(--brand-action)';
+                : palette.stroke;
 
               return (
                 <g key={`line-${pair.left}`}>
@@ -279,7 +386,7 @@ const PairMatchInteractive: React.FC<DesktopPairMatchProps> = ({
                     d={`M 4 ${y1} C 42 ${y1}, 54 ${y2}, 92 ${y2}`}
                     fill="none"
                     stroke={stroke}
-                    strokeWidth={2}
+                    strokeWidth={2.25}
                     strokeLinecap="round"
                   />
                   <circle cx={4} cy={y1} r={3.5} fill={stroke} />
@@ -308,6 +415,27 @@ const PairMatchInteractive: React.FC<DesktopPairMatchProps> = ({
                 </g>
               );
             })()}
+
+            {/* Dashed stub for currently selected right item */}
+            {selectedRight && !disabled && (() => {
+              const rIdx = rightItems.indexOf(selectedRight);
+              const y2 = coords.rightY[selectedRight] ?? (rIdx >= 0 ? rIdx * 58 + 24 : 24);
+              return (
+                <g>
+                  <line
+                    x1={92}
+                    y1={y2}
+                    x2={36}
+                    y2={y2}
+                    stroke="var(--text-ink)"
+                    strokeWidth={2}
+                    strokeDasharray="4 4"
+                    strokeLinecap="round"
+                  />
+                  <circle cx={92} cy={y2} r={4} fill="var(--text-ink)" />
+                </g>
+              );
+            })()}
           </svg>
         </div>
 
@@ -315,22 +443,31 @@ const PairMatchInteractive: React.FC<DesktopPairMatchProps> = ({
         <div className="space-y-2.5">
           {rightItems.map((rightText, rIdx) => {
             const linkedLeft = rightToLeft[rightText];
+            const linkedIdx = linkedLeft !== undefined ? leftIndexByText[linkedLeft] : undefined;
+            const palette =
+              linkedIdx !== undefined ? PAIR_PALETTE[linkedIdx % PAIR_PALETTE.length] : null;
+            const isSelected = selectedRight === rightText;
             const letter = LETTERS[rIdx] ?? String(rIdx + 1);
             const expectedPair = pairs.find((p) => p.left === linkedLeft);
             const isCorrect = showResults && Boolean(linkedLeft) && expectedPair?.right === rightText;
             const isWrong = showResults && Boolean(linkedLeft) && expectedPair?.right !== rightText;
 
             let cardTone =
-              'bg-[var(--bg-canvas)] border-[var(--border-subtle)] text-[var(--text-ink-2)]';
+              'bg-[var(--bg-canvas)] border-[var(--border-subtle)] text-[var(--text-ink-2)] hover:border-[var(--border-strong)]';
             if (isCorrect) {
-              cardTone = 'bg-[var(--semantic-success-tint)] border-[var(--semantic-success)]/55 text-[var(--text-ink)]';
+              cardTone =
+                'bg-[var(--semantic-success-tint)] border-[var(--semantic-success)]/55 text-[var(--text-ink)]';
             } else if (isWrong) {
-              cardTone = 'bg-[var(--semantic-danger-tint)] border-[var(--semantic-danger)]/50 text-[var(--text-ink)]';
+              cardTone =
+                'bg-[var(--semantic-danger-tint)] border-[var(--semantic-danger)]/50 text-[var(--text-ink)]';
+            } else if (isSelected) {
+              cardTone =
+                'bg-[var(--bg-surface)] border-[var(--text-ink)] ring-2 ring-[var(--text-ink)]/80 text-[var(--text-ink)]';
             } else if (selectedLeft && !disabled) {
               cardTone =
                 'bg-[var(--bg-surface)] border-[var(--text-ink)]/40 text-[var(--text-ink)] hover:border-[var(--text-ink)] cursor-pointer';
-            } else if (linkedLeft) {
-              cardTone = 'bg-[var(--brand-tint)]/55 border-[var(--brand-action)]/45 text-[var(--text-ink)]';
+            } else if (linkedLeft && palette) {
+              cardTone = palette.card;
             }
 
             return (
@@ -340,14 +477,21 @@ const PairMatchInteractive: React.FC<DesktopPairMatchProps> = ({
                   rightRefs.current[rightText] = node;
                 }}
                 type="button"
-                disabled={disabled || !selectedLeft}
+                disabled={disabled}
+                aria-pressed={isSelected}
                 onClick={(e) => {
                   e.stopPropagation();
                   handleSelectRight(rightText);
                 }}
-                className={`w-full text-left px-3.5 py-3 rounded-xl border text-sm transition-colors flex items-center gap-2.5 ${cardTone}`}
+                className={`w-full text-left px-3.5 py-3 rounded-xl border text-sm transition-colors flex items-center gap-2.5 disabled:cursor-default ${cardTone}`}
               >
-                <span className="w-5 h-5 rounded-md bg-[var(--bg-surface-2)] text-[var(--text-ink-2)] text-xs font-mono-tabular font-semibold inline-flex items-center justify-center shrink-0">
+                <span
+                  className={`w-5 h-5 rounded-md text-xs font-mono-tabular font-semibold inline-flex items-center justify-center shrink-0 border ${
+                    linkedLeft && palette && !showResults
+                      ? palette.badge
+                      : 'bg-[var(--bg-surface-2)] text-[var(--text-ink-2)] border-transparent'
+                  }`}
+                >
                   {letter}
                 </span>
                 <span className="min-w-0 break-words">{rightText}</span>
@@ -357,21 +501,43 @@ const PairMatchInteractive: React.FC<DesktopPairMatchProps> = ({
         </div>
       </div>
 
-      {/* Phone (< md): Lettered choices A, B, C */}
+      {/* Phone (< md): Lettered choices A, B, C with 1-to-1 matching & color-coded badges */}
       <div className="md:hidden space-y-3">
         <div className="p-3 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-subtle)] space-y-1.5">
           <p className="text-[11px] font-semibold uppercase tracking-wide text-[var(--text-ink-3)]">
             {t('liveClass.elements.pairChoicesTitle')}
           </p>
-          <ul className="space-y-1">
-            {rightItems.map((rightText, rIdx) => (
-              <li key={rightText} className="flex items-start gap-2 text-xs text-[var(--text-ink-2)]">
-                <span className="w-5 h-5 rounded bg-[var(--bg-surface-2)] text-[var(--text-ink)] font-mono-tabular font-semibold inline-flex items-center justify-center shrink-0">
-                  {LETTERS[rIdx] ?? rIdx + 1}
-                </span>
-                <span className="pt-0.5 break-words">{rightText}</span>
-              </li>
-            ))}
+          <ul className="space-y-1.5">
+            {rightItems.map((rightText, rIdx) => {
+              const linkedLeft = rightToLeft[rightText];
+              const linkedIdx = linkedLeft !== undefined ? leftIndexByText[linkedLeft] : undefined;
+              const palette =
+                linkedIdx !== undefined ? PAIR_PALETTE[linkedIdx % PAIR_PALETTE.length] : null;
+              return (
+                <li
+                  key={rightText}
+                  className="flex items-start justify-between gap-2 text-xs text-[var(--text-ink-2)]"
+                >
+                  <div className="flex items-start gap-2 min-w-0">
+                    <span
+                      className={`w-5 h-5 rounded font-mono-tabular font-semibold inline-flex items-center justify-center shrink-0 border ${
+                        palette && !showResults
+                          ? palette.badge
+                          : 'bg-[var(--bg-surface-2)] text-[var(--text-ink)] border-transparent'
+                      }`}
+                    >
+                      {LETTERS[rIdx] ?? rIdx + 1}
+                    </span>
+                    <span className="pt-0.5 break-words">{rightText}</span>
+                  </div>
+                  {linkedIdx !== undefined && (
+                    <span className="font-mono-tabular text-[11px] text-[var(--text-ink-3)] shrink-0 pt-0.5">
+                      #{linkedIdx + 1}
+                    </span>
+                  )}
+                </li>
+              );
+            })}
           </ul>
         </div>
 
@@ -379,6 +545,7 @@ const PairMatchInteractive: React.FC<DesktopPairMatchProps> = ({
           {pairs.map((pair, idx) => {
             const matchedRight = answers[pair.left] ?? '';
             const matchedLetterIdx = rightItems.indexOf(matchedRight);
+            const palette = PAIR_PALETTE[idx % PAIR_PALETTE.length];
             const isCorrect = showResults && matchedRight === pair.right;
             const isWrong = showResults && Boolean(matchedRight) && matchedRight !== pair.right;
 
@@ -390,6 +557,8 @@ const PairMatchInteractive: React.FC<DesktopPairMatchProps> = ({
                     ? 'bg-[var(--semantic-success-tint)] border-[var(--semantic-success)]/50'
                     : isWrong
                     ? 'bg-[var(--semantic-danger-tint)] border-[var(--semantic-danger)]/45'
+                    : matchedRight
+                    ? palette.card
                     : 'bg-[var(--bg-canvas)] border-[var(--border-subtle)]'
                 }`}
               >
@@ -400,9 +569,17 @@ const PairMatchInteractive: React.FC<DesktopPairMatchProps> = ({
                     </span>
                     {pair.left}
                   </p>
-                  {matchedRight && (
-                    <span className="text-xs text-[var(--text-ink-3)] shrink-0">
-                      {matchedLetterIdx >= 0 ? LETTERS[matchedLetterIdx] : ''}
+                  {matchedRight && matchedLetterIdx >= 0 && (
+                    <span
+                      className={`px-1.5 py-0.5 rounded text-[11px] font-mono-tabular font-semibold shrink-0 border ${
+                        showResults
+                          ? isCorrect
+                            ? 'bg-[var(--semantic-success)] text-white border-[var(--semantic-success)]'
+                            : 'bg-[var(--semantic-danger)] text-white border-[var(--semantic-danger)]'
+                          : palette.badge
+                      }`}
+                    >
+                      {LETTERS[matchedLetterIdx]}
                     </span>
                   )}
                 </div>
@@ -411,18 +588,22 @@ const PairMatchInteractive: React.FC<DesktopPairMatchProps> = ({
                   {rightItems.map((rightText, rIdx) => {
                     const letter = LETTERS[rIdx] ?? String(rIdx + 1);
                     const active = matchedRight === rightText;
+                    const takenByOther =
+                      Boolean(rightToLeft[rightText]) && rightToLeft[rightText] !== pair.left;
                     return (
                       <button
                         key={rightText}
                         type="button"
                         disabled={disabled}
+                        aria-pressed={active}
+                        aria-label={`${idx + 1}. ${pair.left} → ${letter}: ${rightText}`}
                         onClick={(e) => {
                           e.stopPropagation();
                           if (disabled || !onChange) return;
                           if (active) {
                             handleUnpair(pair.left);
                           } else {
-                            onChange({ ...answers, [pair.left]: rightText });
+                            assignPair(pair.left, rightText);
                           }
                         }}
                         className={`px-3 py-1.5 rounded-lg border text-xs font-mono-tabular font-semibold transition-colors ${
@@ -431,7 +612,9 @@ const PairMatchInteractive: React.FC<DesktopPairMatchProps> = ({
                               ? isCorrect
                                 ? 'bg-[var(--semantic-success)] text-white border-[var(--semantic-success)]'
                                 : 'bg-[var(--semantic-danger)] text-white border-[var(--semantic-danger)]'
-                              : 'bg-[var(--text-ink)] text-[var(--bg-surface)] border-[var(--text-ink)]'
+                              : palette.badge
+                            : takenByOther
+                            ? 'bg-[var(--bg-surface-2)] text-[var(--text-ink-3)] border-dashed border-[var(--border-subtle)] hover:border-[var(--border-strong)]'
                             : 'bg-[var(--bg-surface)] text-[var(--text-ink-2)] border-[var(--border-subtle)] hover:border-[var(--border-strong)]'
                         }`}
                       >
@@ -509,9 +692,12 @@ export const ActivityElementRenderer: React.FC<ActivityElementRendererProps> = (
     [element.pairs]
   );
 
+  const gapBlankCount =
+    element.gapAnswers?.length ??
+    Math.max(0, (element.gapTemplate ?? '').split('___').length - 1);
   const gapValues: string[] = Array.isArray(value)
     ? (value as string[])
-    : (element.gapAnswers ?? []).map(() => '');
+    : Array.from({ length: gapBlankCount }, () => '');
 
   const textVal = typeof value === 'string' ? value : '';
   const charCount = textVal.length;

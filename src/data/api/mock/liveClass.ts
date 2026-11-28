@@ -12,6 +12,17 @@ export function createMockLiveClassApi(store: MockStore): LiveClassApi {
         return paginateArray(sessions, params);
       });
     },
+    get(sessionId) {
+      return store.runQuery(() => {
+        const sess = store.workspace.liveSessions.find((s) => s.id === sessionId);
+        if (!sess) throw new ApiError({ code: 'NOT_FOUND', status: 404, message: 'Live session not found.' });
+        const attendance =
+          store.workspace.attendance.find(
+            (a) => a.courseId === sess.courseId && a.date === sess.scheduledDate
+          ) ?? null;
+        return { session: sess, attendance };
+      });
+    },
     create(courseId, input, requestId) {
       return store.runMutation('liveClass.create', requestId, () => {
         const session: LiveClassSession = {
@@ -23,6 +34,7 @@ export function createMockLiveClassApi(store: MockStore): LiveClassApi {
           joinWindowLabel: 'Open 15 min before start',
           joinWindowOpen: false,
           status: 'draft',
+          resultsReleasedAt: null,
           elements: [],
           versions: [],
           attempts: {},
@@ -60,7 +72,49 @@ export function createMockLiveClassApi(store: MockStore): LiveClassApi {
         if (!sess) throw new ApiError({ code: 'NOT_FOUND', status: 404, message: 'Live session not found.' });
         sess.status = status;
         sess.joinWindowOpen = status === 'live';
-        return { sessionId, status: sess.status, joinWindowOpen: sess.joinWindowOpen };
+        return {
+          sessionId,
+          status: sess.status,
+          joinWindowOpen: sess.joinWindowOpen,
+          resultsReleasedAt: sess.resultsReleasedAt ?? null,
+        };
+      });
+    },
+    releaseResults(sessionId, requestId) {
+      return store.runMutation('liveClass.releaseResults', requestId, () => {
+        const sess = store.workspace.liveSessions.find((s) => s.id === sessionId);
+        if (!sess) throw new ApiError({ code: 'NOT_FOUND', status: 404, message: 'Live session not found.' });
+        if (sess.status !== 'completed') {
+          throw new ApiError({ code: 'CONFLICT', status: 409, message: 'End the live class before releasing results.' });
+        }
+        const alreadyReleased = Boolean(sess.resultsReleasedAt);
+        const ts = sess.resultsReleasedAt ?? new Date().toISOString();
+        sess.resultsReleasedAt = ts;
+        return { sessionId, resultsReleasedAt: ts, alreadyReleased };
+      });
+    },
+    setAttendance(sessionId, payload, requestId) {
+      return store.runMutation('liveClass.setAttendance', requestId, () => {
+        const sess = store.workspace.liveSessions.find((s) => s.id === sessionId);
+        if (!sess) throw new ApiError({ code: 'NOT_FOUND', status: 404, message: 'Live session not found.' });
+        let att = store.workspace.attendance.find(
+          (a) => a.courseId === sess.courseId && a.date === sess.scheduledDate
+        );
+        if (!att) {
+          att = {
+            id: `att-${Date.now()}`,
+            courseId: sess.courseId,
+            title: sess.title,
+            date: sess.scheduledDate,
+            records: {},
+          };
+          store.workspace.attendance = [...store.workspace.attendance, att];
+        }
+        const ids = payload.studentIds ?? (payload.studentId ? [payload.studentId] : []);
+        for (const id of ids) {
+          att.records[id] = payload.status;
+        }
+        return { sessionId, attendance: att };
       });
     },
     checkIn(sessionId, requestId) {
@@ -151,6 +205,7 @@ export function createMockLiveClassApi(store: MockStore): LiveClassApi {
         if (!attempt) throw new ApiError({ code: 'NOT_FOUND', status: 404, message: 'Attempt not found.' });
         attempt.score = payload.score;
         attempt.feedback = payload.feedback;
+        attempt.gradedAt = new Date().toISOString();
         return { sessionId, attempt };
       });
     },

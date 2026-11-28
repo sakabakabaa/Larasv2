@@ -207,6 +207,11 @@ export const CalendarInspector: React.FC<CalendarInspectorProps> = ({
             {ev.kind === 'live_class' && ev.status === 'live' && (
               <span className="w-1.5 h-1.5 rounded-full bg-[var(--semantic-danger)] animate-pulse shrink-0" />
             )}
+            {ev.kind === 'live_class' && ev.status === 'cancelled' && (
+              <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-[var(--semantic-danger-tint)] text-[var(--semantic-danger)] border border-[var(--semantic-danger)]/30 shrink-0">
+                {t('courseLive.status.cancelled')}
+              </span>
+            )}
           </div>
           <motion.button
             type="button"
@@ -230,7 +235,9 @@ export const CalendarInspector: React.FC<CalendarInspectorProps> = ({
             <div className="min-w-0 flex-1">
               <h2
                 className={`text-[16px] font-bold tracking-tight text-[var(--text-ink)] leading-snug transition-opacity ${
-                  ev.completed ? 'line-through opacity-65' : ''
+                  ev.completed || (ev.kind === 'live_class' && ev.status === 'cancelled')
+                    ? 'line-through opacity-65'
+                    : ''
                 }`}
               >
                 {ev.title}
@@ -304,8 +311,25 @@ export const CalendarInspector: React.FC<CalendarInspectorProps> = ({
             {ev.kind === 'live_class' && ev.status && (
               <div className="flex items-start gap-2.5">
                 <Radio className="w-4 h-4 text-[var(--text-ink-3)] shrink-0 mt-0.5" />
-                <p className="text-[var(--text-ink)] capitalize">
-                  {t('calendar.detail.status')} · {ev.status}
+                <p
+                  className={
+                    ev.status === 'cancelled'
+                      ? 'text-[var(--semantic-danger)] font-medium'
+                      : 'text-[var(--text-ink)]'
+                  }
+                >
+                  {t('calendar.detail.status')} ·{' '}
+                  {ev.status === 'cancelled'
+                    ? t('courseLive.status.cancelled')
+                    : ev.status === 'completed'
+                    ? t('courseLive.status.completed')
+                    : ev.status === 'scheduled'
+                    ? t('courseLive.status.scheduled')
+                    : ev.status === 'draft'
+                    ? t('courseLive.status.draft')
+                    : ev.status === 'live'
+                    ? t('liveClass.lecturer.statusLive')
+                    : ev.status}
                 </p>
               </div>
             )}

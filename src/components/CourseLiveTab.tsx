@@ -176,6 +176,7 @@ export const CourseLiveTab: React.FC<{ course: Course }> = ({ course }) => {
                   <div className="space-y-1.5">
                     {bucket.sessions.map((sess) => {
                       const win = computeLiveSessionWindow(sess, now, localeKey);
+                      const isCancelled = sess.status === 'cancelled';
                       return (
                         <button
                           key={sess.id}
@@ -183,19 +184,35 @@ export const CourseLiveTab: React.FC<{ course: Course }> = ({ course }) => {
                           onClick={() =>
                             navigate({ view: 'live_class', courseId: course.id, sessionId: sess.id })
                           }
-                          className="w-full text-left p-2 rounded-lg bg-[var(--bg-surface)] border border-[var(--brand-action)]/30 hover:border-[var(--brand-action)] transition-colors space-y-0.5"
+                          className={`w-full text-left p-2 rounded-lg bg-[var(--bg-surface)] border transition-colors space-y-0.5 ${
+                            isCancelled
+                              ? 'border-[var(--semantic-danger)]/35 opacity-75 hover:border-[var(--semantic-danger)]'
+                              : 'border-[var(--brand-action)]/30 hover:border-[var(--brand-action)]'
+                          }`}
                         >
-                          <div className="flex items-center justify-between gap-1 text-[10px] font-semibold text-[var(--brand-text)]">
-                            <span className="truncate">{t('courseLive.week.liveClassTag')}</span>
+                          <div
+                            className={`flex items-center justify-between gap-1 text-[10px] font-semibold ${
+                              isCancelled ? 'text-[var(--semantic-danger)]' : 'text-[var(--brand-text)]'
+                            }`}
+                          >
+                            <span className="truncate">
+                              {isCancelled
+                                ? t('courseLive.status.cancelled')
+                                : t('courseLive.week.liveClassTag')}
+                            </span>
                             <span className="font-mono-tabular shrink-0">
                               {formatJakartaTime24(sess.startTime)}
                             </span>
                           </div>
-                          <p className="text-xs font-medium text-[var(--text-ink)] line-clamp-2 leading-snug">
+                          <p
+                            className={`text-xs font-medium text-[var(--text-ink)] line-clamp-2 leading-snug ${
+                              isCancelled ? 'line-through text-[var(--text-ink-3)]' : ''
+                            }`}
+                          >
                             {sess.title}
                           </p>
                           <p className="text-[10px] text-[var(--text-ink-3)] truncate">
-                            {win.joinWindowLabel}
+                            {isCancelled ? t('liveClass.pre.cancelledPill') : win.joinWindowLabel}
                           </p>
                         </button>
                       );
@@ -381,11 +398,19 @@ export const CourseLiveTab: React.FC<{ course: Course }> = ({ course }) => {
                         })}
                       </span>
                     </div>
-                    <h3 className="text-base font-semibold text-[var(--text-ink)] truncate">
+                    <h3
+                      className={`text-base font-semibold text-[var(--text-ink)] truncate ${
+                        session.status === 'cancelled' ? 'line-through opacity-65' : ''
+                      }`}
+                    >
                       {session.title}
                     </h3>
                     <p className="text-xs text-[var(--text-ink-3)] flex flex-wrap items-center gap-3">
-                      <span>{win.joinWindowLabel}</span>
+                      <span>
+                        {session.status === 'cancelled'
+                          ? t('liveClass.pre.cancelledDesc')
+                          : win.joinWindowLabel}
+                      </span>
                       {role === 'dosen' && (
                         <span className="inline-flex items-center gap-1 text-[var(--text-ink-2)] font-medium tabular-nums">
                           <Users className="w-3.5 h-3.5 text-[var(--text-ink-3)]" />
@@ -395,7 +420,7 @@ export const CourseLiveTab: React.FC<{ course: Course }> = ({ course }) => {
                           })}
                         </span>
                       )}
-                      {role === 'mahasiswa' && myAttempt?.submittedAt && (
+                      {role === 'mahasiswa' && myAttempt?.submittedAt && session.status !== 'cancelled' && (
                         <span className="text-[var(--semantic-success)] font-medium tabular-nums">
                           {t('courseLive.submittedAt', {
                             time: formatJakartaTime24(myAttempt.submittedAt),
@@ -441,14 +466,20 @@ export const CourseLiveTab: React.FC<{ course: Course }> = ({ course }) => {
                           type="button"
                           disabled={session.status === 'draft'}
                           onClick={() => {
-                            if (!myAttempt && win.joinWindowOpen) {
+                            if (session.status !== 'cancelled' && !myAttempt && win.joinWindowOpen) {
                               checkInLiveSession(session.id);
                             }
                             navigate({ view: 'live_class', courseId: course.id, sessionId: session.id });
                           }}
-                          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-medium bg-[var(--brand-action)] text-white hover:bg-[var(--brand-action-hover)] disabled:opacity-45 disabled:cursor-not-allowed whitespace-nowrap shrink-0"
+                          className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-medium disabled:opacity-45 disabled:cursor-not-allowed whitespace-nowrap shrink-0 ${
+                            session.status === 'cancelled'
+                              ? 'border border-[var(--semantic-danger)]/35 bg-[var(--semantic-danger-tint)] text-[var(--semantic-danger)] hover:brightness-95'
+                              : 'bg-[var(--brand-action)] text-white hover:bg-[var(--brand-action-hover)]'
+                          }`}
                         >
-                          {released
+                          {session.status === 'cancelled'
+                            ? t('courseLive.status.cancelled')
+                            : released
                             ? t('courseLive.viewResults')
                             : myAttempt
                             ? t('courseLive.continueActivity')

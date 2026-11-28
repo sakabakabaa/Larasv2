@@ -340,6 +340,13 @@ interface LMSContextValue {
   ) => void;
   restoreLiveSessionVersion: (sessionId: string, versionId: string) => Promise<void>;
   publishLiveSession: (sessionId: string, status: LiveClassSession['status']) => Promise<void>;
+  refreshLiveSession: (sessionId: string) => Promise<LiveClassSession | null>;
+  releaseLiveSessionResults: (sessionId: string) => Promise<boolean>;
+  updateLiveSessionAttendance: (
+    sessionId: string,
+    studentIds: string[],
+    status: AttendanceStatus
+  ) => Promise<boolean>;
   checkInLiveSession: (sessionId: string) => Promise<void>;
   saveLiveAnswer: (sessionId: string, answers: Record<string, unknown>, baseRevision: number, requestId: string) => Promise<{ revision?: number }>;
   submitLiveSession: (sessionId: string) => Promise<boolean>;
@@ -2381,6 +2388,8 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               ...s,
               status: data.status,
               joinWindowOpen: data.joinWindowOpen,
+              resultsReleasedAt:
+                data.resultsReleasedAt !== undefined ? data.resultsReleasedAt : s.resultsReleasedAt,
               revision: nextRevision,
             };
           })
@@ -2388,6 +2397,8 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         pushToast(
           data.status === 'live'
             ? t('lms.toast.liveOpen')
+            : data.status === 'cancelled'
+            ? t('lms.toast.liveCancelled')
             : t('lms.toast.liveSavedAs', {
                 status:
                   data.status === 'scheduled'
@@ -2403,7 +2414,88 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         pushToast(formatApiErrorForToast(err, t('lms.toast.liveStatusFailed')), 'error');
       }
     },
+    [liveSessions, pushToast, recordLiveSessionSync]
+  );
+
+  const refreshLiveSession = useCallback(
+    async (sessionId: string): Promise<LiveClassSession | null> => {
+      try {
+        const data = unwrapResult(await api.liveClass.get(sessionId));
+        setLiveSessions((prev) => {
+          const exists = prev.some((s) => s.id === data.session.id);
+          if (!exists) return [data.session, ...prev];
+          return prev.map((s) => (s.id === data.session.id ? data.session : s));
+        });
+        if (data.attendance) {
+          const updatedAtt = data.attendance;
+          setAttendance((prev) => {
+            const exists = prev.some((a) => a.id === updatedAtt.id);
+            if (!exists) return [...prev, updatedAtt];
+            return prev.map((a) => (a.id === updatedAtt.id ? updatedAtt : a));
+          });
+        }
+        return data.session;
+      } catch {
+        return null;
+      }
+    },
+    []
+  );
+
+  const releaseLiveSessionResults = useCallback(
+    async (sessionId: string): Promise<boolean> => {
+      const prevSnapshot = liveSessions;
+      try {
+        const data = unwrapResult(
+          await api.liveClass.releaseResults(sessionId, generateRequestId())
+        );
+        setLiveSessions((prev) =>
+          prev.map((s) =>
+            s.id === sessionId ? { ...s, resultsReleasedAt: data.resultsReleasedAt } : s
+          )
+        );
+        pushToast(t('lms.toast.liveResultsReleased'), 'success');
+        return true;
+      } catch (err) {
+        setLiveSessions(prevSnapshot);
+        pushToast(formatApiErrorForToast(err, t('lms.toast.liveResultsReleaseFailed')), 'error');
+        return false;
+      }
+    },
     [liveSessions, pushToast]
+  );
+
+  const updateLiveSessionAttendance = useCallback(
+    async (
+      sessionId: string,
+      studentIds: string[],
+      status: AttendanceStatus
+    ): Promise<boolean> => {
+      if (studentIds.length === 0) return false;
+      const prevSnapshot = attendance;
+      try {
+        const payload =
+          studentIds.length === 1
+            ? { studentId: studentIds[0], status }
+            : { studentIds, status };
+        const data = unwrapResult(
+          await api.liveClass.setAttendance(sessionId, payload, generateRequestId())
+        );
+        const updatedAtt = data.attendance;
+        setAttendance((prev) => {
+          const exists = prev.some((a) => a.id === updatedAtt.id);
+          if (!exists) return [...prev, updatedAtt];
+          return prev.map((a) => (a.id === updatedAtt.id ? updatedAtt : a));
+        });
+        pushToast(t('lms.toast.attendanceUpdated'), 'success');
+        return true;
+      } catch (err) {
+        setAttendance(prevSnapshot);
+        pushToast(formatApiErrorForToast(err, t('lms.toast.attendanceUpdateFailed')), 'error');
+        return false;
+      }
+    },
+    [attendance, pushToast]
   );
 
   const checkInLiveSession = useCallback(
@@ -3707,6 +3799,9 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     acceptLiveSessionServerVersion,
     restoreLiveSessionVersion,
     publishLiveSession,
+    refreshLiveSession,
+    releaseLiveSessionResults,
+    updateLiveSessionAttendance,
     checkInLiveSession,
     saveLiveAnswer,
     submitLiveSession,

@@ -1335,6 +1335,9 @@ export interface ScheduleApi {
 
 export interface LiveClassApi {
   list(params?: PageParams & { courseId?: string }): Promise<Result<PageResult<LiveClassSession>>>;
+  get(
+    sessionId: string
+  ): Promise<Result<{ session: LiveClassSession; attendance: AttendanceSession | null }>>;
   create(
     courseId: string,
     input: { title: string; scheduledDate: string; startTime: string },
@@ -1364,11 +1367,32 @@ export interface LiveClassApi {
     sessionId: string,
     status: LiveClassSession['status'],
     requestId: string
-  ): Promise<Result<{ sessionId: string; status: LiveClassSession['status']; joinWindowOpen: boolean; revision?: number }>>;
+  ): Promise<
+    Result<{
+      sessionId: string;
+      status: LiveClassSession['status'];
+      joinWindowOpen: boolean;
+      resultsReleasedAt?: string | null;
+      revision?: number;
+    }>
+  >;
+  releaseResults(
+    sessionId: string,
+    requestId: string
+  ): Promise<
+    Result<{ sessionId: string; resultsReleasedAt: string; alreadyReleased: boolean }>
+  >;
+  setAttendance(
+    sessionId: string,
+    payload: { studentId?: string; studentIds?: string[]; status: AttendanceStatus },
+    requestId: string
+  ): Promise<Result<{ sessionId: string; attendance: AttendanceSession }>>;
   checkIn(
     sessionId: string,
     requestId: string
-  ): Promise<Result<{ sessionId: string; attempt: LiveStudentAttempt }>>;
+  ): Promise<
+    Result<{ sessionId: string; attempt: LiveStudentAttempt; attendanceStatus?: AttendanceStatus }>
+  >;
   saveAnswer(
     sessionId: string,
     payload: { answers: Record<string, unknown>; baseRevision: number },

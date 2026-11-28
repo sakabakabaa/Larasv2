@@ -3,8 +3,10 @@ import assert from 'node:assert/strict';
 import {
   buildLiveClassCsv,
   computeLiveSessionWindow,
+  computeOpenEndedElementScores,
   computePerActivityStats,
   countActivityProgress,
+  evaluateSingleElement,
   formatJakartaDateShort,
   formatJakartaTime24,
   formatRemainingDuration,
@@ -13,10 +15,14 @@ import {
   isElementAnswered,
   isElementRequired,
   isLiveResultsReleased,
+  isOpenEndedElement,
   parseScheduledStartJakarta,
   splitBilingualOption,
 } from '../../src/shared/liveClassHelpers.ts';
+import { liveAnswerIssue } from '../../src/utils/answerCompleteness.ts';
 import { INITIAL_LIVE_SESSIONS, STUDENTS } from '../../src/data/seedData.ts';
+import { en } from '../../src/i18n/locales/en.ts';
+import { id } from '../../src/i18n/locales/id.ts';
 
 test('Asia/Jakarta date and 24-hour time formatting match LARAS spec', () => {
   assert.equal(formatJakartaDateShort('2026-11-25', 'id'), 'Rabu, 25 Nov');
@@ -40,7 +46,7 @@ test('getJakartaMondayWeek returns a Monday-to-Sunday 7-day range', () => {
   assert.equal(week.days[2].label, 'Rabu, 25 Nov');
 });
 
-test('computeLiveSessionWindow computes tunggu, checkin, tutup, closingSoon, and duration dynamically', () => {
+test('computeLiveSessionWindow computes tunggu, checkin, tutup, cancelled, closingSoon, and duration dynamically', () => {
   const baseSession = {
     scheduledDate: '2026-11-25',
     startTime: '10:00 AM',
@@ -67,6 +73,17 @@ test('computeLiveSessionWindow computes tunggu, checkin, tutup, closingSoon, and
   assert.equal(closingSoon.classWindowOpen, true);
   assert.equal(closingSoon.isClosingSoon, true);
   assert.equal(formatRemainingDuration(closingSoon.remainingMs, 'id'), '8 m');
+
+  // Cancelled session -> preClassState dibatalkan, displayStatus cancelled, join closed
+  const cancelled = computeLiveSessionWindow(
+    { ...baseSession, status: 'cancelled' },
+    new Date('2026-11-25T02:50:00.000Z'),
+    'en'
+  );
+  assert.equal(cancelled.preClassState, 'dibatalkan');
+  assert.equal(cancelled.displayStatus, 'cancelled');
+  assert.equal(cancelled.joinWindowOpen, false);
+  assert.equal(cancelled.classWindowOpen, false);
 
   // 2h 49m remaining formatting
   assert.equal(formatRemainingDuration((2 * 60 + 49) * 60_000, 'id'), '2 j 49 m');
@@ -99,15 +116,141 @@ test('getElementBilingualCopy enforces German first + Indonesian subtitle toggle
   assert.equal(mcqOpt.indonesian, 'peron kereta');
 });
 
-test('isLiveResultsReleased stays false while session is live even after student submission', () => {
+test('isLiveResultsReleased requires completed status, explicit resultsReleasedAt, and student submission', () => {
   const submittedAttempt = {
     submittedAt: '2026-11-25T03:42:00.000Z',
     score: 36,
     feedback: 'Gut gemacht',
   };
-  assert.equal(isLiveResultsReleased({ status: 'live' }, submittedAttempt), false);
-  assert.equal(isLiveResultsReleased({ status: 'completed' }, submittedAttempt), true);
-  assert.equal(isLiveResultsReleased({ status: 'completed' }, { submittedAt: undefined, score: 36 }), false);
+  assert.equal(isLiveResultsReleased({ status: 'live', resultsReleasedAt: null }, submittedAttempt), false);
+  assert.equal(isLiveResultsReleased({ status: 'completed', resultsReleasedAt: null }, submittedAttempt), false);
+  assert.equal(isLiveResultsReleased({ status: 'cancelled', resultsReleasedAt: '2026-11-25T04:00:00.000Z' }, submittedAttempt), false);
+  assert.equal(
+    isLiveResultsReleased({ status: 'completed', resultsReleasedAt: '2026-11-25T04:00:00.000Z' }, submittedAttempt),
+    true
+  );
+  assert.equal(
+    isLiveResultsReleased(
+      { status: 'completed', resultsReleasedAt: '2026-11-25T04:00:00.000Z' },
+      { submittedAt: undefined, score: 36 }
+    ),
+    false
+  );
+});
+
+test('open-ended elements show awaiting_grading before lecturer grades and real score once graded', () => {
+  const mcqEl = {
+    id: 'q-mcq',
+    type: 'mcq' as const,
+    title: 'MCQ',
+    instruction: 'Pick one',
+    instructionDe: 'Wählen Sie eine Option.',
+    showGerman: true,
+    points: 10,
+    options: ['A', 'B'],
+    correctOptionIndex: 0,
+  };
+  const writingEl = {
+    id: 'q-writing',
+    type: 'writing' as const,
+    title: 'Short Essay',
+    instruction: 'Write about Berlin',
+    instructionDe: 'Schreiben Sie über Berlin.',
+    showGerman: true,
+    points: 10,
+  };
+  const reflectionEl = {
+    id: 'q-refl',
+    type: 'reflection' as const,
+    title: 'Reflection',
+    instruction: 'Reflect',
+    instructionDe: 'Reflektieren Sie.',
+    showGerman: true,
+    points: 5,
+  };
+  const elements = [mcqEl, writingEl, reflectionEl];
+  assert.equal(isOpenEndedElement(writingEl), true);
+  assert.equal(isOpenEndedElement(reflectionEl), true);
+  assert.equal(isOpenEndedElement(mcqEl), false);
+
+  const answers = { 'q-mcq': 0, 'q-writing': 'Berlin ist sehr lebendig.', 'q-refl': 'Ich habe viel gelernt.' };
+
+  // Before lecturer grading -> open-ended is awaitingGrading, NOT wrong 0/10
+  const ungradedEval = evaluateSingleElement(writingEl, answers['q-writing']);
+  assert.equal(ungradedEval.awaitingGrading, true);
+  assert.equal(ungradedEval.isCorrect, null);
+
+  const ungradedStats = computePerActivityStats(
+    elements,
+    {
+      'stu-1': {
+        studentId: 'stu-1',
+        checkedInAt: '2026-11-25T03:00:00.000Z',
+        lastSavedAt: '2026-11-25T03:10:00.000Z',
+        submittedAt: '2026-11-25T03:15:00.000Z',
+        answers,
+        score: 10,
+      },
+    },
+    1
+  );
+  const writingStatBefore = ungradedStats.find((s) => s.element.id === 'q-writing');
+  assert.ok(writingStatBefore);
+  assert.equal(writingStatBefore.awaitingGrading, true);
+  assert.equal(writingStatBefore.averageScore, null);
+
+  // After lecturer grades attempt (total score = 22: 10 auto + 12 open-ended across 15 pts -> 8 + 4)
+  const gradedAttempt = {
+    studentId: 'stu-1',
+    checkedInAt: '2026-11-25T03:00:00.000Z',
+    lastSavedAt: '2026-11-25T03:10:00.000Z',
+    submittedAt: '2026-11-25T03:15:00.000Z',
+    answers,
+    score: 22,
+    gradedAt: '2026-11-25T04:05:00.000Z',
+  };
+  const openMap = computeOpenEndedElementScores(elements, gradedAttempt);
+  assert.equal(openMap['q-writing'], 8);
+  assert.equal(openMap['q-refl'], 4);
+
+  const gradedEval = evaluateSingleElement(writingEl, answers['q-writing'], {
+    lecturerGraded: true,
+    openEndedScore: openMap['q-writing'],
+  });
+  assert.equal(gradedEval.awaitingGrading, false);
+  assert.equal(gradedEval.earned, 8);
+  assert.equal(gradedEval.isCorrect, null);
+
+  const gradedStats = computePerActivityStats(elements, { 'stu-1': gradedAttempt }, 1);
+  const writingStatAfter = gradedStats.find((s) => s.element.id === 'q-writing');
+  assert.ok(writingStatAfter);
+  assert.equal(writingStatAfter.awaitingGrading, false);
+  assert.equal(writingStatAfter.averageScore, 8);
+});
+
+test('sanitized gap_fill without gapAnswers still validates completeness from gapTemplate blanks', () => {
+  const sanitizedGap = {
+    id: 'el-gap',
+    type: 'gap_fill' as const,
+    title: 'Gap fill',
+    instruction: 'Fill blanks',
+    instructionDe: 'Ergänzen Sie die Lücken.',
+    showGerman: true,
+    points: 10,
+    gapTemplate: 'Ich ___ nach ___ gefahren.',
+    // gapAnswers stripped before results release
+  };
+  assert.equal(isElementAnswered(sanitizedGap, ['bin', '']), false);
+  assert.equal(isElementAnswered(sanitizedGap, ['bin', 'Berlin']), true);
+  assert.equal(liveAnswerIssue([sanitizedGap], { 'el-gap': ['bin', ''] }), 'incomplete');
+  assert.equal(liveAnswerIssue([sanitizedGap], { 'el-gap': ['bin', 'Berlin'] }), null);
+});
+
+test('student submit toast copy does not claim results are unlocked', () => {
+  assert.equal(en['lms.toast.liveSubmitted'].toLowerCase().includes('unlocked'), false);
+  assert.equal(id['lms.toast.liveSubmitted'].toLowerCase().includes('terbuka'), false);
+  assert.ok(en['lms.toast.liveSubmitted'].toLowerCase().includes('lecturer'));
+  assert.ok(id['lms.toast.liveSubmitted'].toLowerCase().includes('dosen'));
 });
 
 test('sort_list JA/NEIN answers satisfy completeness and per-activity stats / CSV work end to end', () => {

@@ -202,7 +202,10 @@ export const CalendarMonthView: React.FC<CalendarMonthViewProps> = ({
                             )}
                             <span
                               className={`text-[11px] font-medium text-[var(--text-ink)] truncate ${
-                                ev.completed ? 'line-through opacity-60' : ''
+                                ev.completed ||
+                                (ev.kind === 'live_class' && ev.status === 'cancelled')
+                                  ? 'line-through opacity-60'
+                                  : ''
                               }`}
                             >
                               {ev.title}
@@ -371,11 +374,18 @@ export const CalendarMonthView: React.FC<CalendarMonthViewProps> = ({
                         )}
                         <p
                           className={`text-[13px] font-semibold text-[var(--text-ink)] truncate ${
-                            ev.completed ? 'line-through opacity-60' : ''
+                            ev.completed || (ev.kind === 'live_class' && ev.status === 'cancelled')
+                              ? 'line-through opacity-60'
+                              : ''
                           }`}
                         >
                           {ev.title}
                         </p>
+                        {ev.kind === 'live_class' && ev.status === 'cancelled' && (
+                          <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-[var(--semantic-danger-tint)] text-[var(--semantic-danger)] border border-[var(--semantic-danger)]/30 shrink-0">
+                            {lang === 'en' ? 'Cancelled' : 'Dibatalkan'}
+                          </span>
+                        )}
                       </div>
                       <p className="text-[11.5px] text-[var(--text-ink-3)] truncate mt-0.5">
                         {[ev.courseCode, ev.location].filter(Boolean).join(' · ') ||
