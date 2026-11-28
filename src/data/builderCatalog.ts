@@ -316,6 +316,8 @@ export interface BuilderTemplate {
   tagline: string;
   recommendedFor: 'lesson' | 'assignment' | 'live_class' | 'any';
   hasTwoCol: boolean;
+  /** How the built elements split into activities (sizes must sum to the element count). */
+  groups?: { title: string; titleDe?: string; count: number }[];
   build: () => ActivityElement[];
 }
 
@@ -326,6 +328,7 @@ export const BUILDER_TEMPLATES: BuilderTemplate[] = [
     tagline: 'Overview + 2-column reading & checkpoint + quick MCQ check',
     recommendedFor: 'lesson',
     hasTwoCol: true,
+    groups: [{ title: 'Context', titleDe: 'Kontext', count: 1 }, { title: 'Read & explore', titleDe: 'Lesen & erkunden', count: 2 }, { title: 'Check & continue', titleDe: 'Prüfen & weiter', count: 2 }],
     build: () => [
       {
         ...createDefaultElement('text', 'full'),
@@ -362,6 +365,7 @@ export const BUILDER_TEMPLATES: BuilderTemplate[] = [
     tagline: '2-column MCQ & gap-fill warm-up followed by pairing match',
     recommendedFor: 'live_class',
     hasTwoCol: true,
+    groups: [{ title: 'Recall', titleDe: 'Wiedergabe', count: 2 }, { title: 'Apply', titleDe: 'Anwenden', count: 2 }],
     build: () => [
       {
         ...createDefaultElement('mcq', 'half'),
@@ -391,6 +395,7 @@ export const BUILDER_TEMPLATES: BuilderTemplate[] = [
     tagline: 'Dataset link + step ordering + side-by-side analysis & reflection',
     recommendedFor: 'assignment',
     hasTwoCol: true,
+    groups: [{ title: 'Setup', titleDe: 'Vorbereitung', count: 1 }, { title: 'Pipeline check', titleDe: 'Pipeline prüfen', count: 1 }, { title: 'Write-up', titleDe: 'Auswertung', count: 2 }],
     build: () => [
       {
         ...createDefaultElement('link_file', 'full'),
@@ -422,6 +427,7 @@ export const BUILDER_TEMPLATES: BuilderTemplate[] = [
     tagline: 'Primary source passage + structured essay prompt + self-check',
     recommendedFor: 'assignment',
     hasTwoCol: false,
+    groups: [{ title: 'Read the source', titleDe: 'Quelle lesen', count: 1 }, { title: 'Write & submit', titleDe: 'Schreiben & abgeben', count: 2 }],
     build: () => [
       {
         ...createDefaultElement('passage', 'full'),
@@ -449,6 +455,7 @@ export const BUILDER_TEMPLATES: BuilderTemplate[] = [
     tagline: 'Clean 2-column visual diagram paired directly beside response prompt',
     recommendedFor: 'any',
     hasTwoCol: true,
+    groups: [{ title: 'Observe', titleDe: 'Beobachten', count: 2 }],
     build: () => [
       {
         ...createDefaultElement('image', 'half'),

@@ -341,7 +341,8 @@ interface LMSContextValue {
   acceptLiveSessionServerVersion: (
     sessionId: string,
     revision: number | undefined,
-    elements: ActivityElement[]
+    elements: ActivityElement[],
+    activities?: ActivityMeta[] | null
   ) => void;
   restoreLiveSessionVersion: (sessionId: string, versionId: string) => Promise<void>;
   publishLiveSession: (sessionId: string, status: LiveClassSession['status']) => Promise<void>;
@@ -2342,7 +2343,12 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   );
 
   const acceptLiveSessionServerVersion = useCallback(
-    (sessionId: string, revision: number | undefined, elements: ActivityElement[]) => {
+    (
+      sessionId: string,
+      revision: number | undefined,
+      elements: ActivityElement[],
+      activities?: ActivityMeta[] | null
+    ) => {
       const cloned = JSON.parse(JSON.stringify(elements)) as ActivityElement[];
       recordLiveSessionSync(sessionId, revision, cloned);
       setLiveSessions((prev) =>
@@ -2351,6 +2357,9 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             ? {
                 ...sess,
                 elements: cloned,
+                ...(activities !== undefined
+                  ? { activities: activities ? JSON.parse(JSON.stringify(activities)) : undefined }
+                  : {}),
                 ...(revision !== undefined ? { revision } : {}),
               }
             : sess

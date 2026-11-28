@@ -7,6 +7,8 @@ import {
   BookOpen,
   CheckCircle2,
   CheckSquare,
+  ChevronDown,
+  ChevronRight,
   Columns2,
   Copy,
   Download,
@@ -17,6 +19,7 @@ import {
   Headphones,
   History,
   Image as ImageIcon,
+  Layers,
   LayoutGrid,
   LayoutTemplate,
   Link2,
@@ -50,6 +53,7 @@ import { useMotionPreference } from '../context/MotionContext';
 import {
   ActivityElement,
   ActivityElementType,
+  ActivityMeta,
   ActivityVersion,
   BuilderTargetType,
   LegacyRoute,
@@ -70,6 +74,28 @@ import {
   type MergeConflict,
   type PublishIssue,
 } from '../shared/publishIssues';
+import {
+  addActivity,
+  appendDocs,
+  buildDocFromGroups,
+  importGroupDefs,
+  duplicateActivity,
+  materializeDoc,
+  moveActivity,
+  moveElementByDelta as moveElementInDoc,
+  newActivityId,
+  placeElement,
+  pruneEmptiedActivities,
+  removeActivity,
+  removeElementFromDoc,
+  sectionStats,
+  toSections,
+  updateActivity,
+  type BuilderDoc,
+  type BuilderSection,
+  type PlaceLocation,
+} from '../shared/activityBuilder';
+import type { LegacyActivityMode } from '../shared/activities';
 import { ActivityElementRenderer, ELEMENT_TYPE_LABEL_KEYS } from './ActivityElementRenderer';
 import { isSafeHttpUrl } from '../utils/formatters';
 import { AnimatedModal, PANE_SPRING } from './motion';
@@ -211,6 +237,10 @@ function formatPublishIssue(
       return t('builder.issue.mcqAnswerMissing');
     case 'videoCaptionsSuggested':
       return t('builder.issue.videoCaptionsSuggested');
+    case 'activityEmpty':
+      return t('builder.issue.activityEmpty');
+    case 'activityTitleMissing':
+      return t('builder.issue.activityTitleMissing');
     default:
       return issue.issue;
   }
@@ -238,6 +268,13 @@ interface DropTargetState {
   targetId: string;
   position: DropPosition;
 }
+
+interface UndoSnapshot {
+  elements: ActivityElement[];
+  activities: ActivityMeta[] | null;
+}
+
+const FLAT_SECTION_ID = '__flat__';
 
 function getWidgetIcon(type: ActivityElementType): React.FC<{ className?: string }> {
   switch (type) {
@@ -331,6 +368,8 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
 
   const draftStorageKey = `larasv2:builder-draft:${targetType}:${resolvedId}`;
   const [localElements, setLocalElements] = useState<ActivityElement[] | null>(null);
+  // undefined = follow the server's activities; null/array = local (possibly unsaved) value
+  const [localActivities, setLocalActivities] = useState<ActivityMeta[] | null | undefined>(undefined);
   const baseElementsRef = useRef<ActivityElement[]>(hydratedInitial);
   const serverRevisionRef = useRef<number | undefined>(liveSession?.revision);
   const pendingRequestIdRef = useRef<string | null>(null);
@@ -346,6 +385,8 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
     serverRevision?: number;
     merged?: ActivityElement[] | null;
     conflicts?: MergeConflict[];
+    yoursActivities?: ActivityMeta[] | null;
+    theirsActivities?: ActivityMeta[] | null;
   } | null>(null);
   const [uploadProgress, setUploadProgress] = useState<number | null>(null);
   const [uploadFileName, setUploadFileName] = useState<string | null>(null);
@@ -401,6 +442,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
           queued?: number;
           baseRevision?: number;
           baseElements?: ActivityElement[];
+          activities?: ActivityMeta[] | null;
         };
         if (typeof parsed.baseRevision === 'number') {
           serverRevisionRef.current = parsed.baseRevision;
@@ -410,6 +452,13 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
         }
         if (Array.isArray(parsed.elements)) {
           setLocalElements(parsed.elements);
+          setLocalActivities(
+            Array.isArray(parsed.activities)
+              ? parsed.activities
+              : parsed.activities === null
+              ? null
+              : undefined
+          );
           if (parsed.queued && parsed.queued > 0) {
             setQueuedChanges(parsed.queued);
             setSaveStatus(isOffline ? 'offline' : 'unsaved');
@@ -421,6 +470,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
       // ignore storage failure
     }
     setLocalElements(null);
+    setLocalActivities(undefined);
   }, [draftStorageKey, targetType, resolvedId]);
 
   useEffect(() => {
@@ -469,6 +519,35 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
     return [];
   }, [localElements, targetType, liveSession, lesson, assignment, hydratedInitial]);
 
+  const supportsActivities = targetType === 'live_class' || targetType === 'lesson';
+  const legacyMode: LegacyActivityMode = targetType === 'lesson' ? 'single' : 'per-element';
+  const serverActivities: ActivityMeta[] | null =
+    (targetType === 'live_class' ? liveSession?.activities : undefined) ??
+    (targetType === 'lesson' ? lesson?.activities : undefined) ??
+    null;
+  const currentActivities: ActivityMeta[] | null =
+    localActivities !== undefined ? localActivities : serverActivities;
+
+  // The builder always edits the materialized shape: exactly the step structure students get.
+  const viewDoc = useMemo<BuilderDoc | null>(
+    () =>
+      supportsActivities
+        ? materializeDoc(currentElements, currentActivities, legacyMode)
+        : null,
+    [supportsActivities, currentElements, currentActivities, legacyMode]
+  );
+  const workingDoc: BuilderDoc = useMemo(
+    () => viewDoc ?? { elements: currentElements, activities: [] },
+    [viewDoc, currentElements]
+  );
+  const canvasSections: BuilderSection[] = useMemo(
+    () =>
+      viewDoc
+        ? toSections(viewDoc)
+        : [{ meta: { id: FLAT_SECTION_ID, title: '' }, elements: currentElements }],
+    [viewDoc, currentElements]
+  );
+
   const versions: ActivityVersion[] = useMemo(() => {
     if (targetType === 'live_class' && liveSession) return liveSession.versions;
     if (targetType === 'lesson' && lesson) return lesson.versions ?? [];
@@ -500,6 +579,9 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
   const [selectedId, setSelectedId] = useState<string | null>(
     () => currentElements[0]?.id ?? null
   );
+  const [selectedActivityId, setSelectedActivityId] = useState<string | null>(null);
+  const [collapsedOutline, setCollapsedOutline] = useState<Set<string>>(() => new Set());
+  const [pendingDeleteActivityId, setPendingDeleteActivityId] = useState<string | null>(null);
   const [previewAnswers, setPreviewAnswers] = useState<Record<string, unknown>>({});
 
   // Modals / Popovers
@@ -507,25 +589,33 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
   const [showImport, setShowImport] = useState(false);
   const [showPrePublish, setShowPrePublish] = useState(false);
   const [importDocText, setImportDocText] = useState('');
+  const [importAsActivities, setImportAsActivities] = useState(true);
   const mediaInputRef = useRef<HTMLInputElement>(null);
 
   // Undo / Redo stacks (40-step history)
-  const [undoStack, setUndoStack] = useState<ActivityElement[][]>([]);
-  const [redoStack, setRedoStack] = useState<ActivityElement[][]>([]);
+  const [undoStack, setUndoStack] = useState<UndoSnapshot[]>([]);
+  const [redoStack, setRedoStack] = useState<UndoSnapshot[]>([]);
 
   // Drag-and-drop state
   const dragRef = useRef<DragPayload | null>(null);
   const [isDragging, setIsDragging] = useState(false);
   const [dropTarget, setDropTarget] = useState<DropTargetState | null>(null);
   const [bottomDropActive, setBottomDropActive] = useState(false);
+  const [sectionDropId, setSectionDropId] = useState<string | null>(null);
+  const [newActivityDropIndex, setNewActivityDropIndex] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (selectedId) setSelectedActivityId(null);
+  }, [selectedId]);
 
   const persistLocalDraft = useCallback(
-    (elements: ActivityElement[], queued: number) => {
+    (elements: ActivityElement[], queued: number, activities?: ActivityMeta[] | null) => {
       try {
         localStorage.setItem(
           draftStorageKey,
           JSON.stringify({
             elements,
+            ...(activities !== undefined ? { activities } : {}),
             queued,
             baseRevision: serverRevisionRef.current,
             baseElements: baseElementsRef.current,
@@ -553,9 +643,12 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
       next: ActivityElement[],
       saveVersionLabel?: string,
       reuseRequestId?: string,
-      overrideBase?: { revision?: number; elements?: ActivityElement[] }
+      overrideBase?: { revision?: number; elements?: ActivityElement[] },
+      nextActivities?: ActivityMeta[] | null
     ) => {
       setLocalElements(next);
+      if (nextActivities !== undefined) setLocalActivities(nextActivities);
+      const draftActivities = nextActivities !== undefined ? nextActivities : localActivities;
       dirtyRef.current = true;
       const reqId = reuseRequestId ?? generateRequestId();
       pendingRequestIdRef.current = reqId;
@@ -565,7 +658,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
         setQueuedChanges(nextQueued);
         setSaveStatus('offline');
         setAutosaveError(null);
-        persistLocalDraft(next, nextQueued);
+        persistLocalDraft(next, nextQueued, draftActivities);
         return;
       }
 
@@ -580,9 +673,18 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
         result = await updateLiveSessionElements(liveSession.id, next, saveVersionLabel, reqId, {
           baseRevision: overrideBase?.revision ?? serverRevisionRef.current ?? liveSession.revision,
           baseElements: overrideBase?.elements ?? baseElementsRef.current,
+          ...(nextActivities !== undefined ? { activities: nextActivities } : {}),
         });
       } else if (targetType === 'lesson' && lesson) {
-        result = await updateLessonElements(lesson.id, next, { saveVersionLabel }, reqId);
+        result = await updateLessonElements(
+          lesson.id,
+          next,
+          {
+            saveVersionLabel,
+            ...(nextActivities !== undefined ? { activities: nextActivities } : {}),
+          },
+          reqId
+        );
       } else if (targetType === 'assignment' && assignment) {
         result = await updateAssignmentElements(assignment.id, next, { saveVersionLabel }, reqId);
       }
@@ -603,7 +705,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
         const apiErr = result.error;
         const nextQueued = Math.max(1, queuedChanges + 1);
         setQueuedChanges(nextQueued);
-        persistLocalDraft(next, nextQueued);
+        persistLocalDraft(next, nextQueued, draftActivities);
 
         if (apiErr.code === 'OFFLINE' || apiErr.code === 'NETWORK_ERROR') {
           setSaveStatus('offline');
@@ -612,7 +714,11 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
           setAutosaveError(apiErr);
           const payload = apiErr.payload as
             | {
-                serverVersion?: { revision?: number; elements?: ActivityElement[] };
+                serverVersion?: {
+                  revision?: number;
+                  elements?: ActivityElement[];
+                  activities?: ActivityMeta[];
+                };
                 merged?: ActivityElement[] | null;
                 conflicts?: MergeConflict[];
               }
@@ -625,6 +731,13 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
             yours: next,
             theirs,
             serverRevision: payload?.serverVersion?.revision,
+            yoursActivities:
+              nextActivities !== undefined
+                ? nextActivities
+                : localActivities !== undefined
+                ? localActivities
+                : serverActivities,
+            theirsActivities: payload?.serverVersion?.activities ?? null,
             merged: payload?.merged ?? null,
             conflicts: payload?.conflicts ?? [],
           });
@@ -641,8 +754,10 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
       isOffline,
       lesson,
       liveSession,
+      localActivities,
       persistLocalDraft,
       queuedChanges,
+      serverActivities,
       targetType,
       updateAssignmentElements,
       updateLessonElements,
@@ -671,7 +786,13 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
     }
     const onOnline = () => {
       if (localElements && queuedChanges > 0) {
-        void saveElements(localElements, undefined, pendingRequestIdRef.current ?? undefined);
+        void saveElements(
+          localElements,
+          undefined,
+          pendingRequestIdRef.current ?? undefined,
+          undefined,
+          localActivities
+        );
       }
     };
     window.addEventListener('online', onOnline);
@@ -679,7 +800,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
       channel?.close();
       window.removeEventListener('online', onOnline);
     };
-  }, [hydratedInitial, localElements, queuedChanges, resolvedId, saveElements, targetType]);
+  }, [hydratedInitial, localActivities, localElements, queuedChanges, resolvedId, saveElements, targetType]);
 
   const handleDownloadBackup = useCallback(() => {
     const payload = {
@@ -688,6 +809,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
       targetId: resolvedId,
       exportedAt: new Date().toISOString(),
       elements: currentElements,
+      ...(currentActivities ? { activities: currentActivities } : {}),
     };
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
@@ -697,40 +819,61 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
     a.click();
     URL.revokeObjectURL(url);
     pushToast(t('builder.toast.backupDownloaded'), 'success');
-  }, [currentElements, currentTitle, pushToast, resolvedId, t, targetType]);
+  }, [currentActivities, currentElements, currentTitle, pushToast, resolvedId, t, targetType]);
 
-  // Commit with undo history snapshot
+  const snapshotCurrent = useCallback(
+    (): UndoSnapshot => ({
+      elements: JSON.parse(JSON.stringify(currentElements)),
+      activities: JSON.parse(JSON.stringify(currentActivities)),
+    }),
+    [currentElements, currentActivities]
+  );
+
+  // Commit with undo history snapshot (elements + activity structure travel together)
   const commitElements = useCallback(
-    (next: ActivityElement[], recordUndo = true) => {
+    (next: ActivityElement[], recordUndo = true, nextActivities?: ActivityMeta[] | null) => {
       if (recordUndo) {
-        setUndoStack((prev) => [
-          ...prev.slice(-39),
-          JSON.parse(JSON.stringify(currentElements)),
-        ]);
+        setUndoStack((prev) => [...prev.slice(-39), snapshotCurrent()]);
         setRedoStack([]);
       }
-      saveElements(next);
+      saveElements(next, undefined, undefined, undefined, nextActivities);
     },
-    [currentElements, saveElements]
+    [saveElements, snapshotCurrent]
+  );
+
+  // Structural edits operate on the materialized doc so activityIds always stay consistent.
+  const commitDoc = useCallback(
+    (doc: BuilderDoc, recordUndo = true) => {
+      if (!supportsActivities) {
+        // Assignments have no activities: never leak activityId into their elements.
+        commitElements(
+          doc.elements.map(({ activityId: _drop, ...rest }) => rest as ActivityElement),
+          recordUndo
+        );
+        return;
+      }
+      commitElements(doc.elements, recordUndo, doc.activities);
+    },
+    [commitElements, supportsActivities]
   );
 
   const handleUndo = useCallback(() => {
     if (undoStack.length === 0) return;
     const previous = undoStack[undoStack.length - 1];
     setUndoStack((prev) => prev.slice(0, -1));
-    setRedoStack((prev) => [...prev, JSON.parse(JSON.stringify(currentElements))]);
-    saveElements(previous);
+    setRedoStack((prev) => [...prev, snapshotCurrent()]);
+    saveElements(previous.elements, undefined, undefined, undefined, previous.activities);
     pushToast(t('builder.toast.undid'), 'info');
-  }, [undoStack, currentElements, saveElements, pushToast, t]);
+  }, [undoStack, snapshotCurrent, saveElements, pushToast, t]);
 
   const handleRedo = useCallback(() => {
     if (redoStack.length === 0) return;
     const next = redoStack[redoStack.length - 1];
     setRedoStack((prev) => prev.slice(0, -1));
-    setUndoStack((prev) => [...prev, JSON.parse(JSON.stringify(currentElements))]);
-    saveElements(next);
+    setUndoStack((prev) => [...prev, snapshotCurrent()]);
+    saveElements(next.elements, undefined, undefined, undefined, next.activities);
     pushToast(t('builder.toast.redid'), 'info');
-  }, [redoStack, currentElements, saveElements, pushToast, t]);
+  }, [redoStack, snapshotCurrent, saveElements, pushToast, t]);
 
   const handleUpdateTitle = (nextTitle: string) => {
     if (targetType === 'live_class' && liveSession) {
@@ -766,74 +909,175 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
     [currentElements, commitElements]
   );
 
+  const activityDefaultTitle = useCallback(
+    (index: number) => t('builder.activity.label', { n: index + 1 }),
+    [t]
+  );
+
   const insertNewElement = useCallback(
-    (type: ActivityElementType, insertAtIndex?: number, width: 'full' | 'half' = 'full') => {
-      const created = createDefaultElement(type, width);
-      const copy = [...currentElements];
-      if (insertAtIndex !== undefined && insertAtIndex >= 0 && insertAtIndex <= copy.length) {
-        copy.splice(insertAtIndex, 0, created);
-      } else if (selectedId) {
-        const selIdx = copy.findIndex((e) => e.id === selectedId);
-        if (selIdx >= 0) {
-          copy.splice(selIdx + 1, 0, created);
-        } else {
-          copy.push(created);
-        }
+    (
+      type: ActivityElementType,
+      opts: { afterElementId?: string; activityId?: string; width?: 'full' | 'half' } = {}
+    ) => {
+      const created = createDefaultElement(type, opts.width ?? 'full');
+      const sections = toSections(workingDoc);
+      let loc: PlaceLocation;
+      if (sections.length === 0) {
+        loc = { kind: 'new-activity', meta: { id: newActivityId(), title: created.title } };
+      } else if (opts.afterElementId) {
+        loc = { kind: 'after', elementId: opts.afterElementId };
+      } else if (opts.activityId) {
+        loc = { kind: 'end', activityId: opts.activityId };
+      } else if (selectedElement) {
+        loc = { kind: 'after', elementId: selectedElement.id };
+      } else if (selectedActivityId && sections.some((sec) => sec.meta.id === selectedActivityId)) {
+        loc = { kind: 'end', activityId: selectedActivityId };
       } else {
-        copy.push(created);
+        loc = { kind: 'end', activityId: sections[sections.length - 1].meta.id };
       }
-      commitElements(copy, true);
+      commitDoc(placeElement(workingDoc, created, loc), true);
       setSelectedId(created.id);
       openRightPanel();
       setInspectorTab('content');
       pushToast(t('builder.toast.added', { title: created.title }), 'info');
     },
-    [currentElements, selectedId, commitElements, openRightPanel, pushToast, t]
+    [workingDoc, selectedElement, selectedActivityId, commitDoc, openRightPanel, pushToast, t]
   );
 
   const duplicateElement = useCallback(
     (id: string) => {
-      const idx = currentElements.findIndex((e) => e.id === id);
-      if (idx < 0) return;
-      const source = currentElements[idx];
+      const source = workingDoc.elements.find((e) => e.id === id);
+      if (!source) return;
       const clone: ActivityElement = {
         ...JSON.parse(JSON.stringify(source)),
         id: makeElementId('el'),
         title: `${source.title} (Copy)`,
       };
-      const copy = [...currentElements];
-      copy.splice(idx + 1, 0, clone);
-      commitElements(copy, true);
+      commitDoc(placeElement(workingDoc, clone, { kind: 'after', elementId: id }), true);
       setSelectedId(clone.id);
       pushToast(t('builder.toast.duplicated'), 'info');
     },
-    [currentElements, commitElements, pushToast, t]
+    [workingDoc, commitDoc, pushToast, t]
   );
 
   const removeElement = useCallback(
     (id: string) => {
-      const idx = currentElements.findIndex((e) => e.id === id);
-      const next = currentElements.filter((e) => e.id !== id);
-      commitElements(next, true);
+      const idx = workingDoc.elements.findIndex((e) => e.id === id);
+      const next = pruneEmptiedActivities(workingDoc, removeElementFromDoc(workingDoc, id));
+      commitDoc(next, true);
       if (selectedId === id) {
-        const fallback = next[Math.max(0, idx - 1)]?.id ?? next[0]?.id ?? null;
+        const fallback =
+          next.elements[Math.max(0, idx - 1)]?.id ?? next.elements[0]?.id ?? null;
         setSelectedId(fallback);
       }
     },
-    [currentElements, selectedId, commitElements]
+    [workingDoc, selectedId, commitDoc]
   );
 
   const moveElementByDelta = useCallback(
     (id: string, delta: number) => {
-      const idx = currentElements.findIndex((e) => e.id === id);
-      const to = idx + delta;
-      if (idx < 0 || to < 0 || to >= currentElements.length) return;
-      const copy = [...currentElements];
-      const [moved] = copy.splice(idx, 1);
-      copy.splice(to, 0, moved);
-      commitElements(copy, true);
+      if (delta !== -1 && delta !== 1) return;
+      const next = moveElementInDoc(workingDoc, id, delta);
+      if (next === workingDoc) return;
+      commitDoc(pruneEmptiedActivities(workingDoc, next), true);
     },
-    [currentElements, commitElements]
+    [workingDoc, commitDoc]
+  );
+
+  // ---- Activity (container) operations
+  const handleAddActivity = useCallback(
+    (index?: number) => {
+      if (!supportsActivities) return;
+      const at = index ?? canvasSections.length;
+      const meta: ActivityMeta = { id: newActivityId(), title: activityDefaultTitle(at) };
+      const next = addActivity(workingDoc, meta, at);
+      if (next === workingDoc) return;
+      commitDoc(next, true);
+      setSelectedId(null);
+      setSelectedActivityId(meta.id);
+      openRightPanel();
+      pushToast(t('builder.toast.activityAdded'), 'info');
+    },
+    [supportsActivities, canvasSections.length, activityDefaultTitle, workingDoc, commitDoc, openRightPanel, pushToast, t]
+  );
+
+  const handleMoveActivity = useCallback(
+    (id: string, delta: number) => {
+      const next = moveActivity(workingDoc, id, delta);
+      if (next !== workingDoc) commitDoc(next, true);
+    },
+    [workingDoc, commitDoc]
+  );
+
+  const handleDuplicateActivity = useCallback(
+    (id: string) => {
+      const newId = newActivityId();
+      const next = duplicateActivity(workingDoc, id, {
+        activityId: newId,
+        makeElementId: () => makeElementId('el'),
+      });
+      if (next === workingDoc) return;
+      commitDoc(next, true);
+      setSelectedId(null);
+      setSelectedActivityId(newId);
+      pushToast(t('builder.toast.activityDuplicated'), 'info');
+    },
+    [workingDoc, commitDoc, pushToast, t]
+  );
+
+  const handleRemoveActivity = useCallback(
+    (id: string, mode: 'delete' | 'merge') => {
+      const next = removeActivity(workingDoc, id, mode);
+      if (next === workingDoc) return;
+      commitDoc(next, true);
+      if (selectedActivityId === id) setSelectedActivityId(null);
+      if (selectedId && !next.elements.some((e) => e.id === selectedId)) setSelectedId(null);
+      pushToast(
+        mode === 'merge' ? t('builder.toast.activityUngrouped') : t('builder.toast.activityDeleted'),
+        'info'
+      );
+    },
+    [workingDoc, commitDoc, selectedActivityId, selectedId, pushToast, t]
+  );
+
+  const requestDeleteActivity = useCallback(
+    (id: string) => {
+      const section = canvasSections.find((sec) => sec.meta.id === id);
+      if (!section) return;
+      if (section.elements.length === 0) handleRemoveActivity(id, 'delete');
+      else setPendingDeleteActivityId(id);
+    },
+    [canvasSections, handleRemoveActivity]
+  );
+
+  const updateActivityMeta = useCallback(
+    (id: string, patch: Partial<Omit<ActivityMeta, 'id'>>, recordUndo = false) => {
+      commitDoc(updateActivity(workingDoc, id, patch), recordUndo);
+    },
+    [workingDoc, commitDoc]
+  );
+
+  const moveElementToActivity = useCallback(
+    (elementId: string, activityId: string) => {
+      const item = workingDoc.elements.find((e) => e.id === elementId);
+      if (!item) return;
+      const sections = toSections(workingDoc);
+      let loc: PlaceLocation;
+      let targetTitle: string;
+      if (activityId === '__new__') {
+        const meta: ActivityMeta = { id: newActivityId(), title: activityDefaultTitle(sections.length) };
+        loc = { kind: 'new-activity', meta };
+        targetTitle = meta.title;
+      } else {
+        const target = sections.find((sec) => sec.meta.id === activityId);
+        if (!target || target.meta.id === item.activityId) return;
+        loc = { kind: 'end', activityId };
+        targetTitle = target.meta.title || t('builder.activity.untitled');
+      }
+      commitDoc(pruneEmptiedActivities(workingDoc, placeElement(workingDoc, item, loc)), true);
+      pushToast(t('builder.toast.movedToActivity', { title: targetTitle }), 'info');
+    },
+    [workingDoc, commitDoc, activityDefaultTitle, pushToast, t]
   );
 
   const toggleElementWidth = useCallback(
@@ -898,6 +1142,8 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
     setIsDragging(false);
     setDropTarget(null);
     setBottomDropActive(false);
+    setSectionDropId(null);
+    setNewActivityDropIndex(null);
   };
 
   const readDragPayload = (e: React.DragEvent): DragPayload | null => {
@@ -943,6 +1189,31 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
     );
   };
 
+  const resolveDragItem = (payload: DragPayload, width: 'full' | 'half'): ActivityElement | null => {
+    if (payload.kind === 'new' && payload.elementType) {
+      return createDefaultElement(payload.elementType, width);
+    }
+    if (payload.kind === 'move' && payload.elementId) {
+      const found = workingDoc.elements.find((el) => el.id === payload.elementId);
+      return found ? { ...found, layoutWidth: width } : null;
+    }
+    return null;
+  };
+
+  const announceDrop = (payload: DragPayload, item: ActivityElement, paired = false) => {
+    setSelectedId(item.id);
+    if (payload.kind === 'new') {
+      openRightPanel();
+      setInspectorTab('content');
+      pushToast(
+        paired
+          ? t('builder.toast.pairedTwoCol', { title: item.title })
+          : t('builder.toast.addedQuoted', { title: item.title }),
+        'info'
+      );
+    }
+  };
+
   const handleBlockDrop = (e: React.DragEvent, targetBlockId: string) => {
     e.preventDefault();
     e.stopPropagation();
@@ -954,54 +1225,75 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
     if (payload.kind === 'move' && payload.elementId === targetBlockId) return;
 
     const isSideDrop = pos === 'left' || pos === 'right';
-    let working = [...currentElements];
-    let itemToPlace: ActivityElement;
+    const item = resolveDragItem(payload, isSideDrop ? 'half' : 'full');
+    if (!item) return;
 
-    if (payload.kind === 'new' && payload.elementType) {
-      itemToPlace = createDefaultElement(
-        payload.elementType,
-        isSideDrop ? 'half' : 'full'
-      );
-    } else if (payload.kind === 'move' && payload.elementId) {
-      const fromIdx = working.findIndex((el) => el.id === payload.elementId);
-      if (fromIdx < 0) return;
-      const [removed] = working.splice(fromIdx, 1);
-      itemToPlace = {
-        ...removed,
-        layoutWidth: isSideDrop ? 'half' : removed.layoutWidth === 'half' && pos !== 'before' && pos !== 'after' ? 'half' : 'full',
-      };
-    } else {
-      return;
-    }
-
-    const targetIdx = working.findIndex((el) => el.id === targetBlockId);
-    if (targetIdx < 0) {
-      working.push(itemToPlace);
+    let base = workingDoc;
+    let loc: PlaceLocation;
+    const sections = toSections(workingDoc);
+    if (!base.elements.some((el) => el.id === targetBlockId)) {
+      loc =
+        sections.length > 0
+          ? { kind: 'end', activityId: sections[sections.length - 1].meta.id }
+          : { kind: 'new-activity', meta: { id: newActivityId(), title: item.title } };
     } else {
       if (isSideDrop) {
         // Pair both blocks side-by-side into a 2-column row
-        working[targetIdx] = { ...working[targetIdx], layoutWidth: 'half' };
-        itemToPlace = { ...itemToPlace, layoutWidth: 'half' };
-        const insertIdx = pos === 'left' ? targetIdx : targetIdx + 1;
-        working.splice(insertIdx, 0, itemToPlace);
-      } else {
-        const insertIdx = pos === 'before' ? targetIdx : targetIdx + 1;
-        working.splice(insertIdx, 0, itemToPlace);
+        base = {
+          ...base,
+          elements: base.elements.map((el) =>
+            el.id === targetBlockId ? { ...el, layoutWidth: 'half' } : el
+          ),
+        };
       }
+      loc = {
+        kind: pos === 'before' || pos === 'left' ? 'before' : 'after',
+        elementId: targetBlockId,
+      };
     }
 
-    commitElements(working, true);
-    setSelectedId(itemToPlace.id);
-    if (payload.kind === 'new') {
-      openRightPanel();
-      setInspectorTab('content');
-      pushToast(
-        isSideDrop
-          ? t('builder.toast.pairedTwoCol', { title: itemToPlace.title })
-          : t('builder.toast.addedQuoted', { title: itemToPlace.title }),
-        'info'
-      );
+    commitDoc(pruneEmptiedActivities(workingDoc, placeElement(base, item, loc)), true);
+    announceDrop(payload, item, isSideDrop);
+  };
+
+  // Drop on an activity container's empty area: append to that activity
+  const handleSectionDrop = (e: React.DragEvent, activityId: string) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const payload = readDragPayload(e);
+    handleDragEnd();
+    if (!payload) return;
+    const item = resolveDragItem(payload, 'full');
+    if (!item) return;
+    commitDoc(
+      pruneEmptiedActivities(workingDoc, placeElement(workingDoc, item, { kind: 'end', activityId })),
+      true
+    );
+    announceDrop(payload, item);
+  };
+
+  // Drop between activities (or at the very bottom): starts a new activity with the element
+  const dropIntoNewActivity = (payload: DragPayload, index: number) => {
+    const item = resolveDragItem(payload, 'full');
+    if (!item) return;
+    const sections = toSections(workingDoc);
+    let loc: PlaceLocation;
+    if (!supportsActivities && sections.length > 0) {
+      loc = { kind: 'end', activityId: sections[sections.length - 1].meta.id };
+    } else {
+      loc = { kind: 'new-activity', meta: { id: newActivityId(), title: item.title }, index };
     }
+    commitDoc(pruneEmptiedActivities(workingDoc, placeElement(workingDoc, item, loc)), true);
+    announceDrop(payload, item);
+  };
+
+  const handleNewActivityDrop = (e: React.DragEvent, index: number) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const payload = readDragPayload(e);
+    handleDragEnd();
+    if (!payload) return;
+    dropIntoNewActivity(payload, index);
   };
 
   const handleBottomDrop = (e: React.DragEvent) => {
@@ -1009,17 +1301,31 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
     const payload = readDragPayload(e);
     handleDragEnd();
     if (!payload) return;
+    dropIntoNewActivity(payload, canvasSections.length);
+  };
 
-    if (payload.kind === 'new' && payload.elementType) {
-      insertNewElement(payload.elementType, currentElements.length, 'full');
-    } else if (payload.kind === 'move' && payload.elementId) {
-      const copy = [...currentElements];
-      const idx = copy.findIndex((el) => el.id === payload.elementId);
-      if (idx < 0) return;
-      const [moved] = copy.splice(idx, 1);
-      copy.push({ ...moved, layoutWidth: 'full' });
-      commitElements(copy, true);
-    }
+  const handleSectionDragOver = (e: React.DragEvent, activityId: string) => {
+    const payload = readDragPayload(e);
+    if (!payload) return;
+    e.preventDefault();
+    e.stopPropagation();
+    e.dataTransfer.dropEffect = payload.kind === 'new' ? 'copy' : 'move';
+    setBottomDropActive(false);
+    setDropTarget(null);
+    setNewActivityDropIndex(null);
+    setSectionDropId(activityId);
+  };
+
+  const handleNewActivityDragOver = (e: React.DragEvent, index: number) => {
+    const payload = readDragPayload(e);
+    if (!payload) return;
+    e.preventDefault();
+    e.stopPropagation();
+    e.dataTransfer.dropEffect = payload.kind === 'new' ? 'copy' : 'move';
+    setBottomDropActive(false);
+    setDropTarget(null);
+    setSectionDropId(null);
+    setNewActivityDropIndex(index);
   };
 
   // Starter Templates
@@ -1027,8 +1333,13 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
     const tpl = BUILDER_TEMPLATES.find((item) => item.id === templateId);
     if (!tpl) return;
     const generated = tpl.build();
-    const next = mode === 'replace' ? generated : [...currentElements, ...generated];
-    commitElements(next, true);
+    if (supportsActivities) {
+      // Templates arrive pre-grouped into activities (steps), not as loose elements.
+      const tplDoc = buildDocFromGroups(generated, tpl.groups);
+      commitDoc(mode === 'replace' ? tplDoc : appendDocs(workingDoc, tplDoc), true);
+    } else {
+      commitElements(mode === 'replace' ? generated : [...currentElements, ...generated], true);
+    }
     setSelectedId(generated[0]?.id ?? null);
     const tplName = TEMPLATE_KEYS[tpl.id] ? t(TEMPLATE_KEYS[tpl.id].name) : tpl.name;
     pushToast(
@@ -1041,7 +1352,10 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
 
   // Pre-Publish Checks
   const prePublishReport = useMemo(() => {
-    const shared = checkPublishIssues(currentElements as unknown as BuilderElementLike[]);
+    const shared = checkPublishIssues(
+      currentElements as unknown as BuilderElementLike[],
+      viewDoc ? viewDoc.activities : null
+    );
     const mustFix: { elementId: string; title: string; issue: string }[] = shared.mustFix.map(
       (item) => ({
         elementId: item.elementId,
@@ -1050,6 +1364,15 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
       })
     );
     const suggestions: { elementId: string; title: string; tip: string }[] = [];
+    for (const warning of shared.warnings) {
+      if (warning.code === 'activityTitleMissing') {
+        suggestions.push({
+          elementId: warning.elementId,
+          title: warning.title,
+          tip: formatPublishIssue(warning, currentElements, t),
+        });
+      }
+    }
 
     for (const el of currentElements) {
       if (el.type === 'link_file' && el.linkUrl && !isSafeHttpUrl(el.linkUrl)) {
@@ -1085,7 +1408,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
       }
     }
     return { mustFix, suggestions };
-  }, [currentElements, t]);
+  }, [currentElements, viewDoc, t]);
 
   // Document import parser
   const applyImportedElements = (imported: Array<Record<string, unknown>>) => {
@@ -1103,7 +1426,27 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
         points: typeof el.points === 'number' ? el.points : 0,
       };
     });
-    commitElements([...currentElements, ...created], true);
+    if (supportsActivities && created.length > 0) {
+      if (importAsActivities) {
+        // A heading starts a new activity (student step); the paragraphs under it join it.
+        const importedDoc = buildDocFromGroups(created, importGroupDefs(created));
+        commitDoc(appendDocs(workingDoc, importedDoc), true);
+      } else {
+        const sections = toSections(workingDoc);
+        let doc = workingDoc;
+        let loc: PlaceLocation =
+          sections.length > 0
+            ? { kind: 'end', activityId: sections[sections.length - 1].meta.id }
+            : { kind: 'new-activity', meta: { id: newActivityId(), title: created[0].title } };
+        for (const item of created) {
+          doc = placeElement(doc, item, loc);
+          loc = { kind: 'end', activityId: toSections(doc)[toSections(doc).length - 1].meta.id };
+        }
+        commitDoc(doc, true);
+      }
+    } else {
+      commitElements([...currentElements, ...created], true);
+    }
     setShowImport(false);
     setImportDocText('');
     pushToast(t('builder.toast.importedBlocks', { count: created.length }), 'success');
@@ -1259,13 +1602,20 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
   };
 
   const handleRestoreVersion = (versionId: string) => {
+    let pending: Promise<unknown> | undefined;
     if (targetType === 'live_class' && liveSession) {
-      restoreLiveSessionVersion(liveSession.id, versionId);
+      pending = restoreLiveSessionVersion(liveSession.id, versionId);
     } else if (targetType === 'lesson' && lesson) {
-      restoreLessonVersion(lesson.id, versionId);
+      pending = restoreLessonVersion(lesson.id, versionId);
     } else if (targetType === 'assignment' && assignment) {
-      restoreAssignmentVersion(assignment.id, versionId);
+      pending = restoreAssignmentVersion(assignment.id, versionId);
     }
+    // A restored version carries its own activity structure; drop local overrides so the
+    // canvas follows the server again.
+    void Promise.resolve(pending).then(() => {
+      setLocalElements(null);
+      setLocalActivities(undefined);
+    });
     setShowVersions(false);
   };
 
@@ -1347,7 +1697,49 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
     );
   });
 
-  const rows = groupElementsIntoRows(currentElements);
+  const canvasElementCount = workingDoc.elements.length;
+  const sectionOffsets = canvasSections.reduce<number[]>((acc, sec, i) => {
+    acc.push(i === 0 ? 0 : acc[i - 1] + canvasSections[i - 1].elements.length);
+    return acc;
+  }, []);
+  const selectedSection =
+    supportsActivities && selectedActivityId
+      ? canvasSections.find((sec) => sec.meta.id === selectedActivityId)
+      : undefined;
+  const selectedElementActivityId = selectedElement
+    ? workingDoc.elements.find((el) => el.id === selectedElement.id)?.activityId
+    : undefined;
+
+  const selectActivity = (id: string) => {
+    setSelectedId(null);
+    setSelectedActivityId(id);
+    openRightPanel();
+  };
+
+  const jumpToIssueTarget = (targetId: string, tab: InspectorTab = 'content') => {
+    if (supportsActivities && canvasSections.some((sec) => sec.meta.id === targetId)) {
+      selectActivity(targetId);
+    } else {
+      setSelectedId(targetId);
+      openRightPanel();
+      setInspectorTab(tab);
+    }
+    setShowPrePublish(false);
+  };
+
+  const startAddingToActivity = (id: string) => {
+    selectActivity(id);
+    setLeftTab('elements');
+    leftPanel.open();
+  };
+
+  const toggleOutlineSection = (id: string) =>
+    setCollapsedOutline((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
 
   const canvasWidthClass =
     viewport === 'mobile'
@@ -1705,6 +2097,15 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                   </div>
 
                   <div className="flex-1 overflow-y-auto px-2.5 pb-4 space-y-4">
+                    {selectedSection && (
+                      <p className="px-2.5 py-2 rounded-xl bg-[var(--brand-tint-soft)] border border-[var(--brand-action)]/25 text-[11px] leading-snug text-[var(--brand-text)]">
+                        <span className="font-semibold">
+                          {selectedSection.meta.title || t('builder.activity.untitled')}
+                        </span>
+                        {' · '}
+                        {t('builder.activity.insertHint')}
+                      </p>
+                    )}
                     {WIDGET_CATEGORIES.map((cat) => {
                       const items = filteredWidgets.filter((w) => w.category === cat.id);
                       if (items.length === 0) return null;
@@ -1784,6 +2185,11 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                           </p>
                           <p className="text-[10.5px] font-mono-tabular text-[var(--text-ink-3)]">
                             {t('builder.blockCount', { count: previewBlocks.length })} ·{' '}
+                            {supportsActivities && (
+                              <>
+                                {t('builder.activityCount', { count: tpl.groups?.length ?? 1 })} ·{' '}
+                              </>
+                            )}
                             {t('activity.pointsShort', { count: tplPoints })}
                           </p>
                         </div>
@@ -1809,60 +2215,128 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                 </div>
               )}
 
-              {/* TAB 3: ELEMENTOR OUTLINE NAVIGATOR */}
+              {/* TAB 3: OUTLINE (activities -> elements) */}
               {leftTab === 'outline' && (
                 <div className="flex-1 overflow-y-auto p-2.5 space-y-1">
-                  {currentElements.length === 0 ? (
+                  {(supportsActivities
+                    ? canvasSections.length === 0
+                    : currentElements.length === 0) ? (
                     <p className="text-xs text-[var(--text-ink-3)] text-center py-8">
                       {t('builder.outline.empty')}
                     </p>
                   ) : (
-                    currentElements.map((el, idx) => {
-                      const Icon = getWidgetIcon(el.type);
-                      const active = el.id === selectedId;
-                      return (
-                        <div
-                          key={el.id}
-                          draggable
-                          onDragStart={(e) => handleStartDragExisting(e, el.id)}
-                          onDragEnd={handleDragEnd}
-                          onDragOver={(e) => handleBlockDragOver(e, el.id)}
-                          onDrop={(e) => handleBlockDrop(e, el.id)}
-                          onClick={() => {
-                            setSelectedId(el.id);
-                            openRightPanel();
-                          }}
-                          className={`group flex items-center gap-2 px-2.5 py-2 rounded-xl text-xs cursor-pointer transition-colors ${
-                            active
-                              ? 'bg-[var(--brand-tint)] text-[var(--brand-text)] font-semibold'
-                              : 'text-[var(--text-ink-2)] hover:bg-[var(--bg-surface)] hover:text-[var(--text-ink)]'
-                          }`}
+                    <>
+                      {canvasSections.map((section, sIdx) => {
+                        const collapsed = supportsActivities && collapsedOutline.has(section.meta.id);
+                        const stats = sectionStats(section);
+                        const sectionActive = supportsActivities && selectedActivityId === section.meta.id;
+                        const dropActive = sectionDropId === section.meta.id;
+                        return (
+                          <div key={section.meta.id} className="space-y-1">
+                            {supportsActivities && (
+                              <div
+                                onDragOver={(e) => handleSectionDragOver(e, section.meta.id)}
+                                onDrop={(e) => handleSectionDrop(e, section.meta.id)}
+                                onClick={() => selectActivity(section.meta.id)}
+                                className={`group flex items-center gap-1.5 px-1.5 py-1.5 rounded-xl text-xs cursor-pointer transition-colors border ${
+                                  dropActive
+                                    ? 'border-[var(--brand-action)] bg-[var(--brand-tint-soft)]'
+                                    : sectionActive
+                                    ? 'border-[var(--brand-action)]/40 bg-[var(--brand-tint)] text-[var(--brand-text)]'
+                                    : 'border-transparent bg-[var(--bg-surface)] text-[var(--text-ink)] hover:border-[var(--border-subtle)]'
+                                }`}
+                              >
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    toggleOutlineSection(section.meta.id);
+                                  }}
+                                  aria-label={
+                                    collapsed ? t('builder.activity.expand') : t('builder.activity.collapse')
+                                  }
+                                  aria-expanded={!collapsed}
+                                  className="w-5 h-5 rounded-md flex items-center justify-center text-[var(--text-ink-3)] hover:bg-[var(--bg-surface-3)]"
+                                >
+                                  {collapsed ? (
+                                    <ChevronRight className="w-3.5 h-3.5" />
+                                  ) : (
+                                    <ChevronDown className="w-3.5 h-3.5" />
+                                  )}
+                                </button>
+                                <Layers className="w-3.5 h-3.5 shrink-0 text-[var(--brand-text)]" />
+                                <span className="flex-1 truncate font-semibold">
+                                  {sIdx + 1}. {section.meta.title || t('builder.activity.untitled')}
+                                </span>
+                                <span className="text-[10px] font-mono-tabular text-[var(--text-ink-3)] shrink-0">
+                                  {stats.elementCount}
+                                </span>
+                              </div>
+                            )}
+                            {!collapsed &&
+                              section.elements.map((el, elIdx) => {
+                                const idx = sectionOffsets[sIdx] + elIdx;
+                                const Icon = getWidgetIcon(el.type);
+                                const active = el.id === selectedId;
+                                return (
+                                  <div
+                                    key={el.id}
+                                    draggable
+                                    onDragStart={(e) => handleStartDragExisting(e, el.id)}
+                                    onDragEnd={handleDragEnd}
+                                    onDragOver={(e) => handleBlockDragOver(e, el.id)}
+                                    onDrop={(e) => handleBlockDrop(e, el.id)}
+                                    onClick={() => {
+                                      setSelectedId(el.id);
+                                      openRightPanel();
+                                    }}
+                                    className={`group flex items-center gap-2 py-2 pr-2.5 rounded-xl text-xs cursor-pointer transition-colors ${
+                                      supportsActivities ? 'pl-5' : 'pl-2.5'
+                                    } ${
+                                      active
+                                        ? 'bg-[var(--brand-tint)] text-[var(--brand-text)] font-semibold'
+                                        : 'text-[var(--text-ink-2)] hover:bg-[var(--bg-surface)] hover:text-[var(--text-ink)]'
+                                    }`}
+                                  >
+                                    <GripVertical className="w-3.5 h-3.5 text-[var(--border-strong)] shrink-0 cursor-grab" />
+                                    <span className="font-mono-tabular text-[10.5px] text-[var(--text-ink-3)] shrink-0">
+                                      {String(idx + 1).padStart(2, '0')}
+                                    </span>
+                                    <Icon className="w-3.5 h-3.5 shrink-0 opacity-80" />
+                                    <span className="flex-1 truncate">{el.title}</span>
+                                    {el.layoutWidth === 'half' && (
+                                      <span className="text-[10px] font-mono-tabular text-[var(--text-ink-3)] shrink-0">
+                                        1/2
+                                      </span>
+                                    )}
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        removeElement(el.id);
+                                      }}
+                                      aria-label={t('builder.block.removeAria')}
+                                      className="opacity-0 group-hover:opacity-100 text-[var(--text-ink-3)] hover:text-[var(--semantic-danger)] transition-opacity"
+                                    >
+                                      <Trash2 className="w-3.5 h-3.5" />
+                                    </button>
+                                  </div>
+                                );
+                              })}
+                          </div>
+                        );
+                      })}
+                      {supportsActivities && (
+                        <button
+                          type="button"
+                          onClick={() => handleAddActivity()}
+                          className="w-full mt-1 py-2 px-3 rounded-xl border border-dashed border-[var(--border-strong)] bg-[var(--bg-surface)] hover:bg-[var(--brand-tint)]/50 hover:border-[var(--brand-action)]/50 text-xs font-semibold text-[var(--text-ink-2)] hover:text-[var(--brand-text)] flex items-center justify-center gap-1.5 transition-colors"
                         >
-                          <GripVertical className="w-3.5 h-3.5 text-[var(--border-strong)] shrink-0 cursor-grab" />
-                          <span className="font-mono-tabular text-[10.5px] text-[var(--text-ink-3)] shrink-0">
-                            {String(idx + 1).padStart(2, '0')}
-                          </span>
-                          <Icon className="w-3.5 h-3.5 shrink-0 opacity-80" />
-                          <span className="flex-1 truncate">{el.title}</span>
-                          {el.layoutWidth === 'half' && (
-                            <span className="text-[10px] font-mono-tabular text-[var(--text-ink-3)] shrink-0">
-                              1/2
-                            </span>
-                          )}
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              removeElement(el.id);
-                            }}
-                            aria-label={t('builder.block.removeAria')}
-                            className="opacity-0 group-hover:opacity-100 text-[var(--text-ink-3)] hover:text-[var(--semantic-danger)] transition-opacity"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-                      );
-                    })
+                          <Plus className="w-3.5 h-3.5" />
+                          {t('builder.activity.add')}
+                        </button>
+                      )}
+                    </>
                   )}
                 </div>
               )}
@@ -1871,7 +2345,10 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
         main={
           <div
             onClick={() => {
-              if (!previewMode) setSelectedId(null);
+              if (!previewMode) {
+                setSelectedId(null);
+                setSelectedActivityId(null);
+              }
             }}
             className="flex-1 min-w-0 overflow-y-auto px-4 sm:px-7 py-6 bg-[var(--bg-canvas)] relative"
             style={{
@@ -1923,6 +2400,12 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                   </h2>
                 </div>
                 <div className="flex items-center gap-3 text-xs font-mono-tabular text-[var(--text-ink-3)] shrink-0">
+                  {supportsActivities && (
+                    <>
+                      <span>{t('builder.activityCount', { count: canvasSections.length })}</span>
+                      <span aria-hidden="true">·</span>
+                    </>
+                  )}
                   <span>{t('builder.blockCount', { count: currentElements.length })}</span>
                   {totalPoints > 0 && (
                     <>
@@ -1943,7 +2426,9 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
 
               {/* Canvas Blocks Surface */}
               <div className="p-5 sm:p-6 space-y-4">
-                {currentElements.length === 0 ? (
+                {(supportsActivities
+                  ? canvasSections.length === 0
+                  : currentElements.length === 0) ? (
                   <div
                     onDragOver={(e) => {
                       e.preventDefault();
@@ -1997,7 +2482,175 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                   </div>
                 ) : (
                   <>
-                    {rows.map((row) => (
+                    {canvasSections.map((section, sIdx) => {
+                      const showChrome = supportsActivities;
+                      const offset = sectionOffsets[sIdx] ?? 0;
+                      const sectionRows = groupElementsIntoRows(section.elements).map((r) => ({
+                        ...r,
+                        items: r.items.map((it) => ({ ...it, index: it.index + offset })),
+                      }));
+                      const stats = sectionStats(section);
+                      const isActivitySelected =
+                        showChrome && !previewMode && selectedActivityId === section.meta.id;
+                      const isDropHereSection =
+                        showChrome &&
+                        isDragging &&
+                        (sectionDropId === section.meta.id ||
+                          (dropTarget
+                            ? section.elements.some((el) => el.id === dropTarget.targetId)
+                            : false));
+                      const dividerActive = newActivityDropIndex === sIdx;
+                      return (
+                    <React.Fragment key={section.meta.id}>
+                      {showChrome && !previewMode && sIdx > 0 && (
+                        <div
+                          onDragOver={(e) => handleNewActivityDragOver(e, sIdx)}
+                          onDrop={(e) => handleNewActivityDrop(e, sIdx)}
+                          className="group/divider relative flex items-center justify-center h-6 -my-2"
+                        >
+                          <span
+                            aria-hidden="true"
+                            className={`absolute inset-x-6 top-1/2 -translate-y-1/2 rounded-full transition-all ${
+                              dividerActive
+                                ? 'h-[3px] bg-[var(--brand-action)]'
+                                : 'h-px bg-transparent group-hover/divider:bg-[var(--border-strong)]'
+                            }`}
+                          />
+                          <button
+                            type="button"
+                            onClick={() => handleAddActivity(sIdx)}
+                            className={`relative z-10 inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold border bg-[var(--bg-surface)] transition-opacity ${
+                              dividerActive
+                                ? 'opacity-100 border-[var(--brand-action)] text-[var(--brand-text)]'
+                                : isDragging
+                                ? 'opacity-100 border-dashed border-[var(--brand-action)]/50 text-[var(--text-ink-3)]'
+                                : 'opacity-0 group-hover/divider:opacity-100 focus:opacity-100 border-[var(--border-subtle)] text-[var(--text-ink-2)]'
+                            }`}
+                          >
+                            <Plus className="w-3 h-3" />
+                            {dividerActive ? t('builder.activity.dropNew') : t('builder.activity.addHere')}
+                          </button>
+                        </div>
+                      )}
+                      <div
+                        onDragOver={
+                          showChrome && !previewMode
+                            ? (e) => handleSectionDragOver(e, section.meta.id)
+                            : undefined
+                        }
+                        onDrop={
+                          showChrome && !previewMode
+                            ? (e) => handleSectionDrop(e, section.meta.id)
+                            : undefined
+                        }
+                        className={
+                          showChrome
+                            ? `rounded-3xl border-2 p-3 sm:p-4 space-y-4 transition-colors ${
+                                isDropHereSection
+                                  ? 'border-[var(--brand-action)] bg-[var(--brand-tint-soft)]'
+                                  : isActivitySelected
+                                  ? 'border-[var(--brand-action)]/60 bg-[var(--bg-surface-2)]/60'
+                                  : 'border-[var(--border-subtle)] bg-[var(--bg-surface-2)]/40'
+                              }`
+                            : 'space-y-4'
+                        }
+                      >
+                        {showChrome && (
+                          <div
+                            onClick={() => {
+                              if (!previewMode) selectActivity(section.meta.id);
+                            }}
+                            className={`flex flex-wrap items-center gap-2 ${previewMode ? '' : 'cursor-pointer'}`}
+                          >
+                            <span className="w-6 h-6 rounded-lg bg-[var(--brand-tint)] text-[var(--brand-text)] text-[11px] font-bold font-mono-tabular flex items-center justify-center shrink-0">
+                              {sIdx + 1}
+                            </span>
+                            {previewMode ? (
+                              <h3 className="flex-1 min-w-0 text-sm font-bold text-[var(--text-ink)] truncate">
+                                {section.meta.title || t('builder.activity.untitled')}
+                              </h3>
+                            ) : (
+                              <input
+                                type="text"
+                                value={section.meta.title}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  if (selectedActivityId !== section.meta.id) selectActivity(section.meta.id);
+                                }}
+                                onChange={(e) =>
+                                  updateActivityMeta(section.meta.id, { title: e.target.value })
+                                }
+                                placeholder={t('builder.activity.titlePlaceholder')}
+                                aria-label={t('builder.activity.titleAria')}
+                                className={`flex-1 min-w-[140px] ${WS_CONTROL_H} px-2 ${WS_CONTROL_RADIUS} bg-transparent hover:bg-[var(--bg-surface)] focus:bg-[var(--bg-surface)] border border-transparent focus:border-[var(--border-strong)] text-[13.5px] font-bold text-[var(--text-ink)] tracking-tight truncate focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]/35`}
+                              />
+                            )}
+                            <span className="hidden sm:inline-flex items-center gap-1.5 text-[11px] font-mono-tabular text-[var(--text-ink-3)] shrink-0">
+                              {t('builder.activity.elementCount', { count: stats.elementCount })}
+                              {stats.points > 0 && (
+                                <>
+                                  <span aria-hidden="true">·</span>
+                                  <span className="text-[var(--brand-text)] font-semibold">
+                                    {t('activity.pointsShort', { count: stats.points })}
+                                  </span>
+                                </>
+                              )}
+                              {stats.minutes > 0 && (
+                                <>
+                                  <span aria-hidden="true">·</span>
+                                  {t('activity.minutesApprox', { count: stats.minutes })}
+                                </>
+                              )}
+                            </span>
+                            {!previewMode && (
+                              <div
+                                onClick={(e) => e.stopPropagation()}
+                                className="inline-flex items-center gap-0.5 shrink-0"
+                              >
+                                <button
+                                  type="button"
+                                  onClick={() => handleMoveActivity(section.meta.id, -1)}
+                                  disabled={sIdx === 0}
+                                  title={t('builder.activity.moveUp')}
+                                  aria-label={t('builder.activity.moveUp')}
+                                  className="w-7 h-7 rounded-lg flex items-center justify-center text-[var(--text-ink-3)] hover:bg-[var(--bg-surface)] hover:text-[var(--text-ink)] disabled:opacity-35"
+                                >
+                                  <ArrowUp className="w-3.5 h-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleMoveActivity(section.meta.id, 1)}
+                                  disabled={sIdx === canvasSections.length - 1}
+                                  title={t('builder.activity.moveDown')}
+                                  aria-label={t('builder.activity.moveDown')}
+                                  className="w-7 h-7 rounded-lg flex items-center justify-center text-[var(--text-ink-3)] hover:bg-[var(--bg-surface)] hover:text-[var(--text-ink)] disabled:opacity-35"
+                                >
+                                  <ArrowDown className="w-3.5 h-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleDuplicateActivity(section.meta.id)}
+                                  title={t('builder.activity.duplicate')}
+                                  aria-label={t('builder.activity.duplicate')}
+                                  className="w-7 h-7 rounded-lg flex items-center justify-center text-[var(--text-ink-3)] hover:bg-[var(--bg-surface)] hover:text-[var(--text-ink)]"
+                                >
+                                  <Copy className="w-3.5 h-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => requestDeleteActivity(section.meta.id)}
+                                  title={t('builder.activity.delete')}
+                                  aria-label={t('builder.activity.delete')}
+                                  className="w-7 h-7 rounded-lg flex items-center justify-center text-[var(--text-ink-3)] hover:bg-[var(--semantic-danger-tint)] hover:text-[var(--semantic-danger)]"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                        )}
+                        <div className="space-y-4">
+                    {sectionRows.map((row) => (
                       <motion.div
                         key={row.id}
                         layout="position"
@@ -2121,7 +2774,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                                   <button
                                     type="button"
                                     onClick={() => moveElementByDelta(element.id, 1)}
-                                    disabled={index === currentElements.length - 1}
+                                    disabled={index === canvasElementCount - 1}
                                     title={t('builder.block.moveDown')}
                                     className={`w-6 h-6 rounded-full flex items-center justify-center disabled:opacity-35 ${
                                       isSelected ? 'hover:bg-white/20' : 'hover:bg-[var(--bg-surface-3)]'
@@ -2259,11 +2912,10 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                               <button
                                 type="button"
                                 onClick={() =>
-                                  insertNewElement(
-                                    'short_answer',
-                                    row.items[0].index + 1,
-                                    'half'
-                                  )
+                                  insertNewElement('short_answer', {
+                                    afterElementId: row.items[0].element.id,
+                                    width: 'half',
+                                  })
                                 }
                                 className="mt-1 px-3 py-1.5 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] hover:border-[var(--brand-action)]/50 text-[11px] font-semibold text-[var(--brand-text)] transition-colors"
                               >
@@ -2273,6 +2925,49 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                           )}
                       </motion.div>
                     ))}
+                        </div>
+
+                        {showChrome && !previewMode && section.elements.length === 0 && (
+                          <div className="rounded-2xl border-2 border-dashed border-[var(--border-subtle)] bg-[var(--bg-surface)]/60 p-6 text-center space-y-2">
+                            <p className="text-xs font-semibold text-[var(--text-ink-2)]">
+                              {isDropHereSection
+                                ? t('builder.activity.dropHere')
+                                : t('builder.activity.emptyTitle')}
+                            </p>
+                            <p className="text-[11px] text-[var(--text-ink-3)]">
+                              {t('builder.activity.emptyHint')}
+                            </p>
+                            <button
+                              type="button"
+                              onClick={() => startAddingToActivity(section.meta.id)}
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] hover:border-[var(--brand-action)]/50 text-[11px] font-semibold text-[var(--brand-text)] transition-colors"
+                            >
+                              <Plus className="w-3 h-3" />
+                              {t('builder.activity.addElement')}
+                            </button>
+                          </div>
+                        )}
+                        {showChrome && !previewMode && section.elements.length > 0 && (
+                          <div className="flex items-center justify-between gap-2">
+                            <button
+                              type="button"
+                              onClick={() => startAddingToActivity(section.meta.id)}
+                              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold text-[var(--text-ink-3)] hover:text-[var(--brand-text)] hover:bg-[var(--bg-surface)] transition-colors"
+                            >
+                              <Plus className="w-3 h-3" />
+                              {t('builder.activity.addElement')}
+                            </button>
+                            {isDropHereSection && (
+                              <span className="text-[11px] font-semibold text-[var(--brand-text)]">
+                                {t('builder.activity.dropHere')}
+                              </span>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    </React.Fragment>
+                      );
+                    })}
 
                     {/* Bottom Drop Pad (Edit Mode) */}
                     {!previewMode && (
@@ -2280,11 +2975,13 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                         onDragOver={(e) => {
                           e.preventDefault();
                           setDropTarget(null);
+                          setSectionDropId(null);
+                          setNewActivityDropIndex(null);
                           setBottomDropActive(true);
                         }}
                         onDragLeave={() => setBottomDropActive(false)}
                         onDrop={handleBottomDrop}
-                        className={`rounded-2xl border-2 border-dashed py-5 px-4 text-center transition-all ${
+                        className={`rounded-2xl border-2 border-dashed py-5 px-4 text-center space-y-2 transition-all ${
                           bottomDropActive
                             ? 'border-[var(--brand-action)] bg-[var(--brand-tint-soft)] text-[var(--brand-text)]'
                             : isDragging
@@ -2295,8 +2992,20 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                         <p className="text-xs font-medium">
                           {bottomDropActive
                             ? t('builder.drop.releaseHere')
+                            : supportsActivities
+                            ? t('builder.activity.dropNew')
                             : t('builder.drop.bottomHint')}
                         </p>
+                        {supportsActivities && (
+                          <button
+                            type="button"
+                            onClick={() => handleAddActivity()}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] hover:border-[var(--brand-action)]/50 text-[11px] font-semibold text-[var(--brand-text)] transition-colors"
+                          >
+                            <Plus className="w-3 h-3" />
+                            {t('builder.activity.add')}
+                          </button>
+                        )}
                       </div>
                     )}
                   </>
@@ -2389,6 +3098,28 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                             className="w-full px-3 py-2 rounded-xl border border-[var(--border-subtle)] text-xs focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]/40 focus:border-[var(--brand-action)]"
                           />
                         </div>
+
+                        {supportsActivities && canvasSections.length > 0 && (
+                          <div>
+                            <label className="block font-semibold text-[var(--text-ink-2)] mb-1">
+                              {t('builder.inspector.activity.assign')}
+                            </label>
+                            <select
+                              value={selectedElementActivityId ?? ''}
+                              onChange={(e) =>
+                                moveElementToActivity(selectedElement.id, e.target.value)
+                              }
+                              className="w-full px-3 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]/40 focus:border-[var(--brand-action)]"
+                            >
+                              {canvasSections.map((sec, i) => (
+                                <option key={sec.meta.id} value={sec.meta.id}>
+                                  {i + 1}. {sec.meta.title || t('builder.activity.untitled')}
+                                </option>
+                              ))}
+                              <option value="__new__">{t('builder.inspector.activity.newOption')}</option>
+                            </select>
+                          </div>
+                        )}
 
                         <div>
                           <label className="block font-semibold text-[var(--text-ink-2)] mb-1">
@@ -3009,6 +3740,204 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                     )}
                   </div>
                 </>
+              ) : selectedSection ? (
+                /* ACTIVITY INSPECTOR (WHEN AN ACTIVITY CONTAINER IS SELECTED) */
+                <>
+                  <PanelHeader
+                    leading={
+                      <span className="w-7 h-7 rounded-xl bg-[var(--brand-tint)] text-[var(--brand-text)] flex items-center justify-center shrink-0">
+                        <Layers className="w-3.5 h-3.5" />
+                      </span>
+                    }
+                    title={t('builder.inspector.activity.title')}
+                    subtitle={t('builder.inspector.activity.subtitle')}
+                    actions={
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => handleDuplicateActivity(selectedSection.meta.id)}
+                          title={t('builder.activity.duplicate')}
+                          aria-label={t('builder.activity.duplicate')}
+                          className="w-7 h-7 rounded-lg text-[var(--text-ink-3)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] flex items-center justify-center transition-colors"
+                        >
+                          <Copy className="w-3.5 h-3.5" aria-hidden="true" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => requestDeleteActivity(selectedSection.meta.id)}
+                          title={t('builder.activity.delete')}
+                          aria-label={t('builder.activity.delete')}
+                          className="w-7 h-7 rounded-lg text-[var(--text-ink-3)] hover:text-[var(--semantic-danger)] hover:bg-[var(--semantic-danger-tint)] flex items-center justify-center transition-colors"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                        </button>
+                      </>
+                    }
+                    onClose={isDrawer ? close : () => setSelectedActivityId(null)}
+                    closeLabel={
+                      isDrawer
+                        ? t('workspace.closePanel')
+                        : t('builder.inspector.showPageSettings')
+                    }
+                  />
+                  <div className="flex-1 overflow-y-auto p-4 space-y-4 text-xs">
+                    <div>
+                      <label className="block font-semibold text-[var(--text-ink-2)] mb-1">
+                        {t('builder.inspector.activity.titleField')}
+                      </label>
+                      <input
+                        value={selectedSection.meta.title}
+                        onChange={(e) =>
+                          updateActivityMeta(selectedSection.meta.id, { title: e.target.value })
+                        }
+                        placeholder={t('builder.activity.titlePlaceholder')}
+                        className="w-full px-3 py-2 rounded-xl border border-[var(--border-subtle)] text-xs focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]/40 focus:border-[var(--brand-action)]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-semibold text-[var(--text-ink-2)] mb-1">
+                        {t('builder.inspector.activity.titleDeField')}
+                      </label>
+                      <input
+                        value={selectedSection.meta.titleDe ?? ''}
+                        onChange={(e) =>
+                          updateActivityMeta(selectedSection.meta.id, { titleDe: e.target.value })
+                        }
+                        className="w-full px-3 py-2 rounded-xl border border-[var(--border-subtle)] text-xs focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]/40 focus:border-[var(--brand-action)]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-semibold text-[var(--text-ink-2)] mb-1">
+                        {t('builder.inspector.activity.minutesField')}
+                      </label>
+                      <input
+                        type="number"
+                        min={0}
+                        max={600}
+                        value={selectedSection.meta.plannedMinutes ?? ''}
+                        placeholder={String(
+                          selectedSection.elements.reduce((sum, el) => sum + (el.plannedMinutes ?? 0), 0)
+                        )}
+                        onChange={(e) => {
+                          const raw = e.target.value;
+                          updateActivityMeta(selectedSection.meta.id, {
+                            plannedMinutes:
+                              raw === '' ? undefined : Math.min(600, Math.max(0, Number(raw) || 0)),
+                          });
+                        }}
+                        className="w-28 px-3 py-2 rounded-xl border border-[var(--border-subtle)] text-xs font-mono-tabular focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]/40 focus:border-[var(--brand-action)]"
+                      />
+                      <p className="mt-1 text-[11px] text-[var(--text-ink-3)]">
+                        {t('builder.inspector.activity.minutesHelp')}
+                      </p>
+                    </div>
+
+                    <div className="grid grid-cols-3 gap-2">
+                      <div className="p-2.5 rounded-2xl bg-[var(--bg-canvas)] text-center">
+                        <p className="text-[10px] text-[var(--text-ink-3)]">{t('builder.pageSettings.blocks')}</p>
+                        <p className="text-sm font-bold font-mono-tabular text-[var(--text-ink)] mt-0.5">
+                          {selectedSection.elements.length}
+                        </p>
+                      </div>
+                      <div className="p-2.5 rounded-2xl bg-[var(--bg-canvas)] text-center">
+                        <p className="text-[10px] text-[var(--text-ink-3)]">{t('builder.pageSettings.points')}</p>
+                        <p className="text-sm font-bold font-mono-tabular text-[var(--brand-text)] mt-0.5">
+                          {sectionStats(selectedSection).points}
+                        </p>
+                      </div>
+                      <div className="p-2.5 rounded-2xl bg-[var(--bg-canvas)] text-center">
+                        <p className="text-[10px] text-[var(--text-ink-3)]">{t('builder.pageSettings.estTime')}</p>
+                        <p className="text-sm font-bold font-mono-tabular text-[var(--text-ink)] mt-0.5">
+                          {t('builder.pageSettings.minutesShort', {
+                            count: sectionStats(selectedSection).minutes,
+                          })}
+                        </p>
+                      </div>
+                    </div>
+
+                    <p className="text-[11px] leading-snug text-[var(--text-ink-3)]">
+                      {t('builder.inspector.activity.studentView')}
+                    </p>
+
+                    <div className="space-y-1.5">
+                      <p className="font-semibold text-[var(--text-ink-2)]">
+                        {t('builder.inspector.activity.elementsHeading')}
+                      </p>
+                      {selectedSection.elements.length === 0 ? (
+                        <p className="text-[11px] text-[var(--text-ink-3)]">
+                          {t('builder.activity.emptyHint')}
+                        </p>
+                      ) : (
+                        selectedSection.elements.map((el) => {
+                          const Icon = getWidgetIcon(el.type);
+                          return (
+                            <button
+                              key={el.id}
+                              type="button"
+                              onClick={() => {
+                                setSelectedId(el.id);
+                                openRightPanel();
+                              }}
+                              className="w-full flex items-center gap-2 px-2.5 py-2 rounded-xl bg-[var(--bg-canvas)] hover:bg-[var(--bg-surface-3)] text-left text-xs text-[var(--text-ink-2)] transition-colors"
+                            >
+                              <Icon className="w-3.5 h-3.5 shrink-0 opacity-80" />
+                              <span className="flex-1 truncate">{el.title}</span>
+                            </button>
+                          );
+                        })
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => startAddingToActivity(selectedSection.meta.id)}
+                        className="w-full py-2 px-3 rounded-xl border border-dashed border-[var(--border-strong)] bg-[var(--bg-surface)] hover:bg-[var(--brand-tint)]/50 text-xs font-semibold text-[var(--text-ink-2)] hover:text-[var(--brand-text)] inline-flex items-center justify-center gap-1.5 transition-colors"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        {t('builder.activity.addElement')}
+                      </button>
+                    </div>
+
+                    <div className="pt-3 border-t border-[var(--border-subtle)] space-y-2">
+                      <div className="grid grid-cols-2 gap-2">
+                        <button
+                          type="button"
+                          onClick={() => handleMoveActivity(selectedSection.meta.id, -1)}
+                          disabled={canvasSections[0]?.meta.id === selectedSection.meta.id}
+                          className="py-2 px-3 rounded-xl border border-[var(--border-subtle)] hover:bg-[var(--bg-surface-2)] text-xs font-semibold text-[var(--text-ink-2)] inline-flex items-center justify-center gap-1.5 disabled:opacity-40"
+                        >
+                          <ArrowUp className="w-3.5 h-3.5" />
+                          {t('builder.activity.moveUp')}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleMoveActivity(selectedSection.meta.id, 1)}
+                          disabled={
+                            canvasSections[canvasSections.length - 1]?.meta.id === selectedSection.meta.id
+                          }
+                          className="py-2 px-3 rounded-xl border border-[var(--border-subtle)] hover:bg-[var(--bg-surface-2)] text-xs font-semibold text-[var(--text-ink-2)] inline-flex items-center justify-center gap-1.5 disabled:opacity-40"
+                        >
+                          <ArrowDown className="w-3.5 h-3.5" />
+                          {t('builder.activity.moveDown')}
+                        </button>
+                      </div>
+                      {selectedSection.elements.length > 0 && canvasSections.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveActivity(selectedSection.meta.id, 'merge')}
+                          className="w-full py-2 px-3 rounded-xl border border-[var(--border-subtle)] hover:bg-[var(--bg-surface-2)] text-xs font-semibold text-[var(--text-ink-2)]"
+                        >
+                          {t('builder.activity.ungroup')}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => requestDeleteActivity(selectedSection.meta.id)}
+                        className="w-full py-2 px-3 rounded-xl border border-[var(--semantic-danger)]/30 bg-[var(--semantic-danger-tint)] text-xs font-semibold text-[var(--semantic-danger)] hover:opacity-90"
+                      >
+                        {t('builder.activity.delete')}
+                      </button>
+                    </div>
+                  </div>
+                </>
               ) : (
                 /* PAGE SETTINGS (WHEN NO BLOCK IS SELECTED) */
                 <>
@@ -3156,6 +4085,16 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                   )}
 
                   <div className="pt-3 border-t border-[var(--border-subtle)] space-y-2">
+                    {supportsActivities && (
+                      <button
+                        type="button"
+                        onClick={() => handleAddActivity()}
+                        className="w-full py-2 px-3 rounded-xl border border-[var(--border-subtle)] hover:bg-[var(--bg-surface-2)] text-xs font-semibold text-[var(--text-ink-2)] inline-flex items-center justify-center gap-1.5"
+                      >
+                        <Layers className="w-3.5 h-3.5 text-[var(--brand-text)]" />
+                        {t('builder.activity.add')}
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => setShowImport(true)}
@@ -3214,15 +4153,12 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                       </div>
                       <button
                         type="button"
-                        onClick={() => {
-                          setSelectedId(m.elementId);
-                          openRightPanel();
-                          setInspectorTab('content');
-                          setShowPrePublish(false);
-                        }}
+                        onClick={() => jumpToIssueTarget(m.elementId, 'content')}
                         className="shrink-0 px-2.5 py-1 rounded-full bg-[var(--bg-surface)] border border-[var(--semantic-danger)]/40 text-[11px] font-semibold text-[var(--semantic-danger)] hover:bg-[var(--bg-surface-2)]"
                       >
-                        {t('builder.prePublish.jumpToBlock')}
+                        {canvasSections.some((sec) => sec.meta.id === m.elementId)
+                          ? t('builder.prePublish.jumpToActivity')
+                          : t('builder.prePublish.jumpToBlock')}
                       </button>
                     </div>
                   ))
@@ -3247,15 +4183,12 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                       </div>
                       <button
                         type="button"
-                        onClick={() => {
-                          setSelectedId(s.elementId);
-                          openRightPanel();
-                          setInspectorTab('grading');
-                          setShowPrePublish(false);
-                        }}
+                        onClick={() => jumpToIssueTarget(s.elementId, 'grading')}
                         className="shrink-0 px-2.5 py-1 rounded-full bg-[var(--bg-surface)] border border-[var(--semantic-warning)]/40 text-[11px] font-semibold text-[var(--semantic-warning)] hover:bg-[var(--bg-surface-2)]"
                       >
-                        {t('builder.prePublish.jumpToBlock')}
+                        {canvasSections.some((sec) => sec.meta.id === s.elementId)
+                          ? t('builder.prePublish.jumpToActivity')
+                          : t('builder.prePublish.jumpToBlock')}
                       </button>
                     </div>
                   ))
@@ -3377,6 +4310,24 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                 placeholder={t('builder.import.placeholder')}
                 className="w-full px-3 py-2.5 rounded-2xl border border-[var(--border-subtle)] text-xs"
               />
+              {supportsActivities && (
+                <label className="flex items-start gap-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={importAsActivities}
+                    onChange={(e) => setImportAsActivities(e.target.checked)}
+                    className="mt-0.5 rounded text-[var(--brand-text)]"
+                  />
+                  <span>
+                    <span className="block font-semibold text-[var(--text-ink-2)]">
+                      {t('builder.import.asActivities')}
+                    </span>
+                    <span className="block text-[11px] text-[var(--text-ink-3)]">
+                      {t('builder.import.asActivitiesHint')}
+                    </span>
+                  </span>
+                </label>
+              )}
               <div className="flex justify-end gap-2 pt-1">
                 <button
                   type="button"
@@ -3500,12 +4451,19 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                   onClick={() => {
                     const serverElements = conflictInfo.theirs;
                     const serverRev = conflictInfo.serverRevision;
+                    const serverActivitiesAtConflict = conflictInfo.theirsActivities;
                     setConflictInfo(null);
                     setLocalElements(null);
+                    setLocalActivities(undefined);
                     baseElementsRef.current = serverElements;
                     serverRevisionRef.current = serverRev;
                     if (targetType === 'live_class' && liveSession) {
-                      acceptLiveSessionServerVersion(liveSession.id, serverRev, serverElements);
+                      acceptLiveSessionServerVersion(
+                        liveSession.id,
+                        serverRev,
+                        serverElements,
+                        serverActivitiesAtConflict
+                      );
                     }
                     pendingRequestIdRef.current = null;
                     setQueuedChanges(0);
@@ -3525,10 +4483,16 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                     const serverRev = conflictInfo.serverRevision;
                     const serverElements = conflictInfo.theirs;
                     setConflictInfo(null);
-                    await saveElements(yours, undefined, undefined, {
-                      revision: serverRev,
-                      elements: serverElements,
-                    });
+                    await saveElements(
+                      yours,
+                      undefined,
+                      undefined,
+                      {
+                        revision: serverRev,
+                        elements: serverElements,
+                      },
+                      conflictInfo.yoursActivities
+                    );
                     pushToast(t('builder.conflict409.toastKeepMine'), 'success');
                   }}
                   className="px-3.5 py-2 rounded-xl text-xs font-semibold border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)]"
@@ -3543,10 +4507,33 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                       const serverRev = conflictInfo.serverRevision;
                       const serverElements = conflictInfo.theirs;
                       setConflictInfo(null);
-                      await saveElements(merged, 'Merged conflict result', undefined, {
-                        revision: serverRev,
-                        elements: serverElements,
-                      });
+                      // A merge can pull in elements from the server's newer activities,
+                      // so keep both sides' activity definitions (mine first).
+                      const byId = new Map<string, ActivityMeta>();
+                      for (const a of [
+                        ...(conflictInfo.yoursActivities ?? []),
+                        ...(conflictInfo.theirsActivities ?? []),
+                      ]) {
+                        if (!byId.has(a.id)) byId.set(a.id, a);
+                      }
+                      const mergedActivities =
+                        conflictInfo.yoursActivities === undefined &&
+                        conflictInfo.theirsActivities === undefined
+                          ? undefined
+                          : byId.size > 0
+                          ? Array.from(byId.values())
+                          : null;
+                      setConflictInfo(null);
+                      await saveElements(
+                        merged,
+                        'Merged conflict result',
+                        undefined,
+                        {
+                          revision: serverRev,
+                          elements: serverElements,
+                        },
+                        mergedActivities
+                      );
                       pushToast(t('builder.conflict409.toastAcceptMerged'), 'success');
                     }}
                     className="btn-brand px-3.5 py-2 rounded-xl text-xs font-semibold"
@@ -3627,6 +4614,25 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
           onCancel={() => resolveLeaveConfirm(false)}
           onConfirm={() => resolveLeaveConfirm(true)}
         />
+      <ConfirmDialog
+        open={pendingDeleteActivityId !== null}
+        title={t('builder.activity.deleteConfirmTitle')}
+        itemName={
+          canvasSections.find((sec) => sec.meta.id === pendingDeleteActivityId)?.meta.title ||
+          t('builder.activity.untitled')
+        }
+        description={t('builder.activity.deleteConfirmDesc', {
+          count:
+            canvasSections.find((sec) => sec.meta.id === pendingDeleteActivityId)?.elements.length ?? 0,
+        })}
+        confirmLabel={t('builder.activity.deleteConfirmBtn')}
+        onCancel={() => setPendingDeleteActivityId(null)}
+        onConfirm={() => {
+          const id = pendingDeleteActivityId;
+          setPendingDeleteActivityId(null);
+          if (id) handleRemoveActivity(id, 'delete');
+        }}
+      />
     </div>
   );
 };
