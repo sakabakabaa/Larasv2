@@ -3,6 +3,7 @@ import { getDb } from '../db/client.ts';
 import { liveAttempts, liveSessions } from '../db/schema.ts';
 import type {
   ActivityElement,
+  ActivityMeta,
   ActivityVersion,
   LiveClassSession,
   LiveStudentAttempt,
@@ -73,6 +74,7 @@ function formatLiveSessionRow(
 ): LiveClassSession {
   const startsAt = parseLiveStart(s.scheduledDate, s.startTime) ?? s.createdAt;
   const isCancelled = s.status === 'cancelled';
+  const rawActivities = s.activities as ActivityMeta[] | null | undefined;
   return {
     id: s.id,
     courseId: s.courseId,
@@ -93,6 +95,7 @@ function formatLiveSessionRow(
     status: s.status as LiveClassSession['status'],
     resultsReleasedAt: s.resultsReleasedAt ? s.resultsReleasedAt.toISOString() : null,
     elements: (s.elements as ActivityElement[]) ?? [],
+    ...(rawActivities ? { activities: rawActivities } : {}),
     versions: (s.versions as ActivityVersion[]) ?? [],
     revision: s.updatedAt.getTime(),
     attempts,
@@ -309,7 +312,8 @@ export async function deleteLiveSessionRecord(sessionId: string): Promise<boolea
 export async function updateLiveSessionElementsRecord(
   sessionId: string,
   elements: ActivityElement[],
-  saveVersionLabel?: string
+  saveVersionLabel?: string,
+  activities?: ActivityMeta[] | null
 ) {
   const db = getDb();
   const [existing] = await db
@@ -318,6 +322,10 @@ export async function updateLiveSessionElementsRecord(
     .where(eq(liveSessions.id, sessionId))
     .limit(1);
   if (!existing) return null;
+
+  const existingActivities = (existing.activities as ActivityMeta[] | null | undefined) ?? undefined;
+  const nextActivities: ActivityMeta[] | null =
+    activities === undefined ? (existingActivities ?? null) : activities;
 
   const prevVersions = (existing.versions as ActivityVersion[]) ?? [];
   const nowLabel = new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
@@ -328,6 +336,7 @@ export async function updateLiveSessionElementsRecord(
           savedAt: `Today, ${nowLabel}`,
           label: saveVersionLabel,
           elements: JSON.parse(JSON.stringify(elements)),
+          ...(nextActivities ? { activities: JSON.parse(JSON.stringify(nextActivities)) } : {}),
         },
         ...prevVersions,
       ]
@@ -335,7 +344,7 @@ export async function updateLiveSessionElementsRecord(
 
   const [row] = await db
     .update(liveSessions)
-    .set({ elements, versions: nextVersions, updatedAt: new Date() })
+    .set({ elements, activities: nextActivities, versions: nextVersions, updatedAt: new Date() })
     .where(eq(liveSessions.id, sessionId))
     .returning();
   return row;
@@ -354,15 +363,29 @@ export async function restoreLiveSessionVersionRecord(sessionId: string, version
   if (!ver) return null;
 
   const restoredElements = JSON.parse(JSON.stringify(ver.elements));
+  const restoredActivities: ActivityMeta[] | null = Array.isArray(ver.activities)
+    ? JSON.parse(JSON.stringify(ver.activities))
+    : null;
   const nowLabel = new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
   const nextVersions: ActivityVersion[] = [
-    { id: `ver-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, savedAt: `Today, ${nowLabel}`, label: `Restored: ${ver.label}`, elements: JSON.parse(JSON.stringify(restoredElements)) },
+    {
+      id: `ver-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      savedAt: `Today, ${nowLabel}`,
+      label: `Restored: ${ver.label}`,
+      elements: JSON.parse(JSON.stringify(restoredElements)),
+      ...(restoredActivities ? { activities: JSON.parse(JSON.stringify(restoredActivities)) } : {}),
+    },
     ...versions,
   ];
 
   const [row] = await db
     .update(liveSessions)
-    .set({ elements: restoredElements, versions: nextVersions, updatedAt: new Date() })
+    .set({
+      elements: restoredElements,
+      activities: restoredActivities,
+      versions: nextVersions,
+      updatedAt: new Date(),
+    })
     .where(eq(liveSessions.id, sessionId))
     .returning();
   return row;

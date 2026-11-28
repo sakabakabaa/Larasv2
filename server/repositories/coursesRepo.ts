@@ -14,6 +14,7 @@ import {
 } from '../db/schema.ts';
 import type {
   ActivityElement,
+  ActivityMeta,
   ActivityVersion,
   AgentTask,
   AIRecommendation,
@@ -363,6 +364,7 @@ export async function listLessonsForCourses(
     attachments: l.attachments as Lesson['attachments'],
     studentsCompletedCount: l.baseCompletedCount + (countByLesson[l.id] ?? 0),
     elements: (l.elements as ActivityElement[] | null) ?? undefined,
+    activities: (l.activities as ActivityMeta[] | null) ?? undefined,
     versions: (l.versions as ActivityVersion[] | null) ?? undefined,
   }));
 }
@@ -470,11 +472,22 @@ export async function toggleLessonCompletionForStudent(lessonId: string, student
 export async function updateLessonBuilderElements(
   lessonId: string,
   elements: ActivityElement[],
-  meta?: { title?: string; topic?: string; duration?: string; week?: number; saveVersionLabel?: string }
+  meta?: {
+    title?: string;
+    topic?: string;
+    duration?: string;
+    week?: number;
+    saveVersionLabel?: string;
+    activities?: ActivityMeta[] | null;
+  }
 ) {
   const db = getDb();
   const [existing] = await db.select().from(lessons).where(eq(lessons.id, lessonId)).limit(1);
   if (!existing) return null;
+
+  const existingActivities = (existing.activities as ActivityMeta[] | null | undefined) ?? undefined;
+  const nextActivities: ActivityMeta[] | null =
+    meta?.activities === undefined ? (existingActivities ?? null) : meta.activities;
 
   const prevVersions = (existing.versions as ActivityVersion[] | null) ?? [];
   const nowLabel = new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
@@ -485,6 +498,7 @@ export async function updateLessonBuilderElements(
           savedAt: `Today, ${nowLabel}`,
           label: meta.saveVersionLabel,
           elements: JSON.parse(JSON.stringify(elements)),
+          ...(nextActivities ? { activities: JSON.parse(JSON.stringify(nextActivities)) } : {}),
         },
         ...prevVersions,
       ]
@@ -500,6 +514,7 @@ export async function updateLessonBuilderElements(
       week: meta?.week !== undefined ? meta.week : existing.week,
       summary: firstText?.instruction || firstText?.bodyText?.slice(0, 140) || existing.summary,
       elements,
+      activities: nextActivities,
       versions: nextVersions,
       updatedAt: new Date(),
     })
@@ -516,10 +531,15 @@ export async function restoreLessonBuilderVersion(lessonId: string, versionId: s
   const ver = versions.find((v) => v.id === versionId);
   if (!ver) return null;
 
+  const restoredActivities: ActivityMeta[] | null = Array.isArray(ver.activities)
+    ? JSON.parse(JSON.stringify(ver.activities))
+    : null;
+
   const [row] = await db
     .update(lessons)
     .set({
       elements: JSON.parse(JSON.stringify(ver.elements)),
+      activities: restoredActivities,
       updatedAt: new Date(),
     })
     .where(eq(lessons.id, lessonId))

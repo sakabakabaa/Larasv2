@@ -17,6 +17,7 @@ export interface PublishIssue { elementId: string; title: string; issue: string;
 
 const BUILDER_TEXT_FIELD_LIMITS: ReadonlyArray<readonly [string, number]> = [
   ['id', 200],
+  ['activityId', 200],
   ['type', 100],
   ['title', 500],
   ['instruction', 10000],
@@ -116,7 +117,14 @@ export function validateBuilderText(elements: unknown): string | null {
   return null;
 }
 
-export function checkPublishIssues(elements: BuilderElementLike[]) {
+export interface ActivityMetaLike {
+  id?: string;
+  title?: string;
+  titleDe?: string;
+  plannedMinutes?: number;
+}
+
+export function checkPublishIssues(elements: BuilderElementLike[], activities?: ActivityMetaLike[] | null) {
   const mustFix: PublishIssue[] = [];
   const warnings: PublishIssue[] = [];
   for (const el of elements) {
@@ -134,6 +142,34 @@ export function checkPublishIssues(elements: BuilderElementLike[]) {
     }
     if (el.type === 'mcq' && (!Array.isArray(el.options) || !el.options.length || !Number.isInteger(el.correctOptionIndex))) add('mcqAnswerMissing', 'Multiple choice block needs a correct answer.');
     if (el.type === 'video' && !String(el.captions ?? '').trim()) warnings.push({ elementId, title, issue: 'Add captions for this video.', code: 'videoCaptionsSuggested' });
+  }
+  if (Array.isArray(activities) && activities.length > 0) {
+    const countByActivity = new Map<string, number>();
+    for (const el of elements) {
+      const actId = typeof el.activityId === 'string' ? el.activityId.trim() : '';
+      if (actId) countByActivity.set(actId, (countByActivity.get(actId) ?? 0) + 1);
+    }
+    for (const act of activities) {
+      const actId = String(act?.id ?? '').trim();
+      const rawTitle = typeof act?.title === 'string' ? act.title.trim() : '';
+      const label = rawTitle || actId || 'Untitled activity';
+      if (actId && (countByActivity.get(actId) ?? 0) === 0) {
+        mustFix.push({
+          elementId: actId,
+          title: label,
+          issue: 'Activity has no elements.',
+          code: 'activityEmpty',
+        });
+      }
+      if (!rawTitle) {
+        warnings.push({
+          elementId: actId,
+          title: label,
+          issue: 'Activity is missing a title.',
+          code: 'activityTitleMissing',
+        });
+      }
+    }
   }
   return { mustFix, warnings };
 }

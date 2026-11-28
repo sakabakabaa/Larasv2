@@ -3334,6 +3334,29 @@ export const en = {
   'builder.inspector.tabsAria': 'Block settings',
   'builder.panel.elementsTitle': 'Elements',
   'builder.panel.inspectorTitle': 'Inspector',
+
+  // Activity-level grouping & lesson stepper
+  'builder.issue.activityEmpty': 'Activity has no elements.',
+  'builder.issue.activityTitleMissing': 'Activity is missing a title.',
+  'liveClass.focus.elementsCount_one': '{count} item',
+  'liveClass.focus.elementsCount_other': '{count} items',
+  'liveClass.focus.pointsTotal': '{points} pts',
+  'liveClass.results.activityHeader': 'Activity {index}: {title}',
+  'liveClass.results.activitySubtotal': 'Subtotal: {score} / {total} pts',
+  'liveClass.results.activitySubtotalAwaiting': 'Subtotal: {score} / {total} pts ({awaiting} awaiting grading)',
+  'liveClass.lecturer.colActivity': 'Activity',
+  'liveClass.lecturer.activitySubtotalRow': 'Activity subtotal',
+  'liveClass.lecturer.expandActivityAria': 'Show elements in {title}',
+  'liveClass.lecturer.collapseActivityAria': 'Hide elements in {title}',
+  'lesson.stepper.stepCounter': 'Step {current} of {total}',
+  'lesson.stepper.dotAria': 'Open step {index}: {title}',
+  'lesson.stepper.navAria': 'Lesson steps',
+  'lesson.stepper.downloadsJump': 'Downloads ({count})',
+  'lesson.stepper.prevBtn': 'Back',
+  'lesson.stepper.nextBtn': 'Next',
+  'lesson.page.notFoundTitle': 'Lesson not found',
+  'lesson.page.notFoundDescription': 'This lesson may have been removed, or you may not have access to it.',
+  'lesson.page.backToMaterials': 'Back to materials',
 } as const;
 
 export type PluralCategory = 'zero' | 'one' | 'two' | 'few' | 'many' | 'other';

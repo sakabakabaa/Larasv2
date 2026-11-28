@@ -57,7 +57,7 @@ test('routeToPath round-trips every ActiveRoute view for matching roles', () => 
   assertRoundTrip({ view: 'jadwal' }, 'dosen', 'jadwal');
   assertRoundTrip({ view: 'jadwal', courseId: 'crs-101' }, 'mahasiswa', 'jadwal with courseId');
 
-  // Course tabs (all dosen tabs + openLessonId + encoded courseId)
+  // Course tabs (all dosen tabs + encoded courseId)
   const dosenTabs: CourseTab[] = [
     'materi',
     'tugas',
@@ -72,9 +72,14 @@ test('routeToPath round-trips every ActiveRoute view for matching roles', () => 
     assertRoundTrip({ view: 'course', courseId: 'crs-german-1', tab }, 'dosen', `course tab=${tab}`);
   }
   assertRoundTrip(
-    { view: 'course', courseId: 'crs-german-1', tab: 'materi', openLessonId: 'les-42' },
+    { view: 'lesson', courseId: 'crs-german-1', lessonId: 'les-42' },
     'mahasiswa',
-    'course with openLessonId'
+    'dedicated lesson page'
+  );
+  assertRoundTrip(
+    { view: 'lesson', courseId: 'crs/special 1', lessonId: 'les 1/2' },
+    'dosen',
+    'lesson page with characters needing encoding'
   );
   assertRoundTrip(
     { view: 'course', courseId: 'crs/special 1', tab: 'tugas' },
@@ -461,4 +466,23 @@ test('scroll position store persists per key and survives storage exceptions', (
   const fallbackStore = createScrollPositionStore(brokenStorage);
   fallbackStore.save('k2', 310);
   assert.equal(fallbackStore.read('k2'), 310);
+});
+
+test('old ?lesson= deep links open the dedicated lesson page, admins are redirected away', () => {
+  const legacy = parseRoutePath('/kelas/crs-1/materi?lesson=les-7', 'mahasiswa');
+  assert.ok(legacy);
+  assert.deepEqual(legacy.route, { view: 'lesson', courseId: 'crs-1', lessonId: 'les-7' });
+  const viaCourses = parseRoutePath('/courses/crs-1/materi?lesson=les-7', 'dosen');
+  assert.ok(viaCourses);
+  assert.deepEqual(viaCourses.route, { view: 'lesson', courseId: 'crs-1', lessonId: 'les-7' });
+
+  // a course URL without ?lesson= is unchanged
+  const plain = parseRoutePath('/kelas/crs-1/materi', 'mahasiswa');
+  assert.ok(plain);
+  assert.equal(plain.route.view, 'course');
+
+  // the lesson page lives at /lesson/:course/:lesson and is not available to admins
+  assert.equal(routeToPath({ view: 'lesson', courseId: 'c', lessonId: 'l' }), '/lesson/c/l');
+  const adminRoute = resolveRouteRedirect({ view: 'lesson', courseId: 'c', lessonId: 'l' }, 'admin').route;
+  assert.equal(adminRoute.view, 'beranda');
 });

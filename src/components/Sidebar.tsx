@@ -145,6 +145,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       return (
         (route.view === 'kelas' && !route.showCalendar) ||
         route.view === 'course' ||
+        route.view === 'lesson' ||
         route.view === 'live_class' ||
         route.view === 'builder'
       );

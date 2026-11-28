@@ -64,8 +64,7 @@ export function routeToPath(route: ActiveRoute): string {
       return appendQuery('/jadwal', { courseId: route.courseId });
 
     case 'course': {
-      const base = `/kelas/${encodeURIComponent(route.courseId)}/${encodeURIComponent(route.tab)}`;
-      return appendQuery(base, { lesson: route.openLessonId });
+      return `/kelas/${encodeURIComponent(route.courseId)}/${encodeURIComponent(route.tab)}`;
     }
 
     case 'tugas': {
@@ -78,6 +77,9 @@ export function routeToPath(route: ActiveRoute): string {
         submissionId: route.submissionId,
       });
     }
+
+    case 'lesson':
+      return `/lesson/${encodeURIComponent(route.courseId)}/${encodeURIComponent(route.lessonId)}`;
 
     case 'assignment': {
       const base = `/assignment/${encodeURIComponent(route.courseId)}/${encodeURIComponent(route.assignmentId)}`;
@@ -173,7 +175,6 @@ export function isSameRoute(a: ActiveRoute, b: ActiveRoute): boolean {
       return (
         a.courseId === other.courseId &&
         a.tab === other.tab &&
-        (a.openLessonId ?? undefined) === (other.openLessonId ?? undefined) &&
         Boolean(a.qaFocus) === Boolean(other.qaFocus)
       );
     }
@@ -185,6 +186,10 @@ export function isSameRoute(a: ActiveRoute, b: ActiveRoute): boolean {
         (a.assignmentId ?? undefined) === (other.assignmentId ?? undefined) &&
         (a.submissionId ?? undefined) === (other.submissionId ?? undefined)
       );
+    }
+    case 'lesson': {
+      const other = b as typeof a;
+      return a.courseId === other.courseId && a.lessonId === other.lessonId;
     }
     case 'assignment': {
       const other = b as typeof a;

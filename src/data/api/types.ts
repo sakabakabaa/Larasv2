@@ -1,5 +1,6 @@
 import {
   ActivityElement,
+  ActivityMeta,
   ActivityVersion,
   AgentTask,
   AIDraftEvaluation,
@@ -1415,27 +1416,46 @@ export interface BuilderApi {
     sessionId: string,
     payload: {
       elements: ActivityElement[];
+      activities?: ActivityMeta[] | null;
       saveVersionLabel?: string;
       baseRevision?: number;
       baseElements?: ActivityElement[];
     },
     requestId: string
-  ): Promise<Result<{ sessionId: string; elements?: ActivityElement[]; versions?: ActivityVersion[]; revision?: number }>>;
+  ): Promise<
+    Result<{
+      sessionId: string;
+      elements?: ActivityElement[];
+      activities?: ActivityMeta[];
+      versions?: ActivityVersion[];
+      revision?: number;
+    }>
+  >;
   restoreLiveSessionVersion(
     sessionId: string,
     versionId: string,
     requestId: string
-  ): Promise<Result<{ sessionId: string; elements: ActivityElement[]; versions?: ActivityVersion[]; revision?: number }>>;
+  ): Promise<
+    Result<{
+      sessionId: string;
+      elements: ActivityElement[];
+      activities?: ActivityMeta[];
+      versions?: ActivityVersion[];
+      revision?: number;
+    }>
+  >;
   updateLessonElements(
     lessonId: string,
     payload: {
       elements: ActivityElement[];
+      activities?: ActivityMeta[] | null;
       meta?: {
         title?: string;
         topic?: string;
         duration?: string;
         week?: number;
         saveVersionLabel?: string;
+        activities?: ActivityMeta[] | null;
       };
     },
     requestId: string
@@ -1448,6 +1468,7 @@ export interface BuilderApi {
       week?: number;
       summary?: string;
       elements?: ActivityElement[];
+      activities?: ActivityMeta[];
       versions?: ActivityVersion[];
     }>
   >;
@@ -1455,7 +1476,7 @@ export interface BuilderApi {
     lessonId: string,
     versionId: string,
     requestId: string
-  ): Promise<Result<{ lessonId: string; elements: ActivityElement[] }>>;
+  ): Promise<Result<{ lessonId: string; elements: ActivityElement[]; activities?: ActivityMeta[] }>>;
   updateAssignmentElements(
     assignmentId: string,
     payload: {

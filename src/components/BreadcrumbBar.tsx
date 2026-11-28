@@ -204,17 +204,26 @@ export const BreadcrumbBar: React.FC = () => {
         });
 
         const tabLabel = t(COURSE_TAB_LABELS[route.tab] ?? 'nav.courseTab.materi');
-        if (route.openLessonId) {
-          const lesson = lessons.find((l) => l.id === route.openLessonId);
-          list.push({
-            label: tabLabel,
-            onClick: () =>
-              navigate({ view: 'course', courseId: route.courseId, tab: 'materi' }),
-          });
-          list.push({ label: lesson?.title ?? t('breadcrumb.lesson') });
-        } else {
-          list.push({ label: tabLabel });
-        }
+        list.push({ label: tabLabel });
+        break;
+      }
+
+      case 'lesson': {
+        const course = getCourseById(route.courseId);
+        const lesson = lessons.find((l) => l.id === route.lessonId);
+        list.push({
+          label: t('nav.item.kelas'),
+          onClick: () => navigate({ view: 'kelas' }),
+        });
+        list.push({
+          label: course ? `${course.code} · ${course.title}` : t('nav.item.kelas'),
+          onClick: () => navigate({ view: 'course', courseId: route.courseId, tab: 'materi' }),
+        });
+        list.push({
+          label: t('nav.courseTab.materi'),
+          onClick: () => navigate({ view: 'course', courseId: route.courseId, tab: 'materi' }),
+        });
+        list.push({ label: lesson?.title ?? t('breadcrumb.lesson') });
         break;
       }
 

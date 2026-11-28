@@ -497,10 +497,9 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
             onClick: () =>
               nextIncompleteLesson
                 ? navigate({
-                    view: 'course',
+                    view: 'lesson',
                     courseId: nextIncompleteLesson.courseId,
-                    tab: 'ringkasan',
-                    openLessonId: nextIncompleteLesson.id,
+                    lessonId: nextIncompleteLesson.id,
                   })
                 : navigate({ view: 'kelas' }),
           },
@@ -1292,10 +1291,9 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                           type="button"
                           onClick={() =>
                             navigate({
-                              view: 'course',
+                              view: 'lesson',
                               courseId: task.courseId!,
-                              tab: 'ringkasan',
-                              openLessonId: task.id,
+                              lessonId: task.id,
                             })
                           }
                           className="text-[11px] font-medium text-[var(--text-ink-3)] hover:text-[var(--brand-text)] shrink-0 whitespace-nowrap"

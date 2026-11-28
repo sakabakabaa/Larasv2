@@ -18,6 +18,7 @@ import {
   isAttemptLecturerGraded,
 } from '../../shared/liveClassHelpers';
 import { scoreLiveAnswers } from '../../shared/liveScoring';
+import { groupIntoActivities } from '../../shared/activities';
 import { ActivityElementRenderer } from '../ActivityElementRenderer';
 import { BackButton } from '../ui/BackButton';
 import { useI18n } from '../../i18n';
@@ -64,6 +65,24 @@ export const StudentResultsView: React.FC<StudentResultsViewProps> = ({
     ? evaluations.reduce((sum, item) => sum + item.evalResult.earned, 0)
     : (attempt.score ?? autoScore);
   const accuracyPct = totalPoints > 0 ? Math.round((finalScore / totalPoints) * 100) : 100;
+
+  // Group per-element evaluations by activity (legacy sessions: one element per activity).
+  const groups = groupIntoActivities(session.elements, session.activities, { legacy: 'per-element' });
+  const evalById = new Map(evaluations.map((item) => [item.element.id, item]));
+  const groupSummaries = groups.map((group) => {
+    const items = group.elements
+      .map((el) => evalById.get(el.id))
+      .filter((item): item is (typeof evaluations)[number] => Boolean(item));
+    const gradable = items.filter((item) => item.evalResult.isGradable);
+    return {
+      group,
+      items,
+      hasGradable: gradable.length > 0,
+      earned: gradable.reduce((sum, item) => sum + item.evalResult.earned, 0),
+      max: gradable.reduce((sum, item) => sum + item.evalResult.max, 0),
+      awaiting: gradable.filter((item) => item.evalResult.awaitingGrading).length,
+    };
+  });
 
   return (
     <div className="max-w-4xl mx-auto px-4 sm:px-6 py-6 space-y-6 overflow-x-hidden">
@@ -152,41 +171,46 @@ export const StudentResultsView: React.FC<StudentResultsViewProps> = ({
           {t('liveClass.results.activityListTitle')}
         </h2>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-          {evaluations.map(({ element, evalResult }, idx) => (
-            <a
-              key={element.id}
-              href={`#result-el-${element.id}`}
-              className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] hover:border-[var(--border-strong)] text-xs transition-colors"
-            >
-              <span className="truncate text-[var(--text-ink)]">
-                <span className="font-mono-tabular text-[var(--text-ink-3)] mr-1.5">
-                  {String(idx + 1).padStart(2, '0')}
+          {groupSummaries.map(({ group, items, hasGradable, earned, max, awaiting }) => {
+            const single = items.length === 1;
+            const only = single ? items[0].evalResult : null;
+            const anchor = single ? `#result-el-${items[0].element.id}` : `#result-act-${group.id}`;
+            return (
+              <a
+                key={group.id}
+                href={anchor}
+                className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] hover:border-[var(--border-strong)] text-xs transition-colors"
+              >
+                <span className="truncate text-[var(--text-ink)]">
+                  <span className="font-mono-tabular text-[var(--text-ink-3)] mr-1.5">
+                    {String(group.index + 1).padStart(2, '0')}
+                  </span>
+                  {group.title}
                 </span>
-                {element.title}
-              </span>
-              {evalResult.isGradable &&
-                (evalResult.awaitingGrading ? (
-                  <span className="shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium border bg-[var(--semantic-warning-tint)] text-[var(--semantic-warning)] border-[var(--semantic-warning)]/30">
-                    <Clock className="w-3 h-3" />
-                    {t('liveClass.results.awaitingGradingBadge')}
-                  </span>
-                ) : (
-                  <span
-                    className={`shrink-0 inline-flex items-center gap-1 font-mono-tabular font-semibold ${
-                      evalResult.isCorrect === true
-                        ? 'text-[var(--semantic-success)]'
-                        : evalResult.isCorrect === false
-                        ? 'text-[var(--semantic-danger)]'
-                        : 'text-[var(--text-ink-2)]'
-                    }`}
-                  >
-                    {evalResult.isCorrect === true && <CheckCircle2 className="w-3.5 h-3.5" />}
-                    {evalResult.isCorrect === false && <XCircle className="w-3.5 h-3.5" />}
-                    {evalResult.earned}/{evalResult.max}
-                  </span>
-                ))}
-            </a>
-          ))}
+                {hasGradable &&
+                  (awaiting > 0 && (single || earned === 0) ? (
+                    <span className="shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium border bg-[var(--semantic-warning-tint)] text-[var(--semantic-warning)] border-[var(--semantic-warning)]/30">
+                      <Clock className="w-3 h-3" />
+                      {t('liveClass.results.awaitingGradingBadge')}
+                    </span>
+                  ) : (
+                    <span
+                      className={`shrink-0 inline-flex items-center gap-1 font-mono-tabular font-semibold ${
+                        only?.isCorrect === true
+                          ? 'text-[var(--semantic-success)]'
+                          : only?.isCorrect === false
+                          ? 'text-[var(--semantic-danger)]'
+                          : 'text-[var(--text-ink-2)]'
+                      }`}
+                    >
+                      {only?.isCorrect === true && <CheckCircle2 className="w-3.5 h-3.5" />}
+                      {only?.isCorrect === false && <XCircle className="w-3.5 h-3.5" />}
+                      {earned}/{max}
+                    </span>
+                  ))}
+              </a>
+            );
+          })}
         </div>
       </section>
 
@@ -196,60 +220,92 @@ export const StudentResultsView: React.FC<StudentResultsViewProps> = ({
           {t('liveClass.results.reviewHeading')}
         </h2>
         <div className="space-y-4">
-          {evaluations.map(({ element, evalResult }, idx) => (
-            <div key={element.id} id={`result-el-${element.id}`} className="space-y-2">
-              {evalResult.isGradable && (
-                <div className="flex flex-wrap items-center justify-between gap-2 text-xs px-1">
-                  {evalResult.awaitingGrading ? (
-                    <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium border bg-[var(--semantic-warning-tint)] text-[var(--semantic-warning)] border-[var(--semantic-warning)]/30">
-                      <Clock className="w-3 h-3" />
-                      {t('liveClass.results.awaitingGradingBadge')}
-                    </span>
-                  ) : (
-                    <span
-                      className={`inline-flex items-center gap-1.5 font-semibold ${
-                        evalResult.isCorrect === true
-                          ? 'text-[var(--semantic-success)]'
-                          : evalResult.isCorrect === false
-                          ? 'text-[var(--semantic-danger)]'
-                          : 'text-[var(--text-ink-2)]'
-                      }`}
-                    >
-                      {evalResult.isCorrect === true && (
-                        <>
-                          <CheckCircle2 className="w-3.5 h-3.5" />
-                          {t('liveClass.results.correctBadge')}
-                        </>
+          {groupSummaries.map(({ group, items, hasGradable, earned, max, awaiting }) => {
+            const multi = items.length > 1;
+            const blocks = items.map(({ element, evalResult }) => (
+                <div key={element.id} id={`result-el-${element.id}`} className="space-y-2">
+                  {evalResult.isGradable && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs px-1">
+                      {evalResult.awaitingGrading ? (
+                        <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium border bg-[var(--semantic-warning-tint)] text-[var(--semantic-warning)] border-[var(--semantic-warning)]/30">
+                          <Clock className="w-3 h-3" />
+                          {t('liveClass.results.awaitingGradingBadge')}
+                        </span>
+                      ) : (
+                        <span
+                          className={`inline-flex items-center gap-1.5 font-semibold ${
+                            evalResult.isCorrect === true
+                              ? 'text-[var(--semantic-success)]'
+                              : evalResult.isCorrect === false
+                              ? 'text-[var(--semantic-danger)]'
+                              : 'text-[var(--text-ink-2)]'
+                          }`}
+                        >
+                          {evalResult.isCorrect === true && (
+                            <>
+                              <CheckCircle2 className="w-3.5 h-3.5" />
+                              {t('liveClass.results.correctBadge')}
+                            </>
+                          )}
+                          {evalResult.isCorrect === false && (
+                            <>
+                              <XCircle className="w-3.5 h-3.5" />
+                              {t('liveClass.results.wrongBadge')}
+                            </>
+                          )}
+                          {evalResult.isCorrect === null && t('liveClass.results.gradedBadge')}
+                        </span>
                       )}
-                      {evalResult.isCorrect === false && (
-                        <>
-                          <XCircle className="w-3.5 h-3.5" />
-                          {t('liveClass.results.wrongBadge')}
-                        </>
+                      {!evalResult.awaitingGrading && (
+                        <span className="font-mono-tabular text-[var(--text-ink-3)]">
+                          {t('liveClass.scoreFractionPts', {
+                            score: evalResult.earned,
+                            total: evalResult.max,
+                          })}
+                        </span>
                       )}
-                      {evalResult.isCorrect === null && t('liveClass.results.gradedBadge')}
-                    </span>
+                    </div>
                   )}
-                  {!evalResult.awaitingGrading && (
-                    <span className="font-mono-tabular text-[var(--text-ink-3)]">
-                      {t('liveClass.scoreFractionPts', {
-                        score: evalResult.earned,
-                        total: evalResult.max,
-                      })}
+                  <ActivityElementRenderer
+                    element={element}
+                    index={session.elements.findIndex((el) => el.id === element.id)}
+                    value={attempt.answers[element.id]}
+                    readOnly
+                    showResults
+                    activityShowIndonesianSubtitle={showSubtitles}
+                  />
+                </div>
+            ));
+            if (!multi) return <React.Fragment key={group.id}>{blocks}</React.Fragment>;
+            return (
+              <section
+                key={group.id}
+                id={`result-act-${group.id}`}
+                className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 sm:p-5 space-y-4"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="text-sm sm:text-base font-semibold text-[var(--text-ink)]">
+                    {t('liveClass.results.activityHeader', {
+                      index: group.index + 1,
+                      title: group.title,
+                    })}
+                  </h3>
+                  {hasGradable && (
+                    <span className="text-xs font-mono-tabular text-[var(--text-ink-3)]">
+                      {awaiting > 0
+                        ? t('liveClass.results.activitySubtotalAwaiting', {
+                            score: earned,
+                            total: max,
+                            awaiting,
+                          })
+                        : t('liveClass.results.activitySubtotal', { score: earned, total: max })}
                     </span>
                   )}
                 </div>
-              )}
-              <ActivityElementRenderer
-                element={element}
-                index={idx}
-                value={attempt.answers[element.id]}
-                readOnly
-                showResults
-                activityShowIndonesianSubtitle={showSubtitles}
-              />
-            </div>
-          ))}
+                <div className="space-y-4">{blocks}</div>
+              </section>
+            );
+          })}
         </div>
       </section>
 

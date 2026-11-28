@@ -36,7 +36,6 @@ export type ActiveRoute =
       view: 'course';
       courseId: string;
       tab: CourseTab;
-      openLessonId?: string;
       qaFocus?: boolean;
     }
   | {
@@ -47,6 +46,7 @@ export type ActiveRoute =
       submissionId?: string;
     }
   | { view: 'assignment'; courseId: string; assignmentId: string; viaToken?: boolean }
+  | { view: 'lesson'; courseId: string; lessonId: string }
   | { view: 'berkas'; courseId?: string }
   | { view: 'latihan'; courseId?: string }
   | { view: 'live_class'; courseId: string; sessionId: string }
@@ -85,7 +85,6 @@ export type LegacyRoute =
       view: 'course';
       courseId: string;
       tab: LegacyCourseTab;
-      openLessonId?: string;
       qaFocus?: boolean;
     };
 
@@ -647,7 +646,6 @@ export function resolveRouteRedirect(
           view: 'course',
           courseId: input.courseId,
           tab: nextTab,
-          openLessonId: input.openLessonId,
           qaFocus: undefined,
         },
         openAssistantPanel: false,
@@ -685,6 +683,7 @@ export function resolveRouteRedirect(
 
     case 'jadwal':
     case 'assignment':
+    case 'lesson':
     case 'berkas':
     case 'latihan':
     case 'live_class':
@@ -797,13 +796,19 @@ export function resolvePathDeepLink(
   }
   if (head === 'courses') {
     if (second) {
-      const openLessonId = params.get('lesson') ?? undefined;
+      // Old deep links (?lesson=ID) now open the dedicated lesson page.
+      const legacyLessonId = params.get('lesson');
+      if (legacyLessonId) {
+        return resolveRouteRedirect(
+          { view: 'lesson', courseId: second, lessonId: legacyLessonId },
+          role
+        );
+      }
       return resolveRouteRedirect(
         {
           view: 'course',
           courseId: second,
           tab: (third as LegacyCourseTab) || 'materi',
-          openLessonId,
         },
         role
       );
@@ -812,13 +817,19 @@ export function resolvePathDeepLink(
   }
   if (head === 'kelas') {
     if (second) {
-      const openLessonId = params.get('lesson') ?? undefined;
+      // Old deep links (?lesson=ID) now open the dedicated lesson page.
+      const legacyLessonId = params.get('lesson');
+      if (legacyLessonId) {
+        return resolveRouteRedirect(
+          { view: 'lesson', courseId: second, lessonId: legacyLessonId },
+          role
+        );
+      }
       return resolveRouteRedirect(
         {
           view: 'course',
           courseId: second,
           tab: (third as LegacyCourseTab) || 'materi',
-          openLessonId,
         },
         role
       );
@@ -860,6 +871,9 @@ export function resolvePathDeepLink(
       },
       role
     );
+  }
+  if (head === 'lesson' && second && third) {
+    return resolveRouteRedirect({ view: 'lesson', courseId: second, lessonId: third }, role);
   }
   if (head === 'assignment' && second && third) {
     const viaToken = params.get('viaToken') === '1';

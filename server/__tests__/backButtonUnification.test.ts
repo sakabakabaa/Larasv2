@@ -32,6 +32,7 @@ const REQUIRED_BACK_BUTTON_IMPORTERS = [
   'src/components/ActivityBuilderView.tsx',
   'src/components/AssignmentDetailView.tsx',
   'src/components/CourseWorkspace.tsx',
+  'src/components/LessonView.tsx',
   'src/components/LiveClassView.tsx',
   'src/components/live/LecturerLiveMonitor.tsx',
   'src/components/live/StudentResultsView.tsx',
@@ -55,6 +56,7 @@ const ALLOWED_LEFT_ICON_FILES: Record<string, string> = {
   'src/components/admin/AdminUsersView.tsx': 'User directory table pagination previous-page chevron',
   'src/components/admin/RosterManagerPanel.tsx': 'Roster table pagination previous-page chevron',
   'src/components/LiveClassView.tsx': 'Live-class activity previous-item stepper (setActiveIndex)',
+  'src/components/activities/ActivityStepper.tsx': 'Reusable activity/lesson stepper previous-step button (onPrev)',
   'src/components/RevertCredentialPage.tsx': 'Standalone full-width pill action beside Retry button',
 };
 

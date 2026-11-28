@@ -2,6 +2,8 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   BarChart3,
   CheckCheck,
+  ChevronDown,
+  ChevronRight,
   Clock,
   Download,
   Eye,
@@ -22,16 +24,15 @@ import type {
 import {
   buildLiveClassCsv,
   computeLiveSessionWindow,
-  computePerActivityStats,
+  computeGroupedPerActivityStats,
   formatJakartaClockSeconds,
   formatJakartaDateShort,
   formatJakartaTime24,
-  isElementAnswered,
-  isElementRequired,
   resolveStudentAttendanceStatus,
   type RosterAttendanceBadge,
 } from '../../shared/liveClassHelpers';
 import { groupElementsIntoRows } from '../../data/builderCatalog';
+import { groupIntoActivities, isActivityDone } from '../../shared/activities';
 import { api, generateRequestId } from '../../data/api';
 import { downloadTextFile } from '../../utils/formatters';
 import { ActivityElementRenderer } from '../ActivityElementRenderer';
@@ -91,6 +92,7 @@ export const LecturerLiveMonitor: React.FC<LecturerLiveMonitorProps> = ({
   const [attendanceBusy, setAttendanceBusy] = useState(false);
   const [showSubtitles, setShowSubtitles] = useState(true);
   const [showPlannedTime, setShowPlannedTime] = useState(true);
+  const [expandedActivityIds, setExpandedActivityIds] = useState<Set<string>>(() => new Set());
   const refreshInFlightRef = useRef(false);
   // The parent passes a fresh onRefresh closure on every render (this view re-renders each second
   // for the clock). Read it through a ref so the polling effect is not torn down before 15s elapse.
@@ -157,10 +159,34 @@ export const LecturerLiveMonitor: React.FC<LecturerLiveMonitorProps> = ({
     [session.elements]
   );
 
-  const perActivityRows = useMemo(
-    () => computePerActivityStats(session.elements, session.attempts, students.length),
-    [session.elements, session.attempts, students.length]
+  const groupedRows = useMemo(
+    () =>
+      computeGroupedPerActivityStats(
+        session.elements,
+        session.activities,
+        session.attempts,
+        students.length
+      ),
+    [session.elements, session.activities, session.attempts, students.length]
   );
+
+  const groups = useMemo(
+    () => groupIntoActivities(session.elements, session.activities, { legacy: 'per-element' }),
+    [session.elements, session.activities]
+  );
+  // Progress counts activities that must be completed; if a class has only material, count them all.
+  const progressGroups = useMemo(() => {
+    const required = groups.filter((g) => g.required);
+    return required.length > 0 ? required : groups;
+  }, [groups]);
+
+  const toggleActivityExpanded = (id: string) =>
+    setExpandedActivityIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
 
   const rosterRows = useMemo(() => {
     return students.map((stu) => {
@@ -172,9 +198,7 @@ export const LecturerLiveMonitor: React.FC<LecturerLiveMonitorProps> = ({
         startsAt: windowInfo.startsAt,
       });
       const doneCount = attempt
-        ? session.elements.filter((el) =>
-            isElementRequired(el) ? isElementAnswered(el, attempt.answers[el.id]) : false
-          ).length
+        ? progressGroups.filter((g) => isActivityDone(g, attempt.answers)).length
         : 0;
       return {
         student: stu,
@@ -183,7 +207,7 @@ export const LecturerLiveMonitor: React.FC<LecturerLiveMonitorProps> = ({
         doneCount,
       };
     });
-  }, [linkedAttendance?.records, session.attempts, session.elements, students, windowInfo.startsAt]);
+  }, [linkedAttendance?.records, progressGroups, session.attempts, students, windowInfo.startsAt]);
 
   const presentCount = rosterRows.filter(
     (row) => row.badge === 'present' || row.badge === 'late'
@@ -327,6 +351,7 @@ export const LecturerLiveMonitor: React.FC<LecturerLiveMonitorProps> = ({
         t('liveClass.lecturer.colSubmission'),
         t('liveClass.lecturer.colScore'),
       ],
+      activityHeader: t('liveClass.lecturer.colActivity'),
     });
     const safeSlug = session.id.replace(/[^a-z0-9_-]/gi, '_');
     downloadTextFile(`rekap-${safeSlug}.csv`, csv);
@@ -446,30 +471,48 @@ export const LecturerLiveMonitor: React.FC<LecturerLiveMonitorProps> = ({
           )}
         </div>
 
-        <div className="space-y-4">
-          {groupElementsIntoRows(session.elements).map((row) => (
-            <div
-              key={row.id}
-              className={
-                row.isTwoCol
-                  ? 'grid grid-cols-1 md:grid-cols-2 gap-4 items-stretch'
-                  : 'grid grid-cols-1 gap-4'
-              }
-            >
-              {row.items.map(({ element: el, index: idx }) => (
-                <ActivityElementRenderer
-                  key={el.id}
-                  element={el}
-                  index={idx}
-                  value={activeAttempt?.answers[el.id]}
-                  readOnly
-                  showResults={session.status === 'completed'}
-                  activityShowIndonesianSubtitle={showSubtitles}
-                  showPlannedTime={showPlannedTime}
-                />
-              ))}
-            </div>
-          ))}
+        <div className="space-y-5">
+          {groups.map((group) => {
+            const multi = group.elements.length > 1;
+            const rows = groupElementsIntoRows(group.elements).map((row) => (
+              <div
+                key={row.id}
+                className={
+                  row.isTwoCol
+                    ? 'grid grid-cols-1 md:grid-cols-2 gap-4 items-stretch'
+                    : 'grid grid-cols-1 gap-4'
+                }
+              >
+                {row.items.map(({ element: el }) => (
+                  <ActivityElementRenderer
+                    key={el.id}
+                    element={el}
+                    index={session.elements.findIndex((candidate) => candidate.id === el.id)}
+                    value={activeAttempt?.answers[el.id]}
+                    readOnly
+                    showResults={session.status === 'completed'}
+                    activityShowIndonesianSubtitle={showSubtitles}
+                    showPlannedTime={showPlannedTime}
+                  />
+                ))}
+              </div>
+            ));
+            if (!multi) return <React.Fragment key={group.id}>{rows}</React.Fragment>;
+            return (
+              <section
+                key={group.id}
+                className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 space-y-4"
+              >
+                <h3 className="text-sm font-semibold text-[var(--text-ink)]">
+                  <span className="font-mono-tabular text-[var(--text-ink-3)] mr-2">
+                    {String(group.index + 1).padStart(2, '0')}
+                  </span>
+                  {group.title}
+                </h3>
+                <div className="space-y-4">{rows}</div>
+              </section>
+            );
+          })}
         </div>
       </div>
     );
@@ -711,7 +754,7 @@ export const LecturerLiveMonitor: React.FC<LecturerLiveMonitorProps> = ({
           )}
           <span className="relative z-10 inline-flex items-center gap-1.5">
             <BarChart3 className="w-3.5 h-3.5" />
-            {t('liveClass.lecturer.tabPerActivity', { count: session.elements.length })}
+            {t('liveClass.lecturer.tabPerActivity', { count: groups.length })}
           </span>
         </button>
       </div>
@@ -741,7 +784,7 @@ export const LecturerLiveMonitor: React.FC<LecturerLiveMonitorProps> = ({
               </thead>
               <tbody className="divide-y divide-[var(--border-subtle)] text-xs">
                 {rosterRows.map(({ student, attempt, badge, doneCount }) => {
-                  const totalActs = session.elements.length;
+                  const totalActs = progressGroups.length;
                   const pct = totalActs > 0 ? Math.round((doneCount / totalActs) * 100) : 0;
                   const selectValue =
                     linkedAttendance?.records[student.id] ??
@@ -866,7 +909,7 @@ export const LecturerLiveMonitor: React.FC<LecturerLiveMonitorProps> = ({
             </table>
           </div>
         )
-      ) : perActivityRows.length === 0 ? (
+      ) : groupedRows.length === 0 ? (
         <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl p-10 text-center text-sm text-[var(--text-ink-3)]">
           {t('liveClass.lecturer.activitiesEmpty')}
         </div>
@@ -882,60 +925,171 @@ export const LecturerLiveMonitor: React.FC<LecturerLiveMonitorProps> = ({
               </tr>
             </thead>
             <tbody className="divide-y divide-[var(--border-subtle)] text-xs">
-              {perActivityRows.map((row) => {
+              {groupedRows.map((row) => {
+                const multi = row.elementRows.length > 1;
+                const expanded = expandedActivityIds.has(row.group.id);
                 const pct =
                   row.totalStudents > 0
                     ? Math.round((row.completedCount / row.totalStudents) * 100)
                     : 0;
                 return (
-                  <tr key={row.element.id} className="hover:bg-[var(--bg-canvas)]/60">
-                    <td className="py-3.5 px-4">
-                      <p className="text-sm font-medium text-[var(--text-ink)]">
-                        <span className="font-mono-tabular text-xs text-[var(--text-ink-3)] mr-2">
-                          {String(row.index + 1).padStart(2, '0')}
-                        </span>
-                        {row.element.title}
-                      </p>
-                    </td>
-                    <td className="py-3.5 px-3">
-                      <span className="px-2 py-0.5 rounded-full text-[11px] font-medium bg-[var(--bg-surface-2)] text-[var(--text-ink-2)]">
-                        {t(
-                          row.required
-                            ? 'liveClass.focus.requiredPill'
-                            : 'liveClass.focus.optionalPill'
-                        )}
-                      </span>
-                    </td>
-                    <td className="py-3.5 px-3 min-w-[180px]">
-                      <div className="space-y-1">
-                        <span className="font-mono-tabular text-[var(--text-ink-2)]">
-                          {t('liveClass.lecturer.perActivityFinishedCount', {
-                            done: row.completedCount,
-                            total: row.totalStudents,
-                          })}
-                        </span>
-                        <div className="h-1.5 w-full rounded-full bg-[var(--bg-surface-3)] overflow-hidden">
-                          <div
-                            className="h-full rounded-full bg-[var(--semantic-success)]"
-                            style={{ width: `${pct}%` }}
-                          />
+                  <React.Fragment key={row.group.id}>
+                    <tr className="hover:bg-[var(--bg-canvas)]/60">
+                      <td className="py-3.5 px-4">
+                        <div className="flex items-start gap-2">
+                          {multi ? (
+                            <button
+                              type="button"
+                              onClick={() => toggleActivityExpanded(row.group.id)}
+                              aria-expanded={expanded}
+                              aria-label={t(
+                                expanded
+                                  ? 'liveClass.lecturer.collapseActivityAria'
+                                  : 'liveClass.lecturer.expandActivityAria',
+                                { title: row.group.title }
+                              )}
+                              className="mt-0.5 p-0.5 rounded text-[var(--text-ink-3)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] shrink-0"
+                            >
+                              {expanded ? (
+                                <ChevronDown className="w-4 h-4" />
+                              ) : (
+                                <ChevronRight className="w-4 h-4" />
+                              )}
+                            </button>
+                          ) : (
+                            <span className="w-5 shrink-0" aria-hidden="true" />
+                          )}
+                          <div className="min-w-0">
+                            <p className="text-sm font-medium text-[var(--text-ink)]">
+                              <span className="font-mono-tabular text-xs text-[var(--text-ink-3)] mr-2">
+                                {String(row.index + 1).padStart(2, '0')}
+                              </span>
+                              {row.group.title}
+                            </p>
+                            {multi && (
+                              <p className="text-[11px] text-[var(--text-ink-3)] font-mono-tabular mt-0.5">
+                                {t('liveClass.focus.elementsCount', { count: row.elementRows.length })}
+                              </p>
+                            )}
+                          </div>
                         </div>
-                      </div>
-                    </td>
-                    <td className="py-3.5 px-4 text-right font-mono-tabular font-semibold text-[var(--text-ink)] whitespace-nowrap">
-                      {row.maxPoints <= 0 ? (
-                        t('liveClass.lecturer.perActivityNoScore')
-                      ) : row.awaitingGrading ? (
-                        <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-medium font-sans border bg-[var(--semantic-warning-tint)] text-[var(--semantic-warning)] border-[var(--semantic-warning)]/30">
-                          {t('liveClass.lecturer.perActivityAwaitingGrading')}
+                      </td>
+                      <td className="py-3.5 px-3">
+                        <span className="px-2 py-0.5 rounded-full text-[11px] font-medium bg-[var(--bg-surface-2)] text-[var(--text-ink-2)]">
+                          {t(
+                            row.required
+                              ? 'liveClass.focus.requiredPill'
+                              : 'liveClass.focus.optionalPill'
+                          )}
                         </span>
-                      ) : row.averageScore !== null ? (
-                        `${formatNumber(row.averageScore)} / ${formatNumber(row.maxPoints)}`
-                      ) : (
-                        '—'
-                      )}
-                    </td>
-                  </tr>
+                      </td>
+                      <td className="py-3.5 px-3 min-w-[180px]">
+                        <div className="space-y-1">
+                          <span className="font-mono-tabular text-[var(--text-ink-2)]">
+                            {t('liveClass.lecturer.perActivityFinishedCount', {
+                              done: row.completedCount,
+                              total: row.totalStudents,
+                            })}
+                          </span>
+                          <div className="h-1.5 w-full rounded-full bg-[var(--bg-surface-3)] overflow-hidden">
+                            <div
+                              className="h-full rounded-full bg-[var(--semantic-success)]"
+                              style={{ width: `${pct}%` }}
+                            />
+                          </div>
+                        </div>
+                      </td>
+                      <td className="py-3.5 px-4 text-right font-mono-tabular font-semibold text-[var(--text-ink)] whitespace-nowrap">
+                        {row.maxPoints <= 0 ? (
+                          t('liveClass.lecturer.perActivityNoScore')
+                        ) : row.awaitingGrading ? (
+                          <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-medium font-sans border bg-[var(--semantic-warning-tint)] text-[var(--semantic-warning)] border-[var(--semantic-warning)]/30">
+                            {t('liveClass.lecturer.perActivityAwaitingGrading')}
+                          </span>
+                        ) : row.averageScore !== null ? (
+                          `${formatNumber(row.averageScore)} / ${formatNumber(row.maxPoints)}`
+                        ) : (
+                          '—'
+                        )}
+                      </td>
+                    </tr>
+
+                    {multi &&
+                      expanded &&
+                      row.elementRows.map((elRow) => {
+                        const elPct =
+                          elRow.totalStudents > 0
+                            ? Math.round((elRow.completedCount / elRow.totalStudents) * 100)
+                            : 0;
+                        return (
+                          <tr
+                            key={elRow.element.id}
+                            data-activity-element-row={elRow.element.id}
+                            className="bg-[var(--bg-canvas)]/50"
+                          >
+                            <td className="py-2.5 pl-11 pr-4">
+                              <p className="text-xs text-[var(--text-ink-2)]">{elRow.element.title}</p>
+                            </td>
+                            <td className="py-2.5 px-3">
+                              <span className="text-[11px] text-[var(--text-ink-3)]">
+                                {t(
+                                  elRow.required
+                                    ? 'liveClass.focus.requiredPill'
+                                    : 'liveClass.focus.optionalPill'
+                                )}
+                              </span>
+                            </td>
+                            <td className="py-2.5 px-3 min-w-[180px]">
+                              <div className="space-y-1">
+                                <span className="font-mono-tabular text-[11px] text-[var(--text-ink-3)]">
+                                  {t('liveClass.lecturer.perActivityFinishedCount', {
+                                    done: elRow.completedCount,
+                                    total: elRow.totalStudents,
+                                  })}
+                                </span>
+                                <div className="h-1 w-full rounded-full bg-[var(--bg-surface-3)] overflow-hidden">
+                                  <div
+                                    className="h-full rounded-full bg-[var(--semantic-success)]/70"
+                                    style={{ width: `${elPct}%` }}
+                                  />
+                                </div>
+                              </div>
+                            </td>
+                            <td className="py-2.5 px-4 text-right font-mono-tabular text-xs text-[var(--text-ink-2)] whitespace-nowrap">
+                              {elRow.maxPoints <= 0 ? (
+                                t('liveClass.lecturer.perActivityNoScore')
+                              ) : elRow.awaitingGrading ? (
+                                <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium font-sans border bg-[var(--semantic-warning-tint)] text-[var(--semantic-warning)] border-[var(--semantic-warning)]/30">
+                                  {t('liveClass.lecturer.perActivityAwaitingGrading')}
+                                </span>
+                              ) : elRow.averageScore !== null ? (
+                                `${formatNumber(elRow.averageScore)} / ${formatNumber(elRow.maxPoints)}`
+                              ) : (
+                                '—'
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })}
+
+                    {multi && expanded && (
+                      <tr className="bg-[var(--bg-canvas)]/50">
+                        <td
+                          colSpan={3}
+                          className="py-2 pl-11 pr-4 text-[11px] font-semibold uppercase tracking-wide text-[var(--text-ink-3)]"
+                        >
+                          {t('liveClass.lecturer.activitySubtotalRow')}
+                        </td>
+                        <td className="py-2 px-4 text-right font-mono-tabular text-xs font-semibold text-[var(--text-ink)] whitespace-nowrap">
+                          {row.maxPoints <= 0
+                            ? '—'
+                            : row.averageScore !== null
+                            ? `${formatNumber(row.averageScore)} / ${formatNumber(row.maxPoints)}`
+                            : '—'}
+                        </td>
+                      </tr>
+                    )}
+                  </React.Fragment>
                 );
               })}
             </tbody>

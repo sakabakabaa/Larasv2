@@ -3336,6 +3336,29 @@ export const id: Record<TranslationKey, string> = {
   'builder.inspector.tabsAria': 'Pengaturan blok',
   'builder.panel.elementsTitle': 'Elemen',
   'builder.panel.inspectorTitle': 'Inspektor',
+
+  // Activity-level grouping & lesson stepper
+  'builder.issue.activityEmpty': 'Kegiatan belum memiliki elemen.',
+  'builder.issue.activityTitleMissing': 'Judul kegiatan belum diisi.',
+  'liveClass.focus.elementsCount_one': '{count} bagian',
+  'liveClass.focus.elementsCount_other': '{count} bagian',
+  'liveClass.focus.pointsTotal': '{points} poin',
+  'liveClass.results.activityHeader': 'Kegiatan {index}: {title}',
+  'liveClass.results.activitySubtotal': 'Subtotal: {score} / {total} poin',
+  'liveClass.results.activitySubtotalAwaiting': 'Subtotal: {score} / {total} poin ({awaiting} menunggu penilaian)',
+  'liveClass.lecturer.colActivity': 'Kegiatan',
+  'liveClass.lecturer.activitySubtotalRow': 'Subtotal kegiatan',
+  'liveClass.lecturer.expandActivityAria': 'Tampilkan elemen dalam {title}',
+  'liveClass.lecturer.collapseActivityAria': 'Sembunyikan elemen dalam {title}',
+  'lesson.stepper.stepCounter': 'Langkah {current} dari {total}',
+  'lesson.stepper.dotAria': 'Buka langkah {index}: {title}',
+  'lesson.stepper.navAria': 'Langkah materi',
+  'lesson.stepper.downloadsJump': 'Unduhan ({count})',
+  'lesson.stepper.prevBtn': 'Kembali',
+  'lesson.stepper.nextBtn': 'Lanjut',
+  'lesson.page.notFoundTitle': 'Materi tidak ditemukan',
+  'lesson.page.notFoundDescription': 'Materi ini mungkin sudah dihapus, atau Anda tidak memiliki akses ke materi ini.',
+  'lesson.page.backToMaterials': 'Kembali ke materi',
 };
 
 export default id;

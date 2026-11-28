@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   BookOpen,
   CalendarClock,
@@ -7,7 +7,6 @@ import {
   ChevronRight,
   Circle,
   Clock,
-  Download,
   FileText,
   LayoutGrid,
   Megaphone,
@@ -19,8 +18,6 @@ import {
 } from 'lucide-react';
 import { useLMS } from '../context/LMSContext';
 import { Course, Lesson, LessonType } from '../types/lms';
-import { downloadTextFile } from '../utils/formatters';
-import { VisualBlocksRenderer } from './VisualBlocksRenderer';
 import { useI18n } from '../i18n';
 import { AnimatedAccordion, AnimatedModal } from './motion';
 import {
@@ -33,13 +30,11 @@ import { CourseAnnouncementsModal } from './course/CourseAnnouncementsModal';
 
 interface CourseOverviewTabProps {
   course: Course;
-  initialOpenLessonId?: string;
   addLessonSignal?: number;
 }
 
 export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
   course,
-  initialOpenLessonId,
   addLessonSignal = 0,
 }) => {
   const {
@@ -50,6 +45,7 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
     liveSessions,
     announcements,
     currentStudent,
+    authUser,
     toggleLessonComplete,
     addLesson,
     navigate,
@@ -113,56 +109,13 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
   );
 
   const [expandedWeeks, setExpandedWeeks] = useState<Set<number>>(
-    () => new Set(getDefaultExpandedWeeks(weeklyGroups, initialOpenLessonId))
+    () => new Set(getDefaultExpandedWeeks(weeklyGroups))
   );
 
   // Reset default expanded week when switching courses
   useEffect(() => {
-    setExpandedWeeks(new Set(getDefaultExpandedWeeks(weeklyGroups, initialOpenLessonId)));
+    setExpandedWeeks(new Set(getDefaultExpandedWeeks(weeklyGroups)));
   }, [course.id]);
-
-  // Expand the week of any deep-linked lesson
-  useEffect(() => {
-    if (!initialOpenLessonId) return;
-    const match = courseLessons.find((l) => l.id === initialOpenLessonId);
-    if (match) {
-      setExpandedWeeks((prev) => {
-        if (prev.has(match.week)) return prev;
-        const next = new Set(prev);
-        next.add(match.week);
-        return next;
-      });
-    }
-  }, [initialOpenLessonId, courseLessons]);
-
-  const [selectedLesson, setSelectedLesson] = useState<Lesson | null>(
-    () => courseLessons.find((l) => l.id === initialOpenLessonId) ?? null
-  );
-
-  useEffect(() => {
-    if (initialOpenLessonId) {
-      const match = courseLessons.find((l) => l.id === initialOpenLessonId);
-      if (match) setSelectedLesson(match);
-    } else {
-      setSelectedLesson(null);
-    }
-  }, [initialOpenLessonId, courseLessons]);
-
-  const closeLessonModal = useCallback(() => {
-    setSelectedLesson(null);
-    if (initialOpenLessonId) {
-      navigate({ view: 'course', courseId: course.id, tab: 'materi' });
-    }
-  }, [initialOpenLessonId, navigate, course.id]);
-
-  useEffect(() => {
-    if (!selectedLesson) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') closeLessonModal();
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [selectedLesson, closeLessonModal]);
 
   const nextDefaultWeek = useMemo(() => {
     const maxWeek = weeklyGroups.reduce((max, g) => Math.max(max, g.week), 0);
@@ -686,7 +639,7 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
                           return (
                             <div
                               key={lesson.id}
-                              onClick={() => setSelectedLesson(lesson)}
+                              onClick={() => navigate({ view: 'lesson', courseId: course.id, lessonId: lesson.id })}
                               className={`px-4 py-3 flex items-center justify-between gap-3 cursor-pointer hover:bg-[var(--bg-surface-2)]/70 transition-colors ${
                                 isCurrent ? 'bg-[var(--brand-tint-soft)]/50' : ''
                               }`}
@@ -800,161 +753,6 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
         startComposerOpen={announcementsCompose}
         onClose={() => setAnnouncementsOpen(false)}
       />
-
-      {/* Lesson Reader Modal */}
-      <AnimatedModal
-        open={Boolean(selectedLesson)}
-        onBackdropClick={closeLessonModal}
-        ariaLabel={selectedLesson?.title}
-        scrimClassName="bg-[var(--scrim)] backdrop-blur-xs"
-        panelClassName={`bg-[var(--bg-surface)] rounded-[24px] border border-[var(--border-subtle)] shadow-2xl w-full max-h-[86vh] flex flex-col overflow-hidden ${
-          selectedLesson?.elements && selectedLesson.elements.length > 0
-            ? 'max-w-4xl'
-            : 'max-w-2xl'
-        }`}
-      >
-        {selectedLesson && (
-          <>
-            <div className="px-6 py-4 border-b border-[var(--border-subtle)] flex items-center justify-between gap-3">
-              <div className="min-w-0">
-                <p className="text-xs font-semibold text-[var(--brand-text)]">
-                  {t('courseOv.lessonMeta', {
-                    week: selectedLesson.week,
-                    topic: selectedLesson.topic,
-                    duration: selectedLesson.duration,
-                  })}
-                </p>
-                <h3 className="text-lg font-bold text-[var(--text-ink)] truncate mt-0.5">
-                  {selectedLesson.title}
-                </h3>
-              </div>
-              <div className="flex items-center gap-2 shrink-0">
-                {role === 'dosen' && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const targetId = selectedLesson.id;
-                      setSelectedLesson(null);
-                      navigate({
-                        view: 'builder',
-                        courseId: course.id,
-                        targetType: 'lesson',
-                        targetId,
-                      });
-                    }}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--brand-text)] text-xs font-semibold transition-colors whitespace-nowrap"
-                  >
-                    <LayoutGrid className="w-3.5 h-3.5" />
-                    <span>{t('courseOv.editVisual')}</span>
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={closeLessonModal}
-                  aria-label={t('courseOv.closeLesson')}
-                  className="w-8 h-8 rounded-lg border border-[var(--border-subtle)] hover:bg-[var(--bg-surface-2)] flex items-center justify-center text-[var(--text-ink-3)]"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-            </div>
-
-            <div className="p-6 overflow-y-auto space-y-5 text-sm text-[var(--text-ink-2)] leading-relaxed">
-              {selectedLesson.elements && selectedLesson.elements.length > 0 ? (
-                <VisualBlocksRenderer elements={selectedLesson.elements} />
-              ) : (
-                <>
-                  {selectedLesson.contentBlocks.map((block, i) => (
-                    <p key={i}>{block}</p>
-                  ))}
-
-                  {selectedLesson.slides && selectedLesson.slides.length > 0 && (
-                    <div className="space-y-2.5 pt-2">
-                      <p className="text-xs font-bold text-[var(--text-ink-3)]">
-                        {t('courseOv.slideHighlights')}
-                      </p>
-                      {selectedLesson.slides.map((sl, idx) => (
-                        <div
-                          key={idx}
-                          className="p-4 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-subtle)]"
-                        >
-                          <p className="font-bold text-[var(--text-ink)] text-xs">{sl.title}</p>
-                          <ul className="mt-1.5 list-disc list-inside text-xs text-[var(--text-ink-2)] space-y-1">
-                            {sl.points.map((pt, j) => (
-                              <li key={j}>{pt}</li>
-                            ))}
-                          </ul>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </>
-              )}
-
-              {selectedLesson.attachments.length > 0 && (
-                <div className="pt-2 space-y-2">
-                  <p className="text-xs font-bold text-[var(--text-ink-3)]">
-                    {t('courseOv.downloads')}
-                  </p>
-                  {selectedLesson.attachments.map((att) => (
-                    <button
-                      key={att.id}
-                      type="button"
-                      onClick={() => downloadTextFile(att.name, att.content)}
-                      className="w-full px-4 py-2.5 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-subtle)] hover:border-[var(--brand-action)]/40 flex items-center justify-between text-xs transition-colors"
-                    >
-                      <span className="font-semibold text-[var(--text-ink)]">{att.name}</span>
-                      <span className="inline-flex items-center gap-1.5 font-semibold text-[var(--brand-text)]">
-                        {att.size} <Download className="w-3.5 h-3.5" />
-                      </span>
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-
-            <div className="px-6 py-3.5 border-t border-[var(--border-subtle)] flex items-center justify-between">
-              {role === 'mahasiswa' ? (
-                <button
-                  type="button"
-                  onClick={() => {
-                    toggleLessonComplete(selectedLesson.id);
-                    setSelectedLesson({
-                      ...selectedLesson,
-                      completed: !selectedLesson.completed,
-                    });
-                  }}
-                  className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors ${
-                    selectedLesson.completed
-                      ? 'bg-[var(--semantic-success-tint)] text-[var(--semantic-success)]'
-                      : 'bg-[var(--semantic-success-solid)] text-[var(--on-success-solid)] hover:bg-[var(--semantic-success-solid-hover)]'
-                  }`}
-                >
-                  <CheckCircle2 className="w-4 h-4" />
-                  <span>
-                    {selectedLesson.completed
-                      ? t('courseOv.completed')
-                      : t('courseOv.markAsComplete')}
-                  </span>
-                </button>
-              ) : (
-                <span className="text-xs font-mono-tabular text-[var(--text-ink-3)]">
-                  {t('courseOv.studentsCompleted', {
-                    count: selectedLesson.studentsCompletedCount,
-                  })}
-                </span>
-              )}
-              <button
-                type="button"
-                onClick={closeLessonModal}
-                className="px-3.5 py-2 rounded-lg text-xs font-semibold border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)]"
-              >
-                {t('common.close')}
-              </button>
-            </div>
-          </>
-        )}
-      </AnimatedModal>
 
       {/* Add Lesson Modal */}
       <AnimatedModal

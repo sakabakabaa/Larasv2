@@ -1,5 +1,10 @@
-import { mergeDraftElements } from '../../../shared/publishIssues';
-import { ActivityElement, ActivityVersion } from '../../../types/lms';
+import { mergeDraftElements, validateBuilderText } from '../../../shared/publishIssues';
+import {
+  normalizeActivitiesMeta,
+  normalizeElementActivityIds,
+  validateActivities,
+} from '../../../shared/activities';
+import { ActivityElement, ActivityMeta, ActivityVersion } from '../../../types/lms';
 import { ApiError, BuilderApi } from '../types';
 import { MockStore } from './state';
 
@@ -9,6 +14,19 @@ export function createMockBuilderApi(store: MockStore): BuilderApi {
       return store.runMutation('builder.updateLiveSessionElements', requestId, () => {
         const sess = store.workspace.liveSessions.find((s) => s.id === sessionId);
         if (!sess) throw new ApiError({ code: 'NOT_FOUND', status: 404, message: 'Live session not found.' });
+        const textError = validateBuilderText(payload.elements);
+        if (textError) throw new ApiError({ code: 'VALIDATION_ERROR', status: 400, message: textError });
+        const incomingActivities = payload.activities;
+        const effectiveActivities =
+          incomingActivities !== undefined ? incomingActivities : (sess.activities ?? undefined);
+        const actCheck = validateActivities(payload.elements, effectiveActivities);
+        if (!actCheck.ok) {
+          throw new ApiError({
+            code: 'VALIDATION_ERROR',
+            status: 400,
+            message: actCheck.error ?? 'Invalid activities.',
+          });
+        }
         const currentRevision = sess.revision ?? 0;
         if (payload.baseRevision !== undefined && payload.baseRevision !== currentRevision) {
           const baseElements = Array.isArray(payload.baseElements) ? payload.baseElements : [];
@@ -22,25 +40,44 @@ export function createMockBuilderApi(store: MockStore): BuilderApi {
             status: 409,
             message: 'Session elements modified elsewhere.',
             payload: {
-              serverVersion: { revision: currentRevision, elements: sess.elements ?? [] },
+              serverVersion: {
+                revision: currentRevision,
+                elements: sess.elements ?? [],
+                ...(sess.activities ? { activities: sess.activities } : {}),
+              },
               clientVersion: { revision: payload.baseRevision, elements: payload.elements },
               merged: merge.conflicts.length ? null : merge.elements,
               conflicts: merge.conflicts,
             },
           });
         }
-        sess.elements = payload.elements;
+        const normalizedElements = normalizeElementActivityIds(payload.elements);
+        const nextActivities: ActivityMeta[] | undefined =
+          incomingActivities === undefined
+            ? sess.activities
+            : incomingActivities === null
+              ? undefined
+              : normalizeActivitiesMeta(incomingActivities);
+        sess.elements = normalizedElements;
+        sess.activities = nextActivities;
         sess.revision = currentRevision + 1;
         if (payload.saveVersionLabel) {
           const ver: ActivityVersion = {
             id: `ver-${Date.now().toString(36)}`,
             savedAt: 'Just now',
             label: payload.saveVersionLabel,
-            elements: JSON.parse(JSON.stringify(payload.elements)),
+            elements: JSON.parse(JSON.stringify(normalizedElements)),
+            ...(nextActivities ? { activities: JSON.parse(JSON.stringify(nextActivities)) } : {}),
           };
           sess.versions = [ver, ...sess.versions];
         }
-        return { sessionId, elements: sess.elements, versions: sess.versions, revision: sess.revision };
+        return {
+          sessionId,
+          elements: sess.elements,
+          ...(sess.activities ? { activities: sess.activities } : {}),
+          versions: sess.versions,
+          revision: sess.revision,
+        };
       });
     },
     restoreLiveSessionVersion(sessionId, versionId, requestId) {
@@ -49,15 +86,46 @@ export function createMockBuilderApi(store: MockStore): BuilderApi {
         const ver = sess?.versions.find((v) => v.id === versionId);
         if (!sess || !ver) throw new ApiError({ code: 'NOT_FOUND', status: 404, message: 'Version not found.' });
         sess.elements = JSON.parse(JSON.stringify(ver.elements));
+        sess.activities = Array.isArray(ver.activities)
+          ? JSON.parse(JSON.stringify(ver.activities))
+          : undefined;
         sess.revision = (sess.revision ?? 0) + 1;
-        return { sessionId, elements: sess.elements, versions: sess.versions, revision: sess.revision };
+        return {
+          sessionId,
+          elements: sess.elements,
+          ...(sess.activities ? { activities: sess.activities } : {}),
+          versions: sess.versions,
+          revision: sess.revision,
+        };
       });
     },
     updateLessonElements(lessonId, payload, requestId) {
       return store.runMutation('builder.updateLessonElements', requestId, () => {
         const les = store.workspace.lessons.find((l) => l.id === lessonId);
         if (!les) throw new ApiError({ code: 'NOT_FOUND', status: 404, message: 'Lesson not found.' });
-        les.elements = payload.elements;
+        const textError = validateBuilderText(payload.elements);
+        if (textError) throw new ApiError({ code: 'VALIDATION_ERROR', status: 400, message: textError });
+        const incomingActivities =
+          payload.activities !== undefined ? payload.activities : payload.meta?.activities;
+        const effectiveActivities =
+          incomingActivities !== undefined ? incomingActivities : (les.activities ?? undefined);
+        const actCheck = validateActivities(payload.elements, effectiveActivities);
+        if (!actCheck.ok) {
+          throw new ApiError({
+            code: 'VALIDATION_ERROR',
+            status: 400,
+            message: actCheck.error ?? 'Invalid activities.',
+          });
+        }
+        const normalizedElements = normalizeElementActivityIds(payload.elements);
+        const nextActivities: ActivityMeta[] | undefined =
+          incomingActivities === undefined
+            ? les.activities
+            : incomingActivities === null
+              ? undefined
+              : normalizeActivitiesMeta(incomingActivities);
+        les.elements = normalizedElements;
+        les.activities = nextActivities;
         if (payload.meta?.title !== undefined) les.title = payload.meta.title;
         if (payload.meta?.topic !== undefined) les.topic = payload.meta.topic;
         if (payload.meta?.duration !== undefined) les.duration = payload.meta.duration;
@@ -67,7 +135,8 @@ export function createMockBuilderApi(store: MockStore): BuilderApi {
             id: `ver-${Date.now().toString(36)}`,
             savedAt: 'Just now',
             label: payload.meta.saveVersionLabel,
-            elements: JSON.parse(JSON.stringify(payload.elements)),
+            elements: JSON.parse(JSON.stringify(normalizedElements)),
+            ...(nextActivities ? { activities: JSON.parse(JSON.stringify(nextActivities)) } : {}),
           };
           les.versions = [ver, ...(les.versions ?? [])];
         }
@@ -79,6 +148,7 @@ export function createMockBuilderApi(store: MockStore): BuilderApi {
           week: les.week,
           summary: les.summary,
           elements: les.elements,
+          ...(les.activities ? { activities: les.activities } : {}),
           versions: les.versions,
         };
       });
@@ -89,8 +159,16 @@ export function createMockBuilderApi(store: MockStore): BuilderApi {
         const ver = les?.versions?.find((v) => v.id === versionId);
         if (!les || !ver) throw new ApiError({ code: 'NOT_FOUND', status: 404, message: 'Lesson version not found.' });
         const restored = JSON.parse(JSON.stringify(ver.elements)) as typeof ver.elements;
+        const restoredActivities = Array.isArray(ver.activities)
+          ? (JSON.parse(JSON.stringify(ver.activities)) as ActivityMeta[])
+          : undefined;
         les.elements = restored;
-        return { lessonId, elements: restored };
+        les.activities = restoredActivities;
+        return {
+          lessonId,
+          elements: restored,
+          ...(restoredActivities ? { activities: restoredActivities } : {}),
+        };
       });
     },
     updateAssignmentElements(assignmentId, payload, requestId) {

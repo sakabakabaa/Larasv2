@@ -2,6 +2,7 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useR
 import {
   ActiveRoute,
   ActivityElement,
+  ActivityMeta,
   ActivityVersion,
   AgentTask,
   AIDraftEvaluation,
@@ -331,8 +332,12 @@ interface LMSContextValue {
     elements: ActivityElement[],
     saveVersionLabel?: string,
     requestId?: string,
-    options?: { baseRevision?: number; baseElements?: ActivityElement[] }
-  ) => Promise<Result<{ revision?: number; elements?: ActivityElement[] }>>;
+    options?: {
+      baseRevision?: number;
+      baseElements?: ActivityElement[];
+      activities?: ActivityMeta[] | null;
+    }
+  ) => Promise<Result<{ revision?: number; elements?: ActivityElement[]; activities?: ActivityMeta[] }>>;
   acceptLiveSessionServerVersion: (
     sessionId: string,
     revision: number | undefined,
@@ -369,6 +374,7 @@ interface LMSContextValue {
       duration?: string;
       week?: number;
       saveVersionLabel?: string;
+      activities?: ActivityMeta[] | null;
     },
     requestId?: string
   ) => Promise<Result<void>>;
@@ -2277,8 +2283,12 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       elements: ActivityElement[],
       saveVersionLabel?: string,
       requestId?: string,
-      options?: { baseRevision?: number; baseElements?: ActivityElement[] }
-    ): Promise<Result<{ revision?: number; elements?: ActivityElement[] }>> => {
+      options?: {
+        baseRevision?: number;
+        baseElements?: ActivityElement[];
+        activities?: ActivityMeta[] | null;
+      }
+    ): Promise<Result<{ revision?: number; elements?: ActivityElement[]; activities?: ActivityMeta[] }>> => {
       const prevSnapshot = liveSessions;
       const tracked = liveSessionSyncRef.current[sessionId];
       const currentSess = liveSessions.find((s) => s.id === sessionId);
@@ -2290,6 +2300,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             sessionId,
             {
               elements,
+              ...(options?.activities !== undefined ? { activities: options.activities } : {}),
               saveVersionLabel,
               ...(baseRevision !== undefined
                 ? { baseRevision, baseElements: baseElements ?? [] }
@@ -2300,6 +2311,12 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         );
         const nextElements = data.elements ?? elements;
         const nextRevision = data.revision ?? baseRevision;
+        const nextActivities =
+          data.activities !== undefined
+            ? data.activities
+            : options?.activities === null
+              ? undefined
+              : options?.activities ?? currentSess?.activities;
         recordLiveSessionSync(sessionId, nextRevision, nextElements);
         setLiveSessions((prev) =>
           prev.map((sess) =>
@@ -2307,13 +2324,14 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               ? {
                   ...sess,
                   elements: nextElements,
+                  activities: nextActivities,
                   versions: data.versions ?? sess.versions,
                   revision: nextRevision,
                 }
               : sess
           )
         );
-        return ok({ revision: nextRevision, elements: nextElements });
+        return ok({ revision: nextRevision, elements: nextElements, activities: nextActivities });
       } catch (e) {
         setLiveSessions(prevSnapshot);
         const apiErr = reportApiError(e);
@@ -2357,6 +2375,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               ? {
                   ...sess,
                   elements: data.elements,
+                  activities: data.activities,
                   ...(data.versions ? { versions: data.versions } : {}),
                   ...(nextRevision !== undefined ? { revision: nextRevision } : {}),
                 }
@@ -2665,13 +2684,22 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         duration?: string;
         week?: number;
         saveVersionLabel?: string;
+        activities?: ActivityMeta[] | null;
       },
       requestId?: string
     ): Promise<Result<void>> => {
       const prevSnapshot = lessons;
       try {
         const data = unwrapResult(
-          await api.builder.updateLessonElements(lessonId, { elements, meta }, requestId ?? generateRequestId())
+          await api.builder.updateLessonElements(
+            lessonId,
+            {
+              elements,
+              ...(meta?.activities !== undefined ? { activities: meta.activities } : {}),
+              meta,
+            },
+            requestId ?? generateRequestId()
+          )
         );
         setLessons((prev) =>
           prev.map((les) =>
@@ -2684,6 +2712,12 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                   week: data.week ?? les.week,
                   summary: data.summary ?? les.summary,
                   elements: data.elements ?? elements,
+                  activities:
+                    data.activities !== undefined
+                      ? data.activities
+                      : meta?.activities === null
+                        ? undefined
+                        : meta?.activities ?? les.activities,
                   versions: data.versions ?? les.versions,
                 }
               : les
@@ -2707,7 +2741,11 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           await api.builder.restoreLessonVersion(lessonId, versionId, generateRequestId())
         );
         setLessons((prev) =>
-          prev.map((les) => (les.id === lessonId ? { ...les, elements: data.elements } : les))
+          prev.map((les) =>
+            les.id === lessonId
+              ? { ...les, elements: data.elements, activities: data.activities }
+              : les
+          )
         );
         pushToast(t('lms.toast.lessonVersionRestored'), 'success');
       } catch (err) {

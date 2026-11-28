@@ -193,7 +193,6 @@ test('legacy route redirect map resolves old routes for dosen and mahasiswa', ()
       view: 'course',
       courseId: 'data-101',
       tab: 'tugas',
-      openLessonId: undefined,
       qaFocus: undefined,
     }
   );
@@ -203,7 +202,6 @@ test('legacy route redirect map resolves old routes for dosen and mahasiswa', ()
       view: 'course',
       courseId: 'data-101',
       tab: 'diskusi',
-      openLessonId: undefined,
       qaFocus: undefined,
     }
   );
@@ -213,7 +211,6 @@ test('legacy route redirect map resolves old routes for dosen and mahasiswa', ()
       view: 'course',
       courseId: 'data-101',
       tab: 'materi',
-      openLessonId: undefined,
       qaFocus: undefined,
     }
   );
@@ -244,7 +241,6 @@ test('deep link path parser redirects legacy URLs and respects roles', () => {
     view: 'course',
     courseId: 'data-101',
     tab: 'materi',
-    openLessonId: undefined,
     qaFocus: undefined,
   });
   const aiLink = resolvePathDeepLink('/assistant', '', 'dosen');

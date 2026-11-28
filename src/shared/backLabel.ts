@@ -14,6 +14,8 @@ export type AssignmentSummaryLookup = (
   assignmentId: string
 ) => { title?: string } | undefined;
 
+export type LessonSummaryLookup = (lessonId: string) => { title?: string } | undefined;
+
 export type BackLabelTranslateFn = (
   key: TranslationKey,
   vars?: Record<string, string | number>
@@ -50,7 +52,8 @@ export function describeRouteForBack(
   route: ActiveRoute | LegacyRoute | null | undefined,
   getCourseById: CourseSummaryLookup,
   t: BackLabelTranslateFn,
-  getAssignmentById?: AssignmentSummaryLookup
+  getAssignmentById?: AssignmentSummaryLookup,
+  getLessonById?: LessonSummaryLookup
 ): string {
   if (!route || typeof route !== 'object') {
     return t('nav.item.beranda');
@@ -103,6 +106,11 @@ export function describeRouteForBack(
     case 'assignment': {
       const assignmentTitle = getAssignmentById?.(route.assignmentId)?.title?.trim();
       return assignmentTitle || t('builder.target.assignment');
+    }
+
+    case 'lesson': {
+      const lessonTitle = getLessonById?.(route.lessonId)?.title?.trim();
+      return lessonTitle || t('breadcrumb.lesson');
     }
 
     case 'berkas':

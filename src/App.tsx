@@ -41,6 +41,7 @@ import { AssignmentDetailView } from './components/AssignmentDetailView';
 import { LiveClassView } from './components/LiveClassView';
 import { ActivityBuilderView } from './components/ActivityBuilderView';
 import { DesktopOnlyGate } from './components/workspace';
+import { LessonView } from './components/LessonView';
 import { TugasView } from './components/TugasView';
 import { CourseFilesView } from './components/CourseFilesView';
 import { StudentPracticeView } from './components/StudentPracticeView';
@@ -243,7 +244,7 @@ const AppShell: React.FC = () => {
   const isMobileTabActive = (id: PrimaryNavId) => {
     if (id === 'beranda') return route.view === 'beranda';
     if (id === 'kelas') {
-      return route.view === 'kelas' || route.view === 'course' || route.view === 'live_class' || route.view === 'builder';
+      return route.view === 'kelas' || route.view === 'course' || route.view === 'lesson' || route.view === 'live_class' || route.view === 'builder';
     }
     if (id === 'tugas') return route.view === 'tugas' || route.view === 'assignment';
     if (id === 'berkas') return route.view === 'berkas';
@@ -431,7 +432,6 @@ const AppShell: React.FC = () => {
               <CourseWorkspace
                 courseId={route.courseId}
                 activeTab={route.tab}
-                openLessonId={route.openLessonId}
                 qaFocus={route.qaFocus}
               />
             ))}
@@ -459,6 +459,14 @@ const AppShell: React.FC = () => {
                 assignmentId={route.assignmentId}
                 viaToken={route.viaToken}
               />
+            ))}
+          {route.view === 'lesson' &&
+            (role === 'admin' ? (
+              <div className="max-w-3xl mx-auto px-5 sm:px-8 pt-6">
+                <ForbiddenState onBack={() => navigate({ view: 'beranda' })} />
+              </div>
+            ) : (
+              <LessonView courseId={route.courseId} lessonId={route.lessonId} />
             ))}
           {route.view === 'berkas' &&
             (role === 'admin' ? (

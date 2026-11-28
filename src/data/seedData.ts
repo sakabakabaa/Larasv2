@@ -1,4 +1,6 @@
 import {
+  ActivityElement,
+  ActivityMeta,
   AgentTask,
   AIRecommendation,
   Announcement,
@@ -638,6 +640,39 @@ const DATA_LIVE_ELEMENTS = [
   },
 ];
 
+// Seed activities: the 15 elements are grouped into 6 student-facing steps.
+const DATA_LIVE_ACTIVITY_BY_ELEMENT: Record<string, string> = {
+  'el-1': 'act-orientation',
+  'el-2': 'act-orientation',
+  'el-3': 'act-orientation',
+  'el-4': 'act-grammar',
+  'el-5': 'act-grammar',
+  'el-6': 'act-time',
+  'el-7': 'act-time',
+  'el-8': 'act-vocab',
+  'el-9': 'act-vocab',
+  'el-10': 'act-listening',
+  'el-11': 'act-listening',
+  'el-12': 'act-listening',
+  'el-13': 'act-produce',
+  'el-14': 'act-produce',
+  'el-15': 'act-produce',
+};
+
+const DATA_LIVE_ACTIVITIES: ActivityMeta[] = [
+  { id: 'act-orientation', title: 'Orientierung: Am Bahnhof', titleDe: 'Orientierung: Am Bahnhof' },
+  { id: 'act-grammar', title: 'Satzklammer mit Modalverben' },
+  { id: 'act-time', title: 'Uhrzeit & Dialog am Schalter' },
+  { id: 'act-vocab', title: 'Wortschatz & Lückentext' },
+  { id: 'act-listening', title: 'Lesen & Hören: Durchsagen' },
+  { id: 'act-produce', title: 'Schreiben & Reflexion' },
+];
+
+const DATA_LIVE_ELEMENTS_GROUPED: ActivityElement[] = DATA_LIVE_ELEMENTS.map((el) => ({
+  ...el,
+  activityId: DATA_LIVE_ACTIVITY_BY_ELEMENT[el.id],
+}));
+
 function buildSeedLiveSession(
   base: Omit<LiveClassSession, 'joinWindowLabel' | 'joinWindowOpen' | 'joinUntil' | 'endsAt' | 'classWindowOpen'>
 ): LiveClassSession {
@@ -669,7 +704,8 @@ export const INITIAL_LIVE_SESSIONS: LiveClassSession[] = [
     scheduledDate: '2026-11-25',
     startTime: '10:00 AM',
     status: 'live',
-    elements: DATA_LIVE_ELEMENTS,
+    elements: DATA_LIVE_ELEMENTS_GROUPED,
+    activities: DATA_LIVE_ACTIVITIES,
     versions: [
       {
         id: 'ver-1',
@@ -681,7 +717,8 @@ export const INITIAL_LIVE_SESSIONS: LiveClassSession[] = [
         id: 'ver-2',
         savedAt: 'Nov 25, 08:40',
         label: 'Added Schreiben, Reflexion & deutsche Hinweise',
-        elements: DATA_LIVE_ELEMENTS,
+        elements: DATA_LIVE_ELEMENTS_GROUPED,
+        activities: DATA_LIVE_ACTIVITIES,
       },
     ],
     attempts: {
@@ -775,6 +812,107 @@ export const INITIAL_LIVE_SESSIONS: LiveClassSession[] = [
   }),
 ];
 
+const lessonCopy = (id: string, plannedMinutes: number) => ({
+  id,
+  showGerman: true,
+  showIndonesianSubtitle: true,
+  plannedMinutes,
+});
+
+const LESSON_W4_ACTIVITIES: ActivityMeta[] = [
+  { id: 'lact-intro', title: 'Willkommen am Bahnhof' },
+  { id: 'lact-read', title: 'Durchsage lesen & verstehen' },
+  { id: 'lact-practice', title: 'Wortschatz üben' },
+  { id: 'lact-wrap', title: 'Zusammenfassung' },
+];
+
+const LESSON_W4_ELEMENTS: ActivityElement[] = [
+  {
+    ...lessonCopy('ls4-1', 2),
+    activityId: 'lact-intro',
+    type: 'text',
+    title: 'Worum geht es in dieser Lerneinheit?',
+    instruction: 'Baca tujuan pembelajaran sebelum mulai.',
+    instructionDe: 'Lesen Sie zuerst die Lernziele dieser Einheit.',
+    points: 0,
+    bodyText:
+      'Anda akan belajar membaca jadwal kereta (Fahrplan), memahami pengumuman stasiun (Durchsage), dan menulis pesan perjalanan singkat pada level A1.',
+  },
+  {
+    ...lessonCopy('ls4-2', 3),
+    activityId: 'lact-intro',
+    type: 'explainer',
+    title: 'Drei Wörter, die Sie sofort brauchen',
+    instruction: 'Buka setiap langkah untuk melihat kosakata kunci.',
+    instructionDe: 'Klicken Sie durch die drei Schlüsselwörter.',
+    points: 0,
+    explainerSteps: [
+      { heading: 'das Gleis', detail: 'Jalur / peron tempat kereta berhenti: „Der Zug fährt von Gleis 4 ab.“' },
+      { heading: 'die Verspätung', detail: 'Keterlambatan: „Der ICE hat 20 Minuten Verspätung.“' },
+      { heading: 'umsteigen', detail: 'Transit / pindah kereta: „Ich muss in Mannheim umsteigen.“' },
+    ],
+  },
+  {
+    ...lessonCopy('ls4-3', 4),
+    activityId: 'lact-read',
+    type: 'passage',
+    title: 'Durchsage am Hauptbahnhof',
+    instruction: 'Baca pengumuman berikut dengan teliti.',
+    instructionDe: 'Lesen Sie die Durchsage aufmerksam.',
+    points: 0,
+    passageText:
+      'Achtung am Gleis 4! Der ICE 574 nach Köln hat voraussichtlich 20 Minuten Verspätung. Bitte steigen Sie in Mannheim um. Wir bitten um Entschuldigung.',
+  },
+  {
+    ...lessonCopy('ls4-4', 2),
+    activityId: 'lact-read',
+    type: 'mcq',
+    title: 'Verständnis-Check',
+    instruction: 'Berapa menit keterlambatan ICE 574?',
+    instructionDe: 'Wie viele Minuten Verspätung hat der ICE 574?',
+    points: 5,
+    options: ['5 Minuten', '10 Minuten', '20 Minuten'],
+    correctOptionIndex: 2,
+    explanation: 'Die Durchsage nennt ausdrücklich 20 Minuten Verspätung.',
+  },
+  {
+    ...lessonCopy('ls4-5', 3),
+    activityId: 'lact-practice',
+    type: 'pair_match',
+    title: 'Bahnhof-Wortschatz zuordnen',
+    instruction: 'Pasangkan istilah Jerman dengan artinya.',
+    instructionDe: 'Ordnen Sie die Begriffe zu.',
+    points: 6,
+    pairs: [
+      { left: 'der Bahnsteig', right: 'Peron kereta api' },
+      { left: 'die Verspätung', right: 'Keterlambatan jadwal' },
+      { left: 'umsteigen', right: 'Transit / pindah kereta' },
+    ],
+  },
+  {
+    ...lessonCopy('ls4-6', 2),
+    activityId: 'lact-practice',
+    type: 'gap_fill',
+    title: 'Lückentext',
+    instruction: 'Lengkapi kalimat berikut.',
+    instructionDe: 'Ergänzen Sie den Satz.',
+    points: 4,
+    gapTemplate: 'Der Zug fährt ___ Gleis 4 ab.',
+    gapAnswers: ['von'],
+  },
+  {
+    ...lessonCopy('ls4-7', 2),
+    activityId: 'lact-wrap',
+    type: 'text',
+    title: 'Das nehmen Sie mit',
+    instruction: 'Ringkasan singkat.',
+    instructionDe: 'Kurze Zusammenfassung.',
+    points: 0,
+    bodyText:
+      'Anda sekarang bisa membaca pengumuman stasiun sederhana dan memakai kosakata kunci: das Gleis, die Verspätung, umsteigen. Tandai pelajaran ini selesai jika sudah paham.',
+  },
+];
+
 export const INITIAL_LESSONS: Lesson[] = [
   {
     id: 'les-data-1',
@@ -850,6 +988,8 @@ export const INITIAL_LESSONS: Lesson[] = [
       'Pelajari daftar kosakata perjalanan kereta (der Bahnsteig, das Gleis, die Verspätung, umsteigen) dan pahami informasi penting dari pengumuman stasiun.',
       'Perhatikan posisi modalverb (können/müssen) di posisi ke-2 dan infinitiv di akhir kalimat.',
     ],
+    elements: LESSON_W4_ELEMENTS,
+    activities: LESSON_W4_ACTIVITIES,
     attachments: [
       {
         id: 'att-d4',

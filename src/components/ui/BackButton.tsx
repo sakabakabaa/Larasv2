@@ -37,7 +37,7 @@ export const BackButton: React.FC<BackButtonProps> = ({
   onBeforeBack,
   onClick,
 }) => {
-  const { goBack, previousRoute, getCourseById, assignments } = useLMS();
+  const { goBack, previousRoute, getCourseById, assignments, lessons } = useLMS();
   const t = useT();
 
   const handleClick = () => {
@@ -70,7 +70,8 @@ export const BackButton: React.FC<BackButtonProps> = ({
     targetRoute,
     getCourseById,
     t,
-    (assignmentId) => assignments.find((a) => a.id === assignmentId)
+    (assignmentId) => assignments.find((a) => a.id === assignmentId),
+    (lessonId) => lessons.find((l) => l.id === lessonId)
   );
   const linkLabel = label ?? t('common.backTo', { name: targetName });
 

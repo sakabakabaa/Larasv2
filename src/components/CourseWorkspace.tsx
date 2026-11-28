@@ -29,14 +29,12 @@ import { computeLiveSessionWindow } from '../shared/liveClassHelpers';
 interface CourseWorkspaceProps {
   courseId: string;
   activeTab: CourseTab;
-  openLessonId?: string;
   qaFocus?: boolean;
 }
 
 export const CourseWorkspace: React.FC<CourseWorkspaceProps> = ({
   courseId,
   activeTab,
-  openLessonId,
 }) => {
   const {
     role,
@@ -169,10 +167,9 @@ export const CourseWorkspace: React.FC<CourseWorkspaceProps> = ({
         break;
       case 'continue_lesson':
         navigate({
-          view: 'course',
+          view: 'lesson',
           courseId: course.id,
-          tab: 'materi',
-          openLessonId: primaryAction.lessonId,
+          lessonId: primaryAction.lessonId,
         });
         break;
       case 'practice':
@@ -379,7 +376,6 @@ export const CourseWorkspace: React.FC<CourseWorkspaceProps> = ({
         {activeTab === 'materi' && (
           <CourseOverviewTab
             course={course}
-            initialOpenLessonId={openLessonId}
             addLessonSignal={addLessonSignal}
           />
         )}

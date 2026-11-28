@@ -244,6 +244,7 @@ export async function runOneTimeSeedIfEnabled(): Promise<{ seeded: boolean; reas
           attachments: l.attachments,
           baseCompletedCount: Math.max(0, l.studentsCompletedCount - (l.completed ? 1 : 0)),
           elements: l.elements ?? null,
+          activities: l.activities ?? null,
           versions: l.versions ?? null,
         }))
       );
@@ -301,6 +302,7 @@ export async function runOneTimeSeedIfEnabled(): Promise<{ seeded: boolean; reas
               ? new Date()
               : null,
         elements: sess.elements,
+        activities: sess.activities ?? null,
         versions: sess.versions,
       });
       const attemptEntries = Object.values(sess.attempts);

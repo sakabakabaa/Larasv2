@@ -1,14 +1,14 @@
 import React from 'react';
 import { Check, Circle, Clock, FileText, Send, X } from 'lucide-react';
-import type { ActivityElement } from '../../types/lms';
 import { isElementAnswered, isElementRequired } from '../../shared/liveClassHelpers';
+import { isActivityDone, type ActivityGroup } from '../../shared/activities';
 import { AnimatedDrawer } from '../motion';
 import { useI18n } from '../../i18n';
 
 interface StudentKegiatanDrawerProps {
   open: boolean;
   onClose: () => void;
-  elements: ActivityElement[];
+  groups: ActivityGroup[];
   answers: Record<string, unknown>;
   viewedOptionalIds: ReadonlySet<string>;
   activeIndex: number;
@@ -29,7 +29,7 @@ interface StudentKegiatanDrawerProps {
 export const StudentKegiatanDrawer: React.FC<StudentKegiatanDrawerProps> = ({
   open,
   onClose,
-  elements,
+  groups,
   answers,
   viewedOptionalIds,
   activeIndex,
@@ -107,15 +107,14 @@ export const StudentKegiatanDrawer: React.FC<StudentKegiatanDrawerProps> = ({
 
         {/* Timeline list */}
         <ol className="space-y-1.5">
-          {elements.map((el, idx) => {
-            const required = isElementRequired(el);
-            const done = required
-              ? isElementAnswered(el, answers[el.id])
-              : viewedOptionalIds.has(el.id);
+          {groups.map((group, idx) => {
+            const required = group.required;
+            const done = isActivityDone(group, answers, viewedOptionalIds);
             const isCurrent = idx === activeIndex;
+            const multi = group.elements.length > 1;
 
             return (
-              <li key={el.id}>
+              <li key={group.id}>
                 <button
                   type="button"
                   onClick={() => {
@@ -158,7 +157,7 @@ export const StudentKegiatanDrawer: React.FC<StudentKegiatanDrawerProps> = ({
                         <span className="font-mono-tabular text-[var(--text-ink-3)] mr-1.5">
                           {idx + 1}.
                         </span>
-                        {el.title}
+                        {group.title}
                       </p>
                     </div>
                     <div className="flex flex-wrap items-center gap-2 text-[11px] text-[var(--text-ink-3)]">
@@ -171,13 +170,47 @@ export const StudentKegiatanDrawer: React.FC<StudentKegiatanDrawerProps> = ({
                       >
                         {t(required ? 'liveClass.focus.requiredPill' : 'liveClass.focus.optionalPill')}
                       </span>
-                      {showPlannedTime && el.plannedMinutes && el.plannedMinutes > 0 && (
+                      {multi && (
+                        <span className="font-mono-tabular">
+                          {t('liveClass.focus.elementsCount', { count: group.elements.length })}
+                        </span>
+                      )}
+                      {showPlannedTime && group.plannedMinutes > 0 && (
                         <span className="inline-flex items-center gap-1 font-mono-tabular">
                           <Clock className="w-3 h-3" />
-                          {t('liveClass.focus.plannedMinutesShort', { count: el.plannedMinutes })}
+                          {t('liveClass.focus.plannedMinutesShort', { count: group.plannedMinutes })}
                         </span>
                       )}
                     </div>
+
+                    {multi && (
+                      <ul className="pt-1.5 space-y-1" aria-label={group.title}>
+                        {group.elements.map((el) => {
+                          const elRequired = isElementRequired(el);
+                          const elDone = elRequired
+                            ? isElementAnswered(el, answers[el.id])
+                            : viewedOptionalIds.has(el.id);
+                          return (
+                            <li
+                              key={el.id}
+                              className="flex items-center gap-2 text-[11px] text-[var(--text-ink-2)]"
+                            >
+                              <span
+                                className={`w-3.5 h-3.5 rounded-full flex items-center justify-center shrink-0 ${
+                                  elDone
+                                    ? 'bg-[var(--semantic-success)] text-white'
+                                    : 'border border-[var(--border-strong)]'
+                                }`}
+                                aria-hidden="true"
+                              >
+                                {elDone && <Check className="w-2.5 h-2.5" />}
+                              </span>
+                              <span className="truncate">{el.title}</span>
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    )}
                   </div>
                 </button>
               </li>

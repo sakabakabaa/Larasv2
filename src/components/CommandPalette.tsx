@@ -156,7 +156,7 @@ export const CommandPalette: React.FC = () => {
             meta: t('palette.meta.lesson', { week: l.week, topic: l.topic }),
             kind: 'lesson',
             onSelect: () =>
-              navigate({ view: 'course', courseId: l.courseId, tab: 'ringkasan', openLessonId: l.id }),
+              navigate({ view: 'lesson', courseId: l.courseId, lessonId: l.id }),
           });
         }
       }

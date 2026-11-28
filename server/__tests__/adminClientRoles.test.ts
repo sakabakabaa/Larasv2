@@ -102,14 +102,12 @@ test('three-way route redirects and deep links isolate admin, dosen, and mahasis
     view: 'course',
     courseId: 'crs-data',
     tab: 'audit',
-    openLessonId: undefined,
     qaFocus: undefined,
   });
   assert.deepEqual(resolvePathDeepLink('/courses/crs-data/audit', '', 'mahasiswa')?.route, {
     view: 'course',
     courseId: 'crs-data',
     tab: 'materi',
-    openLessonId: undefined,
     qaFocus: undefined,
   });
   assert.deepEqual(resolvePathDeepLink('/courses/crs-data/audit', '', 'admin')?.route, {

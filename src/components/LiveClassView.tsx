@@ -3,7 +3,6 @@ import {
   AlertTriangle,
   ArrowLeft,
   ArrowRight,
-  BookOpen,
   Calendar,
   ChevronDown,
   ChevronUp,
@@ -22,6 +21,7 @@ import {
 import { useLMS } from '../context/LMSContext';
 import { ActivityElementRenderer } from './ActivityElementRenderer';
 import { StudentKegiatanDrawer } from './live/StudentKegiatanDrawer';
+import { ActivityBody, ActivityStepDots } from './activities';
 import { StudentResultsView } from './live/StudentResultsView';
 import { LecturerLiveMonitor } from './live/LecturerLiveMonitor';
 import { BackButton } from './ui/BackButton';
@@ -33,6 +33,7 @@ import { downloadTextFile } from '../utils/formatters';
 import { getActiveMockMode, subscribeAuthSync } from '../data/api';
 import { isSafeBuilderUrl } from '../shared/publishIssues';
 import { scoreLiveAnswers } from '../shared/liveScoring';
+import { groupIntoActivities, isActivityDone, type ActivityGroup } from '../shared/activities';
 import {
   READING_FOLD_DEFAULT_OPEN_TYPES,
   computeLiveSessionWindow,
@@ -42,7 +43,6 @@ import {
   formatJakartaTime24,
   formatRemainingDuration,
   getElementBilingualCopy,
-  isElementAnswered,
   isElementRequired,
   isLiveResultsReleased,
 } from '../shared/liveClassHelpers';
@@ -375,6 +375,19 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [foldOpenById, setFoldOpenById] = useState<Record<string, boolean>>({});
   const [viewedOptionalIds, setViewedOptionalIds] = useState<Set<string>>(() => new Set());
+  const sessionElementsForGroups = session?.elements;
+  const sessionActivitiesForGroups = session?.activities;
+  // A student-facing step is an activity: one or more elements shown together.
+  // Sessions without activities keep one element per step.
+  const groups = useMemo<ActivityGroup[]>(
+    () =>
+      sessionElementsForGroups
+        ? groupIntoActivities(sessionElementsForGroups, sessionActivitiesForGroups, {
+            legacy: 'per-element',
+          })
+        : [],
+    [sessionElementsForGroups, sessionActivitiesForGroups]
+  );
   const [manualSaving, setManualSaving] = useState(false);
   const [lastSavedIso, setLastSavedIso] = useState<string | null>(null);
 
@@ -404,24 +417,25 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({
   // Clamp activeIndex if session elements change
   useEffect(() => {
     if (!session) return;
-    if (activeIndex >= session.elements.length && session.elements.length > 0) {
+    if (activeIndex >= groups.length && groups.length > 0) {
       setActiveIndex(0);
     }
-  }, [activeIndex, session]);
+  }, [activeIndex, groups.length, session]);
 
-  // Mark optional/material activity as visited when opened
+  // Mark optional/material elements of the open activity as visited
   useEffect(() => {
     if (!session || !myAttempt) return;
-    const current = session.elements[activeIndex];
-    if (current && !isElementRequired(current)) {
-      setViewedOptionalIds((prev) => {
-        if (prev.has(current.id)) return prev;
-        const next = new Set(prev);
-        next.add(current.id);
-        return next;
-      });
-    }
-  }, [activeIndex, myAttempt, session]);
+    const current = groups[activeIndex];
+    if (!current) return;
+    const unseen = current.elements.filter((el) => !isElementRequired(el)).map((el) => el.id);
+    if (unseen.length === 0) return;
+    setViewedOptionalIds((prev) => {
+      if (unseen.every((id) => prev.has(id))) return prev;
+      const next = new Set(prev);
+      unseen.forEach((id) => next.add(id));
+      return next;
+    });
+  }, [activeIndex, groups, myAttempt, session]);
 
   useEffect(() => {
     if (myAttempt?.lastSavedAt) {
@@ -1082,21 +1096,16 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({
   const overLengthBlocked = liveAnswerIssue(session.elements, mergedAnswers) === 'too_long';
 
   const progress = countActivityProgress(session.elements, mergedAnswers, viewedOptionalIds);
-  const currentElement = session.elements[activeIndex];
-  const isLastActivity = activeIndex >= session.elements.length - 1;
+  const currentGroup = groups[activeIndex];
+  const isLastActivity = activeIndex >= groups.length - 1;
 
-  const foldDefaultOpen = currentElement
-    ? READING_FOLD_DEFAULT_OPEN_TYPES.has(currentElement.type)
-    : true;
-  const isFoldOpen = currentElement
-    ? (foldOpenById[currentElement.id] ?? foldDefaultOpen)
-    : false;
+  const isFoldOpenFor = (element: ActivityElement) =>
+    foldOpenById[element.id] ?? READING_FOLD_DEFAULT_OPEN_TYPES.has(element.type);
 
-  const toggleCurrentFold = () => {
-    if (!currentElement) return;
+  const toggleFold = (element: ActivityElement) => {
     setFoldOpenById((prev) => ({
       ...prev,
-      [currentElement.id]: !(prev[currentElement.id] ?? foldDefaultOpen),
+      [element.id]: !(prev[element.id] ?? READING_FOLD_DEFAULT_OPEN_TYPES.has(element.type)),
     }));
   };
 
@@ -1112,8 +1121,10 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({
     session.elements.find((el) => el.type === 'text' && el.bodyText)?.bodyText ??
     t('liveClass.drawer.teacherNoteFallback');
 
-  const bookReference = currentElement
-    ? currentElement.linkLabel || currentElement.mediaName || ''
+  const bookReference = currentGroup
+    ? (currentGroup.elements.find((el) => el.linkLabel || el.mediaName)?.linkLabel ??
+        currentGroup.elements.find((el) => el.mediaName)?.mediaName ??
+        '')
     : '';
 
   const saveButtonDisabled = isSubmitted || sessionClosed || effectiveOffline || manualSaving;
@@ -1234,8 +1245,8 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({
         <div className="flex flex-wrap items-center justify-between gap-2">
           <span className="text-xs sm:text-sm font-semibold text-[var(--text-ink)] font-mono-tabular">
             {t('liveClass.focus.activityCounter', {
-              current: Math.min(activeIndex + 1, Math.max(1, session.elements.length)),
-              total: session.elements.length,
+              current: Math.min(activeIndex + 1, Math.max(1, groups.length)),
+              total: groups.length,
             })}
           </span>
 
@@ -1256,33 +1267,17 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({
         </div>
 
         {/* Tappable step dots (no per-activity locking!) */}
-        <div className="flex flex-wrap items-center gap-1.5" role="navigation" aria-label={t('liveClass.drawer.title')}>
-          {session.elements.map((el, idx) => {
-            const required = isElementRequired(el);
-            const done = required
-              ? isElementAnswered(el, mergedAnswers[el.id])
-              : viewedOptionalIds.has(el.id);
-            const isCurrent = idx === activeIndex;
-
-            return (
-              <button
-                key={el.id}
-                type="button"
-                onClick={() => setActiveIndex(idx)}
-                title={`${idx + 1}. ${el.title}`}
-                aria-label={t('liveClass.focus.dotAria', { index: idx + 1, title: el.title })}
-                aria-current={isCurrent ? 'step' : undefined}
-                className={`h-2.5 rounded-full transition-all ${
-                  isCurrent
-                    ? 'w-6 bg-[var(--brand-action)] ring-2 ring-[var(--brand-action)]/30'
-                    : done
-                    ? 'w-2.5 bg-[var(--semantic-success)]'
-                    : 'w-2.5 bg-[var(--border-strong)] hover:bg-[var(--text-ink-3)]'
-                }`}
-              />
-            );
-          })}
-        </div>
+        <ActivityStepDots
+          steps={groups.map((group) => ({
+            id: group.id,
+            title: group.title,
+            done: isActivityDone(group, mergedAnswers, viewedOptionalIds),
+          }))}
+          activeIndex={activeIndex}
+          onSelect={setActiveIndex}
+          navAriaLabel={t('liveClass.drawer.title')}
+          getDotAriaLabel={(index, title) => t('liveClass.focus.dotAria', { index, title })}
+        />
       </div>
 
       {/* Banners: Offline, Conflict, Closing soon, Submitted-waiting, Draft recovery, Session expired */}
@@ -1453,91 +1448,92 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({
         )}
 
       {/* One Activity Card at a Time */}
-      {currentElement ? (
+      {currentGroup ? (
         <article className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl p-4 sm:p-6 space-y-5">
-          {/* Card header: Title, Wajib/Opsional pill, Book reference, Planned minutes */}
-          <div className="space-y-2">
-            <div className="flex flex-wrap items-center gap-2 text-xs">
-              <span
-                className={`px-2.5 py-0.5 rounded-full font-semibold ${
-                  isElementRequired(currentElement)
-                    ? 'bg-[var(--brand-tint)] text-[var(--brand-text)]'
-                    : 'bg-[var(--bg-surface-2)] text-[var(--text-ink-2)]'
-                }`}
-              >
-                {t(
-                  isElementRequired(currentElement)
-                    ? 'liveClass.focus.requiredPill'
-                    : 'liveClass.focus.optionalPill'
-                )}
-              </span>
+          <ActivityBody
+            group={currentGroup}
+            showPlannedTime={showPlannedTime}
+            bookReference={bookReference}
+          >
+            {currentGroup.elements.map((element) => {
+              const multi = currentGroup.elements.length > 1;
+              const elementRequired = isElementRequired(element);
+              const foldOpen = isFoldOpenFor(element);
+              const globalIndex = session.elements.findIndex((el) => el.id === element.id);
 
-              {showPlannedTime &&
-                currentElement.plannedMinutes !== undefined &&
-                currentElement.plannedMinutes > 0 && (
-                  <span className="inline-flex items-center gap-1 text-[var(--text-ink-3)] font-mono-tabular">
-                    <Clock className="w-3.5 h-3.5" />
-                    {t('liveClass.focus.plannedMinutes', {
-                      count: currentElement.plannedMinutes,
-                    })}
-                  </span>
-                )}
+              return (
+                <section
+                  key={element.id}
+                  data-activity-element={element.id}
+                  className={
+                    multi
+                      ? 'rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/40 p-3.5 sm:p-4 space-y-3'
+                      : 'space-y-3'
+                  }
+                >
+                  {multi && (
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h3 className="text-sm sm:text-base font-semibold text-[var(--text-ink)] break-words">
+                        {element.title}
+                      </h3>
+                      <span
+                        className={`px-2 py-0.5 rounded-full text-[11px] font-semibold ${
+                          elementRequired
+                            ? 'bg-[var(--brand-tint)] text-[var(--brand-text)]'
+                            : 'bg-[var(--bg-surface-2)] text-[var(--text-ink-2)]'
+                        }`}
+                      >
+                        {t(
+                          elementRequired
+                            ? 'liveClass.focus.requiredPill'
+                            : 'liveClass.focus.optionalPill'
+                        )}
+                      </span>
+                    </div>
+                  )}
 
-              {bookReference && (
-                <span className="inline-flex items-center gap-1 text-[var(--text-ink-3)] truncate max-w-full">
-                  <BookOpen className="w-3.5 h-3.5 shrink-0" />
-                  <span className="truncate">
-                    {t('liveClass.focus.bookReference', { ref: bookReference })}
-                  </span>
-                </span>
-              )}
-            </div>
+                  {/* Collapsible fold: "Petunjuk & materi" */}
+                  <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-3">
+                    <button
+                      type="button"
+                      onClick={() => toggleFold(element)}
+                      aria-expanded={foldOpen}
+                      className="w-full flex items-center justify-between gap-2 text-left text-xs sm:text-sm font-semibold text-[var(--text-ink)]"
+                    >
+                      <span>{t('liveClass.focus.instructionsFold')}</span>
+                      {foldOpen ? (
+                        <ChevronUp className="w-4 h-4 text-[var(--text-ink-3)] shrink-0" />
+                      ) : (
+                        <ChevronDown className="w-4 h-4 text-[var(--text-ink-3)] shrink-0" />
+                      )}
+                    </button>
 
-            <h2 className="text-lg sm:text-xl font-bold text-[var(--text-ink)] break-words">
-              {currentElement.title}
-            </h2>
-          </div>
+                    {foldOpen && <FocusFoldMaterials element={element} showSubtitles />}
+                  </div>
 
-          {/* Collapsible fold: "Petunjuk & materi" */}
-          <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-3">
-            <button
-              type="button"
-              onClick={toggleCurrentFold}
-              aria-expanded={isFoldOpen}
-              className="w-full flex items-center justify-between gap-2 text-left text-xs sm:text-sm font-semibold text-[var(--text-ink)]"
-            >
-              <span>{t('liveClass.focus.instructionsFold')}</span>
-              {isFoldOpen ? (
-                <ChevronUp className="w-4 h-4 text-[var(--text-ink-3)] shrink-0" />
-              ) : (
-                <ChevronDown className="w-4 h-4 text-[var(--text-ink-3)] shrink-0" />
-              )}
-            </button>
-
-            {isFoldOpen && (
-              <FocusFoldMaterials element={currentElement} showSubtitles />
-            )}
-          </div>
-
-          {/* Answer area below */}
-          {isElementRequired(currentElement) ? (
-            <div className="space-y-2">
-              <ActivityElementRenderer
-                element={currentElement}
-                index={activeIndex}
-                value={mergedAnswers[currentElement.id]}
-                onChange={(val) => handleAnswerChange(currentElement.id, val)}
-                readOnly={isSubmitted || sessionClosed}
-                showResults={false}
-                focusMode
-                activityShowIndonesianSubtitle
-              />
-            </div>
-          ) : (
-            <p className="text-xs text-[var(--text-ink-3)] bg-[var(--bg-canvas)] border border-[var(--border-subtle)] rounded-xl px-3.5 py-2.5">
-              {t('liveClass.focus.materialOnlyNote')}
-            </p>
-          )}
+                  {/* Answer area below */}
+                  {elementRequired ? (
+                    <div className="space-y-2">
+                      <ActivityElementRenderer
+                        element={element}
+                        index={globalIndex >= 0 ? globalIndex : activeIndex}
+                        value={mergedAnswers[element.id]}
+                        onChange={(val) => handleAnswerChange(element.id, val)}
+                        readOnly={isSubmitted || sessionClosed}
+                        showResults={false}
+                        focusMode
+                        activityShowIndonesianSubtitle
+                      />
+                    </div>
+                  ) : (
+                    <p className="text-xs text-[var(--text-ink-3)] bg-[var(--bg-canvas)] border border-[var(--border-subtle)] rounded-xl px-3.5 py-2.5">
+                      {t('liveClass.focus.materialOnlyNote')}
+                    </p>
+                  )}
+                </section>
+              );
+            })}
+          </ActivityBody>
 
           {/* Action row at end of card: ONE LINE on mobile 390px */}
           <div className="pt-3 border-t border-[var(--border-subtle)] space-y-1.5">
@@ -1571,7 +1567,7 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({
                     if (isLastActivity) {
                       if (!finishDisabled) setDrawerOpen(true);
                     } else {
-                      setActiveIndex((idx) => Math.min(session.elements.length - 1, idx + 1));
+                      setActiveIndex((idx) => Math.min(groups.length - 1, idx + 1));
                     }
                   }}
                   className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold bg-[var(--brand-action)] hover:bg-[var(--brand-action-hover)] text-white disabled:opacity-45 disabled:cursor-not-allowed whitespace-nowrap"
@@ -1606,7 +1602,7 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({
       <StudentKegiatanDrawer
         open={drawerOpen}
         onClose={() => setDrawerOpen(false)}
-        elements={session.elements}
+        groups={groups}
         answers={mergedAnswers}
         viewedOptionalIds={viewedOptionalIds}
         activeIndex={activeIndex}

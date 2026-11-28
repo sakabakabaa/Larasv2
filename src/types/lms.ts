@@ -90,6 +90,7 @@ export interface Lesson {
   attachments: Attachment[];
   studentsCompletedCount: number;
   elements?: ActivityElement[];
+  activities?: ActivityMeta[];
   versions?: ActivityVersion[];
 }
 
@@ -123,8 +124,16 @@ export type ActivityElementType =
   | 'read_confirm'
   | 'explainer';
 
+export interface ActivityMeta {
+  id: string;
+  title: string;
+  titleDe?: string;
+  plannedMinutes?: number;
+}
+
 export interface ActivityElement {
   id: string;
+  activityId?: string;
   type: ActivityElementType;
   title: string;
   instruction: string;
@@ -162,6 +171,7 @@ export interface ActivityVersion {
   savedAt: string;
   label: string;
   elements: ActivityElement[];
+  activities?: ActivityMeta[];
 }
 
 export interface LiveStudentAttempt {
@@ -191,6 +201,7 @@ export interface LiveClassSession {
   status: 'draft' | 'scheduled' | 'live' | 'completed' | 'cancelled';
   resultsReleasedAt?: string | null;
   elements: ActivityElement[];
+  activities?: ActivityMeta[];
   versions: ActivityVersion[];
   revision?: number;
   attempts: Record<string, LiveStudentAttempt>; // studentId -> attempt

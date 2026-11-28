@@ -1,27 +1,31 @@
 import type {
   ActivityElement,
   ActivityElementType,
+  ActivityMeta,
   AttendanceStatus,
   LiveClassSession,
   LiveStudentAttempt,
   StudentProfile,
 } from '../types/lms';
+import {
+  NON_REQUIRED_ELEMENT_TYPES,
+  isElementAnswered,
+  isElementRequired,
+} from '../utils/answerCompleteness';
+import {
+  groupIntoActivities,
+  isActivityDone,
+  type ActivityGroup,
+} from './activities';
 import { zonedDateTimeToUtc } from './gradingRules';
 import { scoreLiveAnswers } from './liveScoring';
+
+export { NON_REQUIRED_ELEMENT_TYPES, isElementAnswered, isElementRequired };
 
 export const JAKARTA_TIMEZONE = 'Asia/Jakarta';
 
 const DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
 const ISO_TS_RE = /^\d{4}-\d{2}-\d{2}T/;
-
-export const NON_REQUIRED_ELEMENT_TYPES: ReadonlySet<ActivityElementType> = new Set([
-  'text',
-  'link_file',
-  'image',
-  'audio',
-  'video',
-  'explainer',
-]);
 
 export const READING_FOLD_DEFAULT_OPEN_TYPES: ReadonlySet<ActivityElementType> = new Set([
   'passage',
@@ -389,59 +393,6 @@ export function computeLiveSessionWindow(
   };
 }
 
-/** Whether an activity element is required to submit the live class. */
-export function isElementRequired(element: ActivityElement): boolean {
-  return !NON_REQUIRED_ELEMENT_TYPES.has(element.type);
-}
-
-/** Whether an activity element has a valid, complete answer. */
-export function isElementAnswered(element: ActivityElement, answer: unknown): boolean {
-  if (!isElementRequired(element)) return false;
-  switch (element.type) {
-    case 'mcq':
-      return (
-        typeof answer === 'number' &&
-        Number.isInteger(answer) &&
-        answer >= 0 &&
-        answer < (element.options?.length ?? 0)
-      );
-    case 'pair_match': {
-      const map = answer as Record<string, unknown> | null;
-      return Boolean(
-        map &&
-          typeof map === 'object' &&
-          !Array.isArray(map) &&
-          element.pairs?.length &&
-          element.pairs.every((pair) => typeof map[pair.left] === 'string' && map[pair.left] !== '')
-      );
-    }
-    case 'sort_list':
-      return Boolean(
-        Array.isArray(answer) &&
-          element.sortItems?.length &&
-          answer.length === element.sortItems.length &&
-          answer.every((item) => Boolean(item))
-      );
-    case 'gap_fill': {
-      const blankCount =
-        element.gapAnswers?.length ?? Math.max(0, (element.gapTemplate ?? '').split('___').length - 1);
-      return Boolean(
-        Array.isArray(answer) &&
-          blankCount > 0 &&
-          Array.from({ length: blankCount }).every(
-            (_, idx) => typeof answer[idx] === 'string' && Boolean((answer[idx] as string).trim())
-          )
-      );
-    }
-    case 'read_confirm':
-      return answer === true;
-    default:
-      if (typeof answer === 'string') return Boolean(answer.trim());
-      if (Array.isArray(answer)) return answer.length > 0 && answer.every((item) => item !== '' && item != null);
-      return answer !== undefined && answer !== null;
-  }
-}
-
 export function countActivityProgress(
   elements: ActivityElement[],
   answers: Record<string, unknown>,
@@ -676,6 +627,92 @@ export function computePerActivityStats(
   });
 }
 
+export interface PerActivityGroupStatRow {
+  group: ActivityGroup;
+  index: number;
+  required: boolean;
+  completedCount: number;
+  totalStudents: number;
+  averageScore: number | null;
+  maxPoints: number;
+  awaitingGrading: boolean;
+  elementRows: PerActivityStatRow[];
+}
+
+/**
+ * Aggregate lecturer "Per activity" completion count and average score grouped by ActivityGroup,
+ * while preserving per-element stat rows for expandable inspection.
+ * Works identically for grouped sessions and legacy sessions (1 element per activity).
+ */
+export function computeGroupedPerActivityStats(
+  elements: ActivityElement[],
+  activitiesMeta: ActivityMeta[] | undefined | null,
+  attempts: Record<string, LiveStudentAttempt>,
+  totalStudents: number
+): PerActivityGroupStatRow[] {
+  const groups = groupIntoActivities(elements, activitiesMeta, { legacy: 'per-element' });
+  const elementStats = computePerActivityStats(elements, attempts, totalStudents);
+  const statByElementId = new Map(elementStats.map((row) => [row.element.id, row]));
+  const attemptValues = Object.values(attempts);
+  const openScoresByAttempt = attemptValues.map((att) => computeOpenEndedElementScores(elements, att));
+
+  return groups.map((group, index) => {
+    const elementRows = group.elements
+      .map((el) => statByElementId.get(el.id))
+      .filter((r): r is PerActivityStatRow => Boolean(r));
+
+    const gradableElements = group.elements.filter((el) => el.points > 0);
+    let completedCount = 0;
+    let groupScoreSum = 0;
+    let groupScoredCount = 0;
+
+    attemptValues.forEach((att, attIdx) => {
+      const done = group.required
+        ? isActivityDone(group, att.answers)
+        : Boolean(att.checkedInAt);
+      if (done) completedCount += 1;
+
+      if (gradableElements.length > 0) {
+        let studentHasAnyScored = false;
+        let studentGroupScore = 0;
+        for (const el of gradableElements) {
+          const val = att.answers[el.id];
+          if (!isElementAnswered(el, val)) continue;
+          if (isOpenEndedElement(el)) {
+            const openScore = openScoresByAttempt[attIdx][el.id];
+            if (typeof openScore === 'number') {
+              studentGroupScore += openScore;
+              studentHasAnyScored = true;
+            }
+          } else {
+            studentGroupScore += scoreLiveAnswers([el], { [el.id]: val });
+            studentHasAnyScored = true;
+          }
+        }
+        if (studentHasAnyScored) {
+          groupScoreSum += studentGroupScore;
+          groupScoredCount += 1;
+        }
+      }
+    });
+
+    const awaitingGrading = elementRows.some((r) => r.awaitingGrading);
+
+    return {
+      group,
+      index,
+      required: group.required,
+      completedCount,
+      totalStudents,
+      averageScore:
+        groupScoredCount > 0 ? Math.round((groupScoreSum / groupScoredCount) * 10) / 10 : null,
+      maxPoints: group.points,
+      awaitingGrading,
+      elementRows,
+    };
+  });
+}
+
 export type RosterAttendanceBadge = 'not_checked_in' | AttendanceStatus;
 
 /** Derive a student's attendance badge from linked attendance record + live check-in timestamp. */
@@ -703,6 +740,25 @@ function escapeCsvCell(value: string | number): string {
   return text;
 }
 
+function formatElementAnswerForCsv(element: ActivityElement, answer: unknown): string {
+  if (answer === undefined || answer === null || answer === '') return '';
+  if (element.type === 'mcq' && typeof answer === 'number') {
+    return element.options?.[answer] ?? String(answer);
+  }
+  if (element.type === 'read_confirm') {
+    return answer === true ? 'Confirmed' : '';
+  }
+  if (Array.isArray(answer)) {
+    return answer.map((v) => String(v ?? '')).join('; ');
+  }
+  if (typeof answer === 'object') {
+    return Object.entries(answer as Record<string, unknown>)
+      .map(([k, v]) => `${k}=${String(v ?? '')}`)
+      .join('; ');
+  }
+  return String(answer);
+}
+
 /** Build an RFC-4180 CSV summary for lecturer "Unduh rekap (CSV)". */
 export function buildLiveClassCsv(params: {
   session: LiveClassSession;
@@ -712,12 +768,43 @@ export function buildLiveClassCsv(params: {
   statusLabels: Record<RosterAttendanceBadge, string>;
   submissionLabels: { submitted: string; saved: string; notStarted: string };
   headers: string[];
+  activityHeader?: string;
 }): string {
-  const { session, students, attendanceMap, startsAt, statusLabels, submissionLabels, headers } = params;
-  const totalActivities = session.elements.length;
+  const {
+    session,
+    students,
+    attendanceMap,
+    startsAt,
+    statusLabels,
+    submissionLabels,
+    headers,
+    activityHeader = 'Activity',
+  } = params;
+  const groups = groupIntoActivities(session.elements, session.activities, {
+    legacy: 'per-element',
+  });
+  // Same definition as the monitor: progress counts activities that must be completed
+  // (or all of them when the class only has material).
+  const progressGroups = groups.some((g) => g.required) ? groups.filter((g) => g.required) : groups;
+  const totalActivities = progressGroups.length;
   const totalPoints = session.elements.reduce((acc, el) => acc + el.points, 0);
 
-  const rows: string[][] = [headers];
+  const groupTitleByElementId = new Map<string, string>();
+  for (const g of groups) {
+    for (const el of g.elements) {
+      groupTitleByElementId.set(el.id, g.title);
+    }
+  }
+
+  const elementHeaders = session.elements.map((el) => {
+    const actTitle = groupTitleByElementId.get(el.id);
+    if (actTitle && actTitle !== el.title) {
+      return `${actTitle} — ${el.title}`;
+    }
+    return el.title;
+  });
+
+  const rows: string[][] = [[...headers, activityHeader, ...elementHeaders]];
   for (const stu of students) {
     const att = session.attempts[stu.id];
     const badge = resolveStudentAttendanceStatus({
@@ -725,9 +812,8 @@ export function buildLiveClassCsv(params: {
       attempt: att,
       startsAt,
     });
-    const doneCount = att
-      ? session.elements.filter((el) => (isElementRequired(el) ? isElementAnswered(el, att.answers[el.id]) : false))
-          .length
+    const doneActivities = att
+      ? progressGroups.filter((g) => isActivityDone(g, att.answers)).length
       : 0;
     const subState = !att
       ? submissionLabels.notStarted
@@ -735,6 +821,16 @@ export function buildLiveClassCsv(params: {
       ? submissionLabels.submitted
       : submissionLabels.saved;
     const scoreText = att?.score !== undefined ? `${att.score}/${totalPoints}` : '';
+    const activitySummary = groups
+      .map((g) => {
+        if (!att) return `${g.index + 1}. ${g.title}`;
+        if (!g.required) return `${g.index + 1}. ${g.title}`;
+        return `${g.index + 1}. ${g.title} [${isActivityDone(g, att.answers) ? 'OK' : '-'}]`;
+      })
+      .join(' | ');
+    const elementCells = session.elements.map((el) =>
+      att ? formatElementAnswerForCsv(el, att.answers[el.id]) : ''
+    );
 
     rows.push([
       stu.nim,
@@ -742,9 +838,11 @@ export function buildLiveClassCsv(params: {
       statusLabels[badge],
       att ? formatJakartaTime24(att.checkedInAt) : '-',
       att ? formatJakartaTime24(att.lastSavedAt) : '-',
-      `${doneCount}/${totalActivities}`,
+      `${doneActivities}/${totalActivities}`,
       subState,
       scoreText,
+      activitySummary,
+      ...elementCells,
     ]);
   }
 
