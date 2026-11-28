@@ -2,6 +2,11 @@ import { Assignment, Submission } from '../../../types/lms';
 import { ApiError, AssignmentsApi, paginateArray } from '../types';
 import { MockStore } from './state';
 import { computeRubricHash, computeSubmissionIsLate } from '../../../shared/gradingRules';
+import {
+  isInteractiveAssignment,
+  scoreInteractiveAssignment,
+  validateElementAnswersPayload,
+} from '../../../shared/interactiveAssignment';
 
 export function createMockAssignmentsApi(store: MockStore): AssignmentsApi {
   return {
@@ -139,6 +144,45 @@ export function createMockAssignmentsApi(store: MockStore): AssignmentsApi {
         return { assignment };
       });
     },
+    saveDraft(assignmentId, payload, requestId) {
+      return store.runMutation('assignments.saveDraft', requestId, () => {
+        const asg = store.workspace.assignments.find((a) => a.id === assignmentId);
+        if (!asg) throw new ApiError({ code: 'NOT_FOUND', status: 404, message: 'Assignment not found.' });
+        if (!isInteractiveAssignment(asg)) {
+          throw new ApiError({ code: 'VALIDATION_ERROR', status: 400, message: 'This assignment does not have interactive blocks.' });
+        }
+        const validation = validateElementAnswersPayload(asg.elements!, payload.elementAnswers, {
+          requireAllRequired: false,
+        });
+        if (!validation.ok) {
+          throw new ApiError({ code: 'VALIDATION_ERROR', status: 400, message: validation.error });
+        }
+        const studentId = store.currentUser?.id ?? 'stu-maya';
+        const now = new Date().toISOString();
+        let sub = store.workspace.submissions.find(
+          (s) => s.assignmentId === assignmentId && s.studentId === studentId
+        );
+        if (sub) {
+          sub.draftAnswers = validation.answers;
+          sub.draftSavedAt = now;
+        } else {
+          sub = {
+            id: `sub-${Date.now().toString(36)}`,
+            assignmentId,
+            courseId: asg.courseId,
+            studentId,
+            status: 'not_started',
+            draftAnswers: validation.answers,
+            draftSavedAt: now,
+            revisions: [],
+            annotations: [],
+            released: false,
+          } satisfies Submission;
+          store.workspace.submissions = [sub, ...store.workspace.submissions];
+        }
+        return { submission: sub, draftAnswers: validation.answers, draftSavedAt: now };
+      });
+    },
     submit(assignmentId, payload, requestId) {
       return store.runMutation('assignments.submit', requestId, () => {
         const asg = store.workspace.assignments.find((a) => a.id === assignmentId);
@@ -159,6 +203,27 @@ export function createMockAssignmentsApi(store: MockStore): AssignmentsApi {
                 ? 'Submissions are closed (0 attempts allowed).'
                 : `Maximum allowed attempts (${asg.allowedAttempts}) reached.`,
           });
+        }
+        let validatedElementAnswers: Record<string, unknown> | undefined;
+        let nextStatus: Submission['status'] = 'submitted';
+        let nextScore: number | undefined;
+        let nextGradedAt: string | undefined;
+        if (isInteractiveAssignment(asg) && payload.mode !== 'paper_scan') {
+          const validation = validateElementAnswersPayload(asg.elements!, payload.elementAnswers, {
+            requireAllRequired: true,
+          });
+          if (!validation.ok) {
+            throw new ApiError({ code: 'VALIDATION_ERROR', status: 400, message: validation.error });
+          }
+          validatedElementAnswers = validation.answers;
+          const scoring = scoreInteractiveAssignment(asg.elements!, validation.answers, asg.points);
+          if (scoring.isPurelyAutoGradable && scoring.scaledFinalScore !== null) {
+            nextStatus = 'graded';
+            nextScore = scoring.scaledFinalScore;
+            nextGradedAt = now;
+          } else if (scoring.hasAutoGradable) {
+            nextScore = scoring.autoScore;
+          }
         }
         if (sub) {
           const hadPreviousGrade =
@@ -202,7 +267,7 @@ export function createMockAssignmentsApi(store: MockStore): AssignmentsApi {
               ...store.workspace.releaseHistory,
             ];
           }
-          sub.status = 'submitted';
+          sub.status = nextStatus;
           sub.submittedAt = now;
           sub.submissionMode = payload.mode;
           sub.textResponse = payload.textResponse;
@@ -210,6 +275,11 @@ export function createMockAssignmentsApi(store: MockStore): AssignmentsApi {
           sub.attachmentText = payload.attachmentText;
           sub.linkUrl = payload.linkUrl;
           sub.audioDurationSec = payload.audioDurationSec;
+          sub.elementAnswers = validatedElementAnswers;
+          sub.draftAnswers = undefined;
+          sub.draftSavedAt = undefined;
+          if (nextScore !== undefined) sub.score = nextScore;
+          if (nextGradedAt !== undefined) sub.gradedAt = nextGradedAt;
           sub.annotations = [];
           sub.aiDraft = undefined;
           sub.feedbackReadAt = undefined;
@@ -224,6 +294,7 @@ export function createMockAssignmentsApi(store: MockStore): AssignmentsApi {
               textResponse: payload.textResponse,
               attachmentName: payload.attachmentName,
               audioDurationSec: payload.audioDurationSec,
+              ...(validatedElementAnswers ? { elementAnswers: validatedElementAnswers } : {}),
             },
           ];
         } else {
@@ -232,7 +303,7 @@ export function createMockAssignmentsApi(store: MockStore): AssignmentsApi {
             assignmentId,
             courseId: asg.courseId,
             studentId,
-            status: 'submitted',
+            status: nextStatus,
             submittedAt: now,
             submissionMode: payload.mode,
             textResponse: payload.textResponse,
@@ -240,6 +311,9 @@ export function createMockAssignmentsApi(store: MockStore): AssignmentsApi {
             attachmentText: payload.attachmentText,
             linkUrl: payload.linkUrl,
             audioDurationSec: payload.audioDurationSec,
+            elementAnswers: validatedElementAnswers,
+            score: nextScore,
+            gradedAt: nextGradedAt,
             isLate,
             revisions: [
               {
@@ -249,6 +323,7 @@ export function createMockAssignmentsApi(store: MockStore): AssignmentsApi {
                 textResponse: payload.textResponse,
                 attachmentName: payload.attachmentName,
                 audioDurationSec: payload.audioDurationSec,
+                ...(validatedElementAnswers ? { elementAnswers: validatedElementAnswers } : {}),
               },
             ],
             annotations: [],

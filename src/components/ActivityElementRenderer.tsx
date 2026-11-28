@@ -16,6 +16,7 @@ import {
   getElementBilingualCopy,
   splitBilingualOption,
 } from '../shared/liveClassHelpers';
+import { getPairMatchLayoutMode } from '../shared/responsiveElementLayout';
 import { downloadTextFile } from '../utils/formatters';
 import { useI18n, type TranslationKey } from '../i18n';
 
@@ -129,14 +130,40 @@ const PairMatchInteractive: React.FC<DesktopPairMatchProps> = ({
   const { t } = useI18n();
   const [selectedLeft, setSelectedLeft] = useState<string | null>(null);
   const [selectedRight, setSelectedRight] = useState<string | null>(null);
+  const wrapperRef = useRef<HTMLDivElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const leftRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const rightRefs = useRef<Record<string, HTMLButtonElement | null>>({});
+  const [containerWidth, setContainerWidth] = useState<number | null>(null);
   const [coords, setCoords] = useState<{
     height: number;
     leftY: Record<string, number>;
     rightY: Record<string, number>;
   }>({ height: Math.max(180, pairs.length * 64), leftY: {}, rightY: {} });
+
+  const layoutMode = getPairMatchLayoutMode(containerWidth);
+
+  useEffect(() => {
+    const wrapper = wrapperRef.current;
+    if (!wrapper) return;
+    const measure = () => {
+      const width = wrapper.getBoundingClientRect().width;
+      if (width > 0) {
+        setContainerWidth((prev) => (prev === null || Math.abs(prev - width) >= 1 ? width : prev));
+      }
+    };
+    measure();
+    const observer =
+      typeof ResizeObserver !== 'undefined'
+        ? new ResizeObserver(() => measure())
+        : null;
+    observer?.observe(wrapper);
+    window.addEventListener('resize', measure);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener('resize', measure);
+    };
+  }, []);
 
   const recomputeCoords = () => {
     const container = containerRef.current;
@@ -164,6 +191,7 @@ const PairMatchInteractive: React.FC<DesktopPairMatchProps> = ({
   };
 
   useEffect(() => {
+    if (layoutMode !== 'columns') return;
     const rafId = window.requestAnimationFrame(() => recomputeCoords());
     const onResize = () => recomputeCoords();
     window.addEventListener('resize', onResize);
@@ -178,7 +206,7 @@ const PairMatchInteractive: React.FC<DesktopPairMatchProps> = ({
       window.removeEventListener('resize', onResize);
       observer?.disconnect();
     };
-  }, [pairs, rightItems, answers, selectedLeft, selectedRight]);
+  }, [layoutMode, containerWidth, pairs, rightItems, answers, selectedLeft, selectedRight]);
 
   const assignPair = (leftText: string, rightText: string) => {
     if (disabled || !onChange) return;
@@ -240,7 +268,9 @@ const PairMatchInteractive: React.FC<DesktopPairMatchProps> = ({
 
   return (
     <div
-      className="space-y-3"
+      ref={wrapperRef}
+      data-pair-layout={layoutMode}
+      className="space-y-3 min-w-0 max-w-full"
       onKeyDown={(e) => {
         if (e.key === 'Escape' && (selectedLeft || selectedRight)) {
           e.stopPropagation();
@@ -251,17 +281,18 @@ const PairMatchInteractive: React.FC<DesktopPairMatchProps> = ({
     >
       {!disabled && (
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--text-ink-3)]">
-          <p>{t('liveClass.elements.pairSelectHint')}</p>
-          <span className="font-mono-tabular" aria-live="polite">
+          <p className="min-w-0 break-words">{t('liveClass.elements.pairSelectHint')}</p>
+          <span className="font-mono-tabular shrink-0" aria-live="polite">
             {pairedCount}/{pairs.length}
           </span>
         </div>
       )}
 
-      {/* Desktop: Two columns with connecting color-coded SVG lines + dashed stub for active selection */}
+      {/* Wide container (>= 520px): Two columns with color-coded SVG connector lines */}
+      {layoutMode === 'columns' ? (
       <div
         ref={containerRef}
-        className="hidden md:grid grid-cols-[minmax(0,1fr)_96px_minmax(0,1fr)] items-stretch relative"
+        className="grid grid-cols-[minmax(0,1fr)_72px_minmax(0,1fr)] @[640px]:grid-cols-[minmax(0,1fr)_96px_minmax(0,1fr)] items-stretch relative min-w-0"
       >
         {/* Left column */}
         <div className="space-y-2.5">
@@ -500,14 +531,15 @@ const PairMatchInteractive: React.FC<DesktopPairMatchProps> = ({
           })}
         </div>
       </div>
-
-      {/* Phone (< md): Lettered choices A, B, C with 1-to-1 matching & color-coded badges */}
-      <div className="md:hidden space-y-3">
-        <div className="p-3 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-subtle)] space-y-1.5">
+      ) : (
+      /* Narrow container (< 520px — phones, Builder mobile preview, half-width columns):
+         Stacked prompt rows with touch-friendly lettered A, B, C choice buttons */
+      <div className="space-y-3 min-w-0">
+        <div className="p-3 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-subtle)] space-y-2">
           <p className="text-[11px] font-semibold uppercase tracking-wide text-[var(--text-ink-3)]">
             {t('liveClass.elements.pairChoicesTitle')}
           </p>
-          <ul className="space-y-1.5">
+          <ul className="space-y-2">
             {rightItems.map((rightText, rIdx) => {
               const linkedLeft = rightToLeft[rightText];
               const linkedIdx = linkedLeft !== undefined ? leftIndexByText[linkedLeft] : undefined;
@@ -520,7 +552,7 @@ const PairMatchInteractive: React.FC<DesktopPairMatchProps> = ({
                 >
                   <div className="flex items-start gap-2 min-w-0">
                     <span
-                      className={`w-5 h-5 rounded font-mono-tabular font-semibold inline-flex items-center justify-center shrink-0 border ${
+                      className={`w-6 h-6 rounded-md font-mono-tabular font-semibold inline-flex items-center justify-center shrink-0 border ${
                         palette && !showResults
                           ? palette.badge
                           : 'bg-[var(--bg-surface-2)] text-[var(--text-ink)] border-transparent'
@@ -528,7 +560,7 @@ const PairMatchInteractive: React.FC<DesktopPairMatchProps> = ({
                     >
                       {LETTERS[rIdx] ?? rIdx + 1}
                     </span>
-                    <span className="pt-0.5 break-words">{rightText}</span>
+                    <span className="pt-0.5 leading-snug break-words min-w-0">{rightText}</span>
                   </div>
                   {linkedIdx !== undefined && (
                     <span className="font-mono-tabular text-[11px] text-[var(--text-ink-3)] shrink-0 pt-0.5">
@@ -552,7 +584,7 @@ const PairMatchInteractive: React.FC<DesktopPairMatchProps> = ({
             return (
               <div
                 key={pair.left}
-                className={`p-3 rounded-xl border space-y-2 ${
+                className={`p-3 rounded-xl border space-y-2.5 min-w-0 ${
                   isCorrect
                     ? 'bg-[var(--semantic-success-tint)] border-[var(--semantic-success)]/50'
                     : isWrong
@@ -562,8 +594,8 @@ const PairMatchInteractive: React.FC<DesktopPairMatchProps> = ({
                     : 'bg-[var(--bg-canvas)] border-[var(--border-subtle)]'
                 }`}
               >
-                <div className="flex items-baseline justify-between gap-2">
-                  <p className="text-sm font-semibold text-[var(--text-ink)] break-words">
+                <div className="flex items-start justify-between gap-2 min-w-0">
+                  <p className="text-sm font-semibold text-[var(--text-ink)] leading-snug break-words min-w-0">
                     <span className="font-mono-tabular text-xs text-[var(--text-ink-3)] mr-1.5">
                       {idx + 1}.
                     </span>
@@ -571,7 +603,7 @@ const PairMatchInteractive: React.FC<DesktopPairMatchProps> = ({
                   </p>
                   {matchedRight && matchedLetterIdx >= 0 && (
                     <span
-                      className={`px-1.5 py-0.5 rounded text-[11px] font-mono-tabular font-semibold shrink-0 border ${
+                      className={`px-2 py-0.5 rounded-md text-xs font-mono-tabular font-semibold shrink-0 border ${
                         showResults
                           ? isCorrect
                             ? 'bg-[var(--semantic-success)] text-white border-[var(--semantic-success)]'
@@ -584,7 +616,7 @@ const PairMatchInteractive: React.FC<DesktopPairMatchProps> = ({
                   )}
                 </div>
 
-                <div className="flex flex-wrap gap-1.5">
+                <div className="flex flex-wrap gap-2">
                   {rightItems.map((rightText, rIdx) => {
                     const letter = LETTERS[rIdx] ?? String(rIdx + 1);
                     const active = matchedRight === rightText;
@@ -606,7 +638,7 @@ const PairMatchInteractive: React.FC<DesktopPairMatchProps> = ({
                             assignPair(pair.left, rightText);
                           }
                         }}
-                        className={`px-3 py-1.5 rounded-lg border text-xs font-mono-tabular font-semibold transition-colors ${
+                        className={`min-w-[44px] min-h-[44px] px-3 py-2 rounded-xl border text-xs font-mono-tabular font-semibold inline-flex items-center justify-center transition-colors ${
                           active
                             ? showResults
                               ? isCorrect
@@ -628,6 +660,7 @@ const PairMatchInteractive: React.FC<DesktopPairMatchProps> = ({
           })}
         </div>
       </div>
+      )}
     </div>
   );
 };
@@ -713,23 +746,23 @@ export const ActivityElementRenderer: React.FC<ActivityElementRendererProps> = (
   const renderMaterialContent = () => (
     <>
       {element.type === 'text' && (
-        <div className="p-4 bg-[var(--bg-canvas)] border border-[var(--border-subtle)] rounded-lg text-sm text-[var(--text-ink-2)] leading-relaxed">
+        <div className="p-3.5 @[480px]:p-4 bg-[var(--bg-canvas)] border border-[var(--border-subtle)] rounded-lg text-sm text-[var(--text-ink-2)] leading-relaxed break-words whitespace-pre-line">
           {element.bodyText}
         </div>
       )}
 
       {element.type === 'link_file' && (
-        <div className="flex flex-wrap items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2.5 min-w-0">
           {element.linkUrl && isSafeBuilderUrl(element.linkUrl) && (
             <a
               href={element.linkUrl}
               target="_blank"
               rel="noopener noreferrer"
               onClick={(e) => e.stopPropagation()}
-              className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium text-[var(--brand-text)] bg-[var(--brand-tint)] rounded-lg"
+              className="inline-flex items-center gap-2 px-3.5 py-2.5 @[480px]:py-2 min-h-[44px] @[480px]:min-h-[36px] max-w-full text-xs font-medium text-[var(--brand-text)] bg-[var(--brand-tint)] rounded-lg"
             >
               <ExternalLink className="w-3.5 h-3.5 shrink-0" />
-              <span className="break-all">{element.linkLabel || element.linkUrl}</span>
+              <span className="break-all min-w-0">{element.linkLabel || element.linkUrl}</span>
             </a>
           )}
           {element.mediaName && (
@@ -742,12 +775,12 @@ export const ActivityElementRenderer: React.FC<ActivityElementRendererProps> = (
                   `${t('activity.resourceFrom', { title: element.title })}\n${bilingual.german}\n`
                 );
               }}
-              className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium text-[var(--text-ink-2)] bg-[var(--bg-canvas)] hover:bg-[var(--bg-surface-3)] border border-[var(--border-subtle)] rounded-lg"
+              className="inline-flex items-center gap-2 px-3.5 py-2.5 @[480px]:py-2 min-h-[44px] @[480px]:min-h-[36px] max-w-full text-left text-xs font-medium text-[var(--text-ink-2)] bg-[var(--bg-canvas)] hover:bg-[var(--bg-surface-3)] border border-[var(--border-subtle)] rounded-lg"
             >
               <Download className="w-3.5 h-3.5 shrink-0" />
-              <span>{element.mediaName}</span>
+              <span className="break-words min-w-0">{element.mediaName}</span>
               {element.mediaSizeKb && (
-                <span className="font-mono-tabular text-[var(--text-ink-3)]">
+                <span className="font-mono-tabular text-[var(--text-ink-3)] shrink-0">
                   {formatNumber(element.mediaSizeKb)} KB
                 </span>
               )}
@@ -757,21 +790,21 @@ export const ActivityElementRenderer: React.FC<ActivityElementRendererProps> = (
       )}
 
       {element.type === 'image' && (
-        <figure className="space-y-2">
+        <figure className="space-y-2 min-w-0">
           {element.mediaUrl && isSafeBuilderUrl(element.mediaUrl) ? (
             <img
               src={element.mediaUrl}
               alt={element.altText || element.title}
               referrerPolicy="no-referrer"
-              className="w-full max-h-72 object-cover rounded-lg border border-[var(--border-subtle)]"
+              className="w-full h-auto max-h-72 object-cover rounded-lg border border-[var(--border-subtle)]"
             />
           ) : (
-            <div className="h-40 rounded-lg border border-dashed border-[var(--border-strong)] bg-[var(--bg-canvas)] flex items-center justify-center text-xs text-[var(--text-ink-3)]">
+            <div className="h-40 rounded-lg border border-dashed border-[var(--border-strong)] bg-[var(--bg-canvas)] flex items-center justify-center px-3 text-center text-xs text-[var(--text-ink-3)]">
               {t('activity.noImageAttached')}
             </div>
           )}
           {element.altText && (
-            <figcaption className="text-xs text-[var(--text-ink-3)]">
+            <figcaption className="text-xs text-[var(--text-ink-3)] break-words">
               {t('activity.altTextLabel', { text: element.altText })}
             </figcaption>
           )}
@@ -779,21 +812,21 @@ export const ActivityElementRenderer: React.FC<ActivityElementRendererProps> = (
       )}
 
       {element.type === 'audio' && (
-        <div className="p-4 bg-[var(--bg-canvas)] border border-[var(--border-subtle)] rounded-xl space-y-3">
-          <div className="flex items-center justify-between gap-3">
-            <div className="flex items-center gap-3 min-w-0">
+        <div className="p-3.5 @[480px]:p-4 bg-[var(--bg-canvas)] border border-[var(--border-subtle)] rounded-xl space-y-3 min-w-0">
+          <div className="flex flex-wrap items-center justify-between gap-2.5 min-w-0">
+            <div className="flex items-center gap-3 min-w-0 flex-1">
               <button
                 type="button"
                 onClick={(e) => {
                   e.stopPropagation();
                   setPlayingMedia((p) => !p);
                 }}
-                className="w-10 h-10 rounded-full bg-[var(--brand-action)] hover:bg-[var(--brand-action-hover)] text-white flex items-center justify-center shrink-0 transition-colors"
+                className="w-11 h-11 rounded-full bg-[var(--brand-action)] hover:bg-[var(--brand-action-hover)] text-white flex items-center justify-center shrink-0 transition-colors"
                 aria-label={t(playingMedia ? 'activity.audio.pause' : 'activity.audio.play')}
               >
                 {playingMedia ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4 ml-0.5" />}
               </button>
-              <div className="min-w-0">
+              <div className="min-w-0 flex-1">
                 <p className="text-sm font-medium text-[var(--text-ink)] truncate">
                   {element.mediaName || t('activity.audio.defaultName')}
                 </p>
@@ -819,19 +852,19 @@ export const ActivityElementRenderer: React.FC<ActivityElementRendererProps> = (
       )}
 
       {element.type === 'video' && (
-        <div className="rounded-xl overflow-hidden border border-[var(--border-subtle)] bg-[var(--control-dark)] dark:border-[var(--border-strong)] text-[var(--on-control-dark)] p-6 flex flex-col items-center justify-center gap-2.5 text-center">
+        <div className="rounded-xl overflow-hidden border border-[var(--border-subtle)] bg-[var(--control-dark)] dark:border-[var(--border-strong)] text-[var(--on-control-dark)] p-4 @[480px]:p-6 flex flex-col items-center justify-center gap-2.5 text-center min-w-0">
           <button
             type="button"
             onClick={(e) => {
               e.stopPropagation();
               setPlayingMedia((p) => !p);
             }}
-            className="w-11 h-11 rounded-full bg-[var(--bg-surface)] text-[var(--text-ink)] hover:bg-[var(--brand-tint)] flex items-center justify-center"
+            className="w-11 h-11 rounded-full bg-[var(--bg-surface)] text-[var(--text-ink)] hover:bg-[var(--brand-tint)] flex items-center justify-center shrink-0"
             aria-label={t(playingMedia ? 'activity.video.pause' : 'activity.video.play')}
           >
             {playingMedia ? <Pause className="w-5 h-5" /> : <Play className="w-5 h-5 ml-0.5" />}
           </button>
-          <p className="text-sm font-medium">{element.mediaName || t('activity.video.defaultName')}</p>
+          <p className="text-sm font-medium max-w-full break-words">{element.mediaName || t('activity.video.defaultName')}</p>
           <p className="font-mono-tabular text-xs text-[var(--text-ink-3)]">
             {t(playingMedia ? 'activity.video.playing' : 'activity.video.paused')}
           </p>
@@ -839,8 +872,8 @@ export const ActivityElementRenderer: React.FC<ActivityElementRendererProps> = (
       )}
 
       {element.type === 'explainer' && element.explainerSteps && element.explainerSteps.length > 0 && (
-        <div className="border border-[var(--border-subtle)] rounded-xl overflow-hidden">
-          <div className="flex border-b border-[var(--border-subtle)] bg-[var(--bg-canvas)]">
+        <div className="border border-[var(--border-subtle)] rounded-xl overflow-hidden min-w-0">
+          <div className="flex overflow-x-auto no-scrollbar border-b border-[var(--border-subtle)] bg-[var(--bg-canvas)]">
             {element.explainerSteps.map((_, idx) => (
               <button
                 key={idx}
@@ -849,7 +882,7 @@ export const ActivityElementRenderer: React.FC<ActivityElementRendererProps> = (
                   e.stopPropagation();
                   setExplainerStep(idx);
                 }}
-                className={`flex-1 px-3 py-2 text-xs font-medium transition-colors ${
+                className={`flex-1 min-w-fit shrink-0 whitespace-nowrap min-h-[40px] px-3 py-2 text-xs font-medium transition-colors ${
                   explainerStep === idx
                     ? 'bg-[var(--bg-surface)] text-[var(--brand-text)] border-b-2 border-[var(--brand-action)]'
                     : 'text-[var(--text-ink-3)] hover:text-[var(--text-ink)]'
@@ -859,11 +892,11 @@ export const ActivityElementRenderer: React.FC<ActivityElementRendererProps> = (
               </button>
             ))}
           </div>
-          <div className="p-4 bg-[var(--bg-surface)] space-y-1">
-            <p className="text-sm font-semibold text-[var(--text-ink)]">
+          <div className="p-3.5 @[480px]:p-4 bg-[var(--bg-surface)] space-y-1 min-w-0">
+            <p className="text-sm font-semibold text-[var(--text-ink)] break-words">
               {element.explainerSteps[explainerStep]?.heading}
             </p>
-            <p className="text-sm text-[var(--text-ink-2)] leading-relaxed">
+            <p className="text-sm text-[var(--text-ink-2)] leading-relaxed break-words">
               {element.explainerSteps[explainerStep]?.detail}
             </p>
           </div>
@@ -877,7 +910,7 @@ export const ActivityElementRenderer: React.FC<ActivityElementRendererProps> = (
       {!focusMode && renderMaterialContent()}
 
       {element.type === 'mcq' && (
-        <div className="space-y-2">
+        <div className="space-y-2 min-w-0">
           {(element.options ?? []).map((opt, optIdx) => {
             const picked = value === optIdx;
             const isCorrect = optIdx === element.correctOptionIndex;
@@ -909,12 +942,12 @@ export const ActivityElementRenderer: React.FC<ActivityElementRendererProps> = (
                   e.stopPropagation();
                   onChange?.(optIdx);
                 }}
-                className={`w-full text-left px-3.5 py-3 rounded-xl border text-sm flex items-start justify-between gap-2.5 transition-colors ${boxStyle}`}
+                className={`w-full min-h-[44px] text-left px-3.5 py-3 rounded-xl border text-sm flex items-start justify-between gap-2.5 transition-colors ${boxStyle}`}
               >
-                <div className="min-w-0">
-                  <p className="text-sm text-[var(--text-ink)] leading-snug">{parsedOption.german}</p>
+                <div className="min-w-0 flex-1">
+                  <p className="text-sm text-[var(--text-ink)] leading-snug break-words">{parsedOption.german}</p>
                   {showOptionSub && (
-                    <p className="text-xs text-[var(--text-ink-3)] mt-0.5 leading-snug">
+                    <p className="text-xs text-[var(--text-ink-3)] mt-0.5 leading-snug break-words">
                       {parsedOption.indonesian}
                     </p>
                   )}
@@ -927,7 +960,7 @@ export const ActivityElementRenderer: React.FC<ActivityElementRendererProps> = (
       )}
 
       {element.type === 'short_answer' && (
-        <div className="space-y-1.5">
+        <div className="space-y-1.5 min-w-0">
           <input
             type="text"
             disabled={disabled}
@@ -935,7 +968,7 @@ export const ActivityElementRenderer: React.FC<ActivityElementRendererProps> = (
             onClick={(e) => e.stopPropagation()}
             onChange={(e) => onChange?.(e.target.value)}
             placeholder={t('activity.shortAnswer.placeholder')}
-            className="w-full px-3.5 py-2.5 text-sm text-[var(--text-ink)] bg-[var(--bg-surface)] disabled:bg-[var(--bg-canvas)] border border-[var(--border-subtle)] rounded-xl focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]/40"
+            className="w-full min-w-0 min-h-[44px] px-3.5 py-2.5 text-sm text-[var(--text-ink)] bg-[var(--bg-surface)] disabled:bg-[var(--bg-canvas)] border border-[var(--border-subtle)] rounded-xl focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]/40"
           />
           <div className="flex justify-end text-xs text-[var(--text-ink-3)] font-mono-tabular">
             <span>{t('liveClass.elements.charCount', { count: formatNumber(charCount) })}</span>
@@ -944,7 +977,7 @@ export const ActivityElementRenderer: React.FC<ActivityElementRendererProps> = (
       )}
 
       {element.type === 'sort_list' && (
-        <div className="space-y-2.5">
+        <div className="space-y-2.5 min-w-0">
           <div className="flex items-center justify-between text-xs text-[var(--text-ink-3)]">
             <span className="font-mono-tabular font-medium text-[var(--text-ink-2)]">
               {t('liveClass.elements.sortProgress', {
@@ -963,15 +996,15 @@ export const ActivityElementRenderer: React.FC<ActivityElementRendererProps> = (
               return (
                 <div
                   key={`${item}-${idx}`}
-                  className="flex items-center justify-between gap-3 px-3.5 py-2.5 bg-[var(--bg-canvas)] border border-[var(--border-subtle)] rounded-xl text-sm"
+                  className="flex flex-col @[420px]:flex-row @[420px]:items-center @[420px]:justify-between gap-2.5 px-3.5 py-3 @[420px]:py-2.5 bg-[var(--bg-canvas)] border border-[var(--border-subtle)] rounded-xl text-sm min-w-0"
                 >
                   <div className="flex items-start gap-2.5 min-w-0">
                     <span className="font-mono-tabular text-xs text-[var(--text-ink-3)] pt-0.5 shrink-0">
                       {idx + 1}.
                     </span>
-                    <span className="text-[var(--text-ink)] break-words">{item}</span>
+                    <span className="text-[var(--text-ink)] leading-snug break-words min-w-0">{item}</span>
                   </div>
-                  <div className="flex items-center gap-1.5 shrink-0">
+                  <div className="grid grid-cols-2 @[420px]:flex @[420px]:items-center gap-2 @[420px]:gap-1.5 shrink-0">
                     <button
                       type="button"
                       disabled={disabled}
@@ -979,7 +1012,7 @@ export const ActivityElementRenderer: React.FC<ActivityElementRendererProps> = (
                         e.stopPropagation();
                         handleSortChoice(idx, 'JA');
                       }}
-                      className={`px-3 py-1.5 rounded-lg border text-xs font-semibold transition-colors whitespace-nowrap ${
+                      className={`min-h-[44px] @[420px]:min-h-[36px] px-3 py-1.5 rounded-lg border text-xs font-semibold transition-colors whitespace-nowrap text-center ${
                         isJa || isLegacyAnswered
                           ? 'bg-[var(--text-ink)] text-[var(--bg-surface)] border-[var(--text-ink)]'
                           : 'bg-[var(--bg-surface)] text-[var(--text-ink-2)] border-[var(--border-subtle)] hover:border-[var(--border-strong)]'
@@ -994,7 +1027,7 @@ export const ActivityElementRenderer: React.FC<ActivityElementRendererProps> = (
                         e.stopPropagation();
                         handleSortChoice(idx, 'NEIN');
                       }}
-                      className={`px-3 py-1.5 rounded-lg border text-xs font-semibold transition-colors whitespace-nowrap ${
+                      className={`min-h-[44px] @[420px]:min-h-[36px] px-3 py-1.5 rounded-lg border text-xs font-semibold transition-colors whitespace-nowrap text-center ${
                         isNein
                           ? 'bg-[var(--text-ink)] text-[var(--bg-surface)] border-[var(--text-ink)]'
                           : 'bg-[var(--bg-surface)] text-[var(--text-ink-2)] border-[var(--border-subtle)] hover:border-[var(--border-strong)]'
@@ -1022,7 +1055,7 @@ export const ActivityElementRenderer: React.FC<ActivityElementRendererProps> = (
       )}
 
       {element.type === 'gap_fill' && (
-        <div className="p-4 bg-[var(--bg-canvas)] border border-[var(--border-subtle)] rounded-xl text-sm leading-loose text-[var(--text-ink)] flex flex-wrap items-center gap-x-1.5 gap-y-2">
+        <div className="p-3.5 @[480px]:p-4 bg-[var(--bg-canvas)] border border-[var(--border-subtle)] rounded-xl text-sm leading-loose text-[var(--text-ink)] flex flex-wrap items-center gap-x-1.5 gap-y-2 min-w-0">
           {(element.gapTemplate ?? t('activity.gapFill.defaultTemplate'))
             .split('___')
             .map((segment, segIdx, arr) => {
@@ -1034,7 +1067,7 @@ export const ActivityElementRenderer: React.FC<ActivityElementRendererProps> = (
 
               return (
                 <React.Fragment key={segIdx}>
-                  <span>{segment}</span>
+                  <span className="break-words min-w-0">{segment}</span>
                   {segIdx < arr.length - 1 && (
                     <input
                       type="text"
@@ -1047,7 +1080,7 @@ export const ActivityElementRenderer: React.FC<ActivityElementRendererProps> = (
                         onChange?.(next);
                       }}
                       placeholder={t('activity.gapFill.blankPlaceholder', { index: segIdx + 1 })}
-                      className={`w-28 sm:w-32 shrink-0 px-2.5 py-1 text-sm font-medium text-[var(--text-ink)] bg-[var(--bg-surface)] rounded-lg border focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]/40 ${
+                      className={`w-28 @[480px]:w-32 max-w-full min-h-[38px] shrink-0 px-2.5 py-1 text-sm font-medium text-[var(--text-ink)] bg-[var(--bg-surface)] rounded-lg border focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]/40 ${
                         blankCorrect
                           ? 'border-[var(--semantic-success)] bg-[var(--semantic-success-tint)]'
                           : blankWrong
@@ -1063,9 +1096,9 @@ export const ActivityElementRenderer: React.FC<ActivityElementRendererProps> = (
       )}
 
       {element.type === 'passage' && (
-        <div className="space-y-3">
+        <div className="space-y-3 min-w-0">
           {!focusMode && element.passageText && (
-            <blockquote className="p-4 bg-[var(--bg-canvas)] border border-[var(--border-subtle)] rounded-xl text-sm text-[var(--text-ink-2)] leading-relaxed">
+            <blockquote className="p-3.5 @[480px]:p-4 bg-[var(--bg-canvas)] border border-[var(--border-subtle)] rounded-xl text-sm text-[var(--text-ink-2)] leading-relaxed break-words">
               {element.passageText}
             </blockquote>
           )}
@@ -1077,7 +1110,7 @@ export const ActivityElementRenderer: React.FC<ActivityElementRendererProps> = (
               onClick={(e) => e.stopPropagation()}
               onChange={(e) => onChange?.(e.target.value)}
               placeholder={t('activity.passage.placeholder')}
-              className="w-full px-3.5 py-2.5 text-sm text-[var(--text-ink)] bg-[var(--bg-surface)] disabled:bg-[var(--bg-canvas)] border border-[var(--border-subtle)] rounded-xl focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]/40 resize-y"
+              className="w-full min-w-0 px-3.5 py-2.5 text-sm text-[var(--text-ink)] bg-[var(--bg-surface)] disabled:bg-[var(--bg-canvas)] border border-[var(--border-subtle)] rounded-xl focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]/40 resize-y"
             />
             <div className="flex justify-end text-xs text-[var(--text-ink-3)] font-mono-tabular">
               <span>{t('liveClass.elements.charCount', { count: formatNumber(charCount) })}</span>
@@ -1087,7 +1120,7 @@ export const ActivityElementRenderer: React.FC<ActivityElementRendererProps> = (
       )}
 
       {(element.type === 'writing' || element.type === 'reflection') && (
-        <div className="space-y-1.5">
+        <div className="space-y-1.5 min-w-0">
           <textarea
             rows={element.type === 'writing' ? 5 : 3}
             disabled={disabled}
@@ -1099,10 +1132,10 @@ export const ActivityElementRenderer: React.FC<ActivityElementRendererProps> = (
                 ? 'activity.reflection.placeholder'
                 : 'activity.writing.placeholder'
             )}
-            className="w-full px-3.5 py-2.5 text-sm text-[var(--text-ink)] bg-[var(--bg-surface)] disabled:bg-[var(--bg-canvas)] border border-[var(--border-subtle)] rounded-xl focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]/40 resize-y"
+            className="w-full min-w-0 px-3.5 py-2.5 text-sm text-[var(--text-ink)] bg-[var(--bg-surface)] disabled:bg-[var(--bg-canvas)] border border-[var(--border-subtle)] rounded-xl focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]/40 resize-y"
           />
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--text-ink-3)] font-mono-tabular">
-            <div className="flex items-center gap-3">
+            <div className="flex flex-wrap items-center gap-3">
               <span>{t('liveClass.elements.charCount', { count: formatNumber(charCount) })}</span>
               {element.type === 'writing' && (
                 <span>{t('activity.writing.wordCount', { count: wordCount })}</span>
@@ -1118,16 +1151,16 @@ export const ActivityElementRenderer: React.FC<ActivityElementRendererProps> = (
       {element.type === 'read_confirm' && (
         <label
           onClick={(e) => e.stopPropagation()}
-          className="flex items-start gap-3 p-3.5 bg-[var(--bg-canvas)] border border-[var(--border-subtle)] rounded-xl cursor-pointer"
+          className="flex items-start gap-3 min-h-[44px] p-3.5 bg-[var(--bg-canvas)] border border-[var(--border-subtle)] rounded-xl cursor-pointer min-w-0"
         >
           <input
             type="checkbox"
             disabled={disabled}
             checked={Boolean(value)}
             onChange={(e) => onChange?.(e.target.checked)}
-            className="w-4 h-4 mt-0.5 rounded text-[var(--brand-text)] focus:ring-[var(--brand-action)]/40 shrink-0"
+            className="w-5 h-5 mt-0.5 rounded text-[var(--brand-text)] focus:ring-[var(--brand-action)]/40 shrink-0"
           />
-          <span className="text-sm font-medium text-[var(--text-ink)]">
+          <span className="text-sm font-medium text-[var(--text-ink)] leading-snug break-words min-w-0">
             {t('activity.readConfirm.label')}
           </span>
         </label>
@@ -1138,12 +1171,12 @@ export const ActivityElementRenderer: React.FC<ActivityElementRendererProps> = (
   // Focus mode: bare interactive answer block without outer card header/instruction
   if (focusMode) {
     return (
-      <div className="space-y-4">
+      <div className="@container min-w-0 max-w-full space-y-4">
         {renderInteractiveBody()}
         {showResults && (element.explanation || element.answerKeyText || element.gapAnswers) && (
-          <div className="p-3.5 bg-[var(--semantic-success-tint)] border border-[var(--semantic-success)]/30 rounded-xl text-xs text-[var(--text-ink)] space-y-1">
+          <div className="p-3.5 bg-[var(--semantic-success-tint)] border border-[var(--semantic-success)]/30 rounded-xl text-xs text-[var(--text-ink)] space-y-1 break-words">
             <p className="font-semibold flex items-center gap-1.5">
-              <CheckCircle2 className="w-3.5 h-3.5 text-[var(--semantic-success)]" />
+              <CheckCircle2 className="w-3.5 h-3.5 text-[var(--semantic-success)] shrink-0" />
               {t('activity.results.title')}
             </p>
             {element.answerKeyText && (
@@ -1164,7 +1197,7 @@ export const ActivityElementRenderer: React.FC<ActivityElementRendererProps> = (
   return (
     <div
       onClick={onBuilderSelect}
-      className={`bg-[var(--bg-surface)] border rounded-xl p-5 space-y-4 transition-colors ${
+      className={`@container min-w-0 max-w-full bg-[var(--bg-surface)] border rounded-xl p-3.5 @[480px]:p-5 space-y-3.5 @[480px]:space-y-4 transition-colors ${
         onBuilderSelect ? 'cursor-pointer' : ''
       } ${
         builderSelected
@@ -1173,9 +1206,9 @@ export const ActivityElementRenderer: React.FC<ActivityElementRendererProps> = (
       }`}
     >
       {/* Header row */}
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="space-y-1 min-w-0">
-          <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--text-ink-3)]">
+      <div className="flex flex-wrap items-start justify-between gap-2.5 @[480px]:gap-3">
+        <div className="space-y-1 min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[var(--text-ink-3)]">
             <span className="font-mono-tabular font-medium text-[var(--text-ink-2)]">
               {String(index + 1).padStart(2, '0')}
             </span>
@@ -1190,7 +1223,7 @@ export const ActivityElementRenderer: React.FC<ActivityElementRendererProps> = (
               </>
             )}
           </div>
-          <h3 className="text-base font-semibold text-[var(--text-ink)]">{element.title}</h3>
+          <h3 className="text-base font-semibold text-[var(--text-ink)] break-words">{element.title}</h3>
         </div>
 
         {showPlannedTime && element.plannedMinutes !== undefined && element.plannedMinutes > 0 && (
@@ -1205,12 +1238,12 @@ export const ActivityElementRenderer: React.FC<ActivityElementRendererProps> = (
       </div>
 
       {/* Bilingual Instruction: German first (normal size), Indonesian subtitle underneath (smaller, grey) */}
-      <div className="space-y-0.5">
+      <div className="space-y-0.5 min-w-0">
         {bilingual.german && (
-          <p className="text-sm text-[var(--text-ink)] leading-relaxed">{bilingual.german}</p>
+          <p className="text-sm text-[var(--text-ink)] leading-relaxed break-words">{bilingual.german}</p>
         )}
         {bilingual.showSubtitle && (
-          <p className="text-xs text-[var(--text-ink-3)] leading-relaxed">{bilingual.indonesian}</p>
+          <p className="text-xs text-[var(--text-ink-3)] leading-relaxed break-words">{bilingual.indonesian}</p>
         )}
       </div>
 
@@ -1218,9 +1251,9 @@ export const ActivityElementRenderer: React.FC<ActivityElementRendererProps> = (
 
       {/* Results & Answer Key Footer (only shown when showResults === true) */}
       {showResults && (element.explanation || element.answerKeyText || element.gapAnswers) && (
-        <div className="p-3.5 bg-[var(--semantic-success-tint)] border border-[var(--semantic-success)]/30 rounded-xl text-xs text-[var(--text-ink)] space-y-1">
+        <div className="p-3.5 bg-[var(--semantic-success-tint)] border border-[var(--semantic-success)]/30 rounded-xl text-xs text-[var(--text-ink)] space-y-1 break-words">
           <p className="font-semibold flex items-center gap-1.5">
-            <CheckCircle2 className="w-3.5 h-3.5 text-[var(--semantic-success)]" />
+            <CheckCircle2 className="w-3.5 h-3.5 text-[var(--semantic-success)] shrink-0" />
             {t('activity.results.title')}
           </p>
           {element.answerKeyText && (

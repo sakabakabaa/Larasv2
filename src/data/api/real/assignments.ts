@@ -43,6 +43,15 @@ export function createRealAssignmentsApi(): AssignmentsApi {
         return res;
       });
     },
+    saveDraft(assignmentId, payload, requestId) {
+      return safeApiCall(async () => {
+        const res = await rawApiRequest<any>(
+          `/api/assignments/${encodeURIComponent(assignmentId)}/draft`,
+          { method: 'PUT', body: payload, requestId }
+        );
+        return res;
+      });
+    },
     submit(assignmentId, payload, requestId) {
       return safeApiCall(async () => {
         const res = await rawApiRequest<any>(

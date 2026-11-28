@@ -9,6 +9,13 @@ import { assertStartupConfig, getServerConfig } from './server/config.ts';
 import { checkDatabaseHealth, runMigrations } from './server/db/client.ts';
 import { runOneTimeSeedIfEnabled } from './server/db/seed.ts';
 import {
+  buildInteractiveSubmissionPlainText,
+  isInteractiveAssignment,
+  sanitizeActivityElementForStudent,
+  scoreInteractiveAssignment,
+  validateElementAnswersPayload,
+} from './src/shared/interactiveAssignment.ts';
+import {
   sendAccountReactivatedEmail,
   sendCredentialChangeNoticeEmail,
   sendEmailChangedInfoToNewAddress,
@@ -1349,10 +1356,26 @@ app.get('/api/workspace', requireAuth, async (req: AuthedRequest, res, next) => 
         feedbackUptakeRate: u.feedbackUptakeRate,
       }));
 
+    const isStudent = user.role === 'mahasiswa';
+    const releasedAssignmentIds = isStudent
+      ? new Set(submissions.filter((s) => s.released).map((s) => s.assignmentId))
+      : null;
+
+    const sanitizedAssignments = isStudent
+      ? assignments.map((asg) => {
+          if (releasedAssignmentIds?.has(asg.id)) return asg;
+          return {
+            ...asg,
+            elements: asg.elements?.map(sanitizeActivityElementForStudent),
+            versions: undefined,
+          };
+        })
+      : assignments;
+
     res.json({
       courses,
       lessons,
-      assignments,
+      assignments: sanitizedAssignments,
       submissions,
       releaseHistory,
       liveSessions,
@@ -1378,6 +1401,7 @@ app.get('/api/public/assignments/:token', async (req, res, next) => {
   try {
     const asg = await assignmentsRepo.findAssignmentByPublicToken(String(req.params.token), {
       includeLecturerInsights: false,
+      sanitizeElementsForStudent: true,
     });
     if (!asg || !asg.published) {
       return res.status(404).json({ error: 'Assignment link not found.' });
@@ -3335,6 +3359,55 @@ app.post('/api/assignments/:assignmentId/paper-extract', requireAuth, requireDos
   }
 });
 
+app.put('/api/assignments/:assignmentId/draft', requireAuth, async (req: AuthedRequest, res, next) => {
+  try {
+    const user = req.authUser!;
+    if (user.role !== 'mahasiswa') {
+      return res.status(403).json({ error: 'Only enrolled students can save assignment drafts.' });
+    }
+    const assignmentId = String(req.params.assignmentId);
+    const asg = await assignmentsRepo.findAssignmentById(assignmentId);
+    if (!asg) return res.status(404).json({ error: 'Assignment not found.' });
+
+    const accessCheck = await assertUserCanAccessCourse(user, asg.courseId);
+    if (!accessCheck.ok) return res.status(accessCheck.status).json({ error: accessCheck.error });
+
+    if (!isInteractiveAssignment(asg)) {
+      return res.status(400).json({ error: 'This assignment does not have interactive blocks.' });
+    }
+    if (!isPlainObject(req.body)) {
+      return res.status(400).json({ error: 'Request body must be a JSON object.' });
+    }
+
+    const rawAnswers = (req.body as { elementAnswers?: unknown }).elementAnswers;
+    const validation = validateElementAnswersPayload(asg.elements!, rawAnswers, {
+      requireAllRequired: false,
+    });
+    if (!validation.ok) {
+      return res.status(400).json({
+        error: validation.error,
+        code: validation.code,
+        elementId: validation.elementId,
+      });
+    }
+
+    const saved = await submissionsRepo.upsertStudentSubmissionDraft({
+      assignmentId,
+      courseId: asg.courseId,
+      studentId: user.id,
+      draftAnswers: validation.answers,
+      maskForStudent: true,
+    });
+    res.json({
+      submission: saved.submission,
+      draftAnswers: validation.answers,
+      draftSavedAt: saved.draftSavedAt,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
 app.post('/api/assignments/:assignmentId/submit', requireAuth, async (req: AuthedRequest, res, next) => {
   try {
     const user = req.authUser!;
@@ -3359,6 +3432,7 @@ app.post('/api/assignments/:assignmentId/submit', requireAuth, async (req: Authe
       linkUrl,
       audioDurationSec,
       onBehalfOfStudentId,
+      elementAnswers,
     } = req.body as {
       mode?: unknown;
       textResponse?: unknown;
@@ -3369,6 +3443,7 @@ app.post('/api/assignments/:assignmentId/submit', requireAuth, async (req: Authe
       linkUrl?: unknown;
       audioDurationSec?: unknown;
       onBehalfOfStudentId?: unknown;
+      elementAnswers?: unknown;
     };
 
     let cleanMode: (typeof ALLOWED_SUBMISSION_MODES)[number] = 'typed';
@@ -3483,6 +3558,36 @@ app.post('/api/assignments/:assignmentId/submit', requireAuth, async (req: Authe
       return res.status(403).json({ error: 'Access denied.' });
     }
 
+    const interactive = isInteractiveAssignment(asg);
+    const isPaperScanOnBehalf = user.role === 'dosen' && cleanMode === 'paper_scan';
+    let validatedElementAnswers: Record<string, unknown> | undefined;
+    let interactiveScore = null;
+
+    if (interactive && !isPaperScanOnBehalf) {
+      const validation = validateElementAnswersPayload(asg.elements!, elementAnswers, {
+        requireAllRequired: true,
+      });
+      if (!validation.ok) {
+        return res.status(400).json({
+          error: validation.error,
+          code: validation.code,
+          elementId: validation.elementId,
+          questionNumber: validation.questionNumber,
+        });
+      }
+      validatedElementAnswers = validation.answers;
+      interactiveScore = scoreInteractiveAssignment(
+        asg.elements!,
+        validatedElementAnswers,
+        asg.points
+      );
+    } else if (!interactive && elementAnswers !== undefined) {
+      return res.status(400).json({
+        error: 'elementAnswers is only accepted for interactive assignments.',
+        code: 'unknown_element',
+      });
+    }
+
     let attachmentStoragePath: string | undefined;
     let resolvedAttachmentText = attTextCheck.value?.trim() || undefined;
     const cleanAttName = attNameCheck.value;
@@ -3520,6 +3625,8 @@ app.post('/api/assignments/:assignmentId/submit', requireAuth, async (req: Authe
       attachmentText: resolvedAttachmentText,
       linkUrl: cleanLinkUrl || undefined,
       audioDurationSec: cleanAudioDuration,
+      elementAnswers: validatedElementAnswers,
+      interactiveScore,
       maskForStudent: user.role === 'mahasiswa',
       actor: { id: user.id, name: user.name, role: user.role },
     });
@@ -6023,7 +6130,11 @@ app.post('/api/ai/draft-evaluation', requireAuth, requireDosen, async (req: Auth
   }
 
   const student = await usersRepo.findUserById(existing.studentId);
-  const textBody = (existing.textResponse ?? '').trim();
+  const interactiveText = buildInteractiveSubmissionPlainText(
+    asg.elements,
+    (existing.elementAnswers as Record<string, unknown> | null) ?? undefined
+  );
+  const textBody = [interactiveText, (existing.textResponse ?? '').trim()].filter(Boolean).join('\n\n');
   const attachmentBody = (existing.attachmentText ?? '').trim();
   const linkBody = (existing.linkUrl ?? '').trim();
 
@@ -6039,6 +6150,7 @@ app.post('/api/ai/draft-evaluation', requireAuth, requireDosen, async (req: Auth
     attachmentText: existing.attachmentText,
     attachmentName: existing.attachmentName,
     linkUrl: existing.linkUrl,
+    elementAnswers: (existing.elementAnswers as Record<string, unknown> | null) ?? undefined,
   });
   const capturedRubricHash = computeRubricHash(asg.rubric);
 

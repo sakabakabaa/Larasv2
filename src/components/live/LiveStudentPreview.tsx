@@ -97,7 +97,7 @@ export const LiveStudentPreview: React.FC<LiveStudentPreviewProps> = ({
     t('liveClass.drawer.teacherNoteFallback');
 
   return (
-    <div data-student-preview="live" className="max-w-3xl mx-auto px-4 sm:px-6 py-4 sm:py-6 space-y-4">
+    <div data-student-preview="live" className="@container max-w-3xl mx-auto px-3 @[520px]:px-6 py-3.5 @[520px]:py-6 space-y-4 min-w-0 overflow-x-hidden">
       <LiveFocusHeader
         kicker={courseLabel}
         title={title}

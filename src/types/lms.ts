@@ -353,6 +353,7 @@ export interface SubmissionRevision {
   textResponse?: string;
   attachmentName?: string;
   audioDurationSec?: number;
+  elementAnswers?: Record<string, unknown>;
 }
 
 export type AnnotationSeverity = 'minor' | 'major' | 'positive';
@@ -418,6 +419,9 @@ export interface Submission {
   attachmentText?: string;
   linkUrl?: string;
   audioDurationSec?: number;
+  elementAnswers?: Record<string, unknown>;
+  draftAnswers?: Record<string, unknown>;
+  draftSavedAt?: string;
   revisions: SubmissionRevision[];
   score?: number;
   overrideScore?: number;

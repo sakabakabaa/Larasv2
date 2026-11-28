@@ -30,12 +30,23 @@ export function computeSubmissionContentHash(input: {
   attachmentText?: string | null;
   attachmentName?: string | null;
   linkUrl?: string | null;
+  elementAnswers?: Record<string, unknown> | null;
 }): string {
+  const canonicalAnswers =
+    input.elementAnswers && typeof input.elementAnswers === 'object'
+      ? Object.keys(input.elementAnswers)
+          .sort()
+          .reduce<Record<string, unknown>>((acc, key) => {
+            acc[key] = input.elementAnswers![key];
+            return acc;
+          }, {})
+      : undefined;
   const canonical = JSON.stringify({
     text: (input.textResponse ?? '').trim().replace(/\r\n/g, '\n'),
     attachmentText: (input.attachmentText ?? '').trim().replace(/\r\n/g, '\n'),
     attachmentName: (input.attachmentName ?? '').trim(),
     linkUrl: (input.linkUrl ?? '').trim(),
+    ...(canonicalAnswers ? { elementAnswers: canonicalAnswers } : {}),
   });
   return deterministicHashHex(`sub:${canonical}`);
 }
@@ -367,6 +378,7 @@ export function checkSubmissionPublishReadiness(params: {
     rubricScores?: Record<string, number> | null;
     revisions?: unknown[] | null;
     textResponse?: string | null;
+    elementAnswers?: Record<string, unknown> | null;
     attachmentText?: string | null;
     attachmentName?: string | null;
     linkUrl?: string | null;
@@ -426,6 +438,7 @@ export function checkSubmissionPublishReadiness(params: {
     attachmentText: submission.attachmentText,
     attachmentName: submission.attachmentName,
     linkUrl: submission.linkUrl,
+    elementAnswers: submission.elementAnswers,
   });
   const currentRubricHash = assignment.rubricHash ?? computeRubricHash(rubric);
   const staleEval = evaluateAiDraftStaleness({

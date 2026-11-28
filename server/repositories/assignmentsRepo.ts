@@ -9,12 +9,27 @@ import type {
   RubricCriterion,
 } from '../../src/types/lms.ts';
 import { computeRubricHash } from '../../src/shared/gradingRules.ts';
+import { sanitizeActivityElementForStudent } from '../../src/shared/interactiveAssignment.ts';
 
 function mapAssignmentRow(
   row: typeof assignments.$inferSelect,
-  options?: { includeLecturerInsights?: boolean }
+  options?: {
+    includeLecturerInsights?: boolean;
+    sanitizeElementsForStudent?: boolean;
+    releasedAssignmentIds?: ReadonlySet<string>;
+  }
 ): Assignment {
   const includeInsights = options?.includeLecturerInsights !== false;
+  const rawElements = (row.elements as ActivityElement[] | null) ?? undefined;
+  const shouldMaskElements =
+    Boolean(options?.sanitizeElementsForStudent) &&
+    !options?.releasedAssignmentIds?.has(row.id);
+
+  const elements =
+    rawElements && shouldMaskElements
+      ? rawElements.map(sanitizeActivityElementForStudent)
+      : rawElements;
+
   return {
     id: row.id,
     courseId: row.courseId,
@@ -31,8 +46,10 @@ function mapAssignmentRow(
     rubric: row.rubric as RubricCriterion[],
     attachments: row.attachments as Assignment['attachments'],
     ...(includeInsights ? { commonErrors: row.commonErrors as string[] } : {}),
-    elements: (row.elements as ActivityElement[] | null) ?? undefined,
-    versions: (row.versions as ActivityVersion[] | null) ?? undefined,
+    elements,
+    versions: shouldMaskElements
+      ? undefined
+      : ((row.versions as ActivityVersion[] | null) ?? undefined),
     updatedAt: row.updatedAt.toISOString(),
     rubricHash: computeRubricHash(row.rubric as RubricCriterion[]),
   };
@@ -40,7 +57,11 @@ function mapAssignmentRow(
 
 export async function listAssignmentsForCourses(
   courseIds: string[],
-  options?: { includeLecturerInsights?: boolean }
+  options?: {
+    includeLecturerInsights?: boolean;
+    sanitizeElementsForStudent?: boolean;
+    releasedAssignmentIds?: ReadonlySet<string>;
+  }
 ): Promise<Assignment[]> {
   if (courseIds.length === 0) return [];
   const db = getDb();
@@ -64,7 +85,7 @@ export async function findAssignmentById(assignmentId: string): Promise<Assignme
 
 export async function findAssignmentByPublicToken(
   publicToken: string,
-  options?: { includeLecturerInsights?: boolean }
+  options?: { includeLecturerInsights?: boolean; sanitizeElementsForStudent?: boolean }
 ): Promise<Assignment | null> {
   const db = getDb();
   const [row] = await db

@@ -119,10 +119,10 @@ export const LessonReader: React.FC<LessonReaderProps> = ({
           key={att.id}
           type="button"
           onClick={() => downloadTextFile(att.name, att.content)}
-          className="w-full px-4 py-2.5 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-subtle)] hover:border-[var(--brand-action)]/45 text-xs flex items-center justify-between transition-colors"
+          className="w-full min-h-[44px] px-3.5 @[520px]:px-4 py-2.5 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-subtle)] hover:border-[var(--brand-action)]/45 text-xs flex items-center justify-between gap-3 text-left transition-colors"
         >
-          <span className="font-semibold text-[var(--text-ink)]">{att.name}</span>
-          <span className="inline-flex items-center gap-1.5 font-semibold text-[var(--brand-text)]">
+          <span className="font-semibold text-[var(--text-ink)] break-words min-w-0">{att.name}</span>
+          <span className="inline-flex items-center gap-1.5 font-semibold text-[var(--brand-text)] shrink-0">
             {att.size} <Download className="w-3.5 h-3.5" />
           </span>
         </button>
@@ -179,19 +179,19 @@ export const LessonReader: React.FC<LessonReaderProps> = ({
   );
 
   return (
-    <div data-lesson-page="" className="max-w-4xl mx-auto px-4 sm:px-6 py-4 sm:py-6 space-y-4">
+    <div data-lesson-page="" className="@container max-w-4xl mx-auto px-3 @[520px]:px-6 py-3.5 @[520px]:py-6 space-y-4 min-w-0 overflow-x-hidden">
       {backSlot}
 
-      <header className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl px-5 py-4 flex flex-wrap items-start justify-between gap-3">
+      <header className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl px-4 @[520px]:px-5 py-4 flex flex-wrap items-start justify-between gap-3 min-w-0">
         <div className="min-w-0">
-          <p className="text-xs font-semibold text-[var(--brand-text)]">
+          <p className="text-xs font-semibold text-[var(--brand-text)] break-words">
             {t('courseOv.lessonMeta', {
               week: lesson.week,
               topic: lesson.topic,
               duration: lesson.duration,
             })}
           </p>
-          <h1 className="text-xl sm:text-2xl font-bold text-[var(--text-ink)] mt-1 break-words">
+          <h1 className="text-lg @[520px]:text-2xl font-bold text-[var(--text-ink)] mt-1 break-words">
             {lesson.title}
           </h1>
         </div>
@@ -238,7 +238,7 @@ export const LessonReader: React.FC<LessonReaderProps> = ({
           {downloadsBlock}
         </ActivityStepper>
       ) : (
-        <article className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl p-5 sm:p-6 space-y-5 text-sm text-[var(--text-ink-2)] leading-relaxed">
+        <article className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl p-3.5 @[520px]:p-6 space-y-5 text-sm text-[var(--text-ink-2)] leading-relaxed min-w-0">
           {hasElements ? <VisualBlocksRenderer elements={lesson.elements ?? []} /> : legacyContent}
           {downloadsBlock}
           <div className="pt-3 border-t border-[var(--border-subtle)] flex items-center justify-between gap-3">

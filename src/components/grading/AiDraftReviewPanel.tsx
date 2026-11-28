@@ -104,6 +104,7 @@ export const AiDraftReviewPanel: React.FC<AiDraftReviewPanelProps> = ({
     submissionRevisionCount: submission.revisions.length,
     currentContentHash: computeSubmissionContentHash({
       textResponse: submission.textResponse,
+      elementAnswers: submission.elementAnswers,
       attachmentText: submission.attachmentText,
       attachmentName: submission.attachmentName,
       linkUrl: submission.linkUrl,

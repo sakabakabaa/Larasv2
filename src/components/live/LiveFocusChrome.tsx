@@ -16,21 +16,21 @@ interface LiveFocusHeaderProps {
 }
 
 export const LiveFocusHeader: React.FC<LiveFocusHeaderProps> = ({ leading, kicker, title, actions }) => (
-  <header className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl px-3.5 sm:px-4 py-3 flex items-center justify-between gap-2.5">
-    <div className="flex items-center gap-2.5 min-w-0">
+  <header className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl px-3 @[520px]:px-4 py-3 flex items-center justify-between gap-2 min-w-0">
+    <div className="flex items-center gap-2 min-w-0">
       {leading}
       <div className="min-w-0">
         <p className="text-[11px] font-medium text-[var(--text-ink-3)] truncate">{kicker}</p>
         <h1 className="text-sm font-semibold text-[var(--text-ink)] truncate">{title}</h1>
       </div>
     </div>
-    <div className="flex items-center gap-2 shrink-0">{actions}</div>
+    <div className="flex items-center gap-1.5 @[520px]:gap-2 shrink-0">{actions}</div>
   </header>
 );
 
 export const LiveSaveChip: React.FC<{ label: string; offline?: boolean }> = ({ label, offline = false }) => (
   <span
-    className={`hidden sm:inline-flex items-center gap-1.5 text-xs font-mono-tabular px-2.5 py-1 rounded-lg border ${
+    className={`hidden @[520px]:inline-flex items-center gap-1.5 text-xs font-mono-tabular px-2.5 py-1 rounded-lg border ${
       offline
         ? 'bg-[var(--semantic-warning-tint)] text-[var(--semantic-warning)] border-[var(--semantic-warning)]/30'
         : 'bg-[var(--bg-canvas)] text-[var(--text-ink-2)] border-[var(--border-subtle)]'

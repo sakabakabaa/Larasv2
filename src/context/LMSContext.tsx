@@ -47,9 +47,10 @@ import {
   getPreviousRoute,
   isLarasHistoryState,
   isSameRoute,
+  markHistoryEntryBrowserBacked,
   pushOrReplaceHistory,
   resetHistory,
-  resolveBack,
+  resolvePopTarget,
   routeToPath,
   syncHistoryToPop,
   type HistoryStackState,
@@ -397,11 +398,17 @@ interface LMSContextValue {
     requestId?: string
   ) => Promise<Result<void>>;
   restoreAssignmentVersion: (assignmentId: string, versionId: string) => Promise<void>;
+  saveAssignmentDraft: (
+    assignmentId: string,
+    elementAnswers: Record<string, unknown>,
+    requestId?: string
+  ) => Promise<{ draftSavedAt?: string }>;
   submitAssignment: (
     assignmentId: string,
     payload: {
       mode: 'typed' | 'file' | 'audio' | 'paper_scan';
       textResponse?: string;
+      elementAnswers?: Record<string, unknown>;
       attachmentName?: string;
       attachmentText?: string;
       attachmentContentBase64?: string;
@@ -409,7 +416,8 @@ interface LMSContextValue {
       linkUrl?: string;
       audioDurationSec?: number;
       onBehalfOfStudentId?: string;
-    }
+    },
+    options?: { onError?: (error: ApiError) => void }
   ) => Promise<Submission | null>;
   applyUpdatedSubmission: (submission: Submission) => void;
   gradeSubmission: (
@@ -628,6 +636,21 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }
   const navigationGuardRef = useRef<NavigationGuard | null>(null);
   const guardPromptInFlightRef = useRef(false);
+  const bypassGuardOnceRef = useRef(false);
+  const pendingInAppBackRef = useRef<{
+    targetRoute: ActiveRoute;
+    targetIdx: number;
+    targetKey: string;
+    timerId: number | null;
+  } | null>(null);
+
+  const clearPendingInAppBack = useCallback(() => {
+    const pending = pendingInAppBackRef.current;
+    if (pending?.timerId !== null && pending?.timerId !== undefined && typeof window !== 'undefined') {
+      window.clearTimeout(pending.timerId);
+    }
+    pendingInAppBackRef.current = null;
+  }, []);
 
   const syncHistoryMeta = useCallback((stack: HistoryStackState) => {
     historyStackRef.current = stack;
@@ -1545,6 +1568,9 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const commitNavigation = useCallback(
     (next: LegacyRoute, opts?: { replace?: boolean }) => {
+      clearPendingInAppBack();
+      bypassGuardOnceRef.current = false;
+
       const resolved = resolveRouteRedirect(next, role);
       const freshRoute: ActiveRoute = { ...resolved.route };
 
@@ -1558,11 +1584,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const transition = pushOrReplaceHistory(historyStackRef.current, freshRoute, {
         replace: opts?.replace,
       });
-      syncHistoryMeta(transition.state);
-
-      // Fresh object on every navigation: nav specs reuse constant route objects, and
-      // views that re-sync local state on navigation need to see a new identity.
-      setRoute(freshRoute);
+      let nextStack = transition.state;
 
       if (typeof window !== 'undefined') {
         const statePayload: LarasHistoryState = {
@@ -1578,9 +1600,15 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             window.history.pushState(statePayload, '', targetUrl);
           }
         } catch {
-          // ignore history errors in restricted environments
+          nextStack = markHistoryEntryBrowserBacked(nextStack, transition.idx, false);
         }
       }
+
+      syncHistoryMeta(nextStack);
+
+      // Fresh object on every navigation: nav specs reuse constant route objects, and
+      // views that re-sync local state on navigation need to see a new identity.
+      setRoute(freshRoute);
 
       if (resolved.openAssistantPanel) {
         setAssistantOpen(true);
@@ -1592,47 +1620,11 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         window.scrollTo({ top: 0, behavior: 'auto' });
       }
     },
-    [role, markCourseAnnouncementsRead, syncHistoryMeta]
+    [clearPendingInAppBack, role, markCourseAnnouncementsRead, syncHistoryMeta]
   );
 
-  const navigate = useCallback(
-    (next: LegacyRoute, opts?: { replace?: boolean }) => {
-      const resolved = resolveRouteRedirect(next, role);
-      const currentEntry = getCurrentEntry(historyStackRef.current);
-      const leavingDirtyView =
-        Boolean(navigationGuardRef.current?.isDirty()) &&
-        (!currentEntry || !isSameRoute(currentEntry.route, resolved.route));
-
-      if (leavingDirtyView) {
-        void confirmLeaveIfDirty().then((allowed) => {
-          if (allowed) {
-            commitNavigation(next, opts);
-          }
-        });
-        return;
-      }
-      commitNavigation(next, opts);
-    },
-    [role, confirmLeaveIfDirty, commitNavigation]
-  );
-
-  const goBack = useCallback(
-    (fallback: LegacyRoute) => {
-      const currentIdx = historyStackRef.current.index;
-      const decision = resolveBack(currentIdx, fallback);
-      if (decision.action === 'pop' && typeof window !== 'undefined') {
-        window.history.back();
-        return;
-      }
-      navigate(fallback, { replace: true });
-    },
-    [navigate]
-  );
-
-  useEffect(() => {
-    if (typeof window === 'undefined') return;
-
-    const applyPoppedTarget = (
+  const applyResolvedRoutePop = useCallback(
+    (
       rawRoute: ActiveRoute,
       targetIdx: number,
       targetKey: string | undefined,
@@ -1664,6 +1656,8 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const freshRoute: ActiveRoute = { ...effectiveRoute };
       const nextStack = hadValidState
         ? syncHistoryToPop(historyStackRef.current, targetIdx, freshRoute, targetKey)
+        : targetIdx < historyStackRef.current.entries.length
+        ? syncHistoryToPop(historyStackRef.current, targetIdx, freshRoute, targetKey)
         : pushOrReplaceHistory(historyStackRef.current, freshRoute, {
             replace: false,
             key: targetKey,
@@ -1672,7 +1666,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       syncHistoryMeta(nextStack);
       setRoute(freshRoute);
 
-      if (wasRedirected || !hadValidState) {
+      if (typeof window !== 'undefined' && (wasRedirected || !hadValidState)) {
         const statePayload: LarasHistoryState = {
           larasRoute: freshRoute,
           idx: nextStack.index,
@@ -1689,19 +1683,131 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         void markCourseAnnouncementsRead(freshRoute.courseId);
       }
 
-      const restoreKey = nextEntry?.key ?? targetKey;
-      const savedScroll = restoreKey ? scrollStoreRef.current?.read(restoreKey) : undefined;
-      if (typeof savedScroll === 'number') {
-        window.requestAnimationFrame(() => {
-          window.scrollTo({ top: savedScroll, behavior: 'auto' });
-        });
-      } else {
-        window.scrollTo({ top: 0, behavior: 'auto' });
+      if (typeof window !== 'undefined') {
+        const restoreKey = nextEntry?.key ?? targetKey;
+        const savedScroll = restoreKey ? scrollStoreRef.current?.read(restoreKey) : undefined;
+        if (typeof savedScroll === 'number') {
+          window.requestAnimationFrame(() => {
+            window.scrollTo({ top: savedScroll, behavior: 'auto' });
+          });
+        } else {
+          window.scrollTo({ top: 0, behavior: 'auto' });
+        }
       }
-    };
+    },
+    [authUser, markCourseAnnouncementsRead, syncHistoryMeta]
+  );
+
+  const navigate = useCallback(
+    (next: LegacyRoute, opts?: { replace?: boolean }) => {
+      const resolved = resolveRouteRedirect(next, role);
+      const currentEntry = getCurrentEntry(historyStackRef.current);
+      const leavingDirtyView =
+        Boolean(navigationGuardRef.current?.isDirty()) &&
+        (!currentEntry || !isSameRoute(currentEntry.route, resolved.route));
+
+      if (leavingDirtyView) {
+        void confirmLeaveIfDirty().then((allowed) => {
+          if (allowed) {
+            commitNavigation(next, opts);
+          }
+        });
+        return;
+      }
+      commitNavigation(next, opts);
+    },
+    [role, confirmLeaveIfDirty, commitNavigation]
+  );
+
+  const executeGoBack = useCallback(
+    (fallback: LegacyRoute, guardAlreadyConfirmed: boolean) => {
+      if (typeof window !== 'undefined') {
+        const currentEntry = getCurrentEntry(historyStackRef.current);
+        if (currentEntry) {
+          scrollStoreRef.current?.save(currentEntry.key, window.scrollY);
+        }
+      }
+
+      const popTarget = resolvePopTarget(historyStackRef.current);
+      if (!popTarget) {
+        commitNavigation(fallback, { replace: true });
+        return;
+      }
+
+      if (typeof window !== 'undefined' && popTarget.useBrowserBack) {
+        clearPendingInAppBack();
+        if (guardAlreadyConfirmed) {
+          bypassGuardOnceRef.current = true;
+        }
+        const { targetEntry, targetIndex } = popTarget;
+        const timerId = window.setTimeout(() => {
+          const pending = pendingInAppBackRef.current;
+          if (!pending || pending.targetKey !== targetEntry.key) return;
+          pendingInAppBackRef.current = null;
+          bypassGuardOnceRef.current = false;
+          applyResolvedRoutePop(targetEntry.route, targetIndex, targetEntry.key, false);
+        }, 120);
+        pendingInAppBackRef.current = {
+          targetRoute: targetEntry.route,
+          targetIdx: targetIndex,
+          targetKey: targetEntry.key,
+          timerId,
+        };
+        try {
+          window.history.back();
+        } catch {
+          clearPendingInAppBack();
+          bypassGuardOnceRef.current = false;
+          applyResolvedRoutePop(targetEntry.route, targetIndex, targetEntry.key, false);
+        }
+        return;
+      }
+
+      applyResolvedRoutePop(
+        popTarget.targetEntry.route,
+        popTarget.targetIndex,
+        popTarget.targetEntry.key,
+        false
+      );
+    },
+    [applyResolvedRoutePop, clearPendingInAppBack, commitNavigation]
+  );
+
+  const goBack = useCallback(
+    (fallback: LegacyRoute) => {
+      const currentEntry = getCurrentEntry(historyStackRef.current);
+      const popTarget = resolvePopTarget(historyStackRef.current);
+      const targetRoute = popTarget
+        ? popTarget.targetEntry.route
+        : resolveRouteRedirect(fallback, role).route;
+      const leavingDirtyView =
+        Boolean(navigationGuardRef.current?.isDirty()) &&
+        (!currentEntry || !isSameRoute(currentEntry.route, targetRoute));
+
+      if (leavingDirtyView) {
+        void confirmLeaveIfDirty().then((allowed) => {
+          if (allowed) {
+            executeGoBack(fallback, true);
+          }
+        });
+        return;
+      }
+
+      executeGoBack(fallback, false);
+    },
+    [confirmLeaveIfDirty, executeGoBack, role]
+  );
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
 
     const onPopState = (event: PopStateEvent) => {
       if (authUser?.mustChangePassword) return;
+
+      const pending = pendingInAppBackRef.current;
+      clearPendingInAppBack();
+      const skipGuard = bypassGuardOnceRef.current;
+      bypassGuardOnceRef.current = false;
 
       const prevEntry = getCurrentEntry(historyStackRef.current);
       const prevIdx = historyStackRef.current.index;
@@ -1712,10 +1818,25 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       let hadValidState = false;
 
       if (isLarasHistoryState(event.state)) {
-        poppedRoute = event.state.larasRoute;
-        targetIdx = event.state.idx;
-        targetKey = event.state.key;
-        hadValidState = true;
+        if (pending && event.state.key !== pending.targetKey) {
+          // Browser history drifted from our authoritative stack during an in-app Back:
+          // trust the exact previous screen & tab from our stack and heal browser state.
+          poppedRoute = pending.targetRoute;
+          targetIdx = pending.targetIdx;
+          targetKey = pending.targetKey;
+          hadValidState = false;
+        } else {
+          poppedRoute = event.state.larasRoute;
+          targetIdx = event.state.idx;
+          targetKey = event.state.key;
+          hadValidState = true;
+        }
+      } else if (pending) {
+        // Sandboxed iframe or browser popstate dropped state: use authoritative stack target.
+        poppedRoute = pending.targetRoute;
+        targetIdx = pending.targetIdx;
+        targetKey = pending.targetKey;
+        hadValidState = false;
       } else if (authUser) {
         const deep = resolvePathDeepLink(
           window.location.pathname,
@@ -1735,6 +1856,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (!poppedRoute) return;
 
       if (
+        !skipGuard &&
         navigationGuardRef.current?.isDirty() &&
         prevEntry &&
         !isSameRoute(prevEntry.route, poppedRoute)
@@ -1759,7 +1881,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
         void confirmLeaveIfDirty().then((allowed) => {
           if (allowed) {
-            applyPoppedTarget(poppedRoute!, targetIdx, targetKey, hadValidState);
+            applyResolvedRoutePop(poppedRoute!, targetIdx, targetKey, hadValidState);
           } else {
             repushPrevEntry();
           }
@@ -1767,7 +1889,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return;
       }
 
-      applyPoppedTarget(poppedRoute, targetIdx, targetKey, hadValidState);
+      applyResolvedRoutePop(poppedRoute, targetIdx, targetKey, hadValidState);
     };
 
     const onHashChange = () => {
@@ -1784,17 +1906,18 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         if (currentEntry && isSameRoute(currentEntry.route, deep.route)) {
           return;
         }
-        applyPoppedTarget(deep.route, historyStackRef.current.index, undefined, false);
+        applyResolvedRoutePop(deep.route, historyStackRef.current.index, undefined, false);
       }
     };
 
     window.addEventListener('popstate', onPopState);
     window.addEventListener('hashchange', onHashChange);
     return () => {
+      clearPendingInAppBack();
       window.removeEventListener('popstate', onPopState);
       window.removeEventListener('hashchange', onHashChange);
     };
-  }, [authUser, confirmLeaveIfDirty, markCourseAnnouncementsRead, syncHistoryMeta]);
+  }, [authUser, applyResolvedRoutePop, clearPendingInAppBack, confirmLeaveIfDirty]);
 
   const getCourseById = useCallback(
     (courseId: string) => courses.find((c) => c.id === courseId),
@@ -2877,12 +3000,35 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     });
   }, []);
 
+  const saveAssignmentDraft = useCallback(
+    async (
+      assignmentId: string,
+      elementAnswers: Record<string, unknown>,
+      requestId?: string
+    ): Promise<{ draftSavedAt?: string }> => {
+      const res = await api.assignments.saveDraft(
+        assignmentId,
+        { elementAnswers },
+        requestId ?? generateRequestId()
+      );
+      if (!res.ok) {
+        throw res.error;
+      }
+      if (res.data.submission) {
+        applyUpdatedSubmission(res.data.submission);
+      }
+      return { draftSavedAt: res.data.draftSavedAt ?? res.data.submission?.draftSavedAt };
+    },
+    [applyUpdatedSubmission]
+  );
+
   const submitAssignment = useCallback(
     async (
       assignmentId: string,
       payload: {
         mode: 'typed' | 'file' | 'audio' | 'paper_scan';
         textResponse?: string;
+        elementAnswers?: Record<string, unknown>;
         attachmentName?: string;
         attachmentText?: string;
         attachmentContentBase64?: string;
@@ -2890,7 +3036,8 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         linkUrl?: string;
         audioDurationSec?: number;
         onBehalfOfStudentId?: string;
-      }
+      },
+      options?: { onError?: (error: ApiError) => void }
     ): Promise<Submission | null> => {
       const asg = assignments.find((a) => a.id === assignmentId);
       try {
@@ -2912,6 +3059,8 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         );
         return data.submission;
       } catch (err) {
+        const apiErr = toApiError(err);
+        options?.onError?.(apiErr);
         pushToast(formatApiErrorForToast(err, t('lms.toast.submitAssignmentFailed')), 'error');
         return null;
       }
@@ -3878,6 +4027,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     addAssignment,
     updateAssignmentElements,
     restoreAssignmentVersion,
+    saveAssignmentDraft,
     submitAssignment,
     applyUpdatedSubmission,
     gradeSubmission,

@@ -1624,15 +1624,15 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
 
   const backFallback: LegacyRoute =
     targetType === 'lesson'
-      ? { view: 'course', courseId, tab: 'ringkasan' }
-      : targetType === 'assignment' && assignment
-      ? { view: 'assignment', courseId, assignmentId: assignment.id }
+      ? { view: 'course', courseId, tab: 'materi' }
+      : targetType === 'assignment'
+      ? { view: 'course', courseId, tab: 'tugas' }
       : { view: 'course', courseId, tab: 'jadwal' };
 
   if (role !== 'dosen') {
     return (
       <div className="max-w-3xl mx-auto px-5 sm:px-8 pt-6">
-        <ForbiddenState onBack={() => navigate({ view: 'beranda' })} />
+        <ForbiddenState onBack={() => goBack({ view: 'beranda' })} />
       </div>
     );
   }
@@ -2380,7 +2380,9 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                   </span>
                 </div>
               )}
-              <div className={`mx-auto transition-[width,max-width] duration-200 ease-out ${canvasWidthClass}`}>
+              <div
+                className={`@container mx-auto transition-[width,max-width] duration-200 ease-out overflow-x-hidden ${canvasWidthClass}`}
+              >
                 {targetType === 'lesson' && lesson ? (
                   <LessonReader
                     preview
@@ -2449,7 +2451,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
             {/* Responsive Student Canvas Sheet */}
             <div
               onClick={(e) => e.stopPropagation()}
-              className={`mx-auto transition-[width,max-width] duration-200 ease-out bg-[var(--bg-surface)] rounded-[24px] shadow-[0_14px_38px_rgba(15,23,42,0.07)] border border-[var(--border-subtle)] overflow-hidden ${canvasWidthClass}`}
+              className={`@container mx-auto transition-[width,max-width] duration-200 ease-out bg-[var(--bg-surface)] rounded-[24px] shadow-[0_14px_38px_rgba(15,23,42,0.07)] border border-[var(--border-subtle)] overflow-hidden ${canvasWidthClass}`}
             >
               {/* Canvas Document Header */}
               <div className="px-6 py-5 border-b border-[var(--border-subtle)] flex flex-wrap items-center justify-between gap-3 bg-gradient-to-b from-[var(--bg-surface)] to-[var(--bg-surface-2)]/60">
@@ -2727,7 +2729,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                         transition={reducedMotion ? { duration: 0.01 } : PANE_SPRING}
                         className={
                           row.isTwoCol && viewport !== 'mobile'
-                            ? 'grid grid-cols-1 md:grid-cols-2 gap-4 items-stretch'
+                            ? 'grid grid-cols-1 @[600px]:grid-cols-2 gap-4 items-stretch'
                             : 'grid grid-cols-1 gap-4'
                         }
                       >
@@ -2911,7 +2913,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                               {isSelected && (
                                 <div
                                   onClick={(e) => e.stopPropagation()}
-                                  className="px-4 pt-3 pb-2 bg-[var(--brand-tint-soft)] border-b border-[var(--brand-action)]/25/80 rounded-t-2xl grid grid-cols-1 sm:grid-cols-2 gap-2"
+                                  className="px-4 pt-3 pb-2 bg-[var(--brand-tint-soft)] border-b border-[var(--brand-action)]/25/80 rounded-t-2xl grid grid-cols-1 @[480px]:grid-cols-2 gap-2"
                                 >
                                   <input
                                     type="text"

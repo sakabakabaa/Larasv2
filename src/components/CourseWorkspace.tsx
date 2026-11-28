@@ -97,7 +97,7 @@ export const CourseWorkspace: React.FC<CourseWorkspaceProps> = ({
   if (role === 'admin') {
     return (
       <div className="max-w-4xl mx-auto px-5 sm:px-8 pt-8 pb-12">
-        <ForbiddenState onBack={() => navigate({ view: 'beranda' })} />
+        <ForbiddenState onBack={() => goBack({ view: 'beranda' })} />
       </div>
     );
   }

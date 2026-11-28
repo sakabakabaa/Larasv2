@@ -85,7 +85,9 @@ import {
 } from '../utils/formatters';
 import { EmptyState, ErrorState, ForbiddenState } from './states';
 import { MarkedAnswerScript } from './grading/MarkedAnswerScript';
+import { InteractiveSubmissionView } from './grading/InteractiveSubmissionView';
 import { GradingInspector, GradingInspectorTab, useGradingMessage } from './grading/GradingInspector';
+import { isInteractiveAssignment } from '../shared/interactiveAssignment';
 import { useT, type TKey } from '../i18n';
 import {
   BulkPublishModal,
@@ -1890,7 +1892,46 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
                           </div>
 
                           {/* Answer Script inside the same sheet */}
-                          {selectedSub.textResponse ? (
+                          {isInteractiveAssignment(activeAssignment) &&
+                          (selectedSub.elementAnswers ||
+                            selectedSub.revisions.some((r) => Boolean(r.elementAnswers))) ? (
+                            <InteractiveSubmissionView
+                              assignment={activeAssignment}
+                              submission={selectedSub}
+                              scriptMarks={scriptMarks}
+                              activeMarkId={activeMarkId}
+                              onSelectMark={setActiveMarkId}
+                              onAddAnnotation={async (quote, comment, severity) => {
+                                await addSubmissionAnnotation(
+                                  selectedSub.id,
+                                  quote,
+                                  comment,
+                                  severity
+                                );
+                              }}
+                              onUpdateAnnotation={async (annId, payload) => {
+                                await updateSubmissionAnnotation(selectedSub.id, annId, payload);
+                              }}
+                              onDeleteAnnotation={async (annId) => {
+                                await deleteSubmissionAnnotation(selectedSub.id, annId);
+                              }}
+                              onReviewAiFinding={handleReviewAiFinding}
+                              onFocusFeedback={() => {
+                                rightPanel.open();
+                                setFeedbackFocusSignal((n) => n + 1);
+                              }}
+                              onOpenManualNote={() => {
+                                setFindingsTrayOpen(true);
+                                setManualFormOpen(true);
+                              }}
+                              reviewBusy={reviewBusy}
+                              onApplyAutoScore={(autoScaled) => {
+                                setScore(autoScaled);
+                                rightPanel.open();
+                                setInspectorTab('grade');
+                              }}
+                            />
+                          ) : selectedSub.textResponse ? (
                             <MarkedAnswerScript
                               embedded
                               text={selectedSub.textResponse}

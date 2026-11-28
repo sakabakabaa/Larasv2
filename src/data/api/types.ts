@@ -1546,6 +1546,11 @@ export interface AssignmentsApi {
     input: NewAssignmentInput,
     requestId: string
   ): Promise<Result<{ assignment: Assignment }>>;
+  saveDraft(
+    assignmentId: string,
+    payload: { elementAnswers: Record<string, unknown> },
+    requestId: string
+  ): Promise<Result<{ submission: Submission; draftAnswers: Record<string, unknown>; draftSavedAt: string }>>;
   submit(
     assignmentId: string,
     payload: {
@@ -1558,6 +1563,7 @@ export interface AssignmentsApi {
       linkUrl?: string;
       audioDurationSec?: number;
       onBehalfOfStudentId?: string;
+      elementAnswers?: Record<string, unknown>;
     },
     requestId: string
   ): Promise<Result<{ submission: Submission }>>;

@@ -49,8 +49,20 @@ export const BackButton: React.FC<BackButtonProps> = ({
     goBack(fallback);
   };
 
+  const targetRoute = resolveBackTargetRoute(previousRoute, fallback);
+  const targetName = describeRouteForBack(
+    targetRoute,
+    getCourseById,
+    t,
+    (assignmentId) => assignments.find((a) => a.id === assignmentId),
+    (lessonId) => lessons.find((l) => l.id === lessonId)
+  );
+  const contextualLabel = targetName
+    ? t('common.backTo', { name: targetName })
+    : t('common.back');
+
   if (variant === 'icon') {
-    const iconLabel = label ?? t('common.back');
+    const iconLabel = label ?? contextualLabel;
     return (
       <button
         type="button"
@@ -65,15 +77,7 @@ export const BackButton: React.FC<BackButtonProps> = ({
     );
   }
 
-  const targetRoute = resolveBackTargetRoute(previousRoute, fallback);
-  const targetName = describeRouteForBack(
-    targetRoute,
-    getCourseById,
-    t,
-    (assignmentId) => assignments.find((a) => a.id === assignmentId),
-    (lessonId) => lessons.find((l) => l.id === lessonId)
-  );
-  const linkLabel = label ?? t('common.backTo', { name: targetName });
+  const linkLabel = label ?? contextualLabel;
 
   return (
     <button

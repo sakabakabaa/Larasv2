@@ -130,7 +130,7 @@ export const AdminUser360View: React.FC<AdminUser360ViewProps> = ({ userId }) =>
   if (role !== 'admin') {
     return (
       <div className="max-w-3xl mx-auto px-5 sm:px-8 pt-6">
-        <ForbiddenState onBack={() => navigate({ view: 'beranda' })} />
+        <ForbiddenState onBack={() => goBack({ view: 'beranda' })} />
       </div>
     );
   }

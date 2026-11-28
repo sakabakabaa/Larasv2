@@ -596,7 +596,7 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({
         attempt={myAttempt}
         showSubtitles
         onBackToSchedule={() => goBack({ view: 'course', courseId: course.id, tab: 'jadwal' })}
-        onGoToMaterials={() => navigate({ view: 'course', courseId: course.id, tab: 'ringkasan' })}
+        onGoToMaterials={() => navigate({ view: 'course', courseId: course.id, tab: 'materi' })}
       />
     );
   }
@@ -1093,7 +1093,7 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({
   );
 
   return (
-    <div className="max-w-3xl mx-auto px-4 sm:px-6 py-4 sm:py-6 space-y-4 overflow-x-hidden">
+    <div className="@container max-w-3xl mx-auto px-3 @[520px]:px-6 py-3.5 @[520px]:py-6 space-y-4 overflow-x-hidden">
       {/* Slim Top Bar (NOT sticky, NOT fixed) */}
       <LiveFocusHeader
         leading={
@@ -1134,7 +1134,7 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({
       />
 
       {/* Mobile save-state sub-line so 390px screens always show save state cleanly */}
-      <div className="sm:hidden flex items-center justify-between text-xs text-[var(--text-ink-3)] px-1">
+      <div className="@[520px]:hidden flex items-center justify-between text-xs text-[var(--text-ink-3)] px-1">
         <span className="font-mono-tabular">{saveIndicatorLabel}</span>
         <span className="font-mono-tabular">
           {t('liveClass.drawer.progressSummary', {

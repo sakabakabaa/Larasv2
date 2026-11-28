@@ -16,11 +16,13 @@ import {
   getPreviousRoute,
   isLarasHistoryState,
   isSameRoute,
+  markHistoryEntryBrowserBacked,
   parseRoutePath,
   popHistory,
   pushOrReplaceHistory,
   resetHistory,
   resolveBack,
+  resolvePopTarget,
   routeToPath,
   shouldReplace,
   syncHistoryToPop,
@@ -497,4 +499,49 @@ test('the RPS editor is lecturer-only: students and admins are redirected to the
     assert.deepEqual(resolved?.route, { view: 'beranda' }, role);
   }
   assert.deepEqual(resolvePathDeepLink('/rps/crs-1', '', 'dosen')?.route, { view: 'rps', courseId: 'crs-1' });
+});
+
+test('resolvePopTarget returns exact previous screen/tab and flags iframe pushState failures safely', () => {
+  // Empty stack (direct link / refresh) -> null (caller uses logical parent fallback)
+  const fresh = createHistoryState(
+    { view: 'builder', courseId: 'crs-1', targetType: 'assignment', targetId: 'asg-1' },
+    'k0'
+  );
+  assert.equal(resolvePopTarget(fresh), null);
+
+  // Normal flow: Kelas -> Course(materi) -> switch to Tugas tab -> Visual Builder
+  let stack = createHistoryState({ view: 'kelas' }, 'k0');
+  stack = pushOrReplaceHistory(
+    stack,
+    { view: 'course', courseId: 'crs-1', tab: 'materi' },
+    { key: 'k1' }
+  ).state;
+  stack = pushOrReplaceHistory(
+    stack,
+    { view: 'course', courseId: 'crs-1', tab: 'tugas' }
+  ).state;
+  const builderStep = pushOrReplaceHistory(
+    stack,
+    { view: 'builder', courseId: 'crs-1', targetType: 'assignment', targetId: 'asg-1' },
+    { key: 'k2' }
+  );
+  stack = builderStep.state;
+
+  const pop1 = resolvePopTarget(stack);
+  assert.ok(pop1);
+  assert.equal(pop1.useBrowserBack, true);
+  assert.equal(pop1.targetIndex, 1);
+  assert.deepEqual(pop1.targetEntry.route, { view: 'course', courseId: 'crs-1', tab: 'tugas' });
+
+  // When browser pushState failed in a sandboxed iframe, resolvePopTarget sets useBrowserBack=false
+  const restrictedStack = markHistoryEntryBrowserBacked(stack, builderStep.idx, false);
+  const popRestricted = resolvePopTarget(restrictedStack);
+  assert.ok(popRestricted);
+  assert.equal(popRestricted.useBrowserBack, false);
+  assert.deepEqual(popRestricted.targetEntry.route, {
+    view: 'course',
+    courseId: 'crs-1',
+    tab: 'tugas',
+  });
+  assert.equal(popRestricted.nextState.index, 1);
 });

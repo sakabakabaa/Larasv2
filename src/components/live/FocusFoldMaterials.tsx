@@ -45,16 +45,16 @@ export const FocusFoldMaterials: React.FC<{
   const formatMmSs = (sec: number) => `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
 
   return (
-    <div className="space-y-3.5 pt-3 border-t border-[var(--border-subtle)]">
+    <div className="@container space-y-3.5 pt-3 border-t border-[var(--border-subtle)] min-w-0 max-w-full">
       {/* German main instruction + smaller grey Indonesian subtitle underneath */}
-      <div className="space-y-0.5">
+      <div className="space-y-0.5 min-w-0">
         {bilingual.german && (
-          <p className="text-sm sm:text-[15px] text-[var(--text-ink)] leading-relaxed">
+          <p className="text-sm @[480px]:text-[15px] text-[var(--text-ink)] leading-relaxed break-words">
             {bilingual.german}
           </p>
         )}
         {bilingual.showSubtitle && (
-          <p className="text-xs text-[var(--text-ink-3)] leading-relaxed">
+          <p className="text-xs text-[var(--text-ink-3)] leading-relaxed break-words">
             {bilingual.indonesian}
           </p>
         )}
@@ -62,28 +62,28 @@ export const FocusFoldMaterials: React.FC<{
 
       {/* Teacher body text */}
       {element.bodyText && (
-        <div className="p-3.5 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-sm text-[var(--text-ink-2)] leading-relaxed">
+        <div className="p-3.5 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-sm text-[var(--text-ink-2)] leading-relaxed break-words whitespace-pre-line">
           {element.bodyText}
         </div>
       )}
 
       {/* Reading passage */}
       {element.passageText && (
-        <blockquote className="p-4 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-sm text-[var(--text-ink)] leading-relaxed">
+        <blockquote className="p-3.5 @[480px]:p-4 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-sm text-[var(--text-ink)] leading-relaxed break-words">
           {element.passageText}
         </blockquote>
       )}
 
       {/* Lesson explainer steps */}
       {element.explainerSteps && element.explainerSteps.length > 0 && (
-        <div className="border border-[var(--border-subtle)] rounded-xl overflow-hidden">
-          <div className="flex border-b border-[var(--border-subtle)] bg-[var(--bg-canvas)]">
+        <div className="border border-[var(--border-subtle)] rounded-xl overflow-hidden min-w-0">
+          <div className="flex overflow-x-auto no-scrollbar border-b border-[var(--border-subtle)] bg-[var(--bg-canvas)]">
             {element.explainerSteps.map((_, idx) => (
               <button
                 key={idx}
                 type="button"
                 onClick={() => setExplainerStep(idx)}
-                className={`flex-1 px-2.5 py-2 text-xs font-medium transition-colors ${
+                className={`flex-1 min-w-fit shrink-0 whitespace-nowrap min-h-[40px] px-3 py-2 text-xs font-medium transition-colors ${
                   explainerStep === idx
                     ? 'bg-[var(--bg-surface)] text-[var(--brand-text)] border-b-2 border-[var(--brand-action)]'
                     : 'text-[var(--text-ink-3)] hover:text-[var(--text-ink)]'
@@ -93,11 +93,11 @@ export const FocusFoldMaterials: React.FC<{
               </button>
             ))}
           </div>
-          <div className="p-4 bg-[var(--bg-surface)] space-y-1">
-            <p className="text-sm font-semibold text-[var(--text-ink)]">
+          <div className="p-3.5 @[480px]:p-4 bg-[var(--bg-surface)] space-y-1 min-w-0">
+            <p className="text-sm font-semibold text-[var(--text-ink)] break-words">
               {element.explainerSteps[explainerStep]?.heading}
             </p>
-            <p className="text-sm text-[var(--text-ink-2)] leading-relaxed">
+            <p className="text-sm text-[var(--text-ink-2)] leading-relaxed break-words">
               {element.explainerSteps[explainerStep]?.detail}
             </p>
           </div>
@@ -106,21 +106,21 @@ export const FocusFoldMaterials: React.FC<{
 
       {/* Image */}
       {element.type === 'image' && (
-        <figure className="space-y-1.5">
+        <figure className="space-y-1.5 min-w-0">
           {element.mediaUrl && isSafeBuilderUrl(element.mediaUrl) ? (
             <img
               src={element.mediaUrl}
               alt={element.altText || element.title}
               referrerPolicy="no-referrer"
-              className="w-full max-h-72 object-cover rounded-xl border border-[var(--border-subtle)]"
+              className="w-full h-auto max-h-72 object-cover rounded-xl border border-[var(--border-subtle)]"
             />
           ) : (
-            <div className="h-36 rounded-xl border border-dashed border-[var(--border-strong)] bg-[var(--bg-canvas)] flex items-center justify-center text-xs text-[var(--text-ink-3)]">
+            <div className="h-36 rounded-xl border border-dashed border-[var(--border-strong)] bg-[var(--bg-canvas)] flex items-center justify-center px-3 text-center text-xs text-[var(--text-ink-3)]">
               {t('activity.noImageAttached')}
             </div>
           )}
           {element.altText && (
-            <figcaption className="text-xs text-[var(--text-ink-3)]">
+            <figcaption className="text-xs text-[var(--text-ink-3)] break-words">
               {t('activity.altTextLabel', { text: element.altText })}
             </figcaption>
           )}
@@ -129,18 +129,18 @@ export const FocusFoldMaterials: React.FC<{
 
       {/* Audio player (idle / playing) */}
       {element.type === 'audio' && (
-        <div className="p-3.5 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-subtle)] space-y-2.5">
-          <div className="flex items-center justify-between gap-3">
-            <div className="flex items-center gap-3 min-w-0">
+        <div className="p-3.5 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-subtle)] space-y-2.5 min-w-0">
+          <div className="flex flex-wrap items-center justify-between gap-2.5 min-w-0">
+            <div className="flex items-center gap-3 min-w-0 flex-1">
               <button
                 type="button"
                 onClick={() => setPlaying((p) => !p)}
-                className="w-9 h-9 rounded-full bg-[var(--brand-action)] hover:bg-[var(--brand-action-hover)] text-white flex items-center justify-center shrink-0"
+                className="w-11 h-11 rounded-full bg-[var(--brand-action)] hover:bg-[var(--brand-action-hover)] text-white flex items-center justify-center shrink-0"
                 aria-label={t(playing ? 'activity.audio.pause' : 'activity.audio.play')}
               >
                 {playing ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4 ml-0.5" />}
               </button>
-              <div className="min-w-0">
+              <div className="min-w-0 flex-1">
                 <p className="text-sm font-medium text-[var(--text-ink)] truncate">
                   {element.mediaName || t('activity.audio.defaultName')}
                 </p>
@@ -167,16 +167,16 @@ export const FocusFoldMaterials: React.FC<{
 
       {/* Video player */}
       {element.type === 'video' && (
-        <div className="rounded-xl overflow-hidden border border-[var(--border-subtle)] bg-[var(--control-dark)] text-[var(--on-control-dark)] p-5 flex flex-col items-center justify-center gap-2 text-center">
+        <div className="rounded-xl overflow-hidden border border-[var(--border-subtle)] bg-[var(--control-dark)] text-[var(--on-control-dark)] p-4 @[480px]:p-5 flex flex-col items-center justify-center gap-2 text-center min-w-0">
           <button
             type="button"
             onClick={() => setPlaying((p) => !p)}
-            className="w-10 h-10 rounded-full bg-[var(--bg-surface)] text-[var(--text-ink)] hover:bg-[var(--brand-tint)] flex items-center justify-center"
+            className="w-11 h-11 rounded-full bg-[var(--bg-surface)] text-[var(--text-ink)] hover:bg-[var(--brand-tint)] flex items-center justify-center shrink-0"
             aria-label={t(playing ? 'activity.video.pause' : 'activity.video.play')}
           >
             {playing ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4 ml-0.5" />}
           </button>
-          <p className="text-sm font-medium">{element.mediaName || t('activity.video.defaultName')}</p>
+          <p className="text-sm font-medium max-w-full break-words">{element.mediaName || t('activity.video.defaultName')}</p>
           <p className="font-mono-tabular text-xs text-[var(--text-ink-3)]">
             {t(playing ? 'activity.video.playing' : 'activity.video.paused')}
           </p>
@@ -185,16 +185,16 @@ export const FocusFoldMaterials: React.FC<{
 
       {/* Links & downloadable files */}
       {(element.linkUrl || (element.type === 'link_file' && element.mediaName)) && (
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2 min-w-0">
           {element.linkUrl && isSafeBuilderUrl(element.linkUrl) && (
             <a
               href={element.linkUrl}
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-[var(--brand-text)] bg-[var(--brand-tint)] rounded-lg"
+              className="inline-flex items-center gap-1.5 px-3 py-2 min-h-[44px] @[480px]:min-h-[36px] max-w-full text-xs font-medium text-[var(--brand-text)] bg-[var(--brand-tint)] rounded-lg"
             >
               <ExternalLink className="w-3.5 h-3.5 shrink-0" />
-              <span className="break-all">{element.linkLabel || element.linkUrl}</span>
+              <span className="break-all min-w-0">{element.linkLabel || element.linkUrl}</span>
             </a>
           )}
           {element.type === 'link_file' && element.mediaName && (
@@ -206,12 +206,12 @@ export const FocusFoldMaterials: React.FC<{
                   `${t('activity.resourceFrom', { title: element.title })}\n${bilingual.german}\n`
                 )
               }
-              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-[var(--text-ink-2)] bg-[var(--bg-canvas)] hover:bg-[var(--bg-surface-3)] border border-[var(--border-subtle)] rounded-lg"
+              className="inline-flex items-center gap-1.5 px-3 py-2 min-h-[44px] @[480px]:min-h-[36px] max-w-full text-left text-xs font-medium text-[var(--text-ink-2)] bg-[var(--bg-canvas)] hover:bg-[var(--bg-surface-3)] border border-[var(--border-subtle)] rounded-lg"
             >
               <Download className="w-3.5 h-3.5 shrink-0" />
-              <span>{element.mediaName}</span>
+              <span className="break-words min-w-0">{element.mediaName}</span>
               {element.mediaSizeKb && (
-                <span className="font-mono-tabular text-[var(--text-ink-3)]">
+                <span className="font-mono-tabular text-[var(--text-ink-3)] shrink-0">
                   {formatNumber(element.mediaSizeKb)} KB
                 </span>
               )}

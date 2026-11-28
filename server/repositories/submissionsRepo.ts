@@ -20,6 +20,7 @@ import {
   normalizeFindingSeverity,
   validateAnnotationInput,
 } from '../../src/shared/gradingRules.ts';
+import type { InteractiveScoringSummary } from '../../src/shared/interactiveAssignment.ts';
 import { appendAudit } from './auditRepo.ts';
 import { insertGradeReleaseRecord } from './gradesRepo.ts';
 import { getActedByAdminStamp, getSubmissionAdminStampFields } from '../requestContext.ts';
@@ -64,6 +65,11 @@ export function mapSubmissionRow(
       attachmentText: row.attachmentText ?? undefined,
       linkUrl: row.linkUrl ?? undefined,
       audioDurationSec: row.audioDurationSec ?? undefined,
+      elementAnswers:
+        (row.elementAnswers as Record<string, unknown> | null) ?? undefined,
+      draftAnswers:
+        (row.draftAnswers as Record<string, unknown> | null) ?? undefined,
+      draftSavedAt: row.draftSavedAt ? row.draftSavedAt.toISOString() : undefined,
       revisions: row.revisions as SubmissionRevision[],
       score: row.score ?? undefined,
       overrideScore: row.overrideScore ?? undefined,
@@ -99,6 +105,11 @@ export function mapSubmissionRow(
     attachmentText: row.attachmentText ?? undefined,
     linkUrl: row.linkUrl ?? undefined,
     audioDurationSec: row.audioDurationSec ?? undefined,
+    elementAnswers:
+      (row.elementAnswers as Record<string, unknown> | null) ?? undefined,
+    draftAnswers:
+      (row.draftAnswers as Record<string, unknown> | null) ?? undefined,
+    draftSavedAt: row.draftSavedAt ? row.draftSavedAt.toISOString() : undefined,
     revisions: row.revisions as SubmissionRevision[],
     score: isReleased ? (row.overrideScore ?? row.score ?? undefined) : undefined,
     rubricScores: isReleased
@@ -165,6 +176,93 @@ export async function findSubmissionById(submissionId: string) {
   return row ?? null;
 }
 
+export async function upsertStudentSubmissionDraft(params: {
+  assignmentId: string;
+  courseId: string;
+  studentId: string;
+  draftAnswers: Record<string, unknown>;
+  now?: Date;
+  maskForStudent?: boolean;
+}): Promise<{ submission: Submission; draftSavedAt: string }> {
+  const db = getDb();
+  const now = params.now ?? new Date();
+  const draftSavedAtIso = now.toISOString();
+  const maskForStudent = params.maskForStudent !== false;
+
+  return await db.transaction(async (tx) => {
+    const [asg] = await tx
+      .select()
+      .from(assignments)
+      .where(eq(assignments.id, params.assignmentId))
+      .limit(1);
+    if (!asg) {
+      throw Object.assign(new Error('Assignment not found.'), { status: 404 });
+    }
+
+    const [existing] = await tx
+      .select()
+      .from(submissions)
+      .where(
+        and(
+          eq(submissions.assignmentId, params.assignmentId),
+          eq(submissions.studentId, params.studentId)
+        )
+      )
+      .for('update');
+
+    const prevRevs = existing ? ((existing.revisions as SubmissionRevision[]) ?? []) : [];
+    if (prevRevs.length >= asg.allowedAttempts) {
+      const msg =
+        asg.allowedAttempts <= 0
+          ? 'Submissions are closed (0 attempts allowed).'
+          : `Maximum allowed attempts (${asg.allowedAttempts}) reached for this assignment.`;
+      throw Object.assign(new Error(msg), { status: 409, code: 'max_attempts_reached' });
+    }
+
+    if (existing) {
+      const [updated] = await tx
+        .update(submissions)
+        .set({
+          draftAnswers: params.draftAnswers,
+          draftSavedAt: now,
+          updatedAt: now,
+        })
+        .where(eq(submissions.id, existing.id))
+        .returning();
+      return {
+        submission: mapSubmissionRow(updated, maskForStudent),
+        draftSavedAt: draftSavedAtIso,
+      };
+    }
+
+    const id = `sub-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
+    const [created] = await tx
+      .insert(submissions)
+      .values({
+        id,
+        assignmentId: params.assignmentId,
+        courseId: params.courseId,
+        studentId: params.studentId,
+        status: 'not_started',
+        draftAnswers: params.draftAnswers,
+        draftSavedAt: now,
+        revisions: [],
+        annotations: [],
+        released: false,
+        isLate: false,
+        feedbackActedOn: false,
+        createdAt: now,
+        updatedAt: now,
+      })
+      .returning();
+
+    return {
+      submission: mapSubmissionRow(created, maskForStudent),
+      draftSavedAt: draftSavedAtIso,
+    };
+  });
+}
+
 export async function upsertStudentSubmission(params: {
   assignmentId: string;
   courseId: string;
@@ -176,6 +274,8 @@ export async function upsertStudentSubmission(params: {
   attachmentText?: string;
   linkUrl?: string;
   audioDurationSec?: number;
+  elementAnswers?: Record<string, unknown>;
+  interactiveScore?: InteractiveScoringSummary | null;
   now?: Date;
   maskForStudent?: boolean;
   actor?: { id: string; name: string; role: string };
@@ -220,6 +320,20 @@ export async function upsertStudentSubmission(params: {
       throw Object.assign(new Error(msg), { status: 409, code: 'max_attempts_reached' });
     }
 
+    const autoSummary = params.interactiveScore ?? null;
+    const nextStatus: SubmissionStatus =
+      autoSummary?.isPurelyAutoGradable && autoSummary.scaledFinalScore !== null
+        ? 'graded'
+        : 'submitted';
+    const nextAutoScore: number | null = autoSummary
+      ? autoSummary.isPurelyAutoGradable
+        ? autoSummary.scaledFinalScore
+        : autoSummary.hasAutoGradable
+        ? autoSummary.autoScore
+        : null
+      : null;
+    const nextGradedAt: string | null = nextStatus === 'graded' ? submittedAt : null;
+
     if (existing) {
       const nextRev: SubmissionRevision = {
         version: prevRevs.length + 1,
@@ -228,6 +342,7 @@ export async function upsertStudentSubmission(params: {
         textResponse: params.textResponse,
         attachmentName: params.attachmentName,
         audioDurationSec: params.audioDurationSec,
+        ...(params.elementAnswers !== undefined ? { elementAnswers: params.elementAnswers } : {}),
       };
 
       const hadPreviousGrade =
@@ -250,10 +365,23 @@ export async function upsertStudentSubmission(params: {
           }
         : ((existing.previousGradeSnapshot as PreviousGradeSnapshot | null) ?? null);
 
+      const resolvedScore =
+        autoSummary !== null
+          ? nextAutoScore
+          : hadPreviousGrade
+          ? null
+          : existing.score;
+      const resolvedGradedAt =
+        autoSummary !== null
+          ? nextGradedAt
+          : hadPreviousGrade
+          ? null
+          : existing.gradedAt;
+
       const [updated] = await tx
         .update(submissions)
         .set({
-          status: 'submitted',
+          status: nextStatus,
           submittedAt,
           submissionMode: params.mode,
           textResponse: params.textResponse !== undefined ? params.textResponse : null,
@@ -264,14 +392,18 @@ export async function upsertStudentSubmission(params: {
           linkUrl: params.linkUrl !== undefined ? params.linkUrl : null,
           audioDurationSec:
             params.audioDurationSec !== undefined ? params.audioDurationSec : null,
+          elementAnswers:
+            params.elementAnswers !== undefined ? params.elementAnswers : null,
+          draftAnswers: null,
+          draftSavedAt: null,
           revisions: [...prevRevs, nextRev],
           // G1 + H2: Resubmission clears previous score, feedback, draft annotations, and old AI draft
-          score: hadPreviousGrade ? null : existing.score,
+          score: resolvedScore,
           overrideScore: hadPreviousGrade ? null : existing.overrideScore,
           overrideReason: hadPreviousGrade ? null : existing.overrideReason,
           rubricScores: hadPreviousGrade ? null : existing.rubricScores,
           feedback: hadPreviousGrade ? null : existing.feedback,
-          gradedAt: hadPreviousGrade ? null : existing.gradedAt,
+          gradedAt: resolvedGradedAt,
           annotations: [],
           aiDraft: null,
           feedbackReadAt: null,
@@ -353,6 +485,7 @@ export async function upsertStudentSubmission(params: {
       textResponse: params.textResponse,
       attachmentName: params.attachmentName,
       audioDurationSec: params.audioDurationSec,
+      ...(params.elementAnswers !== undefined ? { elementAnswers: params.elementAnswers } : {}),
     };
 
     const [created] = await tx
@@ -362,7 +495,7 @@ export async function upsertStudentSubmission(params: {
         assignmentId: params.assignmentId,
         courseId: params.courseId,
         studentId: params.studentId,
-        status: 'submitted',
+        status: nextStatus,
         submittedAt,
         submissionMode: params.mode,
         textResponse: params.textResponse ?? null,
@@ -371,7 +504,12 @@ export async function upsertStudentSubmission(params: {
         attachmentText: params.attachmentText ?? null,
         linkUrl: params.linkUrl ?? null,
         audioDurationSec: params.audioDurationSec ?? null,
+        elementAnswers: params.elementAnswers ?? null,
+        draftAnswers: null,
+        draftSavedAt: null,
         revisions: [firstRev],
+        score: nextAutoScore,
+        gradedAt: nextGradedAt,
         annotations: [],
         released: false,
         isLate,
@@ -561,6 +699,7 @@ export async function setAiDraftOnSubmission(
       attachmentText: existing.attachmentText,
       attachmentName: existing.attachmentName,
       linkUrl: existing.linkUrl,
+      elementAnswers: (existing.elementAnswers as Record<string, unknown> | null) ?? undefined,
     });
     const currentRubricHash = computeRubricHash(
       (asg?.rubric as RubricCriterion[] | undefined) ?? []

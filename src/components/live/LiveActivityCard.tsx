@@ -53,17 +53,17 @@ export const LiveActivityCard: React.FC<LiveActivityCardProps> = ({
             data-activity-element={element.id}
             className={
               multi
-                ? 'rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/40 p-3.5 sm:p-4 space-y-3'
-                : 'space-y-3'
+                ? 'rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/40 p-3 @[520px]:p-4 space-y-3 min-w-0'
+                : 'space-y-3 min-w-0'
             }
           >
             {multi && (
-              <div className="flex flex-wrap items-center gap-2">
-                <h3 className="text-sm sm:text-base font-semibold text-[var(--text-ink)] break-words">
+              <div className="flex flex-wrap items-center gap-2 min-w-0">
+                <h3 className="text-sm @[520px]:text-base font-semibold text-[var(--text-ink)] break-words">
                   {element.title}
                 </h3>
                 <span
-                  className={`px-2 py-0.5 rounded-full text-[11px] font-semibold ${
+                  className={`px-2 py-0.5 rounded-full text-[11px] font-semibold shrink-0 ${
                     elementRequired
                       ? 'bg-[var(--brand-tint)] text-[var(--brand-text)]'
                       : 'bg-[var(--bg-surface-2)] text-[var(--text-ink-2)]'
@@ -75,12 +75,12 @@ export const LiveActivityCard: React.FC<LiveActivityCardProps> = ({
             )}
 
             {/* Collapsible fold: "Petunjuk & materi" */}
-            <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-3">
+            <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3.5 @[520px]:px-4 py-3 min-w-0">
               <button
                 type="button"
                 onClick={() => onToggleFold(element)}
                 aria-expanded={foldOpen}
-                className="w-full flex items-center justify-between gap-2 text-left text-xs sm:text-sm font-semibold text-[var(--text-ink)]"
+                className="w-full min-h-[36px] flex items-center justify-between gap-2 text-left text-xs @[520px]:text-sm font-semibold text-[var(--text-ink)]"
               >
                 <span>{t('liveClass.focus.instructionsFold')}</span>
                 {foldOpen ? (

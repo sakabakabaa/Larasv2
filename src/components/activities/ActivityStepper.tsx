@@ -51,18 +51,18 @@ export const ActivityStepper: React.FC<ActivityStepperProps> = ({
   onPrev,
   onNext,
   footerHint,
-  cardClassName = 'bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl p-4 sm:p-6 space-y-5',
+  cardClassName = 'bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl p-3.5 @[520px]:p-6 space-y-5 min-w-0',
 }) => {
   const isFirst = activeIndex <= 0;
   const isLast = activeIndex >= steps.length - 1;
   const showNextButton = !(isLast && hideNextOnLast);
 
   return (
-    <div className="space-y-4">
+    <div className="@container space-y-4 min-w-0">
       {/* Progress Strip: Counter + Right slot + Tappable Step Dots */}
-      <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl px-4 py-3 space-y-2.5">
+      <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl px-3.5 @[520px]:px-4 py-3 space-y-2.5 min-w-0">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <span className="text-xs sm:text-sm font-semibold text-[var(--text-ink)] font-mono-tabular">
+          <span className="text-xs @[520px]:text-sm font-semibold text-[var(--text-ink)] font-mono-tabular">
             {counterLabel}
           </span>
           {headerRight}
@@ -84,7 +84,7 @@ export const ActivityStepper: React.FC<ActivityStepperProps> = ({
         {children}
 
         <div className="pt-3 border-t border-[var(--border-subtle)] space-y-1.5">
-          <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center justify-between gap-2 min-w-0">
             <div className="min-w-0 shrink-0">{footerLeft}</div>
 
             <div className="flex items-center gap-2 shrink-0">
@@ -93,11 +93,11 @@ export const ActivityStepper: React.FC<ActivityStepperProps> = ({
                   type="button"
                   onClick={onPrev}
                   aria-label={prevLabel}
-                  className={`inline-flex items-center justify-center gap-1.5 py-2 rounded-xl text-xs sm:text-sm font-medium border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-ink-2)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] whitespace-nowrap ${
-                    compactPrev ? 'px-2.5' : 'px-3.5'
+                  className={`inline-flex items-center justify-center gap-1.5 min-h-[40px] py-2 rounded-xl text-xs @[520px]:text-sm font-medium border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-ink-2)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] whitespace-nowrap ${
+                    compactPrev ? 'px-2.5' : 'px-3 @[520px]:px-3.5'
                   }`}
                 >
-                  <ArrowLeft className="w-4 h-4" />
+                  <ArrowLeft className="w-4 h-4 shrink-0" />
                   {!compactPrev && <span>{prevLabel}</span>}
                 </button>
               )}
@@ -107,10 +107,10 @@ export const ActivityStepper: React.FC<ActivityStepperProps> = ({
                   type="button"
                   disabled={nextDisabled}
                   onClick={onNext}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold bg-[var(--brand-action)] hover:bg-[var(--brand-action-hover)] text-white disabled:opacity-45 disabled:cursor-not-allowed whitespace-nowrap"
+                  className="inline-flex items-center gap-1.5 min-h-[40px] px-3.5 @[520px]:px-4 py-2 rounded-xl text-xs @[520px]:text-sm font-semibold bg-[var(--brand-action)] hover:bg-[var(--brand-action-hover)] text-white disabled:opacity-45 disabled:cursor-not-allowed whitespace-nowrap"
                 >
                   <span>{isLast && lastLabel ? lastLabel : nextLabel}</span>
-                  <ArrowRight className="w-4 h-4" />
+                  <ArrowRight className="w-4 h-4 shrink-0" />
                 </button>
               )}
             </div>

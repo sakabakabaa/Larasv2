@@ -87,6 +87,7 @@ export function isAiDraftStale(submission: Submission, assignment?: Assignment |
     attachmentText: submission.attachmentText,
     attachmentName: submission.attachmentName,
     linkUrl: submission.linkUrl,
+    elementAnswers: submission.elementAnswers,
   });
   const currentRubricHash = assignment
     ? assignment.rubricHash ?? computeRubricHash(assignment.rubric)

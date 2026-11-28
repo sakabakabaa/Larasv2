@@ -9,9 +9,12 @@ import type {
   LiveStudentAttempt,
 } from '../../src/types/lms.ts';
 import { scoreLiveAnswers } from '../../src/shared/liveScoring.ts';
+import { sanitizeActivityElementForStudent } from '../../src/shared/interactiveAssignment.ts';
 import { liveAnswerIssue } from '../../src/utils/answerCompleteness.ts';
 import { parseLiveStart } from '../liveClassTime.ts';
 import { appendAudit } from './auditRepo.ts';
+
+export { sanitizeActivityElementForStudent };
 
 export function sanitizeLiveAttemptForStudent(
   attempt: LiveStudentAttempt,
@@ -19,31 +22,6 @@ export function sanitizeLiveAttemptForStudent(
 ): LiveStudentAttempt {
   if (released) return attempt;
   const { score: _score, feedback: _feedback, gradedAt: _gradedAt, ...rest } = attempt;
-  return rest;
-}
-
-export function sanitizeActivityElementForStudent(element: ActivityElement): ActivityElement {
-  const {
-    correctOptionIndex: _correctOptionIndex,
-    answerKeyText: _answerKeyText,
-    gapAnswers: _gapAnswers,
-    explanation: _explanation,
-    ...rest
-  } = element;
-
-  if (rest.type === 'pair_match' && Array.isArray(rest.pairs) && rest.pairs.length > 0) {
-    const originalRights = rest.pairs.map((p) => p.right);
-    const sortedRights = [...originalRights].sort((a, b) => a.localeCompare(b));
-    const decoupledRights =
-      sortedRights.length > 1 && sortedRights.every((r, idx) => r === originalRights[idx])
-        ? [...sortedRights.slice(1), sortedRights[0]]
-        : sortedRights;
-    return {
-      ...rest,
-      pairs: rest.pairs.map((p, idx) => ({ left: p.left, right: decoupledRights[idx] })),
-    };
-  }
-
   return rest;
 }
 

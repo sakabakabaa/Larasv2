@@ -9,6 +9,8 @@ import {
 export interface HistoryEntry {
   route: ActiveRoute;
   key: string;
+  /** False when browser history.pushState failed or was unavailable for this entry. */
+  browserBacked?: boolean;
 }
 
 export interface LarasHistoryState {
@@ -25,6 +27,13 @@ export interface HistoryStackState {
 export type BackResolution =
   | { action: 'pop' }
   | { action: 'fallback'; route: LegacyRoute; replace: true };
+
+export interface PopTargetResolution {
+  nextState: HistoryStackState;
+  targetEntry: HistoryEntry;
+  targetIndex: number;
+  useBrowserBack: boolean;
+}
 
 let keyCounter = 0;
 
@@ -303,7 +312,7 @@ export function resetHistory(
 export function pushOrReplaceHistory(
   state: HistoryStackState,
   nextRoute: ActiveRoute,
-  opts?: { replace?: boolean; key?: string }
+  opts?: { replace?: boolean; key?: string; browserBacked?: boolean }
 ): {
   state: HistoryStackState;
   mode: 'push' | 'replace';
@@ -316,7 +325,8 @@ export function pushOrReplaceHistory(
 
   if (replace) {
     const key = opts?.key ?? current?.key ?? createEntryKey();
-    const entry: HistoryEntry = { route: nextRoute, key };
+    const browserBacked = opts?.browserBacked ?? current?.browserBacked ?? true;
+    const entry: HistoryEntry = { route: nextRoute, key, browserBacked };
     const entries = state.entries.slice(0, state.index + 1);
     if (entries.length === 0) {
       entries.push(entry);
@@ -328,10 +338,27 @@ export function pushOrReplaceHistory(
   }
 
   const key = opts?.key ?? createEntryKey();
-  const entry: HistoryEntry = { route: nextRoute, key };
+  const entry: HistoryEntry = {
+    route: nextRoute,
+    key,
+    browserBacked: opts?.browserBacked ?? true,
+  };
   const entries = [...state.entries.slice(0, state.index + 1), entry];
   const idx = entries.length - 1;
   return { state: { entries, index: idx }, mode: 'push', entry, idx };
+}
+
+export function markHistoryEntryBrowserBacked(
+  state: HistoryStackState,
+  idx: number,
+  browserBacked: boolean
+): HistoryStackState {
+  if (idx < 0 || idx >= state.entries.length) return state;
+  const target = state.entries[idx];
+  if ((target.browserBacked ?? true) === browserBacked) return state;
+  const entries = state.entries.slice();
+  entries[idx] = { ...target, browserBacked };
+  return { entries, index: state.index };
 }
 
 export function popHistory(state: HistoryStackState): HistoryStackState {
@@ -339,6 +366,27 @@ export function popHistory(state: HistoryStackState): HistoryStackState {
   return {
     entries: state.entries,
     index: state.index - 1,
+  };
+}
+
+/**
+ * Resolves an authoritative in-app Back pop against the history stack.
+ * Returns null when the stack is at index 0 (caller should use logical parent fallback).
+ */
+export function resolvePopTarget(state: HistoryStackState): PopTargetResolution | null {
+  if (state.index <= 0) return null;
+  const currentEntry = state.entries[state.index];
+  const nextState = popHistory(state);
+  const targetIndex = nextState.index;
+  const targetEntry = nextState.entries[targetIndex];
+  if (!targetEntry) return null;
+  const useBrowserBack =
+    currentEntry?.browserBacked !== false && targetEntry.browserBacked !== false;
+  return {
+    nextState,
+    targetEntry,
+    targetIndex,
+    useBrowserBack,
   };
 }
 
@@ -351,11 +399,12 @@ export function syncHistoryToPop(
   const safeIdx = Number.isFinite(targetIdx) ? Math.max(0, Math.floor(targetIdx)) : 0;
   const entries = state.entries.slice();
   const key = targetKey ?? entries[safeIdx]?.key ?? createEntryKey();
+  const prevBrowserBacked = entries[safeIdx]?.browserBacked ?? true;
   if (safeIdx < entries.length) {
-    entries[safeIdx] = { route: targetRoute, key };
+    entries[safeIdx] = { route: targetRoute, key, browserBacked: prevBrowserBacked };
     return { entries, index: safeIdx };
   }
-  return { entries: [{ route: targetRoute, key }], index: 0 };
+  return { entries: [{ route: targetRoute, key, browserBacked: true }], index: 0 };
 }
 
 export function getCurrentEntry(state: HistoryStackState): HistoryEntry | undefined {
