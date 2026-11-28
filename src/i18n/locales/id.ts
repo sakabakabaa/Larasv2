@@ -3406,6 +3406,8 @@ export const id: Record<TranslationKey, string> = {
   'lesson.page.notFoundTitle': 'Materi tidak ditemukan',
   'lesson.page.notFoundDescription': 'Materi ini mungkin sudah dihapus, atau Anda tidak memiliki akses ke materi ini.',
   'lesson.page.backToMaterials': 'Kembali ke materi',
+  'liveClass.preview.submitDisabled': 'Hanya pratinjau: pengiriman dinonaktifkan.',
+  'liveClass.preview.saveDisabled': 'Hanya pratinjau: jawaban tidak disimpan.',
 };
 
 export default id;

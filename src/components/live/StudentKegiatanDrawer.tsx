@@ -23,6 +23,8 @@ interface StudentKegiatanDrawerProps {
   sessionClosed?: boolean;
   submitting: boolean;
   overLengthBlocked: boolean;
+  /** Builder preview: shows the same drawer but submitting is disabled. */
+  previewOnly?: boolean;
   onSubmitAll: () => void;
 }
 
@@ -44,15 +46,24 @@ export const StudentKegiatanDrawer: React.FC<StudentKegiatanDrawerProps> = ({
   sessionClosed = false,
   submitting,
   overLengthBlocked,
+  previewOnly = false,
   onSubmitAll,
 }) => {
   const { t } = useI18n();
 
   const submitDisabled =
-    isSubmitted || submitting || isOffline || sessionClosed || overLengthBlocked || remainingRequired > 0;
+    previewOnly ||
+    isSubmitted ||
+    submitting ||
+    isOffline ||
+    sessionClosed ||
+    overLengthBlocked ||
+    remainingRequired > 0;
 
   let submitDisabledReason = '';
-  if (isSubmitted) {
+  if (previewOnly) {
+    submitDisabledReason = t('liveClass.preview.submitDisabled');
+  } else if (isSubmitted) {
     submitDisabledReason = t('liveClass.drawer.submitDisabledAlready');
   } else if (isOffline) {
     submitDisabledReason = t('liveClass.banner.offlineSubmitDisabled');

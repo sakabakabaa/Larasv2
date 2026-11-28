@@ -1,27 +1,23 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
-  ArrowLeft,
   ArrowRight,
   Calendar,
-  ChevronDown,
-  ChevronUp,
-  Clock,
-  Download,
-  ExternalLink,
-  ListChecks,
-  Pause,
-  Play,
   RefreshCw,
   Save,
-  Volume2,
-  Wifi,
   WifiOff,
 } from 'lucide-react';
 import { useLMS } from '../context/LMSContext';
-import { ActivityElementRenderer } from './ActivityElementRenderer';
 import { StudentKegiatanDrawer } from './live/StudentKegiatanDrawer';
-import { ActivityBody, ActivityStepDots } from './activities';
+import { ActivityStepper } from './activities';
+import { LiveActivityCard } from './live/LiveActivityCard';
+import {
+  LiveActivitiesButton,
+  LiveConnectionButton,
+  LiveFocusHeader,
+  LiveSaveChip,
+  LiveTimePill,
+} from './live/LiveFocusChrome';
 import { StudentResultsView } from './live/StudentResultsView';
 import { LecturerLiveMonitor } from './live/LecturerLiveMonitor';
 import { BackButton } from './ui/BackButton';
@@ -29,9 +25,7 @@ import { createAutosaver } from '../utils/autosave';
 import { liveDraftKey, readLiveDraft, writeLiveDraft, clearLiveDraft } from '../utils/liveDraft';
 import { classifySaveError } from '../utils/saveError';
 import { liveAnswerIssue } from '../utils/answerCompleteness';
-import { downloadTextFile } from '../utils/formatters';
 import { getActiveMockMode, subscribeAuthSync } from '../data/api';
-import { isSafeBuilderUrl } from '../shared/publishIssues';
 import { scoreLiveAnswers } from '../shared/liveScoring';
 import { groupIntoActivities, isActivityDone, type ActivityGroup } from '../shared/activities';
 import {
@@ -42,7 +36,6 @@ import {
   formatJakartaDateShort,
   formatJakartaTime24,
   formatRemainingDuration,
-  getElementBilingualCopy,
   isElementRequired,
   isLiveResultsReleased,
 } from '../shared/liveClassHelpers';
@@ -71,222 +64,6 @@ function localStorageOrNull(): Storage | null {
   }
 }
 
-/** Inline material block rendered inside the collapsible "Petunjuk & materi" fold. */
-const FocusFoldMaterials: React.FC<{
-  element: ActivityElement;
-  showSubtitles: boolean;
-}> = ({ element, showSubtitles }) => {
-  const { t, formatNumber } = useI18n();
-  const [explainerStep, setExplainerStep] = useState(0);
-  const [playing, setPlaying] = useState(false);
-  const [elapsed, setElapsed] = useState(0);
-
-  const durationSec = useMemo(() => {
-    const m = /\((\d{1,2}):(\d{2})\)/.exec(element.title);
-    return m ? Number(m[1]) * 60 + Number(m[2]) : 75;
-  }, [element.title]);
-
-  useEffect(() => {
-    setExplainerStep(0);
-    setPlaying(false);
-    setElapsed(0);
-  }, [element.id]);
-
-  useEffect(() => {
-    if (!playing || element.type !== 'audio') return;
-    const id = window.setInterval(() => {
-      setElapsed((prev) => {
-        if (prev + 1 >= durationSec) {
-          setPlaying(false);
-          return 0;
-        }
-        return prev + 1;
-      });
-    }, 1000);
-    return () => window.clearInterval(id);
-  }, [durationSec, element.type, playing]);
-
-  const bilingual = getElementBilingualCopy(element, showSubtitles);
-  const formatMmSs = (sec: number) => `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
-
-  return (
-    <div className="space-y-3.5 pt-3 border-t border-[var(--border-subtle)]">
-      {/* German main instruction + smaller grey Indonesian subtitle underneath */}
-      <div className="space-y-0.5">
-        {bilingual.german && (
-          <p className="text-sm sm:text-[15px] text-[var(--text-ink)] leading-relaxed">
-            {bilingual.german}
-          </p>
-        )}
-        {bilingual.showSubtitle && (
-          <p className="text-xs text-[var(--text-ink-3)] leading-relaxed">
-            {bilingual.indonesian}
-          </p>
-        )}
-      </div>
-
-      {/* Teacher body text */}
-      {element.bodyText && (
-        <div className="p-3.5 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-sm text-[var(--text-ink-2)] leading-relaxed">
-          {element.bodyText}
-        </div>
-      )}
-
-      {/* Reading passage */}
-      {element.passageText && (
-        <blockquote className="p-4 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-sm text-[var(--text-ink)] leading-relaxed">
-          {element.passageText}
-        </blockquote>
-      )}
-
-      {/* Lesson explainer steps */}
-      {element.explainerSteps && element.explainerSteps.length > 0 && (
-        <div className="border border-[var(--border-subtle)] rounded-xl overflow-hidden">
-          <div className="flex border-b border-[var(--border-subtle)] bg-[var(--bg-canvas)]">
-            {element.explainerSteps.map((_, idx) => (
-              <button
-                key={idx}
-                type="button"
-                onClick={() => setExplainerStep(idx)}
-                className={`flex-1 px-2.5 py-2 text-xs font-medium transition-colors ${
-                  explainerStep === idx
-                    ? 'bg-[var(--bg-surface)] text-[var(--brand-text)] border-b-2 border-[var(--brand-action)]'
-                    : 'text-[var(--text-ink-3)] hover:text-[var(--text-ink)]'
-                }`}
-              >
-                {t('activity.explainer.step', { index: idx + 1 })}
-              </button>
-            ))}
-          </div>
-          <div className="p-4 bg-[var(--bg-surface)] space-y-1">
-            <p className="text-sm font-semibold text-[var(--text-ink)]">
-              {element.explainerSteps[explainerStep]?.heading}
-            </p>
-            <p className="text-sm text-[var(--text-ink-2)] leading-relaxed">
-              {element.explainerSteps[explainerStep]?.detail}
-            </p>
-          </div>
-        </div>
-      )}
-
-      {/* Image */}
-      {element.type === 'image' && (
-        <figure className="space-y-1.5">
-          {element.mediaUrl && isSafeBuilderUrl(element.mediaUrl) ? (
-            <img
-              src={element.mediaUrl}
-              alt={element.altText || element.title}
-              referrerPolicy="no-referrer"
-              className="w-full max-h-72 object-cover rounded-xl border border-[var(--border-subtle)]"
-            />
-          ) : (
-            <div className="h-36 rounded-xl border border-dashed border-[var(--border-strong)] bg-[var(--bg-canvas)] flex items-center justify-center text-xs text-[var(--text-ink-3)]">
-              {t('activity.noImageAttached')}
-            </div>
-          )}
-          {element.altText && (
-            <figcaption className="text-xs text-[var(--text-ink-3)]">
-              {t('activity.altTextLabel', { text: element.altText })}
-            </figcaption>
-          )}
-        </figure>
-      )}
-
-      {/* Audio player (idle / playing) */}
-      {element.type === 'audio' && (
-        <div className="p-3.5 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-subtle)] space-y-2.5">
-          <div className="flex items-center justify-between gap-3">
-            <div className="flex items-center gap-3 min-w-0">
-              <button
-                type="button"
-                onClick={() => setPlaying((p) => !p)}
-                className="w-9 h-9 rounded-full bg-[var(--brand-action)] hover:bg-[var(--brand-action-hover)] text-white flex items-center justify-center shrink-0"
-                aria-label={t(playing ? 'activity.audio.pause' : 'activity.audio.play')}
-              >
-                {playing ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4 ml-0.5" />}
-              </button>
-              <div className="min-w-0">
-                <p className="text-sm font-medium text-[var(--text-ink)] truncate">
-                  {element.mediaName || t('activity.audio.defaultName')}
-                </p>
-                <p className="text-xs text-[var(--text-ink-3)]">
-                  {t(playing ? 'liveClass.elements.audioPlaying' : 'liveClass.elements.audioIdle')}
-                </p>
-              </div>
-            </div>
-            <div className="flex items-center gap-2 shrink-0">
-              <span className="font-mono-tabular text-xs text-[var(--text-ink-3)]">
-                {formatMmSs(elapsed)} / {formatMmSs(durationSec)}
-              </span>
-              <Volume2 className={`w-4 h-4 ${playing ? 'text-[var(--brand-text)]' : 'text-[var(--text-ink-3)]'}`} />
-            </div>
-          </div>
-          <div className="h-1.5 w-full rounded-full bg-[var(--bg-surface-3)] overflow-hidden">
-            <div
-              className="h-full rounded-full bg-[var(--brand-action)] transition-all duration-300"
-              style={{ width: `${Math.min(100, (elapsed / Math.max(1, durationSec)) * 100)}%` }}
-            />
-          </div>
-        </div>
-      )}
-
-      {/* Video player */}
-      {element.type === 'video' && (
-        <div className="rounded-xl overflow-hidden border border-[var(--border-subtle)] bg-[var(--control-dark)] text-[var(--on-control-dark)] p-5 flex flex-col items-center justify-center gap-2 text-center">
-          <button
-            type="button"
-            onClick={() => setPlaying((p) => !p)}
-            className="w-10 h-10 rounded-full bg-[var(--bg-surface)] text-[var(--text-ink)] hover:bg-[var(--brand-tint)] flex items-center justify-center"
-            aria-label={t(playing ? 'activity.video.pause' : 'activity.video.play')}
-          >
-            {playing ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4 ml-0.5" />}
-          </button>
-          <p className="text-sm font-medium">{element.mediaName || t('activity.video.defaultName')}</p>
-          <p className="font-mono-tabular text-xs text-[var(--text-ink-3)]">
-            {t(playing ? 'activity.video.playing' : 'activity.video.paused')}
-          </p>
-        </div>
-      )}
-
-      {/* Links & downloadable files */}
-      {(element.linkUrl || (element.type === 'link_file' && element.mediaName)) && (
-        <div className="flex flex-wrap items-center gap-2">
-          {element.linkUrl && isSafeBuilderUrl(element.linkUrl) && (
-            <a
-              href={element.linkUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-[var(--brand-text)] bg-[var(--brand-tint)] rounded-lg"
-            >
-              <ExternalLink className="w-3.5 h-3.5 shrink-0" />
-              <span className="break-all">{element.linkLabel || element.linkUrl}</span>
-            </a>
-          )}
-          {element.type === 'link_file' && element.mediaName && (
-            <button
-              type="button"
-              onClick={() =>
-                downloadTextFile(
-                  element.mediaName!,
-                  `${t('activity.resourceFrom', { title: element.title })}\n${bilingual.german}\n`
-                )
-              }
-              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-[var(--text-ink-2)] bg-[var(--bg-canvas)] hover:bg-[var(--bg-surface-3)] border border-[var(--border-subtle)] rounded-lg"
-            >
-              <Download className="w-3.5 h-3.5 shrink-0" />
-              <span>{element.mediaName}</span>
-              {element.mediaSizeKb && (
-                <span className="font-mono-tabular text-[var(--text-ink-3)]">
-                  {formatNumber(element.mediaSizeKb)} KB
-                </span>
-              )}
-            </button>
-          )}
-        </div>
-      )}
-    </div>
-  );
-};
 
 export const LiveClassView: React.FC<LiveClassViewProps> = ({
   courseId,
@@ -1099,9 +876,6 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({
   const currentGroup = groups[activeIndex];
   const isLastActivity = activeIndex >= groups.length - 1;
 
-  const isFoldOpenFor = (element: ActivityElement) =>
-    foldOpenById[element.id] ?? READING_FOLD_DEFAULT_OPEN_TYPES.has(element.type);
-
   const toggleFold = (element: ActivityElement) => {
     setFoldOpenById((prev) => ({
       ...prev,
@@ -1145,141 +919,9 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({
       : ''
     : '';
 
-  return (
-    <div className="max-w-3xl mx-auto px-4 sm:px-6 py-4 sm:py-6 space-y-4 overflow-x-hidden">
-      {/* Slim Top Bar (NOT sticky, NOT fixed) */}
-      <header className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl px-3.5 sm:px-4 py-3 flex items-center justify-between gap-2.5">
-        <div className="flex items-center gap-2.5 min-w-0">
-          <BackButton
-            fallback={{ view: 'course', courseId: course.id, tab: 'jadwal' }}
-            variant="icon"
-          />
-          <div className="min-w-0">
-            <p className="text-[11px] font-medium text-[var(--text-ink-3)] truncate">
-              {course.code} · {course.title}
-            </p>
-            <h1 className="text-sm font-semibold text-[var(--text-ink)] truncate">
-              {session.title}
-            </h1>
-          </div>
-        </div>
-
-        <div className="flex items-center gap-2 shrink-0">
-          <span
-            className={`hidden sm:inline-flex items-center gap-1.5 text-xs font-mono-tabular px-2.5 py-1 rounded-lg border ${
-              effectiveOffline
-                ? 'bg-[var(--semantic-warning-tint)] text-[var(--semantic-warning)] border-[var(--semantic-warning)]/30'
-                : 'bg-[var(--bg-canvas)] text-[var(--text-ink-2)] border-[var(--border-subtle)]'
-            }`}
-          >
-            {saveIndicatorLabel}
-          </span>
-
-          <button
-            type="button"
-            title={
-              offlineSim
-                ? t('liveClass.connection.offlineActive')
-                : t('liveClass.connection.connected')
-            }
-            aria-label={
-              offlineSim
-                ? t('liveClass.connection.offlineActive')
-                : t('liveClass.connection.connected')
-            }
-            onClick={() => {
-              const nextOffline = !offlineSim;
-              setOfflineSim(nextOffline);
-              offlineSimRef.current = nextOffline;
-              if (!nextOffline) {
-                if (autosaverRef.current?.getPending()) {
-                  setSaveState('unsaved');
-                  setSaveMessage(t('liveClass.save.reconnecting'));
-                  void autosaverRef.current.reconnect();
-                } else {
-                  setSaveState('saved');
-                  setSaveMessage('');
-                }
-              } else {
-                setSaveState('offline');
-                setSaveMessage(t('liveClass.save.offlineStored'));
-              }
-            }}
-            className={`p-2 rounded-lg border transition-colors ${
-              offlineSim
-                ? 'bg-[var(--semantic-warning-tint)] text-[var(--semantic-warning)] border-[var(--semantic-warning)]/35'
-                : 'bg-[var(--bg-canvas)] text-[var(--text-ink-2)] border-[var(--border-subtle)] hover:bg-[var(--bg-surface-2)]'
-            }`}
-          >
-            {offlineSim ? (
-              <WifiOff className="w-3.5 h-3.5" />
-            ) : (
-              <Wifi className="w-3.5 h-3.5 text-[var(--semantic-success)]" />
-            )}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setDrawerOpen(true)}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] hover:bg-[var(--bg-surface-2)] text-xs font-semibold text-[var(--text-ink)] whitespace-nowrap"
-          >
-            <ListChecks className="w-3.5 h-3.5 text-[var(--brand-text)]" />
-            <span>{t('liveClass.focus.activitiesBtn')}</span>
-          </button>
-        </div>
-      </header>
-
-      {/* Mobile save-state sub-line so 390px screens always show save state cleanly */}
-      <div className="sm:hidden flex items-center justify-between text-xs text-[var(--text-ink-3)] px-1">
-        <span className="font-mono-tabular">{saveIndicatorLabel}</span>
-        <span className="font-mono-tabular">
-          {t('liveClass.drawer.progressSummary', {
-            done: progress.doneRequired,
-            total: progress.totalRequired,
-          })}
-        </span>
-      </div>
-
-      {/* Progress Strip: Step dots + "Kegiatan 3 dari 15" + Time pill */}
-      <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl px-4 py-3 space-y-2.5">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <span className="text-xs sm:text-sm font-semibold text-[var(--text-ink)] font-mono-tabular">
-            {t('liveClass.focus.activityCounter', {
-              current: Math.min(activeIndex + 1, Math.max(1, groups.length)),
-              total: groups.length,
-            })}
-          </span>
-
-          <span
-            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-mono-tabular font-semibold border whitespace-nowrap ${
-              windowInfo.isClosingSoon
-                ? 'bg-[var(--semantic-danger-tint)] text-[var(--semantic-danger)] border-[var(--semantic-danger)]/40'
-                : 'bg-[var(--bg-canvas)] text-[var(--text-ink-2)] border-[var(--border-subtle)]'
-            }`}
-          >
-            <Clock className="w-3.5 h-3.5" />
-            {windowInfo.remainingMs > 0
-              ? t('liveClass.focus.timeRemaining', {
-                  duration: formatRemainingDuration(windowInfo.remainingMs, localeKey),
-                })
-              : t('liveClass.focus.timeEnded')}
-          </span>
-        </div>
-
-        {/* Tappable step dots (no per-activity locking!) */}
-        <ActivityStepDots
-          steps={groups.map((group) => ({
-            id: group.id,
-            title: group.title,
-            done: isActivityDone(group, mergedAnswers, viewedOptionalIds),
-          }))}
-          activeIndex={activeIndex}
-          onSelect={setActiveIndex}
-          navAriaLabel={t('liveClass.drawer.title')}
-          getDotAriaLabel={(index, title) => t('liveClass.focus.dotAria', { index, title })}
-        />
-      </div>
-
+  // Offline / conflict / closing / submitted / draft banners shown above the step card.
+  const bannersNode = (
+    <>
       {/* Banners: Offline, Conflict, Closing soon, Submitted-waiting, Draft recovery, Session expired */}
       {effectiveOffline && !isSubmitted && (
         <div
@@ -1447,155 +1089,148 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({
           </div>
         )}
 
-      {/* One Activity Card at a Time */}
+    </>
+  );
+
+  return (
+    <div className="max-w-3xl mx-auto px-4 sm:px-6 py-4 sm:py-6 space-y-4 overflow-x-hidden">
+      {/* Slim Top Bar (NOT sticky, NOT fixed) */}
+      <LiveFocusHeader
+        leading={
+          <BackButton
+            fallback={{ view: 'course', courseId: course.id, tab: 'jadwal' }}
+            variant="icon"
+          />
+        }
+        kicker={`${course.code} · ${course.title}`}
+        title={session.title}
+        actions={
+          <>
+            <LiveSaveChip label={saveIndicatorLabel} offline={effectiveOffline} />
+            <LiveConnectionButton
+              offline={offlineSim}
+              onClick={() => {
+                const nextOffline = !offlineSim;
+                setOfflineSim(nextOffline);
+                offlineSimRef.current = nextOffline;
+                if (!nextOffline) {
+                  if (autosaverRef.current?.getPending()) {
+                    setSaveState('unsaved');
+                    setSaveMessage(t('liveClass.save.reconnecting'));
+                    void autosaverRef.current.reconnect();
+                  } else {
+                    setSaveState('saved');
+                    setSaveMessage('');
+                  }
+                } else {
+                  setSaveState('offline');
+                  setSaveMessage(t('liveClass.save.offlineStored'));
+                }
+              }}
+            />
+            <LiveActivitiesButton onClick={() => setDrawerOpen(true)} />
+          </>
+        }
+      />
+
+      {/* Mobile save-state sub-line so 390px screens always show save state cleanly */}
+      <div className="sm:hidden flex items-center justify-between text-xs text-[var(--text-ink-3)] px-1">
+        <span className="font-mono-tabular">{saveIndicatorLabel}</span>
+        <span className="font-mono-tabular">
+          {t('liveClass.drawer.progressSummary', {
+            done: progress.doneRequired,
+            total: progress.totalRequired,
+          })}
+        </span>
+      </div>
+
+      {/* One Activity (step) at a time */}
       {currentGroup ? (
-        <article className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl p-4 sm:p-6 space-y-5">
-          <ActivityBody
+        <ActivityStepper
+          steps={groups.map((group) => ({
+            id: group.id,
+            title: group.title,
+            done: isActivityDone(group, mergedAnswers, viewedOptionalIds),
+          }))}
+          activeIndex={activeIndex}
+          onSelectStep={setActiveIndex}
+          counterLabel={t('liveClass.focus.activityCounter', {
+            current: Math.min(activeIndex + 1, Math.max(1, groups.length)),
+            total: groups.length,
+          })}
+          navAriaLabel={t('liveClass.drawer.title')}
+          getDotAriaLabel={(index, title) => t('liveClass.focus.dotAria', { index, title })}
+          headerRight={
+            <LiveTimePill
+              closingSoon={windowInfo.isClosingSoon}
+              label={
+                windowInfo.remainingMs > 0
+                  ? t('liveClass.focus.timeRemaining', {
+                      duration: formatRemainingDuration(windowInfo.remainingMs, localeKey),
+                    })
+                  : t('liveClass.focus.timeEnded')
+              }
+            />
+          }
+          aboveCard={bannersNode}
+          footerLeft={
+            <button
+              type="button"
+              disabled={saveButtonDisabled}
+              onClick={() => void handleManualSave()}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-medium border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] disabled:opacity-45 disabled:cursor-not-allowed whitespace-nowrap shrink-0"
+            >
+              <Save className="w-3.5 h-3.5" />
+              <span>{t('liveClass.focus.saveBtn')}</span>
+            </button>
+          }
+          prevLabel={t('liveClass.focus.prevBtn')}
+          compactPrev
+          nextLabel={t('liveClass.focus.nextBtn')}
+          lastLabel={t('liveClass.focus.finishBtn')}
+          nextDisabled={finishDisabled}
+          onPrev={() => setActiveIndex((idx) => Math.max(0, idx - 1))}
+          onNext={() => {
+            if (isLastActivity) {
+              if (!finishDisabled) setDrawerOpen(true);
+            } else {
+              setActiveIndex((idx) => Math.min(groups.length - 1, idx + 1));
+            }
+          }}
+          footerHint={
+            <>
+              {saveButtonDisabled && saveDisabledReason && (
+                <p className="text-[11px] text-[var(--text-ink-3)]">{saveDisabledReason}</p>
+              )}
+              {finishDisabled &&
+                finishDisabledReason &&
+                finishDisabledReason !== saveDisabledReason && (
+                  <p className="text-[11px] text-[var(--semantic-warning)] font-medium">
+                    {finishDisabledReason}
+                  </p>
+                )}
+            </>
+          }
+        >
+          <LiveActivityCard
             group={currentGroup}
+            allElements={session.elements}
+            answers={mergedAnswers}
+            onAnswerChange={handleAnswerChange}
+            readOnly={isSubmitted || sessionClosed}
             showPlannedTime={showPlannedTime}
             bookReference={bookReference}
-          >
-            {currentGroup.elements.map((element) => {
-              const multi = currentGroup.elements.length > 1;
-              const elementRequired = isElementRequired(element);
-              const foldOpen = isFoldOpenFor(element);
-              const globalIndex = session.elements.findIndex((el) => el.id === element.id);
-
-              return (
-                <section
-                  key={element.id}
-                  data-activity-element={element.id}
-                  className={
-                    multi
-                      ? 'rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/40 p-3.5 sm:p-4 space-y-3'
-                      : 'space-y-3'
-                  }
-                >
-                  {multi && (
-                    <div className="flex flex-wrap items-center gap-2">
-                      <h3 className="text-sm sm:text-base font-semibold text-[var(--text-ink)] break-words">
-                        {element.title}
-                      </h3>
-                      <span
-                        className={`px-2 py-0.5 rounded-full text-[11px] font-semibold ${
-                          elementRequired
-                            ? 'bg-[var(--brand-tint)] text-[var(--brand-text)]'
-                            : 'bg-[var(--bg-surface-2)] text-[var(--text-ink-2)]'
-                        }`}
-                      >
-                        {t(
-                          elementRequired
-                            ? 'liveClass.focus.requiredPill'
-                            : 'liveClass.focus.optionalPill'
-                        )}
-                      </span>
-                    </div>
-                  )}
-
-                  {/* Collapsible fold: "Petunjuk & materi" */}
-                  <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-3">
-                    <button
-                      type="button"
-                      onClick={() => toggleFold(element)}
-                      aria-expanded={foldOpen}
-                      className="w-full flex items-center justify-between gap-2 text-left text-xs sm:text-sm font-semibold text-[var(--text-ink)]"
-                    >
-                      <span>{t('liveClass.focus.instructionsFold')}</span>
-                      {foldOpen ? (
-                        <ChevronUp className="w-4 h-4 text-[var(--text-ink-3)] shrink-0" />
-                      ) : (
-                        <ChevronDown className="w-4 h-4 text-[var(--text-ink-3)] shrink-0" />
-                      )}
-                    </button>
-
-                    {foldOpen && <FocusFoldMaterials element={element} showSubtitles />}
-                  </div>
-
-                  {/* Answer area below */}
-                  {elementRequired ? (
-                    <div className="space-y-2">
-                      <ActivityElementRenderer
-                        element={element}
-                        index={globalIndex >= 0 ? globalIndex : activeIndex}
-                        value={mergedAnswers[element.id]}
-                        onChange={(val) => handleAnswerChange(element.id, val)}
-                        readOnly={isSubmitted || sessionClosed}
-                        showResults={false}
-                        focusMode
-                        activityShowIndonesianSubtitle
-                      />
-                    </div>
-                  ) : (
-                    <p className="text-xs text-[var(--text-ink-3)] bg-[var(--bg-canvas)] border border-[var(--border-subtle)] rounded-xl px-3.5 py-2.5">
-                      {t('liveClass.focus.materialOnlyNote')}
-                    </p>
-                  )}
-                </section>
-              );
-            })}
-          </ActivityBody>
-
-          {/* Action row at end of card: ONE LINE on mobile 390px */}
-          <div className="pt-3 border-t border-[var(--border-subtle)] space-y-1.5">
-            <div className="flex items-center justify-between gap-2">
-              <button
-                type="button"
-                disabled={saveButtonDisabled}
-                onClick={() => void handleManualSave()}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-medium border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] disabled:opacity-45 disabled:cursor-not-allowed whitespace-nowrap shrink-0"
-              >
-                <Save className="w-3.5 h-3.5" />
-                <span>{t('liveClass.focus.saveBtn')}</span>
-              </button>
-
-              <div className="flex items-center gap-2 shrink-0">
-                {activeIndex > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => setActiveIndex((idx) => Math.max(0, idx - 1))}
-                    aria-label={t('liveClass.focus.prevBtn')}
-                    className="inline-flex items-center justify-center px-2.5 py-2 rounded-xl text-xs sm:text-sm font-medium border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-ink-2)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] whitespace-nowrap"
-                  >
-                    <ArrowLeft className="w-4 h-4" />
-                  </button>
-                )}
-
-                <button
-                  type="button"
-                  disabled={finishDisabled}
-                  onClick={() => {
-                    if (isLastActivity) {
-                      if (!finishDisabled) setDrawerOpen(true);
-                    } else {
-                      setActiveIndex((idx) => Math.min(groups.length - 1, idx + 1));
-                    }
-                  }}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold bg-[var(--brand-action)] hover:bg-[var(--brand-action-hover)] text-white disabled:opacity-45 disabled:cursor-not-allowed whitespace-nowrap"
-                >
-                  <span>
-                    {t(isLastActivity ? 'liveClass.focus.finishBtn' : 'liveClass.focus.nextBtn')}
-                  </span>
-                  <ArrowRight className="w-4 h-4" />
-                </button>
-              </div>
-            </div>
-
-            {saveButtonDisabled && saveDisabledReason && (
-              <p className="text-[11px] text-[var(--text-ink-3)]">{saveDisabledReason}</p>
-            )}
-            {finishDisabled &&
-              finishDisabledReason &&
-              finishDisabledReason !== saveDisabledReason && (
-                <p className="text-[11px] text-[var(--semantic-warning)] font-medium">
-                  {finishDisabledReason}
-                </p>
-              )}
-          </div>
-        </article>
+            foldOpenById={foldOpenById}
+            onToggleFold={toggleFold}
+          />
+        </ActivityStepper>
       ) : (
-        <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl p-8 text-center text-sm text-[var(--text-ink-3)]">
-          {t('liveClass.lecturer.activitiesEmpty')}
-        </div>
+        <>
+          {bannersNode}
+          <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl p-8 text-center text-sm text-[var(--text-ink-3)]">
+            {t('liveClass.lecturer.activitiesEmpty')}
+          </div>
+        </>
       )}
 
       {/* Kegiatan Drawer (Right side, full width on phone) */}

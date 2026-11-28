@@ -97,6 +97,9 @@ import {
 } from '../shared/activityBuilder';
 import type { LegacyActivityMode } from '../shared/activities';
 import { ActivityElementRenderer, ELEMENT_TYPE_LABEL_KEYS } from './ActivityElementRenderer';
+import { LessonReader } from './activities/LessonReader';
+import { LiveStudentPreview } from './live/LiveStudentPreview';
+import { computeLiveSessionWindow } from '../shared/liveClassHelpers';
 import { isSafeHttpUrl } from '../utils/formatters';
 import { AnimatedModal, PANE_SPRING } from './motion';
 import { BackButton } from './ui/BackButton';
@@ -1741,6 +1744,18 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
       return next;
     });
 
+  // Preview must be exactly what students see: the real student components, not a lookalike.
+  const studentPreviewActive =
+    previewMode && supportsActivities && (targetType === 'lesson' ? Boolean(lesson) : true);
+  const previewClassMinutes = (() => {
+    if (targetType !== 'live_class' || !liveSession) return undefined;
+    const win = computeLiveSessionWindow(liveSession, new Date(), 'en');
+    if (!win.startsAt || !win.endsAt) return undefined;
+    const minutes = Math.round((win.endsAt.getTime() - win.startsAt.getTime()) / 60_000);
+    // Seeded demo classes have no real end time; only show a pill for a believable class length.
+    return minutes >= 5 && minutes <= 480 ? minutes : undefined;
+  })();
+
   const canvasWidthClass =
     viewport === 'mobile'
       ? 'w-[390px] max-w-full'
@@ -2343,6 +2358,61 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
           </WorkspacePanel>
         }
         main={
+          studentPreviewActive ? (
+            <div
+              data-builder-student-preview=""
+              className="flex-1 min-w-0 overflow-y-auto px-2 sm:px-4 py-4 bg-[var(--bg-canvas)] relative"
+            >
+              {viewport !== 'desktop' && (
+                <div className="mb-3 flex justify-center">
+                  <span className="inline-flex items-center gap-1.5 text-[11px] font-mono-tabular font-medium text-[var(--text-ink-3)]">
+                    {viewport === 'mobile' ? (
+                      <>
+                        <Smartphone className="w-3.5 h-3.5 text-[var(--brand-text)]" />
+                        {t('builder.viewport.mobileBanner')}
+                      </>
+                    ) : (
+                      <>
+                        <Tablet className="w-3.5 h-3.5 text-[var(--brand-text)]" />
+                        {t('builder.viewport.tabletBanner')}
+                      </>
+                    )}
+                  </span>
+                </div>
+              )}
+              <div className={`mx-auto transition-[width,max-width] duration-200 ease-out ${canvasWidthClass}`}>
+                {targetType === 'lesson' && lesson ? (
+                  <LessonReader
+                    preview
+                    role="mahasiswa"
+                    lesson={{
+                      id: lesson.id,
+                      title: currentTitle,
+                      week: lesson.week,
+                      topic: lesson.topic,
+                      duration: lesson.duration,
+                      elements: workingDoc.elements,
+                      activities: workingDoc.activities,
+                      attachments: lesson.attachments ?? [],
+                      contentBlocks: lesson.contentBlocks ?? [],
+                      slides: lesson.slides,
+                      completed: false,
+                      studentsCompletedCount: 0,
+                    }}
+                    onToggleComplete={() => undefined}
+                  />
+                ) : (
+                  <LiveStudentPreview
+                    courseLabel={course ? `${course.code} · ${course.title}` : ''}
+                    title={currentTitle}
+                    elements={workingDoc.elements}
+                    activities={workingDoc.activities}
+                    classMinutes={previewClassMinutes}
+                  />
+                )}
+              </div>
+            </div>
+          ) : (
           <div
             onClick={() => {
               if (!previewMode) {
@@ -3013,6 +3083,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
               </div>
             </div>
           </div>
+          )
         }
         rightPanel={({ isDrawer, close }) => (
           <WorkspacePanel>

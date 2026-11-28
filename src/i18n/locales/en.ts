@@ -3404,6 +3404,8 @@ export const en = {
   'lesson.page.notFoundTitle': 'Lesson not found',
   'lesson.page.notFoundDescription': 'This lesson may have been removed, or you may not have access to it.',
   'lesson.page.backToMaterials': 'Back to materials',
+  'liveClass.preview.submitDisabled': 'Preview only: submitting is disabled.',
+  'liveClass.preview.saveDisabled': 'Preview only: answers are not saved.',
 } as const;
 
 export type PluralCategory = 'zero' | 'one' | 'two' | 'few' | 'many' | 'other';
