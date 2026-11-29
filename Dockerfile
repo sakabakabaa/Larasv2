@@ -17,6 +17,7 @@ WORKDIR /app
 # The server runs through tsx (a dev dependency), so the full install is copied, not a pruned one.
 COPY --from=build /app/node_modules ./node_modules
 COPY package.json tsconfig.json server.ts ./
+COPY scripts ./scripts
 COPY server ./server
 COPY src ./src
 COPY drizzle ./drizzle
