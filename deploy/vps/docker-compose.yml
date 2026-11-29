@@ -1,0 +1,92 @@
+# Laras v2: dedicated stack (own Postgres, own Storage API, own keys). Nothing is shared with the
+# MangaFlow Supabase or any other app on this host. Only the app joins Traefik's routing.
+name: laras-v2
+
+services:
+  db:
+    image: supabase/postgres:17.6.1.136
+    restart: unless-stopped
+    environment:
+      POSTGRES_PASSWORD: ${DB_ADMIN_PASSWORD}
+      POSTGRES_DB: postgres
+    volumes:
+      - ./volumes/db:/var/lib/postgresql/data
+    networks: [internal]
+    mem_limit: 1g
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres", "-h", "localhost"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    logging: &logging
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+
+  storage:
+    image: supabase/storage-api:v1.60.4
+    restart: unless-stopped
+    depends_on:
+      db: { condition: service_healthy }
+    environment:
+      ANON_KEY: ${STORAGE_ANON_KEY}
+      SERVICE_KEY: ${STORAGE_SERVICE_ROLE_KEY}
+      AUTH_JWT_SECRET: ${STORAGE_JWT_SECRET}
+      DATABASE_URL: postgres://supabase_storage_admin:${DB_ADMIN_PASSWORD}@db:5432/postgres
+      POSTGREST_URL: http://localhost:3000
+      TENANT_ID: laras-v2
+      REGION: local
+      GLOBAL_S3_BUCKET: local
+      STORAGE_BACKEND: file
+      FILE_STORAGE_BACKEND_PATH: /var/lib/storage
+      FILE_SIZE_LIMIT: "52428800"
+      ENABLE_IMAGE_TRANSFORMATION: "false"
+      REQUEST_ALLOW_X_FORWARDED_PATH: "true"
+    volumes:
+      - ./volumes/storage:/var/lib/storage
+    networks: [internal]
+    mem_limit: 512m
+    logging: *logging
+
+  # Storage API serves at the root; the Supabase client calls /storage/v1/*, so this tiny proxy
+  # strips that prefix (same job the Supabase gateway does in the full stack).
+  gateway:
+    image: nginx:stable-alpine
+    restart: unless-stopped
+    depends_on:
+      storage: { condition: service_started }
+    volumes:
+      - ./gateway.conf:/etc/nginx/conf.d/default.conf:ro
+    networks: [internal]
+    mem_limit: 64m
+    logging: *logging
+
+  app:
+    build:
+      context: ./src
+    image: laras-v2-app:${APP_TAG:-latest}
+    restart: unless-stopped
+    depends_on:
+      db: { condition: service_healthy }
+      gateway: { condition: service_started }
+    env_file: .env.app
+    networks: [internal, edge]
+    mem_limit: 1g
+    stop_grace_period: 35s
+    labels:
+      traefik.enable: "true"
+      traefik.docker.network: laras-v2-edge
+      traefik.http.routers.laras-v2.rule: Host(`v2.laraslernen.com`)
+      traefik.http.routers.laras-v2.entrypoints: websecure
+      traefik.http.routers.laras-v2.tls: "true"
+      traefik.http.routers.laras-v2.tls.certresolver: letsencrypt
+      traefik.http.services.laras-v2.loadbalancer.server.port: "3000"
+      traefik.http.services.laras-v2.loadbalancer.healthcheck.path: /api/health
+      traefik.http.services.laras-v2.loadbalancer.healthcheck.interval: 15s
+    logging: *logging
+
+networks:
+  internal:
+    name: laras-v2-internal
+    internal: true
+  edge:
+    name: laras-v2-edge
