@@ -9,6 +9,12 @@ import type {
   Submission,
 } from '../types/lms';
 import { t } from '../i18n/store';
+import {
+  filterBySection,
+  sortParticipants,
+  type PenilaianSortKey,
+  type SectionSelection,
+} from './penilaianSort';
 
 /**
  * Deterministic 64-bit FNV-1a hex hash that runs identically on Node and browsers
@@ -689,7 +695,14 @@ export type GradingQueueFilter =
   | 'late'
   | 'not_submitted';
 
-export type GradingQueueSort = 'name' | 'grade' | 'newest';
+/** Legacy keys ('name', 'grade', 'newest') are kept; new code uses PenilaianSortKey values. */
+export type GradingQueueSort = 'name' | 'grade' | 'newest' | PenilaianSortKey;
+
+const LEGACY_SORT_KEYS: Record<'name' | 'grade' | 'newest', PenilaianSortKey> = {
+  name: 'name-asc',
+  grade: 'score-desc',
+  newest: 'newest',
+};
 
 export interface AssignmentParticipantRow {
   student: StudentProfile;
@@ -769,10 +782,16 @@ export function filterAndSortParticipants(
     filter: GradingQueueFilter;
     search: string;
     sort: GradingQueueSort;
+    /** Class filter: 'all' (default), 'unassigned' or a class id. */
+    section?: SectionSelection;
   }
 ): AssignmentParticipantRow[] {
   const query = options.search.trim().toLowerCase();
-  const filtered = rows.filter((row) => {
+  const inSection = filterBySection(
+    rows.map((row) => ({ row, sectionId: row.student.sectionId ?? null })),
+    options.section ?? 'all'
+  ).map((item) => item.row);
+  const filtered = inSection.filter((row) => {
     if (query) {
       const matchName = row.student.name.toLowerCase().includes(query);
       const matchNim = (row.student.nim ?? '').toLowerCase().includes(query);
@@ -800,23 +819,18 @@ export function filterAndSortParticipants(
     }
   });
 
-  const sorted = [...filtered];
-  sorted.sort((a, b) => {
-    if (options.sort === 'grade') {
-      const sa = a.effectiveScore ?? -1;
-      const sb = b.effectiveScore ?? -1;
-      if (sb !== sa) return sb - sa;
-      return a.student.name.localeCompare(b.student.name);
-    }
-    if (options.sort === 'newest') {
-      if (b.submittedTimestamp !== a.submittedTimestamp) {
-        return b.submittedTimestamp - a.submittedTimestamp;
-      }
-      return a.student.name.localeCompare(b.student.name);
-    }
-    return a.student.name.localeCompare(b.student.name);
-  });
-  return sorted;
+  const key: PenilaianSortKey =
+    options.sort === 'name' || options.sort === 'grade' || options.sort === 'newest'
+      ? LEGACY_SORT_KEYS[options.sort]
+      : options.sort;
+  const sortable = filtered.map((row) => ({
+    row,
+    name: row.student.name,
+    nim: row.student.nim,
+    score: row.effectiveScore,
+    submittedAt: row.submittedTimestamp > 0 ? row.submittedTimestamp : null,
+  }));
+  return sortParticipants(sortable, key).map((item) => item.row);
 }
 
 export interface WorkspaceSummaryCounts {

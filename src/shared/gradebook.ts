@@ -13,6 +13,7 @@ import type {
   StudentProfile,
   Submission,
 } from '../types/lms';
+import { filterBySection, type SectionSelection } from './penilaianSort';
 
 // ==========================================
 // 1. INDONESIAN UNIVERSITY GRADING SCALE (UPI / DIKTI 9-TIER)
@@ -885,11 +886,27 @@ export function formatGradebookCsv(
     scope: GradebookCsvScope;
     delimiter?: ',' | ';';
     includeBom?: boolean;
+    /**
+     * Class to export: 'all' (default), 'unassigned' or a class id. When exporting
+     * all students of a course that has classes, a `Class` column is added.
+     */
+    section?: SectionSelection;
   }
 ): string {
   const delimiter = options.delimiter ?? ',';
   const includeBom = options.includeBom ?? true;
+  const section = options.section ?? 'all';
+  const sourceRows =
+    section === 'all'
+      ? ledger.rows
+      : filterBySection(
+          ledger.rows.map((row) => ({ row, sectionId: row.student.sectionId ?? null })),
+          section
+        ).map((item) => item.row);
+  const includeClassColumn =
+    section === 'all' && ledger.rows.some((row) => Boolean(row.student.sectionId));
   const headers: string[] = ['NIM', 'Nama Mahasiswa'];
+  if (includeClassColumn) headers.push('Class');
 
   const detailCols = options.scope === 'detailed' ? ledger.columns : [];
   for (const col of detailCols) {
@@ -908,11 +925,12 @@ export function formatGradebookCsv(
     headers.map((h) => sanitizeCsvCell(h, delimiter)).join(delimiter),
   ];
 
-  for (const row of ledger.rows) {
+  for (const row of sourceRows) {
     const cells: Array<string | number | null> = [
       row.student.nim || row.student.id,
       row.student.name,
     ];
+    if (includeClassColumn) cells.push(row.student.sectionName ?? '');
 
     for (const col of detailCols) {
       const cell = row.cellsByColumnId[col.id];

@@ -85,6 +85,9 @@ import * as batchPreGradingService from './server/batchPreGradingService.ts';
 import * as gradingContextMatrixRepo from './server/repositories/gradingContextMatrixRepo.ts';
 import * as gradingContextService from './server/gradingContextService.ts';
 import * as enrollmentsRepo from './server/repositories/enrollmentsRepo.ts';
+import * as courseSectionsRepo from './server/repositories/courseSectionsRepo.ts';
+import { NIM_REGEX } from './server/rosterLogic.ts';
+import { normalizeSectionName, SECTION_NAME_MAX, SECTIONS_PER_COURSE_MAX } from './src/shared/courseSections.ts';
 import * as assignmentsRepo from './server/repositories/assignmentsRepo.ts';
 import * as submissionsRepo from './server/repositories/submissionsRepo.ts';
 import * as gradesRepo from './server/repositories/gradesRepo.ts';
@@ -1391,7 +1394,10 @@ app.get('/api/workspace', requireAuth, async (req: AuthedRequest, res, next) => 
         courseIds,
         user.role === 'mahasiswa' ? { studentId: user.id } : undefined
       ),
-      enrollmentsRepo.listAttendanceForCourses(courseIds),
+      enrollmentsRepo.listAttendanceForCourses(
+        courseIds,
+        user.role === 'mahasiswa' ? { forStudentId: user.id } : undefined
+      ),
       filesRepo.listFilesForCourses(
         courseIds,
         user.role === 'dosen' ? { includeTrashed: true } : undefined
@@ -1432,6 +1438,15 @@ app.get('/api/workspace', requireAuth, async (req: AuthedRequest, res, next) => 
       user.role === 'dosen'
         ? await assignmentsRepo.listRemindersForAssignments(assignments.map((a) => a.id))
         : {};
+
+    // Lecturer-only class data (never sent to students).
+    const [courseSectionsByCourse, studentSectionsByCourse] =
+      user.role === 'dosen'
+        ? await Promise.all([
+            courseSectionsRepo.listSectionsForCourses(courseIds),
+            courseSectionsRepo.listSectionAssignmentsForCourses(courseIds),
+          ])
+        : [null, null];
 
     const students = enrolledStudents
       .filter((u) => u.role === 'mahasiswa')
@@ -1489,6 +1504,13 @@ app.get('/api/workspace', requireAuth, async (req: AuthedRequest, res, next) => 
       gradebookEntries,
       students,
       remindedKeys,
+      ...(courseSectionsByCourse && studentSectionsByCourse
+        ? {
+            // courseId -> [{ id, name, sortOrder }]; courseId -> studentId -> { sectionId, sectionName }
+            courseSections: courseSectionsByCourse,
+            studentSections: studentSectionsByCourse,
+          }
+        : {}),
     });
   } catch (err) {
     next(err);
@@ -1576,12 +1598,340 @@ app.get('/api/courses/:courseId/students', requireAuth, requireDosen, async (req
     const check = await assertLecturerOwnsCourse(req.authUser!, courseId);
     if (!check.ok) return res.status(check.status).json({ error: check.error });
 
-    const enrolledStudents = await enrollmentsRepo.listStudentsForCourses([courseId]);
+    const [enrolledStudents, sectionByStudent] = await Promise.all([
+      enrollmentsRepo.listStudentsForCourses([courseId]),
+      courseSectionsRepo.listSectionAssignmentsForCourse(courseId),
+    ]);
     res.json({
       students: enrolledStudents
         .filter((u) => u.role === 'mahasiswa')
-        .map(usersRepo.sanitizeUser),
+        .map((u) => ({
+          ...usersRepo.sanitizeUser(u),
+          sectionId: sectionByStudent.get(u.id)?.sectionId ?? null,
+          sectionName: sectionByStudent.get(u.id)?.sectionName ?? null,
+        })),
     });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// ==========================================
+// 3b. CLASS SECTIONS (A/B) AND ROSTER MEMBERSHIP
+// Access: admin, or the lecturer who owns the course. Students are always rejected.
+// Class names are lecturer/admin data and are never part of any student-facing response.
+// ==========================================
+async function resolveOptionalCourseSectionId(
+  courseId: string,
+  raw: unknown
+): Promise<{ ok: true; sectionId: string | null } | { ok: false; status: number; error: string }> {
+  if (raw === undefined || raw === null || raw === '') return { ok: true, sectionId: null };
+  if (typeof raw !== 'string' || raw.length > 128) {
+    return { ok: false, status: 400, error: 'sectionId must be a string or null.' };
+  }
+  const section = await courseSectionsRepo.findSectionById(raw);
+  if (!section || section.courseId !== courseId) {
+    return { ok: false, status: 400, error: 'sectionId does not belong to this course.' };
+  }
+  return { ok: true, sectionId: section.id };
+}
+
+function sectionAuditActorRole(user: usersRepo.ServerUser): 'admin' | 'dosen' {
+  return user.role === 'admin' ? 'admin' : 'dosen';
+}
+
+const SECTION_NAME_RULES_MESSAGE = `Class name must be 1-${SECTION_NAME_MAX} characters: letters, digits, spaces, dashes or underscores.`;
+
+app.get('/api/courses/:courseId/sections', requireAuth, async (req: AuthedRequest, res, next) => {
+  try {
+    const courseId = String(req.params.courseId);
+    const check = await assertCourseLecturerOrAdmin(req.authUser!, courseId);
+    if (!check.ok) return res.status(check.status).json({ error: check.error });
+    res.json(await courseSectionsRepo.listSectionsWithCounts(courseId));
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.post('/api/courses/:courseId/sections', requireAuth, async (req: AuthedRequest, res, next) => {
+  try {
+    const user = req.authUser!;
+    const courseId = String(req.params.courseId);
+    const check = await assertCourseLecturerOrAdmin(user, courseId);
+    if (!check.ok) return res.status(check.status).json({ error: check.error });
+    if (!isPlainObject(req.body)) {
+      return res.status(400).json({ error: 'Request body must be a JSON object.' });
+    }
+    const name = normalizeSectionName(req.body.name);
+    if (!name) return res.status(400).json({ error: SECTION_NAME_RULES_MESSAGE, code: 'invalid_name' });
+
+    const result = await courseSectionsRepo.createSection(courseId, name);
+    if (!result.ok) {
+      if (result.code === 'duplicate') {
+        return res.status(409).json({ error: 'A class with this name already exists.', code: 'duplicate_name' });
+      }
+      if (result.code === 'cap_reached') {
+        return res.status(409).json({
+          error: `A course can have at most ${SECTIONS_PER_COURSE_MAX} classes.`,
+          code: 'section_limit',
+        });
+      }
+      return res.status(400).json({ error: SECTION_NAME_RULES_MESSAGE, code: 'invalid_name' });
+    }
+    await auditRepo.appendAudit({
+      category: 'roster',
+      actorId: user.id,
+      actorName: user.name,
+      actorRole: sectionAuditActorRole(user),
+      action: 'Created Class Section',
+      target: result.section.name,
+      targetId: result.section.id,
+      courseId,
+      details: `Created class "${result.section.name}".`,
+    });
+    const listing = await courseSectionsRepo.listSectionsWithCounts(courseId);
+    res.status(201).json({
+      section: listing.sections.find((x) => x.id === result.section.id) ?? {
+        id: result.section.id,
+        name: result.section.name,
+        sortOrder: result.section.sortOrder,
+        studentCount: 0,
+      },
+      ...listing,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.patch('/api/courses/:courseId/sections/:sectionId', requireAuth, async (req: AuthedRequest, res, next) => {
+  try {
+    const user = req.authUser!;
+    const courseId = String(req.params.courseId);
+    const sectionId = String(req.params.sectionId);
+    const check = await assertCourseLecturerOrAdmin(user, courseId);
+    if (!check.ok) return res.status(check.status).json({ error: check.error });
+    if (!isPlainObject(req.body)) {
+      return res.status(400).json({ error: 'Request body must be a JSON object.' });
+    }
+    const name = normalizeSectionName(req.body.name);
+    if (!name) return res.status(400).json({ error: SECTION_NAME_RULES_MESSAGE, code: 'invalid_name' });
+
+    const result = await courseSectionsRepo.renameSection(courseId, sectionId, name);
+    if (!result.ok) {
+      if (result.code === 'not_found') return res.status(404).json({ error: 'Class not found.' });
+      if (result.code === 'duplicate') {
+        return res.status(409).json({ error: 'A class with this name already exists.', code: 'duplicate_name' });
+      }
+      return res.status(400).json({ error: SECTION_NAME_RULES_MESSAGE, code: 'invalid_name' });
+    }
+    await auditRepo.appendAudit({
+      category: 'roster',
+      actorId: user.id,
+      actorName: user.name,
+      actorRole: sectionAuditActorRole(user),
+      action: 'Renamed Class Section',
+      target: result.section.name,
+      targetId: result.section.id,
+      courseId,
+      details: `Renamed class "${result.previousName}" to "${result.section.name}".`,
+    });
+    const listing = await courseSectionsRepo.listSectionsWithCounts(courseId);
+    res.json({
+      section: listing.sections.find((x) => x.id === result.section.id),
+      ...listing,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.delete('/api/courses/:courseId/sections/:sectionId', requireAuth, async (req: AuthedRequest, res, next) => {
+  try {
+    const user = req.authUser!;
+    const courseId = String(req.params.courseId);
+    const sectionId = String(req.params.sectionId);
+    const check = await assertCourseLecturerOrAdmin(user, courseId);
+    if (!check.ok) return res.status(check.status).json({ error: check.error });
+
+    const result = await courseSectionsRepo.deleteSectionIfEmpty(courseId, sectionId);
+    if (!result.ok) {
+      if (result.code === 'not_found') return res.status(404).json({ error: 'Class not found.' });
+      if (result.code === 'not_empty') {
+        return res.status(409).json({
+          error: 'Move the students out of this class before removing it.',
+          code: 'section_not_empty',
+          studentCount: result.studentCount,
+        });
+      }
+      return res.status(409).json({
+        error: 'Attendance or live sessions are tied to this class, so it cannot be removed.',
+        code: 'section_in_use',
+      });
+    }
+    await auditRepo.appendAudit({
+      category: 'roster',
+      actorId: user.id,
+      actorName: user.name,
+      actorRole: sectionAuditActorRole(user),
+      action: 'Deleted Class Section',
+      target: result.section.name,
+      targetId: result.section.id,
+      courseId,
+      details: `Deleted empty class "${result.section.name}".`,
+    });
+    res.json({ ok: true, ...(await courseSectionsRepo.listSectionsWithCounts(courseId)) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.put('/api/courses/:courseId/students/section', requireAuth, async (req: AuthedRequest, res, next) => {
+  try {
+    const user = req.authUser!;
+    const courseId = String(req.params.courseId);
+    const check = await assertCourseLecturerOrAdmin(user, courseId);
+    if (!check.ok) return res.status(check.status).json({ error: check.error });
+    if (!isPlainObject(req.body)) {
+      return res.status(400).json({ error: 'Request body must be a JSON object.' });
+    }
+    const { studentIds, sectionId } = req.body as { studentIds?: unknown; sectionId?: unknown };
+    if (
+      !Array.isArray(studentIds) ||
+      studentIds.length === 0 ||
+      studentIds.length > 200 ||
+      studentIds.some((id) => typeof id !== 'string' || id.trim().length === 0 || id.length > 128)
+    ) {
+      return res.status(400).json({ error: 'studentIds must be an array of 1 to 200 student ids.' });
+    }
+    if (sectionId !== null && (typeof sectionId !== 'string' || sectionId.trim().length === 0 || sectionId.length > 128)) {
+      return res.status(400).json({ error: 'sectionId must be a class id or null (Unassigned).' });
+    }
+
+    const result = await courseSectionsRepo.assignStudentsToSection(
+      courseId,
+      (studentIds as string[]).map((id) => id.trim()),
+      sectionId as string | null
+    );
+    if (!result.ok) {
+      if (result.code === 'section_not_found') {
+        return res.status(404).json({ error: 'Class not found in this course.' });
+      }
+      return res.status(400).json({
+        code: 'not_enrolled',
+        error: 'Only students actively enrolled in this course can be moved.',
+        invalidStudentIds: result.invalidStudentIds,
+      });
+    }
+    await auditRepo.appendAudit({
+      category: 'roster',
+      actorId: user.id,
+      actorName: user.name,
+      actorRole: sectionAuditActorRole(user),
+      action: 'Assigned Students To Class',
+      target: result.section ? result.section.name : 'Unassigned',
+      targetId: result.section ? result.section.id : null,
+      courseId,
+      details: `Moved ${result.updated} student(s) to ${result.section ? `class "${result.section.name}"` : 'Unassigned'}.`,
+    });
+    res.json({
+      updated: result.updated,
+      sectionId: result.section ? result.section.id : null,
+      ...(await courseSectionsRepo.listSectionsWithCounts(courseId)),
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.post('/api/courses/:courseId/students', requireAuth, async (req: AuthedRequest, res, next) => {
+  try {
+    const user = req.authUser!;
+    const courseId = String(req.params.courseId);
+    const check = await assertCourseLecturerOrAdmin(user, courseId);
+    if (!check.ok) return res.status(check.status).json({ error: check.error });
+    if (!isPlainObject(req.body)) {
+      return res.status(400).json({ error: 'Request body must be a JSON object.' });
+    }
+    const { nim: rawNim, sectionId: rawSectionId } = req.body as { nim?: unknown; sectionId?: unknown };
+    const nim = typeof rawNim === 'string' ? rawNim.trim() : '';
+    if (!nim || !NIM_REGEX.test(nim)) {
+      return res.status(400).json({ error: 'A valid NIM is required.', code: 'invalid_nim' });
+    }
+    const sectionCheck = await resolveOptionalCourseSectionId(courseId, rawSectionId);
+    if (!sectionCheck.ok) return res.status(sectionCheck.status).json({ error: sectionCheck.error });
+
+    const result = await courseSectionsRepo.enrollStudentByNim({
+      courseId,
+      nim,
+      sectionId: sectionCheck.sectionId,
+    });
+    if (!result.ok) {
+      if (result.code === 'no_account') {
+        return res.status(404).json({
+          error: 'No student account exists for this NIM. Ask an administrator to activate it first.',
+          code: 'no_account',
+        });
+      }
+      return res.status(400).json({ error: 'sectionId does not belong to this course.' });
+    }
+
+    const [studentUser, assignments] = await Promise.all([
+      usersRepo.findUserById(result.studentId),
+      courseSectionsRepo.listSectionAssignmentsForCourse(courseId),
+    ]);
+    if (result.status !== 'already_enrolled' || sectionCheck.sectionId) {
+      await auditRepo.appendAudit({
+        category: 'roster',
+        actorId: user.id,
+        actorName: user.name,
+        actorRole: sectionAuditActorRole(user),
+        action: result.status === 'reactivated' ? 'Re-added Student To Course' : 'Added Student To Course',
+        target: `${result.studentName} (${nim})`,
+        targetId: result.studentId,
+        courseId,
+        details: `Enrolled existing student by NIM${assignments.get(result.studentId) ? ` in class "${assignments.get(result.studentId)!.sectionName}"` : ''}.`,
+      });
+    }
+    res.status(result.status === 'already_enrolled' ? 200 : 201).json({
+      status: result.status,
+      student: studentUser
+        ? {
+            ...usersRepo.sanitizeUser(studentUser),
+            sectionId: assignments.get(result.studentId)?.sectionId ?? null,
+            sectionName: assignments.get(result.studentId)?.sectionName ?? null,
+          }
+        : null,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.delete('/api/courses/:courseId/students/:studentId', requireAuth, async (req: AuthedRequest, res, next) => {
+  try {
+    const user = req.authUser!;
+    const courseId = String(req.params.courseId);
+    const studentId = String(req.params.studentId);
+    const check = await assertCourseLecturerOrAdmin(user, courseId);
+    if (!check.ok) return res.status(check.status).json({ error: check.error });
+
+    const result = await courseSectionsRepo.dropStudentFromCourse(courseId, studentId);
+    if (!result.ok) {
+      return res.status(404).json({ error: 'Student is not actively enrolled in this course.' });
+    }
+    await auditRepo.appendAudit({
+      category: 'roster',
+      actorId: user.id,
+      actorName: user.name,
+      actorRole: sectionAuditActorRole(user),
+      action: 'Dropped Student From Course',
+      target: result.studentName,
+      targetId: studentId,
+      courseId,
+      details: 'Enrollment set to dropped; the student can be added again by NIM.',
+    });
+    res.json({ ok: true, studentId, status: 'dropped' });
   } catch (err) {
     next(err);
   }
@@ -2511,14 +2861,21 @@ app.post('/api/courses/:courseId/attendance', requireAuth, requireDosen, async (
     const check = await assertLecturerOwnsCourse(req.authUser!, courseId);
     if (!check.ok) return res.status(check.status).json({ error: check.error });
 
-    const { title, date } = req.body as { title?: string; date?: string };
+    const { title, date, sectionId: rawSectionId } = (req.body ?? {}) as {
+      title?: string;
+      date?: string;
+      sectionId?: unknown;
+    };
     if (!title?.trim() || !date?.trim()) {
       return res.status(400).json({ error: 'Attendance title and date are required.' });
     }
+    const sectionCheck = await resolveOptionalCourseSectionId(courseId, rawSectionId);
+    if (!sectionCheck.ok) return res.status(sectionCheck.status).json({ error: sectionCheck.error });
     const session = await enrollmentsRepo.createAttendanceSessionRecord({
       courseId,
       title: title.trim(),
       date: date.trim(),
+      sectionId: sectionCheck.sectionId,
     });
     res.status(201).json({ session });
   } catch (err) {
@@ -2559,15 +2916,18 @@ app.post('/api/courses/:courseId/live-sessions', requireAuth, requireDosen, asyn
     if (!isPlainObject(body)) {
       return res.status(400).json({ error: 'Request body must be a JSON object.' });
     }
-    const { title, scheduledDate, startTime, rpsWeek, durationMinutes } = body as {
+    const { title, scheduledDate, startTime, rpsWeek, durationMinutes, sectionId: rawSectionId } = body as {
       title?: unknown;
       scheduledDate?: unknown;
       startTime?: unknown;
       rpsWeek?: unknown;
       durationMinutes?: unknown;
+      sectionId?: unknown;
     };
     const titleCheck = validateStringField(title, 'title', { required: false, maxLen: 200 });
     if (!titleCheck.ok) return res.status(400).json({ error: titleCheck.error });
+    const liveSectionCheck = await resolveOptionalCourseSectionId(courseId, rawSectionId);
+    if (!liveSectionCheck.ok) return res.status(liveSectionCheck.status).json({ error: liveSectionCheck.error });
     const dateCheck = validateStringField(scheduledDate, 'scheduledDate', { required: true, maxLen: 40 });
     if (!dateCheck.ok) return res.status(400).json({ error: 'scheduledDate is required and must be a valid YYYY-MM-DD date.' });
     const timeCheck = validateStringField(startTime, 'startTime', { required: false, maxLen: 40 });
@@ -2610,6 +2970,7 @@ app.post('/api/courses/:courseId/live-sessions', requireAuth, requireDosen, asyn
       startTime: finalTime,
       rpsWeek: parsedRpsWeek,
       durationMinutes: parsedDuration,
+      sectionId: liveSectionCheck.sectionId,
     });
     res.status(201).json({ session });
   } catch (err) {
@@ -3056,6 +3417,19 @@ app.get('/api/live-sessions/:sessionId', requireAuth, async (req: AuthedRequest,
       : await assertLecturerOwnsCourse(req.authUser!, rawSess.courseId);
     if (!check.ok) return res.status(check.status).json({ error: check.error });
 
+    if (isStudent && rawSess.sectionId) {
+      const ownSectionId = await courseSectionsRepo.getActiveStudentSectionId(
+        rawSess.courseId,
+        req.authUser!.id
+      );
+      if (ownSectionId !== rawSess.sectionId) {
+        return res.status(403).json({
+          code: 'wrong_section',
+          error: 'Sesi ini hanya untuk kelas lain.',
+        });
+      }
+    }
+
     const session = await liveSessionsRepo.getLiveSessionByIdFormatted(
       sessionId,
       isStudent ? { studentId: req.authUser!.id } : undefined
@@ -3064,7 +3438,8 @@ app.get('/api/live-sessions/:sessionId', requireAuth, async (req: AuthedRequest,
 
     const rawAttendance = await enrollmentsRepo.findAttendanceSessionForCourseDate(
       rawSess.courseId,
-      rawSess.scheduledDate
+      rawSess.scheduledDate,
+      rawSess.sectionId ?? null
     );
     const attendance =
       rawAttendance && isStudent
@@ -3217,13 +3592,15 @@ app.post('/api/live-sessions/:sessionId/attendance', requireAuth, requireDosen, 
     }
 
     const enrolledIds = new Set(
-      await enrollmentsRepo.listActiveEnrolledStudentIdsForCourse(sess.courseId)
+      await enrollmentsRepo.listActiveEnrolledStudentIdsForCourse(sess.courseId, sess.sectionId ?? null)
     );
     const invalidStudentIds = targets.filter((id) => !enrolledIds.has(id));
     if (invalidStudentIds.length > 0) {
       return res.status(400).json({
         code: 'not_enrolled',
-        error: 'Only students actively enrolled in this course can be marked for attendance.',
+        error: sess.sectionId
+          ? 'Only students actively enrolled in this session\'s class can be marked for attendance.'
+          : 'Only students actively enrolled in this course can be marked for attendance.',
         invalidStudentIds,
       });
     }
@@ -3235,6 +3612,7 @@ app.post('/api/live-sessions/:sessionId/attendance', requireAuth, requireDosen, 
       studentIds: targets,
       status: status as AttendanceStatus,
       overwriteExisting: true,
+      sectionId: sess.sectionId ?? null,
     });
     res.json({ sessionId, attendance });
   } catch (err) {
@@ -3327,6 +3705,19 @@ app.post('/api/live-sessions/:sessionId/check-in', requireAuth, async (req: Auth
     const check = await assertUserCanAccessCourse(req.authUser!, sess.courseId);
     if (!check.ok) return res.status(check.status).json({ error: check.error });
 
+    if (sess.sectionId) {
+      const ownSectionId = await courseSectionsRepo.getActiveStudentSectionId(
+        sess.courseId,
+        req.authUser!.id
+      );
+      if (ownSectionId !== sess.sectionId) {
+        return res.status(403).json({
+          code: 'wrong_section',
+          error: 'Sesi ini hanya untuk kelas lain. Anda tidak dapat check-in.',
+        });
+      }
+    }
+
     if (sess.status === 'cancelled') {
       return res.status(409).json({ code: 'cancelled', error: 'Kelas ini telah dibatalkan.' });
     }
@@ -3352,6 +3743,7 @@ app.post('/api/live-sessions/:sessionId/check-in', requireAuth, async (req: Auth
       studentIds: [req.authUser!.id],
       status: autoStatus,
       overwriteExisting: false,
+      sectionId: sess.sectionId ?? null,
     });
 
     const released =
@@ -3840,9 +4232,10 @@ app.get('/api/assignments/:assignmentId/participants', requireAuth, requireDosen
     const ownCheck = await assertLecturerOwnsCourse(req.authUser!, asg.courseId);
     if (!ownCheck.ok) return res.status(ownCheck.status).json({ error: ownCheck.error });
 
-    const [enrolledStudents, asgSubmissions] = await Promise.all([
+    const [enrolledStudents, asgSubmissions, participantSections] = await Promise.all([
       enrollmentsRepo.listStudentsForCourses([asg.courseId]),
       submissionsRepo.listSubmissionsForAssignment(assignmentId),
+      courseSectionsRepo.listSectionAssignmentsForCourse(asg.courseId),
     ]);
     const subByStudent = new Map(asgSubmissions.map((s) => [s.studentId, s]));
 
@@ -3858,6 +4251,8 @@ app.get('/api/assignments/:assignmentId/participants', requireAuth, requireDosen
         language: stu.language,
         practiceSessionsCount: stu.practiceSessionsCount,
         feedbackUptakeRate: stu.feedbackUptakeRate,
+        sectionId: participantSections.get(stu.id)?.sectionId ?? null,
+        sectionName: participantSections.get(stu.id)?.sectionName ?? null,
       },
       submission: subByStudent.get(stu.id) ?? null,
     }));
@@ -4568,12 +4963,18 @@ async function buildAuthoritativeCourseGradebook(
       [courseId],
       isStudent ? { studentId: viewer.id } : undefined
     ),
-    enrollmentsRepo.listAttendanceForCourses([courseId]),
+    enrollmentsRepo.listAttendanceForCourses(
+      [courseId],
+      isStudent ? { forStudentId: viewer.id } : undefined
+    ),
     gradebookRepo.listGradebookColumnsForCourses([courseId]),
     isStudent
       ? Promise.resolve([viewer])
       : enrollmentsRepo.listStudentsForCourses([courseId]),
   ]);
+  const gradebookSections = isStudent
+    ? null
+    : await courseSectionsRepo.listSectionAssignmentsForCourse(courseId);
 
   const persistedEntries = await gradebookRepo.listGradebookEntriesForCourses(
     [courseId],
@@ -4596,6 +4997,13 @@ async function buildAuthoritativeCourseGradebook(
       activatedAt: u.activatedAt,
       practiceSessionsCount: u.practiceSessionsCount,
       feedbackUptakeRate: u.feedbackUptakeRate,
+      // Class is lecturer/admin data: never present in the student's own ledger.
+      ...(gradebookSections
+        ? {
+            sectionId: gradebookSections.get(u.id)?.sectionId ?? null,
+            sectionName: gradebookSections.get(u.id)?.sectionName ?? null,
+          }
+        : {}),
     }));
 
   const ledger = buildCourseGradebook({
@@ -5289,10 +5697,23 @@ app.get('/api/courses/:courseId/gradebook/export', requireAuth, requireDosen, as
     const delimiterParam = String(req.query.delimiter ?? 'comma').trim().toLowerCase();
     const delimiter: ',' | ';' = delimiterParam === 'semicolon' ? ';' : ',';
 
+    const sectionParam = String(req.query.section ?? 'all').trim();
+    if (sectionParam !== 'all' && sectionParam !== 'unassigned') {
+      const section = await courseSectionsRepo.findSectionById(sectionParam);
+      if (!section || section.courseId !== courseId) {
+        return res.status(400).json({ error: 'Class not found in this course.' });
+      }
+    }
+
     const built = await buildAuthoritativeCourseGradebook(courseId, lecturer);
     if (!built) return res.status(404).json({ error: 'Course not found.' });
 
-    const csv = formatGradebookCsv(built.ledger, { scope, delimiter, includeBom: true });
+    const csv = formatGradebookCsv(built.ledger, {
+      scope,
+      delimiter,
+      includeBom: true,
+      section: sectionParam,
+    });
     const safeCode = built.course.code.replace(/[^a-zA-Z0-9_-]+/g, '-').toLowerCase();
     res.setHeader('Content-Type', 'text/csv; charset=utf-8');
     res.setHeader('Content-Disposition', `attachment; filename="nilai-${safeCode}-${scope}.csv"`);
@@ -6498,6 +6919,8 @@ app.post('/api/roster/bulk-activate', requireAuth, requireAdmin, async (req: Aut
         email?: string;
         major?: string;
         language?: 'id' | 'en' | 'de';
+        /** Optional class name; only honored when a single courseId is given. */
+        section?: string;
       }[];
     };
 
@@ -10038,6 +10461,15 @@ app.get('/api/academic-calendar/export', requireAuth, requireAdmin, async (_req:
 // ==========================================
 // BATCH AI PRE-GRADING (GEMINI BATCH API)
 // ==========================================
+
+/** Optional class scope from a request body: undefined = whole assignment, else 'unassigned' or a section id. */
+function parseBatchSectionScope(body: unknown): { ok: true; sectionId?: string } | { ok: false } {
+  const raw = isPlainObject(body) ? (body as Record<string, unknown>).sectionId : undefined;
+  if (raw === undefined || raw === null || raw === '' || raw === 'all') return { ok: true };
+  if (typeof raw !== 'string' || raw.length > 128) return { ok: false };
+  return { ok: true, sectionId: raw };
+}
+
 app.post(
   '/api/courses/:courseId/assignments/:assignmentId/batch-pregrade/preview',
   requireAuth,
@@ -10049,9 +10481,12 @@ app.post(
       const access = await assertCourseLecturerOrAdmin(req.authUser!, courseId);
       if (!access.ok) return res.status(access.status).json({ error: access.error });
 
+      const scope = parseBatchSectionScope(req.body);
+      if (!scope.ok) return res.status(400).json({ error: 'Invalid class.' });
       const preview = await batchPreGradingService.previewBatchPreGrade({
         courseId,
         assignmentId,
+        sectionId: scope.sectionId,
         actor: {
           id: req.authUser!.id,
           name: req.authUser!.name,
@@ -10085,9 +10520,12 @@ app.post(
       const bodyKey =
         typeof body.idempotencyKey === 'string' ? body.idempotencyKey : undefined;
 
+      const scope = parseBatchSectionScope(body);
+      if (!scope.ok) return res.status(400).json({ error: 'Invalid class.' });
       const result = await batchPreGradingService.startBatchPreGrade({
         courseId,
         assignmentId,
+        sectionId: scope.sectionId,
         actor: {
           id: req.authUser!.id,
           name: req.authUser!.name,
@@ -10341,9 +10779,12 @@ app.post(
       const access = await assertCourseLecturerOrAdmin(req.authUser!, courseId);
       if (!access.ok) return res.status(access.status).json({ error: access.error });
 
+      const scope = parseBatchSectionScope(req.body);
+      if (!scope.ok) return res.status(400).json({ error: 'Invalid class.' });
       const result = await batchPreGradingRepo.acceptAllHighConfidenceForAssignment({
         courseId,
         assignmentId,
+        sectionId: scope.sectionId,
         actor: {
           id: req.authUser!.id,
           name: req.authUser!.name,

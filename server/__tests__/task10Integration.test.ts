@@ -36,7 +36,11 @@ test('fresh PGlite Express flow covers login, course enrollment, assignment grad
     const courseResponse = await lecturerCall('/api/courses', 'POST', { code: 'T10-101', title: 'Integration Course', semester: 'Test' });
     assert.equal(courseResponse.status, 201);
     const courseId = (await courseResponse.json() as { course: { id: string } }).course.id;
-    assert.equal((await db.select().from(schema.enrollments).where((await import('drizzle-orm')).eq(schema.enrollments.courseId, courseId))).length, 1);
+    // New courses start empty: students are enrolled explicitly (here: add existing account by NIM).
+    const { eq } = await import('drizzle-orm');
+    assert.equal((await db.select().from(schema.enrollments).where(eq(schema.enrollments.courseId, courseId))).length, 0);
+    assert.equal((await lecturerCall(`/api/courses/${courseId}/students`, 'POST', { nim: 'T101010' })).status, 201);
+    assert.equal((await db.select().from(schema.enrollments).where(eq(schema.enrollments.courseId, courseId))).length, 1);
 
     const assignmentResponse = await lecturerCall(`/api/courses/${courseId}/assignments`, 'POST', { title: 'Integration Assignment' });
     assert.equal(assignmentResponse.status, 201);

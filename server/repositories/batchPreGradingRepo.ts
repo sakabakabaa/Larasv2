@@ -31,6 +31,7 @@ import {
   isHighConfidenceSuggestion,
 } from '../../src/shared/batchPreGrading.ts';
 import { mapSubmissionRow } from './submissionsRepo.ts';
+import { resolveSectionStudentScope } from './courseSectionsRepo.ts';
 import { appendAudit } from './auditRepo.ts';
 import { getSubmissionAdminStampFields } from '../requestContext.ts';
 
@@ -935,6 +936,8 @@ export async function acceptAllHighConfidenceForAssignment(params: {
   courseId: string;
   assignmentId: string;
   actor: BatchActor;
+  /** Optional class scope: 'unassigned' or a section id. Omit for the whole assignment. */
+  sectionId?: string | null;
 }): Promise<{
   acceptedCount: number;
   skippedCount: number;
@@ -943,6 +946,9 @@ export async function acceptAllHighConfidenceForAssignment(params: {
   const db = getDb();
   const now = new Date();
   const nowIso = now.toISOString();
+  const scope = params.sectionId
+    ? await resolveSectionStudentScope(params.courseId, params.sectionId)
+    : null;
 
   return await db.transaction(async (tx) => {
     const [asg] = await tx
@@ -954,7 +960,7 @@ export async function acceptAllHighConfidenceForAssignment(params: {
       throw Object.assign(new Error('Assignment not found.'), { status: 404 });
     }
 
-    const rows = await tx
+    const allRows = await tx
       .select()
       .from(submissions)
       .where(
@@ -964,6 +970,7 @@ export async function acceptAllHighConfidenceForAssignment(params: {
         )
       )
       .for('update');
+    const rows = scope ? allRows.filter((r) => scope.studentIds.has(r.studentId)) : allRows;
 
     const rubric = (asg.rubric as RubricCriterion[]) ?? [];
     const updatedSubmissions: Submission[] = [];
@@ -1032,7 +1039,7 @@ export async function acceptAllHighConfidenceForAssignment(params: {
           target: params.assignmentId,
           targetId: params.assignmentId,
           courseId: params.courseId,
-          details: `Accepted ${updatedSubmissions.length} high-confidence AI suggestion(s) as unreleased drafts; ${skippedCount} skipped (flagged or lower confidence). Batches: ${Array.from(batchIds).join(', ') || 'n/a'}.`,
+          details: `Accepted ${updatedSubmissions.length} high-confidence AI suggestion(s) as unreleased drafts; ${skippedCount} skipped (flagged or lower confidence).${scope ? ` Class: ${scope.sectionName ?? 'unassigned'}.` : ''} Batches: ${Array.from(batchIds).join(', ') || 'n/a'}.`,
         },
         tx
       );

@@ -27,7 +27,7 @@ import type {
   QAPost,
   StudentAILimits,
 } from '../../src/types/lms.ts';
-import { countActiveEnrollmentsByCourse, enrollAllExistingStudentsInCourse } from './enrollmentsRepo.ts';
+import { countActiveEnrollmentsByCourse } from './enrollmentsRepo.ts';
 import { applyRpsDecisions, type RpsChange } from '../rpsDiff.ts';
 import type { RpsPlanPayload } from '../rpsPlanPayload.ts';
 import type { ServerUserRole } from './usersRepo.ts';
@@ -152,8 +152,8 @@ export async function createCourseRecord(params: {
     })
     .returning();
 
-  const enrolledCount = await enrollAllExistingStudentsInCourse(id);
-  return mapCourseRow(row, enrolledCount);
+  // New courses start with an empty roster; students are enrolled explicitly (roster activation or add by NIM).
+  return mapCourseRow(row, 0);
 }
 
 export async function updateCourseCoverImage(

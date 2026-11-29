@@ -21,6 +21,9 @@ export interface AuthUser {
   activatedAt?: string;
   status?: 'active' | 'deactivated';
   lastLoginAt?: string | null;
+  /** Lecturer/admin course-student payloads only: class in that course. null = Unassigned. */
+  sectionId?: string | null;
+  sectionName?: string | null;
 }
 
 import type {
@@ -200,6 +203,8 @@ export interface AttendanceSession {
   courseId: string;
   title: string;
   date: string;
+  /** Lecturer/admin payloads only. null/absent = whole course. */
+  sectionId?: string | null;
   records: Record<string, AttendanceStatus>; // studentId -> status
 }
 
@@ -301,6 +306,8 @@ export interface LiveClassSession {
   classWindowOpen?: boolean;
   status: 'draft' | 'scheduled' | 'live' | 'completed' | 'cancelled';
   resultsReleasedAt?: string | null;
+  /** Lecturer/admin payloads only. null/absent = whole course. */
+  sectionId?: string | null;
   elements: ActivityElement[];
   activities?: ActivityMeta[];
   versions: ActivityVersion[];
@@ -653,6 +660,9 @@ export interface StudentProfile {
   activatedAt?: string;
   practiceSessionsCount: number;
   feedbackUptakeRate: number;
+  /** Lecturer/admin payloads only: the student's class in this course. Never sent to students. */
+  sectionId?: string | null;
+  sectionName?: string | null;
 }
 
 export interface ClassMeeting {
@@ -1003,6 +1013,10 @@ export interface BatchAiPreview {
   supportsBatchApi?: boolean;
   matrixStatus?: MatrixApprovalStatus;
   matrixApproved?: boolean;
+  /** Set when the preview covers one class only: 'unassigned' or a section id. */
+  sectionId?: string;
+  /** Class name for the scoped preview (null for 'unassigned'). */
+  sectionName?: string | null;
 }
 
 export interface BatchAiJobItem {

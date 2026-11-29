@@ -307,6 +307,24 @@ export const courses = pgTable(
   ]
 );
 
+// Class sections (A/B) of one course. Distinct from courses.sections (RPS weeks, jsonb).
+export const courseSections = pgTable(
+  'course_sections',
+  {
+    id: text('id').primaryKey(),
+    courseId: text('course_id')
+      .notNull()
+      .references(() => courses.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    sortOrder: integer('sort_order').notNull().default(0),
+    ...timestamps,
+  },
+  (table) => [
+    uniqueIndex('course_sections_course_name_uq').on(table.courseId, sql`lower(${table.name})`),
+    index('course_sections_course_id_idx').on(table.courseId),
+  ]
+);
+
 export const enrollments = pgTable(
   'enrollments',
   {
@@ -318,12 +336,14 @@ export const enrollments = pgTable(
       .notNull()
       .references(() => users.id, { onDelete: 'cascade' }),
     status: text('status').notNull().default('active'),
+    sectionId: text('section_id').references(() => courseSections.id, { onDelete: 'set null' }),
     enrolledAt: timestamp('enrolled_at', { withTimezone: true }).notNull().defaultNow(),
     ...timestamps,
   },
   (table) => [
     uniqueIndex('enrollments_course_student_uq').on(table.courseId, table.studentId),
     index('enrollments_student_id_idx').on(table.studentId),
+    index('enrollments_section_id_idx').on(table.sectionId),
     check('enrollments_status_check', sql`${table.status} IN ('active', 'dropped')`),
   ]
 );
@@ -431,6 +451,7 @@ export const attendanceSessions = pgTable(
       .references(() => courses.id, { onDelete: 'cascade' }),
     title: text('title').notNull(),
     date: text('session_date').notNull(),
+    sectionId: text('section_id').references(() => courseSections.id, { onDelete: 'set null' }),
     ...timestamps,
   },
   (table) => [index('attendance_sessions_course_id_idx').on(table.courseId)]
@@ -475,6 +496,7 @@ export const liveSessions = pgTable(
     joinUntil: timestamp('join_until', { withTimezone: true }).notNull().defaultNow(),
     endsAt: timestamp('ends_at', { withTimezone: true }).notNull().defaultNow(),
     status: text('status').notNull().default('draft'),
+    sectionId: text('section_id').references(() => courseSections.id, { onDelete: 'set null' }),
     resultsReleasedAt: timestamp('results_released_at', { withTimezone: true }),
     elements: jsonb('elements').notNull(),
     activities: jsonb('activities'),

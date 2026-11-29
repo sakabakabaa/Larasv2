@@ -12,6 +12,8 @@ export interface RosterRowInput {
   major?: string;
   language?: string;
   rowIndex?: number;
+  /** Optional class name (only honored when a single courseId is targeted). */
+  section?: string;
 }
 
 export interface NormalizedRosterRow {
@@ -35,6 +37,8 @@ export interface RosterRowResult {
   activationState?: RosterActivationState;
   oneTimePassword?: string;
   reason?: string;
+  /** Class the row was placed in (lecturer/admin only). */
+  sectionName?: string;
 }
 
 export interface OneTimePasswordCsvRow {
@@ -89,7 +93,7 @@ export function normalizeLanguage(raw: string | undefined | null): RosterLanguag
   return 'id';
 }
 
-const NIM_REGEX = /^[A-Za-z0-9-]{4,20}$/;
+export const NIM_REGEX = /^[A-Za-z0-9-]{4,20}$/;
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export function validateRosterRow(

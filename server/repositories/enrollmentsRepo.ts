@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { getDb } from '../db/client.ts';
 import {
   attendanceRecords,
@@ -22,6 +22,7 @@ import {
   validateRosterRow,
 } from '../rosterLogic.ts';
 import { appendAudit } from './auditRepo.ts';
+import { findOrCreateSectionByName } from './courseSectionsRepo.ts';
 import { mapUserRow, sanitizeUser, ServerUser } from './usersRepo.ts';
 
 export async function listEnrolledCourseIds(studentId: string): Promise<string[]> {
@@ -105,28 +106,6 @@ export async function listStudentsForCourses(courseIds: string[]): Promise<Serve
   return rows.map((r) => mapUserRow(r.user));
 }
 
-export async function enrollAllExistingStudentsInCourse(courseId: string): Promise<number> {
-  const db = getDb();
-  const students = await db.select({ id: users.id }).from(users).where(eq(users.role, 'mahasiswa'));
-  if (students.length === 0) return 0;
-  const now = new Date();
-  await db
-    .insert(enrollments)
-    .values(
-      students.map((s) => ({
-        id: `enr-${courseId}-${s.id}`,
-        courseId,
-        studentId: s.id,
-        status: 'active' as const,
-        enrolledAt: now,
-        createdAt: now,
-        updatedAt: now,
-      }))
-    )
-    .onConflictDoNothing();
-  return students.length;
-}
-
 /**
  * Transactionally activates a student account by unique NIM using a per-NIM advisory lock + SELECT ... FOR UPDATE
  * so two lecturers activating the same NIM simultaneously can NEVER create duplicates.
@@ -146,6 +125,8 @@ export async function activateStudentByNimAtomic(params: {
   actor?: ServerUser;
   courseId?: string;
   courseIds?: string[];
+  /** Class to put the student in for `courseId` (caller already validated it belongs to that course). */
+  sectionId?: string | null;
 }): Promise<{
   user: ServerUser;
   created: boolean;
@@ -296,6 +277,19 @@ export async function activateStudentByNimAtomic(params: {
           }))
         )
         .onConflictDoNothing();
+
+      if (params.sectionId && params.courseId && targetCourseIds.includes(params.courseId)) {
+        await tx
+          .update(enrollments)
+          .set({ sectionId: params.sectionId, updatedAt: now })
+          .where(
+            and(
+              eq(enrollments.courseId, params.courseId),
+              eq(enrollments.studentId, targetRow.id),
+              eq(enrollments.status, 'active')
+            )
+          );
+      }
     }
 
     return {
@@ -351,6 +345,13 @@ export async function processRosterActivationBatch(params: {
   }
 
   const startOffset = decodeContinuationCursor(params.cursor);
+  const singleCourseId =
+    params.courseId &&
+    (!params.courseIds ||
+      params.courseIds.length === 0 ||
+      (params.courseIds.length === 1 && params.courseIds[0] === params.courseId))
+      ? params.courseId
+      : null;
   const results: RosterRowResult[] = [];
   const activated: ReturnType<typeof sanitizeUser>[] = [];
   const failed: RosterBatchResult['failed'] = [];
@@ -389,6 +390,53 @@ export async function processRosterActivationBatch(params: {
 
     const clean = validated.value;
 
+    // Optional per-row class name: only honored when exactly one course is targeted.
+    let rowSectionId: string | null = null;
+    let rowSectionName: string | undefined;
+    const rawSection = (rawRow as { section?: unknown }).section;
+    if (singleCourseId && rawSection !== undefined && rawSection !== null) {
+      const trimmedSection = typeof rawSection === 'string' ? rawSection.trim() : rawSection;
+      if (trimmedSection !== '') {
+        let sectionReason: string | null = null;
+        try {
+          const resolved = await findOrCreateSectionByName(singleCourseId, rawSection);
+          if (resolved.ok) {
+            rowSectionId = resolved.section.id;
+            rowSectionName = resolved.section.name;
+          } else if (resolved.code === 'cap_reached') {
+            sectionReason = 'Too many classes in this course (maximum reached).';
+          } else {
+            sectionReason =
+              'Invalid class name. Use 1-24 letters, digits, spaces, dashes or underscores.';
+          }
+        } catch {
+          sectionReason = 'Could not resolve the class name — safe to retry.';
+        }
+        if (sectionReason) {
+          invalidCount++;
+          results.push({
+            rowIndex: clean.rowIndex,
+            nim: clean.nim,
+            name: clean.name,
+            email: clean.email,
+            language: clean.language,
+            status: 'invalid',
+            reason: sectionReason,
+          });
+          failed.push({
+            rowIndex: clean.rowIndex,
+            nim: clean.nim,
+            name: clean.name,
+            email: clean.email,
+            language: clean.language,
+            status: 'invalid',
+            reason: sectionReason,
+          });
+          continue;
+        }
+      }
+    }
+
     try {
       if (params.injectRowFailure) {
         const injected = params.injectRowFailure(clean.rowIndex, clean.nim);
@@ -405,6 +453,7 @@ export async function processRosterActivationBatch(params: {
         actor: params.actor,
         courseId: params.courseId,
         courseIds: params.courseIds,
+        sectionId: rowSectionId,
       });
 
       if (outcome.status === 'created') {
@@ -426,6 +475,7 @@ export async function processRosterActivationBatch(params: {
         activationState,
         // Shown ONCE on creation; undefined for already_active rows
         oneTimePassword: outcome.oneTimePassword,
+        ...(rowSectionName ? { sectionName: rowSectionName } : {}),
       });
     } catch (err) {
       failedCount++;
@@ -823,7 +873,10 @@ export async function listRosterStatusPaginated(params: {
 // ==========================================
 // Attendance Sessions & Records
 // ==========================================
-export async function listAttendanceForCourses(courseIds: string[]) {
+export async function listAttendanceForCourses(
+  courseIds: string[],
+  options?: { forStudentId?: string }
+) {
   if (courseIds.length === 0) return [];
   const db = getDb();
   const sessRows = await db
@@ -844,11 +897,30 @@ export async function listAttendanceForCourses(courseIds: string[]) {
     recBySession[r.sessionId][r.studentId] = r.status as 'present' | 'late' | 'absent' | 'excused';
   }
 
+  if (options?.forStudentId) {
+    // Student view: never expose class ids; hide sessions scoped to another class.
+    const own = await db
+      .select({ courseId: enrollments.courseId, sectionId: enrollments.sectionId })
+      .from(enrollments)
+      .where(and(eq(enrollments.studentId, options.forStudentId), eq(enrollments.status, 'active')));
+    const ownSection = new Map(own.map((e) => [e.courseId, e.sectionId]));
+    return sessRows
+      .filter((s) => !s.sectionId || ownSection.get(s.courseId) === s.sectionId)
+      .map((s) => ({
+        id: s.id,
+        courseId: s.courseId,
+        title: s.title,
+        date: s.date,
+        records: recBySession[s.id] ?? {},
+      }));
+  }
+
   return sessRows.map((s) => ({
     id: s.id,
     courseId: s.courseId,
     title: s.title,
     date: s.date,
+    sectionId: s.sectionId ?? null,
     records: recBySession[s.id] ?? {},
   }));
 }
@@ -867,10 +939,13 @@ export async function createAttendanceSessionRecord(params: {
   courseId: string;
   title: string;
   date: string;
+  /** Optional class; only students actively enrolled in that class get records. null = whole course. */
+  sectionId?: string | null;
 }) {
   const db = getDb();
   const now = new Date();
   const id = `att-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
+  const sectionId = params.sectionId ?? null;
 
   return await db.transaction(async (tx) => {
     await tx.insert(attendanceSessions).values({
@@ -878,6 +953,7 @@ export async function createAttendanceSessionRecord(params: {
       courseId: params.courseId,
       title: params.title,
       date: params.date,
+      sectionId,
       createdAt: now,
       updatedAt: now,
     });
@@ -885,7 +961,13 @@ export async function createAttendanceSessionRecord(params: {
     const enrolled = await tx
       .select({ studentId: enrollments.studentId })
       .from(enrollments)
-      .where(and(eq(enrollments.courseId, params.courseId), eq(enrollments.status, 'active')));
+      .where(
+        and(
+          eq(enrollments.courseId, params.courseId),
+          eq(enrollments.status, 'active'),
+          sectionId ? eq(enrollments.sectionId, sectionId) : undefined
+        )
+      );
 
     const records: Record<string, 'present' | 'late' | 'absent' | 'excused'> = {};
     if (enrolled.length > 0) {
@@ -904,7 +986,14 @@ export async function createAttendanceSessionRecord(params: {
       );
     }
 
-    return { id, courseId: params.courseId, title: params.title, date: params.date, records };
+    return {
+      id,
+      courseId: params.courseId,
+      title: params.title,
+      date: params.date,
+      sectionId,
+      records,
+    };
   });
 }
 
@@ -931,21 +1020,40 @@ export async function upsertAttendanceStatus(
     });
 }
 
-export async function listActiveEnrolledStudentIdsForCourse(courseId: string): Promise<string[]> {
+export async function listActiveEnrolledStudentIdsForCourse(
+  courseId: string,
+  sectionId?: string | null
+): Promise<string[]> {
   const db = getDb();
   const rows = await db
     .select({ studentId: enrollments.studentId })
     .from(enrollments)
-    .where(and(eq(enrollments.courseId, courseId), eq(enrollments.status, 'active')));
+    .where(
+      and(
+        eq(enrollments.courseId, courseId),
+        eq(enrollments.status, 'active'),
+        sectionId ? eq(enrollments.sectionId, sectionId) : undefined
+      )
+    );
   return rows.map((r) => r.studentId);
 }
 
-export async function findAttendanceSessionForCourseDate(courseId: string, date: string) {
+export async function findAttendanceSessionForCourseDate(
+  courseId: string,
+  date: string,
+  sectionId: string | null = null
+) {
   const db = getDb();
   const [sess] = await db
     .select()
     .from(attendanceSessions)
-    .where(and(eq(attendanceSessions.courseId, courseId), eq(attendanceSessions.date, date)))
+    .where(
+      and(
+        eq(attendanceSessions.courseId, courseId),
+        eq(attendanceSessions.date, date),
+        sectionId ? eq(attendanceSessions.sectionId, sectionId) : isNull(attendanceSessions.sectionId)
+      )
+    )
     .orderBy(asc(attendanceSessions.createdAt))
     .limit(1);
   if (!sess) return null;
@@ -975,21 +1083,30 @@ export async function upsertLiveSessionAttendance(params: {
   studentIds: string[];
   status: 'present' | 'late' | 'absent' | 'excused';
   overwriteExisting?: boolean;
+  /** Class of the live session; null/undefined = whole-course attendance session. */
+  sectionId?: string | null;
 }) {
   const db = getDb();
   const now = new Date();
   const uniqueStudentIds = Array.from(new Set(params.studentIds.filter(Boolean)));
   const overwrite = params.overwriteExisting !== false;
+  const sectionId = params.sectionId ?? null;
 
   return await db.transaction(async (tx) => {
     await tx.execute(
-      sql`SELECT pg_advisory_xact_lock(hashtext(${`att:${params.courseId}:${params.date}`}))`
+      sql`SELECT pg_advisory_xact_lock(hashtext(${`att:${params.courseId}:${params.date}:${sectionId ?? ''}`}))`
     );
 
     let [sess] = await tx
       .select()
       .from(attendanceSessions)
-      .where(and(eq(attendanceSessions.courseId, params.courseId), eq(attendanceSessions.date, params.date)))
+      .where(
+        and(
+          eq(attendanceSessions.courseId, params.courseId),
+          eq(attendanceSessions.date, params.date),
+          sectionId ? eq(attendanceSessions.sectionId, sectionId) : isNull(attendanceSessions.sectionId)
+        )
+      )
       .orderBy(asc(attendanceSessions.createdAt))
       .limit(1);
 
@@ -1002,6 +1119,7 @@ export async function upsertLiveSessionAttendance(params: {
           courseId: params.courseId,
           title: params.title,
           date: params.date,
+          sectionId,
           createdAt: now,
           updatedAt: now,
         })

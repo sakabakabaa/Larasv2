@@ -28,6 +28,7 @@ import * as assignmentsRepo from './repositories/assignmentsRepo.ts';
 import * as submissionsRepo from './repositories/submissionsRepo.ts';
 import * as batchRepo from './repositories/batchPreGradingRepo.ts';
 import * as matrixRepo from './repositories/gradingContextMatrixRepo.ts';
+import * as sectionsRepo from './repositories/courseSectionsRepo.ts';
 import { gradeSubmissionWithContextMatrix } from './gradingContextService.ts';
 
 const MAX_SUBMISSION_TEXT_CHARS = 24_000;
@@ -206,7 +207,12 @@ export async function previewBatchPreGrade(params: {
   courseId: string;
   assignmentId: string;
   actor: batchRepo.BatchActor;
+  /** Optional class scope: 'unassigned' or a section id. Omit for the whole assignment. */
+  sectionId?: string | null;
 }): Promise<BatchAiPreview> {
+  const scope = params.sectionId
+    ? await sectionsRepo.resolveSectionStudentScope(params.courseId, params.sectionId)
+    : null;
   const [courseRow, assignment, allSubmissions, activeBatch, limits, usage, matrixPayload] = await Promise.all([
     coursesRepo.findCourseRowById(params.courseId),
     assignmentsRepo.findAssignmentById(params.assignmentId),
@@ -237,7 +243,7 @@ export async function previewBatchPreGrade(params: {
   const skipBreakdown: Partial<Record<BatchAiSkipReason, number>> = {};
   let skippedCount = 0;
 
-  for (const sub of allSubmissions) {
+  for (const sub of scope ? allSubmissions.filter((s) => scope.studentIds.has(s.studentId)) : allSubmissions) {
     const verdict = classifySubmissionEligibility(assignment, sub);
     if (verdict.eligible) {
       eligibleTexts.push(verdict.text);
@@ -291,6 +297,7 @@ export async function previewBatchPreGrade(params: {
     supportsBatchApi: activeProvider?.supportsBatchApi ?? true,
     matrixStatus,
     matrixApproved,
+    ...(scope ? { sectionId: scope.sectionId, sectionName: scope.sectionName } : {}),
   };
 }
 
@@ -299,7 +306,12 @@ export async function startBatchPreGrade(params: {
   assignmentId: string;
   actor: batchRepo.BatchActor;
   idempotencyKey?: string;
+  /** Optional class scope: 'unassigned' or a section id. Omit for the whole assignment. */
+  sectionId?: string | null;
 }): Promise<{ batch: BatchAiJob; deduplicated: boolean }> {
+  const scope = params.sectionId
+    ? await sectionsRepo.resolveSectionStudentScope(params.courseId, params.sectionId)
+    : null;
   // 1. Prevent duplicate active runs for the same assignment (no double cost/work)
   const existingActive = await batchRepo.findActiveBatchForAssignment(params.assignmentId);
   if (existingActive) {
@@ -350,7 +362,7 @@ export async function startBatchPreGrade(params: {
   const skipBreakdown: Partial<Record<BatchAiSkipReason, number>> = {};
   let skippedCount = 0;
 
-  for (const sub of allSubmissions) {
+  for (const sub of scope ? allSubmissions.filter((s) => scope.studentIds.has(s.studentId)) : allSubmissions) {
     const verdict = classifySubmissionEligibility(assignment, sub);
     if (verdict.eligible) {
       eligibleEntries.push({ submission: sub, text: verdict.text });

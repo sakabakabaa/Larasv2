@@ -1,6 +1,6 @@
 import { and, desc, eq, inArray } from 'drizzle-orm';
 import { getDb } from '../db/client.ts';
-import { liveAttempts, liveSessions } from '../db/schema.ts';
+import { enrollments, liveAttempts, liveSessions } from '../db/schema.ts';
 import type {
   ActivityElement,
   ActivityMeta,
@@ -37,8 +37,10 @@ export function sanitizeLiveSessionForStudent(session: LiveClassSession): LiveCl
     );
   }
   const revealAnswers = sessionReleased && hasSubmittedAttempt;
+  // Class ids are lecturer-only data.
+  const { sectionId: _sectionId, ...visible } = session;
   return {
-    ...session,
+    ...visible,
     versions: [],
     elements: revealAnswers ? session.elements : session.elements.map(sanitizeActivityElementForStudent),
     attempts: sanitizedAttempts,
@@ -74,6 +76,7 @@ function formatLiveSessionRow(
       now < s.endsAt,
     status: s.status as LiveClassSession['status'],
     resultsReleasedAt: s.resultsReleasedAt ? s.resultsReleasedAt.toISOString() : null,
+    sectionId: s.sectionId ?? null,
     elements: (s.elements as ActivityElement[]) ?? [],
     ...(rawActivities ? { activities: rawActivities } : {}),
     versions: (s.versions as ActivityVersion[]) ?? [],
@@ -95,7 +98,18 @@ export async function listLiveSessionsForCourses(
     .orderBy(desc(liveSessions.createdAt));
 
   if (sessRows.length === 0) return [];
-  const sessIds = sessRows.map((s) => s.id);
+  let visibleRows = sessRows;
+  if (options?.studentId) {
+    // Student view: hide live classes scoped to another class.
+    const own = await db
+      .select({ courseId: enrollments.courseId, sectionId: enrollments.sectionId })
+      .from(enrollments)
+      .where(and(eq(enrollments.studentId, options.studentId), eq(enrollments.status, 'active')));
+    const ownSection = new Map(own.map((e) => [e.courseId, e.sectionId]));
+    visibleRows = sessRows.filter((s) => !s.sectionId || ownSection.get(s.courseId) === s.sectionId);
+    if (visibleRows.length === 0) return [];
+  }
+  const sessIds = visibleRows.map((s) => s.id);
   const attRows = options?.studentId
     ? await db
         .select()
@@ -115,7 +129,7 @@ export async function listLiveSessionsForCourses(
     attBySession[a.sessionId][a.studentId] = mapAttempt(a);
   }
 
-  return sessRows.map((s) => {
+  return visibleRows.map((s) => {
     const formatted = formatLiveSessionRow(s, attBySession[s.id] ?? {}, now);
     return options?.studentId ? sanitizeLiveSessionForStudent(formatted) : formatted;
   });
@@ -183,6 +197,8 @@ export async function createLiveSessionRecord(params: {
   startTime: string;
   rpsWeek?: number | null;
   durationMinutes?: number;
+  /** Optional class (already validated to belong to the course). null = whole course. */
+  sectionId?: string | null;
 }): Promise<LiveClassSession> {
   const db = getDb();
   const now = new Date();
@@ -223,6 +239,7 @@ export async function createLiveSessionRecord(params: {
       joinUntil,
       endsAt,
       status: 'draft',
+      sectionId: params.sectionId ?? null,
       elements: initialElements,
       versions: [],
       createdAt: now,
@@ -243,6 +260,7 @@ export async function createLiveSessionRecord(params: {
     joinUntil: row.joinUntil.toISOString(),
     endsAt: row.endsAt.toISOString(),
     status: row.status as LiveClassSession['status'],
+    sectionId: row.sectionId ?? null,
     elements: initialElements,
     versions: [],
     revision: row.updatedAt.getTime(),
