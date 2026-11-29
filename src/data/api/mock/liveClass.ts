@@ -37,6 +37,7 @@ export function createMockLiveClassApi(store: MockStore): LiveClassApi {
           joinWindowOpen: false,
           status: 'draft',
           resultsReleasedAt: null,
+          sectionId: input.sectionId ?? null,
           elements: [],
           versions: [],
           attempts: {},

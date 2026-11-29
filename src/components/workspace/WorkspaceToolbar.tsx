@@ -14,6 +14,11 @@ export interface WorkspaceToolbarProps {
    * - `dense`: tighter spacing for tool-heavy screens (Builder, Grading) without forcing equal side tracks.
    */
   density?: 'default' | 'dense';
+  /**
+   * Let the leading slot shrink (selects truncate) and keep the center truly centered,
+   * so the trailing actions are never pushed out of view on narrow desktops.
+   */
+  fluid?: boolean;
   ariaLabel?: string;
   className?: string;
 }
@@ -27,6 +32,7 @@ export const WorkspaceToolbar: React.FC<WorkspaceToolbarProps> = ({
   center,
   trailing,
   density = 'default',
+  fluid = false,
   ariaLabel,
   className = '',
 }) => {
@@ -43,7 +49,11 @@ export const WorkspaceToolbar: React.FC<WorkspaceToolbarProps> = ({
     >
       <div
         className={`flex items-center ${slotGap} min-w-0 ${
-          centerSymmetric ? 'shrink-0 lg:shrink lg:flex-1' : 'shrink-0'
+          fluid
+            ? 'flex-1 basis-0'
+            : centerSymmetric
+            ? 'shrink-0 lg:shrink lg:flex-1'
+            : 'shrink-0'
         }`}
       >
         {leading}
@@ -57,7 +67,7 @@ export const WorkspaceToolbar: React.FC<WorkspaceToolbarProps> = ({
 
       <div
         className={`flex items-center justify-end ${slotGap} shrink-0 ${
-          centerSymmetric ? 'lg:flex-1 lg:min-w-0' : ''
+          fluid ? 'flex-1 basis-0' : centerSymmetric ? 'lg:flex-1 lg:min-w-0' : ''
         }`}
       >
         {trailing}

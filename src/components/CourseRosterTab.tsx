@@ -1,11 +1,70 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { CalendarCheck, Eye, EyeOff, Plus, RefreshCw, Search, Users, X } from 'lucide-react';
+import {
+  CalendarCheck,
+  Eye,
+  EyeOff,
+  Layers,
+  Plus,
+  RefreshCw,
+  Search,
+  UserMinus,
+  UserPlus,
+  Users,
+  X,
+} from 'lucide-react';
 import { useLMS } from '../context/LMSContext';
 import { AttendanceStatus, AuthUser, Course, StudentLearningProfile } from '../types/lms';
-import { ApiError, api, getApi, toApiError, unwrapResult } from '../data/api';
+import { ApiError, api, generateRequestId, getApi, toApiError, unwrapResult } from '../data/api';
+import type { ClassSection, EnrollStudentStatus } from '../data/api/types';
+import { filterBySection, type PenilaianSortKey, type SectionSelection } from '../shared/penilaianSort';
+import {
+  buildRosterView,
+  countRosterBySection,
+  effectiveSectionSelection,
+  type RosterCounts,
+} from '../shared/rosterView';
 import { EmptyState, ErrorState, ForbiddenState, LoadingSkeleton } from './states';
 import { useT, type TKey } from '../i18n';
 import { AnimatedAccordion, AnimatedModal, SlidingTabIndicator } from './motion';
+import { ManageClassesModal } from './course/ManageClassesModal';
+import { AddStudentModal } from './course/AddStudentModal';
+import { sectionErrorMessage, sectionNameOf, useCourseSections } from './course/useCourseSections';
+
+const SORT_OPTIONS: { key: PenilaianSortKey; label: TKey }[] = [
+  { key: 'name-asc', label: 'sections.sort.nameAsc' },
+  { key: 'name-desc', label: 'sections.sort.nameDesc' },
+  { key: 'nim-asc', label: 'sections.sort.nimAsc' },
+];
+
+const selectClass =
+  'px-2.5 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs text-[var(--text-ink)] focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]/40 max-w-full';
+
+/** Class filter: All, Unassigned and each class, with counts. Render only when the course has classes. */
+const ClassFilterSelect: React.FC<{
+  value: SectionSelection;
+  onChange: (value: SectionSelection) => void;
+  sections: ClassSection[];
+  counts: RosterCounts;
+}> = ({ value, onChange, sections, counts }) => {
+  const t = useT();
+  const withCount = (label: string, count: number) => t('sections.optionWithCount', { label, count });
+  return (
+    <select
+      aria-label={t('sections.filterLabel')}
+      value={value}
+      onChange={(e) => onChange(e.target.value)}
+      className={selectClass}
+    >
+      <option value="all">{withCount(t('sections.all'), counts.all)}</option>
+      <option value="unassigned">{withCount(t('sections.unassigned'), counts.unassigned)}</option>
+      {sections.map((sec) => (
+        <option key={sec.id} value={sec.id}>
+          {withCount(t('sections.label', { name: sec.name }), counts.bySection[sec.id] ?? 0)}
+        </option>
+      ))}
+    </select>
+  );
+};
 
 const ATTENDANCE_LABEL_KEY: Record<AttendanceStatus, TKey> = {
   present: 'courseRoster.attendance.present',
@@ -28,6 +87,22 @@ export const CourseRosterTab: React.FC<{ course: Course }> = ({ course }) => {
   const t = useT();
 
   const [subTab, setSubTab] = useState<'roster' | 'attendance'>('roster');
+  const {
+    sections,
+    setListing: setSectionsListing,
+    reload: reloadSections,
+  } = useCourseSections(course.id, role === 'dosen');
+  const [classFilter, setClassFilter] = useState<SectionSelection>('all');
+  const [attClassFilter, setAttClassFilter] = useState<SectionSelection>('all');
+  const [sortKey, setSortKey] = useState<PenilaianSortKey>('name-asc');
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
+  const [bulkTarget, setBulkTarget] = useState('');
+  const [bulkBusy, setBulkBusy] = useState(false);
+  const [manageOpen, setManageOpen] = useState(false);
+  const [addStudentOpen, setAddStudentOpen] = useState(false);
+  const [removeTarget, setRemoveTarget] = useState<AuthUser | null>(null);
+  const [removing, setRemoving] = useState(false);
+  const [newAttSectionId, setNewAttSectionId] = useState('');
   const [enrolledStudents, setEnrolledStudents] = useState<AuthUser[]>([]);
   const [rosterLoading, setRosterLoading] = useState(true);
   const [rosterError, setRosterError] = useState<ApiError | null>(null);
@@ -102,16 +177,134 @@ export const CourseRosterTab: React.FC<{ course: Course }> = ({ course }) => {
     };
   }, [course.id, profileStudent]);
 
-  const filteredStudents = useMemo(() => {
-    const q = rosterSearch.trim().toLowerCase();
-    if (!q) return enrolledStudents;
-    return enrolledStudents.filter(
-      (s) =>
-        s.name.toLowerCase().includes(q) ||
-        s.email.toLowerCase().includes(q) ||
-        (s.nim?.toLowerCase().includes(q) ?? false)
+  const sectionIds = useMemo(() => sections.map((sec) => sec.id), [sections]);
+  const hasSections = sections.length > 0;
+  const activeFilter = effectiveSectionSelection(classFilter, sectionIds);
+  const rosterCounts = useMemo(() => countRosterBySection(enrolledStudents), [enrolledStudents]);
+
+  const filteredStudents = useMemo(
+    () => buildRosterView(enrolledStudents, { search: rosterSearch, section: activeFilter, sort: sortKey }),
+    [enrolledStudents, rosterSearch, activeFilter, sortKey]
+  );
+
+  const visibleSelected = filteredStudents.filter((stu) => selectedIds.has(stu.id));
+  const allVisibleSelected =
+    filteredStudents.length > 0 && visibleSelected.length === filteredStudents.length;
+
+  const toggleSelected = (id: string) =>
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+
+  const toggleAllVisible = () =>
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (allVisibleSelected) filteredStudents.forEach((stu) => next.delete(stu.id));
+      else filteredStudents.forEach((stu) => next.add(stu.id));
+      return next;
+    });
+
+  /** Moves students to a class (null = Unassigned), 200 per request. Returns true when all moved. */
+  const moveStudents = async (ids: string[], sectionId: string | null): Promise<boolean> => {
+    let moved = 0;
+    try {
+      for (let i = 0; i < ids.length; i += 200) {
+        const chunk = ids.slice(i, i + 200);
+        const data = unwrapResult(
+          await api.courseSections.assignStudents(
+            course.id,
+            { studentIds: chunk, sectionId },
+            generateRequestId()
+          )
+        );
+        const chunkSet = new Set(chunk);
+        const name = sectionNameOf(data.sections, sectionId);
+        setSectionsListing({ sections: data.sections, unassignedCount: data.unassignedCount });
+        setEnrolledStudents((prev) =>
+          prev.map((stu) => (chunkSet.has(stu.id) ? { ...stu, sectionId, sectionName: name } : stu))
+        );
+        moved += data.updated;
+      }
+      pushToast(t('sections.toast.moved', { count: moved }), 'success');
+      return true;
+    } catch (err) {
+      pushToast(sectionErrorMessage(t, err), 'error');
+      void loadStudents();
+      void reloadSections();
+      return false;
+    }
+  };
+
+  const handleBulkMove = async () => {
+    if (!bulkTarget || visibleSelected.length === 0 || bulkBusy) return;
+    setBulkBusy(true);
+    const ok = await moveStudents(
+      visibleSelected.map((stu) => stu.id),
+      bulkTarget === 'unassigned' ? null : bulkTarget
     );
-  }, [enrolledStudents, rosterSearch]);
+    setBulkBusy(false);
+    if (ok) {
+      setSelectedIds(new Set());
+      setBulkTarget('');
+    }
+  };
+
+  const handleStudentAdded = ({
+    status,
+    student,
+  }: {
+    status: EnrollStudentStatus;
+    student: AuthUser | null;
+  }) => {
+    const name = student?.name ?? '';
+    if (student) {
+      setEnrolledStudents((prev) =>
+        prev.some((stu) => stu.id === student.id)
+          ? prev.map((stu) => (stu.id === student.id ? { ...stu, ...student } : stu))
+          : [...prev, student]
+      );
+    }
+    void reloadSections();
+    pushToast(
+      t(
+        status === 'enrolled'
+          ? 'sections.toast.added'
+          : status === 'reactivated'
+          ? 'sections.toast.readded'
+          : 'sections.toast.alreadyIn',
+        { name }
+      ),
+      'success'
+    );
+  };
+
+  const handleConfirmRemove = async () => {
+    if (!removeTarget || removing) return;
+    setRemoving(true);
+    try {
+      unwrapResult(
+        await api.courseSections.removeStudent(course.id, removeTarget.id, generateRequestId())
+      );
+      const gone = removeTarget;
+      setEnrolledStudents((prev) => prev.filter((stu) => stu.id !== gone.id));
+      setSelectedIds((prev) => {
+        const next = new Set(prev);
+        next.delete(gone.id);
+        return next;
+      });
+      void reloadSections();
+      pushToast(t('sections.toast.dropped', { name: gone.name }), 'success');
+      setRemoveTarget(null);
+    } catch (err) {
+      pushToast(sectionErrorMessage(t, err), 'error');
+      void loadStudents();
+    } finally {
+      setRemoving(false);
+    }
+  };
 
   if (role !== 'dosen') {
     return <ForbiddenState onBack={() => navigate({ view: 'beranda' })} />;
@@ -120,9 +313,15 @@ export const CourseRosterTab: React.FC<{ course: Course }> = ({ course }) => {
   const handleCreateAttendance = (e: React.FormEvent) => {
     e.preventDefault();
     if (!newAttTitle.trim()) return;
-    void createAttendanceSession(course.id, newAttTitle.trim(), newAttDate);
+    void createAttendanceSession(
+      course.id,
+      newAttTitle.trim(),
+      newAttDate,
+      hasSections && newAttSectionId ? newAttSectionId : null
+    );
     setAddingAtt(false);
     setNewAttTitle('');
+    setNewAttSectionId('');
   };
 
   const attendanceStudents =
@@ -132,13 +331,23 @@ export const CourseRosterTab: React.FC<{ course: Course }> = ({ course }) => {
           name: s.name,
           nim: s.nim ?? '-',
           major: s.major ?? t('courseRoster.generalMajor'),
+          sectionId: s.sectionId ?? null,
         }))
       : workspaceStudents.map((s) => ({
           id: s.id,
           name: s.name,
           nim: s.nim,
           major: s.major,
+          sectionId: null as string | null,
         }));
+
+  const attendanceInSession = activeAtt?.sectionId
+    ? filterBySection(attendanceStudents, activeAtt.sectionId)
+    : attendanceStudents;
+  const attendanceCounts = countRosterBySection(attendanceInSession);
+  const attendanceFilter = effectiveSectionSelection(attClassFilter, sectionIds);
+  const attendanceShown = filterBySection(attendanceInSession, attendanceFilter);
+  const filtersActive = Boolean(rosterSearch) || activeFilter !== 'all';
 
   const profileStats = profileStudent
     ? workspaceStudents.find((s) => s.id === profileStudent.id)
@@ -190,14 +399,39 @@ export const CourseRosterTab: React.FC<{ course: Course }> = ({ course }) => {
         </div>
 
         {subTab === 'roster' ? (
-          <button
-            type="button"
-            onClick={() => void loadStudents()}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-medium text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)] whitespace-nowrap"
-          >
-            <RefreshCw className={`w-3.5 h-3.5 ${rosterLoading ? 'animate-spin' : ''}`} aria-hidden="true" />
-            {t('common.reload')}
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setManageOpen(true)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-medium text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)] whitespace-nowrap"
+            >
+              <Layers className="w-3.5 h-3.5" aria-hidden="true" />
+              {t('sections.manage')}
+              {hasSections && (
+                <span className="tabular-nums text-[var(--text-ink-3)]">{sections.length}</span>
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={() => setAddStudentOpen(true)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-medium text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)] whitespace-nowrap"
+            >
+              <UserPlus className="w-3.5 h-3.5" aria-hidden="true" />
+              {t('sections.addStudent')}
+            </button>
+            <button
+              type="button"
+              aria-label={t('common.reload')}
+              title={t('common.reload')}
+              onClick={() => {
+                void loadStudents();
+                void reloadSections();
+              }}
+              className="inline-flex items-center px-2.5 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)]"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${rosterLoading ? 'animate-spin' : ''}`} aria-hidden="true" />
+            </button>
+          </div>
         ) : (
           <button
             type="button"
@@ -224,10 +458,71 @@ export const CourseRosterTab: React.FC<{ course: Course }> = ({ course }) => {
                 className="w-full pl-8 pr-3 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-ink)] text-xs focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]/40 focus:border-[var(--brand-action)]"
               />
             </div>
-            <span className="text-xs text-[var(--text-ink-3)]">
+            {hasSections && (
+              <ClassFilterSelect
+                value={activeFilter}
+                onChange={setClassFilter}
+                sections={sections}
+                counts={rosterCounts}
+              />
+            )}
+            <select
+              aria-label={t('sections.sortLabel')}
+              value={sortKey}
+              onChange={(e) => setSortKey(e.target.value as PenilaianSortKey)}
+              className={selectClass}
+            >
+              {SORT_OPTIONS.map((opt) => (
+                <option key={opt.key} value={opt.key}>
+                  {t(opt.label)}
+                </option>
+              ))}
+            </select>
+            <span className="text-xs text-[var(--text-ink-3)] tabular-nums sm:ml-auto">
               {t('courseRoster.summary', { count: filteredStudents.length })}
             </span>
           </div>
+
+          {hasSections && visibleSelected.length > 0 && (
+            <div className="px-4 py-2.5 border-b border-[var(--border-subtle)] bg-[var(--brand-tint)] flex flex-wrap items-center gap-2">
+              <span className="text-xs font-medium text-[var(--brand-text)] tabular-nums">
+                {t('sections.selected', { count: visibleSelected.length })}
+              </span>
+              <select
+                aria-label={t('sections.moveTo')}
+                value={bulkTarget}
+                onChange={(e) => setBulkTarget(e.target.value)}
+                className={selectClass}
+              >
+                <option value="" disabled>
+                  {t('sections.moveChoose')}
+                </option>
+                <option value="unassigned">{t('sections.unassigned')}</option>
+                {sections.map((sec) => (
+                  <option key={sec.id} value={sec.id}>
+                    {t('sections.label', { name: sec.name })}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                disabled={!bulkTarget || bulkBusy}
+                onClick={() => void handleBulkMove()}
+                className="px-3 py-1.5 rounded-lg text-xs font-medium bg-[var(--brand-action)] text-white hover:bg-[var(--brand-action-hover)] disabled:opacity-50"
+              >
+                {t('sections.move')}
+              </button>
+              <button
+                type="button"
+                aria-label={t('sections.clearSelection')}
+                title={t('sections.clearSelection')}
+                onClick={() => setSelectedIds(new Set())}
+                className="p-1.5 rounded-lg text-[var(--text-ink-3)] hover:bg-[var(--bg-surface-3)]"
+              >
+                <X className="w-4 h-4" aria-hidden="true" />
+              </button>
+            </div>
+          )}
 
           {rosterLoading && enrolledStudents.length === 0 ? (
             <div className="p-4">
@@ -246,15 +541,21 @@ export const CourseRosterTab: React.FC<{ course: Course }> = ({ course }) => {
               <EmptyState
                 compact
                 icon={Users}
-                title={rosterSearch ? t('courseRoster.emptyNoMatch') : t('courseRoster.emptyNone')}
+                title={filtersActive ? t('courseRoster.emptyNoMatch') : t('courseRoster.emptyNone')}
                 description={
-                  rosterSearch
+                  filtersActive
                     ? t('courseRoster.emptySearchHint')
                     : t('courseRoster.emptyNoneHint')
                 }
                 action={
-                  rosterSearch
-                    ? { label: t('courseRoster.resetSearch'), onClick: () => setRosterSearch('') }
+                  filtersActive
+                    ? {
+                        label: t('courseRoster.resetSearch'),
+                        onClick: () => {
+                          setRosterSearch('');
+                          setClassFilter('all');
+                        },
+                      }
                     : undefined
                 }
               />
@@ -264,13 +565,29 @@ export const CourseRosterTab: React.FC<{ course: Course }> = ({ course }) => {
               <table className="w-full text-left text-xs">
                 <thead className="bg-[var(--bg-surface-2)] border-b border-[var(--border-subtle)] text-[var(--text-ink-3)] uppercase tracking-wider text-[11px]">
                   <tr>
-                    <th className="py-3 px-4 font-medium">NIM</th>
-                    <th className="py-3 px-4 font-medium">{t('courseRoster.colStudent')}</th>
-                    <th className="py-3 px-4 font-medium">{t('courseRoster.colProgram')}</th>
-                    <th className="py-3 px-4 font-medium">{t('courseRoster.colStatus')}</th>
-                    <th className="py-3 px-4 font-medium">{t('courseRoster.colLanguage')}</th>
-                    <th className="py-3 px-4 font-medium">{t('courseRoster.colAverage')}</th>
-                    <th className="py-3 px-4 font-medium">{t('learningProfile.rosterColHeading')}</th>
+                    {hasSections && (
+                      <th className="py-2.5 pl-3 pr-0 w-8">
+                        <input
+                          type="checkbox"
+                          checked={allVisibleSelected}
+                          onChange={toggleAllVisible}
+                          aria-label={t('sections.selectAll')}
+                          className="accent-[var(--brand-action)] w-4 h-4 align-middle"
+                        />
+                      </th>
+                    )}
+                    <th className="py-2.5 px-3 font-medium whitespace-nowrap">NIM</th>
+                    <th className="py-2.5 px-3 font-medium whitespace-nowrap">{t('courseRoster.colStudent')}</th>
+                    {hasSections && <th className="py-2.5 px-3 font-medium whitespace-nowrap">{t('sections.colClass')}</th>}
+                    <th className="py-2.5 px-3 font-medium whitespace-nowrap">{t('courseRoster.colProgram')}</th>
+                    <th className="py-2.5 px-3 font-medium whitespace-nowrap">{t('courseRoster.colStatus')}</th>
+                    <th className="py-2.5 px-3 font-medium whitespace-nowrap">{t('courseRoster.colLanguage')}</th>
+                    <th className="py-2.5 px-3 font-medium whitespace-nowrap" title={t('courseRoster.colAverage')}>{t('gradebook.kpi.classAvg')}</th>
+                    <th className="py-2.5 px-2 font-medium text-center" title={t('learningProfile.rosterColHeading')}>
+                      <span className="sr-only">{t('learningProfile.rosterColHeading')}</span>
+                      <Eye className="w-3.5 h-3.5 mx-auto" aria-hidden="true" />
+                    </th>
+                    <th className="py-2.5 px-2 w-10" aria-hidden="true" />
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[var(--border-subtle)]">
@@ -280,24 +597,57 @@ export const CourseRosterTab: React.FC<{ course: Course }> = ({ course }) => {
                     const isShared = Boolean(sharedByStudentId[stu.id]);
                     return (
                       <tr key={stu.id} className="hover:bg-[var(--bg-surface-2)]/80">
-                        <td className="py-3 px-4 font-mono font-medium text-[var(--text-ink)] tabular-nums whitespace-nowrap">
+                        {hasSections && (
+                          <td className="py-2.5 pl-3 pr-0">
+                            <input
+                              type="checkbox"
+                              checked={selectedIds.has(stu.id)}
+                              onChange={() => toggleSelected(stu.id)}
+                              aria-label={t('sections.selectRow', { name: stu.name })}
+                              className="accent-[var(--brand-action)] w-4 h-4 align-middle"
+                            />
+                          </td>
+                        )}
+                        <td className="py-2.5 px-3 font-mono font-medium text-[var(--text-ink)] tabular-nums whitespace-nowrap">
                           {stu.nim ?? '-'}
                         </td>
-                        <td className="py-3 px-4">
+                        <td className="py-2.5 px-3">
                           <button
                             type="button"
                             onClick={() => setProfileStudent(stu)}
-                            className="text-left hover:underline"
+                            className="block w-full max-w-[12rem] text-left hover:underline"
                           >
-                            <p className="font-medium text-[var(--text-ink)]">{stu.name}</p>
-                            <p className="text-[var(--text-ink-3)]">{stu.email}</p>
+                            <p className="truncate font-medium text-[var(--text-ink)]" title={stu.name}>{stu.name}</p>
+                            <p className="truncate text-[var(--text-ink-3)]" title={stu.email}>{stu.email}</p>
                           </button>
                         </td>
-                        <td className="py-3 px-4 text-[var(--text-ink-2)]">
-                          {stu.major ?? '-'}
-                          {stu.year ? ` · ${stu.year}` : ''}
+                        {hasSections && (
+                          <td className="py-2.5 px-3 whitespace-nowrap">
+                            <select
+                              aria-label={t('sections.assignAria', { name: stu.name })}
+                              value={stu.sectionId ?? ''}
+                              onChange={(e) => void moveStudents([stu.id], e.target.value || null)}
+                              className={`${selectClass} w-[6.5rem]`}
+                            >
+                              <option value="">{t('sections.unassigned')}</option>
+                              {sections.map((sec) => (
+                                <option key={sec.id} value={sec.id}>
+                                  {t('sections.label', { name: sec.name })}
+                                </option>
+                              ))}
+                            </select>
+                          </td>
+                        )}
+                        <td className="py-2.5 px-3 whitespace-nowrap">
+                          <p
+                            className="max-w-[9rem] truncate text-[var(--text-ink-2)]"
+                            title={[stu.major, stu.year].filter(Boolean).join(' · ') || undefined}
+                          >
+                            {stu.major ?? '-'}
+                          </p>
+                          {stu.year ? <p className="text-[11px] text-[var(--text-ink-3)]">{stu.year}</p> : null}
                         </td>
-                        <td className="py-3 px-4 whitespace-nowrap">
+                        <td className="py-2.5 px-3 whitespace-nowrap">
                           <span
                             className={`inline-flex items-center px-2 py-0.5 rounded text-[11px] font-medium ${
                               isPending
@@ -308,31 +658,38 @@ export const CourseRosterTab: React.FC<{ course: Course }> = ({ course }) => {
                             {isPending ? t('courseRoster.statusPending') : t('courseRoster.statusActive')}
                           </span>
                         </td>
-                        <td className="py-3 px-4 font-mono text-[var(--text-ink-2)] uppercase">
+                        <td className="py-2.5 px-3 font-mono text-[var(--text-ink-2)] uppercase whitespace-nowrap">
                           {stu.language}
                         </td>
-                        <td className="py-3 px-4 font-mono font-medium text-[var(--text-ink)] tabular-nums">
+                        <td className="py-2.5 px-3 font-mono font-medium text-[var(--text-ink)] tabular-nums whitespace-nowrap">
                           {avg !== null ? `${avg}%` : '-'}
                         </td>
-                        <td className="py-3 px-4 whitespace-nowrap">
+                        <td className="py-2.5 px-2 text-center">
                           <button
                             type="button"
                             onClick={() => setProfileStudent(stu)}
-                            className={`inline-flex items-center gap-1 text-xs font-medium hover:underline ${
+                            aria-label={t('learningProfile.rosterColHeading')}
+                            title={t('learningProfile.rosterColHeading')}
+                            className={`inline-flex items-center justify-center p-1.5 rounded-lg hover:bg-[var(--bg-surface-2)] ${
                               isShared ? 'text-[var(--brand-text)]' : 'text-[var(--text-ink-3)]'
                             }`}
                           >
                             {isShared ? (
-                              <>
-                                <Eye className="w-3.5 h-3.5" />
-                                {t('learningProfile.viewSharedBtn')}
-                              </>
+                              <Eye className="w-4 h-4" aria-hidden="true" />
                             ) : (
-                              <>
-                                <EyeOff className="w-3.5 h-3.5" />
-                                {t('learningProfile.statusPrivate')}
-                              </>
+                              <EyeOff className="w-4 h-4" aria-hidden="true" />
                             )}
+                          </button>
+                        </td>
+                        <td className="py-2.5 px-2">
+                          <button
+                            type="button"
+                            aria-label={t('sections.removeStudent', { name: stu.name })}
+                            title={t('sections.removeStudent', { name: stu.name })}
+                            onClick={() => setRemoveTarget(stu)}
+                            className="p-1.5 rounded-lg text-[var(--text-ink-3)] hover:bg-[var(--semantic-danger-tint)] hover:text-[var(--semantic-danger)]"
+                          >
+                            <UserMinus className="w-4 h-4" aria-hidden="true" />
                           </button>
                         </td>
                       </tr>
@@ -376,6 +733,25 @@ export const CourseRosterTab: React.FC<{ course: Course }> = ({ course }) => {
                   className="px-3 py-2 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] text-sm font-mono"
                 />
               </div>
+              {hasSections && (
+                <div>
+                  <label className="block text-xs font-medium text-[var(--text-ink-2)] mb-1">
+                    {t('sections.audience')}
+                  </label>
+                  <select
+                    value={newAttSectionId}
+                    onChange={(e) => setNewAttSectionId(e.target.value)}
+                    className="px-3 py-2 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] text-sm text-[var(--text-ink)]"
+                  >
+                    <option value="">{t('sections.wholeCourse')}</option>
+                    {sections.map((sec) => (
+                      <option key={sec.id} value={sec.id}>
+                        {t('sections.label', { name: sec.name })}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
               <button
                 type="submit"
                 className="px-4 py-2 rounded-lg text-xs font-medium bg-[var(--brand-action)] text-white hover:bg-[var(--brand-action-hover)]"
@@ -408,14 +784,30 @@ export const CourseRosterTab: React.FC<{ course: Course }> = ({ course }) => {
                       }`}
                     >
                       {sess.title} ({sess.date})
+                      {sess.sectionId && sectionNameOf(sections, sess.sectionId)
+                        ? ` · ${t('sections.label', { name: sectionNameOf(sections, sess.sectionId) ?? '' })}`
+                        : ''}
                     </button>
                   ))}
                 </div>
+                {hasSections && (
+                  <ClassFilterSelect
+                    value={attendanceFilter}
+                    onChange={setAttClassFilter}
+                    sections={sections}
+                    counts={attendanceCounts}
+                  />
+                )}
               </div>
 
               {activeAtt && (
                 <div className="divide-y divide-[var(--border-subtle)]">
-                  {attendanceStudents.map((stu) => {
+                  {attendanceShown.length === 0 && (
+                    <p className="px-5 py-6 text-sm text-center text-[var(--text-ink-3)]">
+                      {t('courseRoster.emptyNoMatch')}
+                    </p>
+                  )}
+                  {attendanceShown.map((stu) => {
                     const currentStatus: AttendanceStatus = activeAtt.records[stu.id] ?? 'present';
                     const statuses: AttendanceStatus[] = ['present', 'late', 'absent', 'excused'];
                     return (
@@ -428,7 +820,12 @@ export const CourseRosterTab: React.FC<{ course: Course }> = ({ course }) => {
                             {stu.name}{' '}
                             <span className="font-mono text-xs text-[var(--text-ink-3)]">({stu.nim})</span>
                           </p>
-                          <p className="text-xs text-[var(--text-ink-3)]">{stu.major}</p>
+                          <p className="text-xs text-[var(--text-ink-3)]">
+                            {stu.major}
+                            {hasSections && sectionNameOf(sections, stu.sectionId)
+                              ? ` · ${t('sections.label', { name: sectionNameOf(sections, stu.sectionId) ?? '' })}`
+                              : ''}
+                          </p>
                         </div>
                         <div className="flex items-center gap-1.5">
                           {statuses.map((st) => (
@@ -461,6 +858,72 @@ export const CourseRosterTab: React.FC<{ course: Course }> = ({ course }) => {
           )}
         </div>
       )}
+
+      <ManageClassesModal
+        open={manageOpen}
+        onClose={() => setManageOpen(false)}
+        courseId={course.id}
+        sections={sections}
+        unassignedCount={rosterCounts.unassigned}
+        onListing={(listing) => {
+          setSectionsListing({ sections: listing.sections, unassignedCount: listing.unassignedCount });
+          // A rename changes the cached class name on each student row.
+          const names = new Map(listing.sections.map((sec) => [sec.id, sec.name] as const));
+          setEnrolledStudents((prev) =>
+            prev.map((stu) =>
+              stu.sectionId ? { ...stu, sectionName: names.get(stu.sectionId) ?? null } : stu
+            )
+          );
+        }}
+        pushToast={pushToast}
+      />
+
+      <AddStudentModal
+        open={addStudentOpen}
+        onClose={() => setAddStudentOpen(false)}
+        courseId={course.id}
+        sections={sections}
+        defaultSectionId={activeFilter !== 'all' && activeFilter !== 'unassigned' ? activeFilter : ''}
+        onAdded={handleStudentAdded}
+      />
+
+      <AnimatedModal
+        open={Boolean(removeTarget)}
+        role="alertdialog"
+        onBackdropClick={() => !removing && setRemoveTarget(null)}
+        ariaLabel={t('sections.removeStudentTitle', { name: removeTarget?.name ?? '' })}
+        scrimClassName="bg-[var(--scrim)] backdrop-blur-xs"
+        panelClassName="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl shadow-xl max-w-sm w-full p-5 space-y-4"
+      >
+        {removeTarget && (
+          <>
+            <div className="space-y-1.5">
+              <h3 className="text-base font-semibold text-[var(--text-ink)]">
+                {t('sections.removeStudentTitle', { name: removeTarget.name })}
+              </h3>
+              <p className="text-sm text-[var(--text-ink-2)]">{t('sections.removeStudentBody')}</p>
+            </div>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                disabled={removing}
+                onClick={() => setRemoveTarget(null)}
+                className="px-3 py-2 rounded-lg text-xs text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-3)]"
+              >
+                {t('common.cancel')}
+              </button>
+              <button
+                type="button"
+                disabled={removing}
+                onClick={() => void handleConfirmRemove()}
+                className="px-4 py-2 rounded-lg text-xs font-medium bg-[var(--semantic-danger-solid)] text-[var(--on-danger-solid)] hover:opacity-90 disabled:opacity-50"
+              >
+                {t('sections.removeStudentConfirm')}
+              </button>
+            </div>
+          </>
+        )}
+      </AnimatedModal>
 
       {/* Read-Only Student Profile Modal */}
       <AnimatedModal

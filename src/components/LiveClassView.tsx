@@ -48,6 +48,8 @@ import {
   SessionExpiredBanner,
 } from './states';
 import { useI18n } from '../i18n';
+import { useStudentClasses } from './course/useStudentClasses';
+import { studentsInSection } from '../shared/liveSessionAudience';
 import type { ActivityElement } from '../types/lms';
 
 interface LiveClassViewProps {
@@ -101,6 +103,7 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({
     isOffline,
     sessionExpired,
   } = useLMS();
+  const studentClasses = useStudentClasses(courseId, role === 'dosen');
 
   const course = getCourseById(courseId);
   const session = liveSessions.find((s) => s.id === sessionId);
@@ -519,7 +522,7 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({
       <LecturerLiveMonitor
         course={course}
         session={session}
-        students={students}
+        students={studentsInSection(students, session.sectionId, studentClasses)}
         linkedAttendance={linkedAttendance}
         onEditInBuilder={() =>
           navigate({ view: 'builder', courseId: course.id, sessionId: session.id })

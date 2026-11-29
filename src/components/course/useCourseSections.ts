@@ -1,0 +1,62 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { api, toApiError } from '../../data/api';
+import type { ClassSection, CourseSectionsListing } from '../../data/api/types';
+import type { TKey } from '../../i18n';
+
+const EMPTY: CourseSectionsListing = { sections: [], unassignedCount: 0 };
+
+const KNOWN_ERROR_CODES = new Set([
+  'invalid_name',
+  'duplicate_name',
+  'section_limit',
+  'section_not_empty',
+  'section_in_use',
+  'not_enrolled',
+  'no_account',
+  'wrong_section',
+  'invalid_nim',
+]);
+
+/** Friendly message for a class/enrollment API error, falling back to a generic line. */
+export function sectionErrorMessage(t: (key: TKey) => string, err: unknown): string {
+  const code = toApiError(err).code;
+  if (KNOWN_ERROR_CODES.has(code)) return t(`sections.error.${code}` as TKey);
+  return t('sections.error.generic');
+}
+
+/** `value` for a section filter or picker: 'all', 'unassigned' or a section id. */
+export function sectionNameOf(sections: readonly ClassSection[], id: string | null | undefined): string | null {
+  if (!id) return null;
+  return sections.find((s) => s.id === id)?.name ?? null;
+}
+
+/**
+ * Loads the classes (A/B) of a course for a lecturer. Does nothing when `enabled`
+ * is false, so students never request class data.
+ */
+export function useCourseSections(courseId: string, enabled: boolean) {
+  const [listing, setListing] = useState<CourseSectionsListing>(EMPTY);
+  const [loading, setLoading] = useState(false);
+  const courseRef = useRef(courseId);
+  courseRef.current = courseId;
+
+  const reload = useCallback(async () => {
+    if (!enabled) return;
+    setLoading(true);
+    try {
+      const res = await api.courseSections.list(courseId);
+      if (courseRef.current === courseId && res.ok) {
+        setListing({ sections: res.data.sections, unassignedCount: res.data.unassignedCount });
+      }
+    } finally {
+      setLoading(false);
+    }
+  }, [courseId, enabled]);
+
+  useEffect(() => {
+    setListing(EMPTY);
+    void reload();
+  }, [reload]);
+
+  return { sections: listing.sections, unassignedCount: listing.unassignedCount, loading, setListing, reload };
+}

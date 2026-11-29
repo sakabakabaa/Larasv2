@@ -280,6 +280,7 @@ export function createMockRosterApi(store: MockStore): RosterApi {
           courseId,
           title: input.title,
           date: input.date,
+          sectionId: input.sectionId ?? null,
           records: {},
         };
         store.workspace.attendance = [session, ...store.workspace.attendance];

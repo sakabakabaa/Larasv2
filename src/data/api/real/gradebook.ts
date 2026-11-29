@@ -89,10 +89,17 @@ export function createRealGradebookApi(): GradebookApi {
         return res;
       });
     },
-    exportCsv(courseId, options: { scope: GradebookCsvScope; delimiter?: ',' | ';' }) {
+    exportCsv(
+      courseId,
+      options: { scope: GradebookCsvScope; delimiter?: ',' | ';'; sectionId?: string }
+    ) {
       return safeApiCall(async () => {
         const delim = options.delimiter === ';' ? 'semicolon' : 'comma';
-        const url = `/api/courses/${encodeURIComponent(courseId)}/gradebook/export?scope=${encodeURIComponent(options.scope)}&delimiter=${delim}`;
+        const url = `/api/courses/${encodeURIComponent(courseId)}/gradebook/export?scope=${encodeURIComponent(options.scope)}&delimiter=${delim}${
+          options.sectionId && options.sectionId !== 'all'
+            ? `&section=${encodeURIComponent(options.sectionId)}`
+            : ''
+        }`;
         const res = await fetch(url, { credentials: 'include' });
         if (!res.ok) {
           throw new Error('Failed to export gradebook CSV.');

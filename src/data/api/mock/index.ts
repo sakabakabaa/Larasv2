@@ -7,6 +7,7 @@ import { createMockAssignmentsApi } from './assignments';
 import { createMockAuditApi } from './audit';
 import { createMockAuthApi } from './auth';
 import { createMockBuilderApi } from './builder';
+import { createMockCourseSectionsApi } from './courseSections';
 import { createMockCoursesApi } from './courses';
 import { createMockFilesApi } from './files';
 import { createMockGradebookApi } from './gradebook';
@@ -32,6 +33,7 @@ export function createMockApi(options: MockOptions = {}): LarasApi & { store: Mo
     lessonPlans: createMockLessonPlansApi(store),
     learningProfiles: createMockLearningProfilesApi(store),
     roster: createMockRosterApi(store),
+    courseSections: createMockCourseSectionsApi(store),
     schedule: createMockScheduleApi(store),
     academicCalendar: createMockAcademicCalendarApi(store),
     liveClass: createMockLiveClassApi(store),

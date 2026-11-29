@@ -327,24 +327,34 @@ export function createMockCoursesApi(store: MockStore): CoursesApi {
         const course = store.workspace.courses.find((c) => c.id === courseId);
         if (!course) throw new ApiError({ code: 'NOT_FOUND', status: 404, message: 'Course not found.' });
         if (store.isEmptyMode()) return { students: [] };
+        const sectionNameById = new Map(
+          (store.courseSections.get(courseId) ?? []).map((sec) => [sec.id, sec.name] as const)
+        );
         return {
-          students: store.workspace.students.map((s) => ({
-            id: s.id,
-            role: 'mahasiswa' as const,
-            name: s.name,
-            email: s.email,
-            nim: s.nim,
-            major: s.major,
-            year: s.year,
-            initials: s.initials,
-            language: s.language,
-            mustChangePassword: Boolean(s.mustChangePassword),
-            emailVerified: true,
-            recoveryPromptDismissed: true,
-            welcomeTourSeen: true,
-            status: 'active' as const,
-            lastLoginAt: null,
-          })),
+          students: store.workspace.students
+            .filter((s) => !store.droppedFromCourse.has(`${courseId}:${s.id}`))
+            .map((s) => {
+              const sectionId = store.studentSectionByCourse.get(`${courseId}:${s.id}`) ?? null;
+              return {
+                sectionId,
+                sectionName: sectionId ? sectionNameById.get(sectionId) ?? null : null,
+                id: s.id,
+                role: 'mahasiswa' as const,
+                name: s.name,
+                email: s.email,
+                nim: s.nim,
+                major: s.major,
+                year: s.year,
+                initials: s.initials,
+                language: s.language,
+                mustChangePassword: Boolean(s.mustChangePassword),
+                emailVerified: true,
+                recoveryPromptDismissed: true,
+                welcomeTourSeen: true,
+                status: 'active' as const,
+                lastLoginAt: null,
+              };
+            }),
         };
       });
     },

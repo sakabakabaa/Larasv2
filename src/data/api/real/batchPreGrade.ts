@@ -10,19 +10,19 @@ import type {
 
 export function createRealBatchPreGradeApi(): BatchPreGradeApi {
   return {
-    preview(courseId, assignmentId) {
+    preview(courseId, assignmentId, sectionId) {
       return safeApiCall(async () =>
         rawApiRequest<BatchAiPreview>(
           `/api/courses/${encodeURIComponent(courseId)}/assignments/${encodeURIComponent(assignmentId)}/batch-pregrade/preview`,
-          { method: 'POST', body: {} }
+          { method: 'POST', body: sectionId ? { sectionId } : {} }
         )
       );
     },
-    start(courseId, assignmentId, requestId) {
+    start(courseId, assignmentId, requestId, sectionId) {
       return safeApiCall(async () =>
         rawApiRequest<{ batch: BatchAiJob; deduplicated: boolean }>(
           `/api/courses/${encodeURIComponent(courseId)}/assignments/${encodeURIComponent(assignmentId)}/batch-pregrade`,
-          { method: 'POST', body: { idempotencyKey: requestId }, requestId }
+          { method: 'POST', body: { idempotencyKey: requestId, ...(sectionId ? { sectionId } : {}) }, requestId }
         )
       );
     },
@@ -77,7 +77,7 @@ export function createRealBatchPreGradeApi(): BatchPreGradeApi {
         )
       );
     },
-    acceptAllHighConfidence(courseId, assignmentId, requestId) {
+    acceptAllHighConfidence(courseId, assignmentId, requestId, sectionId) {
       return safeApiCall(async () =>
         rawApiRequest<{
           acceptedCount: number;
@@ -85,7 +85,7 @@ export function createRealBatchPreGradeApi(): BatchPreGradeApi {
           updatedSubmissions: Submission[];
         }>(
           `/api/courses/${encodeURIComponent(courseId)}/assignments/${encodeURIComponent(assignmentId)}/ai-suggestions/accept-high-confidence`,
-          { method: 'POST', body: {}, requestId }
+          { method: 'POST', body: sectionId ? { sectionId } : {}, requestId }
         )
       );
     },

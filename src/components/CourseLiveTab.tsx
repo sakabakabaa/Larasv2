@@ -31,6 +31,9 @@ import {
   type LiveSessionDateWarning,
 } from '../shared/academicSchedule';
 import { useI18n } from '../i18n';
+import { sectionNameOf, useCourseSections } from './course/useCourseSections';
+import { useStudentClasses } from './course/useStudentClasses';
+import { studentsInSection } from '../shared/liveSessionAudience';
 
 const DURATION_PRESETS = [45, 60, 90, 120] as const;
 
@@ -49,6 +52,9 @@ export const CourseLiveTab: React.FC<{ course: Course }> = ({ course }) => {
     navigate,
   } = useLMS();
   const { t, locale } = useI18n();
+  const { sections: classSections } = useCourseSections(course.id, role === 'dosen');
+  const studentClasses = useStudentClasses(course.id, role === 'dosen');
+  const [newSectionId, setNewSectionId] = useState('');
   const localeKey: 'id' | 'en' = locale === 'en' ? 'en' : 'id';
 
   const defaultMeetingStart = useMemo(
@@ -192,9 +198,11 @@ export const CourseLiveTab: React.FC<{ course: Course }> = ({ course }) => {
     const created = await createLiveSession(course.id, title, date, startTime, {
       rpsWeek: selectedRpsWeek,
       durationMinutes: clampDuration(durationMinutes),
+      sectionId: classSections.length > 0 && newSectionId ? newSectionId : null,
     });
     if (!created) return;
     setCreating(false);
+    setNewSectionId('');
     setTitle('');
     setTitleAutoFilled(false);
     setSelectedRpsWeek(null);
@@ -516,6 +524,30 @@ export const CourseLiveTab: React.FC<{ course: Course }> = ({ course }) => {
               </div>
             </div>
 
+            {classSections.length > 0 && (
+              <div className="flex flex-wrap items-center gap-2">
+                <label
+                  htmlFor="live-create-class"
+                  className="text-xs font-medium text-[var(--text-ink-2)]"
+                >
+                  {t('sections.audience')}
+                </label>
+                <select
+                  id="live-create-class"
+                  value={newSectionId}
+                  onChange={(e) => setNewSectionId(e.target.value)}
+                  className="px-2.5 py-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] text-xs text-[var(--text-ink)]"
+                >
+                  <option value="">{t('sections.wholeCourse')}</option>
+                  {classSections.map((sec) => (
+                    <option key={sec.id} value={sec.id}>
+                      {t('sections.label', { name: sec.name })}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
             <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
               <div className="flex flex-wrap items-center gap-1.5">
                 <span className="text-xs font-medium text-[var(--text-ink-2)] mr-1">
@@ -653,6 +685,11 @@ export const CourseLiveTab: React.FC<{ course: Course }> = ({ course }) => {
                           {t('courseLive.rpsWeekBadge', { week: session.rpsWeek })}
                         </span>
                       )}
+                      {role === 'dosen' && sectionNameOf(classSections, session.sectionId) && (
+                        <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-semibold bg-[var(--bg-surface-3)] text-[var(--text-ink-2)] border border-[var(--border-subtle)]">
+                          {t('sections.label', { name: sectionNameOf(classSections, session.sectionId) ?? '' })}
+                        </span>
+                      )}
                       <span className="text-xs font-mono-tabular text-[var(--text-ink-3)] inline-flex items-center gap-1">
                         <Calendar className="w-3.5 h-3.5" />
                         {formatJakartaDateShort(session.scheduledDate, localeKey)} ·{' '}
@@ -687,7 +724,7 @@ export const CourseLiveTab: React.FC<{ course: Course }> = ({ course }) => {
                           <Users className="w-3.5 h-3.5 text-[var(--text-ink-3)]" />
                           {t('liveClass.lecturer.presentSummary', {
                             present: checkedInCount,
-                            total: students.length,
+                            total: studentsInSection(students, session.sectionId, studentClasses).length,
                           })}
                         </span>
                       )}

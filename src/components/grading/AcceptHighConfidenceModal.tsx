@@ -7,6 +7,8 @@ interface AcceptHighConfidenceModalProps {
   open: boolean;
   qualifyingCount: number;
   excludedCount: number;
+  /** Text for the class this action covers. Shown only when set. */
+  scopeLabel?: string | null;
   busy?: boolean;
   onConfirm: () => void;
   onClose: () => void;
@@ -16,6 +18,7 @@ export const AcceptHighConfidenceModal: React.FC<AcceptHighConfidenceModalProps>
   open,
   qualifyingCount,
   excludedCount,
+  scopeLabel = null,
   busy = false,
   onConfirm,
   onClose,
@@ -53,6 +56,12 @@ export const AcceptHighConfidenceModal: React.FC<AcceptHighConfidenceModalProps>
             excluded: excludedCount,
           })}
         </p>
+
+        {scopeLabel && (
+          <p className="text-[13px] font-medium text-[var(--text-ink)]">
+            {t('batchPreGrade.scopeLine', { label: scopeLabel })}
+          </p>
+        )}
 
         <div className="rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[var(--bg-surface-2)]/60 px-3.5 py-2.5 text-[12px] text-[var(--text-ink-2)] flex items-start gap-2">
           <ShieldCheck className="w-4 h-4 text-[var(--semantic-success)] shrink-0 mt-0.5" />

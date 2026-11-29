@@ -4,6 +4,9 @@ import { useLMS } from '../context/LMSContext';
 import { Course, GradeReleaseAction } from '../types/lms';
 import { formatIsoTimestamp } from '../utils/formatters';
 import { buildCourseGradebook } from '../shared/gradebook';
+import { withStudentSections } from '../shared/gradebookClassView';
+import { useCourseSections } from './course/useCourseSections';
+import { useStudentClasses } from './course/useStudentClasses';
 import { useT, type TKey } from '../i18n';
 import { GradebookLecturerGrid } from './gradebook/GradebookLecturerGrid';
 import { GradebookStudentView } from './gradebook/GradebookStudentView';
@@ -30,6 +33,10 @@ export const CourseGradesTab: React.FC<{ course: Course }> = ({ course }) => {
     navigate,
   } = useLMS();
   const t = useT();
+  const isLecturer = role === 'dosen';
+  // Class data is lecturer-only; students never request it.
+  const { sections } = useCourseSections(course.id, isLecturer);
+  const studentClasses = useStudentClasses(course.id, isLecturer);
 
   const courseHistory = useMemo(
     () => releaseHistory.filter((h) => h.courseId === course.id),
@@ -69,7 +76,12 @@ export const CourseGradesTab: React.FC<{ course: Course }> = ({ course }) => {
     gradebookEntries,
   ]);
 
-  if (!ledger) {
+  const classLedger = useMemo(
+    () => (ledger && isLecturer ? withStudentSections(ledger, studentClasses) : ledger),
+    [ledger, isLecturer, studentClasses]
+  );
+
+  if (!ledger || !classLedger) {
     return null;
   }
 
@@ -87,7 +99,7 @@ export const CourseGradesTab: React.FC<{ course: Course }> = ({ course }) => {
 
   return (
     <div className="space-y-6">
-      <GradebookLecturerGrid course={course} ledger={ledger} />
+      <GradebookLecturerGrid course={course} ledger={classLedger} sections={sections} />
 
       {/* Release History */}
       <section className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl p-5 space-y-3">

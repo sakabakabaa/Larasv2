@@ -227,6 +227,12 @@ export class MockStore {
   readonly studentAccountOverrides = new Map<string, Partial<AuthUser>>();
   readonly adminAccessHistory = new Map<string, AdminAccessEntry[]>();
   readonly revertTokens = new Map<string, MockRevertTokenRecord>();
+  /** Class (A/B) sections per course id. */
+  readonly courseSections = new Map<string, { id: string; name: string; sortOrder: number }[]>();
+  /** `${courseId}:${studentId}` -> section id. Missing = Unassigned. */
+  readonly studentSectionByCourse = new Map<string, string>();
+  /** `${courseId}:${studentId}` for students dropped from a course. */
+  readonly droppedFromCourse = new Set<string>();
 
   aiProviders: AIProviderConfig[] = [
     {

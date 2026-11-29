@@ -19,6 +19,10 @@ interface BatchPreGradeModalProps {
   courseId: string;
   assignmentId: string;
   assignmentTitle: string;
+  /** Limits the run to one class: 'unassigned' or a class id. null or omitted covers the whole assignment. */
+  sectionId?: string | null;
+  /** Text for the class this run covers. Shown only when set. */
+  scopeLabel?: string | null;
   onClose: () => void;
   onStarted: (batch: BatchAiJob, deduplicated: boolean) => void;
 }
@@ -51,6 +55,8 @@ export const BatchPreGradeModal: React.FC<BatchPreGradeModalProps> = ({
   courseId,
   assignmentId,
   assignmentTitle,
+  sectionId = null,
+  scopeLabel = null,
   onClose,
   onStarted,
 }) => {
@@ -67,7 +73,7 @@ export const BatchPreGradeModal: React.FC<BatchPreGradeModalProps> = ({
   const loadPreview = async () => {
     setLoading(true);
     setError(null);
-    const res = await api.batchPreGrade.preview(courseId, assignmentId);
+    const res = await api.batchPreGrade.preview(courseId, assignmentId, sectionId);
     setLoading(false);
     if (res.ok) {
       setPreview(res.data);
@@ -89,7 +95,7 @@ export const BatchPreGradeModal: React.FC<BatchPreGradeModalProps> = ({
     setPreview(null);
     setProposedLinkCount(null);
     void loadPreview();
-  }, [open, courseId, assignmentId]);
+  }, [open, courseId, assignmentId, sectionId]);
 
   const handleApproveMatrixInline = async (mode: 'matrix' | 'rubric_only') => {
     setApprovingMatrix(mode);
@@ -113,7 +119,12 @@ export const BatchPreGradeModal: React.FC<BatchPreGradeModalProps> = ({
     if (!preview || starting) return;
     setStarting(true);
     setError(null);
-    const res = await api.batchPreGrade.start(courseId, assignmentId, generateRequestId());
+    const res = await api.batchPreGrade.start(
+      courseId,
+      assignmentId,
+      generateRequestId(),
+      sectionId
+    );
     setStarting(false);
     if (!res.ok) {
       setError(res.error.message || t('batchPreGrade.slowOrFailedHint'));
@@ -205,6 +216,12 @@ export const BatchPreGradeModal: React.FC<BatchPreGradeModalProps> = ({
         <p className="text-[12.5px] text-[var(--text-ink-2)] leading-relaxed">
           {t('batchPreGrade.modalSubtitle')}
         </p>
+
+        {scopeLabel && (
+          <p className="text-[12.5px] font-medium text-[var(--text-ink)]">
+            {t('batchPreGrade.scopeLine', { label: scopeLabel })}
+          </p>
+        )}
 
         {loading && (
           <div className="flex items-center gap-2.5 py-8 justify-center text-[13px] text-[var(--text-ink-2)]">

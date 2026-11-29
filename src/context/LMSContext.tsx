@@ -331,7 +331,12 @@ interface LMSContextValue {
     studentId: string,
     status: AttendanceStatus
   ) => Promise<void>;
-  createAttendanceSession: (courseId: string, title: string, date: string) => Promise<void>;
+  createAttendanceSession: (
+    courseId: string,
+    title: string,
+    date: string,
+    sectionId?: string | null
+  ) => Promise<void>;
 
   // Live Class & Activity Builder actions
   createLiveSession: (
@@ -339,7 +344,7 @@ interface LMSContextValue {
     title: string,
     scheduledDate: string,
     startTime: string,
-    options?: { rpsWeek?: number | null; durationMinutes?: number }
+    options?: { rpsWeek?: number | null; durationMinutes?: number; sectionId?: string | null }
   ) => Promise<LiveClassSession | null>;
   updateLiveSessionMeta: (
     sessionId: string,
@@ -2340,13 +2345,13 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   );
 
   const createAttendanceSession = useCallback(
-    async (courseId: string, title: string, date: string) => {
+    async (courseId: string, title: string, date: string, sectionId?: string | null) => {
       const prevSnapshot = attendance;
       try {
         const data = unwrapResult(
           await api.roster.createAttendanceSession(
             courseId,
-            { title, date },
+            { title, date, ...(sectionId ? { sectionId } : {}) },
             generateRequestId()
           )
         );
@@ -2369,7 +2374,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       title: string,
       scheduledDate: string,
       startTime: string,
-      options?: { rpsWeek?: number | null; durationMinutes?: number }
+      options?: { rpsWeek?: number | null; durationMinutes?: number; sectionId?: string | null }
     ): Promise<LiveClassSession | null> => {
       const prevSnapshot = liveSessions;
       try {
@@ -2384,6 +2389,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               ...(options?.durationMinutes !== undefined
                 ? { durationMinutes: options.durationMinutes }
                 : {}),
+              ...(options?.sectionId ? { sectionId: options.sectionId } : {}),
             },
             generateRequestId()
           )

@@ -3,11 +3,15 @@ import {
   AlertTriangle,
   Calculator,
   Check,
+  ChevronDown,
+  ChevronUp,
+  ChevronsUpDown,
   Download,
   Eye,
   EyeOff,
   FileText,
   GitPullRequest,
+  History,
   Lock,
   MoreHorizontal,
   Plus,
@@ -32,9 +36,20 @@ import {
   ResolvedGradebookColumn,
   UNMAPPED_COMPONENT_CODE,
 } from '../../shared/gradebook';
+import {
+  DEFAULT_GRADEBOOK_SORT,
+  filterGradebookRows,
+  scopeGradebookLedger,
+  sortGradebookRows,
+  type GradebookSortKey,
+} from '../../shared/gradebookClassView';
+import { countRosterBySection, effectiveSectionSelection } from '../../shared/rosterView';
+import type { SectionSelection } from '../../shared/penilaianSort';
+import { ClassFilterSelect, useClassSelectionLabel } from '../course/ClassFilterSelect';
+import type { ClassSection } from '../../data/api/types';
 import { useLMS } from '../../context/LMSContext';
 import { ApiError, generateRequestId, getApi } from '../../data/api';
-import { useT } from '../../i18n';
+import { useT, type TKey } from '../../i18n';
 import { EmptyState, ErrorState } from '../states';
 import {
   ColumnFormValues,
@@ -45,11 +60,41 @@ import {
   PendingBulkConfirmation,
 } from './GradebookModals';
 import { GradebookChangeSetsModal } from './GradebookChangeSetsModal';
+import {
+  ClassSegmentedControl,
+  DropdownMenu,
+  MenuSeparator,
+  menuItemClass,
+  menuItemDangerClass,
+} from './GradebookControls';
 
 interface GradebookLecturerGridProps {
   course: Course;
   ledger: CourseGradebookLedger;
+  /** Classes of the course. Class controls show only when there is at least one. */
+  sections?: ClassSection[];
 }
+
+const GRADEBOOK_SORT_OPTIONS: { key: GradebookSortKey; label: TKey }[] = [
+  { key: 'name-asc', label: 'sections.sort.nameAsc' },
+  { key: 'name-desc', label: 'sections.sort.nameDesc' },
+  { key: 'nim-asc', label: 'sections.sort.nimAsc' },
+  { key: 'score-desc', label: 'gradebook.sort.finalDesc' },
+  { key: 'score-asc', label: 'gradebook.sort.finalAsc' },
+];
+
+const toolbarSelectClass =
+  'h-8 px-2.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-xs text-[var(--text-ink)] focus:outline-none focus:border-[var(--brand-action)] max-w-full';
+
+/** Chevron for a sortable header: active direction, or a faint neutral icon. */
+const SortChevron: React.FC<{ direction: 'ascending' | 'descending' | 'none' }> = ({ direction }) =>
+  direction === 'ascending' ? (
+    <ChevronUp className="w-3.5 h-3.5 text-[var(--brand-text)]" aria-hidden="true" />
+  ) : direction === 'descending' ? (
+    <ChevronDown className="w-3.5 h-3.5 text-[var(--brand-text)]" aria-hidden="true" />
+  ) : (
+    <ChevronsUpDown className="w-3 h-3 opacity-50" aria-hidden="true" />
+  );
 
 interface EditingCellState {
   rowIdx: number;
@@ -60,6 +105,7 @@ interface EditingCellState {
 export const GradebookLecturerGrid: React.FC<GradebookLecturerGridProps> = ({
   course,
   ledger,
+  sections = [],
 }) => {
   const {
     submissions,
@@ -81,10 +127,12 @@ export const GradebookLecturerGrid: React.FC<GradebookLecturerGridProps> = ({
   // Filters
   const [searchQuery, setSearchQuery] = useState('');
   const [componentFilter, setComponentFilter] = useState<string>('ALL');
+  const [classFilter, setClassFilter] = useState<SectionSelection>('all');
+  const [sortKey, setSortKey] = useState<GradebookSortKey>(DEFAULT_GRADEBOOK_SORT);
 
-  // Column popover menu
+  // Header "More" menu and per-column "..." menu (DropdownMenu handles keyboard and outside press)
+  const [moreOpen, setMoreOpen] = useState(false);
   const [openMenuColId, setOpenMenuColId] = useState<string | null>(null);
-  const menuContainerRef = useRef<HTMLDivElement | null>(null);
 
   // Inline editing & keyboard focus
   const [focusedPos, setFocusedPos] = useState<{ rowIdx: number; colIdx: number } | null>(null);
@@ -143,25 +191,6 @@ export const GradebookLecturerGrid: React.FC<GradebookLecturerGridProps> = ({
 
   const stagedList = useMemo(() => Object.values(stagedChanges), [stagedChanges]);
 
-  // Close column menu on outside click / Esc
-  useEffect(() => {
-    if (!openMenuColId) return;
-    const onDocClick = (e: MouseEvent) => {
-      if (menuContainerRef.current && !menuContainerRef.current.contains(e.target as Node)) {
-        setOpenMenuColId(null);
-      }
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setOpenMenuColId(null);
-    };
-    document.addEventListener('mousedown', onDocClick);
-    document.addEventListener('keydown', onKey);
-    return () => {
-      document.removeEventListener('mousedown', onDocClick);
-      document.removeEventListener('keydown', onKey);
-    };
-  }, [openMenuColId]);
-
   useEffect(() => {
     if (editing && inputRef.current) {
       inputRef.current.focus();
@@ -182,16 +211,46 @@ export const GradebookLecturerGrid: React.FC<GradebookLecturerGridProps> = ({
     [visibleGroups]
   );
 
-  // Filtered rows
+  // Class view: filter by class, then search, then sort. Summary numbers follow the class.
+  const hasSections = sections.length > 0;
+  const sectionIds = useMemo(() => sections.map((sec) => sec.id), [sections]);
+  const activeClass = effectiveSectionSelection(classFilter, sectionIds);
+  const classCounts = useMemo(
+    () => countRosterBySection(ledger.rows.map((r) => ({ sectionId: r.student.sectionId ?? null }))),
+    [ledger.rows]
+  );
+  const classLabelOf = useClassSelectionLabel(sections);
+  const scopedLedger = useMemo(
+    () => scopeGradebookLedger(ledger, activeClass),
+    [ledger, activeClass]
+  );
+  const showClassLabels = hasSections && activeClass === 'all';
+
   const filteredRows = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    if (!q) return ledger.rows;
-    return ledger.rows.filter(
-      (r) =>
-        r.student.name.toLowerCase().includes(q) ||
-        r.student.nim.toLowerCase().includes(q)
-    );
-  }, [ledger.rows, searchQuery]);
+    const inClass = filterGradebookRows(ledger.rows, activeClass);
+    const matched = q
+      ? inClass.filter(
+          (r) =>
+            r.student.name.toLowerCase().includes(q) ||
+            r.student.nim.toLowerCase().includes(q)
+        )
+      : inClass;
+    return sortGradebookRows(matched, sortKey);
+  }, [ledger.rows, activeClass, searchQuery, sortKey]);
+
+  // Row positions change with class, search and sort, so drop any cell focus or edit.
+  useEffect(() => {
+    setFocusedPos(null);
+    setEditing(null);
+  }, [activeClass, sortKey]);
+
+  const toggleNameSort = () => setSortKey((k) => (k === 'name-asc' ? 'name-desc' : 'name-asc'));
+  const toggleScoreSort = () => setSortKey((k) => (k === 'score-desc' ? 'score-asc' : 'score-desc'));
+  const nameSortDir =
+    sortKey === 'name-asc' ? 'ascending' : sortKey === 'name-desc' ? 'descending' : 'none';
+  const scoreSortDir =
+    sortKey === 'score-asc' ? 'ascending' : sortKey === 'score-desc' ? 'descending' : 'none';
 
   // Unreleased graded submissions count (compatible with existing batch release flow)
   const unreleasedSubmissionsCount = useMemo(
@@ -665,7 +724,10 @@ export const GradebookLecturerGrid: React.FC<GradebookLecturerGridProps> = ({
   }) => {
     setExporting(true);
     try {
-      const res = await exportGradebookCsv(course.id, options);
+      const res = await exportGradebookCsv(course.id, {
+        ...options,
+        ...(hasSections && activeClass !== 'all' ? { sectionId: activeClass } : {}),
+      });
       if (res.ok) {
         const blob = new Blob([res.data.csv], { type: 'text/csv;charset=utf-8' });
         const url = URL.createObjectURL(blob);
@@ -744,114 +806,173 @@ export const GradebookLecturerGrid: React.FC<GradebookLecturerGridProps> = ({
         </div>
       )}
 
-      {/* Single-Elevation Gradebook Toolbar & KPI Summary */}
-      <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl p-4 space-y-3.5">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-          {/* Compact Typographic Metrics */}
-          <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-xs">
-            <div className="flex items-baseline gap-1.5">
-              <span className="text-[var(--text-ink-3)]">{t('gradebook.kpi.classAvg')}</span>
-              <span className="font-mono font-semibold text-sm text-[var(--text-ink)] tabular-nums">
-                {ledger.classAveragePct !== null ? `${ledger.classAveragePct}%` : '—'}
-              </span>
+      {/* Band 1: quiet summary on the left, one primary action plus More on the right */}
+      <div className="space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 pb-3 border-b border-[var(--border-subtle)]">
+          <dl className="flex flex-wrap items-center gap-y-2 text-xs m-0">
+            <div className="flex items-baseline gap-2 pr-4">
+              <dt className="text-[var(--text-ink-3)]">{t('gradebook.kpi.classAvg')}</dt>
+              <dd className="m-0 font-mono-tabular font-medium text-sm text-[var(--text-ink)]">
+                {scopedLedger.classAveragePct !== null ? `${scopedLedger.classAveragePct}%` : '–'}
+              </dd>
             </div>
-            <span className="text-[var(--border-strong)]" aria-hidden="true">·</span>
-            <div className="flex items-baseline gap-1.5">
-              <span className="text-[var(--text-ink-3)]">{t('gradebook.kpi.students')}</span>
-              <span className="font-mono font-semibold text-sm text-[var(--text-ink)] tabular-nums">
-                {ledger.rows.length}
-              </span>
+            <div className="flex items-baseline gap-2 px-4 border-l border-[var(--border-subtle)]">
+              <dt className="text-[var(--text-ink-3)]">{t('gradebook.kpi.students')}</dt>
+              <dd className="m-0 font-mono-tabular font-medium text-sm text-[var(--text-ink)]">
+                {scopedLedger.rows.length}
+              </dd>
             </div>
-            <span className="text-[var(--border-strong)]" aria-hidden="true">·</span>
-            <div className="flex items-baseline gap-1.5">
-              <span className="text-[var(--text-ink-3)]">{t('gradebook.kpi.columns')}</span>
-              <span className="font-mono font-semibold text-sm text-[var(--text-ink)] tabular-nums">
-                {ledger.columns.length}
-              </span>
+            <div className="flex items-baseline gap-2 pl-4 border-l border-[var(--border-subtle)]">
+              <dt className="text-[var(--text-ink-3)]">{t('gradebook.kpi.unreleased')}</dt>
+              <dd
+                className={`m-0 font-mono-tabular font-medium text-sm ${
+                  scopedLedger.totalUnreleasedCount > 0
+                    ? 'text-[var(--brand-text)]'
+                    : 'text-[var(--text-ink)]'
+                }`}
+              >
+                {scopedLedger.totalUnreleasedCount}
+              </dd>
             </div>
-            <span className="text-[var(--border-strong)]" aria-hidden="true">·</span>
-            <div className="flex items-baseline gap-1.5">
-              <span className="text-[var(--text-ink-3)]">{t('gradebook.kpi.unreleased')}</span>
-              <span className="font-mono font-semibold text-sm text-[var(--brand-text)] tabular-nums">
-                {ledger.totalUnreleasedCount}
-              </span>
-            </div>
-          </div>
+          </dl>
 
-          {/* Action Buttons — one solid primary CTA, secondary hairline actions */}
           <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() =>
-                setColModalState({ open: true, mode: 'create', column: null })
-              }
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] text-xs font-medium text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] whitespace-nowrap"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              {t('gradebook.action.addColumn')}
-            </button>
+            {stageMode && (
+              <span
+                role="status"
+                title={t('gradebook.changeSet.stageModeOn')}
+                className="inline-flex items-center gap-1.5 text-xs text-[var(--brand-text)] mr-1"
+              >
+                <GitPullRequest className="w-3.5 h-3.5" aria-hidden="true" />
+                {t('gradebook.changeSet.stagingShort')}
+              </span>
+            )}
 
-            <button
-              type="button"
-              disabled={syncingRps}
-              onClick={() => void handleSyncRps()}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-medium text-[var(--text-ink-2)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] disabled:opacity-50 whitespace-nowrap"
-            >
-              <RefreshCw className={`w-3.5 h-3.5 ${syncingRps ? 'animate-spin' : ''}`} />
-              {t('gradebook.action.syncRps')}
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setStageMode((v) => !v)}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-medium whitespace-nowrap transition-colors ${
-                stageMode
-                  ? 'border-[var(--brand-action)] bg-[var(--brand-tint)] text-[var(--brand-text)]'
-                  : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-ink-2)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)]'
-              }`}
-            >
-              <GitPullRequest className="w-3.5 h-3.5" />
-              {stageMode ? t('gradebook.changeSet.stageModeOn') : t('gradebook.changeSet.stageModeOff')}
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setChangeSetsModalOpen(true)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-medium text-[var(--text-ink-2)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] whitespace-nowrap"
-            >
-              {t('gradebook.changeSet.openModalBtn')}
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setExportModalOpen(true)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-medium text-[var(--text-ink-2)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] whitespace-nowrap"
-            >
-              <Download className="w-3.5 h-3.5" />
-              {t('gradebook.action.exportCsv')}
-            </button>
-
-            {totalPublishableItems > 0 && (
+            {totalPublishableItems > 0 ? (
               <button
                 type="button"
                 disabled={releasing}
                 onClick={() => void handlePublishReadyGrades()}
-                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-medium bg-[var(--semantic-success-solid)] text-[var(--on-success-solid)] hover:bg-[var(--semantic-success-solid-hover)] disabled:opacity-50 whitespace-nowrap"
+                className="inline-flex items-center gap-1.5 h-8 px-3.5 rounded-lg text-xs font-medium bg-[var(--semantic-success-solid)] text-[var(--on-success-solid)] hover:bg-[var(--semantic-success-solid-hover)] disabled:opacity-50 whitespace-nowrap"
               >
-                <Send className="w-3.5 h-3.5" />
+                <Send className="w-3.5 h-3.5" aria-hidden="true" />
                 {releasing
                   ? t('courseGrades.publishing')
                   : t('gradebook.action.publishReady', {
                       count: ledger.totalUnreleasedCount || totalPublishableItems,
                     })}
               </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setColModalState({ open: true, mode: 'create', column: null })}
+                className="inline-flex items-center gap-1.5 h-8 px-3.5 rounded-lg text-xs font-medium bg-[var(--brand-action)] text-white hover:bg-[var(--brand-action-hover)] whitespace-nowrap"
+              >
+                <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+                {t('gradebook.action.addColumn')}
+              </button>
             )}
+
+            <DropdownMenu
+              open={moreOpen}
+              onOpenChange={setMoreOpen}
+              ariaLabel={t('gradebook.action.more')}
+              placement="bottom-right"
+              menuClassName="w-60"
+              renderTrigger={(triggerProps) => (
+                <button
+                  {...triggerProps}
+                  className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-medium text-[var(--text-ink-2)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] aria-expanded:bg-[var(--bg-surface-2)] aria-expanded:text-[var(--text-ink)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-action)]/40 whitespace-nowrap"
+                >
+                  <MoreHorizontal className="w-3.5 h-3.5" aria-hidden="true" />
+                  {t('gradebook.action.more')}
+                  <ChevronDown className="w-3 h-3 opacity-60" aria-hidden="true" />
+                </button>
+              )}
+            >
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => setColModalState({ open: true, mode: 'create', column: null })}
+                className={menuItemClass}
+              >
+                <Plus className="w-3.5 h-3.5 text-[var(--text-ink-3)]" aria-hidden="true" />
+                {t('gradebook.action.addColumn')}
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                disabled={syncingRps}
+                onClick={() => void handleSyncRps()}
+                className={menuItemClass}
+              >
+                <RefreshCw
+                  className={`w-3.5 h-3.5 text-[var(--text-ink-3)] ${syncingRps ? 'animate-spin' : ''}`}
+                  aria-hidden="true"
+                />
+                {t('gradebook.action.syncRps')}
+              </button>
+              <MenuSeparator />
+              <button
+                type="button"
+                role="menuitemcheckbox"
+                aria-checked={stageMode}
+                onClick={() => setStageMode((v) => !v)}
+                className={menuItemClass}
+              >
+                <GitPullRequest
+                  className={`w-3.5 h-3.5 ${stageMode ? 'text-[var(--brand-text)]' : 'text-[var(--text-ink-3)]'}`}
+                  aria-hidden="true"
+                />
+                <span className="flex-1">{t('gradebook.action.stageMode')}</span>
+                {stageMode && (
+                  <Check className="w-3.5 h-3.5 text-[var(--brand-text)]" aria-hidden="true" />
+                )}
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => setChangeSetsModalOpen(true)}
+                className={menuItemClass}
+              >
+                <History className="w-3.5 h-3.5 text-[var(--text-ink-3)]" aria-hidden="true" />
+                {t('gradebook.changeSet.openModalBtn')}
+              </button>
+              <MenuSeparator />
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => setExportModalOpen(true)}
+                className={menuItemClass}
+              >
+                <Download className="w-3.5 h-3.5 text-[var(--text-ink-3)]" aria-hidden="true" />
+                {t('gradebook.action.exportCsv')}
+              </button>
+            </DropdownMenu>
           </div>
         </div>
 
-        {/* Search + RPS Component Filter Bar */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-3 border-t border-[var(--border-subtle)]">
-          <div className="relative w-full sm:w-64">
+        {/* Band 2: one control row (class, search, sort, component tabs); wraps below 1100px */}
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+          {hasSections &&
+            (sections.length <= 4 ? (
+              <ClassSegmentedControl
+                value={activeClass}
+                onChange={setClassFilter}
+                sections={sections}
+                counts={classCounts}
+              />
+            ) : (
+              <ClassFilterSelect
+                value={activeClass}
+                onChange={setClassFilter}
+                sections={sections}
+                counts={classCounts}
+                className={toolbarSelectClass}
+              />
+            ))}
+
+          <div className="relative w-full sm:w-56">
             <Search
               className="w-3.5 h-3.5 text-[var(--text-ink-3)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
               aria-hidden="true"
@@ -862,45 +983,61 @@ export const GradebookLecturerGrid: React.FC<GradebookLecturerGridProps> = ({
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder={t('gradebook.searchPlaceholder')}
               aria-label={t('gradebook.searchPlaceholder')}
-              className="w-full pl-8 pr-3 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-xs text-[var(--text-ink)] placeholder:text-[var(--text-ink-3)] focus:outline-none focus:border-[var(--brand-action)] focus:bg-[var(--bg-surface)]"
+              className="w-full h-8 pl-8 pr-3 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-xs text-[var(--text-ink)] placeholder:text-[var(--text-ink-3)] focus:outline-none focus:border-[var(--brand-action)] focus:bg-[var(--bg-surface)]"
             />
           </div>
 
-          <div className="flex items-center gap-1 overflow-x-auto pb-0.5 text-xs">
-            <button
-              type="button"
-              onClick={() => setComponentFilter('ALL')}
-              className={`px-2.5 py-1 rounded-md font-medium whitespace-nowrap transition-colors ${
-                componentFilter === 'ALL'
-                  ? 'bg-[var(--brand-tint)] text-[var(--brand-text)]'
-                  : 'text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)]'
-              }`}
-            >
-              {t('gradebook.filter.all')}
-            </button>
-            {ledger.groups
-              .filter((g) => g.columns.length > 0)
-              .map((group) => (
+          <select
+            aria-label={t('sections.sortLabel')}
+            value={sortKey}
+            onChange={(e) => setSortKey(e.target.value as GradebookSortKey)}
+            className={toolbarSelectClass}
+          >
+            {GRADEBOOK_SORT_OPTIONS.map((opt) => (
+              <option key={opt.key} value={opt.key}>
+                {t(opt.label)}
+              </option>
+            ))}
+          </select>
+
+          {/* RPS component tabs: quiet underline tabs, own row below 1100px */}
+          <div
+            role="group"
+            aria-label={t('gradebook.filter.componentsLabel')}
+            className="flex items-center gap-1 overflow-x-auto min-w-0 basis-full min-[1100px]:basis-auto min-[1100px]:ml-auto"
+          >
+            {[
+              { code: 'ALL', label: t('gradebook.filter.all'), weight: 0 },
+              ...ledger.groups
+                .filter((g) => g.columns.length > 0)
+                .map((g) => ({
+                  code: g.code,
+                  label: g.code === UNMAPPED_COMPONENT_CODE ? t('gradebook.unmapped') : g.title,
+                  weight: g.weight,
+                })),
+            ].map((tab) => {
+              const active = componentFilter === tab.code;
+              return (
                 <button
-                  key={group.code}
+                  key={tab.code}
                   type="button"
-                  onClick={() => setComponentFilter(group.code)}
-                  className={`px-2.5 py-1 rounded-md font-medium whitespace-nowrap transition-colors ${
-                    componentFilter === group.code
-                      ? 'bg-[var(--brand-tint)] text-[var(--brand-text)]'
-                      : 'text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)]'
+                  aria-pressed={active}
+                  onClick={() => setComponentFilter(tab.code)}
+                  className={`h-8 px-2.5 -mb-px border-b-2 text-xs whitespace-nowrap transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--brand-action)]/40 rounded-t ${
+                    active
+                      ? 'border-[var(--brand-action)] text-[var(--text-ink)] font-medium bg-[var(--brand-tint)]/40'
+                      : 'border-transparent text-[var(--text-ink-3)] hover:text-[var(--text-ink)]'
                   }`}
                 >
-                  {group.code === UNMAPPED_COMPONENT_CODE
-                    ? t('gradebook.unmapped')
-                    : group.title}
-                  {group.weight > 0 && (
-                    <span className="font-mono text-[11px] opacity-75 ml-1">
-                      {group.weight}%
+                  {tab.label}
+                  {tab.weight > 0 && (
+                    <span className="font-mono-tabular text-[10.5px] text-[var(--text-ink-3)] ml-1.5">
+                      {tab.weight}%
                     </span>
                   )}
                 </button>
-              ))}
+              );
+            })}
           </div>
         </div>
       </div>
@@ -973,20 +1110,29 @@ export const GradebookLecturerGrid: React.FC<GradebookLecturerGridProps> = ({
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs border-collapse">
               <thead>
-                {/* Row 1: RPS Component Group Headers */}
+                {/* Row 1: component group headers, plus the sortable Student and Final Grade headers */}
                 <tr className="bg-[var(--bg-surface-2)] border-b border-[var(--border-subtle)] text-[11px] text-[var(--text-ink-2)]">
                   <th
                     rowSpan={2}
-                    className="sticky left-0 z-20 bg-[var(--bg-surface-2)] border-r border-[var(--border-subtle)] py-2.5 px-4 font-semibold text-[var(--text-ink-3)] uppercase tracking-wider min-w-[200px] align-bottom"
+                    aria-sort={nameSortDir}
+                    className="sticky left-0 z-20 bg-[var(--bg-surface-2)] border-r border-[var(--border-subtle)] py-2.5 px-4 font-medium min-w-[200px] align-bottom"
                   >
-                    {t('courseGrades.colStudent')}
+                    <button
+                      type="button"
+                      onClick={toggleNameSort}
+                      aria-label={t('gradebook.sortByName')}
+                      className="inline-flex items-center gap-1 uppercase tracking-wide text-[11px] font-medium text-[var(--text-ink-3)] hover:text-[var(--text-ink)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-action)]/40 rounded"
+                    >
+                      {t('courseGrades.colStudent')}
+                      <SortChevron direction={nameSortDir} />
+                    </button>
                   </th>
 
                   {visibleGroups.map((group) => (
                     <th
                       key={group.code}
                       colSpan={group.columns.length}
-                      className="py-1.5 px-3 font-semibold border-r border-[var(--border-subtle)] text-left whitespace-nowrap"
+                      className="py-1.5 px-3 font-medium text-[var(--text-ink-2)] border-r border-[var(--border-subtle)] text-left whitespace-nowrap"
                     >
                       <span>
                         {group.code === UNMAPPED_COMPONENT_CODE
@@ -994,8 +1140,8 @@ export const GradebookLecturerGrid: React.FC<GradebookLecturerGridProps> = ({
                           : group.title}
                       </span>
                       {group.weight > 0 && (
-                        <span className="font-mono font-normal text-[var(--text-ink-3)] ml-1.5">
-                          · {group.weight}%
+                        <span className="font-mono-tabular font-normal text-[var(--text-ink-3)] ml-1.5">
+                          {group.weight}%
                         </span>
                       )}
                     </th>
@@ -1003,205 +1149,212 @@ export const GradebookLecturerGrid: React.FC<GradebookLecturerGridProps> = ({
 
                   <th
                     rowSpan={2}
-                    className="sticky right-0 z-20 bg-[var(--bg-surface-2)] border-l border-[var(--border-subtle)] py-2.5 px-4 font-semibold text-[var(--text-ink-3)] uppercase tracking-wider text-right min-w-[144px] align-bottom"
+                    aria-sort={scoreSortDir}
+                    className="sticky right-0 z-20 bg-[var(--bg-surface-2)] border-l border-[var(--border-subtle)] py-2.5 px-4 font-medium text-right min-w-[144px] align-bottom"
                   >
-                    {t('gradebook.col.finalGrade')}
+                    <button
+                      type="button"
+                      onClick={toggleScoreSort}
+                      aria-label={t('gradebook.sortByFinal')}
+                      className="inline-flex items-center gap-1 uppercase tracking-wide text-[11px] font-medium text-[var(--text-ink-3)] hover:text-[var(--text-ink)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-action)]/40 rounded"
+                    >
+                      {t('gradebook.col.finalGrade')}
+                      <SortChevron direction={scoreSortDir} />
+                    </button>
                   </th>
                 </tr>
 
-                {/* Row 2: Individual Graded Column Headers */}
+                {/* Row 2: title and max score; status and actions live in the "..." menu */}
                 <tr className="bg-[var(--bg-surface-2)] border-b border-[var(--border-subtle)] text-[11px] text-[var(--text-ink-3)]">
                   {flatColumns.map((col) => {
                     const isMenuOpen = openMenuColId === col.id;
+                    const stateText = [
+                      !col.published ? t('gradebook.colState.hidden') : null,
+                      col.locked ? t('gradebook.colState.locked') : null,
+                      !col.includeInTotal ? t('gradebook.excludedShort') : null,
+                    ]
+                      .filter(Boolean)
+                      .join(', ');
                     return (
                       <th
                         key={col.id}
-                        className="py-2 px-3 font-medium border-r border-[var(--border-subtle)] min-w-[128px] max-w-[180px] align-top relative"
+                        className="group/col py-2 pl-1.5 pr-3 font-normal border-r border-[var(--border-subtle)] min-w-[128px] max-w-[180px] align-bottom"
                       >
-                        <div className="flex items-start justify-between gap-1">
-                          <div className="min-w-0">
-                            <div
-                              className="font-semibold text-[var(--text-ink)] truncate"
-                              title={col.title}
-                            >
-                              {col.title}
-                            </div>
-                            <div className="flex items-center gap-1.5 mt-0.5 text-[10px] font-mono tabular-nums text-[var(--text-ink-3)]">
-                              <span>/{col.maxPoints}</span>
-                              <span>·</span>
-                              <span className="font-sans">{renderSourceTag(col)}</span>
-                              {!col.published && (
-                                <span
-                                  title={t('gradebook.colState.hidden')}
-                                  className="inline-flex items-center text-[var(--text-ink-3)]"
-                                >
-                                  <EyeOff className="w-3 h-3" aria-label={t('gradebook.colState.hidden')} />
-                                </span>
-                              )}
-                              {col.locked && (
-                                <span
-                                  title={t('gradebook.colState.locked')}
-                                  className="inline-flex items-center text-[var(--semantic-warning)]"
-                                >
-                                  <Lock className="w-3 h-3" aria-label={t('gradebook.colState.locked')} />
-                                </span>
-                              )}
-                              {!col.includeInTotal && (
-                                <span title={t('gradebook.excludedShort')}>✕</span>
-                              )}
-                            </div>
-                          </div>
-
-                          <div
-                            className="relative shrink-0"
-                            ref={isMenuOpen ? menuContainerRef : undefined}
+                        <div className="flex items-end gap-0.5">
+                          <DropdownMenu
+                            open={isMenuOpen}
+                            onOpenChange={(next) => setOpenMenuColId(next ? col.id : null)}
+                            ariaLabel={t('gradebook.colMenu.aria', { title: col.title })}
+                            placement="bottom-left"
+                            menuClassName="w-56"
+                            className="shrink-0"
+                            renderTrigger={(triggerProps) => (
+                              <button
+                                {...triggerProps}
+                                aria-label={t('gradebook.colMenu.aria', { title: col.title })}
+                                className="p-1 rounded text-[var(--text-ink-3)] hover:bg-[var(--bg-surface-3)] hover:text-[var(--text-ink)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-action)]/40 transition-opacity lg:opacity-0 lg:group-hover/col:opacity-100 lg:group-focus-within/col:opacity-100 lg:pointer-coarse:opacity-100 aria-expanded:opacity-100 aria-expanded:bg-[var(--bg-surface-3)]"
+                              >
+                                <MoreHorizontal className="w-3.5 h-3.5" aria-hidden="true" />
+                              </button>
+                            )}
                           >
+                            {/* Quiet status summary: where the column comes from and its state */}
+                            <div className="px-3 pt-1 pb-2 mb-1 border-b border-[var(--border-subtle)]">
+                              <div className="text-xs font-medium text-[var(--text-ink)] truncate">
+                                {col.title}
+                              </div>
+                              <div className="mt-0.5 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11px] text-[var(--text-ink-3)]">
+                                <span>{renderSourceTag(col)}</span>
+                                {!col.published && (
+                                  <span className="inline-flex items-center gap-1">
+                                    <EyeOff className="w-3 h-3" aria-hidden="true" />
+                                    {t('gradebook.colState.hidden')}
+                                  </span>
+                                )}
+                                {col.locked && (
+                                  <span className="inline-flex items-center gap-1 text-[var(--semantic-warning)]">
+                                    <Lock className="w-3 h-3" aria-hidden="true" />
+                                    {t('gradebook.colState.locked')}
+                                  </span>
+                                )}
+                                {!col.includeInTotal && <span>{t('gradebook.excludedShort')}</span>}
+                              </div>
+                            </div>
+
                             <button
                               type="button"
-                              aria-label={t('gradebook.colMenu.aria', { title: col.title })}
-                              aria-expanded={isMenuOpen}
+                              role="menuitem"
                               onClick={() =>
-                                setOpenMenuColId((prev) => (prev === col.id ? null : col.id))
+                                void handleToggleColumnFlag(col, { published: !col.published })
                               }
-                              className="p-1 rounded hover:bg-[var(--bg-surface-3)] text-[var(--text-ink-3)] hover:text-[var(--text-ink)]"
+                              className={menuItemClass}
                             >
-                              <MoreHorizontal className="w-3.5 h-3.5" />
+                              {col.published ? (
+                                <EyeOff className="w-3.5 h-3.5 text-[var(--text-ink-3)]" aria-hidden="true" />
+                              ) : (
+                                <Eye className="w-3.5 h-3.5 text-[var(--semantic-success)]" aria-hidden="true" />
+                              )}
+                              <span>
+                                {col.published
+                                  ? t('gradebook.colMenu.hide')
+                                  : t('gradebook.colMenu.publish')}
+                              </span>
                             </button>
 
-                            {isMenuOpen && (
-                              <div
-                                role="menu"
-                                className="absolute right-0 top-full mt-1 z-40 w-52 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-lg py-1.5 text-xs text-[var(--text-ink)] font-normal"
-                              >
+                            <button
+                              type="button"
+                              role="menuitem"
+                              onClick={() =>
+                                void handleToggleColumnFlag(col, { locked: !col.locked })
+                              }
+                              className={menuItemClass}
+                            >
+                              {col.locked ? (
+                                <Unlock className="w-3.5 h-3.5 text-[var(--text-ink-3)]" aria-hidden="true" />
+                              ) : (
+                                <Lock className="w-3.5 h-3.5 text-[var(--text-ink-3)]" aria-hidden="true" />
+                              )}
+                              <span>
+                                {col.locked
+                                  ? t('gradebook.colMenu.unlock')
+                                  : t('gradebook.colMenu.lock')}
+                              </span>
+                            </button>
+
+                            <button
+                              type="button"
+                              role="menuitem"
+                              onClick={() => {
+                                setOpenMenuColId(null);
+                                setColModalState({ open: true, mode: 'edit', column: col });
+                              }}
+                              className={menuItemClass}
+                            >
+                              <SlidersHorizontal className="w-3.5 h-3.5 text-[var(--text-ink-3)]" aria-hidden="true" />
+                              <span>{t('gradebook.colMenu.edit')}</span>
+                            </button>
+
+                            <button
+                              type="button"
+                              role="menuitem"
+                              onClick={() =>
+                                void handleToggleColumnFlag(col, {
+                                  includeInTotal: !col.includeInTotal,
+                                })
+                              }
+                              className={menuItemClass}
+                            >
+                              <Calculator className="w-3.5 h-3.5 text-[var(--text-ink-3)]" aria-hidden="true" />
+                              <span>
+                                {col.includeInTotal
+                                  ? t('gradebook.colMenu.excludeFromTotal')
+                                  : t('gradebook.colMenu.includeInTotal')}
+                              </span>
+                            </button>
+
+                            {!col.locked && (
+                              <>
+                                <MenuSeparator />
+                                <div className="px-3 py-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--text-ink-3)]">
+                                  {t('gradebook.colMenu.bulkSection')}
+                                </div>
                                 <button
                                   type="button"
                                   role="menuitem"
-                                  onClick={() =>
-                                    void handleToggleColumnFlag(col, {
-                                      published: !col.published,
-                                    })
-                                  }
-                                  className="w-full px-3 py-1.5 text-left hover:bg-[var(--bg-surface-2)] flex items-center gap-2"
+                                  onClick={() => openBulkConfirm(col, 'set_missing_zero')}
+                                  className={menuItemClass}
                                 >
-                                  {col.published ? (
-                                    <EyeOff className="w-3.5 h-3.5 text-[var(--text-ink-3)]" />
-                                  ) : (
-                                    <Eye className="w-3.5 h-3.5 text-[var(--semantic-success)]" />
-                                  )}
-                                  <span>
-                                    {col.published
-                                      ? t('gradebook.colMenu.hide')
-                                      : t('gradebook.colMenu.publish')}
-                                  </span>
+                                  {t('gradebook.bulk.setMissingZero')}
                                 </button>
-
                                 <button
                                   type="button"
                                   role="menuitem"
-                                  onClick={() =>
-                                    void handleToggleColumnFlag(col, { locked: !col.locked })
-                                  }
-                                  className="w-full px-3 py-1.5 text-left hover:bg-[var(--bg-surface-2)] flex items-center gap-2"
+                                  onClick={() => openBulkConfirm(col, 'excuse_missing')}
+                                  className={menuItemClass}
                                 >
-                                  {col.locked ? (
-                                    <Unlock className="w-3.5 h-3.5 text-[var(--text-ink-3)]" />
-                                  ) : (
-                                    <Lock className="w-3.5 h-3.5 text-[var(--text-ink-3)]" />
-                                  )}
-                                  <span>
-                                    {col.locked
-                                      ? t('gradebook.colMenu.unlock')
-                                      : t('gradebook.colMenu.lock')}
-                                  </span>
+                                  {t('gradebook.bulk.excuseMissing')}
                                 </button>
+                                <button
+                                  type="button"
+                                  role="menuitem"
+                                  onClick={() => openBulkConfirm(col, 'clear_zeros')}
+                                  className={menuItemClass}
+                                >
+                                  {t('gradebook.bulk.clearZeros')}
+                                </button>
+                              </>
+                            )}
 
+                            {col.sourceType === 'manual' && col.persistedId && (
+                              <>
+                                <MenuSeparator />
                                 <button
                                   type="button"
                                   role="menuitem"
                                   onClick={() => {
                                     setOpenMenuColId(null);
-                                    setColModalState({
-                                      open: true,
-                                      mode: 'edit',
-                                      column: col,
-                                    });
+                                    setPendingDeleteCol(col);
                                   }}
-                                  className="w-full px-3 py-1.5 text-left hover:bg-[var(--bg-surface-2)] flex items-center gap-2"
+                                  className={menuItemDangerClass}
                                 >
-                                  <SlidersHorizontal className="w-3.5 h-3.5 text-[var(--text-ink-3)]" />
-                                  <span>{t('gradebook.colMenu.edit')}</span>
+                                  <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                                  <span>{t('gradebook.colMenu.delete')}</span>
                                 </button>
-
-                                <button
-                                  type="button"
-                                  role="menuitem"
-                                  onClick={() =>
-                                    void handleToggleColumnFlag(col, {
-                                      includeInTotal: !col.includeInTotal,
-                                    })
-                                  }
-                                  className="w-full px-3 py-1.5 text-left hover:bg-[var(--bg-surface-2)] flex items-center gap-2"
-                                >
-                                  <Calculator className="w-3.5 h-3.5 text-[var(--text-ink-3)]" />
-                                  <span>
-                                    {col.includeInTotal
-                                      ? t('gradebook.colMenu.excludeFromTotal')
-                                      : t('gradebook.colMenu.includeInTotal')}
-                                  </span>
-                                </button>
-
-                                {!col.locked && (
-                                  <>
-                                    <div className="my-1 border-t border-[var(--border-subtle)]" />
-                                    <div className="px-3 py-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--text-ink-3)]">
-                                      {t('gradebook.colMenu.bulkSection')}
-                                    </div>
-                                    <button
-                                      type="button"
-                                      role="menuitem"
-                                      onClick={() => openBulkConfirm(col, 'set_missing_zero')}
-                                      className="w-full px-3 py-1.5 text-left hover:bg-[var(--bg-surface-2)]"
-                                    >
-                                      {t('gradebook.bulk.setMissingZero')}
-                                    </button>
-                                    <button
-                                      type="button"
-                                      role="menuitem"
-                                      onClick={() => openBulkConfirm(col, 'excuse_missing')}
-                                      className="w-full px-3 py-1.5 text-left hover:bg-[var(--bg-surface-2)]"
-                                    >
-                                      {t('gradebook.bulk.excuseMissing')}
-                                    </button>
-                                    <button
-                                      type="button"
-                                      role="menuitem"
-                                      onClick={() => openBulkConfirm(col, 'clear_zeros')}
-                                      className="w-full px-3 py-1.5 text-left hover:bg-[var(--bg-surface-2)]"
-                                    >
-                                      {t('gradebook.bulk.clearZeros')}
-                                    </button>
-                                  </>
-                                )}
-
-                                {col.sourceType === 'manual' && col.persistedId && (
-                                  <>
-                                    <div className="my-1 border-t border-[var(--border-subtle)]" />
-                                    <button
-                                      type="button"
-                                      role="menuitem"
-                                      onClick={() => {
-                                        setOpenMenuColId(null);
-                                        setPendingDeleteCol(col);
-                                      }}
-                                      className="w-full px-3 py-1.5 text-left hover:bg-[var(--semantic-danger-tint)] text-[var(--semantic-danger)] flex items-center gap-2"
-                                    >
-                                      <Trash2 className="w-3.5 h-3.5" />
-                                      <span>{t('gradebook.colMenu.delete')}</span>
-                                    </button>
-                                  </>
-                                )}
-                              </div>
+                              </>
                             )}
+                          </DropdownMenu>
+
+                          <div className="min-w-0 flex-1 text-right">
+                            <div
+                              className="text-xs font-medium text-[var(--text-ink)] truncate"
+                              title={col.title}
+                            >
+                              {col.title}
+                            </div>
+                            <div className="text-[10.5px] leading-tight font-mono-tabular text-[var(--text-ink-3)]">
+                              /{col.maxPoints}
+                            </div>
+                            {stateText && <span className="sr-only">{stateText}</span>}
                           </div>
                         </div>
                       </th>
@@ -1224,7 +1377,7 @@ export const GradebookLecturerGrid: React.FC<GradebookLecturerGridProps> = ({
                   filteredRows.map((row, rowIdx) => (
                     <tr
                       key={row.student.id}
-                      className="h-10 hover:bg-[var(--bg-surface-2)]/60 transition-colors group"
+                      className="h-11 hover:bg-[var(--bg-surface-2)]/60 transition-colors group"
                     >
                       {/* Sticky Left Student Column */}
                       <td className="sticky left-0 z-10 bg-[var(--bg-surface)] group-hover:bg-[var(--bg-surface-2)] border-r border-[var(--border-subtle)] py-1.5 px-4 whitespace-nowrap">
@@ -1233,6 +1386,13 @@ export const GradebookLecturerGrid: React.FC<GradebookLecturerGridProps> = ({
                         </div>
                         <div className="font-mono text-[11px] text-[var(--text-ink-3)] tabular-nums leading-tight">
                           {row.student.nim}
+                          {showClassLabels && (
+                            <span className="font-sans ml-1.5 text-[10.5px] text-[var(--text-ink-3)]/80">
+                              {row.student.sectionName
+                                ? t('sections.label', { name: row.student.sectionName })
+                                : t('sections.unassigned')}
+                            </span>
+                          )}
                         </div>
                       </td>
 
@@ -1373,7 +1533,7 @@ export const GradebookLecturerGrid: React.FC<GradebookLecturerGridProps> = ({
                                           cell,
                                         });
                                       }}
-                                      className="opacity-0 group-hover:opacity-60 hover:!opacity-100 text-[var(--text-ink-3)]"
+                                      className="opacity-0 group-hover:opacity-60 hover:!opacity-100 focus-visible:opacity-100 text-[var(--text-ink-3)] focus:outline-none"
                                       aria-label={t('gradebook.cell.inspect')}
                                     >
                                       <SlidersHorizontal className="w-3 h-3" />
@@ -1381,8 +1541,8 @@ export const GradebookLecturerGrid: React.FC<GradebookLecturerGridProps> = ({
                                   )}
                                 </div>
 
-                                {/* Right-aligned score / status */}
-                                <div className="flex items-center gap-1">
+                                {/* Right-aligned score / status. The trailing slot has a fixed width so digits line up. */}
+                                <div className="flex items-center justify-end">
                                   {isSavingThis ? (
                                     <span className="text-[11px] text-[var(--text-ink-3)] font-sans">
                                       …
@@ -1393,41 +1553,45 @@ export const GradebookLecturerGrid: React.FC<GradebookLecturerGridProps> = ({
                                       {stagedItem ? ' •' : ''}
                                     </span>
                                   ) : displayCell?.status === 'missing' ? (
-                                    <span className="text-[var(--semantic-danger)] font-semibold">
-                                      {displayCell.score ?? 0}
-                                      <span className="text-[10px] font-sans font-normal ml-1">
-                                        {t('gradebook.statusShort.missing')}
+                                    <>
+                                      <span className="text-[var(--semantic-danger)] font-medium">
+                                        {displayCell.score ?? 0}
                                       </span>
-                                      {stagedItem ? ' •' : ''}
-                                    </span>
+                                      <span className="w-5 ml-0.5 text-left text-[10px] font-sans text-[var(--semantic-danger)]">
+                                        {t('gradebook.statusShort.missing')}
+                                        {stagedItem ? '•' : ''}
+                                      </span>
+                                    </>
                                   ) : displayCell?.score !== null && displayCell?.score !== undefined ? (
                                     <>
                                       <span
                                         className={
                                           stagedItem
-                                            ? 'font-semibold text-[var(--brand-text)] underline decoration-dotted'
+                                            ? 'font-medium text-[var(--brand-text)] underline decoration-dotted'
                                             : displayCell.published
-                                            ? 'font-semibold text-[var(--text-ink)]'
-                                            : 'font-semibold text-[var(--brand-text)]'
+                                            ? 'font-medium text-[var(--text-ink)]'
+                                            : 'font-medium text-[var(--brand-text)]'
                                         }
                                       >
                                         {displayCell.score}
                                       </span>
-                                      {displayCell.isOverridden && !stagedItem && (
-                                        <span
-                                          title={t('gradebook.cell.overridden')}
-                                          className="text-[10px] text-[var(--semantic-warning)] font-sans"
-                                        >
-                                          *
-                                        </span>
-                                      )}
+                                      <span
+                                        title={
+                                          displayCell.isOverridden && !stagedItem
+                                            ? t('gradebook.cell.overridden')
+                                            : undefined
+                                        }
+                                        className="w-5 ml-0.5 text-left text-[10px] text-[var(--semantic-warning)] font-sans"
+                                      >
+                                        {displayCell.isOverridden && !stagedItem ? '*' : ''}
+                                      </span>
                                     </>
                                   ) : displayCell?.needsGrading ? (
                                     <span className="text-[11px] font-sans text-[var(--semantic-warning)]">
                                       {t('courseGrades.needsGrade')}
                                     </span>
                                   ) : (
-                                    <span className="text-[var(--text-ink-3)]">—</span>
+                                    <span className="text-[var(--text-ink-3)]">–</span>
                                   )}
                                 </div>
                               </div>
@@ -1448,7 +1612,7 @@ export const GradebookLecturerGrid: React.FC<GradebookLecturerGridProps> = ({
                             </span>
                           </div>
                         ) : (
-                          <span className="text-[var(--text-ink-3)]">—</span>
+                          <span className="text-[var(--text-ink-3)]">–</span>
                         )}
                       </td>
                     </tr>
@@ -1546,6 +1710,8 @@ export const GradebookLecturerGrid: React.FC<GradebookLecturerGridProps> = ({
       <GradebookExportModal
         open={exportModalOpen}
         ledger={ledger}
+        classLabel={hasSections ? classLabelOf(activeClass) : null}
+        section={hasSections ? activeClass : 'all'}
         exporting={exporting}
         onClose={() => setExportModalOpen(false)}
         onDownload={handleDownloadCsv}

@@ -22,6 +22,7 @@ import {
   ResolvedGradebookColumn,
   formatGradebookCsv,
 } from '../../shared/gradebook';
+import type { SectionSelection } from '../../shared/penilaianSort';
 import { AnimatedModal } from '../motion';
 import { useT } from '../../i18n';
 
@@ -719,6 +720,10 @@ export const GradebookConfirmModal: React.FC<ConfirmModalProps> = ({
 interface ExportCsvModalProps {
   open: boolean;
   ledger: CourseGradebookLedger;
+  /** Label of the class being exported, or null when the course has no classes. */
+  classLabel?: string | null;
+  /** Class being exported: 'all', 'unassigned' or a class id. */
+  section?: SectionSelection;
   exporting: boolean;
   onClose: () => void;
   onDownload: (options: { scope: GradebookCsvScope; delimiter: ',' | ';' }) => Promise<void>;
@@ -727,6 +732,8 @@ interface ExportCsvModalProps {
 export const GradebookExportModal: React.FC<ExportCsvModalProps> = ({
   open,
   ledger,
+  classLabel = null,
+  section = 'all',
   exporting,
   onClose,
   onDownload,
@@ -736,9 +743,9 @@ export const GradebookExportModal: React.FC<ExportCsvModalProps> = ({
   const [delimiter, setDelimiter] = useState<',' | ';'>(',');
 
   const previewLines = useMemo(() => {
-    const csv = formatGradebookCsv(ledger, { scope, delimiter, includeBom: false });
+    const csv = formatGradebookCsv(ledger, { scope, delimiter, includeBom: false, section });
     return csv.split('\r\n').slice(0, 6);
-  }, [ledger, scope, delimiter]);
+  }, [ledger, scope, delimiter, section]);
 
   return (
     <AnimatedModal
@@ -764,6 +771,14 @@ export const GradebookExportModal: React.FC<ExportCsvModalProps> = ({
           <X className="w-4 h-4" />
         </button>
       </div>
+
+      {classLabel && (
+        <p className="text-xs text-[var(--text-ink-2)]">
+          {t(section === 'all' ? 'gradebook.export.classAll' : 'gradebook.export.classOne', {
+            label: classLabel,
+          })}
+        </p>
+      )}
 
       <div className="grid sm:grid-cols-2 gap-3">
         <div>

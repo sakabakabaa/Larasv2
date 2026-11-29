@@ -1321,7 +1321,7 @@ export interface RosterApi {
   ): Promise<Result<{ token: string; expiresAt: string; studentName: string; nim: string }>>;
   createAttendanceSession(
     courseId: string,
-    input: { title: string; date: string },
+    input: { title: string; date: string; sectionId?: string | null },
     requestId: string
   ): Promise<Result<{ session: AttendanceSession }>>;
   updateAttendanceStatus(
@@ -1398,6 +1398,8 @@ export interface LiveClassApi {
       startTime: string;
       rpsWeek?: number | null;
       durationMinutes?: number;
+      /** Limit the live class to one class. null/absent = whole course. */
+      sectionId?: string | null;
     },
     requestId: string
   ): Promise<Result<{ session: LiveClassSession }>>;
@@ -1827,7 +1829,7 @@ export interface GradebookApi {
   ): Promise<Result<{ columns: GradebookColumn[]; syncedCount: number }>>;
   exportCsv(
     courseId: string,
-    options: { scope: GradebookCsvScope; delimiter?: ',' | ';' }
+    options: { scope: GradebookCsvScope; delimiter?: ',' | ';'; sectionId?: string }
   ): Promise<Result<{ csv: string; filename: string }>>;
   listChangeSets(courseId: string): Promise<Result<{ changeSets: GradebookChangeSet[] }>>;
   createChangeSet(
@@ -2255,11 +2257,13 @@ export interface LearningProfilesApi {
 }
 
 export interface BatchPreGradeApi {
-  preview(courseId: string, assignmentId: string): Promise<Result<BatchAiPreview>>;
+  /** `sectionId`: 'unassigned' or a class id limits the run to that class. Omit for the whole assignment. */
+  preview(courseId: string, assignmentId: string, sectionId?: string | null): Promise<Result<BatchAiPreview>>;
   start(
     courseId: string,
     assignmentId: string,
-    requestId: string
+    requestId: string,
+    sectionId?: string | null
   ): Promise<Result<{ batch: BatchAiJob; deduplicated: boolean }>>;
   listForAssignment(
     courseId: string,
@@ -2284,7 +2288,8 @@ export interface BatchPreGradeApi {
   acceptAllHighConfidence(
     courseId: string,
     assignmentId: string,
-    requestId: string
+    requestId: string,
+    sectionId?: string | null
   ): Promise<Result<{ acceptedCount: number; skippedCount: number; updatedSubmissions: Submission[] }>>;
   getAdminOverview(): Promise<Result<BatchAiAdminOverview>>;
   updateAdminLimits(
@@ -2375,6 +2380,61 @@ export interface GradingContextMatrixApi {
   getAdminAgreementReport(): Promise<Result<AdminAgreementReport>>;
 }
 
+/** One class (A/B) of a course. Lecturer/admin data only. */
+export interface ClassSection {
+  id: string;
+  name: string;
+  sortOrder: number;
+  studentCount: number;
+}
+
+export interface CourseSectionsListing {
+  sections: ClassSection[];
+  unassignedCount: number;
+}
+
+export type CourseSectionsMutation = CourseSectionsListing & { section: ClassSection };
+
+export type EnrollStudentStatus = 'enrolled' | 'reactivated' | 'already_enrolled';
+
+/**
+ * Classes and roster membership of one course. Error codes arrive in ApiError.code:
+ * invalid_name, duplicate_name, section_limit, section_not_empty, section_in_use,
+ * not_enrolled (payload.invalidStudentIds), no_account, wrong_section, invalid_nim.
+ */
+export interface CourseSectionsApi {
+  list(courseId: string): Promise<Result<CourseSectionsListing>>;
+  create(courseId: string, name: string, requestId: string): Promise<Result<CourseSectionsMutation>>;
+  rename(
+    courseId: string,
+    sectionId: string,
+    name: string,
+    requestId: string
+  ): Promise<Result<CourseSectionsMutation>>;
+  remove(
+    courseId: string,
+    sectionId: string,
+    requestId: string
+  ): Promise<Result<CourseSectionsListing & { ok: boolean }>>;
+  /** Moves up to 200 students to a class, or to Unassigned when sectionId is null. */
+  assignStudents(
+    courseId: string,
+    input: { studentIds: string[]; sectionId: string | null },
+    requestId: string
+  ): Promise<Result<CourseSectionsListing & { updated: number; sectionId: string | null }>>;
+  addStudent(
+    courseId: string,
+    input: { nim: string; sectionId?: string | null },
+    requestId: string
+  ): Promise<Result<{ status: EnrollStudentStatus; student: AuthUser | null }>>;
+  /** Drops (does not delete) the student from the course. */
+  removeStudent(
+    courseId: string,
+    studentId: string,
+    requestId: string
+  ): Promise<Result<{ ok: boolean; studentId: string; status: 'dropped' }>>;
+}
+
 export interface LarasApi {
   auth: AuthApi;
   admin: AdminApi;
@@ -2382,6 +2442,7 @@ export interface LarasApi {
   lessonPlans: LessonPlansApi;
   learningProfiles: LearningProfilesApi;
   roster: RosterApi;
+  courseSections: CourseSectionsApi;
   schedule: ScheduleApi;
   academicCalendar: AcademicCalendarApi;
   liveClass: LiveClassApi;

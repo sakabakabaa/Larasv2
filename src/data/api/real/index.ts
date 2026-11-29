@@ -7,6 +7,7 @@ import { createRealAssignmentsApi } from './assignments';
 import { createRealAuditApi } from './audit';
 import { createRealAuthApi } from './auth';
 import { createRealBuilderApi } from './builder';
+import { createRealCourseSectionsApi } from './courseSections';
 import { createRealCoursesApi } from './courses';
 import { createRealFilesApi } from './files';
 import { createRealGradebookApi } from './gradebook';
@@ -29,6 +30,7 @@ export function createRealApi(): LarasApi {
     lessonPlans: createRealLessonPlansApi(),
     learningProfiles: createRealLearningProfilesApi(),
     roster: createRealRosterApi(),
+    courseSections: createRealCourseSectionsApi(),
     schedule: createRealScheduleApi(),
     academicCalendar: createRealAcademicCalendarApi(),
     liveClass: createRealLiveClassApi(),

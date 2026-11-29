@@ -15,10 +15,10 @@ import {
   FileText,
   GraduationCap,
   Mic,
-  MoreHorizontal,
+  List,
   RefreshCw,
-  Search,
   Send,
+  SkipForward,
   Sparkles,
   Square,
   Trash2,
@@ -59,17 +59,16 @@ import {
 } from '../shared/markedScript';
 import {
   AnimatedAccordion,
-  AnimatedPopover,
   AnimatedProgressBar,
 } from './motion';
 import {
   PanelToggle,
   SegmentedControl,
   StatusPill,
-  ToolbarIconButton,
   ToolbarPrimaryButton,
   ToolbarSelect,
   ToolbarTitle,
+  useWorkspaceMinWidth,
   useWorkspacePanelState,
   WorkspacePanel,
   WorkspaceShell,
@@ -97,7 +96,14 @@ import {
 } from './grading/GradingModals';
 import { BatchPreGradeModal } from './grading/BatchPreGradeModal';
 import { BatchPreGradeStatusBar } from './grading/BatchPreGradeStatusBar';
+import { GradingToolbarMenu, type GradingMenuGroup } from './grading/GradingToolbarMenu';
+import { ParticipantRailFilters } from './grading/ParticipantRailFilters';
+import { ParticipantRailRow } from './grading/ParticipantRailRow';
 import { AcceptHighConfidenceModal } from './grading/AcceptHighConfidenceModal';
+import { useClassSelectionLabel } from './course/ClassFilterSelect';
+import { useCourseSections } from './course/useCourseSections';
+import { filterBySection, type SectionSelection } from '../shared/penilaianSort';
+import { countRosterBySection, effectiveSectionSelection } from '../shared/rosterView';
 import { MatrixApprovalGateModal } from './grading/MatrixApprovalGateModal';
 import { CriterionTracesPanel } from './grading/CriterionTracesPanel';
 import { GitBranch } from 'lucide-react';
@@ -116,15 +122,6 @@ interface GradingQueueViewProps {
   needsGradingCount?: number;
   onSelectAllAssignments?: () => void;
 }
-
-const FILTER_OPTIONS: Array<{ value: GradingQueueFilter; labelKey: TKey }> = [
-  { value: 'all', labelKey: 'gradingQueue.filter.all' },
-  { value: 'pending_ai', labelKey: 'gradingQueue.filter.pendingAi' },
-  { value: 'ready_to_approve', labelKey: 'gradingQueue.filter.readyToApprove' },
-  { value: 'graded', labelKey: 'gradingQueue.filter.graded' },
-  { value: 'late', labelKey: 'gradingQueue.filter.late' },
-  { value: 'not_submitted', labelKey: 'gradingQueue.filter.notSubmitted' },
-];
 
 const SEVERITY_LABEL_KEY: Record<AnnotationSeverity, TKey> = {
   minor: 'aiReview.severity.minor',
@@ -174,6 +171,7 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
     navigate,
     pushToast,
     refreshWorkspace,
+    exportGradebookCsv,
   } = useLMS();
   const t = useT();
   const localizeMessage = useGradingMessage();
@@ -222,30 +220,40 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
     storageKey: 'larasv2:ws:grading:right',
     defaultOpen: true,
   });
-  const [showInstructions, setShowInstructions] = useState(false);
-  const [overflowOpen, setOverflowOpen] = useState(false);
-  const [overflowPos, setOverflowPos] = useState<{ top: number; right: number } | null>(null);
-  const overflowBtnRef = useRef<HTMLButtonElement | null>(null);
-  const overflowMenuRef = useRef<HTMLDivElement | null>(null);
 
-  const handleToggleOverflow = useCallback(() => {
-    setOverflowOpen((prev) => {
-      if (prev) return false;
-      const rect = overflowBtnRef.current?.getBoundingClientRect();
-      if (rect) {
-        setOverflowPos({
-          top: rect.bottom + 6,
-          right: Math.max(8, window.innerWidth - rect.right),
-        });
-      }
-      return true;
-    });
-  }, []);
+  // Compact desktop (1024-1179px): narrower panes, one side pane at a time, inspector
+  // collapsed by default so the essay keeps a readable width. Toolbar drops the center switch.
+  const isWideStudio = useWorkspaceMinWidth(1180);
+  const compactStudio = leftPanel.isDesktop && !isWideStudio;
+  const wasCompactStudioRef = useRef(false);
+  const prevPanelsOpenRef = useRef({ left: leftPanel.isOpen, right: rightPanel.isOpen });
+  useEffect(() => {
+    const prev = prevPanelsOpenRef.current;
+    prevPanelsOpenRef.current = { left: leftPanel.isOpen, right: rightPanel.isOpen };
+    if (!compactStudio) {
+      wasCompactStudioRef.current = false;
+      return;
+    }
+    if (!wasCompactStudioRef.current) {
+      wasCompactStudioRef.current = true;
+      if (rightPanel.isOpen) rightPanel.close();
+      return;
+    }
+    if (leftPanel.isOpen && rightPanel.isOpen) {
+      if (!prev.right) leftPanel.close();
+      else rightPanel.close();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [compactStudio, leftPanel.isOpen, rightPanel.isOpen]);
+
+  const [showInstructions, setShowInstructions] = useState(false);
+  const [exportingGrades, setExportingGrades] = useState(false);
 
   // Filter / search / sort state
   const [queueFilter, setQueueFilter] = useState<GradingQueueFilter>('all');
   const [searchQuery, setSearchQuery] = useState('');
-  const [sortBy, setSortBy] = useState<GradingQueueSort>('name');
+  const [sortBy, setSortBy] = useState<GradingQueueSort>('name-asc');
+  const [classFilter, setClassFilter] = useState<SectionSelection>('all');
   const [autoAdvance, setAutoAdvance] = useState(true);
   const [inspectorTab, setInspectorTab] = useState<GradingInspectorTab>('grade');
   const [historyRefreshKey, setHistoryRefreshKey] = useState(0);
@@ -256,33 +264,6 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
   const [rejectedOpen, setRejectedOpen] = useState(false);
   const [manualFormOpen, setManualFormOpen] = useState(false);
   const [feedbackFocusSignal, setFeedbackFocusSignal] = useState(0);
-
-  // Close overflow menu on outside click, Escape, or viewport resize
-  useEffect(() => {
-    if (!overflowOpen) return;
-    const onDown = (e: PointerEvent) => {
-      const target = e.target as Node;
-      if (
-        overflowMenuRef.current?.contains(target) ||
-        overflowBtnRef.current?.contains(target)
-      ) {
-        return;
-      }
-      setOverflowOpen(false);
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setOverflowOpen(false);
-    };
-    const onResize = () => setOverflowOpen(false);
-    document.addEventListener('pointerdown', onDown);
-    window.addEventListener('keydown', onKey);
-    window.addEventListener('resize', onResize);
-    return () => {
-      document.removeEventListener('pointerdown', onDown);
-      window.removeEventListener('keydown', onKey);
-      window.removeEventListener('resize', onResize);
-    };
-  }, [overflowOpen]);
 
   // Enrolled participants fetched from server for the active assignment
   const [enrolledStudents, setEnrolledStudents] = useState<StudentProfile[]>(students);
@@ -346,14 +327,43 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
     });
   }, [activeAssignment, enrolledStudents, students, submissions]);
 
-  const summaryCounts = useMemo(
-    () => computeWorkspaceSummary(participantRows),
+  // Class (A/B) view: lecturers only. Students never get class data.
+  const classEnabled = role === 'dosen';
+  const { sections: courseClasses } = useCourseSections(
+    activeAssignment?.courseId ?? '',
+    classEnabled && Boolean(activeAssignment)
+  );
+  const hasClasses = classEnabled && courseClasses.length > 0;
+  const activeClass: SectionSelection = hasClasses
+    ? effectiveSectionSelection(
+        classFilter,
+        courseClasses.map((sec) => sec.id)
+      )
+    : 'all';
+  const classLabelOf = useClassSelectionLabel(courseClasses);
+  const classCounts = useMemo(
+    () => countRosterBySection(participantRows.map((r) => ({ sectionId: r.student.sectionId ?? null }))),
     [participantRows]
+  );
+  // Rows in the chosen class. Progress, average and batch counts follow this list.
+  const classRows = useMemo(
+    () => (activeClass === 'all' ? participantRows : filterBySection(
+      participantRows.map((r) => ({ r, sectionId: r.student.sectionId ?? null })),
+      activeClass
+    ).map((x) => x.r)),
+    [participantRows, activeClass]
+  );
+  const showClassLabels = hasClasses && activeClass === 'all';
+  const scopeLabelText = activeClass === 'all' ? t('batchPreGrade.scopeAllClasses') : classLabelOf(activeClass);
+
+  const summaryCounts = useMemo(
+    () => computeWorkspaceSummary(classRows),
+    [classRows]
   );
 
   const scoreStats = useMemo(
-    () => computeScoreStats(participantRows),
-    [participantRows]
+    () => computeScoreStats(classRows),
+    [classRows]
   );
 
   const filteredRows = useMemo(
@@ -362,8 +372,9 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
         filter: queueFilter,
         search: searchQuery,
         sort: sortBy,
+        section: activeClass,
       }),
-    [participantRows, queueFilter, searchQuery, sortBy]
+    [participantRows, queueFilter, searchQuery, sortBy, activeClass]
   );
 
   // Selected student ID in the participant list
@@ -385,7 +396,13 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
           r.submission.status !== 'not_started' &&
           r.submission.status !== 'missing'
       );
-      return firstNeedsGrading ?? firstWithSubmission ?? filteredRows[0] ?? participantRows[0] ?? null;
+      return (
+        firstNeedsGrading ??
+        firstWithSubmission ??
+        filteredRows[0] ??
+        (activeClass === 'all' ? participantRows[0] : null) ??
+        null
+      );
     }
     return (
       filteredRows.find((r) => r.student.id === selectedStudentId) ??
@@ -393,7 +410,7 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
       filteredRows[0] ??
       null
     );
-  }, [filteredRows, participantRows, selectedStudentId]);
+  }, [filteredRows, participantRows, selectedStudentId, activeClass]);
 
   useEffect(() => {
     if (selectedRow && selectedRow.student.id !== selectedStudentId) {
@@ -517,7 +534,7 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
   const { highConfCount, otherPendingAiCount } = useMemo(() => {
     let high = 0;
     let other = 0;
-    for (const row of participantRows) {
+    for (const row of classRows) {
       const sub = row.submission;
       if (!sub || !hasPendingAiSuggestion(sub)) continue;
       if (isHighConfidenceSuggestion(sub.aiDraft)) {
@@ -527,7 +544,7 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
       }
     }
     return { highConfCount: high, otherPendingAiCount: other };
-  }, [participantRows]);
+  }, [classRows]);
 
   const handleCancelBatch = useCallback(
     async (batchId: string) => {
@@ -638,7 +655,8 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
     const res = await api.batchPreGrade.acceptAllHighConfidence(
       activeAssignment.courseId,
       activeAssignment.id,
-      generateRequestId()
+      generateRequestId(),
+      activeClass === 'all' ? null : activeClass
     );
     setBatchActionBusy(false);
     if (!res.ok) {
@@ -653,7 +671,7 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
       t('batchPreGrade.toast.bulkAccepted', { count: res.data.acceptedCount }),
       'success'
     );
-  }, [activeAssignment, applyUpdatedSubmission, pushToast, t]);
+  }, [activeAssignment, activeClass, applyUpdatedSubmission, pushToast, t]);
 
   const [bulkResult, setBulkResult] = useState<{
     count: number;
@@ -836,6 +854,23 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
   const currentFilteredIndex = useMemo(
     () => filteredRows.findIndex((r) => r.student.id === selectedRow?.student.id),
     [filteredRows, selectedRow?.student.id]
+  );
+
+  // Switching class keeps the open student only if they belong to the new class.
+  const handleClassChange = useCallback(
+    (next: SectionSelection) => {
+      guardUnsaved(() => {
+        setClassFilter(next);
+        const stays =
+          next === 'all' ||
+          filterBySection(
+            participantRows.map((r) => ({ r, sectionId: r.student.sectionId ?? null })),
+            next
+          ).some((x) => x.r.student.id === selectedRow?.student.id);
+        if (!stays) setSelectedStudentId('');
+      });
+    },
+    [guardUnsaved, participantRows, selectedRow?.student.id]
   );
 
   const goToRelative = useCallback(
@@ -1319,6 +1354,161 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
     );
   }
 
+  const courseSelectTitle =
+    courseFilter === 'all'
+      ? t('gradingQueue.allCourses')
+      : (() => {
+          const c = courses.find((x) => x.id === courseFilter);
+          return c ? `${c.code} · ${c.title}` : t('gradingQueue.allCourses');
+        })();
+  const assignmentSelectTitle = activeAssignment
+    ? t('gradingQueue.assignmentOption', {
+        title: activeAssignment.title,
+        points: activeAssignment.points,
+      })
+    : '';
+  const batchNeedsAttention = Boolean(
+    latestBatch &&
+      (latestBatch.status === 'queued' ||
+        latestBatch.status === 'running' ||
+        latestBatch.status === 'failed' ||
+        latestBatch.status === 'partly_failed')
+  );
+
+  const handleExportGrades = async () => {
+    if (!activeAssignment || exportingGrades) return;
+    setExportingGrades(true);
+    try {
+      const res = await exportGradebookCsv(activeAssignment.courseId, {
+        scope: 'summary',
+        delimiter: ',',
+        ...(hasClasses && activeClass !== 'all' ? { sectionId: activeClass } : {}),
+      });
+      if (res.ok) {
+        const blob = new Blob([res.data.csv], { type: 'text/csv;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = res.data.filename;
+        a.rel = 'noopener noreferrer';
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        URL.revokeObjectURL(url);
+        pushToast(t('gradebook.toast.exportSuccess'), 'success');
+      }
+    } finally {
+      setExportingGrades(false);
+    }
+  };
+
+  const toolbarMenuGroups: GradingMenuGroup[] = activeAssignment
+    ? [
+        {
+          id: 'ai',
+          label: t('gradingStudio.menu.groupAi'),
+          items: [
+            {
+              id: 'batch-pre-grade',
+              label: t('gradingStudio.menu.batchPreGrade'),
+              icon: <Sparkles aria-hidden="true" />,
+              hidden: isInteractiveAssignment(activeAssignment),
+              onSelect: () => setBatchModalOpen(true),
+            },
+            {
+              id: 'context-matrix',
+              label: t('gradingStudio.menu.contextMatrix'),
+              icon: <GitBranch aria-hidden="true" />,
+              onSelect: () =>
+                navigate({
+                  view: 'assignment',
+                  courseId: activeAssignment.courseId,
+                  assignmentId: activeAssignment.id,
+                  tab: 'context_matrix',
+                }),
+            },
+            {
+              id: 'accept-high-confidence',
+              label: t('gradingStudio.menu.acceptHighConf'),
+              icon: <CheckCheck aria-hidden="true" />,
+              disabled: highConfCount === 0,
+              hint: highConfCount,
+              onSelect: () => setAcceptHighConfOpen(true),
+            },
+            {
+              id: 'update-stale',
+              label: t('gradingQueue.updateStaleCount', { count: staleDraftSubmissions.length }),
+              icon: <RefreshCw aria-hidden="true" />,
+              hidden: staleDraftSubmissions.length === 0,
+              disabled: Boolean(waveAbortRef.current),
+              onSelect: () =>
+                void runBulkAiDraftWave(staleDraftSubmissions, t('gradingQueue.wave.updateStale')),
+            },
+          ],
+        },
+        {
+          id: 'tools',
+          label: t('gradingStudio.menu.groupTools'),
+          items: [
+            {
+              id: 'all-assignments',
+              label: t('gradingStudio.menu.allAssignments'),
+              icon: <List aria-hidden="true" />,
+              hidden: !(compactStudio && onSelectAllAssignments),
+              hint: typeof allAssignmentsCount === 'number' ? allAssignmentsCount : undefined,
+              onSelect: () => guardUnsaved(() => onSelectAllAssignments?.()),
+            },
+            {
+              id: 'brief',
+              label: t('gradingStudio.menu.brief'),
+              icon: <BookOpen aria-hidden="true" />,
+              checked: showInstructions,
+              onSelect: () => setShowInstructions((v) => !v),
+            },
+            {
+              id: 'paper-scan',
+              label: t('gradingStudio.menu.paperScan'),
+              icon: <FileScan aria-hidden="true" />,
+              title: t('gradingQueue.paperInputTitle'),
+              onSelect: () => setPaperModalOpen(true),
+            },
+            {
+              id: 'auto-advance',
+              label: t('gradingQueue.autoAdvance'),
+              icon: <SkipForward aria-hidden="true" />,
+              checked: autoAdvance,
+              onSelect: () => setAutoAdvance((v) => !v),
+            },
+            {
+              id: 'export',
+              label: t('gradingStudio.menu.export'),
+              icon: <Download aria-hidden="true" />,
+              disabled: exportingGrades,
+              onSelect: () => void handleExportGrades(),
+            },
+            {
+              id: 'gradebook',
+              label: t('gradingQueue.gradeBook'),
+              icon: <GraduationCap aria-hidden="true" />,
+              onSelect: () =>
+                navigate({ view: 'course', courseId: activeAssignment.courseId, tab: 'nilai' }),
+            },
+            {
+              id: 'assignment-detail',
+              label: t('gradingQueue.assignmentDetail'),
+              icon: <ExternalLink aria-hidden="true" />,
+              onSelect: () =>
+                navigate({
+                  view: 'assignment',
+                  courseId: activeAssignment.courseId,
+                  assignmentId: activeAssignment.id,
+                }),
+            },
+          ],
+        },
+      ]
+    : [];
+
   const gradingBanners = (
     <>
       {/* Collapsible Task Instructions Drawer */}
@@ -1461,54 +1651,19 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
               />
             </div>
 
-            <div className="relative">
-              <Search
-                className="w-3.5 h-3.5 text-[var(--text-ink-3)] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
-                aria-hidden="true"
-              />
-              <input
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder={t('gradingQueue.searchPlaceholder')}
-                className="w-full pl-8 pr-7 py-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs text-[var(--text-ink)] placeholder:text-[var(--text-ink-3)] focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]/30"
-              />
-              {searchQuery && (
-                <button
-                  type="button"
-                  onClick={() => setSearchQuery('')}
-                  aria-label={t('gradingQueue.clearSearch')}
-                  className="absolute right-2 top-1/2 -translate-y-1/2 text-[var(--text-ink-3)] hover:text-[var(--text-ink)]"
-                >
-                  <X className="w-3 h-3" />
-                </button>
-              )}
-            </div>
-
-            <div className="grid grid-cols-2 gap-1.5">
-              <select
-                aria-label={t('gradingQueue.filterStatusAria')}
-                value={queueFilter}
-                onChange={(e) => setQueueFilter(e.target.value as GradingQueueFilter)}
-                className="px-2 py-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[11px] font-medium text-[var(--text-ink-2)]"
-              >
-                {FILTER_OPTIONS.map((opt) => (
-                  <option key={opt.value} value={opt.value}>
-                    {t(opt.labelKey)}
-                  </option>
-                ))}
-              </select>
-
-              <select
-                aria-label={t('gradingQueue.sortAria')}
-                value={sortBy}
-                onChange={(e) => setSortBy(e.target.value as GradingQueueSort)}
-                className="px-2 py-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[11px] font-medium text-[var(--text-ink-2)]"
-              >
-                <option value="name">{t('gradingQueue.sort.name')}</option>
-                <option value="grade">{t('gradingQueue.sort.grade')}</option>
-                <option value="newest">{t('gradingQueue.sort.newest')}</option>
-              </select>
-            </div>
+            <ParticipantRailFilters
+              searchQuery={searchQuery}
+              onSearchChange={setSearchQuery}
+              hasClasses={hasClasses}
+              classValue={activeClass}
+              onClassChange={handleClassChange}
+              sections={courseClasses}
+              classCounts={classCounts}
+              statusValue={queueFilter}
+              onStatusChange={setQueueFilter}
+              sortValue={sortBy}
+              onSortChange={setSortBy}
+            />
           </div>
 
           {/* Clean Airy Participant List */}
@@ -1522,135 +1677,20 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
                 {t('gradingQueue.noParticipants')}
               </p>
             ) : (
-              filteredRows.map((row) => {
-                const sub = row.submission;
-                const isSelected = selectedRow?.student.id === row.student.id;
-                const isMissing =
-                  !sub || sub.status === 'not_started' || sub.status === 'missing';
-                const stale = Boolean(row.readiness?.isStale);
-                const pendingAiCount = row.readiness?.pendingFindingsCount ?? 0;
-                const hasBatchSuggestion = Boolean(sub && hasPendingAiSuggestion(sub));
-                const hasBatchFlags = Boolean(
-                  hasBatchSuggestion && (sub?.aiDraft?.flags?.length ?? 0) > 0
-                );
-
-                const avatarCls = isSelected
-                  ? 'bg-[var(--brand-action)] text-white'
-                  : isMissing
-                  ? 'bg-[var(--bg-surface-3)] text-[var(--text-ink-3)]'
-                  : sub.released
-                  ? 'bg-[var(--semantic-success-tint)] text-[var(--semantic-success)]'
-                  : sub.status === 'graded'
-                  ? 'bg-[var(--brand-tint)] text-[var(--brand-text)]'
-                  : hasBatchSuggestion
-                  ? 'bg-[var(--brand-tint-soft)] text-[var(--brand-action)]'
-                  : 'bg-[var(--semantic-warning-tint)] text-[var(--semantic-warning)]';
-
-                const subtitle = isMissing
-                  ? t('gradingQueue.filter.notSubmitted')
-                  : sub.released
-                  ? t('gradingInspector.status.published')
-                  : sub.status === 'graded'
-                  ? t('gradingInspector.status.draft')
-                  : hasBatchSuggestion
-                  ? t('batchPreGrade.badgeAiSuggested')
-                  : t('tugas.group.needsGrading');
-
-                return (
-                  <button
-                    key={row.student.id}
-                    type="button"
-                    onClick={() =>
-                      guardUnsaved(() => {
-                        setSelectedStudentId(row.student.id);
-                        if (isDrawer) close();
-                      })
-                    }
-                    className={`w-full text-left px-2.5 py-2 rounded-xl transition-colors flex items-center gap-2.5 ${
-                      isSelected
-                        ? 'bg-[var(--bg-surface)] shadow-2xs ring-1 ring-[var(--border-strong)]/60'
-                        : 'hover:bg-[var(--bg-surface)]/65'
-                    }`}
-                  >
-                    <span
-                      className={`w-7 h-7 rounded-lg text-[10.5px] font-bold flex items-center justify-center shrink-0 ${avatarCls}`}
-                    >
-                      {row.student.initials || row.student.name.charAt(0).toUpperCase()}
-                    </span>
-
-                    <div className="flex-1 min-w-0">
-                      <p
-                        className={`text-xs truncate ${
-                          isSelected
-                            ? 'font-semibold text-[var(--text-ink)]'
-                            : isMissing
-                            ? 'font-medium text-[var(--text-ink-3)]'
-                            : 'font-medium text-[var(--text-ink)]'
-                        }`}
-                      >
-                        {row.student.name}
-                      </p>
-                      <div className="flex items-center gap-1.5 text-[10.5px] text-[var(--text-ink-3)] tabular-nums">
-                        <span
-                          className={`truncate ${
-                            hasBatchSuggestion && sub?.status !== 'graded'
-                              ? 'font-medium text-[var(--brand-action)]'
-                              : ''
-                          }`}
-                        >
-                          {subtitle}
-                        </span>
-                        {hasBatchFlags && (
-                          <AlertTriangle
-                            className="w-3 h-3 text-[var(--semantic-warning)] shrink-0"
-                            aria-label={t('batchPreGrade.badgeNeedsReview')}
-                          />
-                        )}
-                        {row.isLate && (
-                          <span
-                            title={t('gradingQueue.filter.late')}
-                            className="w-1.5 h-1.5 rounded-full bg-[var(--semantic-danger)] shrink-0"
-                          />
-                        )}
-                        {(stale || pendingAiCount > 0) && (
-                          <span
-                            title={
-                              stale
-                                ? t('gradingQueue.staleDraftTitle')
-                                : t('gradingInspector.pendingAi', { count: pendingAiCount })
-                            }
-                            className="w-1.5 h-1.5 rounded-full bg-[var(--semantic-warning)] shrink-0"
-                          />
-                        )}
-                      </div>
-                    </div>
-
-                    {isMissing ? (
-                      <span className="text-[11px] font-mono text-[var(--text-ink-3)]/50">—</span>
-                    ) : sub.released ? (
-                      <span className="px-1.5 py-0.5 rounded-md text-[11px] font-mono font-semibold bg-[var(--semantic-success-tint)] text-[var(--semantic-success)] tabular-nums">
-                        {row.effectiveScore}
-                      </span>
-                    ) : sub.status === 'graded' ? (
-                      <span className="px-1.5 py-0.5 rounded-md text-[11px] font-mono font-semibold bg-[var(--bg-surface-3)] text-[var(--text-ink)] tabular-nums">
-                        {row.effectiveScore}
-                      </span>
-                    ) : hasBatchSuggestion && typeof sub.aiDraft?.suggestedScore === 'number' ? (
-                      <span
-                        title={t('batchPreGrade.badgeAiSuggested')}
-                        className="px-1.5 py-0.5 rounded-md text-[11px] font-mono font-semibold bg-[var(--brand-tint-soft)] text-[var(--brand-action)] tabular-nums"
-                      >
-                        ~{sub.aiDraft.suggestedScore}
-                      </span>
-                    ) : (
-                      <span
-                        title={t('tugas.group.needsGrading')}
-                        className="w-2 h-2 rounded-full bg-[var(--semantic-warning)] shrink-0"
-                      />
-                    )}
-                  </button>
-                );
-              })
+              filteredRows.map((row) => (
+                <ParticipantRailRow
+                  key={row.student.id}
+                  row={row}
+                  selected={selectedRow?.student.id === row.student.id}
+                  showClass={showClassLabels}
+                  onSelect={() =>
+                    guardUnsaved(() => {
+                      setSelectedStudentId(row.student.id);
+                      if (isDrawer) close();
+                    })
+                  }
+                />
+              ))
             )}
           </div>
         </WorkspacePanel>
@@ -1782,6 +1822,7 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
         toolbar={
           <WorkspaceToolbar
             density="dense"
+            fluid
             leading={
               <>
                 <PanelToggle
@@ -1799,50 +1840,56 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
                   {t('tugas.gradingStudioTitle')}
                 </ToolbarTitle>
 
-                <ToolbarSelect
-                  ariaLabel={t('gradingQueue.filterCourseAria')}
-                  value={courseFilter}
-                  onChange={(e) => {
-                    const nextCourse = e.target.value;
-                    guardUnsaved(() => {
-                      setCourseFilter(nextCourse);
-                      setSelectedStudentId('');
-                      const firstAsg =
-                        nextCourse === 'all'
-                          ? assignments[0]
-                          : assignments.find((a) => a.courseId === nextCourse);
-                      if (firstAsg) setSelectedAssignmentId(firstAsg.id);
-                    });
-                  }}
-                  className="max-w-[118px] xl:max-w-[136px]"
-                >
-                  <option value="all">{t('gradingQueue.allCourses')}</option>
-                  {courses.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.code} · {c.title}
-                    </option>
-                  ))}
-                </ToolbarSelect>
-
-                {visibleAssignments.length > 0 && (
+                <div className="min-w-[100px] max-w-[132px] xl:max-w-[176px] shrink">
                   <ToolbarSelect
-                    ariaLabel={t('gradingQueue.selectAssignmentAria')}
-                    value={activeAssignment?.id ?? ''}
+                    ariaLabel={t('gradingQueue.filterCourseAria')}
+                    title={courseSelectTitle}
+                    value={courseFilter}
                     onChange={(e) => {
-                      const nextAsgId = e.target.value;
+                      const nextCourse = e.target.value;
                       guardUnsaved(() => {
-                        setSelectedAssignmentId(nextAsgId);
+                        setCourseFilter(nextCourse);
                         setSelectedStudentId('');
+                        const firstAsg =
+                          nextCourse === 'all'
+                            ? assignments[0]
+                            : assignments.find((a) => a.courseId === nextCourse);
+                        if (firstAsg) setSelectedAssignmentId(firstAsg.id);
                       });
                     }}
-                    className="max-w-[148px] xl:max-w-[208px]"
+                    className="w-full"
                   >
-                    {visibleAssignments.map((a) => (
-                      <option key={a.id} value={a.id}>
-                        {t('gradingQueue.assignmentOption', { title: a.title, points: a.points })}
+                    <option value="all">{t('gradingQueue.allCourses')}</option>
+                    {courses.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.code} · {c.title}
                       </option>
                     ))}
                   </ToolbarSelect>
+                </div>
+
+                {visibleAssignments.length > 0 && (
+                  <div className="min-w-[120px] max-w-[160px] xl:max-w-[240px] shrink">
+                    <ToolbarSelect
+                      ariaLabel={t('gradingQueue.selectAssignmentAria')}
+                      title={assignmentSelectTitle}
+                      value={activeAssignment?.id ?? ''}
+                      onChange={(e) => {
+                        const nextAsgId = e.target.value;
+                        guardUnsaved(() => {
+                          setSelectedAssignmentId(nextAsgId);
+                          setSelectedStudentId('');
+                        });
+                      }}
+                      className="w-full"
+                    >
+                      {visibleAssignments.map((a) => (
+                        <option key={a.id} value={a.id}>
+                          {t('gradingQueue.assignmentOption', { title: a.title, points: a.points })}
+                        </option>
+                      ))}
+                    </ToolbarSelect>
+                  </div>
                 )}
 
                 {/* Prev / Next Participant Stepper */}
@@ -1882,7 +1929,7 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
               </>
             }
             center={
-              onSelectAllAssignments ? (
+              onSelectAllAssignments && !compactStudio ? (
                 <SegmentedControl<'semua' | 'perlu_dinilai'>
                   ariaLabel={t('tugas.viewAria')}
                   value="perlu_dinilai"
@@ -1933,63 +1980,12 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
 
                 {activeAssignment && (
                   <>
-                    <ToolbarIconButton
-                      bordered
-                      active={showInstructions}
-                      onClick={() => setShowInstructions((v) => !v)}
-                      label={t('gradingQueue.instructionsAria')}
-                      icon={<BookOpen className="w-3.5 h-3.5" aria-hidden="true" />}
-                    />
-
-                    <button
-                      type="button"
-                      onClick={() =>
-                        navigate({
-                          view: 'assignment',
-                          courseId: activeAssignment.courseId,
-                          assignmentId: activeAssignment.id,
-                          tab: 'context_matrix',
-                        })
-                      }
-                      title={t('contextMatrix.title')}
-                      className={`${WS_CONTROL_H} ${WS_CONTROL_RADIUS} px-2.5 border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-semibold text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] transition-colors inline-flex items-center gap-1.5 whitespace-nowrap`}
-                    >
-                      <GitBranch className="w-3.5 h-3.5 text-[var(--brand-action)] shrink-0" aria-hidden="true" />
-                      <span className="hidden lg:inline">{t('contextMatrix.shortcutButton')}</span>
-                    </button>
-
-                    {!isInteractiveAssignment(activeAssignment) && (
-                      <button
-                        type="button"
-                        onClick={() => setBatchModalOpen(true)}
-                        title={t('batchPreGrade.action')}
-                        className={`${WS_CONTROL_H} ${WS_CONTROL_RADIUS} px-2.5 border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-semibold text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] transition-colors inline-flex items-center gap-1.5 whitespace-nowrap`}
-                      >
-                        <Sparkles className="w-3.5 h-3.5 text-[var(--brand-action)] shrink-0" aria-hidden="true" />
-                        <span className="hidden md:inline">{t('batchPreGrade.action')}</span>
-                      </button>
-                    )}
-
-                    {highConfCount > 0 && (
-                      <button
-                        type="button"
-                        onClick={() => setAcceptHighConfOpen(true)}
-                        className={`${WS_CONTROL_H} ${WS_CONTROL_RADIUS} px-2.5 border border-[var(--semantic-success)]/40 bg-[var(--semantic-success-tint)] text-xs font-semibold text-[var(--semantic-success)] hover:opacity-90 transition-opacity inline-flex items-center gap-1.5 whitespace-nowrap`}
-                      >
-                        <CheckCheck className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                        <span className="hidden xl:inline">
-                          {t('batchPreGrade.acceptHighConfBtn', { count: highConfCount })}
-                        </span>
-                        <span className="xl:hidden font-mono tabular-nums">{highConfCount}</span>
-                      </button>
-                    )}
-
-                    <ToolbarIconButton
-                      bordered
-                      onClick={() => setPaperModalOpen(true)}
-                      label={t('gradingQueue.paperInputAria')}
-                      title={t('gradingQueue.paperInputTitle')}
-                      icon={<FileScan className="w-3.5 h-3.5" aria-hidden="true" />}
+                    <GradingToolbarMenu
+                      label={t('gradingStudio.menu.more')}
+                      ariaLabel={t('gradingQueue.moreActions')}
+                      showIndicator={highConfCount > 0 || batchNeedsAttention}
+                      indicatorLabel={t('gradingStudio.menu.attention')}
+                      groups={toolbarMenuGroups}
                     />
 
                     <ToolbarPrimaryButton
@@ -2014,16 +2010,6 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
                     >
                       {t('gradingInspector.publish')}
                     </ToolbarPrimaryButton>
-
-                    <ToolbarIconButton
-                      ref={overflowBtnRef}
-                      bordered
-                      active={overflowOpen}
-                      aria-expanded={overflowOpen}
-                      onClick={handleToggleOverflow}
-                      label={t('gradingQueue.moreActions')}
-                      icon={<MoreHorizontal className="w-4 h-4" />}
-                    />
                   </>
                 )}
 
@@ -2047,14 +2033,15 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
         onLeftPanelClose={leftPanel.close}
         leftPanelTitle={t('gradingQueue.participantsTitle')}
         leftPanelAriaLabel={t('gradingQueue.participantsTitle')}
-        leftPanelWidthClass="w-[256px]"
+        leftPanelWidthClass={compactStudio ? 'w-[232px]' : 'w-[272px]'}
         leftPanelClassName="border-r border-[var(--border-subtle)] bg-[var(--bg-surface-2)]/70"
         rightPanel={gradingRightPanel}
         rightPanelOpen={rightPanel.isOpen}
         onRightPanelClose={rightPanel.close}
         rightPanelTitle={t('gradingQueue.inspector')}
         rightPanelAriaLabel={t('gradingQueue.inspector')}
-        rightPanelWidthClass="w-[356px]"
+        rightPanelWidthClass={compactStudio ? 'w-[340px]' : 'w-[356px]'}
+        mainClassName="lg:min-w-[360px]!"
         hideRightDrawerHeader
         footer={gradingFooter}
       >
@@ -2775,99 +2762,6 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
         )}
       </WorkspaceShell>
 
-      {/* Fixed-position Overflow Actions Menu (escapes WorkspaceToolbar overflow-x-auto) */}
-      {activeAssignment && overflowPos && (
-        <div
-          ref={overflowMenuRef}
-          style={{ top: overflowPos.top, right: overflowPos.right }}
-          className="fixed z-50"
-        >
-          <AnimatedPopover
-            open={overflowOpen}
-            placement="bottom-right"
-            role="menu"
-            className="w-56 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] shadow-xl p-1.5 text-xs space-y-0.5"
-          >
-            {staleDraftSubmissions.length > 0 && (
-              <button
-                type="button"
-                role="menuitem"
-                disabled={Boolean(waveAbortRef.current)}
-                onClick={() => {
-                  setOverflowOpen(false);
-                  void runBulkAiDraftWave(
-                    staleDraftSubmissions,
-                    t('gradingQueue.wave.updateStale')
-                  );
-                }}
-                className="w-full px-3 py-2 rounded-xl flex items-center gap-2 text-[var(--semantic-warning)] hover:bg-[var(--semantic-warning-tint)] text-left font-medium"
-              >
-                <RefreshCw className="w-3.5 h-3.5" />
-                {t('gradingQueue.updateStaleCount', { count: staleDraftSubmissions.length })}
-              </button>
-            )}
-
-            <button
-              type="button"
-              role="menuitem"
-              onClick={() => {
-                setOverflowOpen(false);
-                setPaperModalOpen(true);
-              }}
-              className="w-full px-3 py-2 rounded-xl flex items-center gap-2 text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)] hover:text-[var(--text-ink)] text-left font-medium"
-            >
-              <FileScan className="w-3.5 h-3.5 text-[var(--text-ink-3)]" />
-              {t('gradingQueue.paperInputMenu')}
-            </button>
-
-            <button
-              type="button"
-              role="menuitem"
-              onClick={() => {
-                setOverflowOpen(false);
-                navigate({
-                  view: 'course',
-                  courseId: activeAssignment.courseId,
-                  tab: 'nilai',
-                });
-              }}
-              className="w-full px-3 py-2 rounded-xl flex items-center gap-2 text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)] hover:text-[var(--text-ink)] text-left font-medium"
-            >
-              <GraduationCap className="w-3.5 h-3.5 text-[var(--text-ink-3)]" />
-              {t('gradingQueue.gradeBook')}
-            </button>
-
-            <button
-              type="button"
-              role="menuitem"
-              onClick={() => {
-                setOverflowOpen(false);
-                navigate({
-                  view: 'assignment',
-                  courseId: activeAssignment.courseId,
-                  assignmentId: activeAssignment.id,
-                });
-              }}
-              className="w-full px-3 py-2 rounded-xl flex items-center gap-2 text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)] hover:text-[var(--text-ink)] text-left font-medium"
-            >
-              <ExternalLink className="w-3.5 h-3.5 text-[var(--text-ink-3)]" />
-              {t('gradingQueue.assignmentDetail')}
-            </button>
-
-            <div className="my-1 border-t border-[var(--border-subtle)]" />
-
-            <label className="w-full px-3 py-2 rounded-xl flex items-center justify-between gap-2 text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)] cursor-pointer">
-              <span className="font-medium">{t('gradingQueue.autoAdvance')}</span>
-              <input
-                type="checkbox"
-                checked={autoAdvance}
-                onChange={(e) => setAutoAdvance(e.target.checked)}
-              />
-            </label>
-          </AnimatedPopover>
-        </div>
-      )}
-
       {/* MODALS */}
       {selectedSub && selectedStudent && activeAssignment && publishConfirmMode && (
         <PublishConfirmModal
@@ -2945,6 +2839,8 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
           courseId={activeAssignment.courseId}
           assignmentId={activeAssignment.id}
           assignmentTitle={activeAssignment.title}
+          sectionId={activeClass === 'all' ? null : activeClass}
+          scopeLabel={hasClasses ? scopeLabelText : null}
           onClose={() => setBatchModalOpen(false)}
           onStarted={(batch) => {
             setAssignmentBatches((prev) => [batch, ...prev.filter((b) => b.id !== batch.id)]);
@@ -2978,6 +2874,7 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
         open={acceptHighConfOpen}
         qualifyingCount={highConfCount}
         excludedCount={otherPendingAiCount}
+        scopeLabel={hasClasses ? scopeLabelText : null}
         busy={batchActionBusy}
         onConfirm={() => void handleConfirmAcceptAllHighConf()}
         onClose={() => setAcceptHighConfOpen(false)}

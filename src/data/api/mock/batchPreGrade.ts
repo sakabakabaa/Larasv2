@@ -32,8 +32,15 @@ export function createMockBatchPreGradeApi(store: MockStore): BatchPreGradeApi {
     overrides: [],
   };
 
+  /** Predicate for students in the chosen class ('unassigned', a class id, or all when omitted). */
+  const scopeFilter = (courseId: string, sectionId?: string | null) => (studentId: string) => {
+    if (!sectionId) return true;
+    const own = store.studentSectionByCourse.get(`${courseId}:${studentId}`) ?? null;
+    return sectionId === 'unassigned' ? own === null : own === sectionId;
+  };
+
   return {
-    async preview(courseId, assignmentId) {
+    async preview(courseId, assignmentId, sectionId) {
       const course = store.workspace.courses.find((c) => c.id === courseId);
       const asg = store.workspace.assignments.find(
         (a) => a.id === assignmentId && a.courseId === courseId
@@ -41,7 +48,15 @@ export function createMockBatchPreGradeApi(store: MockStore): BatchPreGradeApi {
       if (!course || !asg) {
         return notFound('Assignment not found.');
       }
-      const subs = store.workspace.submissions.filter((s) => s.assignmentId === assignmentId);
+      const inScope = scopeFilter(courseId, sectionId);
+      const subs = store.workspace.submissions.filter(
+        (s) => s.assignmentId === assignmentId && inScope(s.studentId)
+      );
+      const sectionName = sectionId
+        ? sectionId === 'unassigned'
+          ? null
+          : (store.courseSections.get(courseId)?.find((x) => x.id === sectionId)?.name ?? null)
+        : undefined;
       const eligibleTexts: string[] = [];
       const skipBreakdown: Partial<Record<BatchAiSkipReason, number>> = {};
       let skippedCount = 0;
@@ -89,6 +104,7 @@ export function createMockBatchPreGradeApi(store: MockStore): BatchPreGradeApi {
         },
         activeBatch,
         geminiConfigured: true,
+        ...(sectionId ? { sectionId, sectionName } : {}),
       };
       return { ok: true, data };
     },
@@ -184,10 +200,13 @@ export function createMockBatchPreGradeApi(store: MockStore): BatchPreGradeApi {
       }
       return { ok: true, data: { submission: sub } };
     },
-    async acceptAllHighConfidence(_courseId, assignmentId) {
+    async acceptAllHighConfidence(courseId, assignmentId, _requestId, sectionId) {
       const updated = [];
       let skippedCount = 0;
-      for (const sub of store.workspace.submissions.filter((s) => s.assignmentId === assignmentId)) {
+      const inScope = scopeFilter(courseId, sectionId);
+      for (const sub of store.workspace.submissions.filter(
+        (s) => s.assignmentId === assignmentId && inScope(s.studentId)
+      )) {
         if (sub.status !== 'graded' && isHighConfidenceSuggestion(sub.aiDraft)) {
           sub.status = 'graded';
           sub.score = sub.aiDraft!.suggestedScore;

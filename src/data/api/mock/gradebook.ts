@@ -319,7 +319,16 @@ export function createMockGradebookApi(store: MockStore): GradebookApi {
         }
         const ledger = buildCourseGradebook({
           course,
-          students: store.workspace.students,
+          students: store.workspace.students.map((s) => {
+            const sectionId = store.studentSectionByCourse.get(`${courseId}:${s.id}`) ?? null;
+            return {
+              ...s,
+              sectionId,
+              sectionName: sectionId
+                ? (store.courseSections.get(courseId)?.find((x) => x.id === sectionId)?.name ?? null)
+                : null,
+            };
+          }),
           assignments: store.workspace.assignments,
           submissions: store.workspace.submissions,
           liveSessions: store.workspace.liveSessions,
@@ -332,6 +341,7 @@ export function createMockGradebookApi(store: MockStore): GradebookApi {
           scope: options.scope,
           delimiter: options.delimiter ?? ',',
           includeBom: true,
+          section: options.sectionId ?? 'all',
         });
         return {
           csv,
