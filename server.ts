@@ -6,7 +6,9 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { WebSocketServer, WebSocket } from 'ws';
 import { assertStartupConfig, getServerConfig } from './server/config.ts';
-import { checkDatabaseHealth, runMigrations } from './server/db/client.ts';
+import { checkDatabaseHealth, closeDatabase, runMigrations } from './server/db/client.ts';
+import { hashInlineScripts, securityHeaders } from './server/middleware/securityHeaders.ts';
+import { createShutdown } from './server/shutdown.ts';
 import { runOneTimeSeedIfEnabled } from './server/db/seed.ts';
 import {
   buildInteractiveSubmissionPlainText,
@@ -210,6 +212,18 @@ const __dirname = path.dirname(__filename);
 const serverConfig = getServerConfig();
 const app = express();
 app.set('trust proxy', serverConfig.trustedProxyCount);
+app.disable('x-powered-by');
+// Filled at startup with the hashes of index.html's inline scripts (production CSP).
+const cspInlineScriptHashes: string[] = [];
+app.use(
+  securityHeaders({
+    isProduction: serverConfig.isProduction,
+    supabaseUrl: serverConfig.supabaseUrl,
+    inlineScriptHashes: cspInlineScriptHashes,
+  })
+);
+// Set when SIGTERM/SIGINT arrives so /api/health answers 503 and the load balancer drains us.
+let shuttingDown = false;
 app.use('/api', requestIdMiddleware);
 app.use('/api/telemetry/client-error', (req, res, next) => {
   const rawContentLength = req.headers['content-length'];
@@ -529,6 +543,13 @@ app.use('/api', idempotencyMiddleware);
 // 0. PLATFORM HEALTH (SELECT 1), ROBOTS, SITEMAP
 // ==========================================
 app.get('/api/health', async (_req, res) => {
+  if (shuttingDown) {
+    return res.status(503).json({
+      status: 'shutting_down',
+      service: 'larasv2',
+      timestamp: new Date().toISOString(),
+    });
+  }
   try {
     await checkDatabaseHealth();
     res.json({
@@ -9175,8 +9196,32 @@ async function startServer() {
   const httpServer = http.createServer(app);
 
   if (process.env.NODE_ENV === 'production' && fs.existsSync(distDir)) {
-    app.use(express.static(distDir));
-    app.get('/{*path}', (_req, res) => {
+    // The inline theme bootstrap in index.html is allowed by hash, so the CSP can omit 'unsafe-inline' for scripts.
+    try {
+      cspInlineScriptHashes.push(
+        ...hashInlineScripts(fs.readFileSync(path.join(distDir, 'index.html'), 'utf8'))
+      );
+    } catch {
+      console.error('Could not read dist/index.html to hash inline scripts for the CSP.');
+    }
+    app.use(
+      express.static(distDir, {
+        setHeaders(res, filePath) {
+          const rel = path.relative(distDir, filePath).split(path.sep).join('/');
+          if (rel === 'index.html') {
+            res.setHeader('Cache-Control', 'no-cache');
+          } else if (rel.startsWith('assets/')) {
+            // Vite fingerprints these file names, so they never change under the same URL.
+            res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+          } else {
+            res.setHeader('Cache-Control', 'public, max-age=3600');
+          }
+        },
+      })
+    );
+    // Express 4 pattern: any non-API, non-socket GET gets the app shell so deep links and reloads work.
+    app.get(/^\/(?!api\/|ws\/).*/, (_req, res) => {
+      res.setHeader('Cache-Control', 'no-cache');
       res.sendFile(path.join(distDir, 'index.html'));
     });
   } else {
@@ -9240,13 +9285,31 @@ async function startServer() {
   httpServer.listen(PORT, '0.0.0.0', () => {
     console.log(`LARAS Academic Workspace (laraslernen.com) server + PostgreSQL + WebSocket chat listening on http://0.0.0.0:${PORT}`);
   });
+
+  const rawShutdownTimeout = Number.parseInt(process.env.SHUTDOWN_TIMEOUT_MS ?? '', 10);
+  const { shutdown } = createShutdown({
+    httpServer,
+    closeWebSockets: () => {
+      for (const client of wss.clients) client.close(1001, 'Server is shutting down');
+    },
+    closeDatabase,
+    onShutdownStart: () => {
+      shuttingDown = true;
+    },
+    timeoutMs: Number.isFinite(rawShutdownTimeout) && rawShutdownTimeout > 0 ? rawShutdownTimeout : 25_000,
+  });
+  process.once('SIGTERM', () => void shutdown('SIGTERM'));
+  process.once('SIGINT', () => void shutdown('SIGINT'));
 }
 
 export { app, requireActorAdmin };
 
 if (process.env.NODE_ENV !== 'test') {
   startServer().catch((err) => {
-    console.error('Fatal server startup error.');
+    // Startup errors are configuration or migration problems, so the message helps whoever is deploying.
+    console.error(
+      `Fatal server startup error.${err instanceof Error && err.message ? ` ${err.message}` : ''}`
+    );
     process.exit(1);
   });
 }
