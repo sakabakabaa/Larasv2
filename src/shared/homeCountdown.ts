@@ -359,3 +359,56 @@ export function computeHomeLiveCountdown(
 
   return { phase: 'none' };
 }
+
+/**
+ * Minutes since midnight for a session start time ("09:45 AM", "12:30", "9.45 pm",
+ * or a naive ISO datetime). Returns null when the value cannot be read.
+ */
+export function parseHomeStartMinutes(raw?: string | null): number | null {
+  const trimmed = (raw ?? '').trim();
+  if (!trimmed) return null;
+  const naive = NAIVE_ISO_DT_RE.exec(trimmed);
+  if (naive) return Number(naive[4]) * 60 + Number(naive[5]);
+  const clock = parseWallClock(trimmed);
+  return clock ? clock.hour * 60 + clock.minute : null;
+}
+
+/**
+ * Orders two live classes by scheduled date, then start time (Asia/Jakarta wall clock).
+ * Missing or unreadable values sort last. Intended for `Array.prototype.sort`.
+ */
+export function compareHomeClassSchedule(
+  a: { scheduledDate?: string | null; startTime?: string | null },
+  b: { scheduledDate?: string | null; startTime?: string | null }
+): number {
+  const dateA = (a.scheduledDate ?? '').trim();
+  const dateB = (b.scheduledDate ?? '').trim();
+  if (dateA !== dateB) {
+    if (!dateA) return 1;
+    if (!dateB) return -1;
+    return dateA < dateB ? -1 : 1;
+  }
+  const minA = parseHomeStartMinutes(a.startTime);
+  const minB = parseHomeStartMinutes(b.startTime);
+  if (minA === minB) return 0;
+  if (minA === null) return 1;
+  if (minB === null) return -1;
+  return minA - minB;
+}
+
+/**
+ * Calendar date (YYYY-MM-DD) of `now` in the course time zone (default Asia/Jakarta).
+ */
+export function getHomeIsoDate(now: Date | number, timeZone?: string): string {
+  const instant = now instanceof Date ? now : new Date(now);
+  const formatter = new Intl.DateTimeFormat('en-CA', {
+    timeZone: resolveTimeZone(timeZone),
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  });
+  const parts = formatter.formatToParts(instant);
+  const pick = (type: 'year' | 'month' | 'day') =>
+    parts.find((part) => part.type === type)?.value ?? '00';
+  return `${pick('year')}-${pick('month')}-${pick('day')}`;
+}

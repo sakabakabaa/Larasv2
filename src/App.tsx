@@ -87,7 +87,6 @@ import {
   getMobileNavItems,
   PrimaryNavId,
 } from './shared/navigation';
-import { formatFocusHMS } from './utils/formatters';
 
 const MOBILE_ICONS: Record<PrimaryNavId, React.FC<{ className?: string }>> = {
   beranda: Home,
@@ -146,28 +145,6 @@ const AppShell: React.FC = () => {
       window.history.replaceState(window.history.state, '', cleanedUrl);
     }
   }, []);
-
-  // Study Focus Timer
-  const [focusActive, setFocusActive] = useState(false);
-  const [focusSeconds, setFocusSeconds] = useState(0);
-
-  useEffect(() => {
-    if (!focusActive) return;
-    const id = window.setInterval(() => setFocusSeconds((s) => s + 1), 1000);
-    return () => window.clearInterval(id);
-  }, [focusActive]);
-
-  const handleToggleFocus = () => {
-    setFocusActive((prev) => {
-      const next = !prev;
-      if (next) {
-        pushToast(t('app.focus.started'), 'info');
-      } else {
-        pushToast(t('app.focus.paused', { time: formatFocusHMS(focusSeconds) }), 'info');
-      }
-      return next;
-    });
-  };
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -403,9 +380,6 @@ const AppShell: React.FC = () => {
               <AdminOverviewView />
             ) : (
               <HomeDashboard
-                focusActive={focusActive}
-                focusSeconds={focusSeconds}
-                onToggleFocus={handleToggleFocus}
                 onOpenMobileMenu={() => setMobileMenuOpen(true)}
               />
             ))}

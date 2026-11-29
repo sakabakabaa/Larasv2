@@ -178,15 +178,6 @@ export function formatFullDate(date: Date): string {
   });
 }
 
-export function formatFocusHMS(sec: number): string {
-  const safe = Math.max(0, sec);
-  const h = Math.floor(safe / 3600);
-  const m = Math.floor((safe % 3600) / 60);
-  const s = safe % 60;
-  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
-}
-
-
 const NAME_TITLES = new Set(['dr', 'drs', 'dra', 'prof', 'ir', 'h', 'hj', 'mr', 'mrs', 'ms']);
 
 /** Name used in greetings: keeps leading titles but only the first real name ("Dr. Elena Rostova" becomes "Dr. Elena"). */

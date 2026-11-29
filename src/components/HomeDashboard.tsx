@@ -15,16 +15,26 @@ import {
   Play,
   Plus,
   Radio,
-  Search,
   Sparkles,
-  Square,
-  Timer,
 } from 'lucide-react';
 import { useLMS } from '../context/LMSContext';
+import {
+  compareHomeClassSchedule,
+  computeHomeLiveCountdown,
+  getHomeIsoDate,
+  type HomeCountdownPhase,
+} from '../shared/homeCountdown';
+import {
+  pickLecturerAction,
+  pickStudentAction,
+  type MobileHomeClassPhase,
+} from '../shared/mobileHome';
+import { MobileHomeLecturer } from './home/MobileHomeLecturer';
+import { MobileHomeStudent } from './home/MobileHomeStudent';
+import { MobileGradeSheet } from './home/MobileGradeSheet';
 import { api } from '../data/api';
 import { useI18n, type TKey } from '../i18n';
 import {
-  formatFocusHMS,
   formatFullDate,
   formatLiveClock,
   getGreeting,
@@ -45,9 +55,6 @@ import {
 } from './motion';
 
 interface HomeDashboardProps {
-  focusActive?: boolean;
-  focusSeconds?: number;
-  onToggleFocus?: () => void;
   onOpenMobileMenu?: () => void;
 }
 
@@ -68,17 +75,41 @@ function formatHMS(totalSec: number): { hhmm: string; ss: string } {
   };
 }
 
+const HERO_PHASE_KEY: Record<string, TKey> = {
+  before_checkin: 'homeDash.checkinOpensIn',
+  checkin_open: 'homeDash.checkinClosesIn',
+  running: 'homeDash.classEndsIn',
+  ended: 'homeDash.classEnded',
+  cancelled: 'homeDash.classCancelled',
+  none: 'homeDash.classEnded',
+};
+
 const TASK_FILTER_KEY: Record<'all' | 'pending' | 'done', TKey> = {
   all: 'homeDash.filter.all',
   pending: 'homeDash.filter.pending',
   done: 'homeDash.filter.done',
 };
 
-export const HomeDashboard: React.FC<HomeDashboardProps> = ({
-  focusActive = false,
-  focusSeconds = 0,
-  onToggleFocus,
-}) => {
+/** Countdown phase -> mobile class phase. `assignment_deadline` and anything unknown map to 'none'. */
+function toMobileClassPhase(phase: HomeCountdownPhase): MobileHomeClassPhase {
+  switch (phase) {
+    case 'before_checkin':
+    case 'checkin_open':
+    case 'running':
+    case 'ended':
+    case 'cancelled':
+      return phase;
+    default:
+      return 'none';
+  }
+}
+
+function formatCountdownText(targetMs: number): string {
+  const { hhmm, ss } = formatHMS(Math.ceil(targetMs / 1000));
+  return `${hhmm}:${ss}`;
+}
+
+export const HomeDashboard: React.FC<HomeDashboardProps> = () => {
   const {
     authUser,
     role,
@@ -97,7 +128,6 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
     currentStudent,
     navigate,
     openChat,
-    setSearchOpen,
     setAssistantOpen,
     getCourseById,
     getStudentSubmission,
@@ -122,15 +152,6 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
   const [now, setNow] = useState<Date>(() => new Date());
   useEffect(() => {
     const id = window.setInterval(() => setNow(new Date()), 1000);
-    return () => window.clearInterval(id);
-  }, []);
-
-  // Live countdown seconds for the Cobalt Hero Card (starts at 38m 03s left in live class)
-  const [countdownSec, setCountdownSec] = useState(38 * 60 + 3);
-  useEffect(() => {
-    const id = window.setInterval(() => {
-      setCountdownSec((prev) => (prev > 0 ? prev - 1 : 38 * 60));
-    }, 1000);
     return () => window.clearInterval(id);
   }, []);
 
@@ -165,21 +186,40 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
   // Course filter pill state
   const [courseFilterId, setCourseFilterId] = useState<string>('all');
 
+  // Phone quick-grade sheet (lecturer, below lg).
+  const [gradeSheetOpen, setGradeSheetOpen] = useState(false);
+
   // Active live class & urgent assignment
+  // Live sessions first, then by scheduled date and start time (same-day classes sort by time).
   const activeLiveSessions = useMemo(
     () =>
       [...liveSessions]
         .filter((s) => s.status === 'live' || s.status === 'scheduled')
-        .sort((a, b) =>
-          a.status === 'live'
-            ? -1
-            : b.status === 'live'
-            ? 1
-            : a.scheduledDate.localeCompare(b.scheduledDate)
-        ),
+        .sort((a, b) => {
+          const aLive = a.status === 'live';
+          const bLive = b.status === 'live';
+          if (aLive !== bLive) return aLive ? -1 : 1;
+          return compareHomeClassSchedule(a, b);
+        }),
     [liveSessions]
   );
-  const nextLiveClass = activeLiveSessions[0];
+  // Prefer a class that has not ended yet; fall back to the latest one so the card still shows "Class ended".
+  const nextLiveClass = useMemo(() => {
+    const notEnded = activeLiveSessions.filter(
+      (s) =>
+        computeHomeLiveCountdown({
+          now,
+          nextLiveClass: {
+            scheduledDate: s.scheduledDate,
+            startTime: s.startTime,
+            checkInClosesAt: s.joinUntil,
+            endsAt: s.endsAt,
+            status: s.status as 'scheduled' | 'live' | 'completed' | 'cancelled',
+          },
+        }).phase !== 'ended'
+    );
+    return notEnded[0] ?? activeLiveSessions[activeLiveSessions.length - 1];
+  }, [activeLiveSessions, now]);
   const primaryCourse = courses[0];
   const pendingDrafts = useMemo(
     () => recommendations.filter((r) => r.status === 'pending'),
@@ -573,11 +613,30 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
         ];
 
   // Hero card display values
-  const heroTime = focusActive ? formatHMS(focusSeconds) : formatHMS(countdownSec);
+  const countdown = computeHomeLiveCountdown({
+    now,
+    nextLiveClass: nextLiveClass
+      ? {
+          scheduledDate: nextLiveClass.scheduledDate,
+          startTime: nextLiveClass.startTime,
+          checkInClosesAt: nextLiveClass.joinUntil,
+          endsAt: nextLiveClass.endsAt,
+          status: nextLiveClass.status as 'scheduled' | 'live' | 'completed' | 'cancelled',
+        }
+      : null,
+    nextAssignment: urgentAssignment
+      ? { dueDate: urgentAssignment.dueDate, dueTime: urgentAssignment.dueTime }
+      : null,
+  });
+  const hasCountdown = 'targetMs' in countdown;
+  const studentClassOpen =
+    !!nextLiveClass && ['before_checkin', 'checkin_open', 'running'].includes(countdown.phase);
+  const heroTime = hasCountdown
+    ? formatHMS(Math.ceil(countdown.targetMs / 1000))
+    : { hhmm: '--:--', ss: '--' };
+  const heroTimeText = `${heroTime.hhmm}:${heroTime.ss}`;
   const heroCourse = nextLiveClass ? getCourseById(nextLiveClass.courseId) : primaryCourse;
-  const heroSubtitle = focusActive
-    ? t('homeDash.focusRunning')
-    : role === 'dosen'
+  const heroSubtitle = role === 'dosen'
     ? nextLiveClass
       ? t('homeDash.nextClass', {
           title: nextLiveClass.title,
@@ -586,12 +645,14 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
         })
       : t('homeDash.lecturerQueue', { grading: gradingQueue.length, drafts: pendingDrafts.length })
     : nextLiveClass
-    ? t('homeDash.minutesLeft', {
-        minutes: Math.ceil(countdownSec / 60),
+    ? t(HERO_PHASE_KEY[countdown.phase] ?? 'homeDash.classEnded', {
+        time: heroTimeText,
         course: heroCourse?.title ?? t('homeDash.liveClassFallback'),
       })
     : urgentAssignment
-    ? t('homeDash.dueSoon', { title: urgentAssignment.title })
+    ? hasCountdown
+      ? t('homeDash.dueIn', { time: heroTimeText, title: urgentAssignment.title })
+      : t('homeDash.dueSoon', { title: urgentAssignment.title })
     : t('homeDash.allDone');
 
   const heroCtaLabel =
@@ -599,7 +660,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
       ? gradingQueue.length > 0
         ? t('homeDash.cta.grade', { count: gradingQueue.length })
         : t('homeDash.cta.startClass')
-      : nextLiveClass
+      : studentClassOpen
       ? t('homeDash.cta.joinClass')
       : urgentAssignment
       ? t('homeDash.cta.hand')
@@ -621,7 +682,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
       return;
     }
 
-    if (nextLiveClass) {
+    if (nextLiveClass && studentClassOpen) {
       if (!nextLiveClass.attempts[currentStudent.id] && nextLiveClass.joinWindowOpen) {
         checkInLiveSession(nextLiveClass.id);
       }
@@ -641,9 +702,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
     }
   };
 
-  const heroProgressPct = focusActive
-    ? Math.min(100, Math.round(((focusSeconds % 1500) / 1500) * 100))
-    : Math.max(18, Math.min(92, Math.round(((60 * 60 - countdownSec) / (60 * 60)) * 100)));
+  const heroProgressPct = 'progressPct' in countdown ? countdown.progressPct : null;
 
   // Filtered courses for bottom strip & mobile cards
   const filteredCourses = useMemo(
@@ -701,7 +760,198 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
   const recentAnnouncements = announcements.slice(0, 3);
   const recentFeed = qaPosts.slice(0, 3);
 
-  const featuredMobileCourse = heroCourse ?? courses[0];
+  // ---- Mobile Home (< lg) values. Desktop uses the hero values above unchanged. ----
+  const mobileClassPhase: MobileHomeClassPhase = nextLiveClass
+    ? toMobileClassPhase(countdown.phase)
+    : 'none';
+  const mobileNextLesson = courses[0]
+    ? lessons.find((l) => l.courseId === courses[0].id && !l.completed)
+    : undefined;
+  const mobileStudentAction = pickStudentAction({
+    classPhase: mobileClassPhase,
+    hasDueAssignment: !!urgentAssignment,
+    hasNextLesson: !!mobileNextLesson,
+  }).kind;
+  const mobileLecturerAction = pickLecturerAction({
+    classPhase: mobileClassPhase,
+    gradingCount: gradingQueue.length,
+  }).kind;
+  const mobileClassCard = nextLiveClass
+    ? {
+        title: nextLiveClass.title,
+        courseCode: heroCourse?.code ?? '',
+        room: heroCourse?.meeting.room ?? '',
+        subtitle: t(HERO_PHASE_KEY[countdown.phase] ?? 'homeDash.classEnded', {
+          time: heroTimeText,
+          course: heroCourse?.title ?? t('homeDash.liveClassFallback'),
+        }),
+        timeText: heroTimeText,
+        progressPct: heroProgressPct,
+        checkedIn: {
+          present: Object.keys(nextLiveClass.attempts).length,
+          total: students.length,
+        },
+      }
+    : null;
+  const handInCountdown = urgentAssignment
+    ? computeHomeLiveCountdown({
+        now,
+        nextLiveClass: null,
+        nextAssignment: { dueDate: urgentAssignment.dueDate, dueTime: urgentAssignment.dueTime },
+      })
+    : null;
+  const handInTargetMs =
+    handInCountdown && 'targetMs' in handInCountdown ? handInCountdown.targetMs : null;
+  // No countdown target while the due moment is still ahead means it has already passed.
+  const handInOverdue = !!urgentAssignment && handInTargetMs === null;
+  const mobileAssignment = urgentAssignment
+    ? {
+        title: urgentAssignment.title,
+        overdue: handInOverdue,
+        dueText: handInOverdue
+          ? t('mobileHome.overdue', {
+              date: formatDate(new Date(urgentAssignment.dueDate + 'T00:00:00'), {
+                month: 'short',
+                day: 'numeric',
+              }),
+            })
+          : handInTargetMs === null
+            ? null
+            : t('mobileHome.dueIn', { time: formatCountdownText(handInTargetMs) }),
+      }
+    : null;
+  const mobileLesson = mobileNextLesson
+    ? {
+        id: mobileNextLesson.id,
+        title: mobileNextLesson.title,
+        courseCode: getCourseById(mobileNextLesson.courseId)?.code ?? '',
+      }
+    : null;
+  const mobileDueSoon = unifiedTasks.filter((task) => !task.done).slice(0, 3);
+  const mobileCourseCards = courses.map((course) => ({
+    id: course.id,
+    title: course.title,
+    coverImage: course.coverImage,
+    progressPct: getCourseProgress(course.id).percent,
+    toGradeCount: role === 'dosen' ? getNeedsGradingQueue(course.id).length : 0,
+  }));
+  // Today is the real Jakarta date from `now`, not the seed TODAY_ISO. Ended classes sort last.
+  const realTodayIso = getHomeIsoDate(now);
+  const mobileTodaysClasses = activeLiveSessions
+    .filter((s) => s.scheduledDate === realTodayIso)
+    .map((s) => ({
+      session: s,
+      ended:
+        computeHomeLiveCountdown({
+          now,
+          nextLiveClass: {
+            scheduledDate: s.scheduledDate,
+            startTime: s.startTime,
+            checkInClosesAt: s.joinUntil,
+            endsAt: s.endsAt,
+            status: s.status as 'scheduled' | 'live' | 'completed' | 'cancelled',
+          },
+        }).phase === 'ended',
+    }))
+    .sort((a, b) => Number(a.ended) - Number(b.ended) || compareHomeClassSchedule(a.session, b.session))
+    .slice(0, 3)
+    .map(({ session: s }) => ({
+      id: s.id,
+      title: s.title,
+      courseCode: getCourseById(s.courseId)?.code ?? '',
+      startTime: s.startTime,
+    }));
+  const oldestGrading = [...gradingQueue].sort((a, b) => {
+    if (!a.submittedAt || !b.submittedAt) return a.submittedAt ? -1 : b.submittedAt ? 1 : 0;
+    return a.submittedAt.localeCompare(b.submittedAt);
+  })[0];
+  const mobileGradingPreview = oldestGrading
+    ? [
+        students.find((s) => s.id === oldestGrading.studentId)?.name,
+        assignments.find((a) => a.id === oldestGrading.assignmentId)?.title,
+      ]
+        .filter(Boolean)
+        .join(' · ')
+    : null;
+
+  // Mobile CTA routing. Join class keeps the same check-in rule as the desktop hero.
+  const handleMobileStudentAction = () => {
+    switch (mobileStudentAction) {
+      case 'join_class':
+        if (nextLiveClass) {
+          if (!nextLiveClass.attempts[currentStudent.id] && nextLiveClass.joinWindowOpen) {
+            checkInLiveSession(nextLiveClass.id);
+          }
+          navigate({
+            view: 'live_class',
+            courseId: nextLiveClass.courseId,
+            sessionId: nextLiveClass.id,
+          });
+        }
+        return;
+      case 'view_class':
+        if (nextLiveClass) {
+          navigate({
+            view: 'live_class',
+            courseId: nextLiveClass.courseId,
+            sessionId: nextLiveClass.id,
+          });
+        }
+        return;
+      case 'hand_in':
+        if (urgentAssignment) {
+          navigate({
+            view: 'assignment',
+            courseId: urgentAssignment.courseId,
+            assignmentId: urgentAssignment.id,
+          });
+        }
+        return;
+      case 'continue_lesson':
+        if (mobileNextLesson) {
+          navigate({
+            view: 'lesson',
+            courseId: mobileNextLesson.courseId,
+            lessonId: mobileNextLesson.id,
+          });
+        }
+        return;
+      case 'all_done':
+        navigate({ view: 'kelas' });
+        return;
+    }
+  };
+
+  const openLiveSessionById = (sessionId: string) => {
+    const session = activeLiveSessions.find((s) => s.id === sessionId);
+    if (session) {
+      navigate({ view: 'live_class', courseId: session.courseId, sessionId: session.id });
+    }
+  };
+
+  const handleOpenGradeSheet = () => {
+    setGradeSheetOpen(true);
+  };
+
+  const handleMobileLecturerAction = () => {
+    switch (mobileLecturerAction) {
+      case 'open_class':
+        if (nextLiveClass) {
+          navigate({
+            view: 'live_class',
+            courseId: nextLiveClass.courseId,
+            sessionId: nextLiveClass.id,
+          });
+        }
+        return;
+      case 'grade_next':
+        handleOpenGradeSheet();
+        return;
+      case 'view_courses':
+        navigate({ view: 'kelas' });
+        return;
+    }
+  };
 
   if (role === 'admin') {
     return (
@@ -745,17 +995,6 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
             <h1 className="text-2xl font-bold tracking-tight text-[var(--text-ink)]">
               {getGreeting(now)}, {firstName}
             </h1>
-            {focusActive && (
-              <button
-                type="button"
-                onClick={onToggleFocus}
-                className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[var(--brand-tint)] text-[var(--brand-text)] text-xs font-semibold font-mono-tabular hover:opacity-90 transition-opacity whitespace-nowrap shrink-0"
-              >
-                <Timer className="w-3.5 h-3.5" />
-                <span>{formatFocusHMS(focusSeconds)}</span>
-                <Square className="w-2.5 h-2.5 fill-current ml-0.5" />
-              </button>
-            )}
           </div>
           <div className="flex items-center gap-2 text-xs sm:text-[13px] font-medium text-[var(--text-ink-3)] whitespace-nowrap shrink-0">
             <span className="font-mono-tabular font-semibold text-[var(--text-ink-2)]">
@@ -788,239 +1027,61 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
   return (
     <>
       {/* ================================================================
-          MOBILE AIRY CARD STACK (< lg) - Photo-Forward Reference Layout
+          MOBILE NEXT-ACTION HOME (< lg): one primary button per role
       ================================================================ */}
-      <div className="lg:hidden px-5 pt-4 pb-8 space-y-5">
-        {/* Calm Greeting + Clock/Date Heading */}
-        <div className="space-y-1.5">
-          <div className="flex flex-wrap items-center gap-2.5">
-            <h1 className="text-[22px] font-bold tracking-tight text-[var(--text-ink)] leading-[1.2]">
-              {getGreeting(now)}, {firstName}
-            </h1>
-            {focusActive && (
-              <button
-                type="button"
-                onClick={onToggleFocus}
-                className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[var(--brand-tint)] text-[var(--brand-text)] text-xs font-semibold font-mono-tabular hover:opacity-90 transition-opacity whitespace-nowrap shrink-0"
-              >
-                <Timer className="w-3.5 h-3.5" />
-                <span>{formatFocusHMS(focusSeconds)}</span>
-                <Square className="w-2.5 h-2.5 fill-current ml-0.5" />
-              </button>
-            )}
-          </div>
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs font-medium text-[var(--text-ink-3)]">
-            <span className="font-mono-tabular font-semibold text-[var(--text-ink-2)]">
-              {formatLiveClock(now)}
-            </span>
-            <span aria-hidden="true">·</span>
-            <span>{formatFullDate(now)}</span>
-          </div>
-          <p className="text-sm font-medium text-[var(--text-ink-2)]">
-            {role === 'dosen' ? t('homeDash.readyTeach') : t('homeDash.readyLearn')}
-          </p>
-          {role === 'dosen' && (
-            <div className="pt-1.5 flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={() => navigate({ view: 'tugas', tab: 'perlu_dinilai' })}
-                className="px-3 py-1.5 rounded-full text-xs font-semibold bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-ink)]"
-              >
-                {t('homeDash.gradePill', { count: gradingQueue.length })}
-              </button>
-              <button
-                type="button"
-                onClick={() => setAssistantOpen(true)}
-                className="px-3 py-1.5 rounded-full text-xs font-semibold bg-[var(--brand-tint)] text-[var(--brand-text)]"
-              >
-                {t('homeDash.draftPill', { count: pendingDrafts.length })}
-              </button>
-            </div>
-          )}
-        </div>
-
-        {/* Floating White Search Bar */}
-        <button
-          type="button"
-          onClick={() => setSearchOpen(true)}
-          className="w-full flex items-center justify-between pl-5 pr-2 py-2 rounded-[20px] bg-[var(--bg-surface)] shadow-[0_10px_28px_rgba(15,23,42,0.06)] text-left"
-        >
-          <span className="text-sm text-[var(--text-ink-3)] truncate">
-            {t('homeDash.searchPlaceholder')}
-          </span>
-          <span className="w-10 h-10 rounded-[14px] bg-[var(--bg-canvas)] flex items-center justify-center text-[var(--text-ink-2)] shrink-0">
-            <Search className="w-4 h-4" />
-          </span>
-        </button>
-
-        {/* Horizontal Course Filter Pills */}
-        <div className="flex items-center gap-2.5 overflow-x-auto no-scrollbar pb-1 -mx-5 px-5">
-          <button
-            type="button"
-            onClick={() => setCourseFilterId('all')}
-            className={`inline-flex items-center gap-2 px-4 py-2 rounded-full text-xs font-semibold transition-all whitespace-nowrap shrink-0 ${
-              courseFilterId === 'all'
-                ? 'bg-[var(--brand-action)] text-white shadow-[0_6px_16px_rgba(37,99,235,0.28)]'
-                : 'bg-[var(--bg-surface)] text-[var(--text-ink-2)] shadow-[0_6px_18px_rgba(15,23,42,0.05)]'
-            }`}
-          >
-            {t('homeDash.allCourses')}
-          </button>
-          {courses.map((c) => {
-            const active = courseFilterId === c.id;
-            return (
-              <button
-                key={c.id}
-                type="button"
-                onClick={() => setCourseFilterId(c.id)}
-                className={`inline-flex items-center gap-2 px-4 py-2 rounded-full text-xs font-semibold transition-all whitespace-nowrap shrink-0 ${
-                  active
-                    ? 'bg-[var(--control-dark)] dark:border dark:border-[var(--border-strong)] text-[var(--on-control-dark)] shadow-[0_6px_16px_rgba(15,23,42,0.2)]'
-                    : 'bg-[var(--bg-surface)] text-[var(--text-ink-2)] shadow-[0_6px_18px_rgba(15,23,42,0.05)]'
-                }`}
-              >
-                <span
-                  className="w-2 h-2 rounded-full shrink-0"
-                  style={{ backgroundColor: c.accentColor }}
-                />
-                {c.code}
-              </button>
-            );
-          })}
-        </div>
-
-        {/* Full-Bleed Featured Hero Card with Floating White CTA Pill */}
-        {featuredMobileCourse && (
-          <div className="relative h-72 rounded-[28px] overflow-hidden shadow-[0_18px_40px_rgba(15,23,42,0.16)] bg-[var(--control-dark)] dark:border dark:border-[var(--border-strong)]">
-            <img
-              src={featuredMobileCourse.coverImage}
-              alt={featuredMobileCourse.title}
-              referrerPolicy="no-referrer"
-              className="w-full h-full object-cover"
-            />
-            <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/25 to-black/10" />
-
-            {/* Top-Right Status Pill */}
-            <div className="absolute top-4 right-4 bg-[var(--bg-surface)]/95 backdrop-blur-xs rounded-full px-3.5 py-1.5 shadow-sm flex items-center gap-1.5">
-              <span className="font-mono-tabular text-xs font-bold text-[var(--text-ink)]">
-                {nextLiveClass ? `${heroTime.hhmm}` : `${getCourseProgress(featuredMobileCourse.id).percent}%`}
-              </span>
-              <span className="text-[11px] font-semibold text-[var(--semantic-success)]">
-                {nextLiveClass ? 'LIVE' : t('homeDash.doneBadge')}
-              </span>
-            </div>
-
-            {/* Bottom Content + Floating White CTA */}
-            <div className="absolute bottom-4 left-4 right-4 space-y-3">
-              <div>
-                <p className="text-xs font-medium text-white/80">
-                  {featuredMobileCourse.code} · {featuredMobileCourse.meeting.room}
-                </p>
-                <h2 className="text-xl font-bold text-white tracking-tight truncate mt-0.5">
-                  {nextLiveClass ? nextLiveClass.title : featuredMobileCourse.title}
-                </h2>
-              </div>
-              <button
-                type="button"
-                onClick={handleHeroCta}
-                className="w-full py-3 px-5 rounded-[18px] bg-[var(--bg-surface)] hover:bg-[var(--bg-surface-2)] text-[var(--text-ink)] text-sm font-semibold shadow-md transition-colors"
-              >
-                {heroCtaLabel}
-              </button>
-            </div>
-          </div>
+      <div className="lg:hidden">
+        {role === 'dosen' && gradeSheetOpen && (
+          <MobileGradeSheet onClose={() => setGradeSheetOpen(false)} />
         )}
-
-        {/* 2-Column Visual Course Cards */}
-        <section className="space-y-3">
-          <div className="flex items-center justify-between">
-            <h2 className="text-base font-bold text-[var(--text-ink)] tracking-tight">{t('homeDash.yourCourses')}</h2>
-            <button
-              type="button"
-              onClick={() => navigate({ view: 'kelas' })}
-              className="text-xs font-semibold text-[var(--brand-text)]"
-            >
-              {t('homeDash.allCoursesLink')}
-            </button>
-          </div>
-          <div className="grid grid-cols-2 gap-3.5">
-            {filteredCourses.map((course) => {
-              const prog = getCourseProgress(course.id);
-              const queueCount = getNeedsGradingQueue(course.id).length;
-              return (
-                <button
-                  key={course.id}
-                  type="button"
-                  onClick={() =>
-                    navigate({ view: 'course', courseId: course.id, tab: 'ringkasan' })
-                  }
-                  className="bg-[var(--bg-surface)] rounded-[22px] p-2.5 shadow-[0_10px_26px_rgba(15,23,42,0.06)] text-left transition-transform active:scale-[0.98]"
-                >
-                  <div className="h-28 rounded-[16px] overflow-hidden bg-[var(--bg-surface-3)]">
-                    <img
-                      src={course.coverImage}
-                      alt={course.title}
-                      referrerPolicy="no-referrer"
-                      className="w-full h-full object-cover"
-                    />
-                  </div>
-                  <div className="mt-2.5 px-1 space-y-0.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <p className="text-xs font-bold text-[var(--text-ink)] truncate">
-                        {course.title}
-                      </p>
-                      <span className="font-mono-tabular text-[11px] font-semibold text-[var(--brand-text)] shrink-0">
-                        {prog.percent}%
-                      </span>
-                    </div>
-                    <p className="text-[11px] text-[var(--text-ink-3)] truncate">
-                      {role === 'dosen' && queueCount > 0
-                        ? t('homeDash.needsGradingCount', { count: queueCount })
-                        : t('homeDash.modulesDone', { done: prog.completed, total: prog.total })}
-                    </p>
-                  </div>
-                </button>
-              );
-            })}
-          </div>
-        </section>
-
-        {/* Compact Mobile Tasks */}
-        <section className="bento-card p-5 space-y-3">
-          <div className="flex items-center justify-between">
-            <h2 className="text-base font-bold text-[var(--text-ink)] tracking-tight">{t('homeDash.myTasks')}</h2>
-            <span className="text-xs font-mono-tabular font-semibold text-[var(--brand-text)]">
-              {t('homeDash.leftCount', { count: unifiedTasks.filter((task) => !task.done).length })}
-            </span>
-          </div>
-          <div className="divide-y divide-[var(--border-subtle)]">
-            {unifiedTasks.slice(0, 4).map((task) => (
-              <button
-                key={task.id}
-                type="button"
-                onClick={() => handleToggleTask(task)}
-                className="w-full py-2.5 flex items-center gap-3 text-left"
-              >
-                <span
-                  className={`w-5 h-5 rounded-md flex items-center justify-center shrink-0 transition-colors ${
-                    task.done
-                      ? 'bg-[var(--semantic-success-solid)] text-[var(--on-success-solid)]'
-                      : 'border-2 border-[var(--border-strong)] bg-[var(--bg-surface)]'
-                  }`}
-                >
-                  {task.done && <Check className="w-3.5 h-3.5 stroke-[3]" />}
-                </span>
-                <span
-                  className={`text-xs font-medium truncate ${
-                    task.done ? 'line-through text-[var(--text-ink-3)]' : 'text-[var(--text-ink-2)]'
-                  }`}
-                >
-                  {task.title}
-                </span>
-              </button>
-            ))}
-          </div>
-        </section>
+        {role === 'dosen' ? (
+          <MobileHomeLecturer
+            greeting={`${getGreeting(now)}, ${firstName}`}
+            clockText={formatLiveClock(now)}
+            dateText={formatFullDate(now)}
+            nextAction={mobileLecturerAction}
+            onNextAction={handleMobileLecturerAction}
+            classCard={mobileClassCard}
+            gradingCount={gradingQueue.length}
+            gradingPreview={mobileGradingPreview}
+            onOpenGradeSheet={handleOpenGradeSheet}
+            onOpenFullGrader={() => navigate({ view: 'tugas', tab: 'perlu_dinilai' })}
+            draftsCount={pendingDrafts.length}
+            onOpenDrafts={() => setAssistantOpen(true)}
+            todaysClasses={mobileTodaysClasses}
+            onOpenClass={openLiveSessionById}
+            courses={mobileCourseCards}
+            onOpenCourse={(courseId) => navigate({ view: 'course', courseId, tab: 'ringkasan' })}
+            onAllCourses={() => navigate({ view: 'kelas' })}
+          />
+        ) : (
+          <MobileHomeStudent
+            greeting={`${getGreeting(now)}, ${firstName}`}
+            clockText={formatLiveClock(now)}
+            dateText={formatFullDate(now)}
+            nextAction={mobileStudentAction}
+            onNextAction={handleMobileStudentAction}
+            classCard={mobileClassCard}
+            assignment={mobileAssignment}
+            lesson={mobileLesson}
+            dueSoon={mobileDueSoon}
+            onToggleTask={(taskId) => {
+              const item = unifiedTasks.find((task) => task.id === taskId);
+              if (item) handleToggleTask(item);
+            }}
+            onOpenLesson={() => {
+              if (mobileNextLesson) {
+                navigate({
+                  view: 'lesson',
+                  courseId: mobileNextLesson.courseId,
+                  lessonId: mobileNextLesson.id,
+                });
+              }
+            }}
+            courses={mobileCourseCards}
+            onOpenCourse={(courseId) => navigate({ view: 'course', courseId, tab: 'ringkasan' })}
+            onAllCourses={() => navigate({ view: 'kelas' })}
+          />
+        )}
       </div>
 
       {/* ================================================================
@@ -1032,17 +1093,6 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
             <h1 className="text-xl xl:text-2xl font-bold tracking-tight text-[var(--text-ink)]">
               {getGreeting(now)}, {firstName}
             </h1>
-            {focusActive && (
-              <button
-                type="button"
-                onClick={onToggleFocus}
-                className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[var(--brand-tint)] text-[var(--brand-text)] text-xs font-semibold font-mono-tabular hover:opacity-90 transition-opacity whitespace-nowrap shrink-0"
-              >
-                <Timer className="w-3.5 h-3.5" />
-                <span>{formatFocusHMS(focusSeconds)}</span>
-                <Square className="w-2.5 h-2.5 fill-current ml-0.5" />
-              </button>
-            )}
           </div>
           <div className="flex items-center gap-2.5 text-[13px] font-medium text-[var(--text-ink-3)] whitespace-nowrap shrink-0">
             <span className="font-mono-tabular font-semibold text-[var(--text-ink-2)]">
@@ -1174,9 +1224,9 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                 {/* Anchored bottom progress bar */}
                 <div>
                   <AnimatedProgressBar
-                    percent={heroProgressPct}
+                    percent={heroProgressPct ?? 0}
                     glow
-                    className="h-2 rounded-full bg-black/25 overflow-hidden"
+                    className={`h-2 rounded-full bg-black/25 overflow-hidden ${heroProgressPct === null ? 'opacity-0' : ''}`}
                     barClassName="bg-[var(--bg-surface)]"
                   />
                 </div>
