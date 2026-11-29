@@ -20,6 +20,8 @@ import {
   type AIProviderConfig,
 } from '../../data/api';
 import { ErrorState, ForbiddenState, LoadingSkeleton } from '../states';
+import { AdminBatchPreGradeSection } from './AdminBatchPreGradeSection';
+import { AdminAgreementReportSection } from './AdminAgreementReportSection';
 
 const routingFeatures: (keyof AIFeatureRouting)[] = [
   'lecturerAssistant',
@@ -606,6 +608,12 @@ export const AISettingsPanel: React.FC = () => {
           </form>
         </section>
       </div>
+
+      {/* Batch AI Pre-Grading Quotas & Cost Monitor */}
+      <AdminBatchPreGradeSection />
+
+      {/* AI-Lecturer Grading Agreement & Per-Course Confidence Thresholds */}
+      <AdminAgreementReportSection />
     </div>
   );
 };

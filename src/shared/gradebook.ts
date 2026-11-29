@@ -4,6 +4,7 @@ import type {
   AttendanceSession,
   Course,
   GradebookColumn,
+  GradebookColumnKind,
   GradebookColumnSourceType,
   GradebookCsvScope,
   GradebookEntry,
@@ -67,7 +68,11 @@ export interface ResolvedGradebookColumn {
   sourceId: string | null;
   title: string;
   componentCode: string | null;
+  kind: GradebookColumnKind;
+  weight: number | null;
   maxPoints: number;
+  bonusMax: number;
+  attendanceCredit: number;
   sortOrder: number;
   published: boolean;
   locked: boolean;
@@ -392,7 +397,11 @@ export function buildCourseGradebook(
       sourceId: asg.id,
       title: persisted?.title ?? asg.title,
       componentCode: chosenCode,
+      kind: persisted?.kind ?? 'assignment',
+      weight: persisted?.weight ?? null,
       maxPoints: persisted?.maxPoints ?? Math.max(1, asg.points || 100),
+      bonusMax: Math.max(0, Number(persisted?.bonusMax ?? 0)),
+      attendanceCredit: Math.max(0, Number(persisted?.attendanceCredit ?? 0)),
       sortOrder: persisted?.sortOrder ?? autoOrder,
       published: persisted ? persisted.published : anyReleased,
       locked: persisted?.locked ?? false,
@@ -425,7 +434,11 @@ export function buildCourseGradebook(
       sourceId: session.id,
       title: persisted?.title ?? session.title,
       componentCode: chosenCode,
+      kind: persisted?.kind ?? 'participation',
+      weight: persisted?.weight ?? null,
       maxPoints: persisted?.maxPoints ?? 100,
+      bonusMax: Math.max(0, Number(persisted?.bonusMax ?? 0)),
+      attendanceCredit: Math.max(0, Number(persisted?.attendanceCredit ?? 0)),
       sortOrder: persisted?.sortOrder ?? autoOrder,
       published: persisted ? persisted.published : Boolean(session.resultsReleasedAt),
       locked: persisted?.locked ?? false,
@@ -460,7 +473,11 @@ export function buildCourseGradebook(
       sourceId: ATTENDANCE_SOURCE_ID,
       title: persistedAttendance?.title ?? 'Kehadiran',
       componentCode: chosenCode,
+      kind: persistedAttendance?.kind ?? 'attendance',
+      weight: persistedAttendance?.weight ?? null,
       maxPoints: persistedAttendance?.maxPoints ?? 100,
+      bonusMax: Math.max(0, Number(persistedAttendance?.bonusMax ?? 0)),
+      attendanceCredit: Math.max(0, Number(persistedAttendance?.attendanceCredit ?? 0)),
       sortOrder: persistedAttendance?.sortOrder ?? autoOrder,
       published: persistedAttendance?.published ?? false,
       locked: persistedAttendance?.locked ?? false,
@@ -471,7 +488,7 @@ export function buildCourseGradebook(
     autoOrder += 10;
   }
 
-  // Persisted manual columns (UTS, UAS, Oral, Lab, etc.)
+  // Persisted manual columns (UTS, UAS, Oral, Lab, Bonus, etc.)
   for (const col of courseCols.filter((c) => c.sourceType === 'manual')) {
     const chosenCode =
       col.componentCode && validComponentCodes.has(col.componentCode)
@@ -485,7 +502,11 @@ export function buildCourseGradebook(
       sourceId: null,
       title: col.title,
       componentCode: chosenCode,
+      kind: col.kind ?? 'manual',
+      weight: col.weight ?? null,
       maxPoints: Math.max(1, col.maxPoints || 100),
+      bonusMax: Math.max(0, Number(col.bonusMax ?? 0)),
+      attendanceCredit: Math.max(0, Number(col.attendanceCredit ?? 0)),
       sortOrder: col.sortOrder,
       published: col.published,
       locked: col.locked,
@@ -650,16 +671,40 @@ export function buildCourseGradebook(
       };
     }
 
-    // 3) Compute RPS component subtotals & final weighted grade
+    // 3) Compute RPS component subtotals, bonus points, attendance credit, & final weighted grade
     const componentSubtotals: Record<string, ResolvedComponentSubtotal> = {};
     const includedCols = visibleColumns.filter((c) => c.includeInTotal);
+    const regularCols = includedCols.filter((c) => c.kind !== 'bonus');
+    const bonusCols = includedCols.filter((c) => c.kind === 'bonus');
+
+    // Compute extra-credit bonus points from dedicated bonus columns (capped by bonusMax || maxPoints)
+    let totalBonusPoints = 0;
+    for (const bCol of bonusCols) {
+      const cell = cellsByColumnId[bCol.id];
+      if (!cell || cell.status === 'excused' || cell.score === null) continue;
+      if (isStudentView && !cell.published) continue;
+      const cap = bCol.bonusMax > 0 ? bCol.bonusMax : bCol.maxPoints;
+      totalBonusPoints += Math.max(0, Math.min(cell.score, cap));
+    }
+
+    // Compute attendance credit boost from any included column with attendanceCredit > 0
+    const studentAttendancePct = computeAttendancePercentage(courseAttendance, student.id);
+    let totalAttendanceCredit = 0;
+    if (studentAttendancePct !== null) {
+      for (const col of includedCols) {
+        if (col.attendanceCredit > 0) {
+          if (isStudentView && !col.published) continue;
+          totalAttendanceCredit += (studentAttendancePct / 100) * col.attendanceCredit;
+        }
+      }
+    }
 
     if (calculationMode === 'rps_weighted') {
       let weightedSum = 0;
       let coveredWeightPct = 0;
 
       for (const comp of weightedComponents) {
-        const compCols = includedCols.filter((c) => c.componentCode === comp.code);
+        const compCols = regularCols.filter((c) => c.componentCode === comp.code);
         let earnedPoints = 0;
         let possiblePoints = 0;
         let scoredCount = 0;
@@ -668,8 +713,16 @@ export function buildCourseGradebook(
           const cell = cellsByColumnId[col.id];
           if (!cell || cell.status === 'excused' || cell.score === null) continue;
           if (isStudentView && !cell.published) continue;
-          earnedPoints += cell.score;
-          possiblePoints += col.maxPoints;
+          const maxWithBonus = col.maxPoints + Math.max(0, col.bonusMax);
+          const cappedScore = Math.max(0, Math.min(cell.score, maxWithBonus));
+          const colWeight = col.weight && col.weight > 0 ? col.weight : null;
+          if (colWeight !== null) {
+            earnedPoints += (cappedScore / col.maxPoints) * colWeight;
+            possiblePoints += colWeight;
+          } else {
+            earnedPoints += cappedScore;
+            possiblePoints += col.maxPoints;
+          }
           scoredCount += 1;
         }
 
@@ -692,8 +745,12 @@ export function buildCourseGradebook(
         }
       }
 
+      const basePct =
+        coveredWeightPct > 0 ? weightedSum / coveredWeightPct : null;
       const finalPercentage =
-        coveredWeightPct > 0 ? roundOneDecimal(weightedSum / coveredWeightPct) : null;
+        basePct !== null
+          ? roundOneDecimal(Math.min(100, basePct + totalBonusPoints + totalAttendanceCredit))
+          : null;
       const gradeInfo = finalPercentage !== null ? percentToIndonesianGrade(finalPercentage) : null;
 
       return {
@@ -710,18 +767,29 @@ export function buildCourseGradebook(
       };
     }
 
-    // Fallback when course has no RPS weights yet: total points earned / total points possible
+    // Fallback when course has no RPS weights yet: column-weighted or total points earned / possible
     let earnedPoints = 0;
     let possiblePoints = 0;
-    for (const col of includedCols) {
+    const anyExplicitWeight = regularCols.some((c) => typeof c.weight === 'number' && c.weight > 0);
+    for (const col of regularCols) {
       const cell = cellsByColumnId[col.id];
       if (!cell || cell.status === 'excused' || cell.score === null) continue;
       if (isStudentView && !cell.published) continue;
-      earnedPoints += cell.score;
-      possiblePoints += col.maxPoints;
+      const maxWithBonus = col.maxPoints + Math.max(0, col.bonusMax);
+      const cappedScore = Math.max(0, Math.min(cell.score, maxWithBonus));
+      if (anyExplicitWeight && col.weight && col.weight > 0) {
+        earnedPoints += (cappedScore / col.maxPoints) * col.weight;
+        possiblePoints += col.weight;
+      } else {
+        earnedPoints += cappedScore;
+        possiblePoints += col.maxPoints;
+      }
     }
+    const basePct = possiblePoints > 0 ? (earnedPoints / possiblePoints) * 100 : null;
     const finalPercentage =
-      possiblePoints > 0 ? roundOneDecimal((earnedPoints / possiblePoints) * 100) : null;
+      basePct !== null
+        ? roundOneDecimal(Math.min(100, basePct + totalBonusPoints + totalAttendanceCredit))
+        : null;
     const gradeInfo = finalPercentage !== null ? percentToIndonesianGrade(finalPercentage) : null;
 
     return {

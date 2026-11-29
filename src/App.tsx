@@ -460,6 +460,7 @@ const AppShell: React.FC = () => {
                 courseId={route.courseId}
                 assignmentId={route.assignmentId}
                 viaToken={route.viaToken}
+                initialTab={route.tab}
               />
             ))}
           {route.view === 'lesson' &&

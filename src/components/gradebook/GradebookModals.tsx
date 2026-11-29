@@ -11,6 +11,7 @@ import {
 import type {
   AssessmentComponent,
   GradebookBulkAction,
+  GradebookColumnKind,
   GradebookCsvScope,
   GradebookEntryStatus,
   StudentProfile,
@@ -29,12 +30,26 @@ import { useT } from '../../i18n';
 // ==========================================
 export interface ColumnFormValues {
   title: string;
+  kind: GradebookColumnKind;
   componentCode: string | null;
   maxPoints: number;
+  weight: number | null;
+  bonusMax: number | null;
+  attendanceCredit: number | null;
   dueDate: string | null;
   published: boolean;
   includeInTotal: boolean;
 }
+
+const COLUMN_KIND_OPTIONS: GradebookColumnKind[] = [
+  'manual',
+  'assignment',
+  'quiz',
+  'exam',
+  'participation',
+  'attendance',
+  'bonus',
+];
 
 interface ColumnModalProps {
   open: boolean;
@@ -57,8 +72,12 @@ export const GradebookColumnModal: React.FC<ColumnModalProps> = ({
 }) => {
   const t = useT();
   const [title, setTitle] = useState('');
+  const [kind, setKind] = useState<GradebookColumnKind>('manual');
   const [componentCode, setComponentCode] = useState<string>('');
   const [maxPoints, setMaxPoints] = useState<string>('100');
+  const [weight, setWeight] = useState<string>('');
+  const [bonusMax, setBonusMax] = useState<string>('');
+  const [attendanceCredit, setAttendanceCredit] = useState<string>('');
   const [dueDate, setDueDate] = useState<string>('');
   const [published, setPublished] = useState<boolean>(false);
   const [includeInTotal, setIncludeInTotal] = useState<boolean>(true);
@@ -71,15 +90,27 @@ export const GradebookColumnModal: React.FC<ColumnModalProps> = ({
     setErrorMsg(null);
     if (mode === 'edit' && initialColumn) {
       setTitle(initialColumn.title);
+      setKind(initialColumn.kind ?? 'manual');
       setComponentCode(initialColumn.componentCode ?? '');
       setMaxPoints(String(initialColumn.maxPoints));
+      setWeight(initialColumn.weight !== null && initialColumn.weight !== undefined ? String(initialColumn.weight) : '');
+      setBonusMax(initialColumn.bonusMax !== null && initialColumn.bonusMax !== undefined ? String(initialColumn.bonusMax) : '');
+      setAttendanceCredit(
+        initialColumn.attendanceCredit !== null && initialColumn.attendanceCredit !== undefined
+          ? String(initialColumn.attendanceCredit)
+          : ''
+      );
       setDueDate(initialColumn.dueDate ?? '');
       setPublished(initialColumn.published);
       setIncludeInTotal(initialColumn.includeInTotal);
     } else {
       setTitle('');
+      setKind('manual');
       setComponentCode(components[0]?.code ?? '');
       setMaxPoints('100');
+      setWeight('');
+      setBonusMax('');
+      setAttendanceCredit('');
       setDueDate('');
       setPublished(false);
       setIncludeInTotal(true);
@@ -98,11 +129,42 @@ export const GradebookColumnModal: React.FC<ColumnModalProps> = ({
       setErrorMsg(t('gradebook.modal.maxPointsInvalid'));
       return;
     }
+    let parsedWeight: number | null = null;
+    if (weight.trim() !== '') {
+      const w = Number(weight);
+      if (!Number.isFinite(w) || w < 0 || w > 100) {
+        setErrorMsg(t('gradebook.modal.weightInvalid'));
+        return;
+      }
+      parsedWeight = Math.round(w * 100) / 100;
+    }
+    let parsedBonusMax: number | null = null;
+    if (bonusMax.trim() !== '') {
+      const b = Number(bonusMax);
+      if (!Number.isFinite(b) || b < 0 || b > 1000) {
+        setErrorMsg(t('gradebook.modal.bonusMaxInvalid'));
+        return;
+      }
+      parsedBonusMax = Math.round(b * 100) / 100;
+    }
+    let parsedAttendanceCredit: number | null = null;
+    if (attendanceCredit.trim() !== '') {
+      const a = Number(attendanceCredit);
+      if (!Number.isFinite(a) || a < 0 || a > 100) {
+        setErrorMsg(t('gradebook.modal.attendanceCreditInvalid'));
+        return;
+      }
+      parsedAttendanceCredit = Math.round(a * 100) / 100;
+    }
     setErrorMsg(null);
     await onSubmit({
       title: trimmed,
+      kind,
       componentCode: componentCode.trim() ? componentCode.trim() : null,
       maxPoints: Math.round(parsedMax * 100) / 100,
+      weight: parsedWeight,
+      bonusMax: parsedBonusMax,
+      attendanceCredit: parsedAttendanceCredit,
       dueDate: dueDate.trim() ? dueDate.trim() : null,
       published,
       includeInTotal,
@@ -190,6 +252,79 @@ export const GradebookColumnModal: React.FC<ColumnModalProps> = ({
               value={maxPoints}
               onChange={(e) => setMaxPoints(e.target.value)}
               className="w-full px-3 py-2 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] font-mono text-sm text-[var(--text-ink)] disabled:opacity-60 focus:outline-none focus:border-[var(--brand-action)]"
+            />
+          </div>
+        </div>
+
+        <div className="grid grid-cols-2 gap-3">
+          <div>
+            <label htmlFor="gb-col-kind" className="block text-xs font-medium text-[var(--text-ink-2)] mb-1">
+              {t('gradebook.modal.kindLabel')}
+            </label>
+            <select
+              id="gb-col-kind"
+              value={kind}
+              onChange={(e) => setKind(e.target.value as GradebookColumnKind)}
+              className="w-full px-2.5 py-2 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] text-sm text-[var(--text-ink)] focus:outline-none focus:border-[var(--brand-action)]"
+            >
+              {COLUMN_KIND_OPTIONS.map((k) => (
+                <option key={k} value={k}>
+                  {t(`gradebook.kind.${k}`)}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <label htmlFor="gb-col-weight" className="block text-xs font-medium text-[var(--text-ink-2)] mb-1">
+              {t('gradebook.modal.weightLabel')}
+            </label>
+            <input
+              id="gb-col-weight"
+              type="number"
+              min={0}
+              max={100}
+              step="0.5"
+              value={weight}
+              onChange={(e) => setWeight(e.target.value)}
+              placeholder={t('gradebook.modal.weightPlaceholder')}
+              className="w-full px-3 py-2 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] font-mono text-sm text-[var(--text-ink)] focus:outline-none focus:border-[var(--brand-action)]"
+            />
+          </div>
+        </div>
+
+        <div className="grid grid-cols-2 gap-3">
+          <div>
+            <label htmlFor="gb-col-bonus" className="block text-xs font-medium text-[var(--text-ink-2)] mb-1">
+              {t('gradebook.modal.bonusMaxLabel')}
+            </label>
+            <input
+              id="gb-col-bonus"
+              type="number"
+              min={0}
+              max={1000}
+              step="0.5"
+              value={bonusMax}
+              onChange={(e) => setBonusMax(e.target.value)}
+              placeholder="0"
+              className="w-full px-3 py-2 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] font-mono text-sm text-[var(--text-ink)] focus:outline-none focus:border-[var(--brand-action)]"
+            />
+          </div>
+
+          <div>
+            <label htmlFor="gb-col-att-credit" className="block text-xs font-medium text-[var(--text-ink-2)] mb-1">
+              {t('gradebook.modal.attendanceCreditLabel')}
+            </label>
+            <input
+              id="gb-col-att-credit"
+              type="number"
+              min={0}
+              max={100}
+              step="0.5"
+              value={attendanceCredit}
+              onChange={(e) => setAttendanceCredit(e.target.value)}
+              placeholder="0"
+              className="w-full px-3 py-2 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] font-mono text-sm text-[var(--text-ink)] focus:outline-none focus:border-[var(--brand-action)]"
             />
           </div>
         </div>

@@ -24,6 +24,7 @@ import type { InteractiveScoringSummary } from '../../src/shared/interactiveAssi
 import { appendAudit } from './auditRepo.ts';
 import { insertGradeReleaseRecord } from './gradesRepo.ts';
 import { getActedByAdminStamp, getSubmissionAdminStampFields } from '../requestContext.ts';
+import { getStudentJudgedAgainstByAssignmentIds } from './gradingContextMatrixRepo.ts';
 
 function mapStudentPreviousSnapshot(
   raw: PreviousGradeSnapshot | null
@@ -49,7 +50,8 @@ function mapStudentAnnotations(raw: TextAnnotation[] | null | undefined): TextAn
 
 export function mapSubmissionRow(
   row: typeof submissions.$inferSelect,
-  maskForStudent = false
+  maskForStudent = false,
+  studentJudgedAgainst?: Record<string, string[]>
 ): Submission {
   if (!maskForStudent) {
     return {
@@ -132,6 +134,9 @@ export function mapSubmissionRow(
       : undefined,
     feedbackReadAt: row.feedbackReadAt ?? undefined,
     feedbackActedOn: row.feedbackActedOn,
+    ...(isReleased && studentJudgedAgainst && Object.keys(studentJudgedAgainst).length > 0
+      ? { studentJudgedAgainst }
+      : {}),
   };
 }
 
@@ -154,7 +159,17 @@ export async function listSubmissionsForCourses(
     : await db.select().from(submissions).where(inArray(submissions.courseId, courseIds));
 
   const mask = Boolean(options?.studentId);
-  return rows.map((r) => mapSubmissionRow(r, mask));
+  if (!mask) {
+    return rows.map((r) => mapSubmissionRow(r, false));
+  }
+  const releasedAssignmentIds = rows.filter((r) => r.released).map((r) => r.assignmentId);
+  const judgedMap =
+    releasedAssignmentIds.length > 0
+      ? await getStudentJudgedAgainstByAssignmentIds(releasedAssignmentIds)
+      : new Map<string, Record<string, string[]>>();
+  return rows.map((r) =>
+    mapSubmissionRow(r, true, r.released ? judgedMap.get(r.assignmentId) : undefined)
+  );
 }
 
 export async function listSubmissionsForAssignment(assignmentId: string): Promise<Submission[]> {

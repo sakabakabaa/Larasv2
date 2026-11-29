@@ -384,6 +384,24 @@ export interface AIDraftFinding {
   editedComment?: string;
 }
 
+export type BatchAiReviewFlag =
+  | 'short_answer'
+  | 'off_topic'
+  | 'prompt_injection'
+  | 'low_confidence';
+
+export type BatchAiConfidenceLevel = 'high' | 'medium' | 'low';
+
+export type BatchAiSuggestionReviewStatus = 'pending' | 'accepted' | 'edited' | 'discarded';
+
+export interface AIDraftRubricSuggestion {
+  criterionId: string;
+  title: string;
+  maxPoints: number;
+  suggestedPoints: number;
+  rationale: string;
+}
+
 export interface AIDraftEvaluation {
   generatedAt: string;
   generatedForRevision: number;
@@ -397,6 +415,24 @@ export interface AIDraftEvaluation {
   findings?: AIDraftFinding[];
   approved: boolean;
   missedErrors: string[];
+  // Batch AI pre-grading fields (additive, lecturer/admin only — never exposed to students)
+  source?: 'single_ai' | 'batch_ai';
+  batchId?: string;
+  modelUsed?: string;
+  rubricSuggestions?: AIDraftRubricSuggestion[];
+  confidenceScore?: number;
+  confidenceLevel?: BatchAiConfidenceLevel;
+  lecturerNote?: string;
+  flags?: BatchAiReviewFlag[];
+  courseLanguage?: 'en' | 'id';
+  reviewStatus?: BatchAiSuggestionReviewStatus;
+  reviewedById?: string;
+  reviewedAt?: string;
+  // Grading Context Matrix fields (lecturer/admin only — never exposed to students)
+  matrixConfigHash?: string;
+  routingStatus?: GradingRouteBucket;
+  providerName?: string;
+  criterionTraces?: CriterionAiTrace[];
 }
 
 export interface PreviousGradeSnapshot {
@@ -443,6 +479,10 @@ export interface Submission {
   feedbackActedOn?: boolean;
   lastActedByAdminId?: string | null;
   lastActedByAdminName?: string | null;
+  /** Sanitized per-criterion "Judged against" source labels shown to students ONLY after grade release. */
+  studentJudgedAgainst?: Record<string, string[]>;
+  /** Lecturer/admin-only per-criterion explainable AI grading traces (stripped for students). */
+  criterionTraces?: CriterionAiTrace[];
 }
 
 export type GradeReleaseAction = 'publish' | 'republish' | 'unrelease' | 'post_release_edit';
@@ -506,6 +546,34 @@ export interface CourseFile {
   trashed?: boolean;
   deletedAt?: string | null;
   versions: FileVersion[];
+}
+
+export interface CourseFolderSnapshotEntry {
+  fileId: string;
+  name: string;
+  kind: CourseFileKind;
+  size: string;
+  sizeBytes?: number;
+  mimeType?: string;
+  storagePath?: string | null;
+  checksumSha256?: string | null;
+  extractedText: string;
+  versions: FileVersion[];
+  tags: FileTagColor[];
+  starred: boolean;
+  attachedToAI: boolean;
+}
+
+export interface CourseFolderSnapshot {
+  id: string;
+  courseId: string;
+  folderId: string | null;
+  label: string;
+  fileCount: number;
+  manifest: CourseFolderSnapshotEntry[];
+  createdById: string | null;
+  createdByName: string;
+  createdAt: string;
 }
 
 // ==========================================
@@ -692,6 +760,15 @@ export type GradebookColumnSourceType =
   | 'attendance'
   | 'manual';
 
+export type GradebookColumnKind =
+  | 'assignment'
+  | 'quiz'
+  | 'exam'
+  | 'participation'
+  | 'attendance'
+  | 'bonus'
+  | 'manual';
+
 export interface GradebookColumn {
   id: string;
   courseId: string;
@@ -699,7 +776,11 @@ export interface GradebookColumn {
   sourceId: string | null;
   title: string;
   componentCode: string | null;
+  kind?: GradebookColumnKind;
+  weight?: number | null;
   maxPoints: number;
+  bonusMax?: number | null;
+  attendanceCredit?: number | null;
   sortOrder: number;
   published: boolean;
   locked: boolean;
@@ -724,12 +805,133 @@ export interface GradebookEntry {
   updatedAt?: string;
 }
 
+export type GradebookChangeSetStatus =
+  | 'draft'
+  | 'pending_approval'
+  | 'applied'
+  | 'reverted'
+  | 'rejected';
+
+export interface GradebookChangeSetEntrySnapshot {
+  existed: boolean;
+  score: number | null;
+  status: GradebookEntryStatus;
+  note: string | null;
+}
+
+export interface GradebookChangeSetItem {
+  columnId: string;
+  columnTitle?: string;
+  studentId: string;
+  studentName?: string;
+  before: GradebookChangeSetEntrySnapshot;
+  after: {
+    score: number | null;
+    status: GradebookEntryStatus;
+    note?: string | null;
+  };
+}
+
+export interface GradebookChangeSet {
+  id: string;
+  courseId: string;
+  title: string;
+  reason: string;
+  status: GradebookChangeSetStatus;
+  items: GradebookChangeSetItem[];
+  createdById?: string | null;
+  createdByName: string;
+  reviewedById?: string | null;
+  reviewedByName?: string | null;
+  reviewedAt?: string | null;
+  appliedAt?: string | null;
+  revertedAt?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface GradebookEvent {
+  id: string;
+  courseId: string;
+  changeSetId?: string | null;
+  eventType: string;
+  actorId?: string | null;
+  actorName: string;
+  actorRole: string;
+  summary: string;
+  metadata?: Record<string, unknown>;
+  createdAt: string;
+}
+
 export type GradebookBulkAction =
   | 'set_missing_zero'
   | 'clear_zeros'
   | 'excuse_missing';
 
 export type GradebookCsvScope = 'summary' | 'detailed';
+
+export interface LessonPlanActivity {
+  id: string;
+  title: string;
+  minutes: number;
+  notes?: string;
+}
+
+export interface LessonPlanSnapshot {
+  title: string;
+  week: number;
+  objectives: string[];
+  activities: LessonPlanActivity[];
+  materials: string[];
+  durationMinutes: number;
+  outcomeCodes: string[];
+}
+
+export interface LessonPlan extends LessonPlanSnapshot {
+  id: string;
+  courseId: string;
+  sectionId: string;
+  currentRevision: number;
+  updatedById?: string | null;
+  updatedByName?: string | null;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface LessonPlanRevision {
+  id: string;
+  lessonPlanId: string;
+  courseId: string;
+  sectionId: string;
+  revisionNumber: number;
+  snapshot: LessonPlanSnapshot;
+  changeNote: string;
+  restoredFromRevision?: number | null;
+  createdById?: string | null;
+  createdByName: string;
+  createdAt: string;
+}
+
+export type LearningExplanationLanguage = 'id' | 'en' | 'bilingual';
+export type LearningSupportStyle =
+  | 'step_by_step'
+  | 'examples_first'
+  | 'practice_heavy'
+  | 'concise_summary';
+
+export interface StudentLearningProfile {
+  id: string;
+  studentId: string;
+  goals: string;
+  priorExperience: string;
+  confidence: number; // 1..5
+  preferredExplanationLanguage: LearningExplanationLanguage;
+  supportStyle: LearningSupportStyle;
+  sharedWithLecturer: boolean;
+  sharedUpdatedAt?: string | null;
+  createdAt?: string;
+  updatedAt?: string;
+}
 
 export type ToastTone = 'success' | 'info' | 'error' | 'milestone';
 
@@ -739,3 +941,433 @@ export interface ToastMessage {
   tone?: ToastTone;
   durationMs?: number;
 }
+
+// ==========================================
+// BATCH AI PRE-GRADING
+// ==========================================
+export type BatchAiSkipReason =
+  | 'interactive_assignment'
+  | 'not_submitted'
+  | 'already_graded'
+  | 'already_has_ai_suggestion'
+  | 'audio_submission'
+  | 'paper_scan'
+  | 'no_text_content';
+
+export type BatchAiJobStatus =
+  | 'queued'
+  | 'running'
+  | 'completed'
+  | 'partly_failed'
+  | 'failed'
+  | 'cancelled';
+
+export type BatchAiItemStatus =
+  | 'queued'
+  | 'running'
+  | 'succeeded'
+  | 'failed'
+  | 'cancelled';
+
+export interface BatchAiQuotaStatus {
+  courseDailyLimit: number;
+  courseUsedToday: number;
+  courseRemaining: number;
+  lecturerDailyLimit: number;
+  lecturerUsedToday: number;
+  lecturerRemaining: number;
+  wouldExceedCourseLimit: boolean;
+  wouldExceedLecturerLimit: boolean;
+  blocked: boolean;
+}
+
+export interface BatchAiPreview {
+  courseId: string;
+  assignmentId: string;
+  assignmentTitle: string;
+  courseCode: string;
+  courseLanguage: 'en' | 'id';
+  model: string;
+  eligibleCount: number;
+  skippedCount: number;
+  skipBreakdown: Partial<Record<BatchAiSkipReason, number>>;
+  estimatedInputTokens: number;
+  estimatedOutputTokens: number;
+  estimatedCostUsd: number;
+  quota: BatchAiQuotaStatus;
+  activeBatch: BatchAiJob | null;
+  geminiConfigured: boolean;
+  /** Active provider route info for gradingDraft */
+  providerName?: string;
+  providerKind?: 'gemini-builtin' | 'openai-compatible' | 'codex';
+  supportsBatchApi?: boolean;
+  matrixStatus?: MatrixApprovalStatus;
+  matrixApproved?: boolean;
+}
+
+export interface BatchAiJobItem {
+  id: string;
+  batchId: string;
+  submissionId: string;
+  studentName?: string;
+  anonymousRef: string;
+  requestIndex: number;
+  status: BatchAiItemStatus;
+  confidenceScore?: number | null;
+  confidenceLevel?: BatchAiConfidenceLevel | null;
+  flags: BatchAiReviewFlag[];
+  inputTokens: number;
+  outputTokens: number;
+  errorMessage?: string | null;
+  retryCount: number;
+  processedAt?: string | null;
+}
+
+export interface BatchAiJob {
+  id: string;
+  courseId: string;
+  courseCode?: string;
+  courseTitle?: string;
+  assignmentId: string;
+  assignmentTitle?: string;
+  initiatedById?: string | null;
+  initiatedByName: string;
+  initiatorRole: string;
+  model: string;
+  providerBatchName?: string | null;
+  status: BatchAiJobStatus;
+  courseLanguage: 'en' | 'id';
+  totalItems: number;
+  eligibleCount: number;
+  skippedCount: number;
+  succeededCount: number;
+  failedCount: number;
+  flaggedCount: number;
+  skipBreakdown: Partial<Record<BatchAiSkipReason, number>>;
+  estimatedInputTokens: number;
+  estimatedOutputTokens: number;
+  actualInputTokens: number;
+  actualOutputTokens: number;
+  estimatedCostUsd: number;
+  actualCostUsd: number;
+  errorMessage?: string | null;
+  parentBatchId?: string | null;
+  startedAt: string;
+  completedAt?: string | null;
+  cancelledAt?: string | null;
+  items?: BatchAiJobItem[];
+}
+
+export interface BatchAiLimitOverride {
+  id: string;
+  scope: 'course' | 'lecturer';
+  targetId: string;
+  targetLabel?: string;
+  dailyItemLimit: number;
+  updatedAt: string;
+}
+
+export interface BatchAiLimitsConfig {
+  defaultCourseDailyLimit: number;
+  defaultLecturerDailyLimit: number;
+  overrides: BatchAiLimitOverride[];
+}
+
+export interface BatchAiAdminOverview {
+  limits: BatchAiLimitsConfig;
+  totals: {
+    batchCount: number;
+    totalItemsProcessed: number;
+    totalInputTokens: number;
+    totalOutputTokens: number;
+    totalEstimatedCostUsd: number;
+    totalActualCostUsd: number;
+  };
+  recentBatches: BatchAiJob[];
+  courses: Array<{ id: string; code: string; title: string }>;
+  lecturers: Array<{ id: string; name: string }>;
+}
+
+// ==========================================
+// GRADING CONTEXT MATRIX
+// ==========================================
+export type ContextSourceType =
+  | 'rps_outcome'
+  | 'course_material'
+  | 'standard'
+  | 'lecturer_note';
+
+export type ContextLinkRole = 'judge_against' | 'check_content' | 'align_to';
+
+export type MatrixApprovalStatus =
+  | 'draft'
+  | 'proposed'
+  | 'approved'
+  | 'approved_rubric_only';
+
+export type GradingRouteBucket = 'ai_suggested' | 'needs_review' | 'blocked';
+
+export type GradingHardFlag =
+  | 'too_short'
+  | 'off_topic'
+  | 'prompt_injection'
+  | 'wrong_language'
+  | 'unverified_quote'
+  | 'borderline_disagreement'
+  | 'missing_required_element'
+  | 'below_confidence_threshold'
+  | 'forced_review_rule';
+
+export type CefrLevel = 'A1' | 'A2' | 'B1' | 'B2' | 'C1' | 'C2';
+export type CefrSkill = 'reading' | 'writing' | 'listening' | 'speaking';
+
+export interface ContextMaterialScope {
+  chapter?: string;
+  pageRange?: string;
+  tag?: string;
+}
+
+export interface GradingContextLink {
+  id: string;
+  matrixId?: string;
+  criterionId: string;
+  sourceType: ContextSourceType;
+  sourceId: string;
+  role: ContextLinkRole;
+  scope?: ContextMaterialScope | null;
+  estimatedTokens?: number;
+}
+
+export interface GradingSampleResponse {
+  id: string;
+  label: string;
+  levelLabel?: string;
+  text: string;
+}
+
+export interface GradingLecturerNotes {
+  modelAnswer: string;
+  sampleResponses: GradingSampleResponse[];
+  includeCommonErrors: boolean;
+}
+
+export interface GradingStandard {
+  id: string;
+  courseId?: string | null;
+  isBuiltin: boolean;
+  code: string;
+  title: string;
+  titleId?: string;
+  category: 'cefr' | 'custom';
+  level?: CefrLevel | string;
+  skill?: CefrSkill | string;
+  descriptionEn: string;
+  descriptionId: string;
+  descriptors: string[];
+  descriptorsId?: string[];
+  createdByName?: string | null;
+  createdAt?: string;
+}
+
+export type GradingRuleType =
+  | 'late_penalty_per_day'
+  | 'cap_level_on_condition'
+  | 'require_elements'
+  | 'force_review_on_condition'
+  | 'block_on_condition';
+
+export type RuleConditionKind =
+  | 'word_count_lt'
+  | 'missing_element'
+  | 'late_submission'
+  | 'off_topic'
+  | 'wrong_language'
+  | 'prompt_injection'
+  | 'confidence_lt';
+
+export interface AssignmentGradingRule {
+  id: string;
+  assignmentId?: string;
+  ruleType: GradingRuleType;
+  criterionId?: string | null;
+  enabled: boolean;
+  label: string;
+  params: {
+    /** late_penalty_per_day: points deducted per late day (or percentage if unit='percent') */
+    penaltyPointsPerDay?: number;
+    maxPenaltyPoints?: number;
+    /** cap_level_on_condition & force_review_on_condition & block_on_condition */
+    condition?: RuleConditionKind;
+    minWords?: number;
+    maxLevelLabel?: string;
+    confidenceThreshold?: number;
+    /** require_elements: comma/array of required keywords or structural cues */
+    requiredElements?: string[];
+    missingAction?: 'lower_level' | 'flag_review';
+    /** block_on_condition triggers */
+    blockConditions?: Array<'off_topic' | 'wrong_language' | 'prompt_injection'>;
+  };
+}
+
+export interface GradingContextMatrix {
+  id: string;
+  courseId: string;
+  assignmentId: string;
+  status: MatrixApprovalStatus;
+  confidenceThresholdOverride: number | null;
+  effectiveConfidenceThreshold: number;
+  courseDefaultConfidenceThreshold: number;
+  lecturerNotes: GradingLecturerNotes;
+  configHash: string;
+  approvedById?: string | null;
+  approvedByName?: string | null;
+  approvedAt?: string | null;
+  proposedAt?: string | null;
+  proposedByModel?: string | null;
+  updatedAt?: string;
+}
+
+export interface ContextSourceItem {
+  id: string;
+  sourceType: ContextSourceType;
+  code: string;
+  title: string;
+  subtitle?: string;
+  categoryGroup: 'outcomes' | 'materials' | 'standards' | 'notes';
+  contentPreview: string;
+  fullTextLength: number;
+  estimatedTokens: number;
+  tags?: string[];
+  metadata?: Record<string, unknown>;
+}
+
+export interface CriterionBudgetSummary {
+  criterionId: string;
+  estimatedTokens: number;
+  estimatedChars: number;
+  tokenLimit: number;
+  utilizationPct: number;
+  status: 'ok' | 'warning' | 'over_limit';
+  linkCount: number;
+  longestSourceId?: string | null;
+  longestSourceTitle?: string | null;
+}
+
+export interface ContextMatrixPayload {
+  matrix: GradingContextMatrix;
+  links: GradingContextLink[];
+  rules: AssignmentGradingRule[];
+  sources: ContextSourceItem[];
+  standards: GradingStandard[];
+  unassessedOutcomes: Array<{ code: string; description: string; kind: 'cpmk' | 'sub_cpmk' }>;
+  criterionBudgets: Record<string, CriterionBudgetSummary>;
+  rubricHash: string;
+  activeProvider: {
+    providerId: string;
+    providerName: string;
+    providerKind: 'gemini-builtin' | 'openai-compatible' | 'codex';
+    model: string;
+    supportsBatchApi: boolean;
+    supportsCaching: boolean;
+  };
+}
+
+export interface CriterionEvidenceQuote {
+  quote: string;
+  referenceLabel: string;
+  referenceType: 'rubric_level' | 'source';
+  sourceId?: string | null;
+  verifiedVerbatim: boolean;
+  startIndex?: number;
+  endIndex?: number;
+}
+
+export interface CriterionAppliedRule {
+  ruleId: string;
+  ruleType: GradingRuleType;
+  label: string;
+  effect: string;
+  pointsDelta?: number;
+  cappedToLevel?: string;
+  forcedRoute?: GradingRouteBucket;
+}
+
+export type CriterionTraceReviewStatus = 'pending' | 'accepted' | 'edited' | 'discarded';
+
+export interface CriterionAiTrace {
+  id: string;
+  submissionId: string;
+  assignmentId: string;
+  courseId: string;
+  criterionId: string;
+  criterionTitle: string;
+  chosenLevel: string;
+  originalChosenLevel?: string;
+  derivedPoints: number;
+  finalPoints: number;
+  maxPoints: number;
+  confidence: number; // 0..100
+  oneLineReason: string;
+  evidence: CriterionEvidenceQuote[];
+  linkedSourceLabels: string[];
+  appliedRules: CriterionAppliedRule[];
+  hardFlags: GradingHardFlag[];
+  routingStatus: GradingRouteBucket;
+  routingReasons: string[];
+  secondPassRun: boolean;
+  secondPassChosenLevel?: string | null;
+  secondPassAgreed?: boolean | null;
+  matrixConfigHash: string;
+  rubricHash: string;
+  isStale?: boolean;
+  modelUsed?: string | null;
+  providerName?: string | null;
+  reviewStatus: CriterionTraceReviewStatus;
+  lecturerFinalLevel?: string | null;
+  lecturerFinalPoints?: number | null;
+  reviewedByName?: string | null;
+  reviewedAt?: string | null;
+  createdAt?: string;
+}
+
+export interface AdminCourseAgreementRow {
+  courseId: string;
+  courseCode: string;
+  courseTitle: string;
+  defaultConfidenceThreshold: number;
+  totalReviews: number;
+  acceptedCount: number;
+  editedCount: number;
+  discardedCount: number;
+  exactAgreementRate: number; // 0..100
+  avgConfidenceMatched: number | null;
+  avgConfidenceEdited: number | null;
+  recommendedThreshold: number;
+}
+
+export interface AdminAgreementReport {
+  totals: {
+    totalReviews: number;
+    acceptedCount: number;
+    editedCount: number;
+    discardedCount: number;
+    exactAgreementRate: number;
+  };
+  courses: AdminCourseAgreementRow[];
+  recentEvents: Array<{
+    id: string;
+    courseId: string;
+    courseCode?: string;
+    assignmentId: string;
+    assignmentTitle?: string;
+    criterionTitle: string;
+    aiChosenLevel: string;
+    lecturerFinalLevel: string | null;
+    action: CriterionTraceReviewStatus;
+    aiConfidence: number;
+    actorName: string;
+    createdAt: string;
+  }>;
+}
+
+

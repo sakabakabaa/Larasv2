@@ -81,6 +81,26 @@ export function createRealCoursesApi(): CoursesApi {
         return res;
       });
     },
+    uploadThumbnail(courseId, payload, requestId) {
+      return safeApiCall(async () => {
+        const res = await rawApiRequest<any>(
+          `/api/courses/${encodeURIComponent(courseId)}/thumbnail`,
+          { method: 'PUT', body: payload, requestId }
+        );
+        swrCache.invalidate('workspace');
+        return res;
+      });
+    },
+    removeThumbnail(courseId, requestId) {
+      return safeApiCall(async () => {
+        const res = await rawApiRequest<any>(
+          `/api/courses/${encodeURIComponent(courseId)}/thumbnail`,
+          { method: 'DELETE', requestId }
+        );
+        swrCache.invalidate('workspace');
+        return res;
+      });
+    },
     getRpsCoverage(courseId) {
       return safeApiCall(() =>
         swrCache.getOrFetch(`rps-coverage:${courseId}`, () =>

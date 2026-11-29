@@ -220,6 +220,7 @@ const RpsEditor: React.FC<{ course: Course }> = ({ course }) => {
             {tab === 'outcomes' && <RpsOutcomesTab plan={plan} update={update} />}
             {tab === 'plan' && (
               <RpsPlanTab
+                course={course}
                 plan={plan}
                 update={update}
                 focusTarget={focusTarget}

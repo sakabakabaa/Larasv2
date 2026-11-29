@@ -110,6 +110,70 @@ export async function deletePrivateFileObject(storagePath: string | null | undef
   }
 }
 
+export interface DetectedImageFormat {
+  mimeType: 'image/png' | 'image/jpeg' | 'image/webp';
+  ext: 'png' | 'jpg' | 'webp';
+}
+
+/**
+ * Verifies image payload magic bytes against PNG, JPEG, or WebP signatures.
+ * Returns null for any unrecognized or spoofed payload (e.g., SVG, HTML, scripts).
+ */
+export function detectSafeImageFormat(buffer: Buffer): DetectedImageFormat | null {
+  if (!Buffer.isBuffer(buffer) || buffer.byteLength < 12) return null;
+  // PNG: 89 50 4E 47 0D 0A 1A 0A
+  if (
+    buffer[0] === 0x89 &&
+    buffer[1] === 0x50 &&
+    buffer[2] === 0x4e &&
+    buffer[3] === 0x47 &&
+    buffer[4] === 0x0d &&
+    buffer[5] === 0x0a &&
+    buffer[6] === 0x1a &&
+    buffer[7] === 0x0a
+  ) {
+    return { mimeType: 'image/png', ext: 'png' };
+  }
+  // JPEG: FF D8 FF
+  if (buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) {
+    return { mimeType: 'image/jpeg', ext: 'jpg' };
+  }
+  // WebP: RIFF....WEBP
+  if (
+    buffer[0] === 0x52 &&
+    buffer[1] === 0x49 &&
+    buffer[2] === 0x46 &&
+    buffer[3] === 0x46 &&
+    buffer[8] === 0x57 &&
+    buffer[9] === 0x45 &&
+    buffer[10] === 0x42 &&
+    buffer[11] === 0x50
+  ) {
+    return { mimeType: 'image/webp', ext: 'webp' };
+  }
+  return null;
+}
+
+export async function readPrivateFileObject(
+  storagePath: string | null | undefined
+): Promise<Buffer | null> {
+  if (!storagePath) return null;
+  const supa = getSupabaseStorageClient();
+  if (supa) {
+    const { data, error } = await supa.client.storage
+      .from(supa.bucket)
+      .download(storagePath);
+    if (error || !data) return null;
+    const ab = await data.arrayBuffer();
+    return Buffer.from(ab);
+  }
+  const fullPath = path.resolve(DEV_STORAGE_DIR, storagePath);
+  if (!fullPath.startsWith(DEV_STORAGE_DIR + path.sep) || !fs.existsSync(fullPath)) {
+    return null;
+  }
+  return fs.readFileSync(fullPath);
+}
+
 /**
  * Generates a short-lived signed download URL (default 120 seconds).
  * In production/Supabase mode, calls Supabase Storage createSignedUrl.

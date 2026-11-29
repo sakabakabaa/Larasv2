@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import {
   ClipboardCheck,
+  Image as ImageIcon,
   Play,
   Plus,
   Radio,
@@ -19,6 +20,7 @@ import { CourseQATab } from './CourseQATab';
 import { CourseAuditTab } from './CourseAuditTab';
 import { CalendarView } from './CalendarView';
 import { CourseAiLimitsModal } from './course/CourseAiLimitsModal';
+import { CourseThumbnailModal } from './course/CourseThumbnailModal';
 import { ErrorState, ForbiddenState, LoadingSkeleton, NotFoundState } from './states';
 import { useI18n } from '../i18n';
 import { SlidingTabIndicator } from './motion';
@@ -57,6 +59,7 @@ export const CourseWorkspace: React.FC<CourseWorkspaceProps> = ({
   const displayLocale: 'id' | 'en' = locale === 'en' ? 'en' : 'id';
 
   const [aiLimitsOpen, setAiLimitsOpen] = useState(false);
+  const [thumbnailOpen, setThumbnailOpen] = useState(false);
   const [addLessonSignal, setAddLessonSignal] = useState(0);
 
   const course = getCourseById(courseId);
@@ -282,6 +285,14 @@ export const CourseWorkspace: React.FC<CourseWorkspaceProps> = ({
               </button>
               <button
                 type="button"
+                onClick={() => setThumbnailOpen(true)}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:bg-[var(--bg-surface-2)] text-[var(--text-ink-2)] hover:text-[var(--text-ink)] transition-colors whitespace-nowrap"
+              >
+                <ImageIcon className="w-3.5 h-3.5" />
+                <span>{t('courseThumbnail.button')}</span>
+              </button>
+              <button
+                type="button"
                 onClick={() => setAiLimitsOpen(true)}
                 className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:bg-[var(--bg-surface-2)] text-[var(--text-ink-2)] hover:text-[var(--text-ink)] transition-colors whitespace-nowrap"
               >
@@ -404,11 +415,18 @@ export const CourseWorkspace: React.FC<CourseWorkspaceProps> = ({
       </div>
 
       {role === 'dosen' && (
-        <CourseAiLimitsModal
-          course={course}
-          open={aiLimitsOpen}
-          onClose={() => setAiLimitsOpen(false)}
-        />
+        <>
+          <CourseAiLimitsModal
+            course={course}
+            open={aiLimitsOpen}
+            onClose={() => setAiLimitsOpen(false)}
+          />
+          <CourseThumbnailModal
+            course={course}
+            open={thumbnailOpen}
+            onClose={() => setThumbnailOpen(false)}
+          />
+        </>
       )}
     </div>
   );

@@ -7,6 +7,7 @@ import {
   Clock,
   Download,
   FileText,
+  GitBranch,
   History,
   LayoutGrid,
   Link2,
@@ -14,6 +15,7 @@ import {
   Mic,
   Paperclip,
   RotateCcw,
+  Sparkles,
   Square,
   Upload,
   X,
@@ -45,6 +47,8 @@ import { VisualBlocksRenderer, type QuestionBlockMeta } from './VisualBlocksRend
 import { ForbiddenState, SaveStatus, type SaveStatusKind } from './states';
 import { AnimatedAccordion, AnimatedProgressBar, MilestoneCheckBurst, SlidingTabIndicator } from './motion';
 import { BackButton } from './ui/BackButton';
+import { BatchPreGradeModal } from './grading/BatchPreGradeModal';
+import { GradingContextMatrixEditor } from './grading/GradingContextMatrixEditor';
 
 /** Revision modes are stored enum values; the UI shows translated labels for them. */
 const SUBMISSION_MODE_KEY: Record<string, TKey> = {
@@ -58,12 +62,14 @@ interface AssignmentDetailViewProps {
   courseId: string;
   assignmentId: string;
   viaToken?: boolean;
+  initialTab?: 'overview' | 'context_matrix';
 }
 
 export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
   courseId,
   assignmentId,
   viaToken,
+  initialTab,
 }) => {
   const {
     role,
@@ -106,6 +112,18 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
   const [isEditingRevision, setIsEditingRevision] = useState(false);
   const [saveState, setSaveState] = useState<SaveStatusKind>('saved');
   const [draftSavedAt, setDraftSavedAt] = useState<string | null>(submission?.draftSavedAt ?? null);
+  const [batchPreGradeOpen, setBatchPreGradeOpen] = useState(false);
+  const [activeTab, setActiveTab] = useState<'overview' | 'context_matrix'>(
+    initialTab === 'context_matrix' && role === 'dosen' ? 'context_matrix' : 'overview'
+  );
+
+  useEffect(() => {
+    if (initialTab === 'context_matrix' && role === 'dosen') {
+      setActiveTab('context_matrix');
+    } else if (initialTab === 'overview') {
+      setActiveTab('overview');
+    }
+  }, [initialTab, role, assignmentId]);
 
   const storageRef = useRef<Storage | null>(
     typeof window !== 'undefined'
@@ -669,6 +687,10 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
     <div className="space-y-3">
       {assignment.rubric.map((crit) => {
         const earned = isReleased ? submission?.rubricScores?.[crit.id] : undefined;
+        const judgedAgainst =
+          isReleased && submission?.studentJudgedAgainst?.[crit.id]?.length
+            ? submission.studentJudgedAgainst[crit.id]
+            : null;
         return (
           <div
             key={crit.id}
@@ -682,6 +704,14 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
                   : t('assignmentDetail.criterionMax', { max: crit.maxPoints })}
               </span>
             </div>
+            {judgedAgainst && (
+              <p className="text-[11px] text-[var(--text-ink-2)]">
+                <span className="font-semibold text-[var(--text-ink)]">
+                  {t('contextMatrix.student.judgedAgainst')}:
+                </span>{' '}
+                {judgedAgainst.join(', ')}
+              </p>
+            )}
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
               {crit.levels.map((lvl) => (
                 <div
@@ -813,6 +843,16 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
 
         {role === 'dosen' && authUser && (
           <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {!isInteractive && (
+              <button
+                type="button"
+                onClick={() => setBatchPreGradeOpen(true)}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] whitespace-nowrap transition-colors"
+              >
+                <Sparkles className="w-4 h-4 text-[var(--brand-action)]" />
+                {t('batchPreGrade.action')}
+              </button>
+            )}
             <button
               type="button"
               onClick={() =>
@@ -847,8 +887,46 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
         )}
       </header>
 
-      {/* INTERACTIVE ASSIGNMENT: SINGLE-COLUMN FLOW */}
-      {isInteractive ? (
+      {/* Lecturer Tabs: Overview | Grading Context Matrix */}
+      {role === 'dosen' && authUser && (
+        <div
+          role="tablist"
+          className="flex items-center gap-1 border-b border-[var(--border-subtle)]"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'overview'}
+            onClick={() => setActiveTab('overview')}
+            className={`px-4 py-2.5 text-xs font-semibold border-b-2 transition-colors ${
+              activeTab === 'overview'
+                ? 'border-[var(--brand-action)] text-[var(--text-ink)]'
+                : 'border-transparent text-[var(--text-ink-3)] hover:text-[var(--text-ink)]'
+            }`}
+          >
+            {t('contextMatrix.overviewTabLabel')}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'context_matrix'}
+            onClick={() => setActiveTab('context_matrix')}
+            className={`inline-flex items-center gap-1.5 px-4 py-2.5 text-xs font-semibold border-b-2 transition-colors ${
+              activeTab === 'context_matrix'
+                ? 'border-[var(--brand-action)] text-[var(--text-ink)]'
+                : 'border-transparent text-[var(--text-ink-3)] hover:text-[var(--text-ink)]'
+            }`}
+          >
+            <GitBranch className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>{t('contextMatrix.tabLabel')}</span>
+          </button>
+        </div>
+      )}
+
+      {/* GRADING CONTEXT MATRIX TAB (LECTURERS ONLY) */}
+      {role === 'dosen' && authUser && activeTab === 'context_matrix' ? (
+        <GradingContextMatrixEditor course={course} assignment={assignment} />
+      ) : isInteractive ? (
         <div className="space-y-6">
           {/* Top Progress & Draft Save-Status Strip */}
           {authUser && role === 'mahasiswa' && progress.total > 0 && (
@@ -1399,6 +1477,24 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
             ) : null}
           </div>
         </div>
+      )}
+
+      {role === 'dosen' && authUser && !isInteractive && (
+        <BatchPreGradeModal
+          open={batchPreGradeOpen}
+          courseId={course.id}
+          assignmentId={assignment.id}
+          assignmentTitle={assignment.title}
+          onClose={() => setBatchPreGradeOpen(false)}
+          onStarted={() => {
+            navigate({
+              view: 'tugas',
+              tab: 'perlu_dinilai',
+              courseId: course.id,
+              assignmentId: assignment.id,
+            });
+          }}
+        />
       )}
     </div>
   );

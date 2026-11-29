@@ -211,12 +211,23 @@ export async function gradeSubmissionRecord(params: {
       }
     }
 
-    // G2: Saving a draft grade does NOT blindly mark the AI draft as approved.
-    // Only mark approved on actual publish/readiness check (when zero pending findings remain).
-    const nextDraft =
-      shouldCheckDraftAndPendingReadiness && existingDraft
-        ? { ...existingDraft, approved: true }
-        : existingDraft;
+    // G2: Saving a draft grade does NOT blindly mark a single-submission findings AI draft as approved.
+    // Only mark approved on actual publish/readiness check (when zero pending findings remain),
+    // OR when the lecturer explicitly saves edits over a pending Batch AI pre-grading suggestion.
+    let nextDraft = existingDraft;
+    if (existingDraft) {
+      if (existingDraft.source === 'batch_ai' && existingDraft.reviewStatus === 'pending') {
+        nextDraft = {
+          ...existingDraft,
+          approved: true,
+          reviewStatus: 'edited',
+          reviewedById: params.releasedById,
+          reviewedAt: nowIso,
+        };
+      } else if (shouldCheckDraftAndPendingReadiness) {
+        nextDraft = { ...existingDraft, approved: true };
+      }
+    }
 
     const shouldRelease = params.releaseNow || existing.released;
     const newlyReleased = params.releaseNow && !existing.released;

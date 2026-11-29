@@ -42,6 +42,7 @@ import { formatAdminAccessEntryTitle } from '../shared/impersonation';
 import { downloadTextFile } from '../utils/formatters';
 import { LanguageSwitcher } from './LanguageSwitcher';
 import { EmptyState, ErrorState, ForbiddenState, LoadingSkeleton } from './states';
+import { StudentLearningProfileCard } from './profile/StudentLearningProfileCard';
 
 // ==========================================
 // 1. USER SETTINGS VIEW
@@ -390,6 +391,10 @@ export const UserSettingsView: React.FC<{
             </button>
           </div>
         </form>
+      )}
+
+      {activeSection === 'profile' && authUser.role === 'mahasiswa' && (
+        <StudentLearningProfileCard />
       )}
 
       {/* Security: Change Password + Akses admin */}

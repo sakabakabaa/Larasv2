@@ -11,6 +11,10 @@ import { createRealCoursesApi } from './courses';
 import { createRealFilesApi } from './files';
 import { createRealGradebookApi } from './gradebook';
 import { createRealGradingApi } from './grading';
+import { createRealBatchPreGradeApi } from './batchPreGrade';
+import { createRealGradingContextMatrixApi } from './gradingContextMatrix';
+import { createRealLearningProfilesApi } from './learningProfiles';
+import { createRealLessonPlansApi } from './lessonPlans';
 import { createRealLiveClassApi } from './liveClass';
 import { createRealRosterApi } from './roster';
 import { createRealScheduleApi } from './schedule';
@@ -22,6 +26,8 @@ export function createRealApi(): LarasApi {
     auth: createRealAuthApi(),
     admin: createRealAdminApi(),
     courses: createRealCoursesApi(),
+    lessonPlans: createRealLessonPlansApi(),
+    learningProfiles: createRealLearningProfilesApi(),
     roster: createRealRosterApi(),
     schedule: createRealScheduleApi(),
     academicCalendar: createRealAcademicCalendarApi(),
@@ -29,6 +35,8 @@ export function createRealApi(): LarasApi {
     builder: createRealBuilderApi(),
     assignments: createRealAssignmentsApi(),
     grading: createRealGradingApi(),
+    batchPreGrade: createRealBatchPreGradeApi(),
+    gradingContextMatrix: createRealGradingContextMatrixApi(),
     gradebook: createRealGradebookApi(),
     files: createRealFilesApi(),
     support: createRealSupportApi(),

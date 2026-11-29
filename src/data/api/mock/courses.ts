@@ -148,6 +148,42 @@ export function createMockCoursesApi(store: MockStore): CoursesApi {
         return { course: nextCourse };
       });
     },
+    uploadThumbnail(courseId, payload, requestId) {
+      return store.runMutation('courses.uploadThumbnail', requestId ?? 'req', () => {
+        const idx = store.workspace.courses.findIndex((c) => c.id === courseId);
+        if (idx < 0) throw new ApiError({ code: 'NOT_FOUND', status: 404, message: 'Course not found.' });
+        const allowed = ['image/png', 'image/jpeg', 'image/webp'];
+        if (!allowed.includes(payload.mimeType)) {
+          throw new ApiError({
+            code: 'VALIDATION_ERROR',
+            status: 400,
+            message: 'Only PNG, JPEG, and WebP images are supported.',
+          });
+        }
+        const raw = payload.contentBase64.includes(',')
+          ? payload.contentBase64.split(',').pop() || ''
+          : payload.contentBase64;
+        const dataUrl = `data:${payload.mimeType};base64,${raw}`;
+        const nextCourse: Course = {
+          ...store.workspace.courses[idx],
+          coverImage: dataUrl,
+        };
+        store.workspace.courses[idx] = nextCourse;
+        return { course: nextCourse };
+      });
+    },
+    removeThumbnail(courseId, requestId) {
+      return store.runMutation('courses.removeThumbnail', requestId ?? 'req', () => {
+        const idx = store.workspace.courses.findIndex((c) => c.id === courseId);
+        if (idx < 0) throw new ApiError({ code: 'NOT_FOUND', status: 404, message: 'Course not found.' });
+        const nextCourse: Course = {
+          ...store.workspace.courses[idx],
+          coverImage: '',
+        };
+        store.workspace.courses[idx] = nextCourse;
+        return { course: nextCourse };
+      });
+    },
     getRpsCoverage(courseId) {
       return store.runQuery(() => {
         const course = store.workspace.courses.find((c) => c.id === courseId);

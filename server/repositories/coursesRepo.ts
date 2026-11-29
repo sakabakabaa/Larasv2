@@ -156,6 +156,26 @@ export async function createCourseRecord(params: {
   return mapCourseRow(row, enrolledCount);
 }
 
+export async function updateCourseCoverImage(
+  courseId: string,
+  coverImage: string,
+  coverImageStoragePath: string | null
+): Promise<Course | null> {
+  const db = getDb();
+  const [updated] = await db
+    .update(courses)
+    .set({
+      coverImage,
+      coverImageStoragePath,
+      updatedAt: new Date(),
+    })
+    .where(eq(courses.id, courseId))
+    .returning();
+  if (!updated) return null;
+  const counts = await countActiveEnrollmentsByCourse([courseId]);
+  return mapCourseRow(updated, counts[courseId] ?? 0);
+}
+
 export async function updateCourseRpsSections(courseId: string, sections: CourseSection[]) {
   const db = getDb();
   const [row] = await db

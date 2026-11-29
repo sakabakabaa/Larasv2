@@ -10,6 +10,7 @@ import {
   NotFoundState,
 } from './states';
 import { useT } from '../i18n';
+import { CourseCoverImage } from './course/CourseCoverImage';
 
 const COVER_CHOICES = [
   {
@@ -256,10 +257,11 @@ export const CoursesDirectoryView: React.FC<{ initialShowCalendar?: boolean }> =
             >
               {/* Inset Rounded Photo */}
               <div className="relative h-44 rounded-[18px] overflow-hidden bg-[var(--bg-surface-3)]">
-                <img
+                <CourseCoverImage
                   src={course.coverImage}
                   alt={course.title}
-                  referrerPolicy="no-referrer"
+                  code={course.code}
+                  accentColor={course.accentColor}
                   className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
                 />
                 <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-black/15 to-transparent" />

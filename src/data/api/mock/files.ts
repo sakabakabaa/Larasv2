@@ -1,8 +1,9 @@
-import { CourseFile, CourseFolder, FileTagColor } from '../../../types/lms';
+import { CourseFile, CourseFolder, CourseFolderSnapshot, FileTagColor } from '../../../types/lms';
 import { ApiError, FilesApi, paginateArray } from '../types';
 import { MockStore } from './state';
 
 export function createMockFilesApi(store: MockStore): FilesApi {
+  const mockSnapshots: CourseFolderSnapshot[] = [];
   return {
     list(params) {
       return store.runQuery(() => {
@@ -171,6 +172,106 @@ export function createMockFilesApi(store: MockStore): FilesApi {
         const delSet = new Set(deletedIds);
         store.workspace.files = store.workspace.files.filter((f) => !delSet.has(f.id));
         return { deletedIds };
+      });
+    },
+    listFolderSnapshots(courseId, folderId) {
+      return store.runQuery(() => ({
+        snapshots: mockSnapshots
+          .filter(
+            (s) =>
+              s.courseId === courseId &&
+              (folderId === undefined || s.folderId === folderId)
+          )
+          .map((s) => ({ ...s, manifest: s.manifest.map((m) => ({ ...m })) })),
+      }));
+    },
+    createFolderSnapshot(courseId, payload, requestId) {
+      return store.runMutation('files.createFolderSnapshot', requestId ?? `mock-fsnap-${Date.now()}`, () => {
+        const activeFiles = store.workspace.files.filter(
+          (f) => f.courseId === courseId && f.folderId === payload.folderId && !f.trashed
+        );
+        const snap: CourseFolderSnapshot = {
+          id: `fsnap-mock-${Date.now().toString(36)}`,
+          courseId,
+          folderId: payload.folderId,
+          label: payload.label.trim(),
+          fileCount: activeFiles.length,
+          manifest: activeFiles.map((f) => ({
+            fileId: f.id,
+            name: f.name,
+            kind: f.kind,
+            size: f.size,
+            extractedText: f.extractedText,
+            versions: [...f.versions],
+            tags: [...(f.tags ?? [])],
+            starred: Boolean(f.starred),
+            attachedToAI: f.attachedToAI,
+          })),
+          createdById: store.currentUser?.id ?? null,
+          createdByName: store.currentUser?.name ?? 'Lecturer',
+          createdAt: new Date().toISOString(),
+        };
+        mockSnapshots.unshift(snap);
+        return { snapshot: { ...snap } };
+      });
+    },
+    restoreFolderSnapshot(courseId, snapshotId, requestId) {
+      return store.runMutation('files.restoreFolderSnapshot', requestId ?? `mock-fsnap-rest-${Date.now()}`, () => {
+        const snap = mockSnapshots.find((s) => s.id === snapshotId && s.courseId === courseId);
+        if (!snap) throw new ApiError({ code: 'NOT_FOUND', status: 404, message: 'Snapshot not found.' });
+        const manifestIds = new Set(snap.manifest.map((m) => m.fileId));
+        const now = new Date().toISOString();
+        let trashedNewerCount = 0;
+        for (const f of store.workspace.files) {
+          if (f.courseId === courseId && f.folderId === snap.folderId && !f.trashed && !manifestIds.has(f.id)) {
+            f.trashed = true;
+            f.deletedAt = now;
+            trashedNewerCount += 1;
+          }
+        }
+        let restoredCount = 0;
+        for (const entry of snap.manifest) {
+          const existing = store.workspace.files.find((f) => f.id === entry.fileId && f.courseId === courseId);
+          if (existing) {
+            Object.assign(existing, {
+              folderId: snap.folderId,
+              name: entry.name,
+              kind: entry.kind,
+              size: entry.size,
+              extractedText: entry.extractedText,
+              versions: [...entry.versions],
+              tags: [...entry.tags],
+              starred: entry.starred,
+              attachedToAI: entry.attachedToAI,
+              trashed: false,
+              deletedAt: null,
+            });
+          } else {
+            store.workspace.files.unshift({
+              id: entry.fileId,
+              courseId,
+              folderId: snap.folderId,
+              name: entry.name,
+              kind: entry.kind,
+              size: entry.size,
+              uploadedAt: 'Restored',
+              extractedText: entry.extractedText,
+              attachedToAI: entry.attachedToAI,
+              starred: entry.starred,
+              tags: [...entry.tags],
+              trashed: false,
+              deletedAt: null,
+              versions: [...entry.versions],
+            });
+          }
+          restoredCount += 1;
+        }
+        return {
+          snapshot: { ...snap },
+          restoredCount,
+          trashedNewerCount,
+          files: store.workspace.files.filter((f) => f.courseId === courseId),
+        };
       });
     },
   };

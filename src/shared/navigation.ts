@@ -45,7 +45,13 @@ export type ActiveRoute =
       assignmentId?: string;
       submissionId?: string;
     }
-  | { view: 'assignment'; courseId: string; assignmentId: string; viaToken?: boolean }
+  | {
+      view: 'assignment';
+      courseId: string;
+      assignmentId: string;
+      viaToken?: boolean;
+      tab?: 'overview' | 'context_matrix';
+    }
   | { view: 'lesson'; courseId: string; lessonId: string }
   | { view: 'rps'; courseId: string }
   | { view: 'berkas'; courseId?: string }
@@ -889,12 +895,15 @@ export function resolvePathDeepLink(
   }
   if (head === 'assignment' && second && third) {
     const viaToken = params.get('viaToken') === '1';
+    const rawTab = params.get('tab');
+    const tab = rawTab === 'context_matrix' ? 'context_matrix' : rawTab === 'overview' ? 'overview' : undefined;
     return resolveRouteRedirect(
       {
         view: 'assignment',
         courseId: second,
         assignmentId: third,
         ...(viaToken ? { viaToken: true } : {}),
+        ...(tab ? { tab } : {}),
       },
       role
     );
