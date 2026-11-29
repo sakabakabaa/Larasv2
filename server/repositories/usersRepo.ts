@@ -97,6 +97,12 @@ export function sanitizeUser(user: ServerUser) {
 
 export async function isWorkspaceClaimed(): Promise<boolean> {
   if (process.env.DEMO_LECTURER_PASSWORD?.trim()) return true;
+  // The public first-run "claim the workspace" flow provisions an admin with a password chosen by
+  // whoever calls it first. It exists for local demos only, so production treats the workspace as
+  // claimed (login page, /api/auth/bootstrap returns 409) unless explicitly re-enabled.
+  if (process.env.NODE_ENV === 'production' && process.env.ALLOW_PUBLIC_BOOTSTRAP?.trim().toLowerCase() !== 'true') {
+    return true;
+  }
   const db = getDb();
   const [meta] = await db
     .select()
