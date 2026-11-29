@@ -1,5 +1,5 @@
-// One-way LARAS v1 -> Larasv2 importer, stage 1. See scripts/import-v1/README.md.
-//   npx tsx scripts/import-v1/run.ts --snapshot <data.db> [--stages users,courses,sections,enrollments] [--commit]
+// One-way LARAS v1 -> Larasv2 importer (stages 1 and 2). See scripts/import-v1/README.md.
+//   npx tsx scripts/import-v1/run.ts --snapshot <data.db> [--stages users,courses,sections,enrollments,weeklyplan,assignments,submissions,attendance] [--commit]
 import 'dotenv/config';
 import { ALL_STAGES, ImportAbort, closeDatabase, dbReason, runImport, type Stage } from './importer.ts';
 import { renderReport } from './report.ts';

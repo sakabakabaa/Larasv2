@@ -63,6 +63,11 @@ export interface Comparison {
   ok: boolean;
 }
 
+export interface UnmappedFields {
+  table: string;
+  fields: Array<{ field: string; rows: number }>;
+}
+
 export interface ImportReport {
   mode: 'dry-run' | 'commit';
   committed: boolean;
@@ -71,6 +76,8 @@ export interface ImportReport {
   tables: TableReport[];
   notImported: NotImportedGroup[];
   adminAccountsNotImported: number;
+  /** Stage 2 columns with a value that have no v2 field (names and row counts only). */
+  unmappedFields: UnmappedFields[];
   comparison: Comparison[];
   stageFailures: Record<string, number>;
   ok: boolean;
@@ -107,6 +114,9 @@ export function renderReport(r: ImportReport): string {
     const total = g.tables.reduce((s, t) => s + t.rows, 0);
     out.push(`  ${g.label}: ${total} rows in ${g.tables.length} tables`);
     out.push(`      ${g.tables.map((t) => `${t.table}=${t.rows}`).join(', ') || '(none)'}`);
+  }
+  for (const u of r.unmappedFields) {
+    out.push(`  ${u.table} columns with no v2 field: ${u.fields.map((f) => `${f.field}=${f.rows}`).join(', ') || '(none)'}`);
   }
   out.push('', '== source vs target');
   for (const c of r.comparison) {

@@ -110,6 +110,96 @@ export function buildSyntheticV1(file: string): void {
   insert(db, 'course_roster', { id: 'ro1', course: 'crs1', nim: 'S0001', name: 'Siti Aminah', created: T(2) });
   insert(db, 'course_roster', { id: 'ro2', course: 'crs1', nim: 'S0002', name: 'Budi', created: T(2) });
   insert(db, 'roster_audit', { id: 'ra1', course: 'crs1', action: 'activate', nim: 'S0001', created: T(2) });
-  insert(db, 'class_sessions', { id: 'cs1', course: 'crs1', created: T(2) });
+  addStage2(db);
   db.close();
+}
+
+
+const J = (v: unknown) => JSON.stringify(v);
+const D = (ymd: string) => `${ymd} 00:00:00.000Z`;
+
+/** Stage 2 rows: weekly plan, assignments, submissions with a revision chain, attendance. All invented. */
+function addStage2(db: DatabaseSync): void {
+  // a second course owns an outcome that a session of course 1 wrongly points at
+  insert(db, 'cpmk', { id: 'cpmkOther', course: 'crs2', code: 'CPMK-9', description: 'Other course', order: 1, created: T(2) });
+  insert(db, 'topics', { id: 'top1', course: 'crs1', code: 'T1', description: 'Pokok bahasan satu', order: 1, created: T(2) });
+  insert(db, 'topics', { id: 'top2', course: 'crs1', code: 'T2', description: 'Pokok bahasan dua', order: 2, created: T(2) });
+
+  // ---- class_sessions (weekly plan; also the meetings attendance hangs on)
+  const cs = (id: string, o: Record<string, unknown>) => insert(db, 'class_sessions', { id, course: 'crs1', created: T(3), updated: T(3), ...o });
+  cs('csW1', {
+    week: 1, date: D('2026-03-02'), title: 'Pertemuan 1', topic: 'Pengantar', cpls: J(['cpl1']), cpmks: J(['cpmk1', 'cpmk2']), subCpmks: J(['sub1']),
+    assessments: J(['as1']), specialWeekType: '', learningIndicator: 'Indikator 1', learningMaterial: 'Bab 1', assessmentMethod: 'Kuis', assessmentWeight: 10,
+    synchronousMethod: 'Tatap muka', asynchronousMethod: 'LMS', duration: '2 x 50 menit', references: 'Buku A', notes: 'catatan', section: 'secA', attendanceClosed: 1,
+    completed: 1, accessDateTime: 'Senin 08.00',
+  });
+  cs('csW2', { week: 2, date: D('2026-03-09'), title: '', topic: '', topics: J(['top1', 'top2']), cpmks: J(['cpmk1', 'cpmkOther', 'ghost']), assessments: J(['as1', 'as2']) });
+  cs('csW2dup', { week: 2, date: D('2026-03-09'), topic: 'Duplicate week' });
+  cs('csW8', { week: 8, date: D('2026-04-20'), topic: 'Ujian tengah', specialWeekType: 'uts', assessments: J(['as1']) });
+  cs('csW16', { week: 16, date: D('2026-06-15'), topic: 'Ujian akhir', specialWeekType: 'UAS', assessments: J(['as2']) });
+  cs('csW9', { week: 9, date: 'not a date', topic: 'Minggu khusus', specialWeekType: 'Libur Nasional' });
+  cs('csW0', { week: 0, date: D('2026-03-02'), topic: '', section: 'secB' }); // no week: no plan entry; second meeting on the same date
+  cs('csNoDate', { week: 3, date: '', topic: 'Tanpa tanggal' });
+  cs('csOther', { course: 'crs3', week: 1, date: D('2026-03-02'), topic: 'Course not imported' });
+  cs('csC2', { course: 'crs2', week: 1, date: D('2026-03-03'), topic: 'Course two' });
+
+  // ---- attachments (metadata only)
+  insert(db, 'file_library', { id: 'fl1', title: 'Panduan.pdf', file: 'panduan_abc.pdf', size: 2048, created: T(2) });
+  insert(db, 'course_resources', { id: 'cr1', title: 'Data latihan.csv', file: 'data_xyz.csv', created: T(2) });
+
+  // ---- assignments. Deadlines are UTC instants; v2 stores the Asia/Jakarta (UTC+7) date and time.
+  const asg = (id: string, o: Record<string, unknown>) => insert(db, 'assignments', { id, course: 'crs1', owner: 'lect1', created: T(4), updated: T(4), ...o });
+  asg('asg1', {
+    title: 'Tugas Satu', deadline: '2026-03-10 16:59:00.000Z', status: 'published', instructions: 'Baca bab 1.\n\n  Tulis ringkasan.  ', requirements: 'Maks 2 halaman',
+    publicToken: 'pubtok1', publicEnabled: 1, attachments: J(['fl1', 'cr1', 'missingfile']), allowRevision: 1,
+    taskConfig: J({ criteria: [{ id: 'k1', label: 'Isi', weight: 2 }, { id: 'k2', label: 'Bahasa', weight: 1 }] }), suggestedCriteria: J({ pending: [{ id: 's1', label: 'Ignored', weight: 1 }] }),
+    aiPolicy: J({ mode: 'x' }), groupInfo: 'grup', mode: 'collaborative', assessmentWeight: 5,
+  });
+  asg('asg2', {
+    title: 'Tugas Dua', deadline: '2026-03-10 17:00:00.000Z', status: 'draft', publicToken: 'pubtok1', assessmentGroup: 'uts',
+    suggestedCriteria: J({ pending: [{ id: 's1', label: 'Argumen', weight: 3, rationale: 'Penting' }, { id: 's2', label: 'Gaya', weight: 1 }, { id: 's3', label: 'Tata bahasa', weight: 1 }] }),
+  });
+  asg('asg3', { title: 'Kuis Tiga', deadline: '', status: '', shape: 'quiz', instructions: '' });
+  asg('asg4', { course: 'crs3', title: 'Course not imported', deadline: '2026-03-10 16:59:00.000Z', status: 'published' });
+  asg('asg5', { title: '', status: 'published' });
+  asg('asg6', { title: 'Esai Enam', deadline: '2026-12-31 20:30:00.000Z', status: 'closed', shape: 'writing', publicToken: 'pubtok6' });
+  asg('asg7', { title: 'Final Tujuh', deadline: '2026-06-20 05:00:00.000Z', status: 'archived', assessmentGroup: 'uas', publicToken: 'pubtok7' });
+
+  // ---- submissions (owner = student)
+  const sub = (id: string, o: Record<string, unknown>) => insert(db, 'assignment_submissions', { id, created: T(6), updated: T(6), assignment: 'asg1', ...o });
+  sub('sub1', { owner: 'stud1', status: 'graded', grade: 80.5, gradedAt: '2026-02-20 10:00:00.000Z', gradedBy: 'lect1', feedback: 'Bagus', content: 'first try', files: J(['a_1.pdf']), created: T(6) });
+  sub('sub1b', {
+    owner: 'stud1', status: 'submitted', content: 'revised text', originalSubmission: 'sub1', parentSubmission: 'sub1', revisionNumber: 1, created: T(8), updated: T(8),
+    taskAnswers: J({ q1: 'x' }), files: J(['b_1.pdf', 'b_2.pdf']), revisionReflection: 'refleksi', feedback: 'carried',
+  });
+  sub('sub1c', { owner: 'stud1', status: 'draft', content: 'draft of next revision', originalSubmission: 'sub1', parentSubmission: 'sub1b', revisionNumber: 2, created: T(9) });
+  sub('sub2', { owner: 'stud2', status: 'late', content: 'late text', link: 'https://example.test/work', created: T(7) });
+  sub('sub3', { owner: 'stud5', status: 'revision', grade: 50, feedback: 'Perlu revisi', content: 'needs work', created: T(7) });
+  sub('sub4', { owner: 'stud6', status: 'draft', content: 'only a draft', taskAnswers: J({ q1: 'draft' }), link: 'https://example.test/d', created: T(7) });
+  sub('sub5', { owner: 'stud3', status: 'submitted', content: 'student not imported' });
+  sub('sub6', { owner: 'stud1', assignment: 'asg4', status: 'submitted', content: 'assignment not imported' });
+  sub('sub7', { owner: 'stud2', assignment: 'asg2', status: 'graded', grade: 91, gradedAt: '', content: 'graded without date', group: 'g1' });
+  sub('sub8', { owner: 'stud1', assignment: 'asg3', status: 'mystery', content: 'unknown status' });
+  sub('sub9', { owner: 'lect1', status: 'submitted', content: 'owner is a lecturer' });
+
+  // ---- roster links and attendance
+  insert(db, 'course_roster', { id: 'ro5', course: 'crs1', nim: 's0005', name: 'Tanpa Email', created: T(2) });
+  insert(db, 'course_roster', { id: 'ro3', course: 'crs1', nim: 'S0003', name: 'Collision Mail', created: T(2) });
+  insert(db, 'course_roster', { id: 'ro6', course: 'crs1', nim: 'S0006', name: 'Bad Hash', created: T(2) });
+  // v1 has a unique index on (session, roster)
+  const att = (id: string, o: Record<string, unknown>) => insert(db, 'attendance', { id, created: T(5), updated: T(5), owner: 'lect1', ...o });
+  att('at1', { session: 'csW1', student: 'stud1', roster: 'ro1', status: 'present' });
+  att('at1dup', { session: 'csW0', student: 'stud1', roster: 'ro1', status: 'late', updated: T(9) }); // same date, newer: wins
+  att('at2', { session: 'csW1', student: '', roster: 'ro2', status: 'sick', note: 'flu' }); // resolved through the roster NIM
+  att('at3', { session: 'csW1', roster: 'ro5', status: 'absent' });
+  att('at4', { session: 'csW2', student: 'stud1', roster: 'ro1', status: 'excused', section: 'secA' });
+  att('at5', { session: 'csW2', student: 'stud2', roster: 'ro2', status: 'foo' });
+  att('at6', { session: 'csW2', student: 'stud6', roster: 'ro6', status: '' });
+  att('at7', { session: 'csW2', student: 'stud3', roster: 'ro3', status: 'present' }); // student not imported
+  att('at8', { session: 'csNoDate', student: 'stud1', roster: 'ro1', status: 'present' });
+  att('at9', { session: 'csOther', student: 'stud1', roster: 'ro1', status: 'present' }); // course not imported
+  att('at10', { session: 'csC2', student: 'stud1', roster: 'ro1', status: 'present' });
+  att('at11', { session: 'csC2', student: 'stud2', roster: 'ro2', status: 'present' }); // not enrolled in course 2
+  att('at12', { session: 'gone', student: 'stud1', roster: 'ro1', status: 'present' });
+  att('at13', { session: 'csW2', student: '', roster: '', status: 'present' }); // no student and no roster link
 }

@@ -1,11 +1,14 @@
-// Stage 1 of the one-way LARAS v1 -> Larasv2 import: users, courses, class sections, enrollments.
+// One-way LARAS v1 -> Larasv2 import. Stage 1: users, courses, class sections, enrollments (this file).
+// Stage 2: weekly plan, assignments, submissions, attendance (importerStage2.ts).
 import { eq, like, sql } from 'drizzle-orm';
 import { courseSections, courses, enrollments, users } from '../../server/db/schema.ts';
 import { checkDatabaseHealth, closeDatabase, getDb, getDriverKind, runMigrations } from '../../server/db/client.ts';
 import { V1Source } from './v1Source.ts';
 import { ImportAbort } from './abort.ts';
-import { classifyNotImported } from './notImported.ts';
-import { TableReport, type Comparison, type ImportReport } from './report.ts';
+import { dbReason, guarded, type Tx } from './dbUtil.ts';
+import { UNMAPPED_STAGE2, classifyNotImported } from './notImported.ts';
+import { importAssignments, importAttendance, importSubmissions, importWeeklyPlan } from './importerStage2.ts';
+import { TableReport, type Comparison, type ImportReport, type UnmappedFields } from './report.ts';
 import {
   DEFAULT_ACCENT,
   DEFAULT_COVER_IMAGE,
@@ -28,15 +31,14 @@ import {
   semesterLabel,
   str,
   bool,
+  countUnmapped,
   targetId,
   type Row,
 } from './transform.ts';
 
-export const ALL_STAGES = ['users', 'courses', 'sections', 'enrollments'] as const;
+export const ALL_STAGES = ['users', 'courses', 'sections', 'enrollments', 'weeklyplan', 'assignments', 'submissions', 'attendance'] as const;
 export type Stage = (typeof ALL_STAGES)[number];
 
-type Db = ReturnType<typeof getDb>;
-type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
 
 export interface ImportOptions {
   snapshotPath: string;
@@ -51,28 +53,6 @@ export interface ImportOptions {
 class Rollback extends Error {}
 
 export { dbReason, ImportAbort };
-
-/** Short, data-free reason for a failed write. Never includes the driver message (it can quote values). */
-function dbReason(err: unknown): string {
-  let cur: unknown = err;
-  for (let depth = 0; cur && depth < 4; depth++) {
-    const code = (cur as { code?: unknown }).code;
-    if (typeof code === 'string' && /^[0-9A-Z]{5}$/.test(code)) return `db_error_${code}`;
-    cur = (cur as { cause?: unknown }).cause;
-  }
-  return 'write_error';
-}
-
-/** Runs one row's write in a savepoint so a failure does not abort the whole transaction. */
-async function guarded(tx: Tx, t: TableReport, id: string, fn: (sp: Tx) => Promise<void>): Promise<boolean> {
-  try {
-    await tx.transaction(async (sp) => fn(sp as unknown as Tx));
-    return true;
-  } catch (err) {
-    t.fail(id, dbReason(err));
-    return false;
-  }
-}
 
 const sameJson = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
 
@@ -487,10 +467,14 @@ async function importEnrollments(tx: Tx, src: V1Source, t: TableReport): Promise
 
 // ------------------------------------------------------------ orchestrator
 
-async function countPrefixed(tx: Tx, table: 'users' | 'courses' | 'course_sections' | 'enrollments'): Promise<number> {
-  const res = await tx.execute(sql`SELECT count(*)::int AS n FROM ${sql.identifier(table)} WHERE id LIKE ${V1_ID_PREFIX + '%'}`);
+async function countOne(tx: Tx, query: ReturnType<typeof sql>): Promise<number> {
+  const res = await tx.execute(query);
   const rows = (Array.isArray(res) ? res : (res as unknown as { rows: unknown[] }).rows) as Array<{ n: number }>;
   return Number(rows[0]?.n ?? 0);
+}
+
+async function countPrefixed(tx: Tx, table: 'users' | 'courses' | 'course_sections' | 'enrollments' | 'assignments' | 'submissions'): Promise<number> {
+  return countOne(tx, sql`SELECT count(*)::int AS n FROM ${sql.identifier(table)} WHERE id LIKE ${V1_ID_PREFIX + '%'}`);
 }
 
 export async function runImport(opts: ImportOptions): Promise<ImportReport> {
@@ -521,7 +505,15 @@ export async function runImport(opts: ImportOptions): Promise<ImportReport> {
     };
     const tSections = new TableReport('sections', 'course_sections', 'course_sections');
     const tEnroll = new TableReport('enrollments', 'enrollments', 'enrollments');
+    const tPlan = new TableReport('weeklyplan', 'class_sessions', 'courses.sections');
+    const tAsg = new TableReport('assignments', 'assignments', 'assignments');
+    const tSub = new TableReport('submissions', 'assignment_submissions', 'submissions');
+    const tAttSessions = new TableReport('attendance', 'attendance (distinct course+date)', 'attendance_sessions');
+    const tAtt = new TableReport('attendance', 'attendance', 'attendance_records');
     const tables: TableReport[] = [];
+    const unmappedFields: UnmappedFields[] = [];
+    const unmapped = (table: string, rows: Parameters<typeof countUnmapped>[0]) =>
+      unmappedFields.push({ table, fields: countUnmapped(rows, UNMAPPED_STAGE2[table] ?? []) });
     const admins = { t: tUsers, admins: 0 };
     const comparison: Comparison[] = [];
     let blocked = false;
@@ -532,8 +524,9 @@ export async function runImport(opts: ImportOptions): Promise<ImportReport> {
       driver: getDriverKind() ?? 'unknown',
       stages,
       tables,
-      notImported: classifyNotImported(src.tableCounts()),
+      notImported: classifyNotImported(src.tableCounts(), stages),
       adminAccountsNotImported: 0,
+      unmappedFields,
       comparison,
       stageFailures: {},
       ok: false,
@@ -558,6 +551,26 @@ export async function runImport(opts: ImportOptions): Promise<ImportReport> {
           await importEnrollments(tx, src, tEnroll);
           tables.push(tEnroll);
         }
+        if (stages.includes('weeklyplan')) {
+          await importWeeklyPlan(tx, src, tPlan);
+          tables.push(tPlan);
+          unmapped('class_sessions', src.classSessions());
+        }
+        if (stages.includes('assignments')) {
+          await importAssignments(tx, src, tAsg);
+          tables.push(tAsg);
+          unmapped('assignments', src.assignments());
+        }
+        if (stages.includes('submissions')) {
+          await importSubmissions(tx, src, tSub);
+          tables.push(tSub);
+          unmapped('assignment_submissions', src.assignmentSubmissions());
+        }
+        if (stages.includes('attendance')) {
+          await importAttendance(tx, src, tAttSessions, tAtt);
+          tables.push(tAttSessions, tAtt);
+          unmapped('attendance', src.attendance());
+        }
 
         const add = async (label: string, t: TableReport, table: Parameters<typeof countPrefixed>[1]) => {
           const actual = await countPrefixed(tx, table);
@@ -568,6 +581,24 @@ export async function runImport(opts: ImportOptions): Promise<ImportReport> {
         if (stages.includes('courses')) await add('courses', tCourses, 'courses');
         if (stages.includes('sections')) await add('course_sections', tSections, 'course_sections');
         if (stages.includes('enrollments')) await add('enrollments', tEnroll, 'enrollments');
+        const addSql = async (label: string, t: TableReport, query: ReturnType<typeof sql>) => {
+          const actual = await countOne(tx, query);
+          comparison.push({ label, source: t.read, skipped: t.skippedTotal, failed: t.failed.length, expectedInTarget: t.presentInTarget, actualInTarget: actual, ok: t.presentInTarget === actual });
+        };
+        const like1 = V1_ID_PREFIX + '%';
+        if (stages.includes('weeklyplan')) {
+          await addSql(
+            'courses.sections (weekly plan entries)',
+            tPlan,
+            sql`SELECT count(*)::int AS n FROM courses c, jsonb_array_elements(c.sections) e WHERE c.id LIKE ${like1} AND e->>'id' LIKE ${like1}`
+          );
+        }
+        if (stages.includes('assignments')) await add('assignments', tAsg, 'assignments');
+        if (stages.includes('submissions')) await add('submissions', tSub, 'submissions');
+        if (stages.includes('attendance')) {
+          await addSql('attendance_sessions', tAttSessions, sql`SELECT count(*)::int AS n FROM attendance_sessions WHERE id LIKE ${V1_ID_PREFIX + 'att-%'}`);
+          await addSql('attendance_records', tAtt, sql`SELECT count(*)::int AS n FROM attendance_records WHERE id LIKE ${V1_ID_PREFIX + 'att-%'}`);
+        }
 
         for (const t of tables) if (t.failed.length) report.stageFailures[t.stage] = (report.stageFailures[t.stage] ?? 0) + t.failed.length;
         report.adminAccountsNotImported = admins.admins;

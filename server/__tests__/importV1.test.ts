@@ -12,13 +12,15 @@ process.env.PGLITE_DATA_DIR = 'memory://';
 delete process.env.DATABASE_URL;
 
 import { closeDatabase, getDb, runMigrations } from '../db/client.ts';
-import { courseSections, courses, enrollments, users } from '../db/schema.ts';
+import { assignments, attendanceRecords, attendanceSessions, courseSections, courses, enrollments, submissions, users } from '../db/schema.ts';
 import { verifyUserCredentials } from '../repositories/usersRepo.ts';
 import { runImport } from '../../scripts/import-v1/importer.ts';
 import { renderReport, type ImportReport } from '../../scripts/import-v1/report.ts';
-import { normalizeV1SectionName } from '../../scripts/import-v1/transform.ts';
+import { buildRubric, distributePoints, mapAttendanceStatus, mapSubmissionStatus, normalizeV1SectionName, toWib } from '../../scripts/import-v1/transform.ts';
+import { normalizeSectionExtras } from '../rpsPlanPayload.ts';
 import { FIXTURE_HASH, FIXTURE_PASSWORD, buildSyntheticV1, insert } from './helpers/v1Fixture.ts';
 
+const STAGE1 = ['users', 'courses', 'sections', 'enrollments'] as const;
 let dir = '';
 let snapshot = '';
 
@@ -37,6 +39,10 @@ after(async () => {
 async function reset(): Promise<void> {
   const db = getDb();
   await db.execute(sql`ALTER TABLE course_sections DROP CONSTRAINT IF EXISTS zz_test_block`);
+  await db.delete(attendanceRecords);
+  await db.delete(attendanceSessions);
+  await db.delete(submissions);
+  await db.delete(assignments);
   await db.delete(enrollments);
   await db.delete(courseSections);
   await db.delete(courses);
@@ -66,6 +72,10 @@ async function dump() {
     courses: await db.select().from(courses).orderBy(courses.id),
     sections: await db.select().from(courseSections).orderBy(courseSections.id),
     enrollments: await db.select().from(enrollments).orderBy(enrollments.id),
+    assignments: await db.select().from(assignments).orderBy(assignments.id),
+    submissions: await db.select().from(submissions).orderBy(submissions.id),
+    attendanceSessions: await db.select().from(attendanceSessions).orderBy(attendanceSessions.id),
+    attendanceRecords: await db.select().from(attendanceRecords).orderBy(attendanceRecords.id),
   });
 }
 
@@ -73,7 +83,7 @@ test('dry-run does all the work, reports it, and writes nothing', async () => {
   await reset();
   await seedExistingV2User();
   const before = await dump();
-  const report = await runImport({ snapshotPath: snapshot });
+  const report = await runImport({ snapshotPath: snapshot, stages: [...STAGE1] });
   assert.equal(report.mode, 'dry-run');
   assert.equal(report.committed, false);
   assert.equal(report.ok, true);
@@ -168,7 +178,7 @@ test('bcrypt hashes verify through the v2 login path and re-hash to scrypt; empt
 
 test('courses map outcomes, assessments, weights and details; lecturer must be imported', async () => {
   await reset();
-  const report = await runImport({ snapshotPath: snapshot, commit: true });
+  const report = await runImport({ snapshotPath: snapshot, commit: true, stages: [...STAGE1] });
   const c = t(report, 'courses');
   assert.deepEqual([c.read, c.inserted, c.skippedTotal], [4, 2, 2]);
   assert.deepEqual(c.skipped.lecturer_not_imported.ids, ['crs3']);
@@ -292,9 +302,10 @@ test('v1 data not imported is counted, and unclassified tables would be surfaced
   await reset();
   const report = await runImport({ snapshotPath: snapshot });
   const flat = Object.fromEntries(report.notImported.flatMap((g) => g.tables.map((x) => [x.table, x.rows])));
-  assert.equal(flat.course_roster, 2);
+  assert.equal(flat.course_roster, 5, 'two original rows plus three used by the attendance fixtures');
   assert.equal(flat.roster_audit, 1);
-  assert.equal(flat.class_sessions, 1);
+  assert.equal(flat.class_sessions, undefined, 'class_sessions is a stage 2 table and is imported now');
+  assert.equal(flat.topics, 2, 'topics have no v2 table');
   assert.equal(flat.users, undefined);
   assert.ok(!report.notImported.some((g) => g.label.startsWith('UNCLASSIFIED')), 'every v1 table is classified');
   assert.equal(report.adminAccountsNotImported, 1);
@@ -350,4 +361,368 @@ test('CLI: dry-run by default, commit flag, usage errors and unreachable-target 
   const noTarget = run(['--snapshot', snapshot], { PGLITE_DATA_DIR: '' });
   assert.equal(noTarget.status, 2);
   assert.match(noTarget.stderr, /Set DATABASE_URL/);
+});
+
+// ---------------------------------------------------------------- stage 2
+
+const sorted = <T,>(xs: T[]): T[] => [...xs].sort();
+
+test('stage 2 dry-run writes nothing, and its source-vs-target comparison predicts the commit', async () => {
+  await reset();
+  await runImport({ snapshotPath: snapshot, commit: true, stages: [...STAGE1] });
+  const before = await dump();
+  const report = await runImport({ snapshotPath: snapshot, stages: ['weeklyplan', 'assignments', 'submissions', 'attendance'] });
+  assert.equal(report.mode, 'dry-run');
+  assert.equal(report.committed, false);
+  assert.equal(report.ok, true);
+  assert.equal(await dump(), before, 'rolled back');
+  assert.deepEqual(report.comparison.map((c) => [c.label, c.actualInTarget, c.ok]), [
+    ['courses.sections (weekly plan entries)', 7, true],
+    ['assignments', 5, true],
+    ['submissions', 6, true],
+    ['attendance_sessions', 3, true],
+    ['attendance_records', 5, true],
+  ]);
+  assert.equal((await getDb().select().from(assignments)).length, 0);
+});
+
+test('weekly plan: class_sessions become CourseSections with codes, special weeks and details', async () => {
+  await reset();
+  const report = await runImport({ snapshotPath: snapshot, commit: true });
+  assert.equal(report.ok, true);
+  const p = t(report, 'class_sessions');
+  assert.deepEqual([p.read, p.inserted, p.skippedTotal], [10, 7, 3]);
+  assert.deepEqual(p.skipped.week_missing_or_invalid.ids, ['csW0']);
+  assert.deepEqual(p.skipped.course_not_imported.ids, ['csOther']);
+  assert.deepEqual(p.skipped.duplicate_week_in_course.ids, ['csW2dup']);
+  assert.equal(p.notes.relation_code_unresolved_dropped.count, 2, 'a code of another course and an unknown id are dropped');
+  assert.deepEqual(p.notes.special_week_value_guessed.ids, ['csW9']);
+
+  const [crs] = await getDb().select().from(courses).where(eq(courses.id, 'v1-crs1'));
+  const plan = crs.sections as Array<Record<string, unknown>>;
+  assert.deepEqual(plan.map((x) => x.week), [1, 2, 3, 8, 9, 16], 'ordered by week');
+  assert.deepEqual(plan[0], {
+    id: 'v1-csW1',
+    week: 1,
+    title: 'Pertemuan 1',
+    topic: 'Pengantar',
+    cpmkCodes: ['CPMK-1', 'CPMK-2'],
+    learningActivity: 'Tatap muka',
+    assessmentNote: 'Kuis',
+    subCpmkCodes: ['SUB-1'],
+    assessmentCodes: ['UTS'],
+    date: '2026-03-02',
+    details: {
+      learningIndicator: 'Indikator 1',
+      learningMaterial: 'Bab 1',
+      duration: '2 x 50 menit',
+      synchronousMethod: 'Tatap muka',
+      asynchronousMethod: 'LMS',
+      assessmentMethod: 'Kuis',
+      references: 'Buku A',
+      assessmentWeight: 10,
+    },
+  });
+  // week 2: empty topic falls back to the v1 topics relation; foreign and unknown relation ids are dropped
+  assert.equal(plan[1].topic, 'Pokok bahasan satu; Pokok bahasan dua');
+  assert.deepEqual(plan[1].cpmkCodes, ['CPMK-1']);
+  assert.deepEqual(plan[1].assessmentCodes, ['UTS', 'UAS']);
+  assert.equal(plan[2].date, undefined, 'a session without a date stays undated');
+  assert.equal(plan[3].specialWeek, 'uts');
+  assert.equal(plan[5].specialWeek, 'uas', 'value comparison ignores case');
+  assert.equal(plan[4].specialWeek, 'khusus');
+  assert.equal(plan[4].date, undefined, 'an unparsable date is dropped');
+  assert.equal((plan[0] as Record<string, unknown>).specialWeek, undefined, 'normal weeks carry no specialWeek');
+  // every imported section passes the validator the v2 RPS editor uses
+  const known = new Set((crs.cpmkOutcomes as Array<{ code: string }>).map((c) => c.code));
+  for (const sec of plan) {
+    const ok = normalizeSectionExtras(sec, `week ${sec.week}`);
+    assert.equal(ok.ok, true, `week ${sec.week} valid`);
+    for (const c of sec.cpmkCodes as string[]) assert.ok(known.has(c));
+  }
+  const [c2] = await getDb().select().from(courses).where(eq(courses.id, 'v1-crs2'));
+  assert.deepEqual((c2.sections as Array<{ id: string }>).map((x) => x.id), ['v1-csC2']);
+  // lessons are never created by this stage
+  const unmapped = Object.fromEntries(report.unmappedFields.find((u) => u.table === 'class_sessions')!.fields.map((f) => [f.field, f.rows]));
+  assert.equal(unmapped.cpls, 1);
+  assert.equal(unmapped.attendanceClosed, 1);
+  assert.equal(unmapped.section, 2);
+});
+
+test('weekly plan never overwrites a plan that already exists in v2', async () => {
+  await reset();
+  await runImport({ snapshotPath: snapshot, commit: true, stages: [...STAGE1] });
+  await getDb().update(courses).set({ sections: [{ id: 'sec-v2', week: 1, title: 'Mine', topic: '', cpmkCodes: [], learningActivity: '', assessmentNote: '' }] }).where(eq(courses.id, 'v1-crs1'));
+  const report = await runImport({ snapshotPath: snapshot, commit: true, stages: ['weeklyplan'] });
+  const p = t(report, 'class_sessions');
+  assert.equal(p.inserted, 1, 'only course 2 is filled');
+  assert.equal(p.skipped.course_plan_not_empty.count, 6);
+  const [crs] = await getDb().select().from(courses).where(eq(courses.id, 'v1-crs1'));
+  assert.deepEqual((crs.sections as Array<{ id: string }>).map((x) => x.id), ['sec-v2']);
+});
+
+test('assignments: WIB deadline, status, category, rubric, token, attachments and skip reasons', async () => {
+  await reset();
+  const report = await runImport({ snapshotPath: snapshot, commit: true });
+  assert.equal(report.ok, true);
+  const a = t(report, 'assignments');
+  assert.deepEqual([a.read, a.inserted, a.skippedTotal], [7, 5, 2]);
+  assert.deepEqual(a.skipped.course_not_imported.ids, ['asg4']);
+  assert.deepEqual(a.skipped.missing_title.ids, ['asg5']);
+  const rows = Object.fromEntries((await getDb().select().from(assignments)).map((x) => [x.id, x]));
+  assert.deepEqual(sorted(Object.keys(rows)), ['v1-asg1', 'v1-asg2', 'v1-asg3', 'v1-asg6', 'v1-asg7']);
+
+  const a1 = rows['v1-asg1'];
+  assert.equal(a1.courseId, 'v1-crs1');
+  assert.equal(a1.dueDate, '2026-03-10', '16:59Z is 23:59 in Jakarta, same day');
+  assert.equal(a1.dueTime, '11:59 PM');
+  assert.equal(a1.published, true);
+  assert.equal(a1.category, 'Assignments');
+  assert.deepEqual(a1.instructions, ['Baca bab 1.', 'Tulis ringkasan.', 'Maks 2 halaman']);
+  assert.equal(a1.brief, 'Baca bab 1.');
+  assert.equal(a1.publicToken, 'pubtok1', 'a unique v1 token is kept');
+  assert.equal(a1.allowedAttempts, 2);
+  assert.equal(a1.points, 100);
+  assert.deepEqual((a1.rubric as Array<{ title: string; maxPoints: number }>).map((c) => [c.title, c.maxPoints]), [['Isi', 67], ['Bahasa', 33]], 'real criteria (taskConfig) win over suggestions');
+  assert.deepEqual(a1.attachments, [
+    { id: 'v1-fl1', name: 'Panduan.pdf', size: '2 KB', type: 'pdf', content: '' },
+    { id: 'v1-cr1', name: 'Data latihan.csv', size: '', type: 'dataset', content: '' },
+  ]);
+
+  const a2 = rows['v1-asg2'];
+  assert.equal(a2.dueDate, '2026-03-11', '17:00Z is already the next day in Jakarta');
+  assert.equal(a2.dueTime, '12:00 AM');
+  assert.equal(a2.published, false, 'draft stays hidden');
+  assert.equal(a2.category, 'Midterm');
+  assert.equal(a2.publicToken, 'tk-v1-asg2', 'a duplicate v1 token is replaced by a deterministic one');
+  assert.equal(a2.brief, 'Tugas Dua', 'no instructions: the title is the brief');
+  assert.deepEqual(a2.instructions, []);
+  assert.deepEqual((a2.rubric as Array<{ maxPoints: number }>).map((c) => c.maxPoints), [60, 20, 20]);
+  assert.equal(a2.allowedAttempts, 1);
+
+  const a3 = rows['v1-asg3'];
+  assert.deepEqual([a3.dueDate, a3.dueTime], ['', ''], 'no deadline is never invented');
+  assert.equal(a3.published, false, 'unknown status is not published');
+  assert.equal(a3.category, 'Quizzes');
+  assert.equal(a3.publicToken, 'tk-v1-asg3');
+  assert.equal((a3.rubric as unknown[]).length, 1);
+  assert.equal(rows['v1-asg6'].dueDate, '2027-01-01', '20:30Z on Dec 31 crosses into the next Jakarta day');
+  assert.equal(rows['v1-asg6'].dueTime, '3:30 AM');
+  assert.equal(rows['v1-asg6'].published, true, 'closed is still visible');
+  assert.equal(rows['v1-asg6'].category, 'Essays');
+  assert.equal(rows['v1-asg7'].category, 'Final');
+  assert.equal(rows['v1-asg7'].dueTime, '12:00 PM');
+  assert.equal(rows['v1-asg7'].published, false, 'archived');
+
+  for (const row of Object.values(rows)) {
+    assert.ok(['Assignments', 'Quizzes', 'Midterm', 'Final', 'Labs', 'Essays'].includes(row.category));
+    const rubric = row.rubric as Array<{ id: string; title: string; maxPoints: number; levels: Array<{ label: string; points: number; description: string }> }>;
+    assert.equal(rubric.reduce((s, c) => s + c.maxPoints, 0), row.points);
+    for (const c of rubric) {
+      assert.ok(c.id && c.title && c.maxPoints > 0 && c.levels.length >= 1);
+      for (const l of c.levels) assert.ok(l.label && Number.isInteger(l.points) && l.points <= c.maxPoints && typeof l.description === 'string');
+    }
+  }
+  assert.equal(a.notes.public_token_collision_regenerated.count, 1);
+  assert.equal(a.notes.attachment_not_found_dropped.count, 1);
+  assert.equal(a.notes.rubric_from_suggestions.count, 1);
+  const unmapped = Object.fromEntries(report.unmappedFields.find((u) => u.table === 'assignments')!.fields.map((f) => [f.field, f.rows]));
+  assert.deepEqual(unmapped, { groupInfo: 1, mode: 1, shape: 2, taskConfig: 1, publicEnabled: 1, aiPolicy: 1, assessmentGroup: 2, assessmentWeight: 1 });
+});
+
+test('submissions: latest revision wins, earlier ones go to revisions, no grade is invented', async () => {
+  await reset();
+  const report = await runImport({ snapshotPath: snapshot, commit: true });
+  assert.equal(report.ok, true);
+  const s = t(report, 'assignment_submissions');
+  assert.deepEqual([s.read, s.inserted, s.skippedTotal], [11, 6, 5]);
+  assert.deepEqual(sorted(s.skipped.student_not_imported.ids), ['sub5', 'sub9']);
+  assert.deepEqual(s.skipped.assignment_not_imported.ids, ['sub6']);
+  assert.equal(s.skipped.earlier_revision_merged_into_latest.count, 1);
+  assert.equal(s.skipped.draft_ignored_submission_exists.count, 1);
+  assert.equal(s.notes.attachment_awaiting_blob_copy.count, 1);
+  assert.equal(s.notes.graded_awaiting_release.count, 1);
+
+  const rows = Object.fromEntries((await getDb().select().from(submissions)).map((x) => [x.id, x]));
+  assert.deepEqual(sorted(Object.keys(rows)), ['v1-sub1', 'v1-sub2', 'v1-sub3', 'v1-sub4', 'v1-sub7', 'v1-sub8']);
+  // id comes from the first row of the chain, so it stays stable when more revisions appear later
+  const one = rows['v1-sub1'];
+  assert.deepEqual([one.assignmentId, one.courseId, one.studentId], ['v1-asg1', 'v1-crs1', 'v1-stud1']);
+  assert.equal(one.status, 'submitted');
+  assert.equal(one.textResponse, 'revised text', 'the latest revision is the row');
+  assert.equal(one.attachmentName, 'b_1.pdf');
+  assert.equal(one.attachmentStoragePath, null, 'blob copy is a later stage');
+  assert.equal(one.submissionMode, 'file');
+  assert.equal(one.submittedAt, '2026-02-18T08:00:00.000Z');
+  assert.deepEqual(one.elementAnswers, { q1: 'x' });
+  assert.equal(one.score, null, 'the latest revision is not graded, so no score is carried over');
+  assert.equal(one.released, false);
+  assert.equal(one.isLate, false);
+  assert.deepEqual(one.revisions, [
+    { version: 1, submittedAt: '2026-02-16T08:00:00.000Z', mode: 'file', textResponse: 'first try', attachmentName: 'a_1.pdf' },
+    { version: 2, submittedAt: '2026-02-18T08:00:00.000Z', mode: 'file', textResponse: 'revised text', attachmentName: 'b_1.pdf', elementAnswers: { q1: 'x' } },
+  ]);
+  assert.deepEqual(one.previousGradeSnapshot, { score: 81, feedback: 'Bagus', gradedAt: '2026-02-20T10:00:00.000Z', clearedAt: '2026-02-18T08:00:00.000Z', wasReleased: false });
+
+  assert.equal(rows['v1-sub2'].isLate, true);
+  assert.equal(rows['v1-sub2'].status, 'submitted');
+  assert.equal(rows['v1-sub2'].linkUrl, 'https://example.test/work');
+  assert.equal(rows['v1-sub2'].submissionMode, 'typed');
+  assert.equal(rows['v1-sub3'].status, 'submitted', 'revision requested is not graded');
+  assert.equal(rows['v1-sub3'].score, null, 'a grade on a non-graded status is never published');
+  assert.equal(rows['v1-sub3'].feedback, 'Perlu revisi');
+  assert.equal(rows['v1-sub4'].status, 'not_started');
+  assert.deepEqual(rows['v1-sub4'].draftAnswers, { q1: 'draft' });
+  assert.equal(rows['v1-sub4'].textResponse, null);
+  assert.deepEqual(rows['v1-sub4'].revisions, []);
+  assert.equal(rows['v1-sub7'].status, 'graded');
+  assert.equal(rows['v1-sub7'].score, 91);
+  assert.equal(rows['v1-sub7'].gradedAt, null, 'no date in v1: none invented');
+  assert.equal(rows['v1-sub7'].released, false, 'students see grades only after a lecturer releases them in v2');
+  assert.equal(rows['v1-sub8'].status, 'not_started', 'unknown status is not treated as handed in');
+  for (const row of Object.values(rows)) {
+    assert.ok(['not_started', 'missing', 'submitted', 'graded'].includes(row.status));
+    assert.ok(row.submissionMode === null || ['typed', 'file', 'audio', 'paper_scan'].includes(row.submissionMode));
+    assert.ok(row.score === null || Number.isInteger(row.score));
+    if (row.status !== 'graded') assert.equal(row.score, null);
+  }
+  const unmapped = Object.fromEntries(report.unmappedFields.find((u) => u.table === 'assignment_submissions')!.fields.map((f) => [f.field, f.rows]));
+  assert.deepEqual(unmapped, { gradedBy: 1, group: 1, revisionReflection: 1 });
+});
+
+test('attendance: one v2 session per course and date, roster-linked students, mapped statuses', async () => {
+  await reset();
+  const report = await runImport({ snapshotPath: snapshot, commit: true });
+  assert.equal(report.ok, true);
+  const sess = t(report, 'attendance (distinct course+date)');
+  const rec = t(report, 'attendance');
+  assert.deepEqual([sess.read, sess.inserted], [3, 3]);
+  assert.deepEqual([rec.read, rec.inserted, rec.skippedTotal], [14, 5, 9]);
+  assert.deepEqual(
+    Object.fromEntries(Object.entries(rec.skipped).map(([k, v]) => [k, v.count])),
+    { student_not_enrolled: 1, session_missing: 1, student_unresolved: 1, duplicate_student_same_date: 1, status_unknown: 1, status_empty: 1, student_not_imported: 1, session_without_date: 1, course_not_imported: 1 }
+  );
+  assert.equal(rec.notes.sick_or_permission_mapped_to_excused.count, 1);
+
+  const sessions = await getDb().select().from(attendanceSessions).orderBy(attendanceSessions.id);
+  assert.deepEqual(sessions.map((x) => [x.id, x.courseId, x.title, x.date, x.sectionId]), [
+    ['v1-att-crs1-2026-03-02', 'v1-crs1', 'Pengantar', '2026-03-02', null],
+    ['v1-att-crs1-2026-03-09', 'v1-crs1', 'Pertemuan 2026-03-09', '2026-03-09', null],
+    ['v1-att-crs2-2026-03-03', 'v1-crs2', 'Course two', '2026-03-03', null],
+  ]);
+  const records = await getDb().select().from(attendanceRecords).orderBy(attendanceRecords.id);
+  assert.deepEqual(records.map((x) => [x.sessionId, x.studentId, x.status]), [
+    ['v1-att-crs1-2026-03-02', 'v1-stud1', 'late'], // two meetings on one date: the newer mark wins
+    ['v1-att-crs1-2026-03-02', 'v1-stud2', 'excused'], // v1 "sick" through the roster NIM link
+    ['v1-att-crs1-2026-03-02', 'v1-stud5', 'absent'],
+    ['v1-att-crs1-2026-03-09', 'v1-stud1', 'excused'],
+    ['v1-att-crs2-2026-03-03', 'v1-stud1', 'present'],
+  ]);
+  const unmapped = Object.fromEntries(report.unmappedFields.find((u) => u.table === 'attendance')!.fields.map((f) => [f.field, f.rows]));
+  assert.equal(unmapped.note, 1);
+  assert.equal(unmapped.section, 1);
+});
+
+test('stage 2 is idempotent: a second run inserts and updates nothing, v2 edits survive', async () => {
+  await reset();
+  const first = await runImport({ snapshotPath: snapshot, commit: true });
+  assert.equal(first.ok, true);
+  const afterFirst = await dump();
+  const second = await runImport({ snapshotPath: snapshot, commit: true });
+  assert.equal(second.ok, true);
+  for (const tr of second.tables) {
+    assert.equal(tr.inserted, 0, `${tr.v1Table} inserted`);
+    assert.equal(tr.updated, 0, `${tr.v1Table} updated`);
+  }
+  assert.equal(t(second, 'assignment_submissions').unchanged, 6);
+  assert.equal(await dump(), afterFirst);
+
+  // a lecturer grades in v2 and edits an assignment: neither is touched by another run
+  const db = getDb();
+  await db.update(submissions).set({ status: 'graded', score: 55 }).where(eq(submissions.id, 'v1-sub2'));
+  await db.update(assignments).set({ title: 'Edited in v2', dueDate: '2030-01-01' }).where(eq(assignments.id, 'v1-asg1'));
+  await db.update(attendanceRecords).set({ status: 'excused' }).where(eq(attendanceRecords.id, 'v1-att-crs1-2026-03-02-v1-stud1'));
+  const third = await runImport({ snapshotPath: snapshot, commit: true });
+  assert.equal(third.tables.reduce((n, x) => n + x.updated + x.inserted, 0), 0);
+  assert.equal((await db.select().from(submissions).where(eq(submissions.id, 'v1-sub2')))[0].score, 55);
+  assert.equal((await db.select().from(assignments).where(eq(assignments.id, 'v1-asg1')))[0].title, 'Edited in v2');
+  assert.equal((await db.select().from(attendanceRecords).where(eq(attendanceRecords.id, 'v1-att-crs1-2026-03-02-v1-stud1')))[0].status, 'excused');
+});
+
+test('stage 2 rows follow their dependencies: no course means no plan, assignment or attendance', async () => {
+  await reset();
+  const report = await runImport({ snapshotPath: snapshot, commit: true, stages: ['weeklyplan', 'assignments', 'submissions', 'attendance'] });
+  assert.equal(report.ok, true);
+  assert.equal(t(report, 'class_sessions').skipped.course_not_imported.count, 10);
+  assert.equal(t(report, 'assignments').skipped.course_not_imported.count, 7);
+  assert.equal(t(report, 'assignment_submissions').skipped.assignment_not_imported.count, 11);
+  assert.equal((await getDb().select().from(submissions)).length, 0);
+  assert.equal((await getDb().select().from(attendanceRecords)).length, 0);
+});
+
+test('a failing stage 2 row is recorded by v1 id and rolls everything back by default', async () => {
+  await reset();
+  await getDb().execute(sql`ALTER TABLE assignments ADD CONSTRAINT zz_test_block2 CHECK (title <> 'Tugas Dua')`);
+  try {
+    const blocked = await runImport({ snapshotPath: snapshot, commit: true });
+    assert.equal(blocked.ok, false);
+    assert.equal(blocked.committed, false);
+    assert.deepEqual(t(blocked, 'assignments').failed.map((f) => f.id), ['asg2']);
+    assert.match(t(blocked, 'assignments').failed[0].reason, /^db_error_/);
+    assert.equal(blocked.stageFailures.assignments, 1);
+    assert.equal((await getDb().select().from(courses)).length, 0);
+    assert.ok(!renderReport(blocked).includes('Tugas Dua'));
+  } finally {
+    await getDb().execute(sql`ALTER TABLE assignments DROP CONSTRAINT IF EXISTS zz_test_block2`);
+  }
+});
+
+test('stage 2 report text contains only ids, counts and reason codes', async () => {
+  await reset();
+  await seedExistingV2User();
+  const text = renderReport(await runImport({ snapshotPath: snapshot, commit: true }));
+  assert.match(text, /stage: weeklyplan/);
+  assert.match(text, /stage: attendance/);
+  assert.match(text, /assignments columns with no v2 field: .*aiPolicy=1/);
+  const banned = /example\.test|laraslernen|S000\d|\$2[aby]\$|siti|budi|aminah|tanpa|pengantar|pokok bahasan|panduan|data latihan|first try|revised text|a_1|b_1\.pdf|needs work|only a draft|tugas (satu|dua)|kuis|argumen|course two|pubtok|tk-v1|flu\b|refleksi|https?:/i;
+  const hit = text.match(banned);
+  assert.equal(hit, null, `report leaked: ${hit?.[0]}`);
+});
+
+test('stage 2 value mapping helpers', () => {
+  assert.deepEqual(toWib(new Date('2026-03-10T16:59:00Z')), { date: '2026-03-10', time: '11:59 PM' });
+  assert.deepEqual(toWib(new Date('2026-03-10T17:00:00Z')), { date: '2026-03-11', time: '12:00 AM' });
+  assert.deepEqual(toWib(new Date('2026-03-10T05:00:00Z')), { date: '2026-03-10', time: '12:00 PM' });
+  assert.deepEqual(toWib(new Date('2026-12-31T23:59:00Z')), { date: '2027-01-01', time: '6:59 AM' });
+  assert.deepEqual(distributePoints([1, 1, 1], 100), [34, 33, 33]);
+  assert.deepEqual(distributePoints([0, 0], 100), [50, 50]);
+  assert.equal(buildRubric('x', null, null).rubric[0].maxPoints, 100);
+  assert.equal(buildRubric('x', JSON.stringify({ speaking: { criteria: [{ label: 'A', weight: 1 }] } }), null).source, 'task_config');
+  assert.deepEqual(['graded', 'late', 'revision', 'draft', '', 'weird'].map((x) => mapSubmissionStatus(x).status), ['graded', 'submitted', 'submitted', 'not_started', 'not_started', 'not_started']);
+  assert.deepEqual(['present', 'late', 'absent', 'excused', 'sick', 'izin', 'x', ''].map((x) => mapAttendanceStatus(x).status), ['present', 'late', 'absent', 'excused', 'excused', 'excused', null, null]);
+});
+
+test('CLI: stage 2 stages run after stage 1, dry-run then commit then commit again', () => {
+  const cwd = path.resolve(import.meta.dirname, '../..');
+  const pg = path.join(dir, 'cli-pg');
+  const run = (args: string[]) =>
+    spawnSync('npx', ['tsx', 'scripts/import-v1/run.ts', ...args], {
+      cwd,
+      env: { ...process.env, NODE_ENV: 'test', PGLITE_DATA_DIR: pg, DATABASE_URL: '' },
+      encoding: 'utf8',
+      timeout: 180_000,
+    });
+  const dry = run(['--snapshot', snapshot]);
+  assert.equal(dry.status, 0, dry.stderr);
+  assert.match(dry.stdout, /dry-run \(rolled back/);
+  const live = run(['--snapshot', snapshot, '--commit']);
+  assert.equal(live.status, 0, live.stderr);
+  assert.match(live.stdout, /class_sessions -> courses\.sections: read 10, inserted 7/);
+  assert.match(live.stdout, /attendance -> attendance_records: read 14, inserted 5/);
+  const again = run(['--snapshot', snapshot, '--commit']);
+  assert.equal(again.status, 0, again.stderr);
+  assert.doesNotMatch(again.stdout, /inserted [1-9]/);
+  assert.doesNotMatch(again.stdout, /updated [1-9]/);
+  assert.match(again.stdout, /RESULT: OK/);
+  assert.equal(run(['--snapshot', snapshot, '--stages', 'weeklyplan,bogus']).status, 2);
 });

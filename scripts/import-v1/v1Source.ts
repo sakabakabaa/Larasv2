@@ -52,6 +52,33 @@ export class V1Source {
     return this.all('SELECT * FROM enrollments ORDER BY created, id');
   }
 
+  classSessions(): Row[] {
+    return this.all('SELECT * FROM class_sessions ORDER BY week, created, id');
+  }
+  topics(): Row[] {
+    return this.all('SELECT * FROM topics');
+  }
+  assignments(): Row[] {
+    return this.all('SELECT * FROM assignments ORDER BY created, id');
+  }
+  assignmentSubmissions(): Row[] {
+    return this.all('SELECT * FROM assignment_submissions ORDER BY created, id');
+  }
+  attendance(): Row[] {
+    return this.all('SELECT * FROM attendance ORDER BY created, id');
+  }
+  /** Attachment metadata lookups (title, file name, size). No blob is read. */
+  fileLibrary(): Row[] {
+    return this.all('SELECT id, title, file, size FROM file_library');
+  }
+  courseResources(): Row[] {
+    return this.all('SELECT id, title, file FROM course_resources');
+  }
+  /** Only the NIM link is needed to resolve attendance rows to student accounts. */
+  rosterNims(): Row[] {
+    return this.all('SELECT id, course, nim FROM course_roster');
+  }
+
   tableCounts(): Array<{ table: string; rows: number }> {
     const names = this.all("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name").map((r) => String(r.name));
     return names.map((table) => {

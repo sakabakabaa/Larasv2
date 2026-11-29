@@ -10,6 +10,11 @@ export const HANDLED_TABLES = new Set([
   'assessments',
   'course_sections',
   'enrollments',
+  // stage 2
+  'class_sessions',
+  'assignments',
+  'assignment_submissions',
+  'attendance',
 ]);
 
 const GROUPS: Array<{ label: string; match: (t: string) => boolean }> = [
@@ -52,11 +57,17 @@ const GROUPS: Array<{ label: string; match: (t: string) => boolean }> = [
       t.startsWith('personal_practice_'),
   },
   {
-    label: 'later stages (not part of stage 1)',
+    label: 'RPS topics (no v2 table; only used as a fallback week label when a class session has no topic text)',
+    match: (t) => t === 'topics',
+  },
+  {
+    label: 'later stages (not part of stages 1-2)',
     match: (t) =>
       [
         'class_sessions',
-        'topics',
+        'assignments',
+        'assignment_submissions',
+        'attendance',
         'collaborative_tasks',
         'course_resources',
         'file_library',
@@ -66,9 +77,6 @@ const GROUPS: Array<{ label: string; match: (t: string) => boolean }> = [
         'context_sections',
         'context_retrievals',
         'context_suggestions',
-        'assignments',
-        'assignment_submissions',
-        'attendance',
         'lecturer_recommendations',
         'agent_tasks',
         'agent_task_events',
@@ -87,11 +95,21 @@ const GROUPS: Array<{ label: string; match: (t: string) => boolean }> = [
   },
 ];
 
-export function classifyNotImported(tableCounts: Array<{ table: string; rows: number }>): NotImportedGroup[] {
+const STAGE2_TABLES: Record<string, string> = {
+  weeklyplan: 'class_sessions',
+  assignments: 'assignments',
+  submissions: 'assignment_submissions',
+  attendance: 'attendance',
+};
+
+export function classifyNotImported(tableCounts: Array<{ table: string; rows: number }>, stages: readonly string[] = []): NotImportedGroup[] {
+  // Stage 2 tables only count as handled when their stage runs; otherwise they are reported as not imported.
+  const handled = new Set(HANDLED_TABLES);
+  for (const [stage, table] of Object.entries(STAGE2_TABLES)) if (!stages.includes(stage)) handled.delete(table);
   const groups: NotImportedGroup[] = GROUPS.map((g) => ({ label: g.label, tables: [] }));
   const unclassified: NotImportedGroup = { label: 'UNCLASSIFIED tables (review the map)', tables: [] };
   for (const t of tableCounts) {
-    if (HANDLED_TABLES.has(t.table) || t.table.startsWith('sqlite_') || t.rows === 0) continue;
+    if (handled.has(t.table) || t.table.startsWith('sqlite_') || t.rows === 0) continue;
     const idx = GROUPS.findIndex((g) => g.match(t.table));
     (idx >= 0 ? groups[idx] : unclassified).tables.push(t);
   }
@@ -104,4 +122,19 @@ export const DROPPED_COLUMNS: Record<string, string[]> = {
   users: ['tokenKey', 'avatar', 'emailVisibility'],
   courses: ['rps', 'rpsFile', 'thumbnail', 'workloadNotes', 'workloadSksMatch'],
   course_sections: ['academicYear', 'semester'],
+};
+
+/** Columns of the stage 2 tables that are not copied (no v2 field). Counted per column in the report. */
+export const UNMAPPED_STAGE2: Record<string, readonly string[]> = {
+  class_sessions: ['cpls', 'topics', 'notes', 'completed', 'section', 'accessDateTime', 'attendanceClosed'],
+  assignments: [
+    'session', 'subCpmk', 'groupInfo', 'stages', 'mode', 'shape', 'taskConfig', 'publicEnabled', 'publicMax',
+    'checkEnabled', 'checkMax', 'activityType', 'parentAssignment', 'aiAssistEnabled', 'feedbackMode',
+    'personalizationThreshold', 'aiPolicy', 'assessmentGroup', 'assessmentWeight', 'revisionOf', 'revisionWorkflow',
+  ],
+  assignment_submissions: [
+    'gradedBy', 'group', 'autoScore', 'taskReview', 'transcript', 'transcriptStatus', 'transcriptError', 'transcriptFile',
+    'linkedFromPublic', 'transcriptConfidence', 'revisionProvenance', 'revisionReflection',
+  ],
+  attendance: ['note', 'section', 'owner'],
 };
