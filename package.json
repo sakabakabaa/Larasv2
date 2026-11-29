@@ -15,6 +15,7 @@
     "db:migrate": "tsx server/db/migrate.ts",
     "db:seed": "SEED_DB=true tsx server/db/seed.ts",
     "admin:create": "tsx scripts/create-admin.ts",
+    "import:v1": "tsx scripts/import-v1/run.ts",
     "i18n:check": "tsx scripts/i18n-check.ts",
     "i18n:scan": "tsx scripts/i18n-scan.ts"
   },

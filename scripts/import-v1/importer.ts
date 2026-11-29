@@ -1,0 +1,589 @@
+// Stage 1 of the one-way LARAS v1 -> Larasv2 import: users, courses, class sections, enrollments.
+import { eq, like, sql } from 'drizzle-orm';
+import { courseSections, courses, enrollments, users } from '../../server/db/schema.ts';
+import { checkDatabaseHealth, closeDatabase, getDb, getDriverKind, runMigrations } from '../../server/db/client.ts';
+import { V1Source } from './v1Source.ts';
+import { ImportAbort } from './abort.ts';
+import { classifyNotImported } from './notImported.ts';
+import { TableReport, type Comparison, type ImportReport } from './report.ts';
+import {
+  DEFAULT_ACCENT,
+  DEFAULT_COVER_IMAGE,
+  V1_ID_PREFIX,
+  buildCourseDetails,
+  computeInitials,
+  deriveWeights,
+  isValidEmail,
+  mapAssessments,
+  mapCpl,
+  mapCpmk,
+  mapLanguage,
+  mapPassword,
+  mapRole,
+  mapSubCpmk,
+  mergeMissing,
+  normalizeV1SectionName,
+  parsePbDate,
+  relationId,
+  semesterLabel,
+  str,
+  bool,
+  targetId,
+  type Row,
+} from './transform.ts';
+
+export const ALL_STAGES = ['users', 'courses', 'sections', 'enrollments'] as const;
+export type Stage = (typeof ALL_STAGES)[number];
+
+type Db = ReturnType<typeof getDb>;
+type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
+
+export interface ImportOptions {
+  snapshotPath: string;
+  stages?: Stage[];
+  commit?: boolean;
+  /** Commit even when some rows failed (default: any failure rolls everything back). */
+  allowPartial?: boolean;
+  /** Skip running migrations first (the server runs them at startup). */
+  skipMigrations?: boolean;
+}
+
+class Rollback extends Error {}
+
+export { dbReason, ImportAbort };
+
+/** Short, data-free reason for a failed write. Never includes the driver message (it can quote values). */
+function dbReason(err: unknown): string {
+  let cur: unknown = err;
+  for (let depth = 0; cur && depth < 4; depth++) {
+    const code = (cur as { code?: unknown }).code;
+    if (typeof code === 'string' && /^[0-9A-Z]{5}$/.test(code)) return `db_error_${code}`;
+    cur = (cur as { cause?: unknown }).cause;
+  }
+  return 'write_error';
+}
+
+/** Runs one row's write in a savepoint so a failure does not abort the whole transaction. */
+async function guarded(tx: Tx, t: TableReport, id: string, fn: (sp: Tx) => Promise<void>): Promise<boolean> {
+  try {
+    await tx.transaction(async (sp) => fn(sp as unknown as Tx));
+    return true;
+  } catch (err) {
+    t.fail(id, dbReason(err));
+    return false;
+  }
+}
+
+const sameJson = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
+
+// ------------------------------------------------------------------ users
+
+type ExistingUser = typeof users.$inferSelect;
+
+async function importUsers(tx: Tx, src: V1Source, rep: { t: TableReport; admins: number }): Promise<void> {
+  const t = rep.t;
+  const rows = src.users();
+  const existing = await tx.select().from(users);
+  const byId = new Map<string, ExistingUser>();
+  const emailIdx = new Map<string, string>();
+  const nimIdx = new Map<string, string>();
+  for (const u of existing) {
+    byId.set(u.id, u);
+    emailIdx.set(u.email.toLowerCase(), u.id);
+    if (u.nim) nimIdx.set(u.nim.toLowerCase(), u.id);
+  }
+
+  for (const r of rows) {
+    t.read += 1;
+    const v1Id = str(r.id);
+    const id = targetId(v1Id);
+    const role = mapRole(r.role);
+    if (role === 'admin') {
+      rep.admins += 1;
+      t.skip('admin_not_imported', v1Id, false);
+      continue;
+    }
+    if (!role) {
+      t.skip('unknown_role', v1Id);
+      continue;
+    }
+
+    const nim = str(r.nim) || null;
+    let email = str(r.email).toLowerCase();
+    let emailSynthesized = false;
+    if (!isValidEmail(email)) {
+      if (role === 'mahasiswa' && nim) {
+        // Same fallback the v2 roster activation uses.
+        email = `${nim.toLowerCase()}@laraslernen.com`;
+        emailSynthesized = true;
+      } else {
+        t.skip(email ? 'invalid_email' : 'missing_email', v1Id);
+        continue;
+      }
+    }
+    let name = str(r.name);
+    if (!name) {
+      name = nim ?? email.split('@')[0];
+      t.note('name_missing_fallback', v1Id);
+    }
+    const pw = mapPassword(r.password);
+    const recovery = str(r.recoveryEmail).toLowerCase();
+    const recoveryEmail = recovery && isValidEmail(recovery) ? recovery : null;
+    const created = parsePbDate(r.created) ?? new Date();
+    const updated = parsePbDate(r.updated) ?? created;
+
+    const cur = byId.get(id);
+    if (!cur) {
+      const emailOwner = emailIdx.get(email);
+      if (emailOwner && emailOwner !== id) {
+        t.skip('email_collision', v1Id);
+        continue;
+      }
+      const nimOwner = nim ? nimIdx.get(nim.toLowerCase()) : undefined;
+      if (nimOwner && nimOwner !== id) {
+        t.skip('nim_collision', v1Id);
+        continue;
+      }
+      if (pw.kind === 'empty') t.note('empty_password_pending_activation', v1Id);
+      if (pw.kind === 'unrecognized') t.note('unrecognized_password_hash_dropped', v1Id);
+      if (emailSynthesized) t.note('email_synthesized_from_nim', v1Id);
+      const values: typeof users.$inferInsert = {
+        id,
+        role,
+        name,
+        email,
+        nim,
+        initials: computeInitials(name),
+        language: mapLanguage(r.language),
+        passwordHash: pw.kind === 'bcrypt' ? pw.hash : null,
+        passwordHashAlgo: pw.kind === 'bcrypt' ? 'bcrypt' : 'scrypt',
+        mustChangePassword: bool(r.mustChangePassword),
+        emailVerified: emailSynthesized ? false : bool(r.verified),
+        recoveryEmail,
+        recoveryEmailVerified: recoveryEmail ? bool(r.recoveryEmailVerified) : false,
+        status: 'active',
+        createdAt: created,
+        updatedAt: updated,
+      };
+      const ok = await guarded(tx, t, v1Id, async (sp) => {
+        await sp.insert(users).values(values);
+      });
+      if (ok) {
+        t.inserted += 1;
+        byId.set(id, values as unknown as ExistingUser);
+        emailIdx.set(email, id);
+        if (nim) nimIdx.set(nim.toLowerCase(), id);
+      }
+      continue;
+    }
+
+    // Already imported: only fill what is still empty. Never touch passwords that exist,
+    // email, role, language, flags or anything a person may have changed in v2.
+    const patch: Partial<typeof users.$inferInsert> = {};
+    if (!cur.name.trim() && name) patch.name = name;
+    if (!cur.initials.trim()) patch.initials = computeInitials(cur.name.trim() || name);
+    if (!cur.nim && nim) {
+      const owner = nimIdx.get(nim.toLowerCase());
+      if (owner && owner !== id) t.note('nim_fill_blocked_by_collision', v1Id);
+      else patch.nim = nim;
+    }
+    if (!cur.passwordHash && pw.kind === 'bcrypt') {
+      patch.passwordHash = pw.hash;
+      patch.passwordHashAlgo = 'bcrypt';
+    }
+    if (!cur.recoveryEmail && recoveryEmail) {
+      patch.recoveryEmail = recoveryEmail;
+      patch.recoveryEmailVerified = bool(r.recoveryEmailVerified);
+    }
+    if (Object.keys(patch).length === 0) {
+      t.unchanged += 1;
+      continue;
+    }
+    const ok = await guarded(tx, t, v1Id, async (sp) => {
+      await sp.update(users).set({ ...patch, updatedAt: new Date() }).where(eq(users.id, id));
+    });
+    if (ok) {
+      t.updated += 1;
+      byId.set(id, { ...cur, ...patch } as ExistingUser);
+      if (patch.nim) nimIdx.set(patch.nim.toLowerCase(), id);
+    }
+  }
+}
+
+// ---------------------------------------------------------------- courses
+
+async function importCourses(tx: Tx, src: V1Source, t: TableReport, sub: Record<string, TableReport>): Promise<void> {
+  const rows = src.courses();
+  const group = (list: Row[]): Map<string, Row[]> => {
+    const m = new Map<string, Row[]>();
+    for (const r of list) {
+      const k = relationId(r.course);
+      m.set(k, [...(m.get(k) ?? []), r]);
+    }
+    return m;
+  };
+  const cplAll = src.cpl();
+  const cpmkAll = src.cpmk();
+  const subAll = src.subCpmk();
+  const asmAll = src.assessments();
+  const cplBy = group(cplAll);
+  const cpmkBy = group(cpmkAll);
+  const subBy = group(subAll);
+  const asmBy = group(asmAll);
+  const cplById = new Map(cplAll.map((r) => [str(r.id), r]));
+  const cpmkById = new Map(cpmkAll.map((r) => [str(r.id), r]));
+  const courseIds = new Set(rows.map((r) => str(r.id)));
+  // Outcome rows count as read; those whose course row is missing are reported as orphans.
+  for (const [tt, list] of [[sub.cpl, cplAll], [sub.cpmk, cpmkAll], [sub.sub_cpmk, subAll], [sub.assessments, asmAll]] as Array<[TableReport, Row[]]>) {
+    tt.read = list.length;
+    for (const r of list) if (!courseIds.has(relationId(r.course))) tt.skip('orphan_course_missing_in_v1', str(r.id));
+  }
+
+  const lecturers = new Map<string, string>();
+  for (const u of await tx.select({ id: users.id, role: users.role, name: users.name }).from(users).where(like(users.id, `${V1_ID_PREFIX}%`))) {
+    if (u.role === 'dosen') lecturers.set(u.id, u.name);
+  }
+  const existing = new Map((await tx.select().from(courses).where(like(courses.id, `${V1_ID_PREFIX}%`))).map((c) => [c.id, c]));
+
+  // Outcome rows follow their course: same fate (inserted, filled, unchanged, skipped or failed).
+  const outcomeCounts = (v1Id: string) => [
+    [sub.cpl, (cplBy.get(v1Id) ?? []).length],
+    [sub.cpmk, (cpmkBy.get(v1Id) ?? []).length],
+    [sub.sub_cpmk, (subBy.get(v1Id) ?? []).length],
+    [sub.assessments, (asmBy.get(v1Id) ?? []).length],
+  ] as Array<[TableReport, number]>;
+  const skipOutcomes = (v1Id: string, reason: string) => outcomeCounts(v1Id).forEach(([tt, n]) => tt.skipMany(reason, n));
+
+  for (const r of rows) {
+    t.read += 1;
+    const v1Id = str(r.id);
+    const id = targetId(v1Id);
+    const title = str(r.title) || str(r.code);
+    if (!title) {
+      t.skip('missing_code_and_title', v1Id);
+      skipOutcomes(v1Id, 'course_skipped');
+      continue;
+    }
+    const lecturerId = targetId(relationId(r.owner));
+    const lecturerName = lecturers.get(lecturerId);
+    if (lecturerName === undefined) {
+      t.skip('lecturer_not_imported', v1Id);
+      skipOutcomes(v1Id, 'course_skipped');
+      continue;
+    }
+
+    const cpl = mapCpl(cplBy.get(v1Id) ?? []);
+    const cpmk = mapCpmk(cpmkBy.get(v1Id) ?? [], cplById);
+    const subCpmk = mapSubCpmk(subBy.get(v1Id) ?? [], cpmkById);
+    const assessments = mapAssessments(asmBy.get(v1Id) ?? []);
+    const weights = deriveWeights(assessments);
+    const details = buildCourseDetails(r);
+    const instructor = str(r.lecturerName) || lecturerName;
+    const semester = semesterLabel(r.semester, r.academicYear);
+    const created = parsePbDate(r.created) ?? new Date();
+    const updated = parsePbDate(r.updated) ?? created;
+    const unresolved = [...cpmk.filter((c) => !c.cplCode), ...subCpmk.filter((s) => !s.cpmkCode)].length;
+    if (unresolved) for (let i = 0; i < unresolved; i += 1) t.note('outcome_parent_code_unresolved', v1Id);
+    if (str(r.rps)) t.note('rps_text_not_imported', v1Id);
+    if (str(r.rpsFile)) t.note('rps_file_not_imported', v1Id);
+    if (str(r.thumbnail)) t.note('thumbnail_not_imported', v1Id);
+    if (str(r.workloadNotes)) t.note('workload_notes_no_v2_field', v1Id);
+    if (str(r.workloadSksMatch)) t.note('workload_sks_match_no_v2_field', v1Id);
+
+    const cur = existing.get(id);
+    if (!cur) {
+      const ok = await guarded(tx, t, v1Id, async (sp) => {
+        await sp.insert(courses).values({
+          id,
+          lecturerId,
+          code: str(r.code),
+          title,
+          instructor,
+          semester,
+          accentColor: DEFAULT_ACCENT,
+          coverImage: DEFAULT_COVER_IMAGE,
+          scheduleLabel: '',
+          nextClassLabel: '',
+          meeting: { daysOfWeek: [], startTime: '', endTime: '', room: '' },
+          weights,
+          cplOutcomes: cpl,
+          cpmkOutcomes: cpmk,
+          subCpmkOutcomes: subCpmk,
+          sections: [],
+          assessmentComponents: assessments,
+          courseDetails: details,
+          studentAILimits: { enabled: true, dailyMessageLimit: 12, usedToday: 0, hintsOnly: true },
+          createdAt: created,
+          updatedAt: updated,
+        });
+      });
+      if (ok) {
+        t.inserted += 1;
+        sub.cpl.inserted += cpl.length;
+        sub.cpmk.inserted += cpmk.length;
+        sub.sub_cpmk.inserted += subCpmk.length;
+        sub.assessments.inserted += assessments.length;
+      } else {
+        skipOutcomes(v1Id, 'course_write_failed');
+      }
+      continue;
+    }
+
+    // Already imported: fill only empty fields and empty lists.
+    const patch: Partial<typeof courses.$inferInsert> = {};
+    const filled = { cpl: false, cpmk: false, sub: false, asm: false };
+    if (!cur.code.trim() && str(r.code)) patch.code = str(r.code);
+    if (!cur.title.trim()) patch.title = title;
+    if (!cur.instructor.trim()) patch.instructor = instructor;
+    if (!cur.semester.trim() && semester) patch.semester = semester;
+    if ((cur.cplOutcomes as unknown[]).length === 0 && cpl.length) (patch.cplOutcomes = cpl), (filled.cpl = true);
+    if ((cur.cpmkOutcomes as unknown[]).length === 0 && cpmk.length) (patch.cpmkOutcomes = cpmk), (filled.cpmk = true);
+    if (((cur.subCpmkOutcomes ?? []) as unknown[]).length === 0 && subCpmk.length) (patch.subCpmkOutcomes = subCpmk), (filled.sub = true);
+    if (((cur.assessmentComponents ?? []) as unknown[]).length === 0 && assessments.length) (patch.assessmentComponents = assessments), (filled.asm = true);
+    if ((cur.weights as unknown[]).length === 0 && weights.length) patch.weights = weights;
+    const merged = mergeMissing((cur.courseDetails ?? {}) as Record<string, unknown>, details as Record<string, unknown>);
+    if (merged.changed) patch.courseDetails = merged.merged;
+    const flags: boolean[] = [filled.cpl, filled.cpmk, filled.sub, filled.asm];
+    const settle = (ok: boolean) =>
+      outcomeCounts(v1Id).forEach(([tt, n], i) => {
+        if (!ok) tt.skipMany('course_write_failed', n);
+        else if (flags[i]) tt.updated += n;
+        else tt.unchanged += n;
+      });
+    if (Object.keys(patch).length === 0) {
+      t.unchanged += 1;
+      settle(true);
+      continue;
+    }
+    const ok = await guarded(tx, t, v1Id, async (sp) => {
+      await sp.update(courses).set({ ...patch, updatedAt: new Date() }).where(eq(courses.id, id));
+    });
+    if (ok) t.updated += 1;
+    settle(ok);
+  }
+}
+
+// --------------------------------------------------------------- sections
+
+async function importSections(tx: Tx, src: V1Source, t: TableReport): Promise<void> {
+  const rows = src.courseSections();
+  const courseIds = new Set((await tx.select({ id: courses.id }).from(courses).where(like(courses.id, `${V1_ID_PREFIX}%`))).map((c) => c.id));
+  const existing = await tx.select().from(courseSections);
+  const byId = new Set(existing.map((s) => s.id));
+  const byName = new Map<string, string>(); // `${courseId}\0${lowerName}` -> section id
+  const nextOrder = new Map<string, number>();
+  for (const s of existing) {
+    byName.set(`${s.courseId}\0${s.name.toLowerCase()}`, s.id);
+    nextOrder.set(s.courseId, Math.max(nextOrder.get(s.courseId) ?? 0, s.sortOrder + 1));
+  }
+
+  for (const r of rows) {
+    t.read += 1;
+    const v1Id = str(r.id);
+    const id = targetId(v1Id);
+    const courseId = targetId(relationId(r.course));
+    if (!courseIds.has(courseId)) {
+      t.skip('course_not_imported', v1Id);
+      continue;
+    }
+    const norm = normalizeV1SectionName(r.name);
+    if (!norm.name) {
+      t.skip('invalid_name', v1Id);
+      continue;
+    }
+    if (norm.changed) t.note('name_normalized', v1Id, true);
+    if (byId.has(id)) {
+      t.unchanged += 1;
+      continue;
+    }
+    const key = `${courseId}\0${norm.name.toLowerCase()}`;
+    if (byName.has(key)) {
+      t.skip('duplicate_name_in_course', v1Id);
+      continue;
+    }
+    const sortOrder = nextOrder.get(courseId) ?? 0;
+    const created = parsePbDate(r.created) ?? new Date();
+    const ok = await guarded(tx, t, v1Id, async (sp) => {
+      await sp.insert(courseSections).values({ id, courseId, name: norm.name as string, sortOrder, createdAt: created, updatedAt: created });
+    });
+    if (ok) {
+      t.inserted += 1;
+      byId.add(id);
+      byName.set(key, id);
+      nextOrder.set(courseId, sortOrder + 1);
+    }
+  }
+}
+
+// ------------------------------------------------------------ enrollments
+
+async function importEnrollments(tx: Tx, src: V1Source, t: TableReport): Promise<void> {
+  const rows = src.enrollments();
+  const v1Sections = new Map(src.courseSections().map((s) => [str(s.id), s]));
+  const courseIds = new Set((await tx.select({ id: courses.id }).from(courses).where(like(courses.id, `${V1_ID_PREFIX}%`))).map((c) => c.id));
+  const students = new Set(
+    (await tx.select({ id: users.id, role: users.role }).from(users).where(like(users.id, `${V1_ID_PREFIX}%`))).filter((u) => u.role === 'mahasiswa').map((u) => u.id)
+  );
+  const sectionByName = new Map<string, string>();
+  for (const s of await tx.select().from(courseSections)) sectionByName.set(`${s.courseId}\0${s.name.toLowerCase()}`, s.id);
+  const existing = await tx.select().from(enrollments);
+  const byId = new Map(existing.map((e) => [e.id, e]));
+  const pairs = new Set(existing.map((e) => `${e.courseId}\0${e.studentId}`));
+
+  for (const r of rows) {
+    t.read += 1;
+    const v1Id = str(r.id);
+    const id = targetId(v1Id);
+    const courseId = targetId(relationId(r.course));
+    const studentId = targetId(relationId(r.owner));
+    if (!courseIds.has(courseId)) {
+      t.skip('course_not_imported', v1Id);
+      continue;
+    }
+    if (!students.has(studentId)) {
+      t.skip('student_not_imported', v1Id);
+      continue;
+    }
+    // Map the v1 section through the (normalized) class name of the same course.
+    let sectionId: string | null = null;
+    const v1SectionId = relationId(r.section);
+    if (v1SectionId) {
+      const v1Section = v1Sections.get(v1SectionId);
+      const norm = v1Section && relationId(v1Section.course) === relationId(r.course) ? normalizeV1SectionName(v1Section.name) : null;
+      sectionId = (norm?.name && sectionByName.get(`${courseId}\0${norm.name.toLowerCase()}`)) || null;
+      if (!sectionId) t.note('section_unmapped_left_unassigned', v1Id);
+    }
+    const cur = byId.get(id);
+    if (!cur) {
+      if (pairs.has(`${courseId}\0${studentId}`)) {
+        t.skip('already_enrolled_under_other_id', v1Id);
+        continue;
+      }
+      const enrolledAt = parsePbDate(r.created) ?? new Date();
+      const ok = await guarded(tx, t, v1Id, async (sp) => {
+        await sp.insert(enrollments).values({ id, courseId, studentId, status: 'active', sectionId, enrolledAt, createdAt: enrolledAt, updatedAt: enrolledAt });
+      });
+      if (ok) {
+        t.inserted += 1;
+        pairs.add(`${courseId}\0${studentId}`);
+        byId.set(id, { id, courseId, studentId, status: 'active', sectionId, enrolledAt, createdAt: enrolledAt, updatedAt: enrolledAt });
+      }
+      continue;
+    }
+    // Existing: only fill a missing class. Never change status or an assigned class.
+    if (!cur.sectionId && sectionId) {
+      const ok = await guarded(tx, t, v1Id, async (sp) => {
+        await sp.update(enrollments).set({ sectionId, updatedAt: new Date() }).where(eq(enrollments.id, id));
+      });
+      if (ok) {
+        t.updated += 1;
+        byId.set(id, { ...cur, sectionId });
+      }
+    } else {
+      t.unchanged += 1;
+    }
+  }
+}
+
+// ------------------------------------------------------------ orchestrator
+
+async function countPrefixed(tx: Tx, table: 'users' | 'courses' | 'course_sections' | 'enrollments'): Promise<number> {
+  const res = await tx.execute(sql`SELECT count(*)::int AS n FROM ${sql.identifier(table)} WHERE id LIKE ${V1_ID_PREFIX + '%'}`);
+  const rows = (Array.isArray(res) ? res : (res as unknown as { rows: unknown[] }).rows) as Array<{ n: number }>;
+  return Number(rows[0]?.n ?? 0);
+}
+
+export async function runImport(opts: ImportOptions): Promise<ImportReport> {
+  const wanted = new Set(opts.stages && opts.stages.length ? opts.stages : ALL_STAGES);
+  const stages = ALL_STAGES.filter((s) => wanted.has(s));
+  const commit = Boolean(opts.commit);
+
+  if (!process.env.DATABASE_URL?.trim() && !process.env.PGLITE_DATA_DIR?.trim()) {
+    throw new ImportAbort('Set DATABASE_URL (or PGLITE_DATA_DIR) explicitly: the importer will not fall back to the default local database.');
+  }
+  const src = new V1Source(opts.snapshotPath);
+  try {
+    getDb();
+    try {
+      await checkDatabaseHealth();
+    } catch (err) {
+      throw new ImportAbort(`Target database is not reachable (${dbReason(err)}).`);
+    }
+    if (!opts.skipMigrations) await runMigrations();
+
+    const tUsers = new TableReport('users', 'users', 'users');
+    const tCourses = new TableReport('courses', 'courses', 'courses');
+    const outcomeTables = {
+      cpl: new TableReport('courses', 'cpl', 'courses.cpl_outcomes'),
+      cpmk: new TableReport('courses', 'cpmk', 'courses.cpmk_outcomes'),
+      sub_cpmk: new TableReport('courses', 'sub_cpmk', 'courses.sub_cpmk_outcomes'),
+      assessments: new TableReport('courses', 'assessments', 'courses.assessment_components'),
+    };
+    const tSections = new TableReport('sections', 'course_sections', 'course_sections');
+    const tEnroll = new TableReport('enrollments', 'enrollments', 'enrollments');
+    const tables: TableReport[] = [];
+    const admins = { t: tUsers, admins: 0 };
+    const comparison: Comparison[] = [];
+    let blocked = false;
+
+    const report: ImportReport = {
+      mode: commit ? 'commit' : 'dry-run',
+      committed: false,
+      driver: getDriverKind() ?? 'unknown',
+      stages,
+      tables,
+      notImported: classifyNotImported(src.tableCounts()),
+      adminAccountsNotImported: 0,
+      comparison,
+      stageFailures: {},
+      ok: false,
+    };
+
+    const db = getDb();
+    try {
+      await db.transaction(async (tx) => {
+        if (stages.includes('users')) {
+          await importUsers(tx, src, admins);
+          tables.push(tUsers);
+        }
+        if (stages.includes('courses')) {
+          await importCourses(tx, src, tCourses, outcomeTables);
+          tables.push(tCourses, ...Object.values(outcomeTables));
+        }
+        if (stages.includes('sections')) {
+          await importSections(tx, src, tSections);
+          tables.push(tSections);
+        }
+        if (stages.includes('enrollments')) {
+          await importEnrollments(tx, src, tEnroll);
+          tables.push(tEnroll);
+        }
+
+        const add = async (label: string, t: TableReport, table: Parameters<typeof countPrefixed>[1]) => {
+          const actual = await countPrefixed(tx, table);
+          const expected = t.presentInTarget;
+          comparison.push({ label, source: t.read, skipped: t.skippedTotal, failed: t.failed.length, expectedInTarget: expected, actualInTarget: actual, ok: expected === actual });
+        };
+        if (stages.includes('users')) await add('users', tUsers, 'users');
+        if (stages.includes('courses')) await add('courses', tCourses, 'courses');
+        if (stages.includes('sections')) await add('course_sections', tSections, 'course_sections');
+        if (stages.includes('enrollments')) await add('enrollments', tEnroll, 'enrollments');
+
+        for (const t of tables) if (t.failed.length) report.stageFailures[t.stage] = (report.stageFailures[t.stage] ?? 0) + t.failed.length;
+        report.adminAccountsNotImported = admins.admins;
+        const failedRows = Object.values(report.stageFailures).reduce((a, b) => a + b, 0);
+        blocked = failedRows > 0 && !opts.allowPartial;
+        report.ok = failedRows === 0 && comparison.every((c) => c.ok);
+        if (!commit || blocked) throw new Rollback();
+        report.committed = true;
+      });
+    } catch (err) {
+      if (!(err instanceof Rollback)) throw err;
+    }
+    return report;
+  } finally {
+    src.close();
+  }
+}
+
+export { closeDatabase };
