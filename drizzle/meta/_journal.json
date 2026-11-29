@@ -141,6 +141,55 @@
       "when": 1795878340030,
       "tag": "0019_charming_wendell_rand",
       "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1795942885028,
+      "tag": "0020_futuristic_thunderbird",
+      "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1795943209315,
+      "tag": "0021_modern_zarek",
+      "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1795943397851,
+      "tag": "0022_round_enchantress",
+      "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1795944053408,
+      "tag": "0023_loving_stranger",
+      "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1795944242704,
+      "tag": "0024_giant_catseye",
+      "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1795948475573,
+      "tag": "0025_cultured_lifeguard",
+      "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1795950250217,
+      "tag": "0026_concerned_slipstream",
+      "breakpoints": true
     }
   ]
 }

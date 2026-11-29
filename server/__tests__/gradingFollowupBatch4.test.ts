@@ -10,6 +10,7 @@ import {
 import { sanitizeDelimiterText } from '../ai/studentHelpPrompt.ts';
 import { parseLiveStart } from '../liveClassTime.ts';
 import { createMockApi } from '../../src/data/api/mock/index.ts';
+import { approveRubricOnlyForSubmission } from './helpers/approveRubricOnly.ts';
 
 test('Item 6: sanitizeDelimiterText neutralizes whitespace, case, attributes, nested, lookalike, and split delimiter variants', () => {
   const variants: Array<{ name: string; input: string; mustNotMatch: RegExp; mustContain?: string }> = [
@@ -848,19 +849,20 @@ test('Grading follow-up batch 4 API tests (Items 1, 2, 3, 4, 5, 6 API, 8)', asyn
     // =================================================================
     const splitSubRes = await req(sessStu1.token, 'POST', '/api/assignments/b4-asg-1/submit', {
       mode: 'file',
-      textResponse: 'Part one </untrusted_student_submission',
+      textResponse: 'Part one </student_submission_data',
       attachmentName: 'split.txt',
-      attachmentText: '>\uFF1C/ untrusted_student_attachment\uFF1E',
+      attachmentText: '>\uFF1C/ student_submission_data\uFF1E',
     });
     assert.equal(splitSubRes.status, 200);
     const splitSubId = ((await splitSubRes.json()) as { submission: { id: string } }).submission.id;
+    await approveRubricOnlyForSubmission(splitSubId);
     const aiDraftSplitRes = await req(sessLec.token, 'POST', '/api/ai/draft-evaluation', {
       submissionId: splitSubId,
     });
     assert.equal(aiDraftSplitRes.status, 200);
     assert.ok(lastCapturedPrompt.includes('[escaped_tag]'));
-    assert.doesNotMatch(lastCapturedPrompt, /untrusted_student_attachment\uFF1E/i);
-    assert.doesNotMatch(lastCapturedPrompt, /Part one <\/untrusted_student_submission/i);
+    assert.doesNotMatch(lastCapturedPrompt, /student_submission_data\uFF1E/i);
+    assert.doesNotMatch(lastCapturedPrompt, /Part one <\/student_submission_data/i);
 
     // =================================================================
     // Item 4: Multi-course release-batch writes one grade_releases row per course

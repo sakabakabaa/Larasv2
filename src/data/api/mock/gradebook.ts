@@ -3,7 +3,13 @@ import {
   GradebookApi,
   paginateArray,
 } from '../types';
-import type { GradebookColumn, GradebookEntry } from '../../../types/lms';
+import type {
+  GradebookChangeSet,
+  GradebookChangeSetItem,
+  GradebookColumn,
+  GradebookEntry,
+  GradebookEvent,
+} from '../../../types/lms';
 import {
   ATTENDANCE_SOURCE_ID,
   buildCourseGradebook,
@@ -13,6 +19,24 @@ import {
 import { MockStore } from './state';
 
 export function createMockGradebookApi(store: MockStore): GradebookApi {
+  const mockChangeSets: GradebookChangeSet[] = [];
+  const mockEvents: GradebookEvent[] = [];
+
+  const pushEvent = (courseId: string, eventType: string, summary: string, changeSetId: string | null = null) => {
+    mockEvents.unshift({
+      id: `gbevt-mock-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+      courseId,
+      changeSetId,
+      eventType,
+      actorId: store.currentUser?.id ?? null,
+      actorName: store.currentUser?.name ?? 'Lecturer',
+      actorRole: store.currentUser?.role ?? 'dosen',
+      summary,
+      metadata: {},
+      createdAt: new Date().toISOString(),
+    });
+  };
+
   const ensureArrays = () => {
     if (!store.workspace.gradebookColumns) store.workspace.gradebookColumns = [];
     if (!store.workspace.gradebookEntries) store.workspace.gradebookEntries = [];
@@ -53,8 +77,12 @@ export function createMockGradebookApi(store: MockStore): GradebookApi {
         if (existing) {
           Object.assign(existing, {
             title: payload.title,
+            ...(payload.kind !== undefined ? { kind: payload.kind } : {}),
             componentCode: payload.componentCode,
             maxPoints: payload.maxPoints,
+            ...(payload.weight !== undefined ? { weight: payload.weight } : {}),
+            ...(payload.bonusMax !== undefined ? { bonusMax: payload.bonusMax } : {}),
+            ...(payload.attendanceCredit !== undefined ? { attendanceCredit: payload.attendanceCredit } : {}),
             ...(payload.sortOrder !== undefined ? { sortOrder: payload.sortOrder } : {}),
             ...(payload.published !== undefined ? { published: payload.published } : {}),
             ...(payload.locked !== undefined ? { locked: payload.locked } : {}),
@@ -69,9 +97,13 @@ export function createMockGradebookApi(store: MockStore): GradebookApi {
           courseId,
           sourceType: payload.sourceType,
           sourceId,
+          kind: payload.kind,
           title: payload.title,
           componentCode: payload.componentCode,
           maxPoints: payload.maxPoints,
+          weight: payload.weight ?? null,
+          bonusMax: payload.bonusMax ?? null,
+          attendanceCredit: payload.attendanceCredit ?? null,
           sortOrder: payload.sortOrder ?? columns.length * 10 + 10,
           published: payload.published ?? false,
           locked: payload.locked ?? false,
@@ -81,6 +113,7 @@ export function createMockGradebookApi(store: MockStore): GradebookApi {
           updatedAt: now,
         };
         columns.push(col);
+        pushEvent(courseId, 'column.created', `Configured column "${col.title}".`);
         return { column: { ...col } };
       });
     },
@@ -94,8 +127,12 @@ export function createMockGradebookApi(store: MockStore): GradebookApi {
         const prevPublished = col.published;
         Object.assign(col, {
           ...(patch.title !== undefined ? { title: patch.title } : {}),
+          ...(patch.kind !== undefined ? { kind: patch.kind } : {}),
           ...(patch.componentCode !== undefined ? { componentCode: patch.componentCode } : {}),
           ...(patch.maxPoints !== undefined ? { maxPoints: patch.maxPoints } : {}),
+          ...(patch.weight !== undefined ? { weight: patch.weight } : {}),
+          ...(patch.bonusMax !== undefined ? { bonusMax: patch.bonusMax } : {}),
+          ...(patch.attendanceCredit !== undefined ? { attendanceCredit: patch.attendanceCredit } : {}),
           ...(patch.sortOrder !== undefined ? { sortOrder: patch.sortOrder } : {}),
           ...(patch.published !== undefined ? { published: patch.published } : {}),
           ...(patch.locked !== undefined ? { locked: patch.locked } : {}),
@@ -301,6 +338,160 @@ export function createMockGradebookApi(store: MockStore): GradebookApi {
           filename: `nilai-${course.code.toLowerCase()}-${options.scope}.csv`,
         };
       });
+    },
+    listChangeSets(courseId) {
+      return store.runQuery(() => ({
+        changeSets: mockChangeSets
+          .filter((cs) => cs.courseId === courseId)
+          .map((cs) => ({ ...cs, items: cs.items.map((i) => ({ ...i })) })),
+      }));
+    },
+    createChangeSet(courseId, payload, requestId) {
+      return store.runMutation('gradebook.createChangeSet', requestId ?? `mock-gb-cs-${Date.now()}`, () => {
+        const { columns, entries } = ensureArrays();
+        const now = new Date().toISOString();
+        const items: GradebookChangeSetItem[] = payload.items.map((it) => {
+          const prev = entries.find((e) => e.columnId === it.columnId && e.studentId === it.studentId);
+          const col = columns.find((c) => c.id === it.columnId);
+          const stu = store.workspace.students.find((s) => s.id === it.studentId);
+          return {
+            columnId: it.columnId,
+            columnTitle: col?.title,
+            studentId: it.studentId,
+            studentName: stu?.name,
+            before: prev
+              ? { existed: true, score: prev.score, status: prev.status, note: prev.note ?? null }
+              : { existed: false, score: null, status: 'normal', note: null },
+            after: { score: it.status === 'excused' ? null : it.score, status: it.status, note: it.note ?? null },
+          };
+        });
+        const cs: GradebookChangeSet = {
+          id: `gbcs-mock-${Date.now().toString(36)}`,
+          courseId,
+          title: payload.title,
+          reason: payload.reason ?? '',
+          status: payload.submitForApproval === false ? 'draft' : 'pending_approval',
+          items,
+          createdById: store.currentUser?.id ?? null,
+          createdByName: store.currentUser?.name ?? 'Lecturer',
+          reviewedById: null,
+          reviewedByName: null,
+          reviewedAt: null,
+          appliedAt: null,
+          revertedAt: null,
+          createdAt: now,
+          updatedAt: now,
+        };
+        mockChangeSets.unshift(cs);
+        pushEvent(courseId, 'change_set.submitted', `Staged "${cs.title}" (${items.length} change(s)).`, cs.id);
+        return { changeSet: { ...cs } };
+      });
+    },
+    submitChangeSet(courseId, changeSetId, requestId) {
+      return store.runMutation('gradebook.submitChangeSet', requestId ?? `mock-gb-sub-${Date.now()}`, () => {
+        const cs = mockChangeSets.find((c) => c.id === changeSetId && c.courseId === courseId);
+        if (!cs) throw new ApiError({ code: 'NOT_FOUND', message: 'Change set not found.', status: 404 });
+        cs.status = 'pending_approval';
+        cs.updatedAt = new Date().toISOString();
+        pushEvent(courseId, 'change_set.submitted', `Submitted "${cs.title}" for approval.`, cs.id);
+        return { changeSet: { ...cs } };
+      });
+    },
+    approveChangeSet(courseId, changeSetId, requestId) {
+      return store.runMutation('gradebook.approveChangeSet', requestId ?? `mock-gb-app-${Date.now()}`, () => {
+        const { entries } = ensureArrays();
+        const cs = mockChangeSets.find((c) => c.id === changeSetId && c.courseId === courseId);
+        if (!cs) throw new ApiError({ code: 'NOT_FOUND', message: 'Change set not found.', status: 404 });
+        const now = new Date().toISOString();
+        for (const item of cs.items) {
+          const existing = entries.find((e) => e.columnId === item.columnId && e.studentId === item.studentId);
+          if (existing) {
+            existing.score = item.after.status === 'excused' ? null : item.after.score;
+            existing.status = item.after.status;
+            existing.note = item.after.note;
+            existing.updatedAt = now;
+          } else {
+            entries.push({
+              id: `gbent-mock-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+              courseId,
+              columnId: item.columnId,
+              studentId: item.studentId,
+              score: item.after.status === 'excused' ? null : item.after.score,
+              status: item.after.status,
+              note: item.after.note,
+              updatedAt: now,
+            });
+          }
+        }
+        cs.status = 'applied';
+        cs.reviewedById = store.currentUser?.id ?? null;
+        cs.reviewedByName = store.currentUser?.name ?? 'Lecturer';
+        cs.reviewedAt = now;
+        cs.appliedAt = now;
+        cs.updatedAt = now;
+        pushEvent(courseId, 'change_set.approved_and_applied', `Approved and applied "${cs.title}".`, cs.id);
+        return {
+          changeSet: { ...cs },
+          entries: entries.filter((e) => e.courseId === courseId).map((e) => ({ ...e })),
+        };
+      });
+    },
+    rejectChangeSet(courseId, changeSetId, _reason, requestId) {
+      return store.runMutation('gradebook.rejectChangeSet', requestId ?? `mock-gb-rej-${Date.now()}`, () => {
+        const cs = mockChangeSets.find((c) => c.id === changeSetId && c.courseId === courseId);
+        if (!cs) throw new ApiError({ code: 'NOT_FOUND', message: 'Change set not found.', status: 404 });
+        const now = new Date().toISOString();
+        cs.status = 'rejected';
+        cs.reviewedById = store.currentUser?.id ?? null;
+        cs.reviewedByName = store.currentUser?.name ?? 'Lecturer';
+        cs.reviewedAt = now;
+        cs.updatedAt = now;
+        pushEvent(courseId, 'change_set.rejected', `Rejected "${cs.title}".`, cs.id);
+        return { changeSet: { ...cs } };
+      });
+    },
+    revertChangeSet(courseId, changeSetId, requestId) {
+      return store.runMutation('gradebook.revertChangeSet', requestId ?? `mock-gb-rev-${Date.now()}`, () => {
+        const { entries } = ensureArrays();
+        const cs = mockChangeSets.find((c) => c.id === changeSetId && c.courseId === courseId);
+        if (!cs) throw new ApiError({ code: 'NOT_FOUND', message: 'Change set not found.', status: 404 });
+        const now = new Date().toISOString();
+        for (const item of cs.items) {
+          const idx = entries.findIndex((e) => e.columnId === item.columnId && e.studentId === item.studentId);
+          if (!item.before.existed) {
+            if (idx !== -1) entries.splice(idx, 1);
+          } else if (idx !== -1) {
+            entries[idx].score = item.before.score;
+            entries[idx].status = item.before.status;
+            entries[idx].note = item.before.note;
+            entries[idx].updatedAt = now;
+          } else {
+            entries.push({
+              id: `gbent-mock-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+              courseId,
+              columnId: item.columnId,
+              studentId: item.studentId,
+              score: item.before.score,
+              status: item.before.status,
+              note: item.before.note,
+              updatedAt: now,
+            });
+          }
+        }
+        cs.status = 'reverted';
+        cs.revertedAt = now;
+        cs.updatedAt = now;
+        pushEvent(courseId, 'change_set.reverted', `Reverted "${cs.title}".`, cs.id);
+        return {
+          changeSet: { ...cs },
+          entries: entries.filter((e) => e.courseId === courseId).map((e) => ({ ...e })),
+        };
+      });
+    },
+    listEvents(courseId, limit = 100) {
+      return store.runQuery(() => ({
+        events: mockEvents.filter((e) => e.courseId === courseId).slice(0, limit),
+      }));
     },
   };
 }

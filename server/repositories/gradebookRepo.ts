@@ -1,18 +1,30 @@
-import { and, asc, eq, inArray, isNull } from 'drizzle-orm';
+import crypto from 'crypto';
+import { and, asc, desc, eq, inArray, isNull } from 'drizzle-orm';
 import { getDb } from '../db/client.ts';
 import {
+  gradebookChangeSets,
   gradebookColumns,
   gradebookEntries,
+  gradebookEvents,
   gradeReleases,
   submissions,
 } from '../db/schema.ts';
 import type {
   GradebookBulkAction,
+  GradebookChangeSet,
+  GradebookChangeSetItem,
+  GradebookChangeSetStatus,
   GradebookColumn,
+  GradebookColumnKind,
   GradebookColumnSourceType,
   GradebookEntry,
   GradebookEntryStatus,
+  GradebookEvent,
 } from '../../src/types/lms.ts';
+
+function newGbId(prefix: string): string {
+  return `${prefix}-${Date.now().toString(36)}-${crypto.randomBytes(4).toString('hex')}`;
+}
 
 function mapColumnRow(row: typeof gradebookColumns.$inferSelect): GradebookColumn {
   return {
@@ -22,7 +34,11 @@ function mapColumnRow(row: typeof gradebookColumns.$inferSelect): GradebookColum
     sourceId: row.sourceId ?? null,
     title: row.title,
     componentCode: row.componentCode ?? null,
+    kind: (row.kind as GradebookColumnKind) ?? 'manual',
+    weight: row.weight !== null && row.weight !== undefined ? Number(row.weight) : null,
     maxPoints: Number(row.maxPoints),
+    bonusMax: Number(row.bonusMax ?? 0),
+    attendanceCredit: Number(row.attendanceCredit ?? 0),
     sortOrder: row.sortOrder,
     published: row.published,
     locked: row.locked,
@@ -122,12 +138,17 @@ export async function findGradebookColumnBySource(
 }
 
 export async function createOrUpsertGradebookColumn(params: {
+  id?: string;
   courseId: string;
   sourceType: GradebookColumnSourceType;
   sourceId: string | null;
   title: string;
   componentCode: string | null;
+  kind?: GradebookColumnKind;
+  weight?: number | null;
   maxPoints: number;
+  bonusMax?: number;
+  attendanceCredit?: number;
   sortOrder?: number;
   published?: boolean;
   locked?: boolean;
@@ -136,6 +157,15 @@ export async function createOrUpsertGradebookColumn(params: {
 }): Promise<GradebookColumn> {
   const db = getDb();
   const now = new Date();
+  const defaultKind: GradebookColumnKind =
+    params.kind ??
+    (params.sourceType === 'assignment'
+      ? 'assignment'
+      : params.sourceType === 'attendance'
+      ? 'attendance'
+      : params.sourceType === 'live_session'
+      ? 'participation'
+      : 'manual');
 
   if (params.sourceType !== 'manual' && params.sourceId) {
     const existing = await findGradebookColumnBySource(
@@ -149,7 +179,13 @@ export async function createOrUpsertGradebookColumn(params: {
         .set({
           title: params.title,
           componentCode: params.componentCode,
+          ...(params.kind !== undefined ? { kind: params.kind } : {}),
+          ...(params.weight !== undefined ? { weight: params.weight } : {}),
           maxPoints: params.maxPoints,
+          ...(params.bonusMax !== undefined ? { bonusMax: Math.max(0, params.bonusMax) } : {}),
+          ...(params.attendanceCredit !== undefined
+            ? { attendanceCredit: Math.max(0, params.attendanceCredit) }
+            : {}),
           ...(params.sortOrder !== undefined ? { sortOrder: params.sortOrder } : {}),
           ...(params.published !== undefined ? { published: params.published } : {}),
           ...(params.locked !== undefined ? { locked: params.locked } : {}),
@@ -168,7 +204,7 @@ export async function createOrUpsertGradebookColumn(params: {
     params.sortOrder ??
     (existingCourseCols.reduce((max, c) => Math.max(max, c.sortOrder), 0) + 10);
 
-  const id = `gbcol-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+  const id = params.id && params.id.trim() ? params.id.trim().slice(0, 100) : newGbId('gbcol');
   const [row] = await db
     .insert(gradebookColumns)
     .values({
@@ -178,7 +214,11 @@ export async function createOrUpsertGradebookColumn(params: {
       sourceId: params.sourceId,
       title: params.title,
       componentCode: params.componentCode,
+      kind: defaultKind,
+      weight: params.weight ?? null,
       maxPoints: params.maxPoints,
+      bonusMax: Math.max(0, params.bonusMax ?? 0),
+      attendanceCredit: Math.max(0, params.attendanceCredit ?? 0),
       sortOrder: nextOrder,
       published: params.published ?? false,
       locked: params.locked ?? false,
@@ -196,7 +236,11 @@ export async function updateGradebookColumn(
   patch: {
     title?: string;
     componentCode?: string | null;
+    kind?: GradebookColumnKind;
+    weight?: number | null;
     maxPoints?: number;
+    bonusMax?: number;
+    attendanceCredit?: number;
     sortOrder?: number;
     published?: boolean;
     locked?: boolean;
@@ -210,7 +254,13 @@ export async function updateGradebookColumn(
     .set({
       ...(patch.title !== undefined ? { title: patch.title } : {}),
       ...(patch.componentCode !== undefined ? { componentCode: patch.componentCode } : {}),
+      ...(patch.kind !== undefined ? { kind: patch.kind } : {}),
+      ...(patch.weight !== undefined ? { weight: patch.weight } : {}),
       ...(patch.maxPoints !== undefined ? { maxPoints: patch.maxPoints } : {}),
+      ...(patch.bonusMax !== undefined ? { bonusMax: Math.max(0, patch.bonusMax) } : {}),
+      ...(patch.attendanceCredit !== undefined
+        ? { attendanceCredit: Math.max(0, patch.attendanceCredit) }
+        : {}),
       ...(patch.sortOrder !== undefined ? { sortOrder: patch.sortOrder } : {}),
       ...(patch.published !== undefined ? { published: patch.published } : {}),
       ...(patch.locked !== undefined ? { locked: patch.locked } : {}),
@@ -467,4 +517,541 @@ export async function syncColumnPublishState(params: {
   });
 
   return affected;
+}
+
+// ==========================================
+// CHANGE SETS (STAGED APPROVAL + REVERT) & EVENT LOG
+// ==========================================
+function mapChangeSetRow(row: typeof gradebookChangeSets.$inferSelect): GradebookChangeSet {
+  return {
+    id: row.id,
+    courseId: row.courseId,
+    title: row.title,
+    reason: row.reason,
+    status: row.status as GradebookChangeSetStatus,
+    items: Array.isArray(row.items) ? (row.items as GradebookChangeSetItem[]) : [],
+    createdById: row.createdById ?? null,
+    createdByName: row.createdByName ?? '',
+    reviewedById: row.reviewedById ?? null,
+    reviewedByName: row.reviewedByName ?? null,
+    reviewedAt: row.reviewedAt ? row.reviewedAt.toISOString() : null,
+    appliedAt: row.appliedAt ? row.appliedAt.toISOString() : null,
+    revertedAt: row.revertedAt ? row.revertedAt.toISOString() : null,
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
+  };
+}
+
+function mapEventRow(row: typeof gradebookEvents.$inferSelect): GradebookEvent {
+  return {
+    id: row.id,
+    courseId: row.courseId,
+    changeSetId: row.changeSetId ?? null,
+    eventType: row.eventType,
+    actorId: row.actorId ?? null,
+    actorName: row.actorName ?? '',
+    actorRole: row.actorRole ?? 'dosen',
+    summary: row.summary,
+    metadata: (row.metadata as Record<string, unknown>) ?? {},
+    createdAt: row.createdAt.toISOString(),
+  };
+}
+
+export async function appendGradebookEvent(params: {
+  courseId: string;
+  changeSetId?: string | null;
+  eventType: string;
+  actorId: string | null;
+  actorName: string;
+  actorRole: string;
+  summary: string;
+  metadata?: Record<string, unknown>;
+}): Promise<GradebookEvent> {
+  const db = getDb();
+  const [row] = await db
+    .insert(gradebookEvents)
+    .values({
+      id: newGbId('gbevt'),
+      courseId: params.courseId,
+      changeSetId: params.changeSetId ?? null,
+      eventType: params.eventType,
+      actorId: params.actorId,
+      actorName: params.actorName,
+      actorRole: params.actorRole,
+      summary: params.summary.slice(0, 500),
+      metadata: params.metadata ?? {},
+      createdAt: new Date(),
+    })
+    .returning();
+  return mapEventRow(row);
+}
+
+export async function listGradebookEvents(
+  courseId: string,
+  limit = 100
+): Promise<GradebookEvent[]> {
+  const db = getDb();
+  const safeLimit = Math.max(1, Math.min(250, limit));
+  const rows = await db
+    .select()
+    .from(gradebookEvents)
+    .where(eq(gradebookEvents.courseId, courseId))
+    .orderBy(desc(gradebookEvents.createdAt))
+    .limit(safeLimit);
+  return rows.map(mapEventRow);
+}
+
+export async function listGradebookChangeSets(
+  courseId: string
+): Promise<GradebookChangeSet[]> {
+  const db = getDb();
+  const rows = await db
+    .select()
+    .from(gradebookChangeSets)
+    .where(eq(gradebookChangeSets.courseId, courseId))
+    .orderBy(desc(gradebookChangeSets.createdAt));
+  return rows.map(mapChangeSetRow);
+}
+
+export async function createGradebookChangeSet(params: {
+  id?: string;
+  courseId: string;
+  title: string;
+  reason?: string;
+  submitForApproval?: boolean;
+  items: Array<{
+    columnId: string;
+    columnTitle?: string;
+    studentId: string;
+    studentName?: string;
+    score: number | null;
+    status: GradebookEntryStatus;
+    note?: string | null;
+  }>;
+  actorId: string;
+  actorName: string;
+  actorRole: string;
+}): Promise<GradebookChangeSet> {
+  const db = getDb();
+  const now = new Date();
+  const colIds = Array.from(new Set(params.items.map((i) => i.columnId)));
+  const existingEntries =
+    colIds.length > 0
+      ? await db
+          .select()
+          .from(gradebookEntries)
+          .where(
+            and(
+              eq(gradebookEntries.courseId, params.courseId),
+              inArray(gradebookEntries.columnId, colIds)
+            )
+          )
+      : [];
+  const existingMap = new Map(
+    existingEntries.map((e) => [`${e.columnId}:${e.studentId}`, e])
+  );
+
+  const normalizedItems: GradebookChangeSetItem[] = params.items.map((item) => {
+    const prev = existingMap.get(`${item.columnId}:${item.studentId}`);
+    return {
+      columnId: item.columnId,
+      ...(item.columnTitle ? { columnTitle: item.columnTitle } : {}),
+      studentId: item.studentId,
+      ...(item.studentName ? { studentName: item.studentName } : {}),
+      before: prev
+        ? {
+            existed: true,
+            score: prev.score !== null && prev.score !== undefined ? Number(prev.score) : null,
+            status: prev.status as GradebookEntryStatus,
+            note: prev.note ?? null,
+          }
+        : {
+            existed: false,
+            score: null,
+            status: 'normal',
+            note: null,
+          },
+      after: {
+        score: item.status === 'excused' ? null : item.score,
+        status: item.status,
+        note: item.note ?? null,
+      },
+    };
+  });
+
+  const status: GradebookChangeSetStatus =
+    params.submitForApproval === false ? 'draft' : 'pending_approval';
+  const id =
+    params.id && params.id.trim() ? params.id.trim().slice(0, 100) : newGbId('gbcs');
+
+  const [row] = await db
+    .insert(gradebookChangeSets)
+    .values({
+      id,
+      courseId: params.courseId,
+      title: params.title.trim().slice(0, 160),
+      reason: (params.reason ?? '').trim().slice(0, 500),
+      status,
+      items: normalizedItems,
+      createdById: params.actorId,
+      createdByName: params.actorName,
+      createdAt: now,
+      updatedAt: now,
+    })
+    .returning();
+
+  await appendGradebookEvent({
+    courseId: params.courseId,
+    changeSetId: row.id,
+    eventType: status === 'pending_approval' ? 'change_set.submitted' : 'change_set.created',
+    actorId: params.actorId,
+    actorName: params.actorName,
+    actorRole: params.actorRole,
+    summary: `Staged change set "${row.title}" (${normalizedItems.length} change(s), status: ${status}).`,
+    metadata: { itemCount: normalizedItems.length, status },
+  });
+
+  return mapChangeSetRow(row);
+}
+
+export async function submitGradebookChangeSet(params: {
+  courseId: string;
+  changeSetId: string;
+  actorId: string;
+  actorName: string;
+  actorRole: string;
+}): Promise<{ ok: true; changeSet: GradebookChangeSet } | { ok: false; status: number; error: string }> {
+  const db = getDb();
+  const [row] = await db
+    .select()
+    .from(gradebookChangeSets)
+    .where(
+      and(
+        eq(gradebookChangeSets.id, params.changeSetId),
+        eq(gradebookChangeSets.courseId, params.courseId)
+      )
+    )
+    .limit(1);
+  if (!row) return { ok: false, status: 404, error: 'Change set not found.' };
+  if (row.status !== 'draft') {
+    return { ok: false, status: 409, error: `Change set is already ${row.status}.` };
+  }
+
+  const [updated] = await db
+    .update(gradebookChangeSets)
+    .set({ status: 'pending_approval', updatedAt: new Date() })
+    .where(eq(gradebookChangeSets.id, row.id))
+    .returning();
+
+  await appendGradebookEvent({
+    courseId: params.courseId,
+    changeSetId: row.id,
+    eventType: 'change_set.submitted',
+    actorId: params.actorId,
+    actorName: params.actorName,
+    actorRole: params.actorRole,
+    summary: `Submitted change set "${row.title}" for approval.`,
+  });
+
+  return { ok: true, changeSet: mapChangeSetRow(updated) };
+}
+
+export async function approveAndApplyGradebookChangeSet(params: {
+  courseId: string;
+  changeSetId: string;
+  actorId: string;
+  actorName: string;
+  actorRole: string;
+}): Promise<
+  | { ok: true; changeSet: GradebookChangeSet; entries: GradebookEntry[] }
+  | { ok: false; status: number; error: string }
+> {
+  const db = getDb();
+  const now = new Date();
+
+  const [row] = await db
+    .select()
+    .from(gradebookChangeSets)
+    .where(
+      and(
+        eq(gradebookChangeSets.id, params.changeSetId),
+        eq(gradebookChangeSets.courseId, params.courseId)
+      )
+    )
+    .limit(1);
+  if (!row) return { ok: false, status: 404, error: 'Change set not found.' };
+  if (row.status !== 'pending_approval' && row.status !== 'draft') {
+    return { ok: false, status: 409, error: `Change set cannot be approved from status "${row.status}".` };
+  }
+
+  const items = Array.isArray(row.items) ? (row.items as GradebookChangeSetItem[]) : [];
+  if (items.length === 0) {
+    return { ok: false, status: 400, error: 'Change set has no items to apply.' };
+  }
+
+  // Verify columns belong to course and are not locked
+  const colIds = Array.from(new Set(items.map((i) => i.columnId)));
+  const cols = await db
+    .select()
+    .from(gradebookColumns)
+    .where(and(eq(gradebookColumns.courseId, params.courseId), inArray(gradebookColumns.id, colIds)));
+  const colById = new Map(cols.map((c) => [c.id, c]));
+  for (const cid of colIds) {
+    const col = colById.get(cid);
+    if (!col) return { ok: false, status: 404, error: `Column ${cid} not found in course.` };
+    if (col.locked) {
+      return { ok: false, status: 409, error: `Column "${col.title}" is locked. Unlock before applying.` };
+    }
+  }
+
+  const updatedChangeSet = await db.transaction(async (tx) => {
+    const refreshedItems: GradebookChangeSetItem[] = [];
+    for (const item of items) {
+      const [existing] = await tx
+        .select()
+        .from(gradebookEntries)
+        .where(
+          and(
+            eq(gradebookEntries.columnId, item.columnId),
+            eq(gradebookEntries.studentId, item.studentId)
+          )
+        )
+        .limit(1);
+
+      // Capture exact pre-apply state so revert always restores cleanly
+      const exactBefore = existing
+        ? {
+            existed: true,
+            score:
+              existing.score !== null && existing.score !== undefined
+                ? Number(existing.score)
+                : null,
+            status: existing.status as GradebookEntryStatus,
+            note: existing.note ?? null,
+          }
+        : {
+            existed: false,
+            score: null,
+            status: 'normal' as GradebookEntryStatus,
+            note: null,
+          };
+
+      const nextScore = item.after.status === 'excused' ? null : item.after.score;
+
+      if (existing) {
+        await tx
+          .update(gradebookEntries)
+          .set({
+            score: nextScore,
+            status: item.after.status,
+            note: item.after.note !== undefined ? item.after.note : existing.note,
+            updatedById: params.actorId,
+            updatedByName: params.actorName,
+            updatedAt: now,
+          })
+          .where(eq(gradebookEntries.id, existing.id));
+      } else {
+        await tx.insert(gradebookEntries).values({
+          id: newGbId('gbent'),
+          courseId: params.courseId,
+          columnId: item.columnId,
+          studentId: item.studentId,
+          score: nextScore,
+          status: item.after.status,
+          note: item.after.note ?? null,
+          updatedById: params.actorId,
+          updatedByName: params.actorName,
+          createdAt: now,
+          updatedAt: now,
+        });
+      }
+
+      refreshedItems.push({ ...item, before: exactBefore });
+    }
+
+    const [appliedRow] = await tx
+      .update(gradebookChangeSets)
+      .set({
+        status: 'applied',
+        items: refreshedItems,
+        reviewedById: params.actorId,
+        reviewedByName: params.actorName,
+        reviewedAt: now,
+        appliedAt: now,
+        updatedAt: now,
+      })
+      .where(eq(gradebookChangeSets.id, row.id))
+      .returning();
+
+    return mapChangeSetRow(appliedRow);
+  });
+
+  await appendGradebookEvent({
+    courseId: params.courseId,
+    changeSetId: row.id,
+    eventType: 'change_set.approved_and_applied',
+    actorId: params.actorId,
+    actorName: params.actorName,
+    actorRole: params.actorRole,
+    summary: `Approved and applied change set "${row.title}" (${items.length} change(s)).`,
+    metadata: { itemCount: items.length },
+  });
+
+  const entries = await listGradebookEntriesForCourses([params.courseId]);
+  return { ok: true, changeSet: updatedChangeSet, entries };
+}
+
+export async function rejectGradebookChangeSet(params: {
+  courseId: string;
+  changeSetId: string;
+  reason?: string;
+  actorId: string;
+  actorName: string;
+  actorRole: string;
+}): Promise<{ ok: true; changeSet: GradebookChangeSet } | { ok: false; status: number; error: string }> {
+  const db = getDb();
+  const [row] = await db
+    .select()
+    .from(gradebookChangeSets)
+    .where(
+      and(
+        eq(gradebookChangeSets.id, params.changeSetId),
+        eq(gradebookChangeSets.courseId, params.courseId)
+      )
+    )
+    .limit(1);
+  if (!row) return { ok: false, status: 404, error: 'Change set not found.' };
+  if (row.status !== 'pending_approval' && row.status !== 'draft') {
+    return { ok: false, status: 409, error: `Change set cannot be rejected from status "${row.status}".` };
+  }
+
+  const now = new Date();
+  const [updated] = await db
+    .update(gradebookChangeSets)
+    .set({
+      status: 'rejected',
+      reviewedById: params.actorId,
+      reviewedByName: params.actorName,
+      reviewedAt: now,
+      updatedAt: now,
+    })
+    .where(eq(gradebookChangeSets.id, row.id))
+    .returning();
+
+  await appendGradebookEvent({
+    courseId: params.courseId,
+    changeSetId: row.id,
+    eventType: 'change_set.rejected',
+    actorId: params.actorId,
+    actorName: params.actorName,
+    actorRole: params.actorRole,
+    summary: `Rejected change set "${row.title}".`,
+    metadata: params.reason ? { reason: params.reason.slice(0, 300) } : {},
+  });
+
+  return { ok: true, changeSet: mapChangeSetRow(updated) };
+}
+
+export async function revertGradebookChangeSet(params: {
+  courseId: string;
+  changeSetId: string;
+  actorId: string;
+  actorName: string;
+  actorRole: string;
+}): Promise<
+  | { ok: true; changeSet: GradebookChangeSet; entries: GradebookEntry[] }
+  | { ok: false; status: number; error: string }
+> {
+  const db = getDb();
+  const now = new Date();
+
+  const [row] = await db
+    .select()
+    .from(gradebookChangeSets)
+    .where(
+      and(
+        eq(gradebookChangeSets.id, params.changeSetId),
+        eq(gradebookChangeSets.courseId, params.courseId)
+      )
+    )
+    .limit(1);
+  if (!row) return { ok: false, status: 404, error: 'Change set not found.' };
+  if (row.status !== 'applied') {
+    return { ok: false, status: 409, error: 'Only applied change sets can be reverted.' };
+  }
+
+  const items = Array.isArray(row.items) ? (row.items as GradebookChangeSetItem[]) : [];
+
+  const revertedChangeSet = await db.transaction(async (tx) => {
+    for (const item of items) {
+      const [existing] = await tx
+        .select()
+        .from(gradebookEntries)
+        .where(
+          and(
+            eq(gradebookEntries.columnId, item.columnId),
+            eq(gradebookEntries.studentId, item.studentId)
+          )
+        )
+        .limit(1);
+
+      if (!item.before.existed) {
+        if (existing) {
+          await tx.delete(gradebookEntries).where(eq(gradebookEntries.id, existing.id));
+        }
+      } else if (existing) {
+        await tx
+          .update(gradebookEntries)
+          .set({
+            score: item.before.status === 'excused' ? null : item.before.score,
+            status: item.before.status,
+            note: item.before.note,
+            updatedById: params.actorId,
+            updatedByName: params.actorName,
+            updatedAt: now,
+          })
+          .where(eq(gradebookEntries.id, existing.id));
+      } else {
+        await tx.insert(gradebookEntries).values({
+          id: newGbId('gbent'),
+          courseId: params.courseId,
+          columnId: item.columnId,
+          studentId: item.studentId,
+          score: item.before.status === 'excused' ? null : item.before.score,
+          status: item.before.status,
+          note: item.before.note,
+          updatedById: params.actorId,
+          updatedByName: params.actorName,
+          createdAt: now,
+          updatedAt: now,
+        });
+      }
+    }
+
+    const [revertedRow] = await tx
+      .update(gradebookChangeSets)
+      .set({
+        status: 'reverted',
+        revertedAt: now,
+        updatedAt: now,
+      })
+      .where(eq(gradebookChangeSets.id, row.id))
+      .returning();
+
+    return mapChangeSetRow(revertedRow);
+  });
+
+  await appendGradebookEvent({
+    courseId: params.courseId,
+    changeSetId: row.id,
+    eventType: 'change_set.reverted',
+    actorId: params.actorId,
+    actorName: params.actorName,
+    actorRole: params.actorRole,
+    summary: `Reverted change set "${row.title}" (${items.length} change(s) restored).`,
+    metadata: { itemCount: items.length },
+  });
+
+  const entries = await listGradebookEntriesForCourses([params.courseId]);
+  return { ok: true, changeSet: revertedChangeSet, entries };
 }

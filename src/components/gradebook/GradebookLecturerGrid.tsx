@@ -7,6 +7,7 @@ import {
   Eye,
   EyeOff,
   FileText,
+  GitPullRequest,
   Lock,
   MoreHorizontal,
   Plus,
@@ -32,7 +33,7 @@ import {
   UNMAPPED_COMPONENT_CODE,
 } from '../../shared/gradebook';
 import { useLMS } from '../../context/LMSContext';
-import { ApiError, generateRequestId } from '../../data/api';
+import { ApiError, generateRequestId, getApi } from '../../data/api';
 import { useT } from '../../i18n';
 import { EmptyState, ErrorState } from '../states';
 import {
@@ -43,6 +44,7 @@ import {
   GradebookExportModal,
   PendingBulkConfirmation,
 } from './GradebookModals';
+import { GradebookChangeSetsModal } from './GradebookChangeSetsModal';
 
 interface GradebookLecturerGridProps {
   course: Course;
@@ -72,6 +74,7 @@ export const GradebookLecturerGrid: React.FC<GradebookLecturerGridProps> = ({
     applyGradebookBulkAction,
     syncGradebookWithRps,
     exportGradebookCsv,
+    refreshWorkspace,
   } = useLMS();
   const t = useT();
 
@@ -117,6 +120,28 @@ export const GradebookLecturerGrid: React.FC<GradebookLecturerGridProps> = ({
   const [releasing, setReleasing] = useState(false);
   const [releaseError, setReleaseError] = useState<ApiError | null>(null);
   const pendingReleaseReqRef = useRef<string | null>(null);
+
+  // Staged Change Sets workflow
+  const [stageMode, setStageMode] = useState(false);
+  const [stagedChanges, setStagedChanges] = useState<
+    Record<
+      string,
+      {
+        column: ResolvedGradebookColumn;
+        studentId: string;
+        studentName: string;
+        score: number | null;
+        status: GradebookEntryStatus;
+        note: string | null;
+      }
+    >
+  >({});
+  const [changeSetTitle, setChangeSetTitle] = useState('');
+  const [changeSetReason, setChangeSetReason] = useState('');
+  const [submittingChangeSet, setSubmittingChangeSet] = useState(false);
+  const [changeSetsModalOpen, setChangeSetsModalOpen] = useState(false);
+
+  const stagedList = useMemo(() => Object.values(stagedChanges), [stagedChanges]);
 
   // Close column menu on outside click / Esc
   useEffect(() => {
@@ -271,9 +296,24 @@ export const GradebookLecturerGrid: React.FC<GradebookLecturerGridProps> = ({
       }
 
       const cellKey = `${col.id}:${row.student.id}`;
-      setSavingCellKey(cellKey);
       moveFocus();
 
+      if (stageMode) {
+        setStagedChanges((prev) => ({
+          ...prev,
+          [cellKey]: {
+            column: col,
+            studentId: row.student.id,
+            studentName: row.student.name,
+            score: nextScore,
+            status: nextStatus,
+            note: existingCell?.note ?? null,
+          },
+        }));
+        return;
+      }
+
+      setSavingCellKey(cellKey);
       const ensured = await ensurePersistedGradebookColumn(course.id, col);
       if (ensured.ok) {
         await upsertGradebookEntry(course.id, ensured.data.column.id, row.student.id, {
@@ -289,6 +329,7 @@ export const GradebookLecturerGrid: React.FC<GradebookLecturerGridProps> = ({
       flatColumns,
       focusCellElement,
       course.id,
+      stageMode,
       ensurePersistedGradebookColumn,
       upsertGradebookEntry,
       pushToast,
@@ -395,9 +436,13 @@ export const GradebookLecturerGrid: React.FC<GradebookLecturerGridProps> = ({
         const res = await createOrUpsertGradebookColumn(course.id, {
           sourceType: 'manual',
           sourceId: null,
+          kind: values.kind,
           title: values.title,
           componentCode: values.componentCode,
           maxPoints: values.maxPoints,
+          weight: values.weight,
+          bonusMax: values.bonusMax,
+          attendanceCredit: values.attendanceCredit,
           sortOrder: nextSort,
           published: values.published,
           locked: false,
@@ -413,9 +458,13 @@ export const GradebookLecturerGrid: React.FC<GradebookLecturerGridProps> = ({
         if (ensured.ok) {
           const res = await updateGradebookColumn(course.id, ensured.data.column.id, {
             title: values.title,
+            kind: values.kind,
             componentCode: values.componentCode,
             maxPoints:
               colModalState.column.sourceType === 'manual' ? values.maxPoints : undefined,
+            weight: values.weight,
+            bonusMax: values.bonusMax,
+            attendanceCredit: values.attendanceCredit,
             dueDate: colModalState.column.sourceType === 'manual' ? values.dueDate : undefined,
             published: values.published,
             includeInTotal: values.includeInTotal,
@@ -437,6 +486,22 @@ export const GradebookLecturerGrid: React.FC<GradebookLecturerGridProps> = ({
     note: string | null;
   }) => {
     if (!cellModalState.column || !cellModalState.student) return;
+    if (stageMode) {
+      const cellKey = `${cellModalState.column.id}:${cellModalState.student.id}`;
+      setStagedChanges((prev) => ({
+        ...prev,
+        [cellKey]: {
+          column: cellModalState.column!,
+          studentId: cellModalState.student!.id,
+          studentName: cellModalState.student!.name,
+          score: payload.score,
+          status: payload.status,
+          note: payload.note,
+        },
+      }));
+      setCellModalState({ open: false, column: null, student: null, cell: null });
+      return;
+    }
     setCellModalSaving(true);
     try {
       const ensured = await ensurePersistedGradebookColumn(course.id, cellModalState.column);
@@ -454,6 +519,50 @@ export const GradebookLecturerGrid: React.FC<GradebookLecturerGridProps> = ({
       }
     } finally {
       setCellModalSaving(false);
+    }
+  };
+
+  const handleSubmitStagedChangeSet = async () => {
+    if (stagedList.length === 0 || submittingChangeSet) return;
+    const title = changeSetTitle.trim() || t('gradebook.changeSet.defaultTitle');
+    setSubmittingChangeSet(true);
+    try {
+      const persistedIdByColKey = new Map<string, string>();
+      for (const item of stagedList) {
+        if (!persistedIdByColKey.has(item.column.id)) {
+          const ensured = await ensurePersistedGradebookColumn(course.id, item.column);
+          if (!ensured.ok) return;
+          persistedIdByColKey.set(item.column.id, ensured.data.column.id);
+        }
+      }
+      const api = getApi();
+      const res = await api.gradebook.createChangeSet(
+        course.id,
+        {
+          title,
+          reason: changeSetReason.trim() || undefined,
+          submitForApproval: true,
+          items: stagedList.map((item) => ({
+            columnId: persistedIdByColKey.get(item.column.id)!,
+            studentId: item.studentId,
+            score: item.score,
+            status: item.status,
+            note: item.note,
+          })),
+        },
+        generateRequestId()
+      );
+      if (res.ok) {
+        setStagedChanges({});
+        setChangeSetTitle('');
+        setChangeSetReason('');
+        pushToast(t('gradebook.changeSet.toastStaged'), 'success');
+        setChangeSetsModalOpen(true);
+      } else {
+        pushToast(res.error.message, 'error');
+      }
+    } finally {
+      setSubmittingChangeSet(false);
     }
   };
 
@@ -694,6 +803,27 @@ export const GradebookLecturerGrid: React.FC<GradebookLecturerGridProps> = ({
 
             <button
               type="button"
+              onClick={() => setStageMode((v) => !v)}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-medium whitespace-nowrap transition-colors ${
+                stageMode
+                  ? 'border-[var(--brand-action)] bg-[var(--brand-tint)] text-[var(--brand-text)]'
+                  : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-ink-2)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)]'
+              }`}
+            >
+              <GitPullRequest className="w-3.5 h-3.5" />
+              {stageMode ? t('gradebook.changeSet.stageModeOn') : t('gradebook.changeSet.stageModeOff')}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setChangeSetsModalOpen(true)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-medium text-[var(--text-ink-2)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] whitespace-nowrap"
+            >
+              {t('gradebook.changeSet.openModalBtn')}
+            </button>
+
+            <button
+              type="button"
               onClick={() => setExportModalOpen(true)}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-medium text-[var(--text-ink-2)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] whitespace-nowrap"
             >
@@ -774,6 +904,52 @@ export const GradebookLecturerGrid: React.FC<GradebookLecturerGridProps> = ({
           </div>
         </div>
       </div>
+
+      {/* Staged Change Set Submission Bar */}
+      {stagedList.length > 0 && (
+        <div className="rounded-xl border border-[var(--brand-action)]/40 bg-[var(--brand-tint)] px-4 py-3 flex flex-col lg:flex-row lg:items-center justify-between gap-3 text-xs">
+          <div className="flex flex-wrap items-center gap-2 flex-1">
+            <span className="font-semibold text-[var(--brand-text)] whitespace-nowrap">
+              {t('gradebook.changeSet.stagedCount', { count: stagedList.length })}
+            </span>
+            <input
+              type="text"
+              value={changeSetTitle}
+              onChange={(e) => setChangeSetTitle(e.target.value)}
+              placeholder={t('gradebook.changeSet.titlePlaceholder')}
+              maxLength={140}
+              className="px-2.5 py-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] text-xs text-[var(--text-ink)] min-w-[180px] flex-1"
+            />
+            <input
+              type="text"
+              value={changeSetReason}
+              onChange={(e) => setChangeSetReason(e.target.value)}
+              placeholder={t('gradebook.changeSet.reasonPlaceholder')}
+              maxLength={300}
+              className="px-2.5 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs text-[var(--text-ink)] min-w-[180px] flex-1"
+            />
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              disabled={submittingChangeSet}
+              onClick={() => setStagedChanges({})}
+              className="px-3 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-medium text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)]"
+            >
+              {t('gradebook.changeSet.discardBtn')}
+            </button>
+            <button
+              type="button"
+              disabled={submittingChangeSet}
+              onClick={() => void handleSubmitStagedChangeSet()}
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[var(--brand-action)] text-white text-xs font-medium hover:bg-[var(--brand-action-hover)] disabled:opacity-50"
+            >
+              <GitPullRequest className="w-3.5 h-3.5" />
+              {submittingChangeSet ? t('common.saving') : t('gradebook.changeSet.submitStagedBtn')}
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Spreadsheet Grid */}
       {ledger.rows.length === 0 ? (
@@ -1068,6 +1244,22 @@ export const GradebookLecturerGrid: React.FC<GradebookLecturerGridProps> = ({
                         const isFocused =
                           focusedPos?.rowIdx === rowIdx && focusedPos?.colIdx === colIdx;
                         const cellKey = `${col.id}:${row.student.id}`;
+                        const stagedItem = stagedChanges[cellKey];
+                        const displayCell = stagedItem
+                          ? {
+                              ...(cell ?? {
+                                columnId: col.id,
+                                studentId: row.student.id,
+                                sourceScore: null,
+                                isOverridden: true,
+                                published: col.published,
+                                needsGrading: false,
+                              }),
+                              score: stagedItem.score,
+                              status: stagedItem.status,
+                              note: stagedItem.note,
+                            }
+                          : cell;
                         const isSavingThis = savingCellKey === cellKey;
 
                         return (
@@ -1195,29 +1387,33 @@ export const GradebookLecturerGrid: React.FC<GradebookLecturerGridProps> = ({
                                     <span className="text-[11px] text-[var(--text-ink-3)] font-sans">
                                       …
                                     </span>
-                                  ) : cell?.status === 'excused' ? (
+                                  ) : displayCell?.status === 'excused' ? (
                                     <span className="text-[11px] font-sans font-medium text-[var(--text-ink-3)]">
                                       {t('gradebook.status.excused')}
+                                      {stagedItem ? ' •' : ''}
                                     </span>
-                                  ) : cell?.status === 'missing' ? (
+                                  ) : displayCell?.status === 'missing' ? (
                                     <span className="text-[var(--semantic-danger)] font-semibold">
-                                      {cell.score ?? 0}
+                                      {displayCell.score ?? 0}
                                       <span className="text-[10px] font-sans font-normal ml-1">
                                         {t('gradebook.statusShort.missing')}
                                       </span>
+                                      {stagedItem ? ' •' : ''}
                                     </span>
-                                  ) : cell?.score !== null && cell?.score !== undefined ? (
+                                  ) : displayCell?.score !== null && displayCell?.score !== undefined ? (
                                     <>
                                       <span
                                         className={
-                                          cell.published
+                                          stagedItem
+                                            ? 'font-semibold text-[var(--brand-text)] underline decoration-dotted'
+                                            : displayCell.published
                                             ? 'font-semibold text-[var(--text-ink)]'
                                             : 'font-semibold text-[var(--brand-text)]'
                                         }
                                       >
-                                        {cell.score}
+                                        {displayCell.score}
                                       </span>
-                                      {cell.isOverridden && (
+                                      {displayCell.isOverridden && !stagedItem && (
                                         <span
                                           title={t('gradebook.cell.overridden')}
                                           className="text-[10px] text-[var(--semantic-warning)] font-sans"
@@ -1226,7 +1422,7 @@ export const GradebookLecturerGrid: React.FC<GradebookLecturerGridProps> = ({
                                         </span>
                                       )}
                                     </>
-                                  ) : cell?.needsGrading ? (
+                                  ) : displayCell?.needsGrading ? (
                                     <span className="text-[11px] font-sans text-[var(--semantic-warning)]">
                                       {t('courseGrades.needsGrade')}
                                     </span>
@@ -1353,6 +1549,13 @@ export const GradebookLecturerGrid: React.FC<GradebookLecturerGridProps> = ({
         exporting={exporting}
         onClose={() => setExportModalOpen(false)}
         onDownload={handleDownloadCsv}
+      />
+
+      <GradebookChangeSetsModal
+        open={changeSetsModalOpen}
+        courseId={course.id}
+        onClose={() => setChangeSetsModalOpen(false)}
+        onEntriesChanged={refreshWorkspace}
       />
     </div>
   );

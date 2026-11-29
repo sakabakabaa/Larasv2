@@ -2,6 +2,7 @@ import { swrCache } from '../cache';
 import { rawApiRequest, safeApiCall } from '../http';
 import {
   GradebookApi,
+  GradebookChangeSetCreateInput,
   GradebookColumnPatchInput,
   GradebookColumnUpsertInput,
   GradebookEntryUpsertInput,
@@ -9,9 +10,11 @@ import {
 } from '../types';
 import type {
   GradebookBulkAction,
+  GradebookChangeSet,
   GradebookColumn,
   GradebookCsvScope,
   GradebookEntry,
+  GradebookEvent,
 } from '../../../types/lms';
 import { fetchWorkspaceCached } from './courses';
 
@@ -100,6 +103,70 @@ export function createRealGradebookApi(): GradebookApi {
         const filename = match ? match[1] : `nilai-${courseId}-${options.scope}.csv`;
         return { csv, filename };
       });
+    },
+    listChangeSets(courseId) {
+      return safeApiCall(() =>
+        rawApiRequest<{ changeSets: GradebookChangeSet[] }>(
+          `/api/courses/${encodeURIComponent(courseId)}/gradebook/change-sets`
+        )
+      );
+    },
+    createChangeSet(courseId, payload: GradebookChangeSetCreateInput, requestId) {
+      return safeApiCall(() =>
+        rawApiRequest<{ changeSet: GradebookChangeSet }>(
+          `/api/courses/${encodeURIComponent(courseId)}/gradebook/change-sets`,
+          { method: 'POST', body: payload, requestId }
+        )
+      );
+    },
+    submitChangeSet(courseId, changeSetId, requestId) {
+      return safeApiCall(() =>
+        rawApiRequest<{ changeSet: GradebookChangeSet }>(
+          `/api/courses/${encodeURIComponent(courseId)}/gradebook/change-sets/${encodeURIComponent(changeSetId)}/submit`,
+          { method: 'POST', requestId }
+        )
+      );
+    },
+    approveChangeSet(courseId, changeSetId, requestId) {
+      return safeApiCall(async () => {
+        const res = await rawApiRequest<{
+          changeSet: GradebookChangeSet;
+          entries: GradebookEntry[];
+        }>(
+          `/api/courses/${encodeURIComponent(courseId)}/gradebook/change-sets/${encodeURIComponent(changeSetId)}/approve`,
+          { method: 'POST', requestId }
+        );
+        swrCache.invalidate('workspace');
+        return res;
+      });
+    },
+    rejectChangeSet(courseId, changeSetId, reason, requestId) {
+      return safeApiCall(() =>
+        rawApiRequest<{ changeSet: GradebookChangeSet }>(
+          `/api/courses/${encodeURIComponent(courseId)}/gradebook/change-sets/${encodeURIComponent(changeSetId)}/reject`,
+          { method: 'POST', body: reason ? { reason } : {}, requestId }
+        )
+      );
+    },
+    revertChangeSet(courseId, changeSetId, requestId) {
+      return safeApiCall(async () => {
+        const res = await rawApiRequest<{
+          changeSet: GradebookChangeSet;
+          entries: GradebookEntry[];
+        }>(
+          `/api/courses/${encodeURIComponent(courseId)}/gradebook/change-sets/${encodeURIComponent(changeSetId)}/revert`,
+          { method: 'POST', requestId }
+        );
+        swrCache.invalidate('workspace');
+        return res;
+      });
+    },
+    listEvents(courseId, limit = 100) {
+      return safeApiCall(() =>
+        rawApiRequest<{ events: GradebookEvent[] }>(
+          `/api/courses/${encodeURIComponent(courseId)}/gradebook/events?limit=${encodeURIComponent(String(limit))}`
+        )
+      );
     },
   };
 }

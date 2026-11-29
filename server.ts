@@ -59,6 +59,8 @@ import {
 import {
   createSignedDownloadUrl,
   deletePrivateFileObject,
+  detectSafeImageFormat,
+  readPrivateFileObject,
   uploadPrivateFileObject,
   verifyAndReadDevSignedFile,
 } from './server/storageService.ts';
@@ -78,11 +80,17 @@ import * as usersRepo from './server/repositories/usersRepo.ts';
 import * as sessionsRepo from './server/repositories/sessionsRepo.ts';
 import * as credentialNoticesRepo from './server/repositories/credentialNoticesRepo.ts';
 import * as coursesRepo from './server/repositories/coursesRepo.ts';
+import * as batchPreGradingRepo from './server/repositories/batchPreGradingRepo.ts';
+import * as batchPreGradingService from './server/batchPreGradingService.ts';
+import * as gradingContextMatrixRepo from './server/repositories/gradingContextMatrixRepo.ts';
+import * as gradingContextService from './server/gradingContextService.ts';
 import * as enrollmentsRepo from './server/repositories/enrollmentsRepo.ts';
 import * as assignmentsRepo from './server/repositories/assignmentsRepo.ts';
 import * as submissionsRepo from './server/repositories/submissionsRepo.ts';
 import * as gradesRepo from './server/repositories/gradesRepo.ts';
 import * as gradebookRepo from './server/repositories/gradebookRepo.ts';
+import * as lessonPlansRepo from './server/repositories/lessonPlansRepo.ts';
+import * as learningProfilesRepo from './server/repositories/learningProfilesRepo.ts';
 import * as filesRepo from './server/repositories/filesRepo.ts';
 import {
   ATTENDANCE_SOURCE_ID,
@@ -92,6 +100,7 @@ import {
 } from './src/shared/gradebook.ts';
 import type {
   GradebookBulkAction,
+  GradebookColumnKind,
   GradebookColumnSourceType,
   GradebookCsvScope,
   GradebookEntryStatus,
@@ -504,6 +513,20 @@ async function assertLecturerOwnsCourse(
     return { ok: false, status: 403, error: 'You do not own this course.' };
   }
   return { ok: true };
+}
+
+async function assertCourseLecturerOrAdmin(
+  user: usersRepo.ServerUser,
+  courseId: string
+): Promise<{ ok: true } | { ok: false; status: number; error: string }> {
+  if (user.role === 'admin') {
+    const course = await coursesRepo.findCourseRowById(courseId);
+    if (!course) {
+      return { ok: false, status: 404, error: 'Course not found.' };
+    }
+    return { ok: true };
+  }
+  return assertLecturerOwnsCourse(user, courseId);
 }
 
 async function assertUserCanAccessCourse(
@@ -1647,6 +1670,162 @@ app.patch('/api/courses/:courseId/term', requireAuth, requireDosen, async (req: 
   }
 });
 
+const MAX_COURSE_THUMBNAIL_BYTES = 3 * 1024 * 1024; // 3 MB
+
+app.get(
+  '/api/courses/:courseId/thumbnail',
+  requireAuth,
+  async (req: AuthedRequest, res, next) => {
+    try {
+      const courseId = String(req.params.courseId);
+      const check = await assertUserCanAccessCourse(req.authUser!, courseId);
+      if (!check.ok) return res.status(check.status).json({ error: check.error });
+
+      const course = await coursesRepo.findCourseRowById(courseId);
+      if (!course || !course.coverImageStoragePath) {
+        return res.status(404).json({ error: 'Course thumbnail not found.' });
+      }
+      const buffer = await readPrivateFileObject(course.coverImageStoragePath);
+      if (!buffer) {
+        return res.status(404).json({ error: 'Course thumbnail not found.' });
+      }
+      const detected = detectSafeImageFormat(buffer);
+      if (!detected) {
+        return res.status(415).json({ error: 'Stored thumbnail format is invalid.' });
+      }
+
+      res.setHeader('Content-Type', detected.mimeType);
+      res.setHeader('Cache-Control', 'private, max-age=300');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      return res.send(buffer);
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+app.put(
+  '/api/courses/:courseId/thumbnail',
+  requireAuth,
+  requireDosen,
+  async (req: AuthedRequest, res, next) => {
+    try {
+      const lecturer = req.authUser!;
+      const courseId = String(req.params.courseId);
+      const check = await assertLecturerOwnsCourse(lecturer, courseId);
+      if (!check.ok) return res.status(check.status).json({ error: check.error });
+
+      if (!isPlainObject(req.body)) {
+        return res.status(400).json({ error: 'Request body must be a JSON object.' });
+      }
+      const body = req.body as { contentBase64?: unknown; mimeType?: unknown };
+      if (typeof body.contentBase64 !== 'string' || !body.contentBase64.trim()) {
+        return res.status(400).json({ error: 'contentBase64 is required.' });
+      }
+
+      const rawBase64 = body.contentBase64.replace(/^data:[^;]+;base64,/, '').trim();
+      const buffer = Buffer.from(rawBase64, 'base64');
+      if (buffer.byteLength === 0 || buffer.byteLength > MAX_COURSE_THUMBNAIL_BYTES) {
+        return res.status(400).json({ error: 'Thumbnail image must be non-empty and at most 3 MB.' });
+      }
+
+      const detected = detectSafeImageFormat(buffer);
+      if (!detected) {
+        return res.status(400).json({ error: 'Only valid PNG, JPEG, or WebP images are allowed.' });
+      }
+
+      if (typeof body.mimeType === 'string' && body.mimeType.trim()) {
+        const declared = body.mimeType.trim().toLowerCase();
+        const allowedDeclared =
+          declared === detected.mimeType ||
+          (declared === 'image/jpg' && detected.mimeType === 'image/jpeg');
+        if (!allowedDeclared) {
+          return res.status(400).json({ error: 'Image content does not match declared MIME type.' });
+        }
+      }
+
+      const existing = await coursesRepo.findCourseRowById(courseId);
+      if (!existing) return res.status(404).json({ error: 'Course not found.' });
+
+      const uploaded = await uploadPrivateFileObject({
+        courseId,
+        fileId: `thumb-${Date.now().toString(36)}`,
+        fileName: `cover.${detected.ext}`,
+        buffer,
+        mimeType: detected.mimeType,
+      });
+
+      const coverUrl = `/api/courses/${encodeURIComponent(courseId)}/thumbnail?v=${Date.now()}`;
+      const updated = await coursesRepo.updateCourseCoverImage(
+        courseId,
+        coverUrl,
+        uploaded.storagePath
+      );
+      if (!updated) return res.status(404).json({ error: 'Course not found.' });
+
+      if (existing.coverImageStoragePath && existing.coverImageStoragePath !== uploaded.storagePath) {
+        await deletePrivateFileObject(existing.coverImageStoragePath).catch(() => {});
+      }
+
+      await auditRepo.appendAudit({
+        category: 'roster',
+        actorId: lecturer.id,
+        actorName: lecturer.name,
+        actorRole: 'dosen',
+        courseId,
+        action: existing.coverImageStoragePath ? 'Replaced Course Thumbnail' : 'Uploaded Course Thumbnail',
+        target: updated.code,
+        targetId: courseId,
+        details: `mimeType=${detected.mimeType}, bytes=${uploaded.sizeBytes}.`,
+      });
+
+      return res.json({ course: updated });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+app.delete(
+  '/api/courses/:courseId/thumbnail',
+  requireAuth,
+  requireDosen,
+  async (req: AuthedRequest, res, next) => {
+    try {
+      const lecturer = req.authUser!;
+      const courseId = String(req.params.courseId);
+      const check = await assertLecturerOwnsCourse(lecturer, courseId);
+      if (!check.ok) return res.status(check.status).json({ error: check.error });
+
+      const existing = await coursesRepo.findCourseRowById(courseId);
+      if (!existing) return res.status(404).json({ error: 'Course not found.' });
+
+      if (existing.coverImageStoragePath) {
+        await deletePrivateFileObject(existing.coverImageStoragePath).catch(() => {});
+      }
+
+      const updated = await coursesRepo.updateCourseCoverImage(courseId, '', null);
+      if (!updated) return res.status(404).json({ error: 'Course not found.' });
+
+      await auditRepo.appendAudit({
+        category: 'roster',
+        actorId: lecturer.id,
+        actorName: lecturer.name,
+        actorRole: 'dosen',
+        courseId,
+        action: 'Removed Course Thumbnail',
+        target: updated.code,
+        targetId: courseId,
+        details: 'Cleared course thumbnail image.',
+      });
+
+      return res.json({ course: updated });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
 app.post('/api/courses/:courseId/rps/diff', requireAuth, requireDosen, async (req: AuthedRequest, res, next) => {
   try {
     const courseId = String(req.params.courseId);
@@ -1732,6 +1911,233 @@ app.patch('/api/courses/:courseId/ai-limits', requireAuth, requireDosen, async (
     next(err);
   }
 });
+
+// ==========================================
+// LESSON PLANS PER MEETING (VERSIONED)
+// ==========================================
+app.get('/api/courses/:courseId/lesson-plans', requireAuth, async (req: AuthedRequest, res, next) => {
+  try {
+    const courseId = String(req.params.courseId);
+    const check = await assertUserCanAccessCourse(req.authUser!, courseId);
+    if (!check.ok) return res.status(check.status).json({ error: check.error });
+
+    const plans = await lessonPlansRepo.listLessonPlansByCourse(courseId);
+    return res.json({ plans });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+app.get('/api/courses/:courseId/lesson-plans/:sectionId/revisions', requireAuth, requireDosen, async (req: AuthedRequest, res, next) => {
+  try {
+    const courseId = String(req.params.courseId);
+    const sectionId = String(req.params.sectionId).trim();
+    if (!sectionId) return res.status(400).json({ error: 'Section ID is required.' });
+    const check = await assertLecturerOwnsCourse(req.authUser!, courseId);
+    if (!check.ok) return res.status(check.status).json({ error: check.error });
+
+    const result = await lessonPlansRepo.listLessonPlanRevisions(courseId, sectionId);
+    return res.json(result);
+  } catch (err) {
+    return next(err);
+  }
+});
+
+app.put('/api/courses/:courseId/lesson-plans/:sectionId', requireAuth, requireDosen, async (req: AuthedRequest, res, next) => {
+  try {
+    const courseId = String(req.params.courseId);
+    const sectionId = String(req.params.sectionId).trim();
+    if (!sectionId || sectionId.length > 100) {
+      return res.status(400).json({ error: 'Valid section ID is required.' });
+    }
+    const check = await assertLecturerOwnsCourse(req.authUser!, courseId);
+    if (!check.ok) return res.status(check.status).json({ error: check.error });
+
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const saved = await lessonPlansRepo.upsertLessonPlan({
+      id: typeof body.id === 'string' ? body.id : undefined,
+      courseId,
+      sectionId,
+      snapshot: {
+        title: typeof body.title === 'string' ? body.title : '',
+        week: typeof body.week === 'number' ? body.week : Number(body.week) || 1,
+        objectives: Array.isArray(body.objectives) ? (body.objectives as string[]) : [],
+        activities: Array.isArray(body.activities) ? (body.activities as any[]) : [],
+        materials: Array.isArray(body.materials) ? (body.materials as string[]) : [],
+        durationMinutes:
+          typeof body.durationMinutes === 'number'
+            ? body.durationMinutes
+            : Number(body.durationMinutes) || 90,
+        outcomeCodes: Array.isArray(body.outcomeCodes) ? (body.outcomeCodes as string[]) : [],
+      },
+      changeNote: typeof body.changeNote === 'string' ? body.changeNote : '',
+      actorId: req.authUser!.id,
+      actorName: req.authUser!.name,
+    });
+
+    await auditRepo.appendAudit({
+      category: 'roster',
+      actorId: req.authUser!.id,
+      actorName: req.authUser!.name,
+      actorRole: req.authUser!.role,
+      action: 'lesson_plan.saved',
+      target: `Meeting W${saved.plan.week}`,
+      targetId: saved.plan.id,
+      courseId,
+      details: `Saved lesson plan revision #${saved.revision.revisionNumber} for section ${sectionId}.`,
+    });
+
+    return res.json(saved);
+  } catch (err) {
+    return next(err);
+  }
+});
+
+app.post(
+  '/api/courses/:courseId/lesson-plans/:sectionId/revisions/:revisionId/restore',
+  requireAuth,
+  requireDosen,
+  async (req: AuthedRequest, res, next) => {
+    try {
+      const courseId = String(req.params.courseId);
+      const sectionId = String(req.params.sectionId).trim();
+      const revisionId = String(req.params.revisionId).trim();
+      if (!sectionId || !revisionId) {
+        return res.status(400).json({ error: 'Section ID and revision ID are required.' });
+      }
+      const check = await assertLecturerOwnsCourse(req.authUser!, courseId);
+      if (!check.ok) return res.status(check.status).json({ error: check.error });
+
+      const restored = await lessonPlansRepo.restoreLessonPlanRevision({
+        courseId,
+        sectionId,
+        revisionId,
+        actorId: req.authUser!.id,
+        actorName: req.authUser!.name,
+      });
+      if (!restored) {
+        return res.status(404).json({ error: 'Lesson plan revision not found.' });
+      }
+
+      await auditRepo.appendAudit({
+        category: 'roster',
+        actorId: req.authUser!.id,
+        actorName: req.authUser!.name,
+        actorRole: req.authUser!.role,
+        action: 'lesson_plan.restored',
+        target: `Meeting W${restored.plan.week}`,
+        targetId: restored.plan.id,
+        courseId,
+        details: `Restored revision #${restored.revision.restoredFromRevision ?? '?'} as revision #${restored.revision.revisionNumber}.`,
+      });
+
+      return res.json(restored);
+    } catch (err) {
+      return next(err);
+    }
+  }
+);
+
+// ==========================================
+// STUDENT LEARNING PROFILES (PRIVACY-GATED)
+// ==========================================
+app.get('/api/me/learning-profile', requireAuth, async (req: AuthedRequest, res, next) => {
+  try {
+    if (req.authUser!.role !== 'mahasiswa') {
+      return res.status(403).json({ error: 'Student account required.' });
+    }
+    const profile = await learningProfilesRepo.getLearningProfileForStudent(req.authUser!.id);
+    return res.json({ profile });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+app.put('/api/me/learning-profile', requireAuth, async (req: AuthedRequest, res, next) => {
+  try {
+    if (req.authUser!.role !== 'mahasiswa') {
+      return res.status(403).json({ error: 'Student account required.' });
+    }
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const profile = await learningProfilesRepo.upsertLearningProfileForStudent(req.authUser!.id, {
+      id: typeof body.id === 'string' ? body.id : undefined,
+      goals: typeof body.goals === 'string' ? body.goals : undefined,
+      priorExperience: typeof body.priorExperience === 'string' ? body.priorExperience : undefined,
+      confidence: typeof body.confidence === 'number' ? body.confidence : undefined,
+      preferredExplanationLanguage:
+        body.preferredExplanationLanguage === 'id' ||
+        body.preferredExplanationLanguage === 'en' ||
+        body.preferredExplanationLanguage === 'bilingual'
+          ? body.preferredExplanationLanguage
+          : undefined,
+      supportStyle:
+        body.supportStyle === 'step_by_step' ||
+        body.supportStyle === 'examples_first' ||
+        body.supportStyle === 'practice_heavy' ||
+        body.supportStyle === 'concise_summary'
+          ? body.supportStyle
+          : undefined,
+      sharedWithLecturer:
+        typeof body.sharedWithLecturer === 'boolean' ? body.sharedWithLecturer : undefined,
+    });
+
+    await auditRepo.appendAudit({
+      category: 'roster',
+      actorId: req.authUser!.id,
+      actorName: req.authUser!.name,
+      actorRole: req.authUser!.role,
+      action: 'learning_profile.updated',
+      target: 'Learning profile',
+      targetId: profile.id,
+      details: profile.sharedWithLecturer
+        ? 'Updated learning profile (shared with lecturers).'
+        : 'Updated learning profile (private).',
+    });
+
+    return res.json({ profile });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+app.get('/api/courses/:courseId/learning-profiles', requireAuth, requireDosen, async (req: AuthedRequest, res, next) => {
+  try {
+    const courseId = String(req.params.courseId);
+    const check = await assertLecturerOwnsCourse(req.authUser!, courseId);
+    if (!check.ok) return res.status(check.status).json({ error: check.error });
+
+    const studentIds = await enrollmentsRepo.listActiveEnrolledStudentIdsForCourse(courseId);
+    const sharedByStudentId = await learningProfilesRepo.listSharedLearningProfileStatuses(studentIds);
+    return res.json({ sharedByStudentId });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+app.get(
+  '/api/courses/:courseId/students/:studentId/learning-profile',
+  requireAuth,
+  requireDosen,
+  async (req: AuthedRequest, res, next) => {
+    try {
+      const courseId = String(req.params.courseId);
+      const studentId = String(req.params.studentId);
+      const check = await assertLecturerOwnsCourse(req.authUser!, courseId);
+      if (!check.ok) return res.status(check.status).json({ error: check.error });
+
+      const enrolled = await enrollmentsRepo.isStudentEnrolledInCourse(studentId, courseId);
+      if (!enrolled) {
+        return res.status(404).json({ error: 'Student is not enrolled in this course.' });
+      }
+
+      // Privacy gate: server never returns private profile fields if student has not shared it
+      const result = await learningProfilesRepo.getSharedLearningProfileForLecturer(studentId);
+      return res.json(result);
+    } catch (err) {
+      return next(err);
+    }
+  }
+);
 
 app.post('/api/courses/:courseId/announcements', requireAuth, requireDosen, async (req: AuthedRequest, res, next) => {
   try {
@@ -4120,6 +4526,15 @@ const VALID_GB_SOURCE_TYPES: GradebookColumnSourceType[] = [
   'attendance',
   'manual',
 ];
+const VALID_GB_COLUMN_KINDS: GradebookColumnKind[] = [
+  'assignment',
+  'quiz',
+  'exam',
+  'participation',
+  'attendance',
+  'bonus',
+  'manual',
+];
 const VALID_GB_ENTRY_STATUSES: GradebookEntryStatus[] = ['normal', 'missing', 'excused'];
 const VALID_GB_BULK_ACTIONS: GradebookBulkAction[] = [
   'set_missing_zero',
@@ -4310,13 +4725,55 @@ app.post('/api/courses/:courseId/gradebook/columns', requireAuth, requireDosen, 
         ? body.sortOrder
         : undefined;
 
+    let kind: GradebookColumnKind | undefined = undefined;
+    if (body.kind !== undefined && body.kind !== null && body.kind !== '') {
+      const rawKind = typeof body.kind === 'string' ? body.kind.trim() : '';
+      if (!VALID_GB_COLUMN_KINDS.includes(rawKind as GradebookColumnKind)) {
+        return res.status(400).json({ error: 'Invalid gradebook column kind.' });
+      }
+      kind = rawKind as GradebookColumnKind;
+    }
+
+    let weight: number | null = null;
+    if (body.weight !== undefined && body.weight !== null && body.weight !== '') {
+      if (typeof body.weight !== 'number' || !Number.isFinite(body.weight) || body.weight < 0 || body.weight > 100) {
+        return res.status(400).json({ error: 'weight must be a number between 0 and 100 or null.' });
+      }
+      weight = Math.round(body.weight * 100) / 100;
+    }
+
+    let bonusMax: number | null = null;
+    if (body.bonusMax !== undefined && body.bonusMax !== null && body.bonusMax !== '') {
+      if (typeof body.bonusMax !== 'number' || !Number.isFinite(body.bonusMax) || body.bonusMax < 0 || body.bonusMax > 1000) {
+        return res.status(400).json({ error: 'bonusMax must be a number between 0 and 1000 or null.' });
+      }
+      bonusMax = Math.round(body.bonusMax * 100) / 100;
+    }
+
+    let attendanceCredit: number | null = null;
+    if (body.attendanceCredit !== undefined && body.attendanceCredit !== null && body.attendanceCredit !== '') {
+      if (
+        typeof body.attendanceCredit !== 'number' ||
+        !Number.isFinite(body.attendanceCredit) ||
+        body.attendanceCredit < 0 ||
+        body.attendanceCredit > 100
+      ) {
+        return res.status(400).json({ error: 'attendanceCredit must be a number between 0 and 100 or null.' });
+      }
+      attendanceCredit = Math.round(body.attendanceCredit * 100) / 100;
+    }
+
     const column = await gradebookRepo.createOrUpsertGradebookColumn({
       courseId,
       sourceType: typedSource,
       sourceId,
+      kind,
       title: titleCheck.value!,
       componentCode,
       maxPoints,
+      weight,
+      bonusMax: bonusMax ?? undefined,
+      attendanceCredit: attendanceCredit ?? undefined,
       sortOrder,
       published,
       locked,
@@ -4324,17 +4781,36 @@ app.post('/api/courses/:courseId/gradebook/columns', requireAuth, requireDosen, 
       dueDate,
     });
 
-    await auditRepo.appendAudit({
-      category: 'grades',
-      actorId: lecturer.id,
-      actorName: lecturer.name,
-      actorRole: 'dosen',
-      courseId,
-      action: typedSource === 'manual' ? 'Created Manual Gradebook Column' : 'Configured Gradebook Column',
-      target: column.title,
-      targetId: column.id,
-      details: `type=${column.sourceType}, maxPoints=${column.maxPoints}, component=${column.componentCode ?? 'unassigned'}, published=${column.published}.`,
-    });
+    await Promise.all([
+      auditRepo.appendAudit({
+        category: 'grades',
+        actorId: lecturer.id,
+        actorName: lecturer.name,
+        actorRole: 'dosen',
+        courseId,
+        action: typedSource === 'manual' ? 'Created Manual Gradebook Column' : 'Configured Gradebook Column',
+        target: column.title,
+        targetId: column.id,
+        details: `type=${column.sourceType}, kind=${column.kind ?? 'manual'}, maxPoints=${column.maxPoints}, component=${column.componentCode ?? 'unassigned'}, published=${column.published}.`,
+      }),
+      gradebookRepo.appendGradebookEvent({
+        courseId,
+        eventType: 'column.created',
+        actorId: lecturer.id,
+        actorName: lecturer.name,
+        actorRole: 'dosen',
+        summary: `Configured gradebook component "${column.title}" (kind: ${column.kind ?? column.sourceType}, max: ${column.maxPoints}).`,
+        metadata: {
+          columnId: column.id,
+          sourceType: column.sourceType,
+          kind: column.kind ?? column.sourceType,
+          maxPoints: column.maxPoints,
+          weight: column.weight ?? null,
+          bonusMax: column.bonusMax ?? null,
+          attendanceCredit: column.attendanceCredit ?? null,
+        },
+      }),
+    ]);
 
     return res.status(201).json({ column });
   } catch (err) {
@@ -4423,6 +4899,45 @@ app.patch('/api/courses/:courseId/gradebook/columns/:columnId', requireAuth, req
         return res.status(400).json({ error: 'dueDate must be a valid YYYY-MM-DD date or null.' });
       }
     }
+    if (body.kind !== undefined) {
+      const rawKind = typeof body.kind === 'string' ? body.kind.trim() : '';
+      if (!VALID_GB_COLUMN_KINDS.includes(rawKind as GradebookColumnKind)) {
+        return res.status(400).json({ error: 'Invalid gradebook column kind.' });
+      }
+      patch.kind = rawKind as GradebookColumnKind;
+    }
+    if (body.weight !== undefined) {
+      if (body.weight === null || body.weight === '') {
+        patch.weight = null;
+      } else if (typeof body.weight === 'number' && Number.isFinite(body.weight) && body.weight >= 0 && body.weight <= 100) {
+        patch.weight = Math.round(body.weight * 100) / 100;
+      } else {
+        return res.status(400).json({ error: 'weight must be a number between 0 and 100 or null.' });
+      }
+    }
+    if (body.bonusMax !== undefined) {
+      if (body.bonusMax === null || body.bonusMax === '') {
+        patch.bonusMax = 0;
+      } else if (typeof body.bonusMax === 'number' && Number.isFinite(body.bonusMax) && body.bonusMax >= 0 && body.bonusMax <= 1000) {
+        patch.bonusMax = Math.round(body.bonusMax * 100) / 100;
+      } else {
+        return res.status(400).json({ error: 'bonusMax must be a number between 0 and 1000 or null.' });
+      }
+    }
+    if (body.attendanceCredit !== undefined) {
+      if (body.attendanceCredit === null || body.attendanceCredit === '') {
+        patch.attendanceCredit = 0;
+      } else if (
+        typeof body.attendanceCredit === 'number' &&
+        Number.isFinite(body.attendanceCredit) &&
+        body.attendanceCredit >= 0 &&
+        body.attendanceCredit <= 100
+      ) {
+        patch.attendanceCredit = Math.round(body.attendanceCredit * 100) / 100;
+      } else {
+        return res.status(400).json({ error: 'attendanceCredit must be a number between 0 and 100 or null.' });
+      }
+    }
 
     const updated = await gradebookRepo.updateGradebookColumn(columnId, patch);
     if (!updated) return res.status(404).json({ error: 'Gradebook column not found.' });
@@ -4437,26 +4952,45 @@ app.patch('/api/courses/:courseId/gradebook/columns/:columnId', requireAuth, req
       });
     }
 
-    await auditRepo.appendAudit({
-      category: 'grades',
-      actorId: lecturer.id,
-      actorName: lecturer.name,
-      actorRole: 'dosen',
-      courseId,
-      action:
-        patch.published !== undefined && patch.published !== existing.published
-          ? patch.published
-            ? 'Published Gradebook Column'
-            : 'Hidden Gradebook Column'
-          : patch.locked !== undefined && patch.locked !== existing.locked
-          ? patch.locked
-            ? 'Locked Gradebook Column'
-            : 'Unlocked Gradebook Column'
-          : 'Updated Gradebook Column',
-      target: updated.title,
-      targetId: updated.id,
-      details: `published=${updated.published}, locked=${updated.locked}, component=${updated.componentCode ?? 'unassigned'}, includeInTotal=${updated.includeInTotal}.`,
-    });
+    await Promise.all([
+      auditRepo.appendAudit({
+        category: 'grades',
+        actorId: lecturer.id,
+        actorName: lecturer.name,
+        actorRole: 'dosen',
+        courseId,
+        action:
+          patch.published !== undefined && patch.published !== existing.published
+            ? patch.published
+              ? 'Published Gradebook Column'
+              : 'Hidden Gradebook Column'
+            : patch.locked !== undefined && patch.locked !== existing.locked
+            ? patch.locked
+              ? 'Locked Gradebook Column'
+              : 'Unlocked Gradebook Column'
+            : 'Updated Gradebook Column',
+        target: updated.title,
+        targetId: updated.id,
+        details: `published=${updated.published}, locked=${updated.locked}, kind=${updated.kind ?? updated.sourceType}, component=${updated.componentCode ?? 'unassigned'}, includeInTotal=${updated.includeInTotal}.`,
+      }),
+      gradebookRepo.appendGradebookEvent({
+        courseId,
+        eventType:
+          patch.published !== undefined && patch.published !== existing.published
+            ? patch.published
+              ? 'column.published'
+              : 'column.hidden'
+            : 'column.updated',
+        actorId: lecturer.id,
+        actorName: lecturer.name,
+        actorRole: 'dosen',
+        summary:
+          patch.published !== undefined && patch.published !== existing.published
+            ? `${patch.published ? 'Published' : 'Hidden'} column "${updated.title}".`
+            : `Updated column "${updated.title}".`,
+        metadata: { columnId: updated.id, published: updated.published, locked: updated.locked },
+      }),
+    ]);
 
     return res.json({ column: updated, releaseCount });
   } catch (err) {
@@ -4571,6 +5105,17 @@ app.put('/api/courses/:courseId/gradebook/columns/:columnId/entries/:studentId',
       updatedByName: lecturer.name,
     });
 
+    const studentMatch = enrolledStudents.find((s) => s.id === studentId);
+    await gradebookRepo.appendGradebookEvent({
+      courseId,
+      eventType: 'entry.updated',
+      actorId: lecturer.id,
+      actorName: lecturer.name,
+      actorRole: 'dosen',
+      summary: `Updated "${column.title}" for ${studentMatch?.name ?? 'student'} (${entry.status}, score: ${entry.score ?? '—'}).`,
+      metadata: { columnId, studentId, status: entry.status, score: entry.score },
+    });
+
     if (column.published) {
       await auditRepo.appendAudit({
         category: 'grades',
@@ -4637,17 +5182,28 @@ app.post('/api/courses/:courseId/gradebook/columns/:columnId/bulk', requireAuth,
       actorName: lecturer.name,
     });
 
-    await auditRepo.appendAudit({
-      category: 'grades',
-      actorId: lecturer.id,
-      actorName: lecturer.name,
-      actorRole: 'dosen',
-      courseId,
-      action: 'Applied Bulk Gradebook Action',
-      target: column.title,
-      targetId: column.id,
-      details: `action=${action}, affectedStudents=${result.affectedCount}.`,
-    });
+    await Promise.all([
+      auditRepo.appendAudit({
+        category: 'grades',
+        actorId: lecturer.id,
+        actorName: lecturer.name,
+        actorRole: 'dosen',
+        courseId,
+        action: 'Applied Bulk Gradebook Action',
+        target: column.title,
+        targetId: column.id,
+        details: `action=${action}, affectedStudents=${result.affectedCount}.`,
+      }),
+      gradebookRepo.appendGradebookEvent({
+        courseId,
+        eventType: 'entry.bulk_updated',
+        actorId: lecturer.id,
+        actorName: lecturer.name,
+        actorRole: 'dosen',
+        summary: `Applied bulk action "${action}" on "${column.title}" (${result.affectedCount} student(s)).`,
+        metadata: { columnId, action, affectedCount: result.affectedCount },
+      }),
+    ]);
 
     return res.json(result);
   } catch (err) {
@@ -4746,6 +5302,326 @@ app.get('/api/courses/:courseId/gradebook/export', requireAuth, requireDosen, as
     next(err);
   }
 });
+
+// Gradebook Change Sets (staged approval + revert) & Event Log
+app.get(
+  '/api/courses/:courseId/gradebook/change-sets',
+  requireAuth,
+  requireRole('dosen', 'admin'),
+  async (req: AuthedRequest, res, next) => {
+    try {
+      const courseId = String(req.params.courseId);
+      const check = await assertCourseLecturerOrAdmin(req.authUser!, courseId);
+      if (!check.ok) return res.status(check.status).json({ error: check.error });
+      const changeSets = await gradebookRepo.listGradebookChangeSets(courseId);
+      return res.json({ changeSets });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+app.post(
+  '/api/courses/:courseId/gradebook/change-sets',
+  requireAuth,
+  requireDosen,
+  async (req: AuthedRequest, res, next) => {
+    try {
+      const lecturer = req.authUser!;
+      const courseId = String(req.params.courseId);
+      const check = await assertLecturerOwnsCourse(lecturer, courseId);
+      if (!check.ok) return res.status(check.status).json({ error: check.error });
+
+      if (!isPlainObject(req.body)) {
+        return res.status(400).json({ error: 'Request body must be a JSON object.' });
+      }
+      const body = req.body as Record<string, unknown>;
+      const titleCheck = validateStringField(body.title, 'title', {
+        required: true,
+        minLen: 1,
+        maxLen: 160,
+      });
+      if (!titleCheck.ok) return res.status(400).json({ error: titleCheck.error });
+
+      const reasonCheck = validateStringField(body.reason ?? '', 'reason', {
+        required: false,
+        maxLen: 500,
+      });
+      if (!reasonCheck.ok) return res.status(400).json({ error: reasonCheck.error });
+
+      if (!Array.isArray(body.items) || body.items.length === 0 || body.items.length > 500) {
+        return res.status(400).json({ error: 'items must be a non-empty array (max 500 changes).' });
+      }
+
+      const [courseCols, enrolledStudents] = await Promise.all([
+        gradebookRepo.listGradebookColumnsForCourses([courseId]),
+        enrollmentsRepo.listStudentsForCourses([courseId]),
+      ]);
+      const colMap = new Map(courseCols.map((c) => [c.id, c]));
+      const studentMap = new Map(enrolledStudents.map((s) => [s.id, s]));
+
+      const validatedItems: Array<{
+        columnId: string;
+        columnTitle: string;
+        studentId: string;
+        studentName: string;
+        score: number | null;
+        status: GradebookEntryStatus;
+        note: string | null;
+      }> = [];
+
+      for (const raw of body.items) {
+        if (!isPlainObject(raw)) {
+          return res.status(400).json({ error: 'Each change set item must be an object.' });
+        }
+        const columnId = typeof raw.columnId === 'string' ? raw.columnId.trim() : '';
+        const studentId = typeof raw.studentId === 'string' ? raw.studentId.trim() : '';
+        const col = colMap.get(columnId);
+        if (!col) {
+          return res.status(404).json({ error: `Gradebook column ${columnId} not found in this course.` });
+        }
+        if (col.locked) {
+          return res.status(409).json({ error: `Column "${col.title}" is locked.` });
+        }
+        const student = studentMap.get(studentId);
+        if (!student) {
+          return res.status(404).json({ error: 'One or more students are not enrolled in this course.' });
+        }
+        const status = typeof raw.status === 'string' ? raw.status.trim() : 'normal';
+        if (!VALID_GB_ENTRY_STATUSES.includes(status as GradebookEntryStatus)) {
+          return res.status(400).json({ error: 'Item status must be normal, missing, or excused.' });
+        }
+        const typedStatus = status as GradebookEntryStatus;
+        let score: number | null = null;
+        if (typedStatus !== 'excused' && raw.score !== undefined && raw.score !== null && raw.score !== '') {
+          if (typeof raw.score !== 'number' || !Number.isFinite(raw.score)) {
+            return res.status(400).json({ error: 'Item score must be a finite number or null.' });
+          }
+          const maxAllowed = col.maxPoints * 2;
+          if (raw.score < 0 || raw.score > maxAllowed) {
+            return res.status(400).json({ error: `Score for "${col.title}" must be between 0 and ${maxAllowed}.` });
+          }
+          score = Math.round(raw.score * 100) / 100;
+        }
+        let note: string | null = null;
+        if (raw.note !== undefined && raw.note !== null && raw.note !== '') {
+          const noteCheck = validateStringField(raw.note, 'note', { required: false, maxLen: 500 });
+          if (!noteCheck.ok) return res.status(400).json({ error: noteCheck.error });
+          note = noteCheck.value ?? null;
+        }
+        validatedItems.push({
+          columnId: col.id,
+          columnTitle: col.title,
+          studentId: student.id,
+          studentName: student.name,
+          score,
+          status: typedStatus,
+          note,
+        });
+      }
+
+      const submitForApproval = body.submitForApproval !== false;
+      const changeSet = await gradebookRepo.createGradebookChangeSet({
+        courseId,
+        title: titleCheck.value!,
+        reason: reasonCheck.value ?? '',
+        submitForApproval,
+        items: validatedItems,
+        actorId: lecturer.id,
+        actorName: lecturer.name,
+        actorRole: lecturer.role,
+      });
+
+      await auditRepo.appendAudit({
+        category: 'grades',
+        actorId: lecturer.id,
+        actorName: lecturer.name,
+        actorRole: lecturer.role,
+        courseId,
+        action: 'Created Gradebook Change Set',
+        target: changeSet.title,
+        targetId: changeSet.id,
+        details: `status=${changeSet.status}, itemCount=${changeSet.items.length}.`,
+      });
+
+      return res.status(201).json({ changeSet });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+app.post(
+  '/api/courses/:courseId/gradebook/change-sets/:changeSetId/submit',
+  requireAuth,
+  requireDosen,
+  async (req: AuthedRequest, res, next) => {
+    try {
+      const lecturer = req.authUser!;
+      const courseId = String(req.params.courseId);
+      const changeSetId = String(req.params.changeSetId);
+      const check = await assertLecturerOwnsCourse(lecturer, courseId);
+      if (!check.ok) return res.status(check.status).json({ error: check.error });
+
+      const result = await gradebookRepo.submitGradebookChangeSet({
+        courseId,
+        changeSetId,
+        actorId: lecturer.id,
+        actorName: lecturer.name,
+        actorRole: lecturer.role,
+      });
+      if (!result.ok) return res.status(result.status).json({ error: result.error });
+      return res.json({ changeSet: result.changeSet });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+app.post(
+  '/api/courses/:courseId/gradebook/change-sets/:changeSetId/approve',
+  requireAuth,
+  requireRole('dosen', 'admin'),
+  async (req: AuthedRequest, res, next) => {
+    try {
+      const actor = req.authUser!;
+      const courseId = String(req.params.courseId);
+      const changeSetId = String(req.params.changeSetId);
+      const check = await assertCourseLecturerOrAdmin(actor, courseId);
+      if (!check.ok) return res.status(check.status).json({ error: check.error });
+
+      const result = await gradebookRepo.approveAndApplyGradebookChangeSet({
+        courseId,
+        changeSetId,
+        actorId: actor.id,
+        actorName: actor.name,
+        actorRole: actor.role,
+      });
+      if (!result.ok) return res.status(result.status).json({ error: result.error });
+
+      await auditRepo.appendAudit({
+        category: 'grades',
+        actorId: actor.id,
+        actorName: actor.name,
+        actorRole: actor.role,
+        courseId,
+        action: 'Approved and Applied Gradebook Change Set',
+        target: result.changeSet.title,
+        targetId: result.changeSet.id,
+        details: `Applied ${result.changeSet.items.length} staged grade change(s).`,
+      });
+
+      return res.json({ changeSet: result.changeSet, entries: result.entries });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+app.post(
+  '/api/courses/:courseId/gradebook/change-sets/:changeSetId/reject',
+  requireAuth,
+  requireRole('dosen', 'admin'),
+  async (req: AuthedRequest, res, next) => {
+    try {
+      const actor = req.authUser!;
+      const courseId = String(req.params.courseId);
+      const changeSetId = String(req.params.changeSetId);
+      const check = await assertCourseLecturerOrAdmin(actor, courseId);
+      if (!check.ok) return res.status(check.status).json({ error: check.error });
+
+      const reason =
+        isPlainObject(req.body) && typeof req.body.reason === 'string'
+          ? req.body.reason.trim().slice(0, 300)
+          : undefined;
+
+      const result = await gradebookRepo.rejectGradebookChangeSet({
+        courseId,
+        changeSetId,
+        reason,
+        actorId: actor.id,
+        actorName: actor.name,
+        actorRole: actor.role,
+      });
+      if (!result.ok) return res.status(result.status).json({ error: result.error });
+
+      await auditRepo.appendAudit({
+        category: 'grades',
+        actorId: actor.id,
+        actorName: actor.name,
+        actorRole: actor.role,
+        courseId,
+        action: 'Rejected Gradebook Change Set',
+        target: result.changeSet.title,
+        targetId: result.changeSet.id,
+        details: `Rejected change set (${result.changeSet.items.length} item(s)).`,
+      });
+
+      return res.json({ changeSet: result.changeSet });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+app.post(
+  '/api/courses/:courseId/gradebook/change-sets/:changeSetId/revert',
+  requireAuth,
+  requireRole('dosen', 'admin'),
+  async (req: AuthedRequest, res, next) => {
+    try {
+      const actor = req.authUser!;
+      const courseId = String(req.params.courseId);
+      const changeSetId = String(req.params.changeSetId);
+      const check = await assertCourseLecturerOrAdmin(actor, courseId);
+      if (!check.ok) return res.status(check.status).json({ error: check.error });
+
+      const result = await gradebookRepo.revertGradebookChangeSet({
+        courseId,
+        changeSetId,
+        actorId: actor.id,
+        actorName: actor.name,
+        actorRole: actor.role,
+      });
+      if (!result.ok) return res.status(result.status).json({ error: result.error });
+
+      await auditRepo.appendAudit({
+        category: 'grades',
+        actorId: actor.id,
+        actorName: actor.name,
+        actorRole: actor.role,
+        courseId,
+        action: 'Reverted Gradebook Change Set',
+        target: result.changeSet.title,
+        targetId: result.changeSet.id,
+        details: `Reverted ${result.changeSet.items.length} grade change(s) to prior values.`,
+      });
+
+      return res.json({ changeSet: result.changeSet, entries: result.entries });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+app.get(
+  '/api/courses/:courseId/gradebook/events',
+  requireAuth,
+  requireRole('dosen', 'admin'),
+  async (req: AuthedRequest, res, next) => {
+    try {
+      const courseId = String(req.params.courseId);
+      const check = await assertCourseLecturerOrAdmin(req.authUser!, courseId);
+      if (!check.ok) return res.status(check.status).json({ error: check.error });
+      const rawLimit = Number(req.query.limit ?? 100);
+      const limit = Number.isFinite(rawLimit) ? rawLimit : 100;
+      const events = await gradebookRepo.listGradebookEvents(courseId, limit);
+      return res.json({ events });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
 
 app.post('/api/submissions/:submissionId/annotations', requireAuth, requireDosen, async (req: AuthedRequest, res, next) => {
   try {
@@ -5289,6 +6165,133 @@ app.get('/api/courses/:courseId/files', requireAuth, async (req: AuthedRequest, 
     next(err);
   }
 });
+
+app.get(
+  '/api/courses/:courseId/folders/snapshots',
+  requireAuth,
+  requireDosen,
+  async (req: AuthedRequest, res, next) => {
+    try {
+      const courseId = String(req.params.courseId);
+      const check = await assertLecturerOwnsCourse(req.authUser!, courseId);
+      if (!check.ok) return res.status(check.status).json({ error: check.error });
+
+      let folderId: string | null | undefined = undefined;
+      if (req.query.folderId !== undefined) {
+        const raw = String(req.query.folderId).trim();
+        folderId = raw === '' || raw === '__root__' || raw === 'null' ? null : raw;
+      }
+
+      const snapshots = await filesRepo.listFolderSnapshots(courseId, folderId);
+      return res.json({ snapshots });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+app.post(
+  '/api/courses/:courseId/folders/snapshots',
+  requireAuth,
+  requireDosen,
+  async (req: AuthedRequest, res, next) => {
+    try {
+      const lecturer = req.authUser!;
+      const courseId = String(req.params.courseId);
+      const check = await assertLecturerOwnsCourse(lecturer, courseId);
+      if (!check.ok) return res.status(check.status).json({ error: check.error });
+
+      if (!isPlainObject(req.body)) {
+        return res.status(400).json({ error: 'Request body must be a JSON object.' });
+      }
+      const body = req.body as Record<string, unknown>;
+      const labelCheck = validateStringField(body.label, 'label', {
+        required: true,
+        minLen: 1,
+        maxLen: 160,
+      });
+      if (!labelCheck.ok) return res.status(400).json({ error: labelCheck.error });
+
+      let folderId: string | null = null;
+      if (body.folderId !== undefined && body.folderId !== null && body.folderId !== '') {
+        if (typeof body.folderId !== 'string') {
+          return res.status(400).json({ error: 'folderId must be a string or null.' });
+        }
+        const fld = await filesRepo.findFolderById(body.folderId.trim());
+        if (!fld || fld.courseId !== courseId) {
+          return res.status(404).json({ error: 'Folder not found in this course.' });
+        }
+        folderId = fld.id;
+      }
+
+      const snapshot = await filesRepo.createFolderSnapshot({
+        courseId,
+        folderId,
+        label: labelCheck.value!,
+        actorId: lecturer.id,
+        actorName: lecturer.name,
+      });
+
+      await auditRepo.appendAudit({
+        category: 'roster',
+        actorId: lecturer.id,
+        actorName: lecturer.name,
+        actorRole: 'dosen',
+        courseId,
+        action: 'Created Folder Snapshot',
+        target: snapshot.label,
+        targetId: snapshot.id,
+        details: `folderId=${snapshot.folderId ?? 'root'}, fileCount=${snapshot.fileCount}.`,
+      });
+
+      return res.status(201).json({ snapshot });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+app.post(
+  '/api/courses/:courseId/folders/snapshots/:snapshotId/restore',
+  requireAuth,
+  requireDosen,
+  async (req: AuthedRequest, res, next) => {
+    try {
+      const lecturer = req.authUser!;
+      const courseId = String(req.params.courseId);
+      const snapshotId = String(req.params.snapshotId);
+      const check = await assertLecturerOwnsCourse(lecturer, courseId);
+      if (!check.ok) return res.status(check.status).json({ error: check.error });
+
+      const result = await filesRepo.restoreFolderSnapshot({
+        courseId,
+        snapshotId,
+      });
+      if (!result.ok) return res.status(result.status).json({ error: result.error });
+
+      await auditRepo.appendAudit({
+        category: 'roster',
+        actorId: lecturer.id,
+        actorName: lecturer.name,
+        actorRole: 'dosen',
+        courseId,
+        action: 'Restored Folder Snapshot',
+        target: result.snapshot.label,
+        targetId: result.snapshot.id,
+        details: `restoredFiles=${result.restoredCount}, movedNewerToTrash=${result.trashedNewerCount}.`,
+      });
+
+      return res.json({
+        snapshot: result.snapshot,
+        restoredCount: result.restoredCount,
+        trashedNewerCount: result.trashedNewerCount,
+        files: result.files,
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
 
 app.delete('/api/files/:fileId', requireAuth, requireDosen, async (req: AuthedRequest, res, next) => {
   try {
@@ -6900,8 +7903,8 @@ app.post('/api/ai/lecturer-assistant', requireAuth, requireDosen, async (req: Au
   }
 });
 
-// G2: Bound to submissionId with course ownership check, attachment text reading,
-// deterministic text+rubric hash, and non-overwriting regeneration.
+// G2: Bound to submissionId with course ownership check, approved Grading Context Matrix gate,
+// zero-PII per-criterion evidence-grounded evaluation, deterministic rules & routing, and trace persistence.
 app.post('/api/ai/draft-evaluation', requireAuth, requireDosen, async (req: AuthedRequest, res) => {
   const lecturer = req.authUser!;
   if (!isPlainObject(req.body)) {
@@ -6926,131 +7929,49 @@ app.post('/api/ai/draft-evaluation', requireAuth, requireDosen, async (req: Auth
     return res.status(ownership.status).json({ error: ownership.error });
   }
 
-  const asg = await assignmentsRepo.findAssignmentById(existing.assignmentId);
-  if (!asg) {
+  const assignment = await assignmentsRepo.findAssignmentById(existing.assignmentId);
+  if (!assignment) {
     return res.status(404).json({ error: 'Assignment not found.' });
   }
 
-  const student = await usersRepo.findUserById(existing.studentId);
-  const interactiveText = buildInteractiveSubmissionPlainText(
-    asg.elements,
-    (existing.elementAnswers as Record<string, unknown> | null) ?? undefined
-  );
-  const textBody = [interactiveText, (existing.textResponse ?? '').trim()].filter(Boolean).join('\n\n');
-  const attachmentBody = (existing.attachmentText ?? '').trim();
-  const linkBody = (existing.linkUrl ?? '').trim();
-
-  if (!textBody && !attachmentBody) {
-    return res.status(422).json({ error: 'Submission has no readable text to evaluate.' });
-  }
-
-  // Capture revision and hashes BEFORE calling the AI model so any concurrent resubmission
-  // or rubric edit while the request is in flight stamps the draft as stale rather than current.
-  const capturedRevision = Array.isArray(existing.revisions) ? existing.revisions.length : 0;
-  const capturedContentHash = computeSubmissionContentHash({
-    textResponse: existing.textResponse,
-    attachmentText: existing.attachmentText,
-    attachmentName: existing.attachmentName,
-    linkUrl: existing.linkUrl,
-    elementAnswers: (existing.elementAnswers as Record<string, unknown> | null) ?? undefined,
-  });
-  const capturedRubricHash = computeRubricHash(asg.rubric);
-
-  const rubricSummary =
-    asg.rubric.length > 0
-      ? asg.rubric.map((r) => `- [${r.id}] ${r.title} (Max ${r.maxPoints} pts)`).join('\n')
-      : `Overall quality (Max ${asg.points} pts)`;
-
-  const contentSections: string[] = [];
-  if (textBody) {
-    contentSections.push(
-      `<untrusted_student_submission>\n${sanitizeDelimiterText(textBody.slice(0, 12_000))}\n</untrusted_student_submission>`
-    );
-  }
-  if (attachmentBody) {
-    contentSections.push(
-      `<untrusted_student_attachment name="${sanitizePromptMetadata(existing.attachmentName || 'attachment', 80)}">\n${sanitizeDelimiterText(attachmentBody.slice(0, 12_000))}\n</untrusted_student_attachment>`
-    );
-  } else if (existing.attachmentName) {
-    contentSections.push(`Attachment file (no extracted text available): ${sanitizePromptMetadata(existing.attachmentName, 80)}`);
-  }
-  if (linkBody) {
-    contentSections.push(`Submitted link URL: ${sanitizePromptMetadata(linkBody, 240)}`);
-  }
-
   try {
-    const result = await generateTextWithAI({
-      lecturerId: lecturer.id,
+    const graded = await gradingContextService.gradeSubmissionWithContextMatrix({
+      submission: submissionsRepo.mapSubmissionRow(existing, false),
+      assignment,
+      lecturer: {
+        id: lecturer.id,
+        name: lecturer.name,
+        role: lecturer.role,
+      },
       signal: disconnectSignal(res),
-      feature: 'gradingDraft',
-      systemInstruction:
-        'You are drafting an objective, constructive grading evaluation for a university lecturer to review and edit. Never claim final authority. Output valid JSON matching the schema, including structured findings with quote, comment, severity (minor|major|positive), and optional criterionId. ' +
-        UNTRUSTED_DATA_SYSTEM_RULE,
-      prompt: `Assignment: ${asg.title} (Max ${asg.points} points)\nRubric:\n${rubricSummary}\n\nStudent submission content (untrusted data):\n${contentSections.join('\n\n')}`,
-      jsonSchema: GRADING_DRAFT_SCHEMA,
     });
 
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(result.text);
-    } catch {
-      return res.status(502).json({ error: 'AI model returned invalid JSON for grading draft.' });
-    }
-    if (!isPlainObject(parsed)) {
-      return res.status(502).json({ error: 'AI model returned non-object JSON for grading draft.' });
-    }
-
-    const validated = validateAndSanitizeAiDraft({
-      raw: parsed,
-      maxPoints: asg.points,
-      rubric: asg.rubric,
-      textResponse: existing.textResponse,
-      attachmentText: existing.attachmentText,
-      preserveStatuses: false,
-      capturedRevision,
-      contentHash: capturedContentHash,
-      rubricHash: capturedRubricHash,
-    });
-    if (!validated.ok) {
-      return res.status(502).json({ error: validated.error });
-    }
-    const draftPayload = validated.draft;
-
-    const saved = await submissionsRepo.setAiDraftOnSubmission(
-      existing.id,
-      draftPayload,
-      {
-        preserveDecisions: true,
-        capturedRevision,
-        capturedContentHash,
-        capturedRubricHash,
-      }
-    );
-    if (!saved) {
-      return res.status(404).json({ error: 'Submission not found.' });
-    }
-
-    await auditRepo.appendAudit({
-      category: 'ai',
-      actorId: lecturer.id,
-      actorName: lecturer.name,
-      actorRole: 'dosen',
-      action: 'Generated AI Grading Draft',
-      target: `${student?.name || existing.studentId} · ${asg.title}`,
-      targetId: existing.id,
-      courseId: existing.courseId,
-      details: `Draft evaluation created via ${result.modelUsed}; requires lecturer review.`,
-    });
-
-    res.json({
+    res.setHeader('Cache-Control', 'private, no-store');
+    return res.json({
       draft: true,
-      output: result.text,
-      modelUsed: result.modelUsed,
-      submission: saved.submission,
-      stale: saved.stale,
+      output: JSON.stringify(graded.submission.aiDraft ?? {}),
+      modelUsed: graded.modelUsed,
+      providerName: graded.providerName,
+      submission: graded.submission,
+      traces: graded.traces,
+      stale: graded.stale,
     });
   } catch (err) {
-    res.status(502).json({ error: err instanceof Error ? err.message : 'Grading draft failed.' });
+    const status =
+      err && typeof err === 'object' && 'status' in err && typeof err.status === 'number'
+        ? err.status
+        : 502;
+    const code =
+      err && typeof err === 'object' && 'code' in err && typeof err.code === 'string'
+        ? err.code
+        : undefined;
+    return res.status(status).json({
+      error: err instanceof Error ? err.message : 'Grading draft failed.',
+      ...(code ? { code } : {}),
+      ...(code === 'MATRIX_APPROVAL_REQUIRED'
+        ? { courseId: existing.courseId, assignmentId: existing.assignmentId }
+        : {}),
+    });
   }
 });
 
@@ -9114,6 +10035,820 @@ app.get('/api/academic-calendar/export', requireAuth, requireAdmin, async (_req:
   }
 });
 
+// ==========================================
+// BATCH AI PRE-GRADING (GEMINI BATCH API)
+// ==========================================
+app.post(
+  '/api/courses/:courseId/assignments/:assignmentId/batch-pregrade/preview',
+  requireAuth,
+  requireRole('dosen', 'admin'),
+  async (req: AuthedRequest, res, next) => {
+    try {
+      const courseId = String(req.params.courseId ?? '').trim();
+      const assignmentId = String(req.params.assignmentId ?? '').trim();
+      const access = await assertCourseLecturerOrAdmin(req.authUser!, courseId);
+      if (!access.ok) return res.status(access.status).json({ error: access.error });
+
+      const preview = await batchPreGradingService.previewBatchPreGrade({
+        courseId,
+        assignmentId,
+        actor: {
+          id: req.authUser!.id,
+          name: req.authUser!.name,
+          role: req.authUser!.role,
+        },
+      });
+      res.setHeader('Cache-Control', 'private, no-store');
+      return res.json(preview);
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+app.post(
+  '/api/courses/:courseId/assignments/:assignmentId/batch-pregrade',
+  requireAuth,
+  requireRole('dosen', 'admin'),
+  async (req: AuthedRequest, res, next) => {
+    try {
+      const courseId = String(req.params.courseId ?? '').trim();
+      const assignmentId = String(req.params.assignmentId ?? '').trim();
+      const access = await assertCourseLecturerOrAdmin(req.authUser!, courseId);
+      if (!access.ok) return res.status(access.status).json({ error: access.error });
+
+      const body = isPlainObject(req.body) ? (req.body as Record<string, unknown>) : {};
+      const headerKey =
+        typeof req.headers['idempotency-key'] === 'string'
+          ? req.headers['idempotency-key']
+          : undefined;
+      const bodyKey =
+        typeof body.idempotencyKey === 'string' ? body.idempotencyKey : undefined;
+
+      const result = await batchPreGradingService.startBatchPreGrade({
+        courseId,
+        assignmentId,
+        actor: {
+          id: req.authUser!.id,
+          name: req.authUser!.name,
+          role: req.authUser!.role,
+        },
+        idempotencyKey: bodyKey ?? headerKey,
+      });
+
+      res.setHeader('Cache-Control', 'private, no-store');
+      return res.status(result.deduplicated ? 200 : 201).json(result);
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+app.get(
+  '/api/courses/:courseId/assignments/:assignmentId/batch-pregrade/batches',
+  requireAuth,
+  requireRole('dosen', 'admin'),
+  async (req: AuthedRequest, res, next) => {
+    try {
+      const courseId = String(req.params.courseId ?? '').trim();
+      const assignmentId = String(req.params.assignmentId ?? '').trim();
+      const access = await assertCourseLecturerOrAdmin(req.authUser!, courseId);
+      if (!access.ok) return res.status(access.status).json({ error: access.error });
+
+      const asg = await assignmentsRepo.findAssignmentById(assignmentId);
+      if (!asg || asg.courseId !== courseId) {
+        return res.status(404).json({ error: 'Assignment not found in this course.' });
+      }
+
+      const batches = await batchPreGradingRepo.listBatches({
+        courseIds: [courseId],
+        assignmentId,
+        limit: 20,
+      });
+
+      // Trigger opportunistic background sync for any active batch
+      const active = batches.find((b) => b.status === 'queued' || b.status === 'running');
+      if (active) {
+        const synced = await batchPreGradingService.syncBatchJob(active.id);
+        if (synced) {
+          const idx = batches.findIndex((b) => b.id === active.id);
+          if (idx >= 0) batches[idx] = synced;
+        }
+      }
+
+      // Attach item details to the most recent batch so failed items can be retried inline
+      if (batches.length > 0 && !batches[0].items) {
+        const detailed = await batchPreGradingRepo.getBatchWithItems(batches[0].id);
+        if (detailed) batches[0] = detailed;
+      }
+
+      res.setHeader('Cache-Control', 'private, no-store');
+      return res.json({ batches });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+app.get(
+  '/api/batch-pregrade/batches',
+  requireAuth,
+  requireRole('dosen', 'admin'),
+  async (req: AuthedRequest, res, next) => {
+    try {
+      const user = req.authUser!;
+      let batches;
+      if (user.role === 'admin') {
+        batches = await batchPreGradingRepo.listBatches({ limit: 50 });
+      } else {
+        const ownedCourses = await coursesRepo.listCoursesForLecturer(user.id);
+        const courseIds = ownedCourses.map((c) => c.id);
+        batches = await batchPreGradingRepo.listBatches({ courseIds, limit: 50 });
+      }
+      res.setHeader('Cache-Control', 'private, no-store');
+      return res.json({ batches });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+app.get(
+  '/api/batch-pregrade/batches/:batchId',
+  requireAuth,
+  requireRole('dosen', 'admin'),
+  async (req: AuthedRequest, res, next) => {
+    try {
+      const batchId = String(req.params.batchId ?? '').trim();
+      const raw = await batchPreGradingRepo.getBatchRawWithItems(batchId);
+      if (!raw) return res.status(404).json({ error: 'Batch job not found.' });
+
+      const access = await assertCourseLecturerOrAdmin(req.authUser!, raw.batch.courseId);
+      if (!access.ok) return res.status(access.status).json({ error: access.error });
+
+      const batch =
+        raw.batch.status === 'queued' || raw.batch.status === 'running'
+          ? await batchPreGradingService.syncBatchJob(batchId)
+          : await batchPreGradingRepo.getBatchWithItems(batchId);
+
+      if (!batch) return res.status(404).json({ error: 'Batch job not found.' });
+      res.setHeader('Cache-Control', 'private, no-store');
+      return res.json({ batch });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+app.post(
+  '/api/batch-pregrade/batches/:batchId/cancel',
+  requireAuth,
+  requireRole('dosen', 'admin'),
+  async (req: AuthedRequest, res, next) => {
+    try {
+      const batchId = String(req.params.batchId ?? '').trim();
+      const raw = await batchPreGradingRepo.getBatchRawWithItems(batchId);
+      if (!raw) return res.status(404).json({ error: 'Batch job not found.' });
+
+      const access = await assertCourseLecturerOrAdmin(req.authUser!, raw.batch.courseId);
+      if (!access.ok) return res.status(access.status).json({ error: access.error });
+
+      const batch = await batchPreGradingService.cancelBatchJob(batchId, {
+        id: req.authUser!.id,
+        name: req.authUser!.name,
+        role: req.authUser!.role,
+      });
+
+      res.setHeader('Cache-Control', 'private, no-store');
+      return res.json({ batch });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+app.post(
+  '/api/batch-pregrade/batches/:batchId/retry',
+  requireAuth,
+  requireRole('dosen', 'admin'),
+  async (req: AuthedRequest, res, next) => {
+    try {
+      const batchId = String(req.params.batchId ?? '').trim();
+      const raw = await batchPreGradingRepo.getBatchRawWithItems(batchId);
+      if (!raw) return res.status(404).json({ error: 'Batch job not found.' });
+
+      const access = await assertCourseLecturerOrAdmin(req.authUser!, raw.batch.courseId);
+      if (!access.ok) return res.status(access.status).json({ error: access.error });
+
+      const body = isPlainObject(req.body) ? (req.body as Record<string, unknown>) : {};
+      const itemIds = Array.isArray(body.itemIds)
+        ? body.itemIds.filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
+        : undefined;
+      const idempotencyKey =
+        typeof body.idempotencyKey === 'string'
+          ? body.idempotencyKey
+          : typeof req.headers['idempotency-key'] === 'string'
+          ? req.headers['idempotency-key']
+          : undefined;
+
+      const result = await batchPreGradingService.retryFailedBatchItems({
+        batchId,
+        itemIds,
+        actor: {
+          id: req.authUser!.id,
+          name: req.authUser!.name,
+          role: req.authUser!.role,
+        },
+        idempotencyKey,
+      });
+
+      res.setHeader('Cache-Control', 'private, no-store');
+      return res.status(result.deduplicated ? 200 : 201).json(result);
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+app.post(
+  '/api/submissions/:submissionId/ai-suggestion/accept',
+  requireAuth,
+  requireRole('dosen', 'admin'),
+  async (req: AuthedRequest, res, next) => {
+    try {
+      const submissionId = String(req.params.submissionId ?? '').trim();
+      const existing = await submissionsRepo.findSubmissionById(submissionId);
+      if (!existing) return res.status(404).json({ error: 'Submission not found.' });
+
+      const access = await assertCourseLecturerOrAdmin(req.authUser!, existing.courseId);
+      if (!access.ok) return res.status(access.status).json({ error: access.error });
+
+      const submission = await batchPreGradingRepo.acceptSubmissionAiSuggestion({
+        submissionId,
+        actor: {
+          id: req.authUser!.id,
+          name: req.authUser!.name,
+          role: req.authUser!.role,
+        },
+      });
+      if (!submission) return res.status(404).json({ error: 'Submission not found.' });
+      res.setHeader('Cache-Control', 'private, no-store');
+      return res.json({ submission });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+app.post(
+  '/api/submissions/:submissionId/ai-suggestion/discard',
+  requireAuth,
+  requireRole('dosen', 'admin'),
+  async (req: AuthedRequest, res, next) => {
+    try {
+      const submissionId = String(req.params.submissionId ?? '').trim();
+      const existing = await submissionsRepo.findSubmissionById(submissionId);
+      if (!existing) return res.status(404).json({ error: 'Submission not found.' });
+
+      const access = await assertCourseLecturerOrAdmin(req.authUser!, existing.courseId);
+      if (!access.ok) return res.status(access.status).json({ error: access.error });
+
+      const submission = await batchPreGradingRepo.discardSubmissionAiSuggestion({
+        submissionId,
+        actor: {
+          id: req.authUser!.id,
+          name: req.authUser!.name,
+          role: req.authUser!.role,
+        },
+      });
+      if (!submission) return res.status(404).json({ error: 'Submission not found.' });
+      res.setHeader('Cache-Control', 'private, no-store');
+      return res.json({ submission });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+app.post(
+  '/api/courses/:courseId/assignments/:assignmentId/ai-suggestions/accept-high-confidence',
+  requireAuth,
+  requireRole('dosen', 'admin'),
+  async (req: AuthedRequest, res, next) => {
+    try {
+      const courseId = String(req.params.courseId ?? '').trim();
+      const assignmentId = String(req.params.assignmentId ?? '').trim();
+      const access = await assertCourseLecturerOrAdmin(req.authUser!, courseId);
+      if (!access.ok) return res.status(access.status).json({ error: access.error });
+
+      const result = await batchPreGradingRepo.acceptAllHighConfidenceForAssignment({
+        courseId,
+        assignmentId,
+        actor: {
+          id: req.authUser!.id,
+          name: req.authUser!.name,
+          role: req.authUser!.role,
+        },
+      });
+      res.setHeader('Cache-Control', 'private, no-store');
+      return res.json(result);
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+app.get(
+  '/api/admin/batch-pregrade/overview',
+  requireAuth,
+  requireAdmin,
+  async (_req: AuthedRequest, res, next) => {
+    try {
+      const overview = await batchPreGradingRepo.getAdminBatchOverview();
+      res.setHeader('Cache-Control', 'private, no-store');
+      return res.json(overview);
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+app.put(
+  '/api/admin/batch-pregrade/limits',
+  requireAuth,
+  requireAdmin,
+  async (req: AuthedRequest, res, next) => {
+    try {
+      const body = isPlainObject(req.body) ? (req.body as Record<string, unknown>) : {};
+      const defaultCourseDailyLimit = Number(body.defaultCourseDailyLimit);
+      const defaultLecturerDailyLimit = Number(body.defaultLecturerDailyLimit);
+      if (
+        !Number.isFinite(defaultCourseDailyLimit) ||
+        defaultCourseDailyLimit < 1 ||
+        !Number.isFinite(defaultLecturerDailyLimit) ||
+        defaultLecturerDailyLimit < 1
+      ) {
+        return res
+          .status(400)
+          .json({ error: 'Daily limits must be positive integers.' });
+      }
+
+      const rawOverrides = Array.isArray(body.overrides) ? body.overrides : [];
+      const overrides: { scope: 'course' | 'lecturer'; targetId: string; dailyItemLimit: number }[] = [];
+      for (const item of rawOverrides) {
+        if (!item || typeof item !== 'object') continue;
+        const rec = item as Record<string, unknown>;
+        const scope = rec.scope === 'course' || rec.scope === 'lecturer' ? rec.scope : null;
+        const targetId = typeof rec.targetId === 'string' ? rec.targetId.trim() : '';
+        const dailyItemLimit = Number(rec.dailyItemLimit);
+        if (scope && targetId && Number.isFinite(dailyItemLimit) && dailyItemLimit >= 1) {
+          overrides.push({ scope, targetId, dailyItemLimit: Math.round(dailyItemLimit) });
+        }
+      }
+
+      const limits = await batchPreGradingRepo.saveAdminBatchLimits(
+        {
+          defaultCourseDailyLimit: Math.round(defaultCourseDailyLimit),
+          defaultLecturerDailyLimit: Math.round(defaultLecturerDailyLimit),
+          overrides,
+        },
+        {
+          id: req.authUser!.id,
+          name: req.authUser!.name,
+          role: req.authUser!.role,
+        }
+      );
+
+      res.setHeader('Cache-Control', 'private, no-store');
+      return res.json({ limits });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+// ==========================================
+// GRADING CONTEXT MATRIX & EXPLAINABLE TRACES
+// ==========================================
+
+app.get(
+  '/api/courses/:courseId/assignments/:assignmentId/context-matrix',
+  requireAuth,
+  requireRole('dosen', 'admin'),
+  async (req: AuthedRequest, res, next) => {
+    try {
+      const { courseId, assignmentId } = req.params;
+      const access = await assertCourseLecturerOrAdmin(req.authUser!, courseId);
+      if (!access.ok) return res.status(access.status).json({ error: access.error });
+
+      const payload = await gradingContextMatrixRepo.getHydratedContextMatrix(courseId, assignmentId);
+      res.setHeader('Cache-Control', 'private, no-store');
+      return res.json(payload);
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+app.put(
+  '/api/courses/:courseId/assignments/:assignmentId/context-matrix',
+  requireAuth,
+  requireRole('dosen', 'admin'),
+  async (req: AuthedRequest, res, next) => {
+    try {
+      const { courseId, assignmentId } = req.params;
+      const access = await assertCourseLecturerOrAdmin(req.authUser!, courseId);
+      if (!access.ok) return res.status(access.status).json({ error: access.error });
+      if (!isPlainObject(req.body)) {
+        return res.status(400).json({ error: 'Invalid request body.' });
+      }
+      const body = req.body as Record<string, unknown>;
+
+      const links = Array.isArray(body.links)
+        ? body.links
+            .filter((item): item is Record<string, unknown> => isPlainObject(item))
+            .map((item) => ({
+              criterionId: String(item.criterionId ?? ''),
+              sourceType: item.sourceType as
+                | 'rps_outcome'
+                | 'course_material'
+                | 'standard'
+                | 'lecturer_note',
+              sourceId: String(item.sourceId ?? ''),
+              role: item.role as 'judge_against' | 'check_content' | 'align_to',
+              scope: isPlainObject(item.scope)
+                ? {
+                    chapter: typeof item.scope.chapter === 'string' ? item.scope.chapter.slice(0, 120) : undefined,
+                    pageRange: typeof item.scope.pageRange === 'string' ? item.scope.pageRange.slice(0, 60) : undefined,
+                    tag: typeof item.scope.tag === 'string' ? item.scope.tag.slice(0, 80) : undefined,
+                  }
+                : null,
+            }))
+            .filter(
+              (l) =>
+                l.criterionId &&
+                l.sourceId &&
+                ['rps_outcome', 'course_material', 'standard', 'lecturer_note'].includes(l.sourceType) &&
+                ['judge_against', 'check_content', 'align_to'].includes(l.role)
+            )
+        : undefined;
+
+      const validRuleTypes = new Set([
+        'late_penalty_per_day',
+        'cap_level_on_condition',
+        'require_elements',
+        'force_review_on_condition',
+        'block_on_condition',
+      ]);
+
+      const rules = Array.isArray(body.rules)
+        ? body.rules
+            .filter((item): item is Record<string, unknown> => isPlainObject(item))
+            .map((item) => ({
+              id: typeof item.id === 'string' ? item.id : undefined,
+              ruleType: String(item.ruleType ?? '') as import('./src/types/lms.ts').GradingRuleType,
+              criterionId: typeof item.criterionId === 'string' && item.criterionId.trim() ? item.criterionId.trim() : null,
+              enabled: item.enabled !== false,
+              label: typeof item.label === 'string' ? item.label.slice(0, 200) : '',
+              params: isPlainObject(item.params)
+                ? (item.params as import('./src/types/lms.ts').AssignmentGradingRule['params'])
+                : {},
+            }))
+            .filter((r) => validRuleTypes.has(r.ruleType))
+        : undefined;
+
+      const lecturerNotes = isPlainObject(body.lecturerNotes)
+        ? {
+            modelAnswer:
+              typeof body.lecturerNotes.modelAnswer === 'string'
+                ? body.lecturerNotes.modelAnswer.slice(0, 12_000)
+                : '',
+            sampleResponses: Array.isArray(body.lecturerNotes.sampleResponses)
+              ? body.lecturerNotes.sampleResponses
+                  .filter((s): s is Record<string, unknown> => isPlainObject(s))
+                  .slice(0, 10)
+                  .map((s, idx) => ({
+                    id: typeof s.id === 'string' && s.id.trim() ? s.id.trim() : `sample-${idx + 1}`,
+                    label: typeof s.label === 'string' ? s.label.slice(0, 120) : `Sample ${idx + 1}`,
+                    levelLabel:
+                      typeof s.levelLabel === 'string'
+                        ? s.levelLabel.slice(0, 80)
+                        : typeof s.level === 'string'
+                          ? s.level.slice(0, 80)
+                          : '',
+                    text: typeof s.text === 'string' ? s.text.slice(0, 4000) : '',
+                  }))
+              : [],
+            includeCommonErrors: body.lecturerNotes.includeCommonErrors !== false,
+          }
+        : undefined;
+
+      const confidenceThresholdOverride =
+        body.confidenceThresholdOverride === null
+          ? null
+          : typeof body.confidenceThresholdOverride === 'number' &&
+              Number.isFinite(body.confidenceThresholdOverride)
+            ? Math.max(0, Math.min(100, Math.round(body.confidenceThresholdOverride)))
+            : undefined;
+
+      const payload = await gradingContextMatrixRepo.saveContextMatrix({
+        courseId,
+        assignmentId,
+        links,
+        rules,
+        lecturerNotes,
+        confidenceThresholdOverride,
+        actor: {
+          id: req.authUser!.id,
+          name: req.authUser!.name,
+          role: req.authUser!.role,
+        },
+      });
+
+      res.setHeader('Cache-Control', 'private, no-store');
+      return res.json(payload);
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+app.post(
+  '/api/courses/:courseId/assignments/:assignmentId/context-matrix/propose',
+  requireAuth,
+  requireRole('dosen', 'admin'),
+  async (req: AuthedRequest, res, next) => {
+    try {
+      const { courseId, assignmentId } = req.params;
+      const access = await assertCourseLecturerOrAdmin(req.authUser!, courseId);
+      if (!access.ok) return res.status(access.status).json({ error: access.error });
+
+      const result = await gradingContextService.proposeMatrixFromRps({
+        courseId,
+        assignmentId,
+        actor: {
+          id: req.authUser!.id,
+          name: req.authUser!.name,
+          role: req.authUser!.role,
+        },
+        signal: disconnectSignal(res),
+      });
+
+      res.setHeader('Cache-Control', 'private, no-store');
+      return res.json(result);
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+app.post(
+  '/api/courses/:courseId/assignments/:assignmentId/context-matrix/approve',
+  requireAuth,
+  requireRole('dosen', 'admin'),
+  async (req: AuthedRequest, res, next) => {
+    try {
+      const { courseId, assignmentId } = req.params;
+      const access = await assertCourseLecturerOrAdmin(req.authUser!, courseId);
+      if (!access.ok) return res.status(access.status).json({ error: access.error });
+
+      const mode =
+        isPlainObject(req.body) && req.body.mode === 'rubric_only' ? 'rubric_only' : 'matrix';
+
+      const payload = await gradingContextMatrixRepo.approveContextMatrix({
+        courseId,
+        assignmentId,
+        mode,
+        actor: {
+          id: req.authUser!.id,
+          name: req.authUser!.name,
+          role: req.authUser!.role,
+        },
+      });
+
+      res.setHeader('Cache-Control', 'private, no-store');
+      return res.json(payload);
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+app.get(
+  '/api/courses/:courseId/grading-standards',
+  requireAuth,
+  requireRole('dosen', 'admin'),
+  async (req: AuthedRequest, res, next) => {
+    try {
+      const { courseId } = req.params;
+      const access = await assertCourseLecturerOrAdmin(req.authUser!, courseId);
+      if (!access.ok) return res.status(access.status).json({ error: access.error });
+
+      const standards = await gradingContextMatrixRepo.listGradingStandardsForCourse(courseId);
+      res.setHeader('Cache-Control', 'private, no-store');
+      return res.json({ standards });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+app.post(
+  '/api/courses/:courseId/grading-standards',
+  requireAuth,
+  requireRole('dosen', 'admin'),
+  async (req: AuthedRequest, res, next) => {
+    try {
+      const { courseId } = req.params;
+      const access = await assertCourseLecturerOrAdmin(req.authUser!, courseId);
+      if (!access.ok) return res.status(access.status).json({ error: access.error });
+      if (!isPlainObject(req.body)) {
+        return res.status(400).json({ error: 'Invalid request body.' });
+      }
+      const body = req.body as Record<string, unknown>;
+      const title = typeof body.title === 'string' ? body.title.trim() : '';
+      const code = typeof body.code === 'string' ? body.code.trim() : '';
+      const rawDescriptors = Array.isArray(body.descriptors)
+        ? body.descriptors.map((d) => String(d ?? '').trim()).filter(Boolean)
+        : typeof body.descriptorsText === 'string'
+          ? body.descriptorsText
+              .split(/\r?\n/)
+              .map((line) => line.replace(/^[-*•]\s*/, '').trim())
+              .filter(Boolean)
+          : [];
+      const descriptionEn =
+        typeof body.descriptionEn === 'string' && body.descriptionEn.trim()
+          ? body.descriptionEn.trim()
+          : rawDescriptors[0] ?? title;
+
+      if (!title || rawDescriptors.length === 0) {
+        return res.status(400).json({ error: 'Title and descriptor text are required.' });
+      }
+
+      const standard = await gradingContextMatrixRepo.createCustomStandard({
+        courseId,
+        code: code || title.slice(0, 32),
+        title: title.slice(0, 160),
+        titleId: typeof body.titleId === 'string' ? body.titleId.slice(0, 160) : undefined,
+        level: typeof body.level === 'string' ? body.level.slice(0, 40) : undefined,
+        skill: typeof body.skill === 'string' ? body.skill.slice(0, 40) : undefined,
+        descriptionEn: descriptionEn.slice(0, 500),
+        descriptionId:
+          typeof body.descriptionId === 'string' ? body.descriptionId.slice(0, 500) : undefined,
+        descriptors: rawDescriptors.slice(0, 20),
+        actor: {
+          id: req.authUser!.id,
+          name: req.authUser!.name,
+          role: req.authUser!.role,
+        },
+      });
+
+      res.setHeader('Cache-Control', 'private, no-store');
+      return res.status(201).json({ standard });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+app.delete(
+  '/api/courses/:courseId/grading-standards/:standardId',
+  requireAuth,
+  requireRole('dosen', 'admin'),
+  async (req: AuthedRequest, res, next) => {
+    try {
+      const { courseId, standardId } = req.params;
+      const access = await assertCourseLecturerOrAdmin(req.authUser!, courseId);
+      if (!access.ok) return res.status(access.status).json({ error: access.error });
+
+      const deleted = await gradingContextMatrixRepo.deleteCustomStandard(
+        courseId,
+        standardId,
+        {
+          id: req.authUser!.id,
+          name: req.authUser!.name,
+          role: req.authUser!.role,
+        }
+      );
+      res.setHeader('Cache-Control', 'private, no-store');
+      return res.json({ deleted });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+app.put(
+  '/api/courses/:courseId/grading-confidence-threshold',
+  requireAuth,
+  requireRole('dosen', 'admin'),
+  async (req: AuthedRequest, res, next) => {
+    try {
+      const { courseId } = req.params;
+      const access = await assertCourseLecturerOrAdmin(req.authUser!, courseId);
+      if (!access.ok) return res.status(access.status).json({ error: access.error });
+      if (!isPlainObject(req.body)) {
+        return res.status(400).json({ error: 'Invalid request body.' });
+      }
+      const threshold = Number((req.body as Record<string, unknown>).threshold);
+      if (!Number.isFinite(threshold) || threshold < 0 || threshold > 100) {
+        return res.status(400).json({ error: 'Threshold must be a number between 0 and 100.' });
+      }
+      const saved = await gradingContextMatrixRepo.setCourseConfidenceThreshold(
+        courseId,
+        Math.round(threshold),
+        {
+          id: req.authUser!.id,
+          name: req.authUser!.name,
+          role: req.authUser!.role,
+        }
+      );
+      res.setHeader('Cache-Control', 'private, no-store');
+      return res.json({ courseId, defaultConfidenceThreshold: saved });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+app.get(
+  '/api/submissions/:submissionId/criterion-traces',
+  requireAuth,
+  requireRole('dosen', 'admin'),
+  async (req: AuthedRequest, res, next) => {
+    try {
+      const existing = await submissionsRepo.findSubmissionById(req.params.submissionId);
+      if (!existing) return res.status(404).json({ error: 'Submission not found.' });
+
+      const access = await assertCourseLecturerOrAdmin(req.authUser!, existing.courseId);
+      if (!access.ok) return res.status(access.status).json({ error: access.error });
+
+      const traces = await gradingContextMatrixRepo.listCriterionTracesForSubmission(existing.id);
+      res.setHeader('Cache-Control', 'private, no-store');
+      return res.json({ traces });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+app.post(
+  '/api/submissions/:submissionId/criterion-traces/:criterionId/review',
+  requireAuth,
+  requireRole('dosen', 'admin'),
+  async (req: AuthedRequest, res, next) => {
+    try {
+      const existing = await submissionsRepo.findSubmissionById(req.params.submissionId);
+      if (!existing) return res.status(404).json({ error: 'Submission not found.' });
+
+      const access = await assertCourseLecturerOrAdmin(req.authUser!, existing.courseId);
+      if (!access.ok) return res.status(access.status).json({ error: access.error });
+
+      if (!isPlainObject(req.body)) {
+        return res.status(400).json({ error: 'Invalid request body.' });
+      }
+      const body = req.body as Record<string, unknown>;
+      const action = body.action;
+      if (action !== 'accept' && action !== 'edit' && action !== 'discard') {
+        return res.status(400).json({ error: 'Action must be accept, edit, or discard.' });
+      }
+
+      const result = await gradingContextMatrixRepo.reviewCriterionTrace({
+        submissionId: existing.id,
+        criterionId: req.params.criterionId,
+        action,
+        chosenLevel: typeof body.chosenLevel === 'string' ? body.chosenLevel : undefined,
+        points: typeof body.points === 'number' && Number.isFinite(body.points) ? body.points : undefined,
+        actor: {
+          id: req.authUser!.id,
+          name: req.authUser!.name,
+          role: req.authUser!.role,
+        },
+      });
+
+      res.setHeader('Cache-Control', 'private, no-store');
+      return res.json(result);
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+app.get(
+  '/api/admin/grading-agreement',
+  requireAuth,
+  requireAdmin,
+  async (_req: AuthedRequest, res, next) => {
+    try {
+      const report = await gradingContextMatrixRepo.getAdminAgreementReport();
+      res.setHeader('Cache-Control', 'private, no-store');
+      return res.json(report);
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
 if (process.env.NODE_ENV === 'test') {
   app.all('/api/__test/force-500/:itemId', (req, _res, next) => {
     const body = isPlainObject(req.body) ? (req.body as Record<string, unknown>) : {};
@@ -9144,10 +10879,18 @@ app.use('/api', (err: unknown, req: Request, res: Response, _next: NextFunction)
       err.status === 403 ||
       err.status === 404 ||
       err.status === 409 ||
-      err.status === 422) &&
+      err.status === 422 ||
+      err.status === 429 ||
+      err.status === 502 ||
+      err.status === 503) &&
     'message' in err
   ) {
-    return res.status(err.status).json({ error: String(err.message) });
+    const code =
+      'code' in err && typeof err.code === 'string' ? err.code : undefined;
+    return res.status(err.status).json({
+      error: String(err.message),
+      ...(code ? { code } : {}),
+    });
   }
   const errStatus =
     err && typeof err === 'object' && 'status' in err && typeof err.status === 'number' && err.status >= 500 && err.status < 600
@@ -9173,6 +10916,9 @@ async function startServer() {
 
   // Apply committed Drizzle SQL migrations
   await runMigrations();
+
+  // Start background poller for asynchronous Gemini Batch AI pre-grading jobs
+  batchPreGradingService.startBatchPreGradingPoller();
 
   // Opportunistic 30-day retention cleanup for error_events
   errorEventsRepo.runOpportunisticErrorRetention();

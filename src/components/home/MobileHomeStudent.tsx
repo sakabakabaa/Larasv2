@@ -3,6 +3,7 @@ import { Check, ChevronRight } from 'lucide-react';
 import { useI18n } from '../../i18n';
 import type { StudentActionKind } from '../../shared/mobileHome';
 import { MobileHeroCard } from './MobileHeroCard';
+import { CourseCoverImage } from '../course/CourseCoverImage';
 
 export interface MobileHomeClassCard {
   title: string;
@@ -27,6 +28,8 @@ export interface MobileHomeCourseCard {
   id: string;
   title: string;
   coverImage: string;
+  code?: string;
+  accentColor?: string;
   progressPct: number;
 }
 
@@ -249,10 +252,11 @@ export const MobileHomeStudent: React.FC<MobileHomeStudentProps> = ({
                 className="w-36 shrink-0 bento-card !rounded-[18px] p-2 text-left transition-transform active:scale-[0.98]"
               >
                 <div className="h-20 rounded-[12px] overflow-hidden bg-[var(--bg-surface-3)]">
-                  <img
+                  <CourseCoverImage
                     src={course.coverImage}
                     alt=""
-                    referrerPolicy="no-referrer"
+                    code={course.code}
+                    accentColor={course.accentColor}
                     className="w-full h-full object-cover"
                   />
                 </div>

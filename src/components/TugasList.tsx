@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
-import { CheckCircle2, ChevronDown, FileText, Search, X } from 'lucide-react';
+import { CheckCircle2, ChevronDown, FileText, Loader2, Search, Sparkles, X } from 'lucide-react';
+import type { BatchAiJobStatus } from '../types/lms';
 import {
   DEFAULT_TUGAS_FILTERS,
   groupRows,
@@ -25,6 +26,8 @@ export interface TugasListItem extends TugasRow {
   needsGrading: number;
   submitted: number;
   enrolled: number;
+  isInteractive?: boolean;
+  activeBatchStatus?: BatchAiJobStatus | null;
   /** Student view */
   statusLabel?: string;
   statusTone?: StatusDisplay['tone'];
@@ -40,6 +43,7 @@ interface TugasListProps {
   todayIso: string;
   onOpen: (item: TugasListItem) => void;
   onCreate?: () => void;
+  onPreGrade?: (item: TugasListItem) => void;
 }
 
 const INITIAL_VISIBLE = 15;
@@ -80,6 +84,7 @@ export const TugasList: React.FC<TugasListProps> = ({
   todayIso,
   onOpen,
   onCreate,
+  onPreGrade,
 }) => {
   const t = useT();
   const [query, setQuery] = useState('');
@@ -128,12 +133,17 @@ export const TugasList: React.FC<TugasListProps> = ({
     const pct =
       item.enrolled > 0 ? Math.min(100, Math.round((item.submitted / item.enrolled) * 100)) : 0;
 
+    const canQuickPreGrade =
+      role === 'dosen' && Boolean(onPreGrade) && item.needsGrading > 0 && !item.isInteractive;
+    const isBatchRunning =
+      item.activeBatchStatus === 'queued' || item.activeBatchStatus === 'running';
+
     return (
-      <li key={item.id}>
+      <li key={item.id} className="flex items-stretch hover:bg-[var(--bg-surface-2)] transition-colors">
         <button
           type="button"
           onClick={() => onOpen(item)}
-          className={`w-full text-left px-4 py-3 hover:bg-[var(--bg-surface-2)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--brand-action)] transition-colors ${ROW_GRID}`}
+          className={`flex-1 min-w-0 text-left px-4 py-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--brand-action)] ${ROW_GRID}`}
         >
           <span className="min-w-0 block col-start-1 row-start-1 md:col-start-auto md:row-start-auto">
             <span className="flex items-center gap-1.5 text-[11px] font-semibold text-[var(--text-ink-3)]">
@@ -172,22 +182,30 @@ export const TugasList: React.FC<TugasListProps> = ({
             </span>
           )}
 
-          <span className="col-start-2 row-start-1 justify-self-end md:col-start-auto md:row-start-auto">
+          <span className="col-start-2 row-start-1 justify-self-end md:col-start-auto md:row-start-auto flex flex-col items-end gap-1">
             {role === 'dosen' ? (
-              item.needsGrading > 0 ? (
-                <span className="inline-flex px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-[var(--semantic-warning-tint)] text-[var(--semantic-warning)] whitespace-nowrap">
-                  {t('tugas.needsGrading', { count: item.needsGrading })}
-                </span>
-              ) : item.done ? (
-                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-[var(--semantic-success-tint)] text-[var(--semantic-success)] whitespace-nowrap">
-                  <CheckCircle2 className="w-3 h-3" aria-hidden="true" />
-                  {t('tugas.graded')}
-                </span>
-              ) : (
-                <span className="inline-flex px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-[var(--bg-surface-2)] text-[var(--text-ink-2)] border border-[var(--border-subtle)] whitespace-nowrap">
-                  {t('tugas.inProgress')}
-                </span>
-              )
+              <>
+                {item.needsGrading > 0 ? (
+                  <span className="inline-flex px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-[var(--semantic-warning-tint)] text-[var(--semantic-warning)] whitespace-nowrap">
+                    {t('tugas.needsGrading', { count: item.needsGrading })}
+                  </span>
+                ) : item.done ? (
+                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-[var(--semantic-success-tint)] text-[var(--semantic-success)] whitespace-nowrap">
+                    <CheckCircle2 className="w-3 h-3" aria-hidden="true" />
+                    {t('tugas.graded')}
+                  </span>
+                ) : (
+                  <span className="inline-flex px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-[var(--bg-surface-2)] text-[var(--text-ink-2)] border border-[var(--border-subtle)] whitespace-nowrap">
+                    {t('tugas.inProgress')}
+                  </span>
+                )}
+                {isBatchRunning && item.activeBatchStatus && (
+                  <span className="inline-flex items-center gap-1 text-[10.5px] font-medium text-[var(--brand-action)] whitespace-nowrap">
+                    <Loader2 className="w-3 h-3 animate-spin" aria-hidden="true" />
+                    <span>{t(`batchPreGrade.status.${item.activeBatchStatus}`)}</span>
+                  </span>
+                )}
+              </>
             ) : (
               item.statusLabel && (
                 <span
@@ -201,6 +219,20 @@ export const TugasList: React.FC<TugasListProps> = ({
             )}
           </span>
         </button>
+
+        {canQuickPreGrade && onPreGrade && (
+          <div className="flex items-center pr-3 pl-1 shrink-0">
+            <button
+              type="button"
+              onClick={() => onPreGrade(item)}
+              title={t('batchPreGrade.action')}
+              className="min-h-[36px] sm:min-h-[30px] px-2.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[11.5px] font-semibold text-[var(--text-ink-2)] hover:text-[var(--brand-action)] hover:border-[var(--brand-action)]/40 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap"
+            >
+              <Sparkles className="w-3.5 h-3.5 text-[var(--brand-action)] shrink-0" aria-hidden="true" />
+              <span className="hidden sm:inline">{t('batchPreGrade.actionShort')}</span>
+            </button>
+          </div>
+        )}
       </li>
     );
   };

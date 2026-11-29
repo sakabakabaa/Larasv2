@@ -25,7 +25,8 @@ Also set:
 - `SHUTDOWN_TIMEOUT_MS` (default 25000): how long to wait for in-flight requests on deploy.
 - `SEED_DB=false`. Never seed a production database.
 - `GEMINI_API_KEY` only if AI features are used.
-- Mail settings for `server/mailer.ts` (see that file for the variables it reads), or password reset emails will not send.
+- `STORAGE_SIGNING_SECRET` (a stable 32-byte hex value). Without it the server invents a new one at each start, so signed file links stop working after a restart.
+- **Email is not wired yet.** `server/mailer.ts` only logs "No production mailer configured; message not delivered". Password reset and verification emails are not sent until an SMTP or API transport is registered with `setMailer()`. Until then, admins issue staff reset links.
 
 Rotating `AI_KEY_ENCRYPTION_SECRET` makes saved AI provider keys unreadable. Rotating `SESSION_SECRET` signs everyone out.
 
@@ -106,4 +107,4 @@ If you add a script from another origin, a new font host, an iframe or a client-
 
 ## Not covered here
 
-Load testing of live-class check-in and autosave, an external error tracker, email domain setup (SPF and DKIM), a privacy notice, and an accessibility review. See the production readiness list in the conversation notes or `docs/CHECKLIST.md`.
+Load testing of live-class check-in and autosave, an external error tracker, an SMTP transport and email domain setup (SPF and DKIM), a privacy notice, and an accessibility review.

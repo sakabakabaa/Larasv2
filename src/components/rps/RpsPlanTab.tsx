@@ -1,13 +1,15 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { AlertTriangle, CalendarRange, ChevronRight, Lock, Plus, Trash2, Unlock, X } from 'lucide-react';
+import { AlertTriangle, CalendarRange, ChevronRight, ClipboardList, Lock, Plus, Trash2, Unlock, X } from 'lucide-react';
 import type {
   AcademicCalendarEvent,
   AcademicTerm,
   ClassMeeting,
+  Course,
   CourseSection,
   RpsPlan,
   SpecialWeek,
 } from '../../types/lms';
+import { LessonPlanModal } from '../course/LessonPlanModal';
 import { useI18n } from '../../i18n';
 import { toggleSectionLink, weekHasLink, type RpsLinkKind } from '../../shared/rpsPlan';
 import {
@@ -41,6 +43,7 @@ export interface RpsFocusTarget {
 }
 
 interface RpsPlanTabProps {
+  course: Course;
   plan: RpsPlan;
   update: (change: (previous: RpsPlan) => RpsPlan) => void;
   focusTarget?: RpsFocusTarget | null;
@@ -77,6 +80,7 @@ function useOptions(plan: RpsPlan) {
 }
 
 export const RpsPlanTab: React.FC<RpsPlanTabProps> = ({
+  course,
   plan,
   update,
   focusTarget,
@@ -88,6 +92,7 @@ export const RpsPlanTab: React.FC<RpsPlanTabProps> = ({
   const { t } = useI18n();
   const [view, setView] = useState<PlanView>('table');
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
+  const [lessonPlanSection, setLessonPlanSection] = useState<CourseSection | null>(null);
   const [generateOpen, setGenerateOpen] = useState(false);
   const [generatedRows, setGeneratedRows] = useState<GeneratedRpsWeekDate[]>([]);
   const [selectedRowIds, setSelectedRowIds] = useState<Set<string>>(() => new Set());
@@ -337,6 +342,16 @@ export const RpsPlanTab: React.FC<RpsPlanTabProps> = ({
                       })()}
                   </div>
                   <span className="flex-1" />
+                  <button
+                    type="button"
+                    onClick={() => setLessonPlanSection(section)}
+                    title={t('lessonPlan.openButtonTooltip', { week: section.week })}
+                    aria-label={t('lessonPlan.openButtonTooltip', { week: section.week })}
+                    className="inline-flex items-center gap-1 h-8 px-2.5 rounded-lg text-[11px] font-semibold border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-ink-2)] hover:text-[var(--brand-text)] hover:border-[var(--brand-action)]/50 transition-colors"
+                  >
+                    <ClipboardList className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span className="hidden sm:inline">{t('lessonPlan.shortButton')}</span>
+                  </button>
                   <button
                     type="button"
                     aria-expanded={open}
@@ -635,6 +650,15 @@ export const RpsPlanTab: React.FC<RpsPlanTabProps> = ({
           </div>
         </div>
       </AnimatedModal>
+
+      <LessonPlanModal
+        open={lessonPlanSection !== null}
+        onClose={() => setLessonPlanSection(null)}
+        course={course}
+        section={lessonPlanSection}
+        fallbackWeek={lessonPlanSection?.week ?? 1}
+        fallbackTitle={lessonPlanSection?.title ?? ''}
+      />
     </div>
   );
 };

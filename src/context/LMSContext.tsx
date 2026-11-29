@@ -3764,9 +3764,13 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return createOrUpsertGradebookColumn(courseId, {
         sourceType: col.sourceType,
         sourceId: col.sourceId,
+        kind: col.kind,
         title: col.title,
         componentCode: col.componentCode,
         maxPoints: col.maxPoints,
+        weight: col.weight,
+        bonusMax: col.bonusMax,
+        attendanceCredit: col.attendanceCredit,
         sortOrder: col.sortOrder,
         published: col.published,
         locked: col.locked,

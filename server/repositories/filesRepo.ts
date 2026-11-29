@@ -1,10 +1,12 @@
 import { and, desc, eq, inArray, isNull } from 'drizzle-orm';
 import { getDb } from '../db/client.ts';
-import { courseFiles, courseFolders } from '../db/schema.ts';
+import { courseFiles, courseFolders, courseFolderSnapshots } from '../db/schema.ts';
 import type {
   CourseFile,
   CourseFileKind,
   CourseFolder,
+  CourseFolderSnapshot,
+  CourseFolderSnapshotEntry,
   FileTagColor,
   FileVersion,
 } from '../../src/types/lms.ts';
@@ -279,4 +281,255 @@ export async function emptyTrashRecords(courseIds: string[]): Promise<StoredFile
     .where(and(inArray(courseFiles.courseId, courseIds), eq(courseFiles.trashed, true)))
     .returning();
   return deleted.map(mapFileRow);
+}
+
+// ==========================================
+// FOLDER SNAPSHOTS (CREATE & RESTORE)
+// ==========================================
+function mapSnapshotRow(
+  row: typeof courseFolderSnapshots.$inferSelect
+): CourseFolderSnapshot {
+  return {
+    id: row.id,
+    courseId: row.courseId,
+    folderId: row.folderId ?? null,
+    label: row.label,
+    fileCount: row.fileCount,
+    manifest: Array.isArray(row.manifest)
+      ? (row.manifest as CourseFolderSnapshotEntry[])
+      : [],
+    createdById: row.createdById ?? null,
+    createdByName: row.createdByName ?? '',
+    createdAt: row.createdAt.toISOString(),
+  };
+}
+
+export async function listFolderSnapshots(
+  courseId: string,
+  folderId?: string | null
+): Promise<CourseFolderSnapshot[]> {
+  const db = getDb();
+  const whereClause =
+    folderId === undefined
+      ? eq(courseFolderSnapshots.courseId, courseId)
+      : folderId === null
+      ? and(
+          eq(courseFolderSnapshots.courseId, courseId),
+          isNull(courseFolderSnapshots.folderId)
+        )
+      : and(
+          eq(courseFolderSnapshots.courseId, courseId),
+          eq(courseFolderSnapshots.folderId, folderId)
+        );
+  const rows = await db
+    .select()
+    .from(courseFolderSnapshots)
+    .where(whereClause)
+    .orderBy(desc(courseFolderSnapshots.createdAt));
+  return rows.map(mapSnapshotRow);
+}
+
+export async function createFolderSnapshot(params: {
+  id?: string;
+  courseId: string;
+  folderId: string | null;
+  label: string;
+  actorId: string;
+  actorName: string;
+}): Promise<CourseFolderSnapshot> {
+  const db = getDb();
+  const whereFiles =
+    params.folderId === null
+      ? and(
+          eq(courseFiles.courseId, params.courseId),
+          isNull(courseFiles.folderId),
+          eq(courseFiles.trashed, false),
+          isNull(courseFiles.deletedAt)
+        )
+      : and(
+          eq(courseFiles.courseId, params.courseId),
+          eq(courseFiles.folderId, params.folderId),
+          eq(courseFiles.trashed, false),
+          isNull(courseFiles.deletedAt)
+        );
+
+  const currentFiles = await db
+    .select()
+    .from(courseFiles)
+    .where(whereFiles)
+    .orderBy(desc(courseFiles.createdAt));
+
+  const manifest: CourseFolderSnapshotEntry[] = currentFiles.map((f) => ({
+    fileId: f.id,
+    name: f.name,
+    kind: f.kind as CourseFileKind,
+    size: f.size,
+    sizeBytes: f.sizeBytes,
+    mimeType: f.mimeType,
+    storagePath: f.storagePath ?? null,
+    checksumSha256: f.checksumSha256 ?? null,
+    extractedText: f.extractedText,
+    versions: Array.isArray(f.versions) ? (f.versions as FileVersion[]) : [],
+    tags: Array.isArray(f.tags) ? (f.tags as FileTagColor[]) : [],
+    starred: f.starred,
+    attachedToAI: f.attachedToAI,
+  }));
+
+  const id =
+    params.id && params.id.trim()
+      ? params.id.trim().slice(0, 100)
+      : `fsnap-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+
+  const [created] = await db
+    .insert(courseFolderSnapshots)
+    .values({
+      id,
+      courseId: params.courseId,
+      folderId: params.folderId,
+      label: params.label.trim().slice(0, 160),
+      fileCount: manifest.length,
+      manifest,
+      createdById: params.actorId,
+      createdByName: params.actorName,
+      createdAt: new Date(),
+    })
+    .returning();
+
+  return mapSnapshotRow(created);
+}
+
+/**
+ * Restores all files captured in a folder snapshot to their exact snapshot state,
+ * and moves any newer files added to that folder after the snapshot into Trash.
+ */
+export async function restoreFolderSnapshot(params: {
+  courseId: string;
+  snapshotId: string;
+}): Promise<
+  | {
+      ok: true;
+      snapshot: CourseFolderSnapshot;
+      restoredCount: number;
+      trashedNewerCount: number;
+      files: CourseFile[];
+    }
+  | { ok: false; status: number; error: string }
+> {
+  const db = getDb();
+  const [snapRow] = await db
+    .select()
+    .from(courseFolderSnapshots)
+    .where(
+      and(
+        eq(courseFolderSnapshots.id, params.snapshotId),
+        eq(courseFolderSnapshots.courseId, params.courseId)
+      )
+    )
+    .limit(1);
+
+  if (!snapRow) {
+    return { ok: false, status: 404, error: 'Folder snapshot not found.' };
+  }
+
+  const snapshot = mapSnapshotRow(snapRow);
+  const manifestIds = new Set(snapshot.manifest.map((m) => m.fileId));
+  const now = new Date();
+  let restoredCount = 0;
+  let trashedNewerCount = 0;
+
+  await db.transaction(async (tx) => {
+    // 1. Move any currently active files in this folder that are not part of the snapshot to Trash
+    const activeInFolderWhere =
+      snapshot.folderId === null
+        ? and(
+            eq(courseFiles.courseId, params.courseId),
+            isNull(courseFiles.folderId),
+            eq(courseFiles.trashed, false),
+            isNull(courseFiles.deletedAt)
+          )
+        : and(
+            eq(courseFiles.courseId, params.courseId),
+            eq(courseFiles.folderId, snapshot.folderId),
+            eq(courseFiles.trashed, false),
+            isNull(courseFiles.deletedAt)
+          );
+
+    const activeInFolder = await tx
+      .select({ id: courseFiles.id })
+      .from(courseFiles)
+      .where(activeInFolderWhere);
+
+    for (const active of activeInFolder) {
+      if (!manifestIds.has(active.id)) {
+        await tx
+          .update(courseFiles)
+          .set({ trashed: true, deletedAt: now, updatedAt: now })
+          .where(eq(courseFiles.id, active.id));
+        trashedNewerCount += 1;
+      }
+    }
+
+    // 2. Restore each file in the snapshot manifest (update in place or re-insert with original ID)
+    for (const entry of snapshot.manifest) {
+      const [existing] = await tx
+        .select()
+        .from(courseFiles)
+        .where(
+          and(eq(courseFiles.id, entry.fileId), eq(courseFiles.courseId, params.courseId))
+        )
+        .limit(1);
+
+      if (existing) {
+        await tx
+          .update(courseFiles)
+          .set({
+            folderId: snapshot.folderId,
+            name: entry.name,
+            kind: entry.kind,
+            size: entry.size,
+            sizeBytes: entry.sizeBytes ?? existing.sizeBytes,
+            mimeType: entry.mimeType ?? existing.mimeType,
+            storagePath: entry.storagePath !== undefined ? entry.storagePath : existing.storagePath,
+            checksumSha256:
+              entry.checksumSha256 !== undefined ? entry.checksumSha256 : existing.checksumSha256,
+            extractedText: entry.extractedText,
+            versions: entry.versions,
+            tags: entry.tags,
+            starred: entry.starred,
+            attachedToAI: entry.attachedToAI,
+            trashed: false,
+            deletedAt: null,
+            updatedAt: now,
+          })
+          .where(eq(courseFiles.id, existing.id));
+      } else {
+        await tx.insert(courseFiles).values({
+          id: entry.fileId,
+          courseId: params.courseId,
+          folderId: snapshot.folderId,
+          name: entry.name,
+          kind: entry.kind,
+          size: entry.size,
+          sizeBytes: entry.sizeBytes ?? 0,
+          mimeType: entry.mimeType ?? 'application/octet-stream',
+          storagePath: entry.storagePath ?? null,
+          checksumSha256: entry.checksumSha256 ?? null,
+          uploadedAt: 'Restored',
+          extractedText: entry.extractedText,
+          attachedToAI: entry.attachedToAI,
+          starred: entry.starred,
+          tags: entry.tags,
+          trashed: false,
+          deletedAt: null,
+          versions: entry.versions,
+          createdAt: now,
+          updatedAt: now,
+        });
+      }
+      restoredCount += 1;
+    }
+  });
+
+  const files = await listFilesForCourses([params.courseId], { includeTrashed: true });
+  return { ok: true, snapshot, restoredCount, trashedNewerCount, files };
 }

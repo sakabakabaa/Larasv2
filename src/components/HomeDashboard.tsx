@@ -53,6 +53,7 @@ import {
   SlidingTabIndicator,
   StaggerItem,
 } from './motion';
+import { CourseCoverImage } from './course/CourseCoverImage';
 
 interface HomeDashboardProps {
   onOpenMobileMenu?: () => void;
@@ -832,6 +833,8 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = () => {
     id: course.id,
     title: course.title,
     coverImage: course.coverImage,
+    code: course.code,
+    accentColor: course.accentColor,
     progressPct: getCourseProgress(course.id).percent,
     toGradeCount: role === 'dosen' ? getNeedsGradingQueue(course.id).length : 0,
   }));
@@ -2033,10 +2036,11 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = () => {
                   className="group bg-[var(--bg-surface)] rounded-[24px] p-3.5 h-[244px] shadow-[0_12px_32px_rgba(15,23,42,0.06)] hover:shadow-[0_16px_38px_rgba(15,23,42,0.1)] hover:-translate-y-0.5 transition-all text-left flex flex-col justify-between"
                 >
                   <div className="relative h-40 w-full rounded-[18px] overflow-hidden bg-[var(--bg-surface-3)]">
-                    <img
+                    <CourseCoverImage
                       src={course.coverImage}
                       alt={course.title}
-                      referrerPolicy="no-referrer"
+                      code={course.code}
+                      accentColor={course.accentColor}
                       className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
                     />
                   </div>

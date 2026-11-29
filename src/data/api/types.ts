@@ -17,23 +17,45 @@ import {
   AttendanceSession,
   AttendanceStatus,
   AuthUser,
+  BatchAiAdminOverview,
+  BatchAiJob,
+  BatchAiLimitsConfig,
+  BatchAiPreview,
   Course,
   CourseExam,
   CourseFile,
   CourseFileKind,
   CourseFolder,
+  CourseFolderSnapshot,
   CourseSection,
   RpsPlan,
   FileTagColor,
   GradebookBulkAction,
+  GradebookChangeSet,
   GradebookColumn,
+  GradebookColumnKind,
   GradebookColumnSourceType,
   GradebookCsvScope,
   GradebookEntry,
   GradebookEntryStatus,
+  GradebookEvent,
   GradeReleaseRecord,
+  AdminAgreementReport,
+  AssignmentGradingRule,
+  ContextLinkRole,
+  ContextMaterialScope,
+  ContextMatrixPayload,
+  ContextSourceType,
+  CriterionAiTrace,
+  GradingLecturerNotes,
+  GradingStandard,
   LanguageCode,
+  LearningExplanationLanguage,
+  LearningSupportStyle,
   Lesson,
+  LessonPlan,
+  LessonPlanRevision,
+  LessonPlanSnapshot,
   LessonType,
   LiveClassSession,
   LiveStudentAttempt,
@@ -42,6 +64,7 @@ import {
   QAPost,
   QAReply,
   StudentAILimits,
+  StudentLearningProfile,
   StudentProfile,
   Submission,
   UserRole,
@@ -1214,6 +1237,15 @@ export interface CoursesApi {
   getRpsCoverage(courseId: string): Promise<Result<{ coverage: RpsCoverageRow[] }>>;
   saveRpsPlan(courseId: string, plan: RpsPlan, requestId: string): Promise<Result<{ courseId: string; plan: RpsPlan }>>;
   setCourseTerm(courseId: string, termId: string | null, requestId: string): Promise<Result<{ course: Course }>>;
+  uploadThumbnail(
+    courseId: string,
+    payload: { contentBase64: string; mimeType: string },
+    requestId?: string
+  ): Promise<Result<{ course: Course }>>;
+  removeThumbnail(
+    courseId: string,
+    requestId?: string
+  ): Promise<Result<{ course: Course }>>;
   updateAiLimits(
     courseId: string,
     limits: StudentAILimits,
@@ -1708,9 +1740,13 @@ export interface GradingApi {
 export interface GradebookColumnUpsertInput {
   sourceType: GradebookColumnSourceType;
   sourceId?: string | null;
+  kind?: GradebookColumnKind;
   title: string;
   componentCode: string | null;
   maxPoints: number;
+  weight?: number | null;
+  bonusMax?: number | null;
+  attendanceCredit?: number | null;
   sortOrder?: number;
   published?: boolean;
   locked?: boolean;
@@ -1720,8 +1756,12 @@ export interface GradebookColumnUpsertInput {
 
 export interface GradebookColumnPatchInput {
   title?: string;
+  kind?: GradebookColumnKind;
   componentCode?: string | null;
   maxPoints?: number;
+  weight?: number | null;
+  bonusMax?: number | null;
+  attendanceCredit?: number | null;
   sortOrder?: number;
   published?: boolean;
   locked?: boolean;
@@ -1733,6 +1773,19 @@ export interface GradebookEntryUpsertInput {
   score: number | null;
   status: GradebookEntryStatus;
   note?: string | null;
+}
+
+export interface GradebookChangeSetCreateInput {
+  title: string;
+  reason?: string;
+  submitForApproval?: boolean;
+  items: Array<{
+    columnId: string;
+    studentId: string;
+    score: number | null;
+    status: GradebookEntryStatus;
+    note?: string | null;
+  }>;
 }
 
 export interface GradebookApi {
@@ -1776,6 +1829,37 @@ export interface GradebookApi {
     courseId: string,
     options: { scope: GradebookCsvScope; delimiter?: ',' | ';' }
   ): Promise<Result<{ csv: string; filename: string }>>;
+  listChangeSets(courseId: string): Promise<Result<{ changeSets: GradebookChangeSet[] }>>;
+  createChangeSet(
+    courseId: string,
+    payload: GradebookChangeSetCreateInput,
+    requestId?: string
+  ): Promise<Result<{ changeSet: GradebookChangeSet }>>;
+  submitChangeSet(
+    courseId: string,
+    changeSetId: string,
+    requestId?: string
+  ): Promise<Result<{ changeSet: GradebookChangeSet }>>;
+  approveChangeSet(
+    courseId: string,
+    changeSetId: string,
+    requestId?: string
+  ): Promise<Result<{ changeSet: GradebookChangeSet; entries: GradebookEntry[] }>>;
+  rejectChangeSet(
+    courseId: string,
+    changeSetId: string,
+    reason?: string,
+    requestId?: string
+  ): Promise<Result<{ changeSet: GradebookChangeSet }>>;
+  revertChangeSet(
+    courseId: string,
+    changeSetId: string,
+    requestId?: string
+  ): Promise<Result<{ changeSet: GradebookChangeSet; entries: GradebookEntry[] }>>;
+  listEvents(
+    courseId: string,
+    limit?: number
+  ): Promise<Result<{ events: GradebookEvent[] }>>;
 }
 
 export interface FilesApi {
@@ -1820,6 +1904,27 @@ export interface FilesApi {
     courseId: string | undefined,
     requestId: string
   ): Promise<Result<{ deletedIds: string[] }>>;
+  listFolderSnapshots(
+    courseId: string,
+    folderId?: string | null
+  ): Promise<Result<{ snapshots: CourseFolderSnapshot[] }>>;
+  createFolderSnapshot(
+    courseId: string,
+    payload: { folderId: string | null; label: string },
+    requestId?: string
+  ): Promise<Result<{ snapshot: CourseFolderSnapshot }>>;
+  restoreFolderSnapshot(
+    courseId: string,
+    snapshotId: string,
+    requestId?: string
+  ): Promise<
+    Result<{
+      snapshot: CourseFolderSnapshot;
+      restoredCount: number;
+      trashedNewerCount: number;
+      files: CourseFile[];
+    }>
+  >;
 }
 
 export interface SupportApi {
@@ -2101,10 +2206,181 @@ export interface AcademicCalendarApi {
   exportEvents(): Promise<Result<V1CalendarJsonPayload>>;
 }
 
+export interface LessonPlanUpsertInput extends Partial<LessonPlanSnapshot> {
+  changeNote?: string;
+}
+
+export interface LessonPlansApi {
+  listByCourse(courseId: string): Promise<Result<{ plans: LessonPlan[] }>>;
+  getRevisions(
+    courseId: string,
+    sectionId: string
+  ): Promise<Result<{ plan: LessonPlan | null; revisions: LessonPlanRevision[] }>>;
+  save(
+    courseId: string,
+    sectionId: string,
+    input: LessonPlanUpsertInput,
+    requestId: string
+  ): Promise<Result<{ plan: LessonPlan; revision: LessonPlanRevision }>>;
+  restoreRevision(
+    courseId: string,
+    sectionId: string,
+    revisionId: string,
+    requestId: string
+  ): Promise<Result<{ plan: LessonPlan; revision: LessonPlanRevision }>>;
+}
+
+export interface StudentLearningProfileInput {
+  goals?: string;
+  priorExperience?: string;
+  confidence?: number;
+  preferredExplanationLanguage?: LearningExplanationLanguage;
+  supportStyle?: LearningSupportStyle;
+  sharedWithLecturer?: boolean;
+}
+
+export interface LearningProfilesApi {
+  getMine(): Promise<Result<{ profile: StudentLearningProfile }>>;
+  updateMine(
+    input: StudentLearningProfileInput,
+    requestId: string
+  ): Promise<Result<{ profile: StudentLearningProfile }>>;
+  listCourseSharingStatuses(
+    courseId: string
+  ): Promise<Result<{ sharedByStudentId: Record<string, boolean> }>>;
+  getStudentProfileForCourse(
+    courseId: string,
+    studentId: string
+  ): Promise<Result<{ shared: boolean; profile: StudentLearningProfile | null }>>;
+}
+
+export interface BatchPreGradeApi {
+  preview(courseId: string, assignmentId: string): Promise<Result<BatchAiPreview>>;
+  start(
+    courseId: string,
+    assignmentId: string,
+    requestId: string
+  ): Promise<Result<{ batch: BatchAiJob; deduplicated: boolean }>>;
+  listForAssignment(
+    courseId: string,
+    assignmentId: string
+  ): Promise<Result<{ batches: BatchAiJob[] }>>;
+  listAll(): Promise<Result<{ batches: BatchAiJob[] }>>;
+  getBatch(batchId: string): Promise<Result<{ batch: BatchAiJob }>>;
+  cancelBatch(batchId: string, requestId: string): Promise<Result<{ batch: BatchAiJob }>>;
+  retryFailed(
+    batchId: string,
+    payload: { itemIds?: string[] },
+    requestId: string
+  ): Promise<Result<{ batch: BatchAiJob; deduplicated: boolean }>>;
+  acceptSuggestion(
+    submissionId: string,
+    requestId: string
+  ): Promise<Result<{ submission: Submission }>>;
+  discardSuggestion(
+    submissionId: string,
+    requestId: string
+  ): Promise<Result<{ submission: Submission }>>;
+  acceptAllHighConfidence(
+    courseId: string,
+    assignmentId: string,
+    requestId: string
+  ): Promise<Result<{ acceptedCount: number; skippedCount: number; updatedSubmissions: Submission[] }>>;
+  getAdminOverview(): Promise<Result<BatchAiAdminOverview>>;
+  updateAdminLimits(
+    payload: {
+      defaultCourseDailyLimit: number;
+      defaultLecturerDailyLimit: number;
+      overrides: { scope: 'course' | 'lecturer'; targetId: string; dailyItemLimit: number }[];
+    },
+    requestId: string
+  ): Promise<Result<{ limits: BatchAiLimitsConfig }>>;
+}
+
+export interface GradingContextMatrixSaveInput {
+  links?: Array<{
+    criterionId: string;
+    sourceType: ContextSourceType;
+    sourceId: string;
+    role: ContextLinkRole;
+    scope?: ContextMaterialScope | null;
+  }>;
+  rules?: Array<{
+    id?: string;
+    ruleType: AssignmentGradingRule['ruleType'];
+    criterionId?: string | null;
+    enabled: boolean;
+    label: string;
+    params: AssignmentGradingRule['params'];
+  }>;
+  lecturerNotes?: GradingLecturerNotes;
+  confidenceThresholdOverride?: number | null;
+}
+
+export interface GradingContextMatrixApi {
+  get(courseId: string, assignmentId: string): Promise<Result<ContextMatrixPayload>>;
+  save(
+    courseId: string,
+    assignmentId: string,
+    payload: GradingContextMatrixSaveInput,
+    requestId?: string
+  ): Promise<Result<ContextMatrixPayload>>;
+  propose(
+    courseId: string,
+    assignmentId: string,
+    requestId?: string
+  ): Promise<Result<{ payload: ContextMatrixPayload; modelUsed: string; rationale: string }>>;
+  approve(
+    courseId: string,
+    assignmentId: string,
+    mode: 'matrix' | 'rubric_only',
+    requestId?: string
+  ): Promise<Result<ContextMatrixPayload>>;
+  listStandards(courseId: string): Promise<Result<{ standards: GradingStandard[] }>>;
+  createStandard(
+    courseId: string,
+    payload: {
+      code?: string;
+      title: string;
+      framework?: string;
+      level?: string;
+      skill?: string;
+      descriptorsText: string;
+    },
+    requestId?: string
+  ): Promise<Result<{ standard: GradingStandard }>>;
+  deleteStandard(
+    courseId: string,
+    standardId: string,
+    requestId?: string
+  ): Promise<Result<{ deleted: boolean }>>;
+  setCourseConfidenceThreshold(
+    courseId: string,
+    threshold: number,
+    requestId?: string
+  ): Promise<Result<{ courseId: string; defaultConfidenceThreshold: number }>>;
+  getSubmissionTraces(
+    submissionId: string
+  ): Promise<Result<{ traces: CriterionAiTrace[] }>>;
+  reviewCriterionTrace(
+    submissionId: string,
+    criterionId: string,
+    payload: {
+      action: 'accept' | 'edit' | 'discard';
+      chosenLevel?: string;
+      points?: number;
+    },
+    requestId?: string
+  ): Promise<Result<{ trace: CriterionAiTrace; submission: Submission | null }>>;
+  getAdminAgreementReport(): Promise<Result<AdminAgreementReport>>;
+}
+
 export interface LarasApi {
   auth: AuthApi;
   admin: AdminApi;
   courses: CoursesApi;
+  lessonPlans: LessonPlansApi;
+  learningProfiles: LearningProfilesApi;
   roster: RosterApi;
   schedule: ScheduleApi;
   academicCalendar: AcademicCalendarApi;
@@ -2112,6 +2388,8 @@ export interface LarasApi {
   builder: BuilderApi;
   assignments: AssignmentsApi;
   grading: GradingApi;
+  batchPreGrade: BatchPreGradeApi;
+  gradingContextMatrix: GradingContextMatrixApi;
   gradebook: GradebookApi;
   files: FilesApi;
   support: SupportApi;

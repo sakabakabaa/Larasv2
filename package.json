@@ -10,7 +10,7 @@
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
-    "test": "PGLITE_DATA_DIR=memory:// tsx --test server/__tests__/*.test.ts",
+    "test": "PGLITE_DATA_DIR=memory:// tsx --test server/__tests__/*.test.ts server/tests/*.test.ts",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "tsx server/db/migrate.ts",
     "db:seed": "SEED_DB=true tsx server/db/seed.ts",

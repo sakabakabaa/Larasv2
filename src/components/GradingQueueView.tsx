@@ -26,7 +26,7 @@ import {
   X,
 } from 'lucide-react';
 import { useLMS } from '../context/LMSContext';
-import type { AnnotationSeverity, StudentProfile, Submission } from '../types/lms';
+import type { AnnotationSeverity, BatchAiJob, StudentProfile, Submission } from '../types/lms';
 import {
   ApiError,
   BatchReleaseItemResult,
@@ -95,6 +95,18 @@ import {
   PublishConfirmModal,
   UnsavedChangesModal,
 } from './grading/GradingModals';
+import { BatchPreGradeModal } from './grading/BatchPreGradeModal';
+import { BatchPreGradeStatusBar } from './grading/BatchPreGradeStatusBar';
+import { AcceptHighConfidenceModal } from './grading/AcceptHighConfidenceModal';
+import { MatrixApprovalGateModal } from './grading/MatrixApprovalGateModal';
+import { CriterionTracesPanel } from './grading/CriterionTracesPanel';
+import { GitBranch } from 'lucide-react';
+import type { CriterionAiTrace } from '../types/lms';
+import { BatchAiSuggestionCard } from './grading/BatchAiSuggestionCard';
+import {
+  hasPendingAiSuggestion,
+  isHighConfidenceSuggestion,
+} from '../shared/batchPreGrading';
 
 interface GradingQueueViewProps {
   initialCourseId?: string;
@@ -161,6 +173,7 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
     remindedKeys,
     navigate,
     pushToast,
+    refreshWorkspace,
   } = useLMS();
   const t = useT();
   const localizeMessage = useGradingMessage();
@@ -425,6 +438,223 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
   // Modals state
   const [publishConfirmMode, setPublishConfirmMode] = useState<'publish' | 'republish' | null>(null);
   const [bulkModalOpen, setBulkModalOpen] = useState(false);
+
+  // Batch AI Pre-Grading state
+  const [batchModalOpen, setBatchModalOpen] = useState(false);
+  const [matrixGateOpen, setMatrixGateOpen] = useState(false);
+  const [criterionTraces, setCriterionTraces] = useState<CriterionAiTrace[]>([]);
+  const [acceptHighConfOpen, setAcceptHighConfOpen] = useState(false);
+  const [assignmentBatches, setAssignmentBatches] = useState<BatchAiJob[]>([]);
+  const [batchActionBusy, setBatchActionBusy] = useState(false);
+  const [suggestionBusy, setSuggestionBusy] = useState(false);
+  const prevBatchStatusRef = useRef<string | null>(null);
+
+  const latestBatch = assignmentBatches[0] ?? null;
+
+  const loadAssignmentBatches = useCallback(async () => {
+    if (!activeAssignment || (role !== 'dosen' && role !== 'admin')) {
+      setAssignmentBatches([]);
+      return;
+    }
+    const res = await api.batchPreGrade.listForAssignment(
+      activeAssignment.courseId,
+      activeAssignment.id
+    );
+    if (res.ok) {
+      setAssignmentBatches(res.data.batches);
+    }
+  }, [activeAssignment, role]);
+
+  useEffect(() => {
+    prevBatchStatusRef.current = null;
+    void loadAssignmentBatches();
+  }, [loadAssignmentBatches]);
+
+  // Poll active batch status in background and sync submissions upon completion
+  useEffect(() => {
+    if (!latestBatch || !activeAssignment) return;
+    const prevStatus = prevBatchStatusRef.current;
+    prevBatchStatusRef.current = latestBatch.status;
+
+    const wasActive = prevStatus === 'queued' || prevStatus === 'running';
+    const isNowDone =
+      latestBatch.status === 'completed' || latestBatch.status === 'partly_failed';
+
+    if (wasActive && isNowDone) {
+      void api.assignments.getParticipants(activeAssignment.id).then((res) => {
+        if (res.ok) {
+          for (const p of res.data.participants) {
+            if (p.submission) applyUpdatedSubmission(p.submission);
+          }
+        }
+      });
+      void refreshWorkspace();
+      pushToast(t('batchPreGrade.toast.completed'), 'success');
+      return;
+    }
+
+    if (latestBatch.status !== 'queued' && latestBatch.status !== 'running') {
+      return;
+    }
+
+    const timer = window.setInterval(() => {
+      void api.batchPreGrade.getBatch(latestBatch.id).then((res) => {
+        if (!res.ok) return;
+        setAssignmentBatches((prev) => {
+          const updated = res.data.batch;
+          const idx = prev.findIndex((b) => b.id === updated.id);
+          if (idx === -1) return [updated, ...prev];
+          const next = [...prev];
+          next[idx] = updated;
+          return next;
+        });
+      });
+    }, 6000);
+
+    return () => window.clearInterval(timer);
+  }, [latestBatch, activeAssignment, applyUpdatedSubmission, refreshWorkspace, pushToast, t]);
+
+  const { highConfCount, otherPendingAiCount } = useMemo(() => {
+    let high = 0;
+    let other = 0;
+    for (const row of participantRows) {
+      const sub = row.submission;
+      if (!sub || !hasPendingAiSuggestion(sub)) continue;
+      if (isHighConfidenceSuggestion(sub.aiDraft)) {
+        high += 1;
+      } else {
+        other += 1;
+      }
+    }
+    return { highConfCount: high, otherPendingAiCount: other };
+  }, [participantRows]);
+
+  const handleCancelBatch = useCallback(
+    async (batchId: string) => {
+      setBatchActionBusy(true);
+      const res = await api.batchPreGrade.cancelBatch(batchId, generateRequestId());
+      setBatchActionBusy(false);
+      if (!res.ok) {
+        pushToast(res.error.message || t('batchPreGrade.slowOrFailedHint'), 'error');
+        return;
+      }
+      setAssignmentBatches((prev) =>
+        prev.map((b) => (b.id === res.data.batch.id ? res.data.batch : b))
+      );
+      pushToast(t('batchPreGrade.toast.cancelled'), 'info');
+    },
+    [pushToast, t]
+  );
+
+  const handleRetryBatch = useCallback(
+    async (batchId: string, itemIds?: string[]) => {
+      setBatchActionBusy(true);
+      const res = await api.batchPreGrade.retryFailed(
+        batchId,
+        { itemIds },
+        generateRequestId()
+      );
+      setBatchActionBusy(false);
+      if (!res.ok) {
+        pushToast(res.error.message || t('batchPreGrade.slowOrFailedHint'), 'error');
+        return;
+      }
+      const { batch, deduplicated } = res.data;
+      setAssignmentBatches((prev) => [batch, ...prev.filter((b) => b.id !== batch.id)]);
+      if (deduplicated) {
+        pushToast(t('batchPreGrade.toast.deduplicated'), 'info');
+      } else {
+        pushToast(t('batchPreGrade.toast.retried', { count: batch.totalItems }), 'success');
+      }
+    },
+    [pushToast, t]
+  );
+
+  const handleAcceptBatchSuggestion = useCallback(async () => {
+    if (!selectedSub || !activeAssignment) return;
+    setSuggestionBusy(true);
+    const res = await api.batchPreGrade.acceptSuggestion(
+      selectedSub.id,
+      generateRequestId()
+    );
+    setSuggestionBusy(false);
+    if (!res.ok) {
+      pushToast(res.error.message || t('batchPreGrade.slowOrFailedHint'), 'error');
+      return;
+    }
+    const updated = res.data.submission;
+    applyUpdatedSubmission(updated);
+    const nextRubric = buildInitialRubricScores(activeAssignment, updated);
+    const nextScore = updated.score ?? 0;
+    const nextFeedback = updated.feedback ?? '';
+    setRubricScores(nextRubric);
+    setScore(nextScore);
+    setFeedback(nextFeedback);
+    setSavedSnapshot(
+      JSON.stringify({ score: nextScore, rubricScores: nextRubric, feedback: nextFeedback })
+    );
+    pushToast(t('batchPreGrade.toast.accepted'), 'success');
+  }, [selectedSub, activeAssignment, applyUpdatedSubmission, pushToast, t]);
+
+  const handleEditBatchSuggestion = useCallback(() => {
+    if (!selectedSub || !activeAssignment || !selectedSub.aiDraft) return;
+    const draft = selectedSub.aiDraft;
+    const nextRubric: Record<string, number> = { ...rubricScores };
+    if (draft.rubricSuggestions && draft.rubricSuggestions.length > 0) {
+      for (const item of draft.rubricSuggestions) {
+        nextRubric[item.criterionId] = item.suggestedPoints;
+      }
+      setRubricScores(nextRubric);
+    }
+    if (typeof draft.suggestedScore === 'number') {
+      setScore(draft.suggestedScore);
+    }
+    if (draft.summaryFeedback) {
+      setFeedback(draft.summaryFeedback);
+    }
+    rightPanel.open();
+    setInspectorTab('grade');
+  }, [selectedSub, activeAssignment, rubricScores, rightPanel]);
+
+  const handleDiscardBatchSuggestion = useCallback(async () => {
+    if (!selectedSub) return;
+    setSuggestionBusy(true);
+    const res = await api.batchPreGrade.discardSuggestion(
+      selectedSub.id,
+      generateRequestId()
+    );
+    setSuggestionBusy(false);
+    if (!res.ok) {
+      pushToast(res.error.message || t('batchPreGrade.slowOrFailedHint'), 'error');
+      return;
+    }
+    applyUpdatedSubmission(res.data.submission);
+    pushToast(t('batchPreGrade.toast.discarded'), 'info');
+  }, [selectedSub, applyUpdatedSubmission, pushToast, t]);
+
+  const handleConfirmAcceptAllHighConf = useCallback(async () => {
+    if (!activeAssignment) return;
+    setBatchActionBusy(true);
+    const res = await api.batchPreGrade.acceptAllHighConfidence(
+      activeAssignment.courseId,
+      activeAssignment.id,
+      generateRequestId()
+    );
+    setBatchActionBusy(false);
+    if (!res.ok) {
+      pushToast(res.error.message || t('batchPreGrade.slowOrFailedHint'), 'error');
+      return;
+    }
+    for (const sub of res.data.updatedSubmissions) {
+      applyUpdatedSubmission(sub);
+    }
+    setAcceptHighConfOpen(false);
+    pushToast(
+      t('batchPreGrade.toast.bulkAccepted', { count: res.data.acceptedCount }),
+      'success'
+    );
+  }, [activeAssignment, applyUpdatedSubmission, pushToast, t]);
+
   const [bulkResult, setBulkResult] = useState<{
     count: number;
     skippedCount: number;
@@ -760,14 +990,43 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
     [pushToast, rightPanel, t]
   );
 
-  // Bound AI draft generation
+  // Load per-criterion AI traces whenever the selected submission changes
+  useEffect(() => {
+    if (!selectedSub || !selectedSub.aiDraft) {
+      setCriterionTraces([]);
+      return;
+    }
+    if (Array.isArray(selectedSub.aiDraft.criterionTraces) && selectedSub.aiDraft.criterionTraces.length > 0) {
+      setCriterionTraces(selectedSub.aiDraft.criterionTraces);
+    }
+    let cancelled = false;
+    api.gradingContextMatrix.getSubmissionTraces(selectedSub.id).then((res) => {
+      if (cancelled) return;
+      if (res.ok && res.data.traces.length > 0) {
+        setCriterionTraces(res.data.traces);
+      } else if (!selectedSub.aiDraft?.criterionTraces?.length) {
+        setCriterionTraces([]);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedSub?.id, selectedSub?.aiDraft?.generatedAt]);
+
+  // Bound AI draft generation (enforces Grading Context Matrix approval gate)
   const handleGenerateAiDraft = async () => {
     if (!selectedSub || aiBusy) return;
     setAiBusy(true);
     try {
-      const data = unwrapResult(
-        await api.ai.draftEvaluation({ submissionId: selectedSub.id }, generateRequestId())
-      );
+      const res = await api.ai.draftEvaluation({ submissionId: selectedSub.id }, generateRequestId());
+      if (!res.ok) {
+        if (res.error.status === 409 || res.error.code === 'MATRIX_APPROVAL_REQUIRED') {
+          setMatrixGateOpen(true);
+          return;
+        }
+        throw res.error;
+      }
+      const data = res.data;
       if (data.submission) {
         applyUpdatedSubmission(data.submission);
       }
@@ -1103,6 +1362,19 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
         )}
       </AnimatedAccordion>
 
+      {/* Batch AI Pre-Grading Status Bar */}
+      {latestBatch && (
+        <div className="px-3 sm:px-4 py-2.5 border-b border-[var(--border-subtle)] bg-[var(--bg-canvas)] shrink-0">
+          <BatchPreGradeStatusBar
+            batch={latestBatch}
+            busy={batchActionBusy}
+            onRefresh={() => void loadAssignmentBatches()}
+            onCancel={(id) => void handleCancelBatch(id)}
+            onRetry={(id, itemIds) => void handleRetryBatch(id, itemIds)}
+          />
+        </div>
+      )}
+
       {/* Wave Progress Banner */}
       <AnimatedAccordion open={Boolean(waveProgress)}>
         {waveProgress && (
@@ -1257,6 +1529,10 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
                   !sub || sub.status === 'not_started' || sub.status === 'missing';
                 const stale = Boolean(row.readiness?.isStale);
                 const pendingAiCount = row.readiness?.pendingFindingsCount ?? 0;
+                const hasBatchSuggestion = Boolean(sub && hasPendingAiSuggestion(sub));
+                const hasBatchFlags = Boolean(
+                  hasBatchSuggestion && (sub?.aiDraft?.flags?.length ?? 0) > 0
+                );
 
                 const avatarCls = isSelected
                   ? 'bg-[var(--brand-action)] text-white'
@@ -1266,6 +1542,8 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
                   ? 'bg-[var(--semantic-success-tint)] text-[var(--semantic-success)]'
                   : sub.status === 'graded'
                   ? 'bg-[var(--brand-tint)] text-[var(--brand-text)]'
+                  : hasBatchSuggestion
+                  ? 'bg-[var(--brand-tint-soft)] text-[var(--brand-action)]'
                   : 'bg-[var(--semantic-warning-tint)] text-[var(--semantic-warning)]';
 
                 const subtitle = isMissing
@@ -1274,6 +1552,8 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
                   ? t('gradingInspector.status.published')
                   : sub.status === 'graded'
                   ? t('gradingInspector.status.draft')
+                  : hasBatchSuggestion
+                  ? t('batchPreGrade.badgeAiSuggested')
                   : t('tugas.group.needsGrading');
 
                 return (
@@ -1311,7 +1591,21 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
                         {row.student.name}
                       </p>
                       <div className="flex items-center gap-1.5 text-[10.5px] text-[var(--text-ink-3)] tabular-nums">
-                        <span className="truncate">{subtitle}</span>
+                        <span
+                          className={`truncate ${
+                            hasBatchSuggestion && sub?.status !== 'graded'
+                              ? 'font-medium text-[var(--brand-action)]'
+                              : ''
+                          }`}
+                        >
+                          {subtitle}
+                        </span>
+                        {hasBatchFlags && (
+                          <AlertTriangle
+                            className="w-3 h-3 text-[var(--semantic-warning)] shrink-0"
+                            aria-label={t('batchPreGrade.badgeNeedsReview')}
+                          />
+                        )}
                         {row.isLate && (
                           <span
                             title={t('gradingQueue.filter.late')}
@@ -1340,6 +1634,13 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
                     ) : sub.status === 'graded' ? (
                       <span className="px-1.5 py-0.5 rounded-md text-[11px] font-mono font-semibold bg-[var(--bg-surface-3)] text-[var(--text-ink)] tabular-nums">
                         {row.effectiveScore}
+                      </span>
+                    ) : hasBatchSuggestion && typeof sub.aiDraft?.suggestedScore === 'number' ? (
+                      <span
+                        title={t('batchPreGrade.badgeAiSuggested')}
+                        className="px-1.5 py-0.5 rounded-md text-[11px] font-mono font-semibold bg-[var(--brand-tint-soft)] text-[var(--brand-action)] tabular-nums"
+                      >
+                        ~{sub.aiDraft.suggestedScore}
                       </span>
                     ) : (
                       <span
@@ -1640,32 +1941,48 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
                       icon={<BookOpen className="w-3.5 h-3.5" aria-hidden="true" />}
                     />
 
-                    <ToolbarIconButton
-                      bordered
-                      disabled={
-                        Boolean(waveAbortRef.current) || submittedWithoutOrPendingAi.length === 0
-                      }
+                    <button
+                      type="button"
                       onClick={() =>
-                        void runBulkAiDraftWave(
-                          submittedWithoutOrPendingAi,
-                          t('gradingQueue.wave.generateAll')
-                        )
+                        navigate({
+                          view: 'assignment',
+                          courseId: activeAssignment.courseId,
+                          assignmentId: activeAssignment.id,
+                          tab: 'context_matrix',
+                        })
                       }
-                      label={t('gradingQueue.runAiDrafts', {
-                        count: submittedWithoutOrPendingAi.length,
-                      })}
-                      icon={<Sparkles className="w-3.5 h-3.5" aria-hidden="true" />}
-                      badge={
-                        staleDraftSubmissions.length > 0 ? (
-                          <span
-                            title={t('gradingQueue.staleDraftsCount', {
-                              count: staleDraftSubmissions.length,
-                            })}
-                            className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-[var(--semantic-warning)] ring-2 ring-[var(--bg-surface)]"
-                          />
-                        ) : undefined
-                      }
-                    />
+                      title={t('contextMatrix.title')}
+                      className={`${WS_CONTROL_H} ${WS_CONTROL_RADIUS} px-2.5 border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-semibold text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] transition-colors inline-flex items-center gap-1.5 whitespace-nowrap`}
+                    >
+                      <GitBranch className="w-3.5 h-3.5 text-[var(--brand-action)] shrink-0" aria-hidden="true" />
+                      <span className="hidden lg:inline">{t('contextMatrix.shortcutButton')}</span>
+                    </button>
+
+                    {!isInteractiveAssignment(activeAssignment) && (
+                      <button
+                        type="button"
+                        onClick={() => setBatchModalOpen(true)}
+                        title={t('batchPreGrade.action')}
+                        className={`${WS_CONTROL_H} ${WS_CONTROL_RADIUS} px-2.5 border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-semibold text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] transition-colors inline-flex items-center gap-1.5 whitespace-nowrap`}
+                      >
+                        <Sparkles className="w-3.5 h-3.5 text-[var(--brand-action)] shrink-0" aria-hidden="true" />
+                        <span className="hidden md:inline">{t('batchPreGrade.action')}</span>
+                      </button>
+                    )}
+
+                    {highConfCount > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setAcceptHighConfOpen(true)}
+                        className={`${WS_CONTROL_H} ${WS_CONTROL_RADIUS} px-2.5 border border-[var(--semantic-success)]/40 bg-[var(--semantic-success-tint)] text-xs font-semibold text-[var(--semantic-success)] hover:opacity-90 transition-opacity inline-flex items-center gap-1.5 whitespace-nowrap`}
+                      >
+                        <CheckCheck className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                        <span className="hidden xl:inline">
+                          {t('batchPreGrade.acceptHighConfBtn', { count: highConfCount })}
+                        </span>
+                        <span className="xl:hidden font-mono tabular-nums">{highConfCount}</span>
+                      </button>
+                    )}
 
                     <ToolbarIconButton
                       bordered
@@ -1751,7 +2068,44 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
           </div>
         ) : (
           <main className="flex flex-1 min-w-0 bg-[var(--bg-canvas)] flex-col overflow-y-auto">
-              <div className="w-full max-w-[780px] mx-auto px-4 sm:px-7 py-6 space-y-4">
+              {/* Mobile-first 3-tab switcher (Queue / Answer / Grade & AI) */}
+              <div className="lg:hidden sticky top-0 z-20 px-3 py-2 bg-[var(--bg-surface)] border-b border-[var(--border-subtle)] grid grid-cols-3 gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    rightPanel.close();
+                    leftPanel.open();
+                  }}
+                  className="min-h-[44px] px-2 rounded-[var(--radius-sm)] border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[12px] font-semibold text-[var(--text-ink)] flex items-center justify-center gap-1.5"
+                >
+                  <span>{t('batchPreGrade.mobileTab.queue')}</span>
+                  <span className="font-mono text-[11px] tabular-nums text-[var(--text-ink-3)]">
+                    {filteredRows.length}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    leftPanel.close();
+                    rightPanel.close();
+                  }}
+                  className="min-h-[44px] px-2 rounded-[var(--radius-sm)] border border-[var(--brand-action)]/40 bg-[var(--brand-tint-soft)] text-[12px] font-semibold text-[var(--brand-action)] flex items-center justify-center"
+                >
+                  {t('batchPreGrade.mobileTab.answer')}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    leftPanel.close();
+                    rightPanel.open();
+                  }}
+                  className="min-h-[44px] px-2 rounded-[var(--radius-sm)] border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[12px] font-semibold text-[var(--text-ink)] flex items-center justify-center"
+                >
+                  {t('batchPreGrade.mobileTab.grade')}
+                </button>
+              </div>
+
+              <div className="w-full max-w-[780px] mx-auto px-3 sm:px-7 py-4 sm:py-6 space-y-4">
                 {selectedRow && selectedStudent ? (
                   <>
                     {/* Non-submitter View */}
@@ -1847,6 +2201,16 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
                             </button>
                           </div>
                         )}
+
+                        {/* Batch AI Pre-Grading Suggestion Card (Lecturer/Admin only, unreleased) */}
+                        <BatchAiSuggestionCard
+                          submission={selectedSub}
+                          assignment={activeAssignment}
+                          busy={suggestionBusy}
+                          onAccept={() => void handleAcceptBatchSuggestion()}
+                          onEdit={handleEditBatchSuggestion}
+                          onDiscard={() => void handleDiscardBatchSuggestion()}
+                        />
 
                         {/* Unified Paper Sheet: Student Identity + Marked Answer Script */}
                         <article className="rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] overflow-hidden shadow-[0_6px_24px_rgba(15,23,42,0.04)]">
@@ -2063,6 +2427,34 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
                             <Mic className="w-3.5 h-3.5 text-[var(--brand-text)]" aria-hidden="true" />
                             {t('gradingQueue.audioDuration', { seconds: selectedSub.audioDurationSec })}
                           </div>
+                        )}
+
+                        {/* Explainable Per-Criterion AI Traces */}
+                        {criterionTraces.length > 0 && activeAssignment && (
+                          <CriterionTracesPanel
+                            submission={selectedSub}
+                            assignment={activeAssignment}
+                            traces={criterionTraces}
+                            onHighlightQuote={(quote) => {
+                              const needle = quote.trim().toLowerCase();
+                              const match = scriptMarks.find(
+                                (m) => m.quote.trim().toLowerCase() === needle
+                              );
+                              if (match) {
+                                setActiveMarkId(match.id);
+                              }
+                            }}
+                            onTraceReviewed={(updatedTrace, updatedSubmission) => {
+                              setCriterionTraces((prev) =>
+                                prev.map((tr) =>
+                                  tr.criterionId === updatedTrace.criterionId ? updatedTrace : tr
+                                )
+                              );
+                              if (updatedSubmission) {
+                                applyUpdatedSubmission(updatedSubmission);
+                              }
+                            }}
+                          />
                         )}
 
                         {/* Findings & Inline Notes Tray — ONLY shown when marks/rejected exist or manual composer opened */}
@@ -2545,6 +2937,50 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
           }
         }}
         onClose={() => setPaperModalOpen(false)}
+      />
+
+      {activeAssignment && (
+        <BatchPreGradeModal
+          open={batchModalOpen}
+          courseId={activeAssignment.courseId}
+          assignmentId={activeAssignment.id}
+          assignmentTitle={activeAssignment.title}
+          onClose={() => setBatchModalOpen(false)}
+          onStarted={(batch) => {
+            setAssignmentBatches((prev) => [batch, ...prev.filter((b) => b.id !== batch.id)]);
+          }}
+        />
+      )}
+
+      {activeAssignment && (
+        <MatrixApprovalGateModal
+          open={matrixGateOpen}
+          courseId={activeAssignment.courseId}
+          assignmentId={activeAssignment.id}
+          assignmentTitle={activeAssignment.title}
+          onClose={() => setMatrixGateOpen(false)}
+          onApproved={() => {
+            setMatrixGateOpen(false);
+            void handleGenerateAiDraft();
+          }}
+          onOpenFullEditor={() =>
+            navigate({
+              view: 'assignment',
+              courseId: activeAssignment.courseId,
+              assignmentId: activeAssignment.id,
+              tab: 'context_matrix',
+            })
+          }
+        />
+      )}
+
+      <AcceptHighConfidenceModal
+        open={acceptHighConfOpen}
+        qualifyingCount={highConfCount}
+        excludedCount={otherPendingAiCount}
+        busy={batchActionBusy}
+        onConfirm={() => void handleConfirmAcceptAllHighConf()}
+        onClose={() => setAcceptHighConfOpen(false)}
       />
     </div>
   );

@@ -30,6 +30,7 @@ import { api, generateRequestId, unwrapResult } from '../data/api';
 import { FILE_KIND_LABEL_KEYS, FINDER_TAGS, getTagMeta, MacFileIcon, MacFolderIcon } from './FinderIcons';
 import { useT } from '../i18n';
 import { CourseFilesMobile, useIsDesktopLg } from './CourseFilesMobile';
+import { FolderSnapshotsModal } from './files/FolderSnapshotsModal';
 import { ForbiddenState } from './states';
 import {
   AnimatedAccordion,
@@ -130,6 +131,7 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
     setFileAISuggestions,
     navigate,
     pushToast,
+    refreshWorkspace,
   } = useLMS();
 
   const t = useT();
@@ -172,6 +174,7 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
   // New folder modal / inline bar
   const [newFolderOpen, setNewFolderOpen] = useState(false);
   const [newFolderName, setNewFolderName] = useState('');
+  const [snapshotsOpen, setSnapshotsOpen] = useState(false);
 
   // Upload drawer modal
   const [uploadOpen, setUploadOpen] = useState(false);
@@ -1274,6 +1277,16 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
 
                 {role === 'dosen' && location.kind !== 'trash' && (
                   <>
+                    {activeCourseScopeId && (
+                      <ToolbarSecondaryButton
+                        onClick={() => setSnapshotsOpen(true)}
+                        icon={<History className="w-3.5 h-3.5 text-[var(--brand-text)] shrink-0" />}
+                        label={t('files.snapshots.toolbarBtn')}
+                        collapseLabelBelow="2xl"
+                      >
+                        {t('files.snapshots.toolbarBtn')}
+                      </ToolbarSecondaryButton>
+                    )}
                     <ToolbarSecondaryButton
                       onClick={() => setNewFolderOpen(true)}
                       icon={<FolderPlus className="w-3.5 h-3.5 text-[var(--semantic-info)] shrink-0" />}
@@ -2489,6 +2502,27 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
               </div>
             </form>
       </AnimatedModal>
+
+      {role === 'dosen' && activeCourseScopeId && (
+        <FolderSnapshotsModal
+          open={snapshotsOpen}
+          courseId={activeCourseScopeId}
+          folderId={currentFolderId}
+          folderName={
+            currentFolderId
+              ? folders.find((f) => f.id === currentFolderId)?.name ?? t('files.snapshots.courseRoot')
+              : t('files.snapshots.courseRoot')
+          }
+          activeFilesInFolder={files.filter(
+            (f) =>
+              f.courseId === activeCourseScopeId &&
+              f.folderId === currentFolderId &&
+              !f.trashed
+          )}
+          onClose={() => setSnapshotsOpen(false)}
+          onRestored={refreshWorkspace}
+        />
+      )}
     </div>
   );
 };

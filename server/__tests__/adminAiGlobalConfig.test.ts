@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createTestAdminSession, createTestUserWithSession } from './helpers/adminTestHelper.ts';
+import { approveRubricOnlyForSubmission } from './helpers/approveRubricOnly.ts';
 
 test('Global AI config CRUD, redacted lecturer status, fallback to builtin-gemini, and global execution', async () => {
   process.env.NODE_ENV = 'test';
@@ -280,6 +281,8 @@ test('Global AI config CRUD, redacted lecturer status, fallback to builtin-gemin
     });
     assert.equal(lecHttpRes.status, 200);
     assert.equal(((await lecHttpRes.json()) as { modelUsed: string }).modelUsed, 'gemini-custom-lec');
+
+    await approveRubricOnlyForSubmission('ai-g-sub');
 
     const gradeHttpRes = await req(lec.token, 'POST', '/api/ai/draft-evaluation', {
       submissionId: 'ai-g-sub',

@@ -11,6 +11,10 @@ import { createMockCoursesApi } from './courses';
 import { createMockFilesApi } from './files';
 import { createMockGradebookApi } from './gradebook';
 import { createMockGradingApi } from './grading';
+import { createMockBatchPreGradeApi } from './batchPreGrade';
+import { createMockGradingContextMatrixApi } from './gradingContextMatrix';
+import { createMockLearningProfilesApi } from './learningProfiles';
+import { createMockLessonPlansApi } from './lessonPlans';
 import { createMockLiveClassApi } from './liveClass';
 import { createMockRosterApi } from './roster';
 import { createMockScheduleApi } from './schedule';
@@ -25,6 +29,8 @@ export function createMockApi(options: MockOptions = {}): LarasApi & { store: Mo
     auth: createMockAuthApi(store),
     admin: createMockAdminApi(store),
     courses: createMockCoursesApi(store),
+    lessonPlans: createMockLessonPlansApi(store),
+    learningProfiles: createMockLearningProfilesApi(store),
     roster: createMockRosterApi(store),
     schedule: createMockScheduleApi(store),
     academicCalendar: createMockAcademicCalendarApi(store),
@@ -32,6 +38,8 @@ export function createMockApi(options: MockOptions = {}): LarasApi & { store: Mo
     builder: createMockBuilderApi(store),
     assignments: createMockAssignmentsApi(store),
     grading: createMockGradingApi(store),
+    batchPreGrade: createMockBatchPreGradeApi(store),
+    gradingContextMatrix: createMockGradingContextMatrixApi(store),
     gradebook: createMockGradebookApi(store),
     files: createMockFilesApi(store),
     support: createMockSupportApi(store),

@@ -10,6 +10,7 @@ import {
   parseAssignmentDeadline,
 } from '../../src/shared/gradingRules.ts';
 import type { AIDraftEvaluation } from '../../src/types/lms.ts';
+import { approveRubricOnlyForSubmission } from './helpers/approveRubricOnly.ts';
 
 test('Grading integrity batch 2 (H3, H4, H5, M2, M4, M5, M9, M10)', async () => {
   process.env.NODE_ENV = 'test';
@@ -537,24 +538,29 @@ test('Grading integrity batch 2 (H3, H4, H5, M2, M4, M5, M9, M10)', async () => 
     const subH5Id = ((await subH5Res.json()) as { submission: { id: string } }).submission.id;
     const rev1Hash = computeSubmissionContentHash({ textResponse: 'Rev 1 text about neural networks.' });
 
+    // Criterion-based grading makes one model call per criterion; the student resubmits
+    // only during the first call, so the draft is generated for revision 1 and marked stale.
+    let raceFired = false;
     onGeminiCall = async () => {
-      // Simulate student resubmitting while AI call is in flight
-      const raceResub = await req(sessStu3.token, 'POST', '/api/assignments/gib2-asg-main/submit', {
-        mode: 'typed',
-        textResponse: 'Rev 2 completely rewritten text about databases.',
-      });
-      assert.equal(raceResub.status, 200);
+      if (!raceFired) {
+        raceFired = true;
+        // Simulate student resubmitting while AI call is in flight
+        const raceResub = await req(sessStu3.token, 'POST', '/api/assignments/gib2-asg-main/submit', {
+          mode: 'typed',
+          textResponse: 'Rev 2 completely rewritten text about databases.',
+        });
+        assert.equal(raceResub.status, 200);
+      }
       return {
-        suggestedScore: 84,
-        summaryFeedback: 'Draft for neural networks rev 1',
-        strengths: ['Good'],
-        improvements: [],
-        annotations: [],
-        findings: [
-          { quote: 'neural networks', comment: 'Nice rev 1 point', severity: 'positive' },
-        ],
+        chosenLevel: 'Good',
+        confidence: 90,
+        oneLineReason: 'Draft for neural networks rev 1',
+        evidence: [{ quote: 'neural networks', referenceLabel: 'Good', referenceType: 'rubric_level' }],
+        hardFlags: [],
       };
     };
+
+    await approveRubricOnlyForSubmission(subH5Id);
 
     const h5DraftRes = await req(sessLec.token, 'POST', '/api/ai/draft-evaluation', {
       submissionId: subH5Id,
@@ -598,15 +604,13 @@ test('Grading integrity batch 2 (H3, H4, H5, M2, M4, M5, M9, M10)', async () => 
 
     // Valid case: regenerate AI draft with no concurrent resubmit -> stale: false, release succeeds
     onGeminiCall = async () => ({
-      suggestedScore: 90,
-      summaryFeedback: 'Fresh draft for databases rev 2',
-      strengths: ['Accurate SQL explanation'],
-      improvements: [],
-      annotations: [],
-      findings: [
-        { quote: 'databases', comment: 'Solid rev 2 point', severity: 'positive' },
-      ],
+      chosenLevel: 'Good',
+      confidence: 90,
+      oneLineReason: 'Fresh draft for databases rev 2',
+      evidence: [{ quote: 'databases', referenceLabel: 'Good', referenceType: 'rubric_level' }],
+      hardFlags: [],
     });
+    await approveRubricOnlyForSubmission(subH5Id);
     const h5FreshDraftRes = await req(sessLec.token, 'POST', '/api/ai/draft-evaluation', {
       submissionId: subH5Id,
     });

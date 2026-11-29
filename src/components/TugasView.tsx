@@ -8,14 +8,15 @@ import {
 } from 'lucide-react';
 import { useLMS } from '../context/LMSContext';
 import { useT } from '../i18n';
-import { AssignmentCategory } from '../types/lms';
+import { AssignmentCategory, type BatchAiJob } from '../types/lms';
 import { api } from '../data/api';
 import {
   getEffectiveScore,
   getStudentAssignmentStatus,
 } from '../utils/formatters';
+import { isInteractiveAssignment } from '../shared/interactiveAssignment';
 import { GradingQueueView } from './GradingQueueView';
-import { DesktopOnlyGate } from './workspace';
+import { BatchPreGradeModal } from './grading/BatchPreGradeModal';
 import { TugasList, type TugasListItem } from './TugasList';
 import { daysUntil } from '../shared/tugasList';
 import { GlobalGradesView } from './GlobalGradesView';
@@ -73,6 +74,34 @@ export const TugasView: React.FC<TugasViewProps> = ({
   const [points, setPoints] = useState(100);
   const [brief, setBrief] = useState('');
 
+  // Batch AI pre-grading state for Needs Grading overview
+  const [activeBatchesByAssignment, setActiveBatchesByAssignment] = useState<
+    Record<string, BatchAiJob>
+  >({});
+  const [preGradeTarget, setPreGradeTarget] = useState<{
+    courseId: string;
+    assignmentId: string;
+    title: string;
+  } | null>(null);
+
+  useEffect(() => {
+    if (role !== 'dosen') return;
+    let cancelled = false;
+    api.batchPreGrade.listAll().then((res) => {
+      if (cancelled || !res.ok) return;
+      const map: Record<string, BatchAiJob> = {};
+      for (const batch of res.data.batches) {
+        if (!map[batch.assignmentId]) {
+          map[batch.assignmentId] = batch;
+        }
+      }
+      setActiveBatchesByAssignment(map);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [role, activeTab]);
+
   // Re-sync the tab and class filter on every navigation to this view, including
   // clicking "Tugas" in the sidebar while a different tab is open. Depending on
   // `route` (a new object per navigation) instead of the initial* props means the
@@ -122,6 +151,8 @@ export const TugasView: React.FC<TugasViewProps> = ({
           needsGrading,
           submitted,
           enrolled: Math.max(course?.enrolledCount ?? 0, submitted),
+          isInteractive: isInteractiveAssignment(asg),
+          activeBatchStatus: activeBatchesByAssignment[asg.id]?.status ?? null,
           attention: needsGrading > 0,
           done: needsGrading === 0 && asg.dueDate < todayIso,
         };
@@ -149,7 +180,7 @@ export const TugasView: React.FC<TugasViewProps> = ({
             : t('tugas.points', { points: asg.points }),
       };
     });
-  }, [assignments, role, submissions, todayIso, getCourseById, getStudentSubmission, getNeedsGradingQueue, t]);
+  }, [assignments, role, submissions, todayIso, getCourseById, getStudentSubmission, getNeedsGradingQueue, activeBatchesByAssignment, t]);
 
   const handleCreateAssignment = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -322,19 +353,14 @@ export const TugasView: React.FC<TugasViewProps> = ({
             />
           )
         ) : (
-          <DesktopOnlyGate
-            name={t('workspace.desktopOnly.nameGrading')}
-            backFallback={{ view: 'beranda' }}
-          >
-            <GradingQueueView
-              initialCourseId={courseFilter === 'all' ? undefined : courseFilter}
-              initialAssignmentId={initialAssignmentId}
-              initialSubmissionId={initialSubmissionId}
-              allAssignmentsCount={listItems.length}
-              needsGradingCount={queueTotal}
-              onSelectAllAssignments={() => setActiveTab('semua')}
-            />
-          </DesktopOnlyGate>
+          <GradingQueueView
+            initialCourseId={courseFilter === 'all' ? undefined : courseFilter}
+            initialAssignmentId={initialAssignmentId}
+            initialSubmissionId={initialSubmissionId}
+            allAssignmentsCount={listItems.length}
+            needsGradingCount={queueTotal}
+            onSelectAllAssignments={() => setActiveTab('semua')}
+          />
         )
       ) : activeTab === 'nilai' && role === 'mahasiswa' ? (
         <GlobalGradesView />
@@ -362,6 +388,16 @@ export const TugasView: React.FC<TugasViewProps> = ({
             navigate({ view: 'assignment', courseId: item.courseId, assignmentId: item.id })
           }
           onCreate={role === 'dosen' ? () => setCreateOpen(true) : undefined}
+          onPreGrade={
+            role === 'dosen'
+              ? (item) =>
+                  setPreGradeTarget({
+                    courseId: item.courseId,
+                    assignmentId: item.id,
+                    title: item.title,
+                  })
+              : undefined
+          }
         />
       )}
 
@@ -500,6 +536,23 @@ export const TugasView: React.FC<TugasViewProps> = ({
             </div>
           </form>
       </AnimatedModal>
+
+      {/* Batch AI Pre-Grading Modal from Needs Grading overview */}
+      {preGradeTarget && (
+        <BatchPreGradeModal
+          open={Boolean(preGradeTarget)}
+          courseId={preGradeTarget.courseId}
+          assignmentId={preGradeTarget.assignmentId}
+          assignmentTitle={preGradeTarget.title}
+          onClose={() => setPreGradeTarget(null)}
+          onStarted={(batch) => {
+            setActiveBatchesByAssignment((prev) => ({
+              ...prev,
+              [batch.assignmentId]: batch,
+            }));
+          }}
+        />
+      )}
     </div>
   );
 };

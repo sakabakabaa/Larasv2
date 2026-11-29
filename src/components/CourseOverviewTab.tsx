@@ -6,6 +6,7 @@ import {
   ChevronDown,
   ChevronRight,
   Circle,
+  ClipboardList,
   Clock,
   FileText,
   LayoutGrid,
@@ -17,7 +18,7 @@ import {
   X,
 } from 'lucide-react';
 import { useLMS } from '../context/LMSContext';
-import { Course, Lesson, LessonType } from '../types/lms';
+import { Course, CourseSection, Lesson, LessonType } from '../types/lms';
 import { useI18n } from '../i18n';
 import { AnimatedAccordion, AnimatedModal } from './motion';
 import {
@@ -27,6 +28,7 @@ import {
 } from '../shared/courseWorkspaceHelpers';
 import { formatJakartaDateShort, formatJakartaTime24 } from '../shared/liveClassHelpers';
 import { CourseAnnouncementsModal } from './course/CourseAnnouncementsModal';
+import { LessonPlanModal } from './course/LessonPlanModal';
 
 interface CourseOverviewTabProps {
   course: Course;
@@ -111,6 +113,11 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
   const [expandedWeeks, setExpandedWeeks] = useState<Set<number>>(
     () => new Set(getDefaultExpandedWeeks(weeklyGroups))
   );
+  const [lessonPlanTarget, setLessonPlanTarget] = useState<{
+    section: CourseSection | null;
+    week: number;
+    title: string;
+  } | null>(null);
 
   // Reset default expanded week when switching courses
   useEffect(() => {
@@ -590,18 +597,37 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
                       )}
 
                       {role === 'dosen' && (
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            openAddLessonForWeek(group.week, group.title);
-                          }}
-                          title={t('courseWs.addToWeek', { week: group.week })}
-                          aria-label={t('courseWs.addToWeek', { week: group.week })}
-                          className="w-7 h-7 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] hover:border-[var(--brand-action)]/50 hover:text-[var(--brand-text)] text-[var(--text-ink-3)] flex items-center justify-center transition-colors"
-                        >
-                          <Plus className="w-3.5 h-3.5" />
-                        </button>
+                        <>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setLessonPlanTarget({
+                                section: group.section ?? null,
+                                week: group.week,
+                                title: group.title,
+                              });
+                            }}
+                            title={t('lessonPlan.openButtonTooltip', { week: group.week })}
+                            aria-label={t('lessonPlan.openButtonTooltip', { week: group.week })}
+                            className="h-7 px-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] hover:border-[var(--brand-action)]/50 hover:text-[var(--brand-text)] text-[var(--text-ink-3)] inline-flex items-center gap-1 text-[11px] font-medium transition-colors"
+                          >
+                            <ClipboardList className="w-3.5 h-3.5" />
+                            <span className="hidden sm:inline">{t('lessonPlan.shortButton')}</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              openAddLessonForWeek(group.week, group.title);
+                            }}
+                            title={t('courseWs.addToWeek', { week: group.week })}
+                            aria-label={t('courseWs.addToWeek', { week: group.week })}
+                            className="w-7 h-7 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] hover:border-[var(--brand-action)]/50 hover:text-[var(--brand-text)] text-[var(--text-ink-3)] flex items-center justify-center transition-colors"
+                          >
+                            <Plus className="w-3.5 h-3.5" />
+                          </button>
+                        </>
                       )}
 
                       <ChevronDown
@@ -865,6 +891,15 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
           </div>
         </form>
       </AnimatedModal>
+
+      <LessonPlanModal
+        open={lessonPlanTarget !== null}
+        onClose={() => setLessonPlanTarget(null)}
+        course={course}
+        section={lessonPlanTarget?.section ?? null}
+        fallbackWeek={lessonPlanTarget?.week ?? 1}
+        fallbackTitle={lessonPlanTarget?.title ?? ''}
+      />
     </div>
   );
 };

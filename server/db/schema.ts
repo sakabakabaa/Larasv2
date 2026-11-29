@@ -3,6 +3,7 @@ import {
   bigint,
   boolean,
   check,
+  doublePrecision,
   index,
   integer,
   jsonb,
@@ -286,6 +287,7 @@ export const courses = pgTable(
     semester: text('semester').notNull(),
     accentColor: text('accent_color').notNull().default('#3730A3'),
     coverImage: text('cover_image').notNull(),
+    coverImageStoragePath: text('cover_image_storage_path'),
     scheduleLabel: text('schedule_label').notNull(),
     nextClassLabel: text('next_class_label').notNull(),
     meeting: jsonb('meeting').notNull(),
@@ -664,7 +666,11 @@ export const gradebookColumns = pgTable(
     sourceId: text('source_id'),
     title: text('title').notNull(),
     componentCode: text('component_code'),
+    kind: text('kind').notNull().default('manual'),
+    weight: real('weight'),
     maxPoints: real('max_points').notNull().default(100),
+    bonusMax: real('bonus_max').notNull().default(0),
+    attendanceCredit: real('attendance_credit').notNull().default(0),
     sortOrder: integer('sort_order').notNull().default(0),
     published: boolean('published').notNull().default(false),
     locked: boolean('locked').notNull().default(false),
@@ -683,7 +689,13 @@ export const gradebookColumns = pgTable(
       'gradebook_columns_source_type_check',
       sql`${table.sourceType} IN ('assignment', 'live_session', 'attendance', 'manual')`
     ),
+    check(
+      'gradebook_columns_kind_check',
+      sql`${table.kind} IN ('assignment', 'quiz', 'exam', 'participation', 'attendance', 'bonus', 'manual')`
+    ),
     check('gradebook_columns_max_points_check', sql`${table.maxPoints} > 0`),
+    check('gradebook_columns_bonus_max_check', sql`${table.bonusMax} >= 0`),
+    check('gradebook_columns_attendance_credit_check', sql`${table.attendanceCredit} >= 0`),
   ]
 );
 
@@ -715,6 +727,60 @@ export const gradebookEntries = pgTable(
       'gradebook_entries_status_check',
       sql`${table.status} IN ('normal', 'missing', 'excused')`
     ),
+  ]
+);
+
+export const gradebookChangeSets = pgTable(
+  'gradebook_change_sets',
+  {
+    id: text('id').primaryKey(),
+    courseId: text('course_id')
+      .notNull()
+      .references(() => courses.id, { onDelete: 'cascade' }),
+    title: text('title').notNull(),
+    reason: text('reason').notNull().default(''),
+    status: text('status').notNull().default('pending_approval'),
+    items: jsonb('items').notNull().default(sql`'[]'::jsonb`),
+    createdById: text('created_by_id').references(() => users.id, { onDelete: 'set null' }),
+    createdByName: text('created_by_name').notNull().default(''),
+    reviewedById: text('reviewed_by_id').references(() => users.id, { onDelete: 'set null' }),
+    reviewedByName: text('reviewed_by_name'),
+    reviewedAt: timestamp('reviewed_at', { withTimezone: true }),
+    appliedAt: timestamp('applied_at', { withTimezone: true }),
+    revertedAt: timestamp('reverted_at', { withTimezone: true }),
+    ...timestamps,
+  },
+  (table) => [
+    index('gradebook_change_sets_course_id_idx').on(table.courseId),
+    index('gradebook_change_sets_status_idx').on(table.status),
+    check(
+      'gradebook_change_sets_status_check',
+      sql`${table.status} IN ('draft', 'pending_approval', 'applied', 'reverted', 'rejected')`
+    ),
+  ]
+);
+
+export const gradebookEvents = pgTable(
+  'gradebook_events',
+  {
+    id: text('id').primaryKey(),
+    courseId: text('course_id')
+      .notNull()
+      .references(() => courses.id, { onDelete: 'cascade' }),
+    changeSetId: text('change_set_id').references(() => gradebookChangeSets.id, {
+      onDelete: 'set null',
+    }),
+    eventType: text('event_type').notNull(),
+    actorId: text('actor_id').references(() => users.id, { onDelete: 'set null' }),
+    actorName: text('actor_name').notNull().default(''),
+    actorRole: text('actor_role').notNull().default('dosen'),
+    summary: text('summary').notNull(),
+    metadata: jsonb('metadata').notNull().default(sql`'{}'::jsonb`),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index('gradebook_events_course_id_idx').on(table.courseId),
+    index('gradebook_events_created_at_idx').on(table.createdAt),
   ]
 );
 
@@ -769,6 +835,26 @@ export const courseFiles = pgTable(
       'course_files_kind_check',
       sql`${table.kind} IN ('pdf', 'doc', 'slides', 'dataset', 'image', 'audio')`
     ),
+  ]
+);
+
+export const courseFolderSnapshots = pgTable(
+  'course_folder_snapshots',
+  {
+    id: text('id').primaryKey(),
+    courseId: text('course_id')
+      .notNull()
+      .references(() => courses.id, { onDelete: 'cascade' }),
+    folderId: text('folder_id').references(() => courseFolders.id, { onDelete: 'set null' }),
+    label: text('label').notNull(),
+    fileCount: integer('file_count').notNull().default(0),
+    manifest: jsonb('manifest').notNull(),
+    createdById: text('created_by_id').references(() => users.id, { onDelete: 'set null' }),
+    createdByName: text('created_by_name').notNull().default(''),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index('course_folder_snapshots_course_folder_idx').on(table.courseId, table.folderId),
   ]
 );
 
@@ -1141,4 +1227,458 @@ export const errorEvents = pgTable(
     check('error_events_source_check', sql`${table.source} IN ('server', 'client')`),
   ]
 );
+
+// ==========================================
+// 10. LESSON PLANS & REVISIONS PER MEETING
+// ==========================================
+export const lessonPlans = pgTable(
+  'lesson_plans',
+  {
+    id: text('id').primaryKey(),
+    courseId: text('course_id')
+      .notNull()
+      .references(() => courses.id, { onDelete: 'cascade' }),
+    sectionId: text('section_id').notNull(),
+    week: integer('week').notNull().default(1),
+    title: text('title').notNull().default(''),
+    objectives: jsonb('objectives').notNull().default(sql`'[]'::jsonb`),
+    activities: jsonb('activities').notNull().default(sql`'[]'::jsonb`),
+    materials: jsonb('materials').notNull().default(sql`'[]'::jsonb`),
+    durationMinutes: integer('duration_minutes').notNull().default(90),
+    outcomeCodes: jsonb('outcome_codes').notNull().default(sql`'[]'::jsonb`),
+    currentRevision: integer('current_revision').notNull().default(1),
+    updatedById: text('updated_by_id').references(() => users.id, { onDelete: 'set null' }),
+    updatedByName: text('updated_by_name'),
+    ...timestamps,
+  },
+  (table) => [
+    uniqueIndex('lesson_plans_course_section_uq').on(table.courseId, table.sectionId),
+    index('lesson_plans_course_id_idx').on(table.courseId),
+    check('lesson_plans_duration_check', sql`${table.durationMinutes} >= 0 AND ${table.durationMinutes} <= 1440`),
+  ]
+);
+
+export const lessonPlanRevisions = pgTable(
+  'lesson_plan_revisions',
+  {
+    id: text('id').primaryKey(),
+    lessonPlanId: text('lesson_plan_id')
+      .notNull()
+      .references(() => lessonPlans.id, { onDelete: 'cascade' }),
+    courseId: text('course_id')
+      .notNull()
+      .references(() => courses.id, { onDelete: 'cascade' }),
+    sectionId: text('section_id').notNull(),
+    revisionNumber: integer('revision_number').notNull(),
+    snapshot: jsonb('snapshot').notNull(),
+    changeNote: text('change_note').notNull().default(''),
+    restoredFromRevision: integer('restored_from_revision'),
+    createdById: text('created_by_id').references(() => users.id, { onDelete: 'set null' }),
+    createdByName: text('created_by_name').notNull().default(''),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex('lesson_plan_revisions_plan_rev_uq').on(table.lessonPlanId, table.revisionNumber),
+    index('lesson_plan_revisions_plan_id_idx').on(table.lessonPlanId),
+  ]
+);
+
+// ==========================================
+// 11. STUDENT LEARNING PROFILES
+// ==========================================
+export const studentLearningProfiles = pgTable(
+  'student_learning_profiles',
+  {
+    id: text('id').primaryKey(),
+    studentId: text('student_id')
+      .notNull()
+      .unique()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    goals: text('goals').notNull().default(''),
+    priorExperience: text('prior_experience').notNull().default(''),
+    confidence: integer('confidence').notNull().default(3),
+    preferredExplanationLanguage: text('preferred_explanation_language').notNull().default('id'),
+    supportStyle: text('support_style').notNull().default('step_by_step'),
+    sharedWithLecturer: boolean('shared_with_lecturer').notNull().default(false),
+    sharedUpdatedAt: timestamp('shared_updated_at', { withTimezone: true }),
+    ...timestamps,
+  },
+  (table) => [
+    check('student_learning_profiles_confidence_check', sql`${table.confidence} >= 1 AND ${table.confidence} <= 5`),
+    check(
+      'student_learning_profiles_lang_check',
+      sql`${table.preferredExplanationLanguage} IN ('id', 'en', 'bilingual')`
+    ),
+    check(
+      'student_learning_profiles_style_check',
+      sql`${table.supportStyle} IN ('step_by_step', 'examples_first', 'practice_heavy', 'concise_summary')`
+    ),
+  ]
+);
+
+// ==========================================
+// 12. BATCH AI PRE-GRADING (GEMINI BATCH API)
+// ==========================================
+export const aiGradingBatches = pgTable(
+  'ai_grading_batches',
+  {
+    id: text('id').primaryKey(),
+    courseId: text('course_id')
+      .notNull()
+      .references(() => courses.id, { onDelete: 'cascade' }),
+    assignmentId: text('assignment_id')
+      .notNull()
+      .references(() => assignments.id, { onDelete: 'cascade' }),
+    initiatedById: text('initiated_by_id').references(() => users.id, { onDelete: 'set null' }),
+    initiatedByName: text('initiated_by_name').notNull(),
+    initiatorRole: text('initiator_role').notNull().default('dosen'),
+    model: text('model').notNull().default('gemini-4-hydrogen'),
+    providerBatchName: text('provider_batch_name'),
+    status: text('status').notNull().default('queued'),
+    courseLanguage: text('course_language').notNull().default('id'),
+    totalItems: integer('total_items').notNull().default(0),
+    eligibleCount: integer('eligible_count').notNull().default(0),
+    skippedCount: integer('skipped_count').notNull().default(0),
+    succeededCount: integer('succeeded_count').notNull().default(0),
+    failedCount: integer('failed_count').notNull().default(0),
+    flaggedCount: integer('flagged_count').notNull().default(0),
+    skipBreakdown: jsonb('skip_breakdown').notNull().default(sql`'{}'::jsonb`),
+    estimatedInputTokens: integer('estimated_input_tokens').notNull().default(0),
+    estimatedOutputTokens: integer('estimated_output_tokens').notNull().default(0),
+    actualInputTokens: integer('actual_input_tokens').notNull().default(0),
+    actualOutputTokens: integer('actual_output_tokens').notNull().default(0),
+    estimatedCostUsd: doublePrecision('estimated_cost_usd').notNull().default(0),
+    actualCostUsd: doublePrecision('actual_cost_usd').notNull().default(0),
+    errorMessage: text('error_message'),
+    parentBatchId: text('parent_batch_id'),
+    idempotencyKey: text('idempotency_key'),
+    usageDay: text('usage_day').notNull(),
+    startedAt: timestamp('started_at', { withTimezone: true }).notNull().defaultNow(),
+    completedAt: timestamp('completed_at', { withTimezone: true }),
+    cancelledAt: timestamp('cancelled_at', { withTimezone: true }),
+    ...timestamps,
+  },
+  (table) => [
+    index('ai_grading_batches_course_id_idx').on(table.courseId),
+    index('ai_grading_batches_assignment_id_idx').on(table.assignmentId),
+    index('ai_grading_batches_status_idx').on(table.status),
+    index('ai_grading_batches_usage_day_idx').on(table.usageDay),
+    check(
+      'ai_grading_batches_status_check',
+      sql`${table.status} IN ('queued', 'running', 'completed', 'partly_failed', 'failed', 'cancelled')`
+    ),
+    check(
+      'ai_grading_batches_lang_check',
+      sql`${table.courseLanguage} IN ('en', 'id')`
+    ),
+  ]
+);
+
+export const aiGradingBatchItems = pgTable(
+  'ai_grading_batch_items',
+  {
+    id: text('id').primaryKey(),
+    batchId: text('batch_id')
+      .notNull()
+      .references(() => aiGradingBatches.id, { onDelete: 'cascade' }),
+    courseId: text('course_id')
+      .notNull()
+      .references(() => courses.id, { onDelete: 'cascade' }),
+    assignmentId: text('assignment_id')
+      .notNull()
+      .references(() => assignments.id, { onDelete: 'cascade' }),
+    submissionId: text('submission_id')
+      .notNull()
+      .references(() => submissions.id, { onDelete: 'cascade' }),
+    anonymousRef: text('anonymous_ref').notNull(),
+    requestIndex: integer('request_index').notNull().default(0),
+    submissionRevision: integer('submission_revision').notNull().default(1),
+    contentHash: text('content_hash').notNull().default(''),
+    status: text('status').notNull().default('queued'),
+    confidenceScore: doublePrecision('confidence_score'),
+    confidenceLevel: text('confidence_level'),
+    flags: jsonb('flags').notNull().default(sql`'[]'::jsonb`),
+    inputTokens: integer('input_tokens').notNull().default(0),
+    outputTokens: integer('output_tokens').notNull().default(0),
+    errorMessage: text('error_message'),
+    retryCount: integer('retry_count').notNull().default(0),
+    processedAt: timestamp('processed_at', { withTimezone: true }),
+    ...timestamps,
+  },
+  (table) => [
+    uniqueIndex('ai_grading_batch_items_batch_ref_uq').on(table.batchId, table.anonymousRef),
+    uniqueIndex('ai_grading_batch_items_batch_sub_uq').on(table.batchId, table.submissionId),
+    index('ai_grading_batch_items_batch_id_idx').on(table.batchId),
+    index('ai_grading_batch_items_submission_id_idx').on(table.submissionId),
+    check(
+      'ai_grading_batch_items_status_check',
+      sql`${table.status} IN ('queued', 'running', 'succeeded', 'failed', 'cancelled')`
+    ),
+  ]
+);
+
+export const aiBatchLimits = pgTable(
+  'ai_batch_limits',
+  {
+    id: text('id').primaryKey(),
+    scope: text('scope').notNull(),
+    targetId: text('target_id'),
+    courseDailyLimit: integer('course_daily_limit').notNull().default(200),
+    lecturerDailyLimit: integer('lecturer_daily_limit').notNull().default(500),
+    dailyItemLimit: integer('daily_item_limit').notNull().default(200),
+    updatedById: text('updated_by_id').references(() => users.id, { onDelete: 'set null' }),
+    updatedByName: text('updated_by_name'),
+    ...timestamps,
+  },
+  (table) => [
+    index('ai_batch_limits_scope_target_idx').on(table.scope, table.targetId),
+    check('ai_batch_limits_scope_check', sql`${table.scope} IN ('global', 'course', 'lecturer')`),
+  ]
+);
+
+// ==========================================
+// 13. GRADING CONTEXT MATRIX & EXPLAINABLE TRACES
+// ==========================================
+export const courseGradingSettings = pgTable(
+  'course_grading_settings',
+  {
+    courseId: text('course_id')
+      .primaryKey()
+      .references(() => courses.id, { onDelete: 'cascade' }),
+    defaultConfidenceThreshold: integer('default_confidence_threshold').notNull().default(70),
+    updatedById: text('updated_by_id').references(() => users.id, { onDelete: 'set null' }),
+    updatedByName: text('updated_by_name'),
+    ...timestamps,
+  },
+  (table) => [
+    check(
+      'course_grading_settings_threshold_check',
+      sql`${table.defaultConfidenceThreshold} >= 0 AND ${table.defaultConfidenceThreshold} <= 100`
+    ),
+  ]
+);
+
+export const gradingContextMatrices = pgTable(
+  'grading_context_matrices',
+  {
+    id: text('id').primaryKey(),
+    courseId: text('course_id')
+      .notNull()
+      .references(() => courses.id, { onDelete: 'cascade' }),
+    assignmentId: text('assignment_id')
+      .notNull()
+      .unique()
+      .references(() => assignments.id, { onDelete: 'cascade' }),
+    status: text('status').notNull().default('draft'),
+    confidenceThresholdOverride: integer('confidence_threshold_override'),
+    lecturerNotes: jsonb('lecturer_notes')
+      .notNull()
+      .default(sql`'{"modelAnswer":"","sampleResponses":[],"includeCommonErrors":true}'::jsonb`),
+    configHash: text('config_hash').notNull().default(''),
+    approvedById: text('approved_by_id').references(() => users.id, { onDelete: 'set null' }),
+    approvedByName: text('approved_by_name'),
+    approvedAt: timestamp('approved_at', { withTimezone: true }),
+    proposedAt: timestamp('proposed_at', { withTimezone: true }),
+    proposedByModel: text('proposed_by_model'),
+    ...timestamps,
+  },
+  (table) => [
+    index('grading_context_matrices_course_id_idx').on(table.courseId),
+    check(
+      'grading_context_matrices_status_check',
+      sql`${table.status} IN ('draft', 'proposed', 'approved', 'approved_rubric_only')`
+    ),
+    check(
+      'grading_context_matrices_threshold_check',
+      sql`${table.confidenceThresholdOverride} IS NULL OR (${table.confidenceThresholdOverride} >= 0 AND ${table.confidenceThresholdOverride} <= 100)`
+    ),
+  ]
+);
+
+export const gradingContextLinks = pgTable(
+  'grading_context_links',
+  {
+    id: text('id').primaryKey(),
+    matrixId: text('matrix_id')
+      .notNull()
+      .references(() => gradingContextMatrices.id, { onDelete: 'cascade' }),
+    assignmentId: text('assignment_id')
+      .notNull()
+      .references(() => assignments.id, { onDelete: 'cascade' }),
+    criterionId: text('criterion_id').notNull(),
+    sourceType: text('source_type').notNull(),
+    sourceId: text('source_id').notNull(),
+    role: text('role').notNull(),
+    scope: jsonb('scope'),
+    estimatedTokens: integer('estimated_tokens').notNull().default(0),
+    ...timestamps,
+  },
+  (table) => [
+    index('grading_context_links_matrix_id_idx').on(table.matrixId),
+    index('grading_context_links_assignment_id_idx').on(table.assignmentId),
+    uniqueIndex('grading_context_links_matrix_crit_src_uq').on(
+      table.matrixId,
+      table.criterionId,
+      table.sourceId
+    ),
+    check(
+      'grading_context_links_source_type_check',
+      sql`${table.sourceType} IN ('rps_outcome', 'course_material', 'standard', 'lecturer_note')`
+    ),
+    check(
+      'grading_context_links_role_check',
+      sql`${table.role} IN ('judge_against', 'check_content', 'align_to')`
+    ),
+  ]
+);
+
+export const gradingStandards = pgTable(
+  'grading_standards',
+  {
+    id: text('id').primaryKey(),
+    courseId: text('course_id').references(() => courses.id, { onDelete: 'cascade' }),
+    code: text('code').notNull(),
+    title: text('title').notNull(),
+    titleId: text('title_id'),
+    category: text('category').notNull().default('custom'),
+    level: text('level'),
+    skill: text('skill'),
+    descriptionEn: text('description_en').notNull().default(''),
+    descriptionId: text('description_id').notNull().default(''),
+    descriptors: jsonb('descriptors').notNull().default(sql`'[]'::jsonb`),
+    descriptorsId: jsonb('descriptors_id').notNull().default(sql`'[]'::jsonb`),
+    createdById: text('created_by_id').references(() => users.id, { onDelete: 'set null' }),
+    createdByName: text('created_by_name'),
+    ...timestamps,
+  },
+  (table) => [
+    index('grading_standards_course_id_idx').on(table.courseId),
+    check('grading_standards_category_check', sql`${table.category} IN ('cefr', 'custom')`),
+  ]
+);
+
+export const assignmentGradingRules = pgTable(
+  'assignment_grading_rules',
+  {
+    id: text('id').primaryKey(),
+    assignmentId: text('assignment_id')
+      .notNull()
+      .references(() => assignments.id, { onDelete: 'cascade' }),
+    ruleType: text('rule_type').notNull(),
+    criterionId: text('criterion_id'),
+    enabled: boolean('enabled').notNull().default(true),
+    label: text('label').notNull(),
+    params: jsonb('params').notNull().default(sql`'{}'::jsonb`),
+    sortOrder: integer('sort_order').notNull().default(0),
+    ...timestamps,
+  },
+  (table) => [
+    index('assignment_grading_rules_assignment_id_idx').on(table.assignmentId),
+    check(
+      'assignment_grading_rules_type_check',
+      sql`${table.ruleType} IN ('late_penalty_per_day', 'cap_level_on_condition', 'require_elements', 'force_review_on_condition', 'block_on_condition')`
+    ),
+  ]
+);
+
+export const criterionAiTraces = pgTable(
+  'criterion_ai_traces',
+  {
+    id: text('id').primaryKey(),
+    submissionId: text('submission_id')
+      .notNull()
+      .references(() => submissions.id, { onDelete: 'cascade' }),
+    assignmentId: text('assignment_id')
+      .notNull()
+      .references(() => assignments.id, { onDelete: 'cascade' }),
+    courseId: text('course_id')
+      .notNull()
+      .references(() => courses.id, { onDelete: 'cascade' }),
+    criterionId: text('criterion_id').notNull(),
+    criterionTitle: text('criterion_title').notNull(),
+    chosenLevel: text('chosen_level').notNull(),
+    originalChosenLevel: text('original_chosen_level'),
+    derivedPoints: integer('derived_points').notNull().default(0),
+    finalPoints: integer('final_points').notNull().default(0),
+    maxPoints: integer('max_points').notNull().default(0),
+    confidence: integer('confidence').notNull().default(0),
+    oneLineReason: text('one_line_reason').notNull().default(''),
+    evidence: jsonb('evidence').notNull().default(sql`'[]'::jsonb`),
+    linkedSourceLabels: jsonb('linked_source_labels').notNull().default(sql`'[]'::jsonb`),
+    appliedRules: jsonb('applied_rules').notNull().default(sql`'[]'::jsonb`),
+    hardFlags: jsonb('hard_flags').notNull().default(sql`'[]'::jsonb`),
+    routingStatus: text('routing_status').notNull().default('ai_suggested'),
+    routingReasons: jsonb('routing_reasons').notNull().default(sql`'[]'::jsonb`),
+    secondPassRun: boolean('second_pass_run').notNull().default(false),
+    secondPassChosenLevel: text('second_pass_chosen_level'),
+    secondPassAgreed: boolean('second_pass_agreed'),
+    matrixConfigHash: text('matrix_config_hash').notNull().default(''),
+    rubricHash: text('rubric_hash').notNull().default(''),
+    modelUsed: text('model_used'),
+    providerName: text('provider_name'),
+    reviewStatus: text('review_status').notNull().default('pending'),
+    lecturerFinalLevel: text('lecturer_final_level'),
+    lecturerFinalPoints: integer('lecturer_final_points'),
+    reviewedById: text('reviewed_by_id').references(() => users.id, { onDelete: 'set null' }),
+    reviewedByName: text('reviewed_by_name'),
+    reviewedAt: timestamp('reviewed_at', { withTimezone: true }),
+    ...timestamps,
+  },
+  (table) => [
+    uniqueIndex('criterion_ai_traces_sub_crit_uq').on(table.submissionId, table.criterionId),
+    index('criterion_ai_traces_assignment_id_idx').on(table.assignmentId),
+    index('criterion_ai_traces_course_id_idx').on(table.courseId),
+    check(
+      'criterion_ai_traces_route_check',
+      sql`${table.routingStatus} IN ('ai_suggested', 'needs_review', 'blocked')`
+    ),
+    check(
+      'criterion_ai_traces_review_status_check',
+      sql`${table.reviewStatus} IN ('pending', 'accepted', 'edited', 'discarded')`
+    ),
+    check(
+      'criterion_ai_traces_confidence_check',
+      sql`${table.confidence} >= 0 AND ${table.confidence} <= 100`
+    ),
+  ]
+);
+
+export const aiAgreementEvents = pgTable(
+  'ai_agreement_events',
+  {
+    id: text('id').primaryKey(),
+    courseId: text('course_id')
+      .notNull()
+      .references(() => courses.id, { onDelete: 'cascade' }),
+    assignmentId: text('assignment_id')
+      .notNull()
+      .references(() => assignments.id, { onDelete: 'cascade' }),
+    submissionId: text('submission_id')
+      .notNull()
+      .references(() => submissions.id, { onDelete: 'cascade' }),
+    criterionId: text('criterion_id').notNull(),
+    criterionTitle: text('criterion_title').notNull(),
+    aiChosenLevel: text('ai_chosen_level').notNull(),
+    lecturerFinalLevel: text('lecturer_final_level'),
+    aiPoints: integer('ai_points').notNull().default(0),
+    lecturerPoints: integer('lecturer_points'),
+    action: text('action').notNull(),
+    aiConfidence: integer('ai_confidence').notNull().default(0),
+    matrixConfigHash: text('matrix_config_hash').notNull().default(''),
+    actorId: text('actor_id').references(() => users.id, { onDelete: 'set null' }),
+    actorName: text('actor_name').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index('ai_agreement_events_course_id_idx').on(table.courseId),
+    index('ai_agreement_events_assignment_id_idx').on(table.assignmentId),
+    index('ai_agreement_events_created_at_idx').on(table.createdAt),
+    check(
+      'ai_agreement_events_action_check',
+      sql`${table.action} IN ('accepted', 'edited', 'discarded')`
+    ),
+  ]
+);
+
+
 
