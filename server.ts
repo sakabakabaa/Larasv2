@@ -80,7 +80,20 @@ import * as enrollmentsRepo from './server/repositories/enrollmentsRepo.ts';
 import * as assignmentsRepo from './server/repositories/assignmentsRepo.ts';
 import * as submissionsRepo from './server/repositories/submissionsRepo.ts';
 import * as gradesRepo from './server/repositories/gradesRepo.ts';
+import * as gradebookRepo from './server/repositories/gradebookRepo.ts';
 import * as filesRepo from './server/repositories/filesRepo.ts';
+import {
+  ATTENDANCE_SOURCE_ID,
+  buildCourseGradebook,
+  formatGradebookCsv,
+  inferRpsComponentCode,
+} from './src/shared/gradebook.ts';
+import type {
+  GradebookBulkAction,
+  GradebookColumnSourceType,
+  GradebookCsvScope,
+  GradebookEntryStatus,
+} from './src/types/lms.ts';
 import { computeOutcomeCoverage, diffRpsSections, validateRpsSections } from './server/rpsDiff.ts';
 import { normalizeRpsPlanPayload } from './server/rpsPlanPayload.ts';
 import * as liveSessionsRepo from './server/repositories/liveSessionsRepo.ts';
@@ -1274,6 +1287,8 @@ app.get('/api/workspace', requireAuth, async (req: AuthedRequest, res, next) => 
         personalEvents: [],
         academicTerms,
         academicCalendarEvents,
+        gradebookColumns: [],
+        gradebookEntries: [],
         students: [],
         remindedKeys: {},
       });
@@ -1316,6 +1331,7 @@ app.get('/api/workspace', requireAuth, async (req: AuthedRequest, res, next) => 
       personalEvents,
       academicTerms,
       academicCalendarEvents,
+      gradebookColumns,
       enrolledStudents,
     ] = await Promise.all([
       coursesRepo.listLessonsForCourses(courseIds, user.id),
@@ -1349,10 +1365,24 @@ app.get('/api/workspace', requireAuth, async (req: AuthedRequest, res, next) => 
       calendarEventsRepo.listPersonalEventsForUser(user.id),
       academicCalendarRepo.listAcademicTerms(),
       academicCalendarRepo.listAcademicCalendarEvents(),
+      gradebookRepo.listGradebookColumnsForCourses(
+        courseIds,
+        user.role === 'mahasiswa' ? { publishedOnly: true } : undefined
+      ),
       user.role === 'dosen'
         ? enrollmentsRepo.listStudentsForCourses(courseIds)
         : Promise.resolve([user]),
     ]);
+
+    const gradebookEntries = await gradebookRepo.listGradebookEntriesForCourses(
+      courseIds,
+      user.role === 'mahasiswa'
+        ? {
+            studentId: user.id,
+            columnIds: gradebookColumns.map((c) => c.id),
+          }
+        : undefined
+    );
 
     const remindedKeys =
       user.role === 'dosen'
@@ -1411,6 +1441,8 @@ app.get('/api/workspace', requireAuth, async (req: AuthedRequest, res, next) => 
       personalEvents,
       academicTerms,
       academicCalendarEvents,
+      gradebookColumns,
+      gradebookEntries,
       students,
       remindedKeys,
     });
@@ -4056,6 +4088,642 @@ app.get('/api/submissions/:submissionId/grade-history', requireAuth, requireDose
     if (!check.ok) return res.status(check.status).json({ error: check.error });
     res.json({ history: await auditRepo.listAuditLogsForTarget(submissionId) });
   } catch (err) { next(err); }
+});
+
+// ==========================================
+// UNIFIED COURSE GRADEBOOK (BUKU NILAI)
+// ==========================================
+const VALID_GB_SOURCE_TYPES: GradebookColumnSourceType[] = [
+  'assignment',
+  'live_session',
+  'attendance',
+  'manual',
+];
+const VALID_GB_ENTRY_STATUSES: GradebookEntryStatus[] = ['normal', 'missing', 'excused'];
+const VALID_GB_BULK_ACTIONS: GradebookBulkAction[] = [
+  'set_missing_zero',
+  'clear_zeros',
+  'excuse_missing',
+];
+
+async function buildAuthoritativeCourseGradebook(
+  courseId: string,
+  viewer: NonNullable<AuthedRequest['authUser']>
+) {
+  const coursesList = await coursesRepo.listCoursesByIds([courseId]);
+  const course = coursesList[0];
+  if (!course) return null;
+
+  const isStudent = viewer.role === 'mahasiswa';
+  const [
+    assignments,
+    submissions,
+    liveSessions,
+    attendance,
+    persistedColumns,
+    enrolledUsers,
+  ] = await Promise.all([
+    assignmentsRepo.listAssignmentsForCourses([courseId], { includeLecturerInsights: !isStudent }),
+    submissionsRepo.listSubmissionsForCourses(
+      [courseId],
+      isStudent ? { studentId: viewer.id } : undefined
+    ),
+    liveSessionsRepo.listLiveSessionsForCourses(
+      [courseId],
+      isStudent ? { studentId: viewer.id } : undefined
+    ),
+    enrollmentsRepo.listAttendanceForCourses([courseId]),
+    gradebookRepo.listGradebookColumnsForCourses([courseId]),
+    isStudent
+      ? Promise.resolve([viewer])
+      : enrollmentsRepo.listStudentsForCourses([courseId]),
+  ]);
+
+  const persistedEntries = await gradebookRepo.listGradebookEntriesForCourses(
+    [courseId],
+    isStudent ? { studentId: viewer.id } : undefined
+  );
+
+  const students = enrolledUsers
+    .filter((u) => u.role === 'mahasiswa')
+    .map((u) => ({
+      id: u.id,
+      name: u.name,
+      nim: u.nim ?? '',
+      email: u.email,
+      major: u.major ?? 'General Studies',
+      year: u.year ?? 'Semester 1',
+      initials: u.initials,
+      language: u.language,
+      mustChangePassword: u.mustChangePassword,
+      activatedBy: u.activatedBy,
+      activatedAt: u.activatedAt,
+      practiceSessionsCount: u.practiceSessionsCount,
+      feedbackUptakeRate: u.feedbackUptakeRate,
+    }));
+
+  const ledger = buildCourseGradebook({
+    course,
+    students,
+    assignments,
+    submissions,
+    liveSessions,
+    attendance,
+    persistedColumns,
+    persistedEntries,
+    viewerRole: isStudent ? 'mahasiswa' : 'dosen',
+    viewerStudentId: isStudent ? viewer.id : undefined,
+  });
+
+  return { course, ledger, persistedColumns, persistedEntries, students, assignments, submissions, liveSessions, attendance };
+}
+
+app.get('/api/courses/:courseId/gradebook', requireAuth, async (req: AuthedRequest, res, next) => {
+  try {
+    const user = req.authUser!;
+    const courseId = String(req.params.courseId);
+    if (user.role === 'dosen') {
+      const check = await assertLecturerOwnsCourse(user, courseId);
+      if (!check.ok) return res.status(check.status).json({ error: check.error });
+    } else if (user.role === 'mahasiswa') {
+      const enrolled = await enrollmentsRepo.listEnrolledCourseIds(user.id);
+      if (!enrolled.includes(courseId)) {
+        return res.status(403).json({ error: 'You are not enrolled in this course.' });
+      }
+    } else {
+      return res.status(403).json({ error: 'Access denied.' });
+    }
+
+    const built = await buildAuthoritativeCourseGradebook(courseId, user);
+    if (!built) return res.status(404).json({ error: 'Course not found.' });
+
+    const isStudent = user.role === 'mahasiswa';
+    const visibleCols = isStudent
+      ? built.persistedColumns.filter((c) => c.published)
+      : built.persistedColumns;
+    const visibleColIds = new Set(visibleCols.map((c) => c.id));
+    const visibleEntries = isStudent
+      ? built.persistedEntries.filter(
+          (e) => e.studentId === user.id && visibleColIds.has(e.columnId)
+        )
+      : built.persistedEntries;
+
+    return res.json({
+      ledger: built.ledger,
+      columns: visibleCols,
+      entries: visibleEntries,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.post('/api/courses/:courseId/gradebook/columns', requireAuth, requireDosen, async (req: AuthedRequest, res, next) => {
+  try {
+    const lecturer = req.authUser!;
+    const courseId = String(req.params.courseId);
+    const check = await assertLecturerOwnsCourse(lecturer, courseId);
+    if (!check.ok) return res.status(check.status).json({ error: check.error });
+
+    if (!isPlainObject(req.body)) {
+      return res.status(400).json({ error: 'Request body must be a JSON object.' });
+    }
+    const body = req.body as Record<string, unknown>;
+    const sourceType = typeof body.sourceType === 'string' ? body.sourceType.trim() : 'manual';
+    if (!VALID_GB_SOURCE_TYPES.includes(sourceType as GradebookColumnSourceType)) {
+      return res.status(400).json({ error: 'Invalid sourceType.' });
+    }
+    const typedSource = sourceType as GradebookColumnSourceType;
+
+    const titleCheck = validateStringField(body.title, 'title', {
+      required: true,
+      minLen: 1,
+      maxLen: 160,
+    });
+    if (!titleCheck.ok) return res.status(400).json({ error: titleCheck.error });
+
+    let sourceId: string | null = null;
+    if (typedSource === 'attendance') {
+      sourceId = ATTENDANCE_SOURCE_ID;
+    } else if (typedSource !== 'manual') {
+      if (typeof body.sourceId !== 'string' || !body.sourceId.trim()) {
+        return res.status(400).json({ error: 'sourceId is required for linked columns.' });
+      }
+      sourceId = body.sourceId.trim().slice(0, 120);
+    }
+
+    let maxPoints = 100;
+    if (body.maxPoints !== undefined && body.maxPoints !== null && body.maxPoints !== '') {
+      if (
+        typeof body.maxPoints !== 'number' ||
+        !Number.isFinite(body.maxPoints) ||
+        body.maxPoints <= 0 ||
+        body.maxPoints > 10_000
+      ) {
+        return res.status(400).json({ error: 'maxPoints must be a positive number up to 10000.' });
+      }
+      maxPoints = Math.round(body.maxPoints * 100) / 100;
+    }
+
+    let componentCode: string | null = null;
+    if (body.componentCode !== undefined && body.componentCode !== null && body.componentCode !== '') {
+      if (typeof body.componentCode !== 'string' || body.componentCode.trim().length > 60) {
+        return res.status(400).json({ error: 'componentCode must be a valid string or null.' });
+      }
+      componentCode = body.componentCode.trim();
+    }
+
+    let dueDate: string | null = null;
+    if (body.dueDate !== undefined && body.dueDate !== null && body.dueDate !== '') {
+      if (typeof body.dueDate !== 'string' || !isValidIsoDate(body.dueDate.trim())) {
+        return res.status(400).json({ error: 'dueDate must be a valid YYYY-MM-DD date or null.' });
+      }
+      dueDate = body.dueDate.trim();
+    }
+
+    const published = typeof body.published === 'boolean' ? body.published : false;
+    const locked = typeof body.locked === 'boolean' ? body.locked : false;
+    const includeInTotal = typeof body.includeInTotal === 'boolean' ? body.includeInTotal : true;
+    const sortOrder =
+      typeof body.sortOrder === 'number' && Number.isInteger(body.sortOrder)
+        ? body.sortOrder
+        : undefined;
+
+    const column = await gradebookRepo.createOrUpsertGradebookColumn({
+      courseId,
+      sourceType: typedSource,
+      sourceId,
+      title: titleCheck.value!,
+      componentCode,
+      maxPoints,
+      sortOrder,
+      published,
+      locked,
+      includeInTotal,
+      dueDate,
+    });
+
+    await auditRepo.appendAudit({
+      category: 'grades',
+      actorId: lecturer.id,
+      actorName: lecturer.name,
+      actorRole: 'dosen',
+      courseId,
+      action: typedSource === 'manual' ? 'Created Manual Gradebook Column' : 'Configured Gradebook Column',
+      target: column.title,
+      targetId: column.id,
+      details: `type=${column.sourceType}, maxPoints=${column.maxPoints}, component=${column.componentCode ?? 'unassigned'}, published=${column.published}.`,
+    });
+
+    return res.status(201).json({ column });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.patch('/api/courses/:courseId/gradebook/columns/:columnId', requireAuth, requireDosen, async (req: AuthedRequest, res, next) => {
+  try {
+    const lecturer = req.authUser!;
+    const courseId = String(req.params.courseId);
+    const columnId = String(req.params.columnId);
+    const check = await assertLecturerOwnsCourse(lecturer, courseId);
+    if (!check.ok) return res.status(check.status).json({ error: check.error });
+
+    const existing = await gradebookRepo.findGradebookColumnById(columnId);
+    if (!existing || existing.courseId !== courseId) {
+      return res.status(404).json({ error: 'Gradebook column not found.' });
+    }
+
+    if (!isPlainObject(req.body)) {
+      return res.status(400).json({ error: 'Request body must be a JSON object.' });
+    }
+    const body = req.body as Record<string, unknown>;
+    const patch: Parameters<typeof gradebookRepo.updateGradebookColumn>[1] = {};
+
+    if (body.title !== undefined) {
+      const titleCheck = validateStringField(body.title, 'title', {
+        required: true,
+        minLen: 1,
+        maxLen: 160,
+      });
+      if (!titleCheck.ok) return res.status(400).json({ error: titleCheck.error });
+      patch.title = titleCheck.value!;
+    }
+    if (body.componentCode !== undefined) {
+      if (body.componentCode === null || body.componentCode === '') {
+        patch.componentCode = null;
+      } else if (typeof body.componentCode === 'string' && body.componentCode.trim().length <= 60) {
+        patch.componentCode = body.componentCode.trim();
+      } else {
+        return res.status(400).json({ error: 'componentCode must be a valid string or null.' });
+      }
+    }
+    if (body.maxPoints !== undefined) {
+      if (
+        typeof body.maxPoints !== 'number' ||
+        !Number.isFinite(body.maxPoints) ||
+        body.maxPoints <= 0 ||
+        body.maxPoints > 10_000
+      ) {
+        return res.status(400).json({ error: 'maxPoints must be a positive number up to 10000.' });
+      }
+      patch.maxPoints = Math.round(body.maxPoints * 100) / 100;
+    }
+    if (body.sortOrder !== undefined) {
+      if (typeof body.sortOrder !== 'number' || !Number.isInteger(body.sortOrder)) {
+        return res.status(400).json({ error: 'sortOrder must be an integer.' });
+      }
+      patch.sortOrder = body.sortOrder;
+    }
+    if (body.published !== undefined) {
+      if (typeof body.published !== 'boolean') {
+        return res.status(400).json({ error: 'published must be a boolean.' });
+      }
+      patch.published = body.published;
+    }
+    if (body.locked !== undefined) {
+      if (typeof body.locked !== 'boolean') {
+        return res.status(400).json({ error: 'locked must be a boolean.' });
+      }
+      patch.locked = body.locked;
+    }
+    if (body.includeInTotal !== undefined) {
+      if (typeof body.includeInTotal !== 'boolean') {
+        return res.status(400).json({ error: 'includeInTotal must be a boolean.' });
+      }
+      patch.includeInTotal = body.includeInTotal;
+    }
+    if (body.dueDate !== undefined) {
+      if (body.dueDate === null || body.dueDate === '') {
+        patch.dueDate = null;
+      } else if (typeof body.dueDate === 'string' && isValidIsoDate(body.dueDate.trim())) {
+        patch.dueDate = body.dueDate.trim();
+      } else {
+        return res.status(400).json({ error: 'dueDate must be a valid YYYY-MM-DD date or null.' });
+      }
+    }
+
+    const updated = await gradebookRepo.updateGradebookColumn(columnId, patch);
+    if (!updated) return res.status(404).json({ error: 'Gradebook column not found.' });
+
+    let releaseCount = 0;
+    if (patch.published !== undefined && patch.published !== existing.published) {
+      releaseCount = await gradebookRepo.syncColumnPublishState({
+        column: updated,
+        published: patch.published,
+        actorId: lecturer.id,
+        actorName: lecturer.name,
+      });
+    }
+
+    await auditRepo.appendAudit({
+      category: 'grades',
+      actorId: lecturer.id,
+      actorName: lecturer.name,
+      actorRole: 'dosen',
+      courseId,
+      action:
+        patch.published !== undefined && patch.published !== existing.published
+          ? patch.published
+            ? 'Published Gradebook Column'
+            : 'Hidden Gradebook Column'
+          : patch.locked !== undefined && patch.locked !== existing.locked
+          ? patch.locked
+            ? 'Locked Gradebook Column'
+            : 'Unlocked Gradebook Column'
+          : 'Updated Gradebook Column',
+      target: updated.title,
+      targetId: updated.id,
+      details: `published=${updated.published}, locked=${updated.locked}, component=${updated.componentCode ?? 'unassigned'}, includeInTotal=${updated.includeInTotal}.`,
+    });
+
+    return res.json({ column: updated, releaseCount });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.delete('/api/courses/:courseId/gradebook/columns/:columnId', requireAuth, requireDosen, async (req: AuthedRequest, res, next) => {
+  try {
+    const lecturer = req.authUser!;
+    const courseId = String(req.params.courseId);
+    const columnId = String(req.params.columnId);
+    const check = await assertLecturerOwnsCourse(lecturer, courseId);
+    if (!check.ok) return res.status(check.status).json({ error: check.error });
+
+    const existing = await gradebookRepo.findGradebookColumnById(columnId);
+    if (!existing || existing.courseId !== courseId) {
+      return res.status(404).json({ error: 'Gradebook column not found.' });
+    }
+    if (existing.sourceType !== 'manual') {
+      return res.status(400).json({ error: 'Only manual gradebook columns can be deleted.' });
+    }
+    if (existing.locked) {
+      return res.status(409).json({ error: 'Unlock this column before deleting it.' });
+    }
+
+    await gradebookRepo.deleteGradebookColumn(columnId);
+    await auditRepo.appendAudit({
+      category: 'grades',
+      actorId: lecturer.id,
+      actorName: lecturer.name,
+      actorRole: 'dosen',
+      courseId,
+      action: 'Deleted Manual Gradebook Column',
+      target: existing.title,
+      targetId: existing.id,
+      details: `Removed manual gradebook column "${existing.title}".`,
+    });
+
+    return res.json({ deleted: true, columnId });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.put('/api/courses/:courseId/gradebook/columns/:columnId/entries/:studentId', requireAuth, requireDosen, async (req: AuthedRequest, res, next) => {
+  try {
+    const lecturer = req.authUser!;
+    const courseId = String(req.params.courseId);
+    const columnId = String(req.params.columnId);
+    const studentId = String(req.params.studentId);
+    const check = await assertLecturerOwnsCourse(lecturer, courseId);
+    if (!check.ok) return res.status(check.status).json({ error: check.error });
+
+    const column = await gradebookRepo.findGradebookColumnById(columnId);
+    if (!column || column.courseId !== courseId) {
+      return res.status(404).json({ error: 'Gradebook column not found.' });
+    }
+    if (column.locked) {
+      return res.status(409).json({ error: 'This column is locked. Unlock it before editing scores.' });
+    }
+
+    const enrolledStudents = await enrollmentsRepo.listStudentsForCourses([courseId]);
+    if (!enrolledStudents.some((s) => s.id === studentId)) {
+      return res.status(404).json({ error: 'Student is not enrolled in this course.' });
+    }
+
+    if (!isPlainObject(req.body)) {
+      return res.status(400).json({ error: 'Request body must be a JSON object.' });
+    }
+    const body = req.body as Record<string, unknown>;
+
+    const status = typeof body.status === 'string' ? body.status.trim() : 'normal';
+    if (!VALID_GB_ENTRY_STATUSES.includes(status as GradebookEntryStatus)) {
+      return res.status(400).json({ error: 'status must be normal, missing, or excused.' });
+    }
+    const typedStatus = status as GradebookEntryStatus;
+
+    let score: number | null = null;
+    if (typedStatus !== 'excused' && body.score !== undefined && body.score !== null && body.score !== '') {
+      if (typeof body.score !== 'number' || !Number.isFinite(body.score)) {
+        return res.status(400).json({ error: 'score must be a finite number or null.' });
+      }
+      const maxAllowed = column.maxPoints * 1.5;
+      if (body.score < 0 || body.score > maxAllowed) {
+        return res.status(400).json({
+          error: `score must be between 0 and ${maxAllowed}.`,
+        });
+      }
+      score = Math.round(body.score * 100) / 100;
+    }
+
+    let note: string | null | undefined = undefined;
+    if (body.note !== undefined) {
+      if (body.note === null || body.note === '') {
+        note = null;
+      } else {
+        const noteCheck = validateStringField(body.note, 'note', { required: false, maxLen: 500 });
+        if (!noteCheck.ok) return res.status(400).json({ error: noteCheck.error });
+        note = noteCheck.value ?? null;
+      }
+    }
+
+    const entry = await gradebookRepo.upsertGradebookEntry({
+      courseId,
+      columnId,
+      studentId,
+      score,
+      status: typedStatus,
+      note,
+      updatedById: lecturer.id,
+      updatedByName: lecturer.name,
+    });
+
+    if (column.published) {
+      await auditRepo.appendAudit({
+        category: 'grades',
+        actorId: lecturer.id,
+        actorName: lecturer.name,
+        actorRole: 'dosen',
+        courseId,
+        action: 'Updated Published Gradebook Entry',
+        target: `${column.title} (${studentId})`,
+        targetId: entry.id,
+        details: `status=${entry.status}, score=${entry.score ?? 'null'}${entry.note ? `, note="${entry.note}"` : ''}.`,
+      });
+    }
+
+    return res.json({ entry });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.post('/api/courses/:courseId/gradebook/columns/:columnId/bulk', requireAuth, requireDosen, async (req: AuthedRequest, res, next) => {
+  try {
+    const lecturer = req.authUser!;
+    const courseId = String(req.params.courseId);
+    const columnId = String(req.params.columnId);
+    const check = await assertLecturerOwnsCourse(lecturer, courseId);
+    if (!check.ok) return res.status(check.status).json({ error: check.error });
+
+    const column = await gradebookRepo.findGradebookColumnById(columnId);
+    if (!column || column.courseId !== courseId) {
+      return res.status(404).json({ error: 'Gradebook column not found.' });
+    }
+    if (column.locked) {
+      return res.status(409).json({ error: 'This column is locked. Unlock it before running bulk actions.' });
+    }
+
+    if (!isPlainObject(req.body)) {
+      return res.status(400).json({ error: 'Request body must be a JSON object.' });
+    }
+    const action = typeof req.body.action === 'string' ? req.body.action.trim() : '';
+    if (!VALID_GB_BULK_ACTIONS.includes(action as GradebookBulkAction)) {
+      return res.status(400).json({ error: 'Invalid bulk action.' });
+    }
+
+    const built = await buildAuthoritativeCourseGradebook(courseId, lecturer);
+    if (!built) return res.status(404).json({ error: 'Course not found.' });
+
+    const studentIds = built.students.map((s) => s.id);
+    const existingScoredStudentIds = new Set<string>();
+    for (const row of built.ledger.rows) {
+      const cell = row.cellsByColumnId[column.id];
+      if (cell && cell.sourceScore !== null) {
+        existingScoredStudentIds.add(row.student.id);
+      }
+    }
+
+    const result = await gradebookRepo.applyBulkColumnAction({
+      courseId,
+      columnId,
+      action: action as GradebookBulkAction,
+      studentIds,
+      existingScoredStudentIds,
+      actorId: lecturer.id,
+      actorName: lecturer.name,
+    });
+
+    await auditRepo.appendAudit({
+      category: 'grades',
+      actorId: lecturer.id,
+      actorName: lecturer.name,
+      actorRole: 'dosen',
+      courseId,
+      action: 'Applied Bulk Gradebook Action',
+      target: column.title,
+      targetId: column.id,
+      details: `action=${action}, affectedStudents=${result.affectedCount}.`,
+    });
+
+    return res.json(result);
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.post('/api/courses/:courseId/gradebook/sync-rps', requireAuth, requireDosen, async (req: AuthedRequest, res, next) => {
+  try {
+    const lecturer = req.authUser!;
+    const courseId = String(req.params.courseId);
+    const check = await assertLecturerOwnsCourse(lecturer, courseId);
+    if (!check.ok) return res.status(check.status).json({ error: check.error });
+
+    const built = await buildAuthoritativeCourseGradebook(courseId, lecturer);
+    if (!built) return res.status(404).json({ error: 'Course not found.' });
+
+    const weightedComponents = (built.course.assessmentComponents ?? []).filter(
+      (c) => typeof c.weight === 'number' && c.weight > 0
+    );
+    const validCodes = new Set(weightedComponents.map((c) => c.code));
+
+    const syncedColumns = [];
+    for (const col of built.ledger.columns) {
+      const needsRemap = !col.componentCode || !validCodes.has(col.componentCode);
+      const inferred = needsRemap
+        ? inferRpsComponentCode(weightedComponents, col.sourceType, col.title)
+        : col.componentCode;
+
+      if (col.persistedId) {
+        if (inferred !== col.componentCode) {
+          const updated = await gradebookRepo.updateGradebookColumn(col.persistedId, {
+            componentCode: inferred,
+          });
+          if (updated) syncedColumns.push(updated);
+        }
+      } else if (inferred) {
+        const created = await gradebookRepo.createOrUpsertGradebookColumn({
+          courseId,
+          sourceType: col.sourceType,
+          sourceId: col.sourceId,
+          title: col.title,
+          componentCode: inferred,
+          maxPoints: col.maxPoints,
+          sortOrder: col.sortOrder,
+          published: col.published,
+          locked: col.locked,
+          includeInTotal: col.includeInTotal,
+          dueDate: col.dueDate,
+        });
+        syncedColumns.push(created);
+      }
+    }
+
+    const columns = await gradebookRepo.listGradebookColumnsForCourses([courseId]);
+    await auditRepo.appendAudit({
+      category: 'grades',
+      actorId: lecturer.id,
+      actorName: lecturer.name,
+      actorRole: 'dosen',
+      courseId,
+      action: 'Synced Gradebook with RPS Weights',
+      target: built.course.code,
+      targetId: courseId,
+      details: `Synchronized ${syncedColumns.length} gradebook column mapping(s) with RPS assessment components.`,
+    });
+
+    return res.json({ columns, syncedCount: syncedColumns.length });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.get('/api/courses/:courseId/gradebook/export', requireAuth, requireDosen, async (req: AuthedRequest, res, next) => {
+  try {
+    const lecturer = req.authUser!;
+    const courseId = String(req.params.courseId);
+    const check = await assertLecturerOwnsCourse(lecturer, courseId);
+    if (!check.ok) return res.status(check.status).json({ error: check.error });
+
+    const scopeParam = String(req.query.scope ?? 'summary').trim().toLowerCase();
+    const scope: GradebookCsvScope = scopeParam === 'detailed' ? 'detailed' : 'summary';
+    const delimiterParam = String(req.query.delimiter ?? 'comma').trim().toLowerCase();
+    const delimiter: ',' | ';' = delimiterParam === 'semicolon' ? ';' : ',';
+
+    const built = await buildAuthoritativeCourseGradebook(courseId, lecturer);
+    if (!built) return res.status(404).json({ error: 'Course not found.' });
+
+    const csv = formatGradebookCsv(built.ledger, { scope, delimiter, includeBom: true });
+    const safeCode = built.course.code.replace(/[^a-zA-Z0-9_-]+/g, '-').toLowerCase();
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="nilai-${safeCode}-${scope}.csv"`);
+    res.setHeader('Cache-Control', 'private, no-store');
+    return res.send(csv);
+  } catch (err) {
+    next(err);
+  }
 });
 
 app.post('/api/submissions/:submissionId/annotations', requireAuth, requireDosen, async (req: AuthedRequest, res, next) => {

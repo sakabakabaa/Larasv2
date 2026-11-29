@@ -134,6 +134,13 @@
       "when": 1795869678297,
       "tag": "0018_futuristic_blue_marvel",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1795878340030,
+      "tag": "0019_charming_wendell_rand",
+      "breakpoints": true
     }
   ]
 }

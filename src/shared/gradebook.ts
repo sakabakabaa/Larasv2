@@ -1,0 +1,880 @@
+import type {
+  AssessmentComponent,
+  Assignment,
+  AttendanceSession,
+  Course,
+  GradebookColumn,
+  GradebookColumnSourceType,
+  GradebookCsvScope,
+  GradebookEntry,
+  GradebookEntryStatus,
+  LiveClassSession,
+  StudentProfile,
+  Submission,
+} from '../types/lms';
+
+// ==========================================
+// 1. INDONESIAN UNIVERSITY GRADING SCALE (UPI / DIKTI 9-TIER)
+// ==========================================
+export type IndonesianLetterGrade =
+  | 'A'
+  | 'A-'
+  | 'B+'
+  | 'B'
+  | 'B-'
+  | 'C+'
+  | 'C'
+  | 'D'
+  | 'E';
+
+export interface IndonesianGradeScaleEntry {
+  letter: IndonesianLetterGrade;
+  minPct: number;
+  mutu: number;
+  labelId: string;
+  labelEn: string;
+}
+
+export const INDONESIAN_GRADE_SCALE: readonly IndonesianGradeScaleEntry[] = [
+  { letter: 'A', minPct: 92, mutu: 4.0, labelId: 'Istimewa', labelEn: 'Excellent' },
+  { letter: 'A-', minPct: 86, mutu: 3.7, labelId: 'Hampir Istimewa', labelEn: 'Very Good' },
+  { letter: 'B+', minPct: 81, mutu: 3.4, labelId: 'Baik Sekali', labelEn: 'Good Plus' },
+  { letter: 'B', minPct: 76, mutu: 3.0, labelId: 'Baik', labelEn: 'Good' },
+  { letter: 'B-', minPct: 71, mutu: 2.7, labelId: 'Cukup Baik', labelEn: 'Above Average' },
+  { letter: 'C+', minPct: 66, mutu: 2.4, labelId: 'Lebih dari Cukup', labelEn: 'Fair Plus' },
+  { letter: 'C', minPct: 60, mutu: 2.0, labelId: 'Cukup', labelEn: 'Fair' },
+  { letter: 'D', minPct: 55, mutu: 1.0, labelId: 'Kurang', labelEn: 'Poor' },
+  { letter: 'E', minPct: 0, mutu: 0.0, labelId: 'Gagal', labelEn: 'Fail' },
+] as const;
+
+export function percentToIndonesianGrade(pct: number): IndonesianGradeScaleEntry {
+  const safe = Number.isFinite(pct) ? pct : 0;
+  for (const tier of INDONESIAN_GRADE_SCALE) {
+    if (safe >= tier.minPct) return tier;
+  }
+  return INDONESIAN_GRADE_SCALE[INDONESIAN_GRADE_SCALE.length - 1];
+}
+
+// ==========================================
+// 2. RESOLVED GRADEBOOK LEDGER TYPES
+// ==========================================
+export interface ResolvedGradebookColumn {
+  /** Persisted DB ID if saved, or deterministic virtual ID (`vcol:...`) until persisted. */
+  id: string;
+  persistedId: string | null;
+  courseId: string;
+  sourceType: GradebookColumnSourceType;
+  sourceId: string | null;
+  title: string;
+  componentCode: string | null;
+  maxPoints: number;
+  sortOrder: number;
+  published: boolean;
+  locked: boolean;
+  includeInTotal: boolean;
+  dueDate: string | null;
+  /** Number of graded/scored cells in this column that are still unpublished. */
+  unreleasedCount: number;
+}
+
+export interface ResolvedGradebookCell {
+  columnId: string;
+  studentId: string;
+  /** Effective numeric score shown in grid (null if ungraded or excused). */
+  score: number | null;
+  /** Underlying raw score from submission / live attempt / attendance before override. */
+  sourceScore: number | null;
+  maxPoints: number;
+  status: GradebookEntryStatus;
+  /** True when the cell is explicitly overridden via gradebook_entries or submission.overrideScore. */
+  isOverridden: boolean;
+  /** True when a submission exists waiting to be graded. */
+  needsGrading: boolean;
+  /** True when this cell is visible to students. */
+  published: boolean;
+  note: string | null;
+  /** Linked submission metadata for quick jump / feedback status. */
+  submissionId: string | null;
+  feedbackReadAt: string | null;
+  feedbackActedOn: boolean;
+  hasFeedback: boolean;
+}
+
+export interface ResolvedComponentSubtotal {
+  componentCode: string;
+  title: string;
+  weight: number;
+  /** Points-weighted percentage across scored non-excused items in this component, or null if none. */
+  percentage: number | null;
+  earnedPoints: number;
+  possiblePoints: number;
+  scoredCount: number;
+  totalColumnCount: number;
+}
+
+export interface ResolvedStudentRow {
+  student: StudentProfile;
+  cellsByColumnId: Record<string, ResolvedGradebookCell>;
+  componentSubtotals: Record<string, ResolvedComponentSubtotal>;
+  /** Running course percentage (0..100, 1 decimal) across graded components/items, or null if none. */
+  finalPercentage: number | null;
+  letterGrade: IndonesianLetterGrade | null;
+  mutu: number | null;
+  /** Sum of RPS component weights that have at least one scored item for this student. */
+  coveredWeightPct: number;
+  /** Sum of all configured RPS component weights for the course. */
+  configuredWeightPct: number;
+  /** Count of cells with status 'missing' or unsubmitted past due. */
+  missingCount: number;
+  /** True when student has graded scores not yet published (safe boolean for student notice). */
+  hasHiddenGraded: boolean;
+}
+
+export interface ResolvedComponentGroup {
+  code: string;
+  title: string;
+  weight: number;
+  isUnmapped: boolean;
+  columns: ResolvedGradebookColumn[];
+}
+
+export interface CourseGradebookLedger {
+  courseId: string;
+  courseCode: string;
+  courseTitle: string;
+  semester: string;
+  calculationMode: 'rps_weighted' | 'points_fallback';
+  configuredWeightPct: number;
+  rpsWeightBalanced: boolean;
+  components: AssessmentComponent[];
+  groups: ResolvedComponentGroup[];
+  columns: ResolvedGradebookColumn[];
+  rows: ResolvedStudentRow[];
+  /** Total unpublished graded cells across the course (lecturer view). */
+  totalUnreleasedCount: number;
+  /** Class average final percentage across students with a final score. */
+  classAveragePct: number | null;
+}
+
+export interface BuildCourseGradebookInput {
+  course: Course;
+  students: StudentProfile[];
+  assignments: Assignment[];
+  submissions: Submission[];
+  liveSessions: LiveClassSession[];
+  attendance: AttendanceSession[];
+  persistedColumns: GradebookColumn[];
+  persistedEntries: GradebookEntry[];
+  viewerRole: 'dosen' | 'mahasiswa';
+  viewerStudentId?: string;
+}
+
+// ==========================================
+// 3. HELPERS: COMPONENT INFERENCE & ATTENDANCE
+// ==========================================
+export const UNMAPPED_COMPONENT_CODE = '__UNMAPPED__';
+export const ATTENDANCE_SOURCE_ID = '__attendance__';
+
+export function makeVirtualColumnId(
+  sourceType: GradebookColumnSourceType,
+  sourceId: string | null
+): string {
+  return `vcol:${sourceType}:${sourceId ?? 'default'}`;
+}
+
+function normalizeToken(value: string | undefined | null): string {
+  return (value ?? '').trim().toLowerCase();
+}
+
+/**
+ * Matches a graded item (assignment, live session, attendance, or manual title)
+ * to the best matching RPS AssessmentComponent code when no explicit mapping exists.
+ */
+export function inferRpsComponentCode(
+  components: AssessmentComponent[],
+  sourceType: GradebookColumnSourceType,
+  title: string,
+  category?: string
+): string | null {
+  const weighted = components.filter((c) => typeof c.weight === 'number' && c.weight > 0);
+  if (weighted.length === 0) return null;
+
+  const haystack = `${normalizeToken(title)} ${normalizeToken(category)}`;
+
+  if (sourceType === 'attendance') {
+    const match = weighted.find((c) => {
+      const text = `${normalizeToken(c.code)} ${normalizeToken(c.title)} ${normalizeToken(c.componentType)}`;
+      return (
+        text.includes('hadir') ||
+        text.includes('absen') ||
+        text.includes('attendance') ||
+        text.includes('partisip') ||
+        text.includes('keaktif')
+      );
+    });
+    return match?.code ?? null;
+  }
+
+  if (sourceType === 'live_session') {
+    const match = weighted.find((c) => {
+      const text = `${normalizeToken(c.code)} ${normalizeToken(c.title)} ${normalizeToken(c.componentType)}`;
+      return (
+        text.includes('kuis') ||
+        text.includes('quiz') ||
+        text.includes('partisip') ||
+        text.includes('kelas') ||
+        text.includes('live') ||
+        text.includes('latihan') ||
+        text.includes('tugas')
+      );
+    });
+    return match?.code ?? weighted[0].code;
+  }
+
+  // Exam detection (UTS / UAS)
+  if (/\buts\b/.test(haystack) || haystack.includes('tengah semester') || haystack.includes('midterm')) {
+    const uts = weighted.find((c) => {
+      const text = `${normalizeToken(c.code)} ${normalizeToken(c.title)} ${normalizeToken(c.componentType)}`;
+      return /\buts\b/.test(text) || text.includes('tengah') || text.includes('midterm');
+    });
+    if (uts) return uts.code;
+  }
+
+  if (/\buas\b/.test(haystack) || haystack.includes('akhir semester') || haystack.includes('final')) {
+    const uas = weighted.find((c) => {
+      const text = `${normalizeToken(c.code)} ${normalizeToken(c.title)} ${normalizeToken(c.componentType)}`;
+      return /\buas\b/.test(text) || text.includes('akhir') || text.includes('final');
+    });
+    if (uas) return uas.code;
+  }
+
+  // Quiz / Writing / Speaking / Project / Tugas matching
+  const categoryNorm = normalizeToken(category);
+  if (categoryNorm) {
+    const byCat = weighted.find((c) => {
+      const text = `${normalizeToken(c.code)} ${normalizeToken(c.title)} ${normalizeToken(c.componentType)}`;
+      return text.includes(categoryNorm) || categoryNorm.includes(normalizeToken(c.title));
+    });
+    if (byCat) return byCat.code;
+  }
+
+  const byTask = weighted.find((c) => {
+    const text = `${normalizeToken(c.code)} ${normalizeToken(c.title)} ${normalizeToken(c.componentType)}`;
+    return (
+      c.kind === 'task' ||
+      text.includes('tugas') ||
+      text.includes('assignment') ||
+      text.includes('project') ||
+      text.includes('proyek') ||
+      text.includes('latihan')
+    );
+  });
+  return byTask?.code ?? weighted[0].code;
+}
+
+/**
+ * Computes a student's attendance percentage (0..100) across course attendance sessions:
+ * present = 100%, late = 75%, excused = excluded from denominator, absent = 0%.
+ * Returns null if the student has no countable attendance records.
+ */
+export function computeAttendancePercentage(
+  sessions: AttendanceSession[],
+  studentId: string
+): number | null {
+  let earned = 0;
+  let countable = 0;
+  for (const session of sessions) {
+    const status = session.records[studentId];
+    if (!status || status === 'excused') continue;
+    countable += 1;
+    if (status === 'present') earned += 100;
+    else if (status === 'late') earned += 75;
+  }
+  if (countable === 0) return null;
+  return Math.round((earned / countable) * 10) / 10;
+}
+
+function roundOneDecimal(value: number): number {
+  return Math.round(value * 10) / 10;
+}
+
+// ==========================================
+// 4. MAIN PURE LEDGER BUILDER
+// ==========================================
+export function buildCourseGradebook(
+  input: BuildCourseGradebookInput
+): CourseGradebookLedger {
+  const {
+    course,
+    assignments,
+    submissions,
+    liveSessions,
+    attendance,
+    persistedColumns,
+    persistedEntries,
+    viewerRole,
+    viewerStudentId,
+  } = input;
+
+  const isStudentView = viewerRole === 'mahasiswa';
+  const students = isStudentView
+    ? input.students.filter((s) => s.id === viewerStudentId)
+    : input.students;
+
+  const courseAsgs = assignments.filter((a) => a.courseId === course.id);
+  const courseSubs = submissions.filter((s) => s.courseId === course.id);
+  const courseLive = liveSessions.filter(
+    (s) => s.courseId === course.id && s.status !== 'draft' && s.status !== 'cancelled'
+  );
+  const courseAttendance = attendance.filter((a) => a.courseId === course.id);
+  const courseCols = persistedColumns.filter((c) => c.courseId === course.id);
+  const courseEntries = persistedEntries.filter((e) => e.courseId === course.id);
+
+  // RPS assessment components with positive weight
+  const rpsComponents: AssessmentComponent[] = (course.assessmentComponents ?? []).filter(
+    (c) => c.code && c.title
+  );
+  const weightedComponents = rpsComponents.filter(
+    (c) => typeof c.weight === 'number' && Number.isFinite(c.weight) && c.weight > 0
+  );
+  const configuredWeightPct = Math.round(
+    weightedComponents.reduce((sum, c) => sum + Number(c.weight ?? 0), 0) * 10
+  ) / 10;
+  const calculationMode: 'rps_weighted' | 'points_fallback' =
+    weightedComponents.length > 0 ? 'rps_weighted' : 'points_fallback';
+  const rpsWeightBalanced =
+    calculationMode === 'rps_weighted' && Math.abs(configuredWeightPct - 100) < 0.01;
+  const validComponentCodes = new Set(weightedComponents.map((c) => c.code));
+
+  const persistedBySourceKey = new Map<string, GradebookColumn>();
+  for (const col of courseCols) {
+    if (col.sourceType !== 'manual' && col.sourceId) {
+      persistedBySourceKey.set(`${col.sourceType}:${col.sourceId}`, col);
+    }
+  }
+
+  const entryMap = new Map<string, GradebookEntry>();
+  for (const entry of courseEntries) {
+    entryMap.set(`${entry.columnId}:${entry.studentId}`, entry);
+  }
+
+  const subByAsgStudent = new Map<string, Submission>();
+  for (const sub of courseSubs) {
+    subByAsgStudent.set(`${sub.assignmentId}:${sub.studentId}`, sub);
+  }
+
+  // 1) Reconcile all columns: assignments, live sessions, attendance, manual columns
+  const allColumns: ResolvedGradebookColumn[] = [];
+  let autoOrder = 10;
+
+  for (const asg of courseAsgs) {
+    const persisted = persistedBySourceKey.get(`assignment:${asg.id}`);
+    const asgSubs = courseSubs.filter((s) => s.assignmentId === asg.id);
+    const anyReleased = asgSubs.some((s) => s.released);
+    const inferredCode = inferRpsComponentCode(
+      weightedComponents,
+      'assignment',
+      asg.title,
+      asg.category
+    );
+    const chosenCode =
+      persisted !== undefined
+        ? persisted.componentCode && validComponentCodes.has(persisted.componentCode)
+          ? persisted.componentCode
+          : null
+        : inferredCode;
+
+    allColumns.push({
+      id: persisted?.id ?? makeVirtualColumnId('assignment', asg.id),
+      persistedId: persisted?.id ?? null,
+      courseId: course.id,
+      sourceType: 'assignment',
+      sourceId: asg.id,
+      title: persisted?.title ?? asg.title,
+      componentCode: chosenCode,
+      maxPoints: persisted?.maxPoints ?? Math.max(1, asg.points || 100),
+      sortOrder: persisted?.sortOrder ?? autoOrder,
+      published: persisted ? persisted.published : anyReleased,
+      locked: persisted?.locked ?? false,
+      includeInTotal: persisted?.includeInTotal ?? true,
+      dueDate: persisted?.dueDate ?? asg.dueDate ?? null,
+      unreleasedCount: 0,
+    });
+    autoOrder += 10;
+  }
+
+  for (const session of courseLive) {
+    const persisted = persistedBySourceKey.get(`live_session:${session.id}`);
+    const inferredCode = inferRpsComponentCode(
+      weightedComponents,
+      'live_session',
+      session.title
+    );
+    const chosenCode =
+      persisted !== undefined
+        ? persisted.componentCode && validComponentCodes.has(persisted.componentCode)
+          ? persisted.componentCode
+          : null
+        : inferredCode;
+
+    allColumns.push({
+      id: persisted?.id ?? makeVirtualColumnId('live_session', session.id),
+      persistedId: persisted?.id ?? null,
+      courseId: course.id,
+      sourceType: 'live_session',
+      sourceId: session.id,
+      title: persisted?.title ?? session.title,
+      componentCode: chosenCode,
+      maxPoints: persisted?.maxPoints ?? 100,
+      sortOrder: persisted?.sortOrder ?? autoOrder,
+      published: persisted ? persisted.published : Boolean(session.resultsReleasedAt),
+      locked: persisted?.locked ?? false,
+      includeInTotal: persisted?.includeInTotal ?? true,
+      dueDate: persisted?.dueDate ?? session.scheduledDate ?? null,
+      unreleasedCount: 0,
+    });
+    autoOrder += 10;
+  }
+
+  // Attendance column appears whenever course has attendance sessions OR a persisted attendance column
+  const persistedAttendance = persistedBySourceKey.get(`attendance:${ATTENDANCE_SOURCE_ID}`);
+  if (courseAttendance.length > 0 || persistedAttendance) {
+    const inferredCode = inferRpsComponentCode(
+      weightedComponents,
+      'attendance',
+      'Kehadiran'
+    );
+    const chosenCode =
+      persistedAttendance !== undefined
+        ? persistedAttendance.componentCode &&
+          validComponentCodes.has(persistedAttendance.componentCode)
+          ? persistedAttendance.componentCode
+          : null
+        : inferredCode;
+
+    allColumns.push({
+      id: persistedAttendance?.id ?? makeVirtualColumnId('attendance', ATTENDANCE_SOURCE_ID),
+      persistedId: persistedAttendance?.id ?? null,
+      courseId: course.id,
+      sourceType: 'attendance',
+      sourceId: ATTENDANCE_SOURCE_ID,
+      title: persistedAttendance?.title ?? 'Kehadiran',
+      componentCode: chosenCode,
+      maxPoints: persistedAttendance?.maxPoints ?? 100,
+      sortOrder: persistedAttendance?.sortOrder ?? autoOrder,
+      published: persistedAttendance?.published ?? false,
+      locked: persistedAttendance?.locked ?? false,
+      includeInTotal: persistedAttendance?.includeInTotal ?? true,
+      dueDate: null,
+      unreleasedCount: 0,
+    });
+    autoOrder += 10;
+  }
+
+  // Persisted manual columns (UTS, UAS, Oral, Lab, etc.)
+  for (const col of courseCols.filter((c) => c.sourceType === 'manual')) {
+    const chosenCode =
+      col.componentCode && validComponentCodes.has(col.componentCode)
+        ? col.componentCode
+        : null;
+    allColumns.push({
+      id: col.id,
+      persistedId: col.id,
+      courseId: course.id,
+      sourceType: 'manual',
+      sourceId: null,
+      title: col.title,
+      componentCode: chosenCode,
+      maxPoints: Math.max(1, col.maxPoints || 100),
+      sortOrder: col.sortOrder,
+      published: col.published,
+      locked: col.locked,
+      includeInTotal: col.includeInTotal,
+      dueDate: col.dueDate ?? null,
+      unreleasedCount: 0,
+    });
+  }
+
+  allColumns.sort((a, b) => a.sortOrder - b.sortOrder || a.title.localeCompare(b.title));
+
+  // Student privacy: strip unpublished columns completely from visible columns
+  const visibleColumns = isStudentView
+    ? allColumns.filter((col) => col.published)
+    : allColumns;
+
+  // Live session lookup by id
+  const liveById = new Map(courseLive.map((s) => [s.id, s]));
+
+  // 2) Build student rows + cells
+  let totalUnreleasedCount = 0;
+  const rows: ResolvedStudentRow[] = students.map((student) => {
+    const cellsByColumnId: Record<string, ResolvedGradebookCell> = {};
+    let missingCount = 0;
+    let hasHiddenGraded = false;
+
+    for (const col of allColumns) {
+      const entry = col.persistedId
+        ? entryMap.get(`${col.persistedId}:${student.id}`) ?? null
+        : null;
+
+      let sourceScore: number | null = null;
+      let needsGrading = false;
+      let submissionId: string | null = null;
+      let feedbackReadAt: string | null = null;
+      let feedbackActedOn = false;
+      let hasFeedback = false;
+      let cellPublished = col.published;
+      let subOverrideReason: string | null = null;
+      let subWasOverridden = false;
+
+      if (col.sourceType === 'assignment' && col.sourceId) {
+        const sub = subByAsgStudent.get(`${col.sourceId}:${student.id}`);
+        if (sub) {
+          submissionId = sub.id;
+          feedbackReadAt = sub.feedbackReadAt ?? null;
+          feedbackActedOn = Boolean(sub.feedbackActedOn);
+          hasFeedback = Boolean(sub.feedback && sub.feedback.trim().length > 0);
+          const eff = sub.overrideScore !== undefined ? sub.overrideScore : sub.score;
+          if (sub.status === 'graded' && eff !== undefined) {
+            sourceScore = eff;
+            subWasOverridden = sub.overrideScore !== undefined;
+            subOverrideReason = sub.overrideReason ?? null;
+          } else if (sub.status === 'submitted') {
+            needsGrading = true;
+          }
+          // For assignments, a cell is published to student only when column is published OR submission.released is true
+          cellPublished = col.persistedId ? col.published && sub.released !== false : Boolean(sub.released);
+          if (sub.status === 'graded' && !cellPublished) {
+            hasHiddenGraded = true;
+          }
+        }
+      } else if (col.sourceType === 'live_session' && col.sourceId) {
+        const session = liveById.get(col.sourceId);
+        const attempt = session?.attempts[student.id];
+        if (attempt) {
+          if (typeof attempt.score === 'number' && Number.isFinite(attempt.score)) {
+            sourceScore = attempt.score;
+            if (!col.published) hasHiddenGraded = true;
+          } else if (attempt.submittedAt) {
+            needsGrading = true;
+          }
+          hasFeedback = Boolean(attempt.feedback && attempt.feedback.trim().length > 0);
+        }
+      } else if (col.sourceType === 'attendance') {
+        const pct = computeAttendancePercentage(courseAttendance, student.id);
+        if (pct !== null) {
+          sourceScore = roundOneDecimal((pct / 100) * col.maxPoints);
+          if (!col.published) hasHiddenGraded = true;
+        }
+      } else if (col.sourceType === 'manual') {
+        if (entry && entry.score !== null && !col.published) {
+          hasHiddenGraded = true;
+        }
+      }
+
+      // Overlay explicit gradebook_entry (manual scores, excuses, missing flags, or lecturer inline overrides)
+      let status: GradebookEntryStatus = entry?.status ?? 'normal';
+      let score: number | null = sourceScore;
+      let isOverridden = subWasOverridden;
+      let note: string | null = entry?.note ?? subOverrideReason;
+
+      if (entry) {
+        if (entry.status === 'excused') {
+          score = null;
+          needsGrading = false;
+        } else if (entry.status === 'missing') {
+          score = entry.score ?? 0;
+          needsGrading = false;
+        } else if (entry.score !== null) {
+          score = entry.score;
+          if (col.sourceType !== 'manual' && sourceScore !== entry.score) {
+            isOverridden = true;
+          }
+          needsGrading = false;
+        }
+      } else if (col.sourceType === 'assignment' && col.sourceId) {
+        const sub = subByAsgStudent.get(`${col.sourceId}:${student.id}`);
+        if (sub?.status === 'missing') {
+          status = 'missing';
+        }
+      }
+
+      if (!col.published && score !== null) {
+        col.unreleasedCount += 1;
+        totalUnreleasedCount += 1;
+      }
+
+      // Student view: never expose unpublished cell scores
+      if (isStudentView) {
+        if (!col.published) continue;
+        if (!cellPublished) {
+          cellsByColumnId[col.id] = {
+            columnId: col.id,
+            studentId: student.id,
+            score: null,
+            sourceScore: null,
+            maxPoints: col.maxPoints,
+            status: 'normal',
+            isOverridden: false,
+            needsGrading,
+            published: false,
+            note: null,
+            submissionId,
+            feedbackReadAt: null,
+            feedbackActedOn: false,
+            hasFeedback: false,
+          };
+          continue;
+        }
+      }
+
+      if (status === 'missing') {
+        missingCount += 1;
+      }
+
+      cellsByColumnId[col.id] = {
+        columnId: col.id,
+        studentId: student.id,
+        score,
+        sourceScore: isStudentView ? null : sourceScore,
+        maxPoints: col.maxPoints,
+        status,
+        isOverridden,
+        needsGrading,
+        published: cellPublished,
+        note: isStudentView ? null : note,
+        submissionId,
+        feedbackReadAt,
+        feedbackActedOn,
+        hasFeedback,
+      };
+    }
+
+    // 3) Compute RPS component subtotals & final weighted grade
+    const componentSubtotals: Record<string, ResolvedComponentSubtotal> = {};
+    const includedCols = visibleColumns.filter((c) => c.includeInTotal);
+
+    if (calculationMode === 'rps_weighted') {
+      let weightedSum = 0;
+      let coveredWeightPct = 0;
+
+      for (const comp of weightedComponents) {
+        const compCols = includedCols.filter((c) => c.componentCode === comp.code);
+        let earnedPoints = 0;
+        let possiblePoints = 0;
+        let scoredCount = 0;
+
+        for (const col of compCols) {
+          const cell = cellsByColumnId[col.id];
+          if (!cell || cell.status === 'excused' || cell.score === null) continue;
+          if (isStudentView && !cell.published) continue;
+          earnedPoints += cell.score;
+          possiblePoints += col.maxPoints;
+          scoredCount += 1;
+        }
+
+        const pct = possiblePoints > 0 ? roundOneDecimal((earnedPoints / possiblePoints) * 100) : null;
+        const weight = Number(comp.weight ?? 0);
+        componentSubtotals[comp.code] = {
+          componentCode: comp.code,
+          title: comp.title,
+          weight,
+          percentage: pct,
+          earnedPoints: roundOneDecimal(earnedPoints),
+          possiblePoints: roundOneDecimal(possiblePoints),
+          scoredCount,
+          totalColumnCount: compCols.length,
+        };
+
+        if (pct !== null && weight > 0) {
+          weightedSum += pct * weight;
+          coveredWeightPct += weight;
+        }
+      }
+
+      const finalPercentage =
+        coveredWeightPct > 0 ? roundOneDecimal(weightedSum / coveredWeightPct) : null;
+      const gradeInfo = finalPercentage !== null ? percentToIndonesianGrade(finalPercentage) : null;
+
+      return {
+        student,
+        cellsByColumnId,
+        componentSubtotals,
+        finalPercentage,
+        letterGrade: gradeInfo?.letter ?? null,
+        mutu: gradeInfo?.mutu ?? null,
+        coveredWeightPct: roundOneDecimal(coveredWeightPct),
+        configuredWeightPct,
+        missingCount,
+        hasHiddenGraded,
+      };
+    }
+
+    // Fallback when course has no RPS weights yet: total points earned / total points possible
+    let earnedPoints = 0;
+    let possiblePoints = 0;
+    for (const col of includedCols) {
+      const cell = cellsByColumnId[col.id];
+      if (!cell || cell.status === 'excused' || cell.score === null) continue;
+      if (isStudentView && !cell.published) continue;
+      earnedPoints += cell.score;
+      possiblePoints += col.maxPoints;
+    }
+    const finalPercentage =
+      possiblePoints > 0 ? roundOneDecimal((earnedPoints / possiblePoints) * 100) : null;
+    const gradeInfo = finalPercentage !== null ? percentToIndonesianGrade(finalPercentage) : null;
+
+    return {
+      student,
+      cellsByColumnId,
+      componentSubtotals,
+      finalPercentage,
+      letterGrade: gradeInfo?.letter ?? null,
+      mutu: gradeInfo?.mutu ?? null,
+      coveredWeightPct: finalPercentage !== null ? 100 : 0,
+      configuredWeightPct: 0,
+      missingCount,
+      hasHiddenGraded,
+    };
+  });
+
+  // 4) Group visible columns by RPS component
+  const groups: ResolvedComponentGroup[] = [];
+  for (const comp of weightedComponents) {
+    const cols = visibleColumns.filter((c) => c.componentCode === comp.code);
+    groups.push({
+      code: comp.code,
+      title: comp.title,
+      weight: Number(comp.weight ?? 0),
+      isUnmapped: false,
+      columns: cols,
+    });
+  }
+  const unmappedCols = visibleColumns.filter(
+    (c) => !c.componentCode || !validComponentCodes.has(c.componentCode)
+  );
+  if (unmappedCols.length > 0 || groups.length === 0) {
+    groups.push({
+      code: UNMAPPED_COMPONENT_CODE,
+      title: 'Unassigned',
+      weight: 0,
+      isUnmapped: true,
+      columns: unmappedCols,
+    });
+  }
+
+  const scoredFinals = rows
+    .map((r) => r.finalPercentage)
+    .filter((v): v is number => v !== null);
+  const classAveragePct =
+    scoredFinals.length > 0
+      ? roundOneDecimal(scoredFinals.reduce((a, b) => a + b, 0) / scoredFinals.length)
+      : null;
+
+  return {
+    courseId: course.id,
+    courseCode: course.code,
+    courseTitle: course.title,
+    semester: course.semester,
+    calculationMode,
+    configuredWeightPct,
+    rpsWeightBalanced,
+    components: weightedComponents,
+    groups,
+    columns: visibleColumns,
+    rows,
+    totalUnreleasedCount: isStudentView ? 0 : totalUnreleasedCount,
+    classAveragePct,
+  };
+}
+
+// ==========================================
+// 5. SIAK-READY CSV EXPORT (WITH FORMULA-INJECTION SAFETY)
+// ==========================================
+const FORMULA_PREFIX_RE = /^[=+\-@\t\r]/;
+
+export function sanitizeCsvCell(raw: string | number | null | undefined, delimiter: ',' | ';'): string {
+  if (raw === null || raw === undefined) return '';
+  let text = String(raw);
+  // Neutralize spreadsheet formula injection when opened in Excel/LibreOffice
+  if (FORMULA_PREFIX_RE.test(text)) {
+    text = `'${text}`;
+  }
+  if (
+    text.includes(delimiter) ||
+    text.includes('"') ||
+    text.includes('\n') ||
+    text.includes('\r')
+  ) {
+    return `"${text.replace(/"/g, '""')}"`;
+  }
+  return text;
+}
+
+export function formatGradebookCsv(
+  ledger: CourseGradebookLedger,
+  options: {
+    scope: GradebookCsvScope;
+    delimiter?: ',' | ';';
+    includeBom?: boolean;
+  }
+): string {
+  const delimiter = options.delimiter ?? ',';
+  const includeBom = options.includeBom ?? true;
+  const headers: string[] = ['NIM', 'Nama Mahasiswa'];
+
+  const detailCols = options.scope === 'detailed' ? ledger.columns : [];
+  for (const col of detailCols) {
+    headers.push(`${col.title} (${col.maxPoints})`);
+  }
+
+  if (ledger.calculationMode === 'rps_weighted') {
+    for (const comp of ledger.components) {
+      headers.push(`${comp.title} (${comp.weight ?? 0}%)`);
+    }
+  }
+
+  headers.push('Nilai Akhir', 'Nilai Huruf', 'Mutu');
+
+  const lines: string[] = [
+    headers.map((h) => sanitizeCsvCell(h, delimiter)).join(delimiter),
+  ];
+
+  for (const row of ledger.rows) {
+    const cells: Array<string | number | null> = [
+      row.student.nim || row.student.id,
+      row.student.name,
+    ];
+
+    for (const col of detailCols) {
+      const cell = row.cellsByColumnId[col.id];
+      if (!cell) {
+        cells.push('');
+      } else if (cell.status === 'excused') {
+        cells.push('Izin');
+      } else if (cell.score === null) {
+        cells.push('');
+      } else {
+        cells.push(cell.score);
+      }
+    }
+
+    if (ledger.calculationMode === 'rps_weighted') {
+      for (const comp of ledger.components) {
+        const sub = row.componentSubtotals[comp.code];
+        cells.push(sub?.percentage !== null && sub?.percentage !== undefined ? sub.percentage : '');
+      }
+    }
+
+    cells.push(
+      row.finalPercentage !== null ? row.finalPercentage : '',
+      row.letterGrade ?? '',
+      row.mutu !== null ? row.mutu.toFixed(2) : ''
+    );
+
+    lines.push(cells.map((v) => sanitizeCsvCell(v, delimiter)).join(delimiter));
+  }
+
+  const csv = lines.join('\r\n');
+  return includeBom ? `\uFEFF${csv}` : csv;
+}

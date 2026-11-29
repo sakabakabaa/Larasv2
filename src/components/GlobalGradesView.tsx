@@ -2,7 +2,7 @@ import React from 'react';
 import { ArrowRight, CheckCircle2, ClipboardCheck, GraduationCap } from 'lucide-react';
 import { useLMS } from '../context/LMSContext';
 import { useT } from '../i18n';
-import { percentToLetter } from '../utils/formatters';
+import { percentToIndonesianGrade } from '../shared/gradebook';
 import { EmptyState, ForbiddenState } from './states';
 
 export const GlobalGradesView: React.FC = () => {
@@ -30,8 +30,9 @@ export const GlobalGradesView: React.FC = () => {
     .filter((v): v is number => v !== null);
   const overallAvg =
     studentAverages.length > 0
-      ? Math.round(studentAverages.reduce((a, b) => a + b, 0) / studentAverages.length)
+      ? Math.round((studentAverages.reduce((a, b) => a + b, 0) / studentAverages.length) * 10) / 10
       : null;
+  const overallGrade = overallAvg !== null ? percentToIndonesianGrade(overallAvg) : null;
 
   return (
     <div className="max-w-5xl mx-auto px-5 sm:px-8 py-8 space-y-6">
@@ -44,11 +45,11 @@ export const GlobalGradesView: React.FC = () => {
             {role === 'dosen' ? t('grades.titleAll') : t('grades.titleMine')}
           </h1>
         </div>
-        {role === 'mahasiswa' && overallAvg !== null && (
+        {role === 'mahasiswa' && overallAvg !== null && overallGrade && (
           <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl px-4 py-2.5 text-right">
             <p className="text-[11px] uppercase tracking-wider text-[var(--text-ink-3)]">{t('grades.officialAvg')}</p>
             <p className="text-xl font-mono font-semibold text-[var(--text-ink)] tabular-nums">
-              {overallAvg}% ({percentToLetter(overallAvg)})
+              {overallAvg}% ({overallGrade.letter} · {overallGrade.mutu.toFixed(2)})
             </p>
           </div>
         )}
@@ -68,6 +69,7 @@ export const GlobalGradesView: React.FC = () => {
         <div className="space-y-3">
           {courses.map((course) => {
             const avg = getCourseStudentAverage(course.id);
+            const courseGrade = avg !== null ? percentToIndonesianGrade(avg) : null;
             const queueCount = getNeedsGradingQueue(course.id).length;
             const myReleased = submissions.filter(
               (s) => s.courseId === course.id && s.studentId === currentStudent.id && s.released
@@ -116,8 +118,10 @@ export const GlobalGradesView: React.FC = () => {
                       <p className="text-lg font-mono font-semibold text-[var(--text-ink)] tabular-nums">
                         {avg !== null ? `${avg}%` : '-'}
                       </p>
-                      <p className="text-xs text-[var(--text-ink-3)]">
-                        {avg !== null ? percentToLetter(avg) : t('courseGrades.hiddenUntilReleased')}
+                      <p className="text-xs font-mono tabular-nums text-[var(--text-ink-3)]">
+                        {courseGrade
+                          ? `${courseGrade.letter} · ${courseGrade.mutu.toFixed(2)}`
+                          : t('courseGrades.hiddenUntilReleased')}
                       </p>
                     </div>
                     <ArrowRight className="w-4 h-4 text-[var(--text-ink-3)]" />

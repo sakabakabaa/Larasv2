@@ -7,6 +7,7 @@ import {
   integer,
   jsonb,
   pgTable,
+  real,
   text,
   timestamp,
   uniqueIndex,
@@ -650,6 +651,71 @@ export const gradeReleases = pgTable(
     ...timestamps,
   },
   (table) => [index('grade_releases_course_id_idx').on(table.courseId)]
+);
+
+export const gradebookColumns = pgTable(
+  'gradebook_columns',
+  {
+    id: text('id').primaryKey(),
+    courseId: text('course_id')
+      .notNull()
+      .references(() => courses.id, { onDelete: 'cascade' }),
+    sourceType: text('source_type').notNull(),
+    sourceId: text('source_id'),
+    title: text('title').notNull(),
+    componentCode: text('component_code'),
+    maxPoints: real('max_points').notNull().default(100),
+    sortOrder: integer('sort_order').notNull().default(0),
+    published: boolean('published').notNull().default(false),
+    locked: boolean('locked').notNull().default(false),
+    includeInTotal: boolean('include_in_total').notNull().default(true),
+    dueDate: text('due_date'),
+    ...timestamps,
+  },
+  (table) => [
+    index('gradebook_columns_course_id_idx').on(table.courseId),
+    uniqueIndex('gradebook_columns_course_source_uq').on(
+      table.courseId,
+      table.sourceType,
+      table.sourceId
+    ),
+    check(
+      'gradebook_columns_source_type_check',
+      sql`${table.sourceType} IN ('assignment', 'live_session', 'attendance', 'manual')`
+    ),
+    check('gradebook_columns_max_points_check', sql`${table.maxPoints} > 0`),
+  ]
+);
+
+export const gradebookEntries = pgTable(
+  'gradebook_entries',
+  {
+    id: text('id').primaryKey(),
+    courseId: text('course_id')
+      .notNull()
+      .references(() => courses.id, { onDelete: 'cascade' }),
+    columnId: text('column_id')
+      .notNull()
+      .references(() => gradebookColumns.id, { onDelete: 'cascade' }),
+    studentId: text('student_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    score: real('score'),
+    status: text('status').notNull().default('normal'),
+    note: text('note'),
+    updatedById: text('updated_by_id').references(() => users.id, { onDelete: 'set null' }),
+    updatedByName: text('updated_by_name'),
+    ...timestamps,
+  },
+  (table) => [
+    uniqueIndex('gradebook_entries_column_student_uq').on(table.columnId, table.studentId),
+    index('gradebook_entries_course_id_idx').on(table.courseId),
+    index('gradebook_entries_student_id_idx').on(table.studentId),
+    check(
+      'gradebook_entries_status_check',
+      sql`${table.status} IN ('normal', 'missing', 'excused')`
+    ),
+  ]
 );
 
 // ==========================================

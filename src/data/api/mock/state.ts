@@ -285,6 +285,8 @@ export class MockStore {
       personalEvents: [],
       academicTerms: [],
       academicCalendarEvents: [],
+      gradebookColumns: [],
+      gradebookEntries: [],
       students: deepClone(STUDENTS),
       remindedKeys: {},
     };

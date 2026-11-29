@@ -18,16 +18,26 @@ export type HomeLiveClassStatus = 'scheduled' | 'live' | 'completed' | 'cancelle
 export interface HomeCountdownLiveClass {
   /** Session date in YYYY-MM-DD interpreted in the course time zone. */
   scheduledDate?: string | null;
+  /** Alias for scheduledDate. */
+  date?: string | null;
   /** Session start time (e.g. "10:00", "10.00", "10:00 AM", or ISO datetime) in the course time zone. */
   startTime?: string | null;
   /** Optional check-in opening instant (Date, ISO string, or wall-clock time). Defaults to start - 15 min. */
   checkInOpensAt?: Date | string | null;
+  /** Alias for checkInOpensAt. */
+  checkInOpenTime?: Date | string | null;
   /** Optional check-in closing instant (Date, ISO string, or wall-clock time). Defaults to start + 15 min. */
   checkInClosesAt?: Date | string | null;
+  /** Alias for checkInClosesAt. */
+  checkInCloseTime?: Date | string | null;
   /** Optional class end instant (Date, ISO string, or wall-clock time). Defaults to start + 90 min. */
   endsAt?: Date | string | null;
+  /** Alias for endsAt. */
+  endTime?: Date | string | null;
   status: HomeLiveClassStatus;
 }
+
+export type HomeLiveClassInput = HomeCountdownLiveClass;
 
 export interface HomeCountdownAssignment {
   /** Assignment due date (YYYY-MM-DD in course time zone, or ISO datetime). */
@@ -273,30 +283,31 @@ export function computeHomeLiveCountdown(
       return { phase: 'ended' };
     }
 
-    const startMs = parseInstant(liveClass.startTime, liveClass.scheduledDate, timeZone);
+    const baseDate = liveClass.scheduledDate ?? liveClass.date;
+    const startMs = parseInstant(liveClass.startTime, baseDate, timeZone);
     if (startMs === null) {
       return { phase: 'none' };
     }
 
     const parsedOpenMs = parseInstant(
-      liveClass.checkInOpensAt,
-      liveClass.scheduledDate,
+      liveClass.checkInOpensAt ?? liveClass.checkInOpenTime,
+      baseDate,
       timeZone,
       { referenceMs: startMs, direction: 'before' }
     );
     const openMs = parsedOpenMs ?? startMs - DEFAULT_CHECKIN_OPEN_BEFORE_MS;
 
     const parsedCloseMs = parseInstant(
-      liveClass.checkInClosesAt,
-      liveClass.scheduledDate,
+      liveClass.checkInClosesAt ?? liveClass.checkInCloseTime,
+      baseDate,
       timeZone,
       { referenceMs: openMs, direction: 'after' }
     );
     const closeMs = parsedCloseMs ?? startMs + DEFAULT_CHECKIN_CLOSE_AFTER_MS;
 
     const parsedEndMs = parseInstant(
-      liveClass.endsAt,
-      liveClass.scheduledDate,
+      liveClass.endsAt ?? liveClass.endTime,
+      baseDate,
       timeZone,
       { referenceMs: startMs, direction: 'after' }
     );

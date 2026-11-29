@@ -686,6 +686,51 @@ export interface Course {
   studentAILimits: StudentAILimits;
 }
 
+export type GradebookColumnSourceType =
+  | 'assignment'
+  | 'live_session'
+  | 'attendance'
+  | 'manual';
+
+export interface GradebookColumn {
+  id: string;
+  courseId: string;
+  sourceType: GradebookColumnSourceType;
+  sourceId: string | null;
+  title: string;
+  componentCode: string | null;
+  maxPoints: number;
+  sortOrder: number;
+  published: boolean;
+  locked: boolean;
+  includeInTotal: boolean;
+  dueDate?: string | null;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export type GradebookEntryStatus = 'normal' | 'missing' | 'excused';
+
+export interface GradebookEntry {
+  id: string;
+  courseId: string;
+  columnId: string;
+  studentId: string;
+  score: number | null;
+  status: GradebookEntryStatus;
+  note?: string | null;
+  updatedById?: string | null;
+  updatedByName?: string | null;
+  updatedAt?: string;
+}
+
+export type GradebookBulkAction =
+  | 'set_missing_zero'
+  | 'clear_zeros'
+  | 'excuse_missing';
+
+export type GradebookCsvScope = 'summary' | 'detailed';
+
 export type ToastTone = 'success' | 'info' | 'error' | 'milestone';
 
 export interface ToastMessage {

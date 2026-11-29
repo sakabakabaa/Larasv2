@@ -24,6 +24,10 @@ import {
   CourseSection,
   RpsPlan,
   FileTagColor,
+  GradebookBulkAction,
+  GradebookColumn,
+  GradebookCsvScope,
+  GradebookEntry,
   GradeReleaseRecord,
   LanguageCode,
   LegacyRoute,
@@ -70,6 +74,9 @@ import {
   AuditCategory,
   BatchReleaseItemResult,
   CourseExamInput,
+  GradebookColumnPatchInput,
+  GradebookColumnUpsertInput,
+  GradebookEntryUpsertInput,
   ImpersonationSessionInfo,
   ImpersonationStartResponse,
   ImpersonationStopResponse,
@@ -107,6 +114,7 @@ function clearGuestSupportSessionStorage() {
 }
 import { clearRecoverySnooze } from '../utils/recoverySnooze';
 import { getEffectiveScore } from '../utils/formatters';
+import { buildCourseGradebook, type ResolvedGradebookColumn } from '../shared/gradebook';
 import type { V1CalendarJsonPayload } from '../shared/academicSchedule';
 
 interface NewLessonInput {
@@ -166,6 +174,8 @@ interface WorkspacePayload {
   personalEvents?: PersonalCalendarEvent[];
   academicTerms?: AcademicTerm[];
   academicCalendarEvents?: AcademicCalendarEvent[];
+  gradebookColumns?: GradebookColumn[];
+  gradebookEntries?: GradebookEntry[];
   students: StudentProfile[];
   remindedKeys: Record<string, boolean>;
 }
@@ -278,6 +288,8 @@ interface LMSContextValue {
   personalEvents: PersonalCalendarEvent[];
   academicTerms: AcademicTerm[];
   academicCalendarEvents: AcademicCalendarEvent[];
+  gradebookColumns: GradebookColumn[];
+  gradebookEntries: GradebookEntry[];
   students: StudentProfile[];
   currentStudent: StudentProfile;
   remindedKeys: Record<string, boolean>;
@@ -522,6 +534,43 @@ interface LMSContextValue {
   ) => Promise<Result<Submission>>;
   flagAIMissedError: (submissionId: string, errorNote: string) => Promise<void>;
   markFeedbackRead: (submissionId: string, actedOn?: boolean) => Promise<void>;
+
+  // Gradebook (Buku Nilai) actions
+  createOrUpsertGradebookColumn: (
+    courseId: string,
+    payload: GradebookColumnUpsertInput
+  ) => Promise<Result<{ column: GradebookColumn }>>;
+  ensurePersistedGradebookColumn: (
+    courseId: string,
+    col: ResolvedGradebookColumn
+  ) => Promise<Result<{ column: GradebookColumn }>>;
+  updateGradebookColumn: (
+    courseId: string,
+    columnId: string,
+    patch: GradebookColumnPatchInput
+  ) => Promise<Result<{ column: GradebookColumn; releaseCount: number }>>;
+  deleteGradebookColumn: (
+    courseId: string,
+    columnId: string
+  ) => Promise<Result<{ deleted: boolean; columnId: string }>>;
+  upsertGradebookEntry: (
+    courseId: string,
+    columnId: string,
+    studentId: string,
+    payload: GradebookEntryUpsertInput
+  ) => Promise<Result<{ entry: GradebookEntry }>>;
+  applyGradebookBulkAction: (
+    courseId: string,
+    columnId: string,
+    action: GradebookBulkAction
+  ) => Promise<Result<{ affectedCount: number; entries: GradebookEntry[] }>>;
+  syncGradebookWithRps: (
+    courseId: string
+  ) => Promise<Result<{ columns: GradebookColumn[]; syncedCount: number }>>;
+  exportGradebookCsv: (
+    courseId: string,
+    options: { scope: GradebookCsvScope; delimiter?: ',' | ';' }
+  ) => Promise<Result<{ csv: string; filename: string }>>;
 
   // Files & Folders (Berkas — Finder)
   uploadCourseFile: (
@@ -821,6 +870,8 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [personalEvents, setPersonalEvents] = useState<PersonalCalendarEvent[]>([]);
   const [academicTerms, setAcademicTerms] = useState<AcademicTerm[]>([]);
   const [academicCalendarEvents, setAcademicCalendarEvents] = useState<AcademicCalendarEvent[]>([]);
+  const [gradebookColumns, setGradebookColumns] = useState<GradebookColumn[]>([]);
+  const [gradebookEntries, setGradebookEntries] = useState<GradebookEntry[]>([]);
   const [students, setStudents] = useState<StudentProfile[]>([]);
   const [remindedKeys, setRemindedKeys] = useState<Record<string, boolean>>({});
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
@@ -894,6 +945,8 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setPersonalEvents([]);
     setAcademicTerms([]);
     setAcademicCalendarEvents([]);
+    setGradebookColumns([]);
+    setGradebookEntries([]);
     setStudents([]);
     setRemindedKeys({});
     setSupportUnreadCount(0);
@@ -932,6 +985,8 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setPersonalEvents(data.personalEvents ?? []);
       setAcademicTerms(data.academicTerms ?? []);
       setAcademicCalendarEvents(data.academicCalendarEvents ?? []);
+      setGradebookColumns(data.gradebookColumns ?? []);
+      setGradebookEntries(data.gradebookEntries ?? []);
       setStudents(data.students ?? []);
       setRemindedKeys(data.remindedKeys ?? {});
       setSessionExpired(false);
@@ -2006,6 +2061,26 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       studentId: string = currentStudent.id,
       includeUnreleased = false
     ): number | null => {
+      const course = courses.find((c) => c.id === courseId);
+      const targetStudent =
+        students.find((s) => s.id === studentId) ??
+        (studentId === currentStudent.id ? currentStudent : undefined);
+      if (course && targetStudent) {
+        const ledger = buildCourseGradebook({
+          course,
+          students: [targetStudent],
+          assignments,
+          submissions,
+          liveSessions,
+          attendance,
+          persistedColumns: gradebookColumns,
+          persistedEntries: gradebookEntries,
+          viewerRole: includeUnreleased ? 'dosen' : 'mahasiswa',
+          viewerStudentId: targetStudent.id,
+        });
+        const row = ledger.rows[0];
+        if (row) return row.finalPercentage;
+      }
       const courseAsgs = assignments.filter((a) => a.courseId === courseId);
       let earned = 0;
       let possible = 0;
@@ -2020,7 +2095,17 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (possible === 0) return null;
       return Math.round((earned / possible) * 100);
     },
-    [assignments, submissions, currentStudent.id]
+    [
+      courses,
+      students,
+      currentStudent,
+      assignments,
+      submissions,
+      liveSessions,
+      attendance,
+      gradebookColumns,
+      gradebookEntries,
+    ]
   );
 
   const getUnreadCountForCourse = useCallback(
@@ -3642,6 +3727,268 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   );
 
   // ==========================================
+  // GRADEBOOK (BUKU NILAI) MUTATIONS
+  // ==========================================
+  const createOrUpsertGradebookColumn = useCallback(
+    async (
+      courseId: string,
+      payload: GradebookColumnUpsertInput
+    ): Promise<Result<{ column: GradebookColumn }>> => {
+      const res = await api.gradebook.createOrUpsertColumn(courseId, payload, generateRequestId());
+      if (res.ok) {
+        const col = res.data.column;
+        setGradebookColumns((prev) => {
+          const exists = prev.some((c) => c.id === col.id);
+          return exists ? prev.map((c) => (c.id === col.id ? col : c)) : [...prev, col];
+        });
+        return res;
+      }
+      reportApiError(res.error);
+      pushToast(formatApiErrorForToast(res.error, t('gradebook.toast.saveFailed')), 'error');
+      return res;
+    },
+    [pushToast, reportApiError]
+  );
+
+  const ensurePersistedGradebookColumn = useCallback(
+    async (
+      courseId: string,
+      col: ResolvedGradebookColumn
+    ): Promise<Result<{ column: GradebookColumn }>> => {
+      if (col.persistedId) {
+        const existing = gradebookColumns.find((c) => c.id === col.persistedId);
+        if (existing) {
+          return ok({ column: existing });
+        }
+      }
+      return createOrUpsertGradebookColumn(courseId, {
+        sourceType: col.sourceType,
+        sourceId: col.sourceId,
+        title: col.title,
+        componentCode: col.componentCode,
+        maxPoints: col.maxPoints,
+        sortOrder: col.sortOrder,
+        published: col.published,
+        locked: col.locked,
+        includeInTotal: col.includeInTotal,
+        dueDate: col.dueDate,
+      });
+    },
+    [gradebookColumns, createOrUpsertGradebookColumn]
+  );
+
+  const updateGradebookColumn = useCallback(
+    async (
+      courseId: string,
+      columnId: string,
+      patch: GradebookColumnPatchInput
+    ): Promise<Result<{ column: GradebookColumn; releaseCount: number }>> => {
+      const prevSnapshot = gradebookColumns;
+      setGradebookColumns((prev) =>
+        prev.map((c) => (c.id === columnId ? { ...c, ...patch } : c))
+      );
+      const res = await api.gradebook.updateColumn(courseId, columnId, patch, generateRequestId());
+      if (res.ok) {
+        const updated = res.data.column;
+        setGradebookColumns((prev) =>
+          prev.some((c) => c.id === updated.id)
+            ? prev.map((c) => (c.id === updated.id ? updated : c))
+            : [...prev, updated]
+        );
+        // Sync assignment submissions or live session released status in client state
+        if (typeof patch.published === 'boolean') {
+          if (updated.sourceType === 'assignment' && updated.sourceId) {
+            const nowIso = new Date().toISOString();
+            setSubmissions((prev) =>
+              prev.map((s) => {
+                if (s.assignmentId !== updated.sourceId || s.status !== 'graded') return s;
+                return {
+                  ...s,
+                  released: patch.published!,
+                  releasedAt: patch.published ? s.releasedAt ?? nowIso : undefined,
+                };
+              })
+            );
+          } else if (updated.sourceType === 'live_session' && updated.sourceId) {
+            const nowIso = new Date().toISOString();
+            setLiveSessions((prev) =>
+              prev.map((ls) =>
+                ls.id === updated.sourceId
+                  ? { ...ls, resultsReleasedAt: patch.published ? ls.resultsReleasedAt ?? nowIso : undefined }
+                  : ls
+              )
+            );
+          }
+        }
+        return res;
+      }
+      setGradebookColumns(prevSnapshot);
+      reportApiError(res.error);
+      pushToast(formatApiErrorForToast(res.error, t('gradebook.toast.saveFailed')), 'error');
+      return res;
+    },
+    [gradebookColumns, pushToast, reportApiError]
+  );
+
+  const deleteGradebookColumn = useCallback(
+    async (
+      courseId: string,
+      columnId: string
+    ): Promise<Result<{ deleted: boolean; columnId: string }>> => {
+      const prevCols = gradebookColumns;
+      const prevEntries = gradebookEntries;
+      setGradebookColumns((prev) => prev.filter((c) => c.id !== columnId));
+      setGradebookEntries((prev) => prev.filter((e) => e.columnId !== columnId));
+      const res = await api.gradebook.deleteColumn(courseId, columnId, generateRequestId());
+      if (res.ok) {
+        pushToast(t('gradebook.toast.columnDeleted'), 'success');
+        return res;
+      }
+      setGradebookColumns(prevCols);
+      setGradebookEntries(prevEntries);
+      reportApiError(res.error);
+      pushToast(formatApiErrorForToast(res.error, t('gradebook.toast.deleteFailed')), 'error');
+      return res;
+    },
+    [gradebookColumns, gradebookEntries, pushToast, reportApiError]
+  );
+
+  const upsertGradebookEntry = useCallback(
+    async (
+      courseId: string,
+      columnId: string,
+      studentId: string,
+      payload: GradebookEntryUpsertInput
+    ): Promise<Result<{ entry: GradebookEntry }>> => {
+      const prevEntries = gradebookEntries;
+      const optimisticId = `gb-opt-${columnId}-${studentId}`;
+      setGradebookEntries((prev) => {
+        const existingIdx = prev.findIndex(
+          (e) => e.columnId === columnId && e.studentId === studentId
+        );
+        const optimistic: GradebookEntry = {
+          id: existingIdx >= 0 ? prev[existingIdx].id : optimisticId,
+          columnId,
+          courseId,
+          studentId,
+          score: payload.score,
+          status: payload.status,
+          note: payload.note ?? null,
+          updatedById: authUser?.id ?? null,
+          updatedByName: authUser?.name ?? null,
+          updatedAt: new Date().toISOString(),
+        };
+        if (existingIdx >= 0) {
+          const next = [...prev];
+          next[existingIdx] = optimistic;
+          return next;
+        }
+        return [...prev, optimistic];
+      });
+
+      const res = await api.gradebook.upsertEntry(
+        courseId,
+        columnId,
+        studentId,
+        payload,
+        generateRequestId()
+      );
+      if (res.ok) {
+        const saved = res.data.entry;
+        setGradebookEntries((prev) => {
+          const idx = prev.findIndex(
+            (e) => e.columnId === saved.columnId && e.studentId === saved.studentId
+          );
+          if (idx >= 0) {
+            const next = [...prev];
+            next[idx] = saved;
+            return next;
+          }
+          return [...prev, saved];
+        });
+        return res;
+      }
+      setGradebookEntries(prevEntries);
+      reportApiError(res.error);
+      pushToast(formatApiErrorForToast(res.error, t('gradebook.toast.saveFailed')), 'error');
+      return res;
+    },
+    [gradebookEntries, authUser?.name, pushToast, reportApiError]
+  );
+
+  const applyGradebookBulkAction = useCallback(
+    async (
+      courseId: string,
+      columnId: string,
+      action: GradebookBulkAction
+    ): Promise<Result<{ affectedCount: number; entries: GradebookEntry[] }>> => {
+      const res = await api.gradebook.bulkColumnAction(
+        courseId,
+        columnId,
+        action,
+        generateRequestId()
+      );
+      if (res.ok) {
+        const returned = res.data.entries;
+        setGradebookEntries((prev) => {
+          const byKey = new Map(prev.map((e) => [`${e.columnId}:${e.studentId}`, e]));
+          for (const entry of returned) {
+            byKey.set(`${entry.columnId}:${entry.studentId}`, entry);
+          }
+          return Array.from(byKey.values());
+        });
+        pushToast(
+          t('gradebook.toast.bulkApplied', { count: res.data.affectedCount }),
+          'success'
+        );
+        return res;
+      }
+      reportApiError(res.error);
+      pushToast(formatApiErrorForToast(res.error, t('gradebook.toast.saveFailed')), 'error');
+      return res;
+    },
+    [pushToast, reportApiError]
+  );
+
+  const syncGradebookWithRps = useCallback(
+    async (
+      courseId: string
+    ): Promise<Result<{ columns: GradebookColumn[]; syncedCount: number }>> => {
+      const res = await api.gradebook.syncRpsWeights(courseId, generateRequestId());
+      if (res.ok) {
+        setGradebookColumns((prev) => [
+          ...prev.filter((c) => c.courseId !== courseId),
+          ...res.data.columns,
+        ]);
+        pushToast(
+          t('gradebook.toast.rpsSynced', { count: res.data.syncedCount }),
+          'success'
+        );
+        return res;
+      }
+      reportApiError(res.error);
+      pushToast(formatApiErrorForToast(res.error, t('gradebook.toast.saveFailed')), 'error');
+      return res;
+    },
+    [pushToast, reportApiError]
+  );
+
+  const exportGradebookCsv = useCallback(
+    async (
+      courseId: string,
+      options: { scope: GradebookCsvScope; delimiter?: ',' | ';' }
+    ): Promise<Result<{ csv: string; filename: string }>> => {
+      const res = await api.gradebook.exportCsv(courseId, options);
+      if (!res.ok) {
+        reportApiError(res.error);
+        pushToast(formatApiErrorForToast(res.error, t('gradebook.toast.exportFailed')), 'error');
+      }
+      return res;
+    },
+    [pushToast, reportApiError]
+  );
+
+  // ==========================================
   // FILES & FOLDERS (PRIVATE STORAGE + SIGNED URLS)
   // ==========================================
   const uploadCourseFile = useCallback(
@@ -4175,6 +4522,8 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     personalEvents,
     academicTerms,
     academicCalendarEvents,
+    gradebookColumns,
+    gradebookEntries,
     students,
     currentStudent,
     remindedKeys,
@@ -4256,6 +4605,14 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     reviewSubmissionAiDraft,
     flagAIMissedError,
     markFeedbackRead,
+    createOrUpsertGradebookColumn,
+    ensurePersistedGradebookColumn,
+    updateGradebookColumn,
+    deleteGradebookColumn,
+    upsertGradebookEntry,
+    applyGradebookBulkAction,
+    syncGradebookWithRps,
+    exportGradebookCsv,
     uploadCourseFile,
     downloadCourseFile,
     createFolder,

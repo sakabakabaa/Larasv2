@@ -25,6 +25,12 @@ import {
   CourseSection,
   RpsPlan,
   FileTagColor,
+  GradebookBulkAction,
+  GradebookColumn,
+  GradebookColumnSourceType,
+  GradebookCsvScope,
+  GradebookEntry,
+  GradebookEntryStatus,
   GradeReleaseRecord,
   LanguageCode,
   Lesson,
@@ -257,6 +263,8 @@ export interface WorkspacePayload {
   personalEvents?: PersonalCalendarEvent[];
   academicTerms?: AcademicTerm[];
   academicCalendarEvents?: AcademicCalendarEvent[];
+  gradebookColumns?: GradebookColumn[];
+  gradebookEntries?: GradebookEntry[];
   students: StudentProfile[];
   remindedKeys: Record<string, boolean>;
 }
@@ -1697,10 +1705,77 @@ export interface GradingApi {
   ): Promise<Result<{ submission: Submission }>>;
 }
 
+export interface GradebookColumnUpsertInput {
+  sourceType: GradebookColumnSourceType;
+  sourceId?: string | null;
+  title: string;
+  componentCode: string | null;
+  maxPoints: number;
+  sortOrder?: number;
+  published?: boolean;
+  locked?: boolean;
+  includeInTotal?: boolean;
+  dueDate?: string | null;
+}
+
+export interface GradebookColumnPatchInput {
+  title?: string;
+  componentCode?: string | null;
+  maxPoints?: number;
+  sortOrder?: number;
+  published?: boolean;
+  locked?: boolean;
+  includeInTotal?: boolean;
+  dueDate?: string | null;
+}
+
+export interface GradebookEntryUpsertInput {
+  score: number | null;
+  status: GradebookEntryStatus;
+  note?: string | null;
+}
+
 export interface GradebookApi {
   listReleaseHistory(
     params?: PageParams & { courseId?: string }
   ): Promise<Result<PageResult<GradeReleaseRecord>>>;
+  createOrUpsertColumn(
+    courseId: string,
+    payload: GradebookColumnUpsertInput,
+    requestId?: string
+  ): Promise<Result<{ column: GradebookColumn }>>;
+  updateColumn(
+    courseId: string,
+    columnId: string,
+    patch: GradebookColumnPatchInput,
+    requestId?: string
+  ): Promise<Result<{ column: GradebookColumn; releaseCount: number }>>;
+  deleteColumn(
+    courseId: string,
+    columnId: string,
+    requestId?: string
+  ): Promise<Result<{ deleted: boolean; columnId: string }>>;
+  upsertEntry(
+    courseId: string,
+    columnId: string,
+    studentId: string,
+    payload: GradebookEntryUpsertInput,
+    requestId?: string
+  ): Promise<Result<{ entry: GradebookEntry }>>;
+  bulkColumnAction(
+    courseId: string,
+    columnId: string,
+    action: GradebookBulkAction,
+    requestId?: string
+  ): Promise<Result<{ affectedCount: number; entries: GradebookEntry[] }>>;
+  syncRpsWeights(
+    courseId: string,
+    requestId?: string
+  ): Promise<Result<{ columns: GradebookColumn[]; syncedCount: number }>>;
+  exportCsv(
+    courseId: string,
+    options: { scope: GradebookCsvScope; delimiter?: ',' | ';' }
+  ): Promise<Result<{ csv: string; filename: string }>>;
 }
 
 export interface FilesApi {
