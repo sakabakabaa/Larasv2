@@ -152,11 +152,6 @@ export const id: Record<TranslationKey, string> = {
   'auth.role.lecturer': 'Dosen',
   'auth.role.student': 'Mahasiswa',
 
-  'auth.demo.firstLogin': 'Login Pertama',
-  'auth.demo.mustChangePassword': 'Akun Wajib Ganti Sandi',
-  'auth.demo.toggle': 'Akun uji coba',
-  'auth.demo.selected': 'Terpilih',
-  'auth.demo.fill': 'Isi',
 
   'auth.backToSignIn': 'Kembali ke masuk',
 
@@ -170,13 +165,13 @@ export const id: Record<TranslationKey, string> = {
   'auth.bootstrap.submit': 'Simpan & Masuk',
   'auth.bootstrap.submitting': 'Menyiapkan…',
   'auth.bootstrap.hint':
-    'Kata sandi ini dienkripsi di server dan mengaktifkan akun {email} serta NIM {nim}.',
+    'Kata sandi ini dienkripsi di server dan mengaktifkan akun awal ruang kerja.',
   'auth.bootstrap.errorFallback': 'Pengaturan awal gagal. Silakan coba lagi.',
 
   'auth.login.title': 'Masuk ke LARAS',
   'auth.login.subtitle': 'Gunakan email kampus atau NIM Anda.',
   'auth.login.identifierLabel': 'Email atau NIM',
-  'auth.login.identifierPlaceholder': 'nama@laraslernen.com atau 230610042',
+  'auth.login.identifierPlaceholder': 'nama@laraslernen.com atau NIM Anda',
   'auth.login.passwordLabel': 'Kata sandi',
   'auth.login.passwordPlaceholder': 'Masukkan kata sandi',
   'auth.login.showPassword': 'Tampilkan kata sandi',
@@ -220,7 +215,7 @@ export const id: Record<TranslationKey, string> = {
   'auth.support.subtitle': 'Hubungi tim dukungan tanpa masuk akun',
   'auth.support.closeAria': 'Tutup chat Bantuan',
   'auth.support.nimAria': 'Nomor Induk Mahasiswa (NIM)',
-  'auth.support.nimPlaceholder': 'Masukkan NIM Anda (mis. 230610042)',
+  'auth.support.nimPlaceholder': 'Masukkan NIM Anda',
   'auth.support.nimLockedAria': 'NIM terkunci untuk sesi ini',
   'auth.support.unreadReplies_one': '{count} balasan baru dari tim dukungan',
   'auth.support.unreadReplies_other': '{count} balasan baru dari tim dukungan',

@@ -2,7 +2,6 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
   CheckCircle2,
-  ChevronDown,
   Clock,
   Download,
   Eye,
@@ -16,7 +15,7 @@ import {
   X,
 } from 'lucide-react';
 import { useLMS } from '../context/LMSContext';
-import { useI18n, type TKey } from '../i18n';
+import { useI18n } from '../i18n';
 import {
   api,
   generateRequestId,
@@ -34,37 +33,12 @@ import {
   formatRetryAfter,
   getErrorCopy,
 } from './states';
-import { AnimatedAccordion, AnimatedPopover, ErrorShake } from './motion';
+import { AnimatedPopover, ErrorShake } from './motion';
 import { BackButton } from './ui/BackButton';
 
 interface LoginPageProps {
   initialResetToken?: string;
 }
-
-interface DemoAccount {
-  readonly roleKey: TKey;
-  readonly name?: string;
-  readonly nameKey?: TKey;
-  readonly identifier: string;
-}
-
-const DEMO_ACCOUNTS: readonly DemoAccount[] = [
-  {
-    roleKey: 'auth.role.lecturer',
-    name: 'Dr. Elena Rostova',
-    identifier: 'elena.rostova@larasv2.test',
-  },
-  {
-    roleKey: 'auth.role.student',
-    name: 'Maya Chen',
-    identifier: '230610042',
-  },
-  {
-    roleKey: 'auth.demo.firstLogin',
-    nameKey: 'auth.demo.mustChangePassword',
-    identifier: '230610048',
-  },
-] as const;
 
 function newestGuestMessages(messages: GuestMessage[]) {
   return [...messages]
@@ -85,10 +59,9 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialResetToken }) => {
   const [mode, setMode] = useState<'login' | 'forgot' | 'reset'>(
     initialResetToken ? 'reset' : 'login'
   );
-  const [identifier, setIdentifier] = useState('elena.rostova@larasv2.test');
+  const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
-  const [quickFillOpen, setQuickFillOpen] = useState(false);
   const [bootstrapPassword, setBootstrapPassword] = useState('');
   const [bootstrapRole, setBootstrapRole] = useState<UserRole>('dosen');
   const [error, setError] = useState('');
@@ -281,15 +254,6 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialResetToken }) => {
       setForgotInfo(null);
     }
     setMode(nextMode);
-  };
-
-  const handleSelectDemoAccount = (nextIdentifier: string) => {
-    setIdentifier(nextIdentifier);
-    setError('');
-    setQuickFillOpen(false);
-    window.requestAnimationFrame(() => {
-      passwordInputRef.current?.focus();
-    });
   };
 
   const handleBootstrap = async (e: React.FormEvent) => {
@@ -539,9 +503,6 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialResetToken }) => {
                       }`}
                     >
                       <p className="text-[13px] font-semibold">{t('auth.role.lecturer')}</p>
-                      <p className="text-[11px] text-[var(--text-ink-3)] truncate">
-                        {DEMO_ACCOUNTS[0].name}
-                      </p>
                     </button>
                     <button
                       type="button"
@@ -555,9 +516,6 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialResetToken }) => {
                       }`}
                     >
                       <p className="text-[13px] font-semibold">{t('auth.role.student')}</p>
-                      <p className="text-[11px] text-[var(--text-ink-3)] font-mono-tabular truncate">
-                        {DEMO_ACCOUNTS[1].identifier}
-                      </p>
                     </button>
                   </div>
                 </div>
@@ -614,10 +572,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialResetToken }) => {
                 </button>
 
                 <p className="text-[12px] text-[var(--text-ink-3)] text-center leading-relaxed">
-                  {t('auth.bootstrap.hint', {
-                    email: DEMO_ACCOUNTS[0].identifier,
-                    nim: DEMO_ACCOUNTS[1].identifier,
-                  })}
+                  {t('auth.bootstrap.hint')}
                 </p>
               </form>
             ) : mode === 'login' ? (
@@ -834,61 +789,6 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialResetToken }) => {
               </form>
             )}
           </section>
-
-          {/* Subtle Collapsible Demo Account Switcher (collapsed by default) */}
-          {workspaceClaimed && mode === 'login' && (
-            <div className="flex flex-col items-center">
-              <button
-                type="button"
-                aria-expanded={quickFillOpen}
-                aria-controls="demo-account-switcher"
-                onClick={() => setQuickFillOpen((prev) => !prev)}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium text-[var(--text-ink-3)] hover:text-[var(--text-ink-2)] transition-colors"
-              >
-                <span>{t('auth.demo.toggle')}</span>
-                <ChevronDown
-                  className={`w-3.5 h-3.5 transition-transform ${quickFillOpen ? 'rotate-180' : ''}`}
-                  aria-hidden="true"
-                />
-              </button>
-
-              <AnimatedAccordion open={quickFillOpen} className="w-full">
-                <div
-                  id="demo-account-switcher"
-                  className="mt-2 w-full rounded-[20px] bg-[var(--bg-surface)]/80 backdrop-blur-md border border-[var(--border-subtle)] divide-y divide-[var(--border-subtle)] overflow-hidden"
-                >
-                  {DEMO_ACCOUNTS.map((acc) => {
-                    const isSelected = identifier.trim().toLowerCase() === acc.identifier.toLowerCase();
-                    const displayName = acc.nameKey ? t(acc.nameKey) : acc.name ?? '';
-                    return (
-                      <button
-                        key={acc.identifier}
-                        type="button"
-                        onClick={() => handleSelectDemoAccount(acc.identifier)}
-                        className={`w-full px-4 py-2.5 flex items-center justify-between gap-3 text-left transition-colors ${
-                          isSelected
-                            ? 'bg-[var(--brand-tint-soft)]'
-                            : 'hover:bg-[var(--bg-surface-2)]'
-                        }`}
-                      >
-                        <div className="min-w-0">
-                          <p className="text-[13px] font-medium text-[var(--text-ink)] truncate">
-                            {t(acc.roleKey)} · {displayName}
-                          </p>
-                          <p className="text-[11px] font-mono-tabular text-[var(--text-ink-3)] truncate">
-                            {acc.identifier}
-                          </p>
-                        </div>
-                        <span className="text-[11px] font-medium text-[var(--brand-text)] shrink-0">
-                          {isSelected ? t('auth.demo.selected') : t('auth.demo.fill')}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </AnimatedAccordion>
-            </div>
-          )}
         </div>
       </main>
 

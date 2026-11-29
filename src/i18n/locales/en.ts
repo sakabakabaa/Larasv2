@@ -152,11 +152,6 @@ export const en = {
   'auth.role.lecturer': 'Lecturer',
   'auth.role.student': 'Student',
 
-  'auth.demo.firstLogin': 'First Login',
-  'auth.demo.mustChangePassword': 'Password Change Required Account',
-  'auth.demo.toggle': 'Demo accounts',
-  'auth.demo.selected': 'Selected',
-  'auth.demo.fill': 'Fill',
 
   'auth.backToSignIn': 'Back to sign in',
 
@@ -170,13 +165,13 @@ export const en = {
   'auth.bootstrap.submit': 'Save & Sign In',
   'auth.bootstrap.submitting': 'Setting up…',
   'auth.bootstrap.hint':
-    'This password is encrypted on the server and activates {email} as well as NIM {nim}.',
+    'This password is encrypted on the server and activates the initial workspace accounts.',
   'auth.bootstrap.errorFallback': 'Initial setup failed. Please try again.',
 
   'auth.login.title': 'Sign in to LARAS',
   'auth.login.subtitle': 'Use your campus email or NIM.',
   'auth.login.identifierLabel': 'Email or NIM',
-  'auth.login.identifierPlaceholder': 'name@laraslernen.com or 230610042',
+  'auth.login.identifierPlaceholder': 'name@laraslernen.com or your NIM',
   'auth.login.passwordLabel': 'Password',
   'auth.login.passwordPlaceholder': 'Enter your password',
   'auth.login.showPassword': 'Show password',
@@ -218,7 +213,7 @@ export const en = {
   'auth.support.subtitle': 'Contact support without signing in',
   'auth.support.closeAria': 'Close Help chat',
   'auth.support.nimAria': 'Student ID Number (NIM)',
-  'auth.support.nimPlaceholder': 'Enter your NIM (e.g. 230610042)',
+  'auth.support.nimPlaceholder': 'Enter your NIM',
   'auth.support.nimLockedAria': 'NIM locked for this session',
   'auth.support.unreadReplies_one': '{count} new reply from support',
   'auth.support.unreadReplies_other': '{count} new replies from support',
