@@ -11,7 +11,7 @@ import type { V1Source } from './v1Source.ts';
 import { guarded, type Tx } from './dbUtil.ts';
 import type { LiveContentSummary, TableReport } from './report.ts';
 import { uploadedLabel } from './fileMeta.ts';
-import { V1_ID_PREFIX, bool, num, parsePbDate, relationId, str, targetId, type Row } from './transform.ts';
+import { V1_ID_PREFIX, bool, num, parseJson, parsePbDate, relationId, str, targetId, type Row } from './transform.ts';
 import { addCounts, buildSessionPlan, bump, canonical, mapActivityAnswers, sessionScore, type ActivityPlan, type FileLookup, type SessionPlan } from './liveContent.ts';
 
 /** Id of the single version-history entry the import writes. It is how a later run tells "still as imported" from "edited in v2". */
@@ -79,11 +79,14 @@ export async function importLiveContent(
     actsByClass.set(k, [...(actsByClass.get(k) ?? []), a]);
   }
   const attemptsByClass = new Map<string, Row[]>();
-  if (opts.results) {
-    for (const r of src.scheduledActivityAttempts()) {
-      const k = relationId(r.class);
-      attemptsByClass.set(k, [...(attemptsByClass.get(k) ?? []), r]);
-    }
+  // activities where some student wrote a free `text` answer: they keep a writing element (the content run needs this too)
+  const activitiesWithText = new Set<string>();
+  for (const r of src.scheduledActivityAttempts()) {
+    const ans = parseJson(r.answers);
+    if (ans && typeof ans === 'object' && typeof (ans as Record<string, unknown>).text === 'string' && ((ans as Record<string, unknown>).text as string).trim()) activitiesWithText.add(relationId(r.activity));
+    if (!opts.results) continue;
+    const k = relationId(r.class);
+    attemptsByClass.set(k, [...(attemptsByClass.get(k) ?? []), r]);
   }
   const settings = src.scheduledGradingSettings();
   const ungradedActivity = new Set<string>();
@@ -150,6 +153,7 @@ export async function importLiveContent(
     };
     const plan = buildSessionPlan(rows, {
       files: lookup,
+      hasText: (aid) => activitiesWithText.has(aid),
       ungraded: (aid) => ungradedActivity.has(aid) || (ungradedClass.has(v1Id) && !gradedActivity.has(aid)),
     });
     if (plan.elements.length === 0) {

@@ -409,7 +409,11 @@ function addStage5(db: DatabaseSync): void {
           { id: 'i2', prompt: 'Schreibe einen Satz', type: 'text' },
           { id: 'i3', prompt: 'Pilihan tanpa opsi', type: 'select' },
           { id: 'i4', prompt: 'Mit Bild', type: 'select', options: ['p', 'q'], image: 'gambar.png' },
-        ],
+          { id: 'i5', prompt: 'Einzelne Buchstaben', type: 'select', options: ['A', 'B', 'C'] }, // answered with the option text "C"
+          { id: 'i6', prompt: 'Getrimmt und Gross-/Kleinschreibung', type: 'select', options: ['Ja', 'Nein'] },
+          { id: 'i7', prompt: 'Buchstabe ausserhalb', type: 'select', options: ['rot', 'blau'] },
+          { id: 'i8', prompt: 'Buchstabe als Rueckfall', type: 'select', options: ['rot', 'blau'] },
+          { id: 'i9', prompt: 'Kein Treffer', type: 'select', options: ['eins', 'zwei'] },        ],
       },
     }),
   });
@@ -461,7 +465,7 @@ function addStage5(db: DatabaseSync): void {
     insert(db, 'scheduled_activity_attempts', { id, class: 'sc10', created: T(6), updated: '2026-03-16 03:30:00.000Z', status: 'submitted', complete: 1, revision: 1, ...o });
   // stud1: every answer shape
   at('t1quiz', { activity: 'aQuiz', student: 'stud1', answers: J({ q0: 1, q1: 1, q2: 0, q5: 0 }), score: 66.67, revision: 3, finalizedAt: '2026-03-16 03:00:00.000Z', savedAt: '2026-03-16 02:59:00.000Z' });
-  at('t1ws', { activity: 'aWs', student: 'stud1', answers: J({ responses: { i1: 'b', i2: 'Mein Satz', i3: 'freie Antwort', i4: 'e', zz: 'a' }, text: 'tidak punya elemen' }), score: 83.33, revision: 2, finalizedAt: '2026-03-16 03:10:00.000Z' });
+  at('t1ws', { activity: 'aWs', student: 'stud1', answers: J({ responses: { i1: 'die', i2: 'Mein Satz', i3: 'freie Antwort', i4: 'e', i5: 'C', i6: '  nein ', i7: 'c', i8: 'b', i9: 'other', zz: 'a' }, text: 'tidak punya elemen' }), score: 83.33, revision: 2, finalizedAt: '2026-03-16 03:10:00.000Z' });
   at('t1plain', { activity: 'aPlain', student: 'stud1', answers: J({ acknowledged: false, text: 'Paragraf saya' }), score: 90, finalizedAt: '2026-03-16 03:20:00.000Z' });
   at('t1mat', { activity: 'aMat', student: 'stud1', answers: J({ acknowledged: true, text: 'catatan siswa' }), score: 0, finalizedAt: '2026-03-16 02:40:00.000Z' });
   at('t1exit', { activity: 'aExit', student: 'stud1', answers: J({ responses: { e1: 'Eine Antwort' }, text: 'Refleksi saya' }), score: 0, finalizedAt: '2026-03-16 03:25:00.000Z' });
@@ -469,6 +473,7 @@ function addStage5(db: DatabaseSync): void {
   // stud2: expired, incomplete, bad json
   at('t2quiz', { activity: 'aQuiz', student: 'stud2', answers: J({ q0: 0, q1: 7 }), score: 100, status: 'expired', complete: 0, finalizedAt: '', savedAt: '2026-03-16 02:50:00.000Z', revision: 5 });
   at('t2plain', { activity: 'aPlain', student: 'stud2', answers: J({ text: '' }), score: 0, status: 'expired', complete: 0, finalizedAt: '' });
+  at('t2unk', { activity: 'aUnk', student: 'stud2', answers: J({ text: 'tanpa elemen' }), score: 0, status: 'expired', complete: 0, finalizedAt: '' });
   at('t2mat', { activity: 'aMat', student: 'stud2', answers: 'not-json', score: 0, status: 'expired', complete: 0, finalizedAt: '' });
   // stud5: nothing scored except a percent above 100
   at('t5exit', { activity: 'aExit', student: 'stud5', answers: J({ text: 'Hanya refleksi' }), score: 0, finalizedAt: '2026-03-16 02:55:00.000Z' });

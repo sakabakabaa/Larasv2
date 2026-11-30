@@ -63,6 +63,8 @@ export interface PlanContext {
   files: FileLookup;
   /** Grading mode of an activity is 'ungraded' in scheduled_grading_settings. */
   ungraded: (v1ActivityId: string) => boolean;
+  /** At least one v1 attempt of the activity has a non-empty free `text` answer (then a writing element is kept for it). */
+  hasText: (v1ActivityId: string) => boolean;
 }
 
 export interface ActivityPlan {
@@ -72,7 +74,7 @@ export interface ActivityPlan {
   kind: string;
   scored: boolean;
   elements: ActivityElement[];
-  worksheet: Map<string, { elementId: string; select: boolean; optionCount: number }>;
+  worksheet: Map<string, { elementId: string; select: boolean; options: string[] }>;
   /** By v1 question index; null when that question could not become an element. */
   quiz: Array<{ elementId: string; optionCount: number } | null>;
   ackElementId?: string;
@@ -260,12 +262,12 @@ export function buildSessionPlan(activityRows: Row[], ctx: PlanContext): Session
       let el: ActivityElement | null;
       if (type === 'select' && options.length > 0) {
         el = add(SLOT.item + ii, { ...base, ...copy, type: 'mcq', title: itemTitle, options });
-        if (el) plan.worksheet.set(itemKey, { elementId: el.id, select: true, optionCount: options.length });
+        if (el) plan.worksheet.set(itemKey, { elementId: el.id, select: true, options });
       } else {
         if (type === 'select') bump(drops, 'select_without_options_as_short_answer');
         else if (type !== 'text') bump(drops, 'worksheet_type_unknown_as_short_answer');
         el = add(SLOT.item + ii, { ...base, ...copy, type: 'short_answer', title: itemTitle });
-        if (el) plan.worksheet.set(itemKey, { elementId: el.id, select: false, optionCount: 0 });
+        if (el) plan.worksheet.set(itemKey, { elementId: el.id, select: false, options: [] });
       }
     });
 
@@ -308,10 +310,15 @@ export function buildSessionPlan(activityRows: Row[], ctx: PlanContext): Session
     if (kind === 'material') {
       const el = add(SLOT.kind, { ...base, type: 'read_confirm', title });
       if (el) plan.ackElementId = el.id;
+      if (ctx.hasText(v1Id)) {
+        const w = add(SLOT.kind + 1, { ...base, instruction: title, instructionDe: '', type: 'writing', title });
+        if (w) plan.textElementId = w.id;
+      }
     } else if (kind === 'exit_ticket') {
       const el = add(SLOT.kind, { ...base, instruction: title, instructionDe: '', type: 'reflection', title });
       if (el) plan.textElementId = el.id;
-    } else if (kind === 'assignment' && !hasWorksheet) {
+    } else if (kind === 'assignment' && (!hasWorksheet || ctx.hasText(v1Id))) {
+      // without a worksheet the writing element is the answer; with one it only keeps the students' free text (when there is any)
       const el = add(SLOT.kind, { ...base, instruction: title, instructionDe: '', type: 'writing', title });
       if (el) plan.textElementId = el.id;
     } else if (!SCORED_KINDS.has(kind) && kind !== 'exit_ticket' && kind !== 'material') bump(drops, 'activity_kind_unknown');
@@ -363,15 +370,27 @@ export function mapActivityAnswers(plan: ActivityPlan, raw: unknown): MappedAnsw
         continue;
       }
       if (item.select) {
-        const letter = typeof val === 'string' ? val.trim() : '';
-        if (!letter) continue;
+        // v1 stores the chosen option's text; match it exactly first, then trimmed and case-insensitive, and only then
+        // fall back to a single letter (a, b, c ...) read as the option position.
+        const value = typeof val === 'string' ? val : '';
+        if (!value.trim()) continue;
+        let idx = item.options.indexOf(value);
+        if (idx < 0) {
+          const norm = value.trim().toLowerCase();
+          idx = item.options.findIndex((o) => o.trim().toLowerCase() === norm);
+        }
+        if (idx >= 0) {
+          set(item.elementId, idx);
+          continue;
+        }
+        const letter = value.trim();
         if (!/^[a-z]$/i.test(letter)) {
           drop('select_value_invalid');
           continue;
         }
-        const idx = letter.toLowerCase().charCodeAt(0) - 97;
-        if (idx >= item.optionCount) drop('select_letter_out_of_range');
-        else set(item.elementId, idx);
+        const pos = letter.toLowerCase().charCodeAt(0) - 97;
+        if (pos >= item.options.length) drop('select_letter_out_of_range');
+        else set(item.elementId, pos);
       } else {
         const s = typeof val === 'string' ? val.trim() : '';
         if (s) set(item.elementId, clip(s, MAX_ANSWER));

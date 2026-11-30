@@ -123,7 +123,7 @@ test('stage 5 before stage 3: nothing to attach to, everything is skipped by rea
   const run = await runImport({ snapshotPath: snapshot, commit: true, stages: S5 });
   assert.equal(run.ok, true);
   assert.equal(t(run, 'scheduled_class_activities (content)').skipped.session_not_in_target.count, 4);
-  assert.equal(t(run, 'scheduled_activity_attempts').skipped.class_not_imported.count, 17);
+  assert.equal(t(run, 'scheduled_activity_attempts').skipped.class_not_imported.count, 18);
   assert.equal((await getDb().select().from(liveSessions)).length, 0);
 });
 
@@ -170,6 +170,12 @@ test('live content: activities become groups of elements with deterministic ids'
       ['v1-aWs-101', 'v1-aWs', 'short_answer'],
       ['v1-aWs-102', 'v1-aWs', 'short_answer'],
       ['v1-aWs-103', 'v1-aWs', 'mcq'],
+      ['v1-aWs-104', 'v1-aWs', 'mcq'],
+      ['v1-aWs-105', 'v1-aWs', 'mcq'],
+      ['v1-aWs-106', 'v1-aWs', 'mcq'],
+      ['v1-aWs-107', 'v1-aWs', 'mcq'],
+      ['v1-aWs-108', 'v1-aWs', 'mcq'],
+      ['v1-aWs-900', 'v1-aWs', 'writing'], // students wrote free text on this worksheet
       ['v1-aPlain-1', 'v1-aPlain', 'text'],
       ['v1-aPlain-900', 'v1-aPlain', 'writing'],
       ['v1-aMat-1', 'v1-aMat', 'text'],
@@ -178,6 +184,7 @@ test('live content: activities become groups of elements with deterministic ids'
       ['v1-aMat-4', 'v1-aMat', 'link_file'],
       ['v1-aMat-20', 'v1-aMat', 'link_file'],
       ['v1-aMat-900', 'v1-aMat', 'read_confirm'],
+      ['v1-aMat-901', 'v1-aMat', 'writing'], // students wrote a note on this material
       ['v1-aExit-1', 'v1-aExit', 'text'],
       ['v1-aExit-100', 'v1-aExit', 'short_answer'],
       ['v1-aExit-900', 'v1-aExit', 'reflection'],
@@ -231,7 +238,7 @@ test('live content: points add up to exactly 100 and are spread over the scored 
   const pts = Object.fromEntries(elements.filter((e) => e.points > 0).map((e) => [e.id, e.points]));
   assert.deepEqual(pts, {
     'v1-aQuiz-100': 23, 'v1-aQuiz-101': 11, // quiz share 34, split by the v1 question points 2:1
-    'v1-aWs-101': 17, 'v1-aWs-102': 16, // worksheet text items (the select items have no key, so no points)
+    'v1-aWs-101': 11, 'v1-aWs-102': 11, 'v1-aWs-900': 11, // worksheet text items and the free text writing element (the select items have no key, so no points)
     'v1-aPlain-900': 33, // plain assignment: the writing element
   });
   assert.equal(computeLiveSessionMaxPoints(elements), 100);
@@ -246,9 +253,15 @@ test('live results: answers per element type, submitted only when a complete att
   const a1 = await attemptOf('v1-stud1');
   assert.deepEqual(a1.answers, {
     'v1-aQuiz-100': 1, 'v1-aQuiz-101': 1, // quiz q0, q1 -> option index
-    'v1-aWs-100': 1, 'v1-aWs-101': 'Mein Satz', 'v1-aWs-102': 'freie Antwort', // select letter b -> 1, text answers as strings
+    'v1-aWs-100': 1, // select answered with the option text "die"
+    'v1-aWs-104': 2, // option text "C" (a single-letter option)
+    'v1-aWs-105': 1, // "  nein " matches "Nein" trimmed and case-insensitively
+    'v1-aWs-107': 1, // "b" matches no option text: falls back to the letter -> index rule
+    'v1-aWs-101': 'Mein Satz', 'v1-aWs-102': 'freie Antwort', // text answers as strings
+    'v1-aWs-900': 'tidak punya elemen', // the worksheet's free text has its own writing element
     'v1-aPlain-900': 'Paragraf saya', // `text` -> the writing element; acknowledged:false is not an answer
     'v1-aMat-900': true, // acknowledged -> read_confirm
+    'v1-aMat-901': 'catatan siswa', // material note -> writing element
     'v1-aExit-100': 'Eine Antwort', 'v1-aExit-900': 'Refleksi saya', // worksheet text + `text` -> reflection
     'v1-aUng-900': 'bebas', // an ungraded assignment still keeps its text answer
   });
@@ -284,7 +297,7 @@ test('live results: answers per element type, submitted only when a complete att
   assert.equal(scoreLiveAnswers(elements.filter((e) => e.activityId === 'v1-aQuiz'), a1.answers as Record<string, unknown>), 23);
 
   const r = t(run, 'scheduled_activity_attempts');
-  assert.deepEqual([r.read, r.updated, r.unchanged], [18, 12, 0]);
+  assert.deepEqual([r.read, r.updated, r.unchanged], [19, 13, 0]);
   assert.deepEqual(counts(r.skipped), {
     class_has_no_content: 1, student_not_checked_in: 1, student_not_imported: 1, activity_missing_in_v1: 1, class_missing_in_v1: 1, student_unresolved: 1,
   });
@@ -293,8 +306,8 @@ test('live results: answers per element type, submitted only when a complete att
   assert.equal(sum.sessionsScored, 1);
   assert.equal(sum.sessionsWithoutScorable, 1);
   assert.deepEqual(sum.answersDropped, {
-    quiz_question_not_imported: 1, quiz_answer_unknown_question: 1, select_letter_out_of_range: 1, response_unknown_item: 1,
-    text_no_target_element: 2, quiz_answer_out_of_range: 1, answers_unparsable: 1,
+    quiz_question_not_imported: 1, quiz_answer_unknown_question: 1, select_letter_out_of_range: 2, select_value_invalid: 1, response_unknown_item: 1,
+    text_no_target_element: 1, quiz_answer_out_of_range: 1, answers_unparsable: 1,
   });
 });
 
@@ -302,7 +315,7 @@ test('live content report: counts and reason codes for what was created and what
   const run = await importedState();
   const s = run.liveContent!;
   assert.deepEqual([s.sessions.considered, s.sessions.written, s.sessions.unchanged], [4, 2, 0]);
-  assert.deepEqual(s.elementsCreated, { text: 8, link_file: 4, mcq: 4, short_answer: 3, writing: 2, explainer: 1, video: 1, read_confirm: 2, reflection: 2 });
+  assert.deepEqual(s.elementsCreated, { text: 8, link_file: 4, mcq: 9, short_answer: 3, writing: 4, explainer: 1, video: 1, read_confirm: 2, reflection: 2 });
   assert.deepEqual(s.contentDropped, {
     quiz_source_dropped: 1, quiz_question_without_options: 1, file_not_imported: 1, select_without_options_as_short_answer: 1, worksheet_image_dropped: 1,
     lesson_scene_sentence_dropped: 1, lesson_card_tone_dropped: 1, lesson_video_note_dropped: 1, lesson_source_dropped: 1, before_lesson_videos_dropped: 1,
@@ -344,7 +357,7 @@ test('live stage 5 is idempotent: a second commit changes nothing, a stage 3 re-
   assert.equal(second.ok, true);
   assert.equal(noChange(second), true);
   assert.equal(t(second, 'scheduled_class_activities (content)').unchanged, 2);
-  assert.equal(t(second, 'scheduled_activity_attempts').unchanged, 12);
+  assert.equal(t(second, 'scheduled_activity_attempts').unchanged, 13);
   assert.equal(second.liveContent!.attempts.filled, 0);
   assert.equal(await dump(), first);
   const third = await runImport({ snapshotPath: snapshot, commit: true, stages: parseStageList(['3']).stages });
@@ -371,7 +384,7 @@ test('live stage 5 never overwrites what was edited in v2', async () => {
   assert.deepEqual(counts(c.skipped).session_edited_in_v2, 2);
   assert.equal(c.updated, 0);
   assert.equal(await dump(), before, 'nothing changed');
-  assert.equal(counts(t(run, 'scheduled_activity_attempts').skipped).session_edited_in_v2, 16, 'every attempt row of an edited session is skipped');
+  assert.equal(counts(t(run, 'scheduled_activity_attempts').skipped).session_edited_in_v2, 17, 'every attempt row of an edited session is skipped');
 
   // 3. a session that is still the importer's own output but whose attempt a lecturer regraded
   await importedState();
@@ -390,7 +403,7 @@ test('live results alone need the content: without it nothing is written and the
   await runImport({ snapshotPath: snapshot, commit: true, stages: BASE });
   const run = await runImport({ snapshotPath: snapshot, commit: true, stages: ['liveresults'] });
   assert.equal(run.ok, true);
-  assert.equal(counts(t(run, 'scheduled_activity_attempts').skipped).session_content_not_imported, 16);
+  assert.equal(counts(t(run, 'scheduled_activity_attempts').skipped).session_content_not_imported, 17);
   assert.ok((await getDb().select().from(liveAttempts)).every((a) => a.submittedAt === null && a.score === null));
   // content only: elements are written, attempts untouched
   const content = await runImport({ snapshotPath: snapshot, commit: true, stages: ['livecontent'] });
@@ -422,7 +435,7 @@ test('imported elements pass the v2 builder save validation, the builder shows t
     const issues = checkPublishIssues(elements as never, activities);
     const flagged = issues.mustFix.filter((i) => i.code !== 'activityEmpty');
     assert.ok(flagged.every((i) => i.code === 'mcqAnswerMissing'), JSON.stringify(flagged));
-    if (id === 'v1-sc10') assert.deepEqual(flagged.map((i) => i.elementId), ['v1-aWs-100', 'v1-aWs-103']);
+    if (id === 'v1-sc10') assert.deepEqual(flagged.map((i) => i.elementId), ['v1-aWs-100', 'v1-aWs-103', 'v1-aWs-104', 'v1-aWs-105', 'v1-aWs-106', 'v1-aWs-107', 'v1-aWs-108']);
     else assert.deepEqual(flagged, []);
     for (const e of elements) {
       assert.ok(e.title.length > 0 && e.title.length <= 500);
@@ -437,15 +450,38 @@ test('imported elements pass the v2 builder save validation, the builder shows t
 
 test('planning: limits, unknown shapes and an empty snapshot never throw', () => {
   const rows = Array.from({ length: 3 }, (_, i) => ({ id: `x${i}`, title: '', minutes: 'abc', position: i, kind: 'weird', snapshot: i === 1 ? 'not json' : JSON.stringify({ worksheet: { items: Array.from({ length: 300 }, (_, k) => ({ id: `k${k}`, prompt: 'p', type: 'text' })) } }), materials: '[' }));
-  const plan = buildSessionPlan(rows, { files: () => ({ ok: false, reason: 'file_not_imported' }), ungraded: () => false });
+  const plan = buildSessionPlan(rows, { files: () => ({ ok: false, reason: 'file_not_imported' }), ungraded: () => false, hasText: () => false });
   assert.equal(plan.elements.length, 500, 'builder limit of 500 elements');
   assert.ok(plan.drops.elements_over_limit_dropped >= 100);
   assert.equal(plan.activities[0].title, 'Activity 1');
-  const empty = buildSessionPlan([{ id: 'e', title: 'T', kind: 'material', snapshot: null, materials: '[]' }], { files: () => ({ ok: false, reason: 'x' }), ungraded: () => false });
+  const empty = buildSessionPlan([{ id: 'e', title: 'T', kind: 'material', snapshot: null, materials: '[]' }], { files: () => ({ ok: false, reason: 'x' }), ungraded: () => false, hasText: () => false });
   assert.deepEqual(empty.elements.map((e) => e.type), ['read_confirm']);
   const m = mapActivityAnswers(plan.plans[0], '{"responses":{"k0":"hello","k1":5}}');
   assert.deepEqual(m.answers, { 'v1-x0-100': 'hello' });
   assert.equal(classifySession({ elements: [], activities: null, versions: [] }, { elements: plan.elements, activities: plan.activities }), 'edited', 'an emptied session is a lecturer edit');
+});
+
+test('planning: a worksheet assignment or material only gets a writing element when students wrote free text; select answers match option text first', () => {
+  const row = (kind: string, snapshot: unknown) => [{ id: `k-${kind}`, title: 'T', kind, snapshot: JSON.stringify(snapshot), materials: '[]' }];
+  const ws = { worksheet: { items: [{ id: 'a', prompt: 'p', type: 'select', options: ['A', 'B', 'Ja', 'Nein'] }, { id: 'b', prompt: 'q', type: 'text' }] } };
+  const ctx = (hasText: boolean) => ({ files: () => ({ ok: false as const, reason: 'x' }), ungraded: () => false, hasText: () => hasText });
+  const without = buildSessionPlan(row('assignment', ws), ctx(false));
+  const withText = buildSessionPlan(row('assignment', ws), ctx(true));
+  assert.deepEqual(without.elements.map((e) => e.type), ['mcq', 'short_answer']);
+  assert.deepEqual(withText.elements.map((e) => [e.id, e.type]), [['v1-k-assignment-100', 'mcq'], ['v1-k-assignment-101', 'short_answer'], ['v1-k-assignment-900', 'writing']]);
+  assert.deepEqual(buildSessionPlan(row('material', {}), ctx(true)).elements.map((e) => [e.id, e.type]), [['v1-k-material-900', 'read_confirm'], ['v1-k-material-901', 'writing']]);
+  assert.deepEqual(buildSessionPlan(row('material', {}), ctx(false)).elements.map((e) => e.type), ['read_confirm']);
+  assert.deepEqual(buildSessionPlan(row('exit_ticket', {}), ctx(true)).elements.map((e) => e.type), ['reflection'], 'an exit ticket already has its reflection');
+  const plan = withText.plans[0];
+  const map = (responses: Record<string, string>, text = '') => mapActivityAnswers(plan, JSON.stringify({ responses, text }));
+  assert.deepEqual(map({ a: 'Nein' }).answers, { 'v1-k-assignment-100': 3 }, 'exact option text');
+  assert.deepEqual(map({ a: 'B' }).answers, { 'v1-k-assignment-100': 1 }, 'a single-letter option equal to the value');
+  assert.deepEqual(map({ a: ' ja ' }).answers, { 'v1-k-assignment-100': 2 }, 'trimmed and case-insensitive');
+  assert.deepEqual(map({ a: 'c' }).answers, { 'v1-k-assignment-100': 2 }, 'no option text "c": letter position');
+  assert.deepEqual(map({ a: 'e' }).dropped, { select_letter_out_of_range: 1 });
+  assert.deepEqual(map({ a: 'other' }).dropped, { select_value_invalid: 1 });
+  assert.deepEqual(map({}, 'free text').answers, { 'v1-k-assignment-900': 'free text' });
+  assert.deepEqual(mapActivityAnswers(without.plans[0], JSON.stringify({ text: 'free text' })).dropped, { text_no_target_element: 1 });
 });
 
 test('stage 5 report text contains only ids, counts and reason codes', async () => {
