@@ -220,7 +220,7 @@ export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
   };
 
   // Class sections & student section membership
-  const { sections } = useCourseSections(activeCourse?.id ?? '', Boolean(activeCourse));
+  const { sections, ready: sectionsReady } = useCourseSections(activeCourse?.id ?? '', Boolean(activeCourse));
   const studentClasses = useStudentClasses(activeCourse?.id ?? '', Boolean(activeCourse));
 
   // Overrides state (loaded via GradebookApi with local persistence fallback)
@@ -1041,8 +1041,24 @@ export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
             </select>
           )}
 
+          {/* Placeholder keeps the header from jumping while the new course's classes load */}
+          {!sectionsReady && (
+            <div
+              aria-hidden="true"
+              className="inline-flex items-center gap-1 p-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] animate-pulse"
+            >
+              {[56, 44, 44, 84].map((w) => (
+                <span
+                  key={w}
+                  style={{ width: w }}
+                  className="h-6 rounded-lg bg-[var(--bg-surface-2)]"
+                />
+              ))}
+            </div>
+          )}
+
           {/* Class Segmented Control */}
-          {sections.length > 0 && (
+          {sectionsReady && sections.length > 0 && (
             <div
               role="group"
               aria-label={t('penilaian.classAll')}

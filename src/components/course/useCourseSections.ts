@@ -37,6 +37,8 @@ export function sectionNameOf(sections: readonly ClassSection[], id: string | nu
 export function useCourseSections(courseId: string, enabled: boolean) {
   const [listing, setListing] = useState<CourseSectionsListing>(EMPTY);
   const [loading, setLoading] = useState(false);
+  // Course whose sections have been loaded; lets callers tell "still loading" from "no classes".
+  const [loadedCourseId, setLoadedCourseId] = useState<string | null>(null);
   const courseRef = useRef(courseId);
   courseRef.current = courseId;
 
@@ -49,6 +51,7 @@ export function useCourseSections(courseId: string, enabled: boolean) {
         setListing({ sections: res.data.sections, unassignedCount: res.data.unassignedCount });
       }
     } finally {
+      if (courseRef.current === courseId) setLoadedCourseId(courseId);
       setLoading(false);
     }
   }, [courseId, enabled]);
@@ -58,5 +61,6 @@ export function useCourseSections(courseId: string, enabled: boolean) {
     void reload();
   }, [reload]);
 
-  return { sections: listing.sections, unassignedCount: listing.unassignedCount, loading, setListing, reload };
+  const ready = !enabled || loadedCourseId === courseId;
+  return { sections: listing.sections, unassignedCount: listing.unassignedCount, loading, ready, setListing, reload };
 }
