@@ -16,15 +16,23 @@ import type {
   GradebookEntryStatus,
   StudentProfile,
 } from '../../types/lms';
+import type { ClassSection } from '../../data/api/types';
 import {
   CourseGradebookLedger,
   ResolvedGradebookCell,
   ResolvedGradebookColumn,
-  formatGradebookCsv,
 } from '../../shared/gradebook';
+import {
+  buildExportFilename,
+  buildGradebookExportModel,
+  type GradebookExportFormat,
+  type GradebookExportPreset,
+} from '../../shared/gradebookSpreadsheet';
 import type { SectionSelection } from '../../shared/penilaianSort';
+import type { FinalGradeOverrideRecord } from '../../shared/penilaianWorkspace';
+import { downloadGradebookExport } from '../../utils/gradebookExcelIO';
 import { AnimatedModal } from '../motion';
-import { useT } from '../../i18n';
+import { useI18n, useT } from '../../i18n';
 
 // ==========================================
 // 1. ADD / EDIT COLUMN MODAL
@@ -717,6 +725,15 @@ export const GradebookConfirmModal: React.FC<ConfirmModalProps> = ({
 // ==========================================
 // 4. SIAK CSV EXPORT MODAL WITH LIVE PREVIEW
 // ==========================================
+export interface GradebookExportRequest {
+  format: GradebookExportFormat;
+  preset: GradebookExportPreset;
+  section: SectionSelection;
+  delimiter: ',' | ';';
+  templatePrefill: boolean;
+  includeOverrides: boolean;
+}
+
 interface ExportCsvModalProps {
   open: boolean;
   ledger: CourseGradebookLedger;
@@ -724,151 +741,425 @@ interface ExportCsvModalProps {
   classLabel?: string | null;
   /** Class being exported: 'all', 'unassigned' or a class id. */
   section?: SectionSelection;
+  /** Optional class section list so lecturers can switch scope directly in the export dialog. */
+  sections?: readonly ClassSection[];
+  /** Optional active lecturer final-grade overrides for Summary & SIAKAD presets. */
+  overridesByStudentId?: ReadonlyMap<string, FinalGradeOverrideRecord>;
+  /** Initial preset when opening directly (e.g. 'template'). */
+  initialPreset?: GradebookExportPreset;
   exporting: boolean;
   onClose: () => void;
-  onDownload: (options: { scope: GradebookCsvScope; delimiter: ',' | ';' }) => Promise<void>;
+  /** Legacy CSV callback retained for backward compatibility. */
+  onDownload?: (options: { scope: GradebookCsvScope; delimiter: ',' | ';' }) => Promise<void>;
+  /** Full multi-format export callback. */
+  onExport?: (request: GradebookExportRequest) => Promise<void>;
 }
+
+const EXPORT_PRESETS: readonly GradebookExportPreset[] = [
+  'summary',
+  'detailed',
+  'siakad',
+  'template',
+];
 
 export const GradebookExportModal: React.FC<ExportCsvModalProps> = ({
   open,
   ledger,
   classLabel = null,
   section = 'all',
+  sections = [],
+  overridesByStudentId,
+  initialPreset = 'summary',
   exporting,
   onClose,
   onDownload,
+  onExport,
 }) => {
   const t = useT();
-  const [scope, setScope] = useState<GradebookCsvScope>('summary');
+  const { locale } = useI18n();
+  const [format, setFormat] = useState<GradebookExportFormat>('xlsx');
+  const [preset, setPreset] = useState<GradebookExportPreset>(initialPreset);
+  const [selectedSection, setSelectedSection] = useState<SectionSelection>(section);
   const [delimiter, setDelimiter] = useState<',' | ';'>(',');
+  const [templatePrefill, setTemplatePrefill] = useState<boolean>(false);
+  const [includeOverrides, setIncludeOverrides] = useState<boolean>(true);
+  const [internalBusy, setInternalBusy] = useState<boolean>(false);
 
-  const previewLines = useMemo(() => {
-    const csv = formatGradebookCsv(ledger, { scope, delimiter, includeBom: false, section });
-    return csv.split('\r\n').slice(0, 6);
-  }, [ledger, scope, delimiter, section]);
+  useEffect(() => {
+    if (!open) return;
+    setSelectedSection(section);
+    setPreset(initialPreset);
+  }, [open, section, initialPreset]);
+
+  const exportLocale: 'id' | 'en' = locale === 'en' ? 'en' : 'id';
+  const hasOverrides = Boolean(overridesByStudentId && overridesByStudentId.size > 0);
+  const hasUnassigned = useMemo(
+    () => ledger.rows.some((r) => !r.student.sectionId),
+    [ledger.rows]
+  );
+
+  const exportModel = useMemo(
+    () =>
+      buildGradebookExportModel(ledger, {
+        preset,
+        section: selectedSection,
+        overridesByStudentId,
+        includeOverrides,
+        templatePrefill,
+        locale: exportLocale,
+      }),
+    [ledger, preset, selectedSection, overridesByStudentId, includeOverrides, templatePrefill, exportLocale]
+  );
+
+  const previewRows = useMemo(() => exportModel.rows.slice(0, 6), [exportModel.rows]);
+
+  const resolvedSectionLabel = useMemo(() => {
+    if (selectedSection === 'all') return null;
+    if (selectedSection === 'unassigned') return t('penilaian.classUnassigned');
+    return sections.find((s) => s.id === selectedSection)?.name ?? classLabel;
+  }, [selectedSection, sections, classLabel, t]);
+
+  const handleConfirmExport = async () => {
+    const req: GradebookExportRequest = {
+      format,
+      preset,
+      section: selectedSection,
+      delimiter,
+      templatePrefill,
+      includeOverrides,
+    };
+
+    if (onExport) {
+      await onExport(req);
+      return;
+    }
+
+    if (
+      onDownload &&
+      format === 'csv' &&
+      (preset === 'summary' || preset === 'detailed') &&
+      selectedSection === section
+    ) {
+      await onDownload({ scope: preset, delimiter });
+      return;
+    }
+
+    setInternalBusy(true);
+    try {
+      const filename = buildExportFilename(
+        ledger.courseCode,
+        preset,
+        format,
+        resolvedSectionLabel
+      );
+      await downloadGradebookExport(exportModel, {
+        format,
+        delimiter,
+        includeBom: true,
+        filename,
+      });
+      onClose();
+    } finally {
+      setInternalBusy(false);
+    }
+  };
+
+  const busy = exporting || internalBusy;
 
   return (
     <AnimatedModal
       open={open}
-      onBackdropClick={onClose}
+      onBackdropClick={busy ? undefined : onClose}
       ariaLabelledBy="gb-export-modal-title"
       scrimClassName="bg-[var(--scrim)] backdrop-blur-xs"
-      panelClassName="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl shadow-xl max-w-2xl w-full p-5 space-y-4"
+      panelClassName="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl shadow-xl max-w-3xl w-full p-5 space-y-4 max-h-[90vh] overflow-y-auto"
     >
+      {/* Header */}
       <div className="flex items-center justify-between border-b border-[var(--border-subtle)] pb-3">
-        <div className="flex items-center gap-2">
-          <FileSpreadsheet className="w-4 h-4 text-[var(--brand-text)]" />
-          <h3 id="gb-export-modal-title" className="text-sm font-semibold text-[var(--text-ink)]">
-            {t('gradebook.export.title')}
-          </h3>
+        <div className="flex items-center gap-2.5">
+          <div className="w-8 h-8 rounded-lg bg-[var(--brand-tint)] text-[var(--brand-text)] flex items-center justify-center">
+            <FileSpreadsheet className="w-4 h-4" />
+          </div>
+          <div>
+            <h3 id="gb-export-modal-title" className="text-sm font-semibold text-[var(--text-ink)]">
+              {t('gradebook.export.titleV2')}
+            </h3>
+            <p className="text-[11px] text-[var(--text-ink-3)]">
+              {ledger.courseCode} - {ledger.courseTitle}
+            </p>
+          </div>
         </div>
         <button
           type="button"
+          disabled={busy}
           onClick={onClose}
           aria-label={t('common.close')}
-          className="p-1.5 rounded-lg text-[var(--text-ink-3)] hover:bg-[var(--bg-surface-2)]"
+          className="p-1.5 rounded-lg text-[var(--text-ink-3)] hover:bg-[var(--bg-surface-2)] hover:text-[var(--text-ink)]"
         >
           <X className="w-4 h-4" />
         </button>
       </div>
 
-      {classLabel && (
-        <p className="text-xs text-[var(--text-ink-2)]">
-          {t(section === 'all' ? 'gradebook.export.classAll' : 'gradebook.export.classOne', {
-            label: classLabel,
-          })}
-        </p>
-      )}
-
-      <div className="grid sm:grid-cols-2 gap-3">
-        <div>
-          <span className="block text-xs font-medium text-[var(--text-ink-2)] mb-1.5">
-            {t('gradebook.export.scopeLabel')}
+      {/* Format Toggle + Class Scope Selector */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-2">
+          <span className="text-xs font-medium text-[var(--text-ink-2)]">
+            {t('gradebook.export.formatLabel')}
           </span>
-          <div className="space-y-1.5">
-            {(['summary', 'detailed'] as GradebookCsvScope[]).map((opt) => (
+          <div
+            role="radiogroup"
+            aria-label={t('gradebook.export.formatLabel')}
+            className="inline-flex items-center p-0.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-2)]"
+          >
+            {(['xlsx', 'csv'] as GradebookExportFormat[]).map((fmt) => {
+              const active = format === fmt;
+              return (
+                <button
+                  key={fmt}
+                  type="button"
+                  role="radio"
+                  aria-checked={active}
+                  onClick={() => setFormat(fmt)}
+                  className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-colors ${
+                    active
+                      ? 'bg-[var(--bg-surface)] text-[var(--brand-text)] shadow-xs'
+                      : 'text-[var(--text-ink-2)] hover:text-[var(--text-ink)]'
+                  }`}
+                >
+                  {fmt === 'xlsx'
+                    ? t('gradebook.export.formatXlsx')
+                    : t('gradebook.export.formatCsv')}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {sections.length > 0 ? (
+          <div className="flex items-center gap-2">
+            <label
+              htmlFor="gb-export-class-scope"
+              className="text-xs font-medium text-[var(--text-ink-2)]"
+            >
+              {t('gradebook.export.classScopeLabel')}
+            </label>
+            <select
+              id="gb-export-class-scope"
+              value={selectedSection}
+              onChange={(e) => setSelectedSection(e.target.value)}
+              className="px-2.5 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-medium text-[var(--text-ink)] focus:outline-none focus:border-[var(--brand-action)]"
+            >
+              <option value="all">{t('penilaian.classAll')}</option>
+              {sections.map((sec) => (
+                <option key={sec.id} value={sec.id}>
+                  {sec.name}
+                </option>
+              ))}
+              {hasUnassigned && (
+                <option value="unassigned">{t('penilaian.classUnassigned')}</option>
+              )}
+            </select>
+          </div>
+        ) : classLabel ? (
+          <p className="text-xs text-[var(--text-ink-2)]">
+            {t(selectedSection === 'all' ? 'gradebook.export.classAll' : 'gradebook.export.classOne', {
+              label: classLabel,
+            })}
+          </p>
+        ) : null}
+      </div>
+
+      {/* 4 Preset Cards (2x2) */}
+      <div>
+        <span className="block text-xs font-medium text-[var(--text-ink-2)] mb-1.5">
+          {t('gradebook.export.presetLabel')}
+        </span>
+        <div className="grid sm:grid-cols-2 gap-2.5">
+          {EXPORT_PRESETS.map((opt) => {
+            const active = preset === opt;
+            return (
               <label
                 key={opt}
-                className={`flex items-start gap-2.5 p-2.5 rounded-lg border cursor-pointer text-xs transition-colors ${
-                  scope === opt
+                className={`flex items-start gap-2.5 p-3 rounded-xl border cursor-pointer text-xs transition-colors ${
+                  active
                     ? 'border-[var(--brand-action)] bg-[var(--brand-tint)]'
-                    : 'border-[var(--border-subtle)] hover:bg-[var(--bg-surface-2)]'
+                    : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:bg-[var(--bg-surface-2)]'
                 }`}
               >
                 <input
                   type="radio"
-                  name="gb-csv-scope"
-                  checked={scope === opt}
-                  onChange={() => setScope(opt)}
-                  className="mt-0.5"
+                  name="gb-export-preset"
+                  checked={active}
+                  onChange={() => setPreset(opt)}
+                  className="mt-0.5 accent-[var(--brand-action)]"
                 />
-                <span>
-                  <strong className="font-medium text-[var(--text-ink)] block">
-                    {t(`gradebook.export.scope.${opt}`)}
+                <span className="min-w-0">
+                  <strong className="font-semibold text-[var(--text-ink)] block">
+                    {t(`gradebook.export.preset.${opt}`)}
                   </strong>
-                  <span className="text-[11px] text-[var(--text-ink-3)]">
-                    {t(`gradebook.export.scopeDesc.${opt}`)}
+                  <span className="text-[11px] text-[var(--text-ink-3)] leading-snug block mt-0.5">
+                    {t(`gradebook.export.presetDesc.${opt}`)}
                   </span>
                 </span>
               </label>
-            ))}
-          </div>
-        </div>
-
-        <div>
-          <span className="block text-xs font-medium text-[var(--text-ink-2)] mb-1.5">
-            {t('gradebook.export.delimiterLabel')}
-          </span>
-          <div className="space-y-1.5">
-            {([
-              { value: ',' as const, label: t('gradebook.export.comma'), desc: t('gradebook.export.commaDesc') },
-              { value: ';' as const, label: t('gradebook.export.semicolon'), desc: t('gradebook.export.semicolonDesc') },
-            ]).map((opt) => (
-              <label
-                key={opt.value}
-                className={`flex items-start gap-2.5 p-2.5 rounded-lg border cursor-pointer text-xs transition-colors ${
-                  delimiter === opt.value
-                    ? 'border-[var(--brand-action)] bg-[var(--brand-tint)]'
-                    : 'border-[var(--border-subtle)] hover:bg-[var(--bg-surface-2)]'
-                }`}
-              >
-                <input
-                  type="radio"
-                  name="gb-csv-delim"
-                  checked={delimiter === opt.value}
-                  onChange={() => setDelimiter(opt.value)}
-                  className="mt-0.5"
-                />
-                <span>
-                  <strong className="font-medium text-[var(--text-ink)] block">{opt.label}</strong>
-                  <span className="text-[11px] text-[var(--text-ink-3)]">{opt.desc}</span>
-                </span>
-              </label>
-            ))}
-          </div>
+            );
+          })}
         </div>
       </div>
 
-      <div>
-        <div className="flex items-center justify-between text-[11px] text-[var(--text-ink-3)] mb-1">
-          <span>{t('gradebook.export.previewHeading')}</span>
+      {/* Contextual Options Row */}
+      <div className="flex flex-wrap items-center gap-x-6 gap-y-2.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-2)]/60 px-3.5 py-2.5 text-xs">
+        {format === 'csv' && (
+          <div className="flex items-center gap-3">
+            <span className="font-medium text-[var(--text-ink-2)]">
+              {t('gradebook.export.delimiterLabel')}:
+            </span>
+            <label className="inline-flex items-center gap-1.5 cursor-pointer text-[var(--text-ink)]">
+              <input
+                type="radio"
+                name="gb-csv-delim"
+                checked={delimiter === ','}
+                onChange={() => setDelimiter(',')}
+                className="accent-[var(--brand-action)]"
+              />
+              {t('gradebook.export.comma')}
+            </label>
+            <label className="inline-flex items-center gap-1.5 cursor-pointer text-[var(--text-ink)]">
+              <input
+                type="radio"
+                name="gb-csv-delim"
+                checked={delimiter === ';'}
+                onChange={() => setDelimiter(';')}
+                className="accent-[var(--brand-action)]"
+              />
+              {t('gradebook.export.semicolon')}
+            </label>
+          </div>
+        )}
+
+        {preset === 'template' && (
+          <label className="inline-flex items-center gap-2 cursor-pointer text-[var(--text-ink)]">
+            <input
+              type="checkbox"
+              checked={templatePrefill}
+              onChange={(e) => setTemplatePrefill(e.target.checked)}
+              className="rounded accent-[var(--brand-action)]"
+            />
+            <span>{t('gradebook.export.templatePrefillLabel')}</span>
+          </label>
+        )}
+
+        {(preset === 'summary' || preset === 'siakad') && hasOverrides && (
+          <label className="inline-flex items-center gap-2 cursor-pointer text-[var(--text-ink)]">
+            <input
+              type="checkbox"
+              checked={includeOverrides}
+              onChange={(e) => setIncludeOverrides(e.target.checked)}
+              className="rounded accent-[var(--brand-action)]"
+            />
+            <span>{t('gradebook.export.includeOverridesLabel')}</span>
+          </label>
+        )}
+
+        {format === 'xlsx' && preset === 'template' && (
+          <span className="text-[11px] text-[var(--text-ink-3)]">
+            {t('gradebook.export.guideSheetNote')}
+          </span>
+        )}
+
+        {format === 'xlsx' && preset !== 'template' && !(hasOverrides && (preset === 'summary' || preset === 'siakad')) && (
+          <span className="text-[11px] text-[var(--text-ink-3)]">
+            {t('gradebook.export.xlsxNote')}
+          </span>
+        )}
+      </div>
+
+      {/* Live Tabular Preview */}
+      <div className="space-y-1.5">
+        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--text-ink-3)]">
+          <span className="font-medium text-[var(--text-ink-2)]">
+            {t('gradebook.export.previewHeadingV2')}
+          </span>
           <span className="font-mono tabular-nums">
-            {t('gradebook.export.rowCount', { count: ledger.rows.length })}
+            {t('gradebook.export.previewMeta', {
+              rows: exportModel.rows.length,
+              cols: exportModel.headers.length,
+            })}
           </span>
         </div>
-        <pre className="p-3 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-[11px] font-mono text-[var(--text-ink-2)] overflow-x-auto leading-relaxed">
-          {previewLines.join('\n')}
-        </pre>
+
+        <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] overflow-x-auto">
+          <table className="w-full text-[11px] border-collapse">
+            <thead>
+              <tr className="bg-[var(--bg-surface-2)] border-b border-[var(--border-subtle)]">
+                {exportModel.headers.map((header, idx) => (
+                  <th
+                    key={idx}
+                    className="px-2.5 py-2 text-left font-semibold text-[var(--text-ink-2)] whitespace-nowrap"
+                  >
+                    {header}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-[var(--border-subtle)]">
+              {previewRows.length === 0 ? (
+                <tr>
+                  <td
+                    colSpan={exportModel.headers.length}
+                    className="px-3 py-6 text-center text-[var(--text-ink-3)]"
+                  >
+                    {t('penilaian.state.noStudentsTitle')}
+                  </td>
+                </tr>
+              ) : (
+                previewRows.map((row, rIdx) => (
+                  <tr key={rIdx} className="hover:bg-[var(--bg-surface-2)]/40">
+                    {row.map((cell, cIdx) => {
+                      const displayVal =
+                        cell.value === null || cell.value === ''
+                          ? '-'
+                          : cell.kind === 'number' && typeof cell.value === 'number'
+                            ? cell.format === '0.00'
+                              ? cell.value.toFixed(2)
+                              : cell.format === '0.0'
+                                ? cell.value.toFixed(1)
+                                : String(cell.value)
+                            : String(cell.value);
+                      return (
+                        <td
+                          key={cIdx}
+                          className={`px-2.5 py-1.5 whitespace-nowrap ${
+                            cell.kind === 'number'
+                              ? 'font-mono tabular-nums text-right text-[var(--text-ink)]'
+                              : cell.align === 'center'
+                                ? 'text-center font-medium text-[var(--text-ink)]'
+                                : 'text-[var(--text-ink-2)]'
+                          }`}
+                        >
+                          {displayVal}
+                        </td>
+                      );
+                    })}
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
       </div>
 
-      <div className="flex items-center justify-between gap-2 pt-2 border-t border-[var(--border-subtle)]">
+      {/* Footer */}
+      <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[var(--border-subtle)]">
         <p className="text-[11px] text-[var(--text-ink-3)]">
-          {t('gradebook.export.utf8Note')}
+          {format === 'csv'
+            ? t('gradebook.export.utf8Note')
+            : t('gradebook.export.formulaSafetyNote')}
         </p>
         <div className="flex items-center gap-2">
           <button
             type="button"
-            disabled={exporting}
+            disabled={busy}
             onClick={onClose}
             className="px-3.5 py-2 rounded-lg text-xs font-medium text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)]"
           >
@@ -876,12 +1167,16 @@ export const GradebookExportModal: React.FC<ExportCsvModalProps> = ({
           </button>
           <button
             type="button"
-            disabled={exporting}
-            onClick={() => void onDownload({ scope, delimiter })}
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-medium bg-[var(--brand-action)] text-white hover:bg-[var(--brand-action-hover)] disabled:opacity-50"
+            disabled={busy || exportModel.rows.length === 0}
+            onClick={() => void handleConfirmExport()}
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold bg-[var(--brand-action)] text-white hover:bg-[var(--brand-action-hover)] disabled:opacity-50"
           >
             <Download className="w-3.5 h-3.5" />
-            {exporting ? t('gradebook.export.downloading') : t('gradebook.export.downloadBtn')}
+            {busy
+              ? t('gradebook.export.downloadingV2')
+              : format === 'xlsx'
+                ? t('gradebook.export.downloadXlsxBtn')
+                : t('gradebook.export.downloadBtn')}
           </button>
         </div>
       </div>

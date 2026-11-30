@@ -21,6 +21,7 @@ import { MockStore } from './state';
 export function createMockGradebookApi(store: MockStore): GradebookApi {
   const mockChangeSets: GradebookChangeSet[] = [];
   const mockEvents: GradebookEvent[] = [];
+  const mockOverrides = new Map<string, Map<string, { courseId: string; studentId: string; score: number; note: string; updatedAt: string; updatedBy?: string }>>();
 
   const pushEvent = (courseId: string, eventType: string, summary: string, changeSetId: string | null = null) => {
     mockEvents.unshift({
@@ -47,6 +48,77 @@ export function createMockGradebookApi(store: MockStore): GradebookApi {
   };
 
   return {
+    listCourseSummaries() {
+      return store.runQuery(() => {
+        if (store.isEmptyMode()) return { summaries: [] };
+        const { columns, entries } = ensureArrays();
+        const summaries = store.workspace.courses.map((course) => {
+          const ledger = buildCourseGradebook({
+            course,
+            students: store.workspace.students,
+            assignments: store.workspace.assignments,
+            submissions: store.workspace.submissions,
+            liveSessions: store.workspace.liveSessions,
+            attendance: store.workspace.attendance,
+            persistedColumns: columns,
+            persistedEntries: entries,
+            viewerRole: 'dosen',
+          });
+          const ungradedCount = ledger.rows.filter((r) => r.finalPercentage === null).length;
+          return {
+            courseId: course.id,
+            code: course.code,
+            title: course.title,
+            semester: course.semester,
+            studentCount: ledger.rows.length,
+            ungradedCount,
+            unreleasedCount: ledger.totalUnreleasedCount,
+            averagePct: ledger.classAveragePct,
+          };
+        });
+        return { summaries };
+      });
+    },
+    listFinalOverrides(courseId) {
+      return store.runQuery(() => {
+        const courseMap = mockOverrides.get(courseId);
+        return { overrides: courseMap ? Array.from(courseMap.values()) : [] };
+      });
+    },
+    setFinalGradeOverride(courseId, studentId, payload, requestId) {
+      return store.runMutation('gradebook.setFinalOverride', requestId ?? `mock-gb-ovr-${Date.now()}`, () => {
+        const score = Number(payload.score);
+        if (!Number.isFinite(score) || score < 0 || score > 100) {
+          throw new ApiError({ code: 'VALIDATION_ERROR', message: 'Nilai override harus antara 0 sampai 100.', status: 400 });
+        }
+        let courseMap = mockOverrides.get(courseId);
+        if (!courseMap) {
+          courseMap = new Map();
+          mockOverrides.set(courseId, courseMap);
+        }
+        const record = {
+          courseId,
+          studentId,
+          score: Math.round(score * 10) / 10,
+          note: (payload.note ?? '').trim(),
+          updatedAt: new Date().toISOString(),
+          updatedBy: store.currentUser?.name ?? 'Dosen',
+        };
+        courseMap.set(studentId, record);
+        pushEvent(courseId, 'override.set', `Override nilai akhir ${record.score} untuk mahasiswa.`);
+        return { override: { ...record } };
+      });
+    },
+    clearFinalGradeOverride(courseId, studentId, requestId) {
+      return store.runMutation('gradebook.clearFinalOverride', requestId ?? `mock-gb-ovr-del-${Date.now()}`, () => {
+        const courseMap = mockOverrides.get(courseId);
+        const deleted = courseMap ? courseMap.delete(studentId) : false;
+        if (deleted) {
+          pushEvent(courseId, 'override.cleared', 'Override nilai akhir dihapus.');
+        }
+        return { deleted, studentId };
+      });
+    },
     listReleaseHistory(params) {
       return store.runQuery(() => {
         const items = store.workspace.releaseHistory.filter(

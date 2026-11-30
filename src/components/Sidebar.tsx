@@ -5,6 +5,7 @@ import {
   BookOpen,
   Calendar,
   ChevronDown,
+  ClipboardCheck,
   Cpu,
   FileText,
   FlaskConical,
@@ -58,6 +59,7 @@ const SIDEBAR_ICONS: Record<SidebarItemId, React.FC<{ className?: string }>> = {
   kelas: BookOpen,
   jadwal: Calendar,
   tugas: FileText,
+  penilaian: ClipboardCheck,
   berkas: FolderOpen,
   asisten: Sparkles,
   dukungan: Inbox,
@@ -158,6 +160,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         route.view === 'assignment'
       );
     }
+    if (id === 'penilaian') return route.view === 'penilaian';
     if (id === 'berkas') return route.view === 'berkas';
     if (id === 'asisten') return assistantOpen;
     if (id === 'dukungan') return route.view === 'dukungan';

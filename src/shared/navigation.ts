@@ -26,6 +26,7 @@ export type LegacyCourseTab =
 
 export type SettingsSection = 'profile' | 'security' | 'sessions';
 export type BuilderTargetType = 'live_class' | 'lesson' | 'assignment';
+export type PenilaianRouteTab = 'nilai' | 'komponen' | 'analitik';
 
 export type ActiveRoute =
   | { view: 'login'; resetToken?: string }
@@ -44,6 +45,12 @@ export type ActiveRoute =
       courseId?: string;
       assignmentId?: string;
       submissionId?: string;
+    }
+  | {
+      view: 'penilaian';
+      courseId?: string;
+      sectionId?: string;
+      tab?: PenilaianRouteTab;
     }
   | {
       view: 'assignment';
@@ -109,6 +116,7 @@ export type PrimaryNavId =
 export type SidebarItemId =
   | PrimaryNavId
   | 'jadwal'
+  | 'penilaian'
   | 'asisten'
   | 'analitik'
   | 'riset'
@@ -238,6 +246,7 @@ export function getSidebarSections(
         items: [
           { id: 'dukungan', label: 'Dukungan', labelKey: 'nav.item.dukungan', route: { view: 'dukungan' }, badgeKey: 'dukungan' },
           { id: 'pengguna', label: 'Pengguna', labelKey: 'nav.item.pengguna', route: { view: 'pengguna' } },
+          { id: 'penilaian', label: 'Penilaian', labelKey: 'nav.item.penilaian', route: { view: 'penilaian' } },
         ],
       },
       {
@@ -271,6 +280,7 @@ export function getSidebarSections(
           { id: 'kelas', label: 'Kelas', labelKey: 'nav.item.kelas', route: { view: 'kelas', showCalendar: false } },
           { id: 'jadwal', label: 'Jadwal', labelKey: 'nav.item.jadwal', route: { view: 'jadwal' } },
           { id: 'tugas', label: 'Tugas', labelKey: 'nav.item.tugas', route: { view: 'tugas', tab: 'semua' }, badgeKey: 'tugas' },
+          { id: 'penilaian', label: 'Penilaian', labelKey: 'nav.item.penilaian', route: { view: 'penilaian' } },
         ],
       },
       {
@@ -708,6 +718,16 @@ export function resolveRouteRedirect(
       }
       return { route: input, openAssistantPanel: false };
 
+    case 'penilaian':
+      if (role === 'dosen' || role === 'admin') {
+        return { route: input, openAssistantPanel: false };
+      }
+      return {
+        route: { view: 'tugas', tab: 'nilai', ...(input.courseId ? { courseId: input.courseId } : {}) },
+        openAssistantPanel: false,
+        redirectedFrom: 'penilaian',
+      };
+
     case 'tugas':
       if (role === 'admin') {
         return {
@@ -864,7 +884,25 @@ export function resolvePathDeepLink(
   if (head === 'calendar' || head === 'kalender' || head === 'schedule') {
     return resolveRouteRedirect({ view: 'calendar', courseId: second }, role);
   }
-  if (head === 'grading' || head === 'penilaian') {
+  if (head === 'penilaian') {
+    const courseId = params.get('course') ?? params.get('courseId') ?? second ?? undefined;
+    const sectionId = params.get('class') ?? params.get('section') ?? undefined;
+    const rawTab = params.get('tab');
+    const tab: PenilaianRouteTab | undefined =
+      rawTab === 'komponen' || rawTab === 'analitik' || rawTab === 'nilai'
+        ? rawTab
+        : undefined;
+    return resolveRouteRedirect(
+      {
+        view: 'penilaian',
+        ...(courseId ? { courseId } : {}),
+        ...(sectionId ? { sectionId } : {}),
+        ...(tab ? { tab } : {}),
+      },
+      role
+    );
+  }
+  if (head === 'grading') {
     return resolveRouteRedirect({ view: 'grading', courseId: second }, role);
   }
   if (head === 'grades' || head === 'nilai') {

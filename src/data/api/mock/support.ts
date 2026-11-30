@@ -9,6 +9,11 @@ import {
   paginateArray,
 } from '../types';
 import { MockCrmTicketRecord, MockStore } from './state';
+import {
+  GUEST_NAME_VERIFY_MAX_ATTEMPTS,
+  maskStudentName,
+  normalizeGuestFullName,
+} from '../../../shared/guestVerification';
 
 function toReporterMessages(ticket: MockCrmTicketRecord): ReporterMessageDTO[] {
   return ticket.messages.map((m) => ({
@@ -39,13 +44,118 @@ function toReporterTicket(ticket: MockCrmTicketRecord, includeMessages: boolean)
 }
 
 export function createMockSupportApi(store: MockStore): SupportApi {
+  const mockChallenges = new Map<
+    string,
+    { studentId: string; nim: string; fullName: string; attempts: number; exp: number }
+  >();
+  const mockVerifications = new Map<
+    string,
+    { studentId: string; nim: string; exp: number }
+  >();
+
   return {
-    guestStart(nim, message, requestId) {
+    guestCheckNim(nim, requestId) {
+      return store.runMutation(
+        'support.guestCheckNim',
+        requestId,
+        () => {
+          const clean = nim.trim().toLowerCase().replace(/@student\.upi\.edu$/i, '');
+          if (!clean) {
+            throw new ApiError({
+              code: 'INVALID_INPUT',
+              status: 400,
+              message: 'Please enter a valid NIM.',
+            });
+          }
+          const matches = store
+            .findUsersForTicketLink({ nim: clean })
+            .filter((u) => u.role === 'mahasiswa');
+          const student = matches[0];
+          if (!student) {
+            return { found: false as const };
+          }
+          const challengeToken = `mchal-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+          mockChallenges.set(challengeToken, {
+            studentId: student.id,
+            nim: student.nim ?? clean,
+            fullName: student.name,
+            attempts: 0,
+            exp: Date.now() + 10 * 60_000,
+          });
+          return {
+            found: true as const,
+            maskedName: maskStudentName(student.name),
+            challengeToken,
+            maxAttempts: GUEST_NAME_VERIFY_MAX_ATTEMPTS,
+          };
+        },
+        { requiresAuth: false }
+      );
+    },
+    guestVerifyName(challengeToken, fullName, requestId) {
+      return store.runMutation(
+        'support.guestVerifyName',
+        requestId,
+        () => {
+          const entry = mockChallenges.get(challengeToken);
+          if (!entry || entry.exp <= Date.now()) {
+            mockChallenges.delete(challengeToken);
+            throw new ApiError({
+              code: 'CHALLENGE_EXPIRED',
+              status: 400,
+              message: 'Verification session expired. Please check your NIM again.',
+            });
+          }
+          if (entry.attempts >= GUEST_NAME_VERIFY_MAX_ATTEMPTS) {
+            throw new ApiError({
+              code: 'RATE_LIMITED',
+              status: 429,
+              message: 'Too many incorrect name attempts. Please check your NIM again.',
+            });
+          }
+          const submitted = normalizeGuestFullName(fullName);
+          const expected = normalizeGuestFullName(entry.fullName);
+          if (!submitted || submitted !== expected) {
+            entry.attempts += 1;
+            return {
+              verified: false as const,
+              remainingAttempts: Math.max(0, GUEST_NAME_VERIFY_MAX_ATTEMPTS - entry.attempts),
+            };
+          }
+          mockChallenges.delete(challengeToken);
+          const verificationToken = `mver-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+          mockVerifications.set(verificationToken, {
+            studentId: entry.studentId,
+            nim: entry.nim,
+            exp: Date.now() + 15 * 60_000,
+          });
+          return {
+            verified: true as const,
+            verificationToken,
+            displayName: entry.fullName,
+            nim: entry.nim,
+          };
+        },
+        { requiresAuth: false }
+      );
+    },
+    guestStart(nim, message, requestId, options) {
       return store.runMutation(
         'support.guestStart',
         requestId,
         () => {
-          const ref = `gref-${Date.now().toString(36)}`;
+          const cleanNim = nim.trim().toLowerCase().replace(/@student\.upi\.edu$/i, '');
+          if (options?.verificationToken) {
+            const verified = mockVerifications.get(options.verificationToken);
+            if (!verified || verified.exp <= Date.now() || verified.nim.toLowerCase() !== cleanNim) {
+              throw new ApiError({
+                code: 'FORBIDDEN',
+                status: 403,
+                message: 'Identity verification expired or invalid. Please verify your NIM and name again.',
+              });
+            }
+          }
+          const ref = `gs-${Date.now().toString(36)}`;
           const token = `gtok-${Math.random().toString(36).slice(2, 10)}`;
           const nowIso = new Date().toISOString();
           const msg: GuestMessage = {
@@ -56,7 +166,7 @@ export function createMockSupportApi(store: MockStore): SupportApi {
             createdAt: nowIso,
           };
           store.guestThreads.set(ref, { status: 'open', messages: [msg] });
-          const matched = store.findUsersForTicketLink({ nim });
+          const matched = store.findUsersForTicketLink({ nim: cleanNim });
           const singleMatch = matched.length === 1 ? matched[0] : null;
           store.crmTickets.unshift({
             id: ref,
@@ -65,8 +175,8 @@ export function createMockSupportApi(store: MockStore): SupportApi {
             status: 'open',
             pipelineStatus: 'baru',
             priority: 'normal',
-            category: 'akun',
-            subject: `Bantuan tamu NIM ${nim}`,
+            category: options?.category ?? 'akun',
+            subject: options?.subject?.trim() || `Bantuan tamu NIM ${nim}`,
             assigneeId: null,
             linkedUserId: singleMatch?.id ?? null,
             linkedByAdminId: null,

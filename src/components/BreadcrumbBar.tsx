@@ -107,6 +107,20 @@ export const BreadcrumbBar: React.FC = () => {
         break;
       }
 
+      case 'penilaian': {
+        const course = route.courseId ? getCourseById(route.courseId) : undefined;
+        if (course) {
+          list.push({
+            label: t('nav.item.penilaian'),
+            onClick: () => navigate({ view: 'penilaian' }),
+          });
+          list.push({ label: `${course.code} · ${course.title}` });
+        } else {
+          list.push({ label: t('nav.item.penilaian') });
+        }
+        break;
+      }
+
       case 'berkas':
         list.push({ label: t('nav.item.berkas') });
         break;

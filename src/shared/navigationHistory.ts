@@ -87,6 +87,13 @@ export function routeToPath(route: ActiveRoute): string {
       });
     }
 
+    case 'penilaian':
+      return appendQuery('/penilaian', {
+        course: route.courseId,
+        class: route.sectionId,
+        tab: route.tab && route.tab !== 'nilai' ? route.tab : undefined,
+      });
+
     case 'rps':
       return `/rps/${encodeURIComponent(route.courseId)}`;
 
@@ -203,6 +210,14 @@ export function isSameRoute(a: ActiveRoute, b: ActiveRoute): boolean {
         (a.submissionId ?? undefined) === (other.submissionId ?? undefined)
       );
     }
+    case 'penilaian': {
+      const other = b as typeof a;
+      return (
+        (a.courseId ?? undefined) === (other.courseId ?? undefined) &&
+        (a.sectionId ?? undefined) === (other.sectionId ?? undefined) &&
+        (a.tab ?? 'nilai') === (other.tab ?? 'nilai')
+      );
+    }
     case 'rps': {
       const other = b as typeof a;
       return a.courseId === other.courseId;
@@ -271,6 +286,9 @@ export function shouldReplace(
     prev.courseId === next.courseId &&
     prev.tab !== next.tab
   ) {
+    return true;
+  }
+  if (prev.view === 'penilaian' && next.view === 'penilaian') {
     return true;
   }
   return false;

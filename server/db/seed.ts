@@ -196,21 +196,24 @@ export async function runOneTimeSeedIfEnabled(): Promise<{ seeded: boolean; reas
         sections: c.sections,
         assessmentComponents: c.assessmentComponents,
         courseDetails: c.courseDetails,
+        classGroups: ['A', 'B'],
         studentAILimits: c.studentAILimits,
       }))
     );
 
-    // 3. Seed enrollments (all seeded students enrolled in all 4 seeded courses)
+    // 3. Seed enrollments (all seeded students enrolled in all 4 seeded courses, split across Class A / B)
     const enrollmentRows: (typeof s.enrollments.$inferInsert)[] = [];
+    const halfIdx = Math.ceil(STUDENTS.length / 2);
     for (const c of INITIAL_COURSES) {
-      for (const stu of STUDENTS) {
+      STUDENTS.forEach((stu, idx) => {
         enrollmentRows.push({
           id: `enr-${c.id}-${stu.id}`,
           courseId: c.id,
           studentId: stu.id,
           status: 'active',
+          classGroup: idx < halfIdx ? 'A' : 'B',
         });
-      }
+      });
     }
     await tx.insert(s.enrollments).values(enrollmentRows);
 

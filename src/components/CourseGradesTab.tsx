@@ -4,11 +4,9 @@ import { useLMS } from '../context/LMSContext';
 import { Course, GradeReleaseAction } from '../types/lms';
 import { formatIsoTimestamp } from '../utils/formatters';
 import { buildCourseGradebook } from '../shared/gradebook';
-import { withStudentSections } from '../shared/gradebookClassView';
-import { useCourseSections } from './course/useCourseSections';
-import { useStudentClasses } from './course/useStudentClasses';
 import { useT, type TKey } from '../i18n';
-import { GradebookLecturerGrid } from './gradebook/GradebookLecturerGrid';
+import { DesktopOnlyGate } from './workspace';
+import { PenilaianWorkspace } from './penilaian';
 import { GradebookStudentView } from './gradebook/GradebookStudentView';
 
 const RELEASE_ACTION_KEY: Record<GradeReleaseAction, TKey> = {
@@ -33,24 +31,17 @@ export const CourseGradesTab: React.FC<{ course: Course }> = ({ course }) => {
     navigate,
   } = useLMS();
   const t = useT();
-  const isLecturer = role === 'dosen';
-  // Class data is lecturer-only; students never request it.
-  const { sections } = useCourseSections(course.id, isLecturer);
-  const studentClasses = useStudentClasses(course.id, isLecturer);
 
   const courseHistory = useMemo(
     () => releaseHistory.filter((h) => h.courseId === course.id),
     [releaseHistory, course.id]
   );
 
-  const ledger = useMemo(() => {
-    if (role !== 'dosen' && role !== 'mahasiswa') return null;
-    const studentList =
-      role === 'mahasiswa'
-        ? students.some((s) => s.id === currentStudent.id)
-          ? students
-          : [currentStudent]
-        : students;
+  const studentLedger = useMemo(() => {
+    if (role !== 'mahasiswa') return null;
+    const studentList = students.some((s) => s.id === currentStudent.id)
+      ? students
+      : [currentStudent];
     return buildCourseGradebook({
       course,
       students: studentList,
@@ -60,8 +51,8 @@ export const CourseGradesTab: React.FC<{ course: Course }> = ({ course }) => {
       attendance,
       persistedColumns: gradebookColumns,
       persistedEntries: gradebookEntries,
-      viewerRole: role,
-      viewerStudentId: role === 'mahasiswa' ? currentStudent.id : undefined,
+      viewerRole: 'mahasiswa',
+      viewerStudentId: currentStudent.id,
     });
   }, [
     role,
@@ -76,20 +67,12 @@ export const CourseGradesTab: React.FC<{ course: Course }> = ({ course }) => {
     gradebookEntries,
   ]);
 
-  const classLedger = useMemo(
-    () => (ledger && isLecturer ? withStudentSections(ledger, studentClasses) : ledger),
-    [ledger, isLecturer, studentClasses]
-  );
-
-  if (!ledger || !classLedger) {
-    return null;
-  }
-
   if (role === 'mahasiswa') {
+    if (!studentLedger) return null;
     return (
       <GradebookStudentView
         course={course}
-        ledger={ledger}
+        ledger={studentLedger}
         onOpenAssignment={(assignmentId) =>
           navigate({ view: 'assignment', courseId: course.id, assignmentId })
         }
@@ -97,9 +80,18 @@ export const CourseGradesTab: React.FC<{ course: Course }> = ({ course }) => {
     );
   }
 
+  if (role !== 'dosen' && role !== 'admin') {
+    return null;
+  }
+
   return (
     <div className="space-y-6">
-      <GradebookLecturerGrid course={course} ledger={classLedger} sections={sections} />
+      <DesktopOnlyGate
+        name={t('workspace.desktopOnly.namePenilaian')}
+        backFallback={{ view: 'course', courseId: course.id, tab: 'materi' }}
+      >
+        <PenilaianWorkspace embeddedCourseId={course.id} />
+      </DesktopOnlyGate>
 
       {/* Release History */}
       <section className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl p-5 space-y-3">

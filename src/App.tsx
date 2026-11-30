@@ -44,6 +44,7 @@ import { RpsEditorView } from './components/rps/RpsEditorView';
 import { DesktopOnlyGate } from './components/workspace';
 import { LessonView } from './components/LessonView';
 import { TugasView } from './components/TugasView';
+import { PenilaianWorkspace } from './components/penilaian';
 import { CourseFilesView } from './components/CourseFilesView';
 import { StudentPracticeView } from './components/StudentPracticeView';
 import { AnalyticsResearchView } from './components/AnalyticsResearchView';
@@ -423,6 +424,23 @@ const AppShell: React.FC = () => {
                 initialAssignmentId={route.assignmentId}
                 initialSubmissionId={route.submissionId}
               />
+            ))}
+          {route.view === 'penilaian' &&
+            (role === 'dosen' || role === 'admin' ? (
+              <DesktopOnlyGate
+                name={t('workspace.desktopOnly.namePenilaian')}
+                backFallback={{ view: 'beranda' }}
+              >
+                <PenilaianWorkspace
+                  initialCourseId={route.courseId}
+                  initialSectionId={route.sectionId}
+                  initialTab={route.tab}
+                />
+              </DesktopOnlyGate>
+            ) : (
+              <div className="max-w-3xl mx-auto px-5 sm:px-8 pt-6">
+                <ForbiddenState onBack={() => navigate({ view: 'beranda' })} />
+              </div>
             ))}
           {route.view === 'assignment' &&
             (role === 'admin' ? (

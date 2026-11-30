@@ -5,7 +5,9 @@ import {
   GradebookChangeSetCreateInput,
   GradebookColumnPatchInput,
   GradebookColumnUpsertInput,
+  GradebookCourseSummary,
   GradebookEntryUpsertInput,
+  GradebookFinalOverride,
   paginateArray,
 } from '../types';
 import type {
@@ -16,10 +18,103 @@ import type {
   GradebookEntry,
   GradebookEvent,
 } from '../../../types/lms';
+import { buildCourseGradebook } from '../../../shared/gradebook';
 import { fetchWorkspaceCached } from './courses';
+
+const OVERRIDES_KEY_PREFIX = 'laras:penilaian:overrides:';
+
+function readLocalOverrides(courseId: string): GradebookFinalOverride[] {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return [];
+    const raw = window.localStorage.getItem(`${OVERRIDES_KEY_PREFIX}${courseId}`);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (item): item is GradebookFinalOverride =>
+        Boolean(item) &&
+        typeof item === 'object' &&
+        typeof (item as GradebookFinalOverride).studentId === 'string' &&
+        typeof (item as GradebookFinalOverride).score === 'number'
+    );
+  } catch {
+    return [];
+  }
+}
+
+function writeLocalOverrides(courseId: string, list: GradebookFinalOverride[]): void {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    window.localStorage.setItem(`${OVERRIDES_KEY_PREFIX}${courseId}`, JSON.stringify(list));
+  } catch {
+    // Ignore storage quota or private-mode errors
+  }
+}
 
 export function createRealGradebookApi(): GradebookApi {
   return {
+    listCourseSummaries() {
+      return safeApiCall(async () => {
+        const ws = await fetchWorkspaceCached();
+        const summaries: GradebookCourseSummary[] = (ws.courses ?? []).map((course) => {
+          const ledger = buildCourseGradebook({
+            course,
+            students: ws.students ?? [],
+            assignments: ws.assignments ?? [],
+            submissions: ws.submissions ?? [],
+            liveSessions: ws.liveSessions ?? [],
+            attendance: ws.attendance ?? [],
+            persistedColumns: ws.gradebookColumns ?? [],
+            persistedEntries: ws.gradebookEntries ?? [],
+            viewerRole: 'dosen',
+          });
+          const ungradedCount = ledger.rows.filter((r) => r.finalPercentage === null).length;
+          return {
+            courseId: course.id,
+            code: course.code,
+            title: course.title,
+            semester: course.semester,
+            studentCount: ledger.rows.length,
+            ungradedCount,
+            unreleasedCount: ledger.totalUnreleasedCount,
+            averagePct: ledger.classAveragePct,
+          };
+        });
+        return { summaries };
+      });
+    },
+    listFinalOverrides(courseId) {
+      return safeApiCall(async () => ({
+        overrides: readLocalOverrides(courseId),
+      }));
+    },
+    setFinalGradeOverride(courseId, studentId, payload) {
+      return safeApiCall(async () => {
+        const score = Number(payload.score);
+        if (!Number.isFinite(score) || score < 0 || score > 100) {
+          throw new Error('Nilai override harus antara 0 sampai 100.');
+        }
+        const record: GradebookFinalOverride = {
+          courseId,
+          studentId,
+          score: Math.round(score * 10) / 10,
+          note: (payload.note ?? '').trim(),
+          updatedAt: new Date().toISOString(),
+        };
+        const existing = readLocalOverrides(courseId).filter((o) => o.studentId !== studentId);
+        existing.push(record);
+        writeLocalOverrides(courseId, existing);
+        return { override: record };
+      });
+    },
+    clearFinalGradeOverride(courseId, studentId) {
+      return safeApiCall(async () => {
+        const current = readLocalOverrides(courseId);
+        const next = current.filter((o) => o.studentId !== studentId);
+        writeLocalOverrides(courseId, next);
+        return { deleted: next.length < current.length, studentId };
+      });
+    },
     listReleaseHistory(params) {
       return safeApiCall(async () => {
         const ws = await fetchWorkspaceCached();

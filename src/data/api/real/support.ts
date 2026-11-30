@@ -4,11 +4,35 @@ import { SupportApi, SupportConversation, ChatThreadView, paginateArray } from '
 
 export function createRealSupportApi(): SupportApi {
   return {
-    guestStart(nim, message, requestId) {
+    guestCheckNim(nim, requestId) {
+      return safeApiCall(() =>
+        rawApiRequest('/api/support/guest/check-nim', {
+          method: 'POST',
+          body: { nim },
+          requestId,
+        })
+      );
+    },
+    guestVerifyName(challengeToken, fullName, requestId) {
+      return safeApiCall(() =>
+        rawApiRequest('/api/support/guest/verify-name', {
+          method: 'POST',
+          body: { challengeToken, fullName },
+          requestId,
+        })
+      );
+    },
+    guestStart(nim, message, requestId, options) {
       return safeApiCall(() =>
         rawApiRequest('/api/support/guest/start', {
           method: 'POST',
-          body: { nim, message },
+          body: {
+            nim,
+            message,
+            ...(options?.verificationToken ? { verificationToken: options.verificationToken } : {}),
+            ...(options?.category ? { category: options.category } : {}),
+            ...(options?.subject ? { subject: options.subject } : {}),
+          },
           requestId,
         })
       );

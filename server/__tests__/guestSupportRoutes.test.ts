@@ -186,3 +186,151 @@ test('guest support security, privacy, and ownership through Express routes and 
     delete process.env.SUPPORT_HASH_KEY;
   }
 });
+
+test('guest two-step NIM check, redacted name challenge, and verified ticket start', async () => {
+  process.env.NODE_ENV = 'test';
+  process.env.PGLITE_DATA_DIR = 'memory://';
+  process.env.SUPPORT_HASH_KEY = 'verify-gate-test-key';
+  delete process.env.DATABASE_URL;
+
+  const [{ app }, { getDb, runMigrations, closeDatabase }, schema, { eq }] = await Promise.all([
+    import('../../server.ts'),
+    import('../db/client.ts'),
+    import('../db/schema.ts'),
+    import('drizzle-orm'),
+  ]);
+  await runMigrations();
+  const db = getDb();
+  await db.insert(schema.users).values([
+    {
+      id: 'student-verify-1',
+      role: 'mahasiswa',
+      name: 'Alya Putri',
+      email: 'alya.putri@example.test',
+      nim: '2309901',
+      initials: 'AP',
+    },
+    {
+      id: 'lecturer-verify-1',
+      role: 'dosen',
+      name: 'Dr. Budi',
+      email: 'budi@example.test',
+      nim: '9990001',
+      initials: 'DB',
+    },
+  ]);
+
+  const server = app.listen(0);
+  const address = server.address();
+  assert.ok(address && typeof address !== 'string');
+  const base = `http://127.0.0.1:${address.port}`;
+  const guestHeaders = { 'X-Requested-With': 'LarasApp', 'Content-Type': 'application/json' };
+  const post = (route: string, body: unknown) =>
+    fetch(`${base}${route}`, { method: 'POST', headers: guestHeaders, body: JSON.stringify(body) });
+
+  try {
+    // 1. Unknown NIM is blocked cleanly
+    const unknownRes = await post('/api/support/guest/check-nim', { nim: '0000000' });
+    assert.equal(unknownRes.status, 200);
+    assert.deepEqual(await unknownRes.json(), { found: false });
+
+    // 2. Non-student NIM is also not returned
+    const lecturerRes = await post('/api/support/guest/check-nim', { nim: '9990001' });
+    assert.equal(lecturerRes.status, 200);
+    assert.deepEqual(await lecturerRes.json(), { found: false });
+
+    // 3. Valid student NIM returns redacted name + challengeToken without exposing raw full name
+    const checkRes = await post('/api/support/guest/check-nim', { nim: '2309901' });
+    assert.equal(checkRes.status, 200);
+    const checkRaw = await checkRes.text();
+    assert.doesNotMatch(checkRaw, /Alya Putri/i);
+    const checkBody = JSON.parse(checkRaw) as {
+      found: boolean;
+      maskedName: string;
+      challengeToken: string;
+      maxAttempts: number;
+    };
+    assert.equal(checkBody.found, true);
+    assert.equal(checkBody.maskedName, 'A*** P****');
+    assert.equal(checkBody.maxAttempts, 5);
+    assert.ok(checkBody.challengeToken);
+
+    // 4. Wrong full name fails and decrements remaining attempts without revealing the real name
+    const wrongRes = await post('/api/support/guest/verify-name', {
+      challengeToken: checkBody.challengeToken,
+      fullName: 'Alya Pratama',
+    });
+    assert.equal(wrongRes.status, 200);
+    assert.deepEqual(await wrongRes.json(), { verified: false, remainingAttempts: 4 });
+
+    // 5. Case-insensitive and extra-spaces-ignored full name passes
+    const passRes = await post('/api/support/guest/verify-name', {
+      challengeToken: checkBody.challengeToken,
+      fullName: '   aLyA     pUtRi  ',
+    });
+    assert.equal(passRes.status, 200);
+    const passBody = (await passRes.json()) as {
+      verified: boolean;
+      verificationToken: string;
+      displayName: string;
+      nim: string;
+    };
+    assert.equal(passBody.verified, true);
+    assert.equal(passBody.displayName, 'Alya Putri');
+    assert.equal(passBody.nim, '2309901');
+    assert.ok(passBody.verificationToken);
+
+    // 6. Tampered or mismatched verification token is rejected on guest/start
+    const tamperedRes = await post('/api/support/guest/start', {
+      nim: '2309901',
+      message: 'Need password reset',
+      verificationToken: `${passBody.verificationToken}tampered`,
+    });
+    assert.equal(tamperedRes.status, 403);
+
+    // 7. Valid verification token creates a ticket with topic category and subject
+    const startRes = await post('/api/support/guest/start', {
+      nim: '2309901',
+      message: 'Saya lupa kata sandi akun mahasiswa.',
+      verificationToken: passBody.verificationToken,
+      category: 'akun',
+      subject: 'Lupa kata sandi atau akun terkunci',
+    });
+    assert.equal(startRes.status, 200);
+    const startBody = (await startRes.json()) as { ref: string; token: string };
+    assert.ok(startBody.ref.startsWith('gs-'));
+    const [threadRow] = await db
+      .select()
+      .from(schema.guestSupportThreads)
+      .where(eq(schema.guestSupportThreads.ref, startBody.ref));
+    assert.equal(threadRow.category, 'akun');
+    assert.equal(threadRow.subject, 'Lupa kata sandi atau akun terkunci');
+    assert.equal(threadRow.studentId, 'student-verify-1');
+
+    // 8. Five wrong attempts lock a fresh challenge with 429 on the 6th try
+    const freshCheck = (await (
+      await post('/api/support/guest/check-nim', { nim: '2309901' })
+    ).json()) as { challengeToken: string };
+    for (let attempt = 1; attempt <= 5; attempt += 1) {
+      const res = await post('/api/support/guest/verify-name', {
+        challengeToken: freshCheck.challengeToken,
+        fullName: `Wrong Name ${attempt}`,
+      });
+      assert.equal(res.status, 200);
+      assert.deepEqual(await res.json(), {
+        verified: false,
+        remainingAttempts: 5 - attempt,
+      });
+    }
+    const lockedRes = await post('/api/support/guest/verify-name', {
+      challengeToken: freshCheck.challengeToken,
+      fullName: 'Alya Putri',
+    });
+    assert.equal(lockedRes.status, 429);
+  } finally {
+    await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+    await closeDatabase();
+    delete process.env.SUPPORT_HASH_KEY;
+  }
+});
+

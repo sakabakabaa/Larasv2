@@ -147,6 +147,8 @@ export async function createThread(params: {
   ipHash: string;
   studentId: string | null;
   status: GuestStatus;
+  category?: string | null;
+  subject?: string | null;
 }) {
   const now = new Date();
   const [row] = await getDb()
@@ -162,6 +164,8 @@ export async function createThread(params: {
       source: 'guest',
       status: params.status,
       pipelineStatus: params.status === 'resolved' ? 'selesai' : 'baru',
+      category: params.category ?? null,
+      subject: params.subject ?? null,
       priority: 'normal',
       slaDueAt: defaultSlaDueAt(now),
       createdAt: now,

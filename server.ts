@@ -135,7 +135,25 @@ import * as adminCrmRepo from './server/repositories/adminCrmRepo.ts';
 import * as auditRepo from './server/repositories/auditRepo.ts';
 import * as aiSettingsRepo from './server/repositories/aiSettingsRepo.ts';
 import * as errorEventsRepo from './server/repositories/errorEventsRepo.ts';
-import { createGuestToken, createPhantomToken, hashGuestToken, hashNim, hashSupportIp, normalizeNim, verifyPhantomToken } from './server/support/crypto.ts';
+import {
+  createGuestChallengeToken,
+  createGuestToken,
+  createGuestVerificationToken,
+  createPhantomToken,
+  hashGuestToken,
+  hashNim,
+  hashSupportIp,
+  normalizeNim,
+  safeNormalizedNameEqual,
+  verifyGuestChallengeToken,
+  verifyGuestVerificationToken,
+  verifyPhantomToken,
+} from './server/support/crypto.ts';
+import {
+  GUEST_NAME_VERIFY_MAX_ATTEMPTS,
+  maskStudentName,
+  normalizeGuestFullName,
+} from './src/shared/guestVerification.ts';
 import { redactSecrets } from './server/support/redaction.ts';
 import { MemoryLimiter } from './server/support/limits.ts';
 import { padUnknownLatency, recordKnownLatency, type LatencyRoute } from './server/support/latency.ts';
@@ -7672,10 +7690,115 @@ app.post('/api/chat/threads/:id/reset-link', requireAuth, requireAdmin, async (r
   }
 });
 
-// Guest support uses opaque references and tokens. NIM is accepted only at start.
+// Guest support uses opaque references and tokens. NIM is accepted during verification and start.
 function guestIp(req: Request) { return getTrustedClientIp(req); }
 function guestResponse(res: Response) { res.setHeader('Cache-Control', 'no-store'); }
 async function padGuestUnknown(route: LatencyRoute, started: number) { await padUnknownLatency(route, started); }
+
+const guestChallengeAttempts = new Map<string, { attempts: number; exp: number }>();
+const MAX_CHALLENGE_TRACKED = 10_000;
+
+function pruneGuestChallengeAttempts(now: number) {
+  for (const [key, entry] of guestChallengeAttempts) {
+    if (entry.exp <= now) guestChallengeAttempts.delete(key);
+  }
+  while (guestChallengeAttempts.size > MAX_CHALLENGE_TRACKED) {
+    const oldest = guestChallengeAttempts.keys().next().value;
+    if (typeof oldest === 'string') guestChallengeAttempts.delete(oldest);
+    else break;
+  }
+}
+
+app.post('/api/support/guest/check-nim', async (req, res, next) => {
+  try {
+    if (!process.env.SUPPORT_HASH_KEY?.trim()) return res.status(503).json({ error: 'Guest support is unavailable.' });
+    const nimInput = typeof req.body?.nim === 'string' ? req.body.nim : '';
+    const nim = normalizeNim(nimInput);
+    if (!nim || nim.length > 80) return res.status(400).json({ error: 'Please enter a valid NIM.' });
+    const ip = guestIp(req);
+    if (!guestLimiter.consumeAll([
+      { key: `check-nim:${ip}`, max: 20, windowMs: 15 * 60_000 },
+      { key: 'check-nim:global', max: 400, windowMs: 15 * 60_000 },
+    ])) {
+      return res.status(429).json({ error: 'Too many verification attempts. Please wait and try again.' });
+    }
+    const nimHash = hashNim(nim);
+    const student = await usersRepo.findStudentByNim(nim);
+    guestResponse(res);
+    if (!student) {
+      await guestSupportRepo.logUnknown(nimHash);
+      return res.json({ found: false });
+    }
+    const challengeToken = createGuestChallengeToken({ studentId: student.id, nimHash });
+    return res.json({
+      found: true,
+      maskedName: maskStudentName(student.name),
+      challengeToken,
+      maxAttempts: GUEST_NAME_VERIFY_MAX_ATTEMPTS,
+    });
+  } catch (err) {
+    if (err instanceof Error && err.message.includes('unavailable')) return res.status(503).json({ error: 'Guest support is unavailable.' });
+    next(err);
+  }
+});
+
+app.post('/api/support/guest/verify-name', async (req, res, next) => {
+  try {
+    if (!process.env.SUPPORT_HASH_KEY?.trim()) return res.status(503).json({ error: 'Guest support is unavailable.' });
+    const challengeToken = typeof req.body?.challengeToken === 'string' ? req.body.challengeToken.trim() : '';
+    const fullNameInput = typeof req.body?.fullName === 'string' ? req.body.fullName : '';
+    if (!challengeToken || !fullNameInput.trim()) {
+      return res.status(400).json({ error: 'Verification token and full name are required.' });
+    }
+    if ([...fullNameInput].length > 200) {
+      return res.status(400).json({ error: 'Name must be 200 characters or fewer.' });
+    }
+    const ip = guestIp(req);
+    if (!guestLimiter.consumeAll([
+      { key: `verify-name:${ip}`, max: 30, windowMs: 15 * 60_000 },
+      { key: 'verify-name:global', max: 500, windowMs: 15 * 60_000 },
+    ])) {
+      return res.status(429).json({ error: 'Too many verification attempts. Please wait and try again.' });
+    }
+    const challenge = verifyGuestChallengeToken(challengeToken);
+    if (!challenge) {
+      return res.status(400).json({ error: 'Verification session expired. Please check your NIM again.' });
+    }
+    const now = Date.now();
+    pruneGuestChallengeAttempts(now);
+    const current = guestChallengeAttempts.get(challenge.nonce) ?? { attempts: 0, exp: challenge.exp };
+    if (current.attempts >= GUEST_NAME_VERIFY_MAX_ATTEMPTS) {
+      return res.status(429).json({ error: 'Too many incorrect name attempts. Please check your NIM again.' });
+    }
+    const student = await usersRepo.findUserById(challenge.studentId);
+    if (!student || student.role !== 'mahasiswa') {
+      return res.status(400).json({ error: 'Verification session expired. Please check your NIM again.' });
+    }
+    const submittedNormalized = normalizeGuestFullName(fullNameInput);
+    const expectedNormalized = normalizeGuestFullName(student.name);
+    guestResponse(res);
+    if (!submittedNormalized || !safeNormalizedNameEqual(submittedNormalized, expectedNormalized)) {
+      const nextAttempts = current.attempts + 1;
+      guestChallengeAttempts.set(challenge.nonce, { attempts: nextAttempts, exp: challenge.exp });
+      const remainingAttempts = Math.max(0, GUEST_NAME_VERIFY_MAX_ATTEMPTS - nextAttempts);
+      return res.json({ verified: false, remainingAttempts });
+    }
+    guestChallengeAttempts.delete(challenge.nonce);
+    const verificationToken = createGuestVerificationToken({
+      studentId: student.id,
+      nimHash: challenge.nimHash,
+    });
+    return res.json({
+      verified: true,
+      verificationToken,
+      displayName: student.name,
+      nim: student.nim ?? '',
+    });
+  } catch (err) {
+    if (err instanceof Error && err.message.includes('unavailable')) return res.status(503).json({ error: 'Guest support is unavailable.' });
+    next(err);
+  }
+});
 
 app.post('/api/support/guest/start', async (req, res, next) => {
   const started = performance.now();
@@ -7683,7 +7806,11 @@ app.post('/api/support/guest/start', async (req, res, next) => {
     if (!process.env.SUPPORT_HASH_KEY?.trim()) return res.status(503).json({ error: 'Guest support is unavailable.' });
     const nimInput = typeof req.body?.nim === 'string' ? req.body.nim : '';
     const rawFirstMessage = typeof req.body?.message === 'string' ? req.body.message : '';
+    const verificationTokenInput = typeof req.body?.verificationToken === 'string' ? req.body.verificationToken.trim() : '';
+    const rawCategory = req.body?.category;
+    const rawSubject = typeof req.body?.subject === 'string' ? req.body.subject.trim() : '';
     if ([...rawFirstMessage].length > 4000) return res.status(400).json({ error: 'Message must be 4000 characters or fewer.' });
+    if ([...rawSubject].length > 160) return res.status(400).json({ error: 'Subject must be 160 characters or fewer.' });
     const firstMessage = rawFirstMessage.trim();
     const nim = normalizeNim(nimInput);
     if (!nim || nim.length > 80 || !firstMessage) return res.status(400).json({ error: 'NIM and message are required.' });
@@ -7693,6 +7820,12 @@ app.post('/api/support/guest/start', async (req, res, next) => {
     if (!cleanBody) return res.status(400).json({ error: 'Message is required.' });
     const nimHash = hashNim(nim);
     const student = await usersRepo.findStudentByNim(nim);
+    if (verificationTokenInput) {
+      const verified = verifyGuestVerificationToken(verificationTokenInput);
+      if (!verified || verified.nimHash !== nimHash || !student || student.id !== verified.studentId) {
+        return res.status(403).json({ error: 'Identity verification expired or invalid. Please verify your NIM and name again.' });
+      }
+    }
     if (!student) {
       await guestSupportRepo.logUnknown(nimHash);
       const result = { ref: `gs-${randomUUID()}`, token: createPhantomToken() };
@@ -7706,7 +7839,18 @@ app.post('/api/support/guest/start', async (req, res, next) => {
     const recentIpThreads = await guestSupportRepo.countRecentIpThreads(ipHash, new Date(Date.now() - 24 * 60 * 60_000));
     const status = live.length >= 3 || recentIpThreads >= 20 ? 'held' : statusForNewThread(live.length);
     const ref = `gs-${randomUUID()}`;
-    const thread = await guestSupportRepo.createThread({ ref, token, nimHash, ipHash, studentId: student.id, status });
+    const cleanCategory = isInAppReportCategory(rawCategory) ? rawCategory : null;
+    const cleanSubject = rawSubject ? redactSecrets(rawSubject, 160) : null;
+    const thread = await guestSupportRepo.createThread({
+      ref,
+      token,
+      nimHash,
+      ipHash,
+      studentId: student.id,
+      status,
+      category: cleanCategory,
+      subject: cleanSubject,
+    });
     await guestSupportRepo.appendMessage(thread.id, { senderId: null, senderName: 'Guest', senderRole: 'guest', body: cleanBody });
     recordKnownLatency('start', performance.now() - started);
     guestResponse(res);

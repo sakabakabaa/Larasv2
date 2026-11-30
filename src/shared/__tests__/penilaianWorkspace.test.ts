@@ -1,0 +1,252 @@
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  buildKindGroupedGridColumns,
+  classifyStudentGradeStatus,
+  computeActiveWeightSummary,
+  computeColumnWindow,
+  computeEffectiveFinalGrade,
+  computeGroupSubtotalPct,
+  computePenilaianAnalytics,
+  computePenilaianKpis,
+  computeRowWindow,
+  PASS_LINE_PCT,
+  type ColumnKindGroupKey,
+  type FinalGradeOverrideRecord,
+} from '../penilaianWorkspace';
+import {
+  getSidebarSections,
+  resolvePathDeepLink,
+} from '../navigation';
+import { routeToPath } from '../navigationHistory';
+import type {
+  ResolvedGradebookColumn,
+  ResolvedStudentRow,
+} from '../gradebook';
+
+function makeCol(overrides: Partial<ResolvedGradebookColumn> & { id: string }): ResolvedGradebookColumn {
+  return {
+    id: overrides.id,
+    persistedId: overrides.id,
+    courseId: 'crs-1',
+    title: overrides.title ?? overrides.id,
+    kind: overrides.kind ?? 'manual',
+    sourceType: overrides.sourceType ?? 'manual',
+    sourceId: overrides.sourceId ?? null,
+    componentCode: overrides.componentCode ?? null,
+    maxPoints: overrides.maxPoints ?? 100,
+    weight: overrides.weight ?? null,
+    bonusMax: overrides.bonusMax ?? 0,
+    attendanceCredit: overrides.attendanceCredit ?? 0,
+    dueDate: null,
+    sortOrder: overrides.sortOrder ?? 0,
+    published: overrides.published ?? false,
+    locked: false,
+    includeInTotal: overrides.includeInTotal ?? true,
+    unreleasedCount: 0,
+  };
+}
+
+function makeRow(
+  id: string,
+  name: string,
+  scores: Record<string, { score: number | null; published?: boolean; status?: 'normal' | 'excused' | 'missing' }>,
+  finalPercentage: number | null
+): ResolvedStudentRow {
+  const cellsByColumnId: ResolvedStudentRow['cellsByColumnId'] = {};
+  for (const [colId, val] of Object.entries(scores)) {
+    cellsByColumnId[colId] = {
+      columnId: colId,
+      studentId: id,
+      score: val.score,
+      sourceScore: val.score,
+      maxPoints: 100,
+      status: val.status ?? 'normal',
+      isOverridden: false,
+      needsGrading: false,
+      note: null,
+      published: val.published ?? false,
+      submissionId: null,
+      feedbackReadAt: null,
+      feedbackActedOn: false,
+      hasFeedback: false,
+    };
+  }
+  return {
+    student: {
+      id,
+      name,
+      nim: `2400${id}`,
+      email: `${id}@example.edu`,
+      major: 'CS',
+      year: '2024',
+      initials: name.slice(0, 2).toUpperCase(),
+      practiceSessionsCount: 0,
+      feedbackUptakeRate: 0,
+      language: 'id',
+    },
+    cellsByColumnId,
+    componentSubtotals: {},
+    finalPercentage,
+    letterGrade: finalPercentage !== null ? (finalPercentage >= 92 ? 'A' : finalPercentage >= 60 ? 'C' : 'D') : null,
+    mutu: finalPercentage !== null ? (finalPercentage >= 92 ? 4 : finalPercentage >= 60 ? 2 : 1) : null,
+    coveredWeightPct: 100,
+    configuredWeightPct: 100,
+    missingCount: 0,
+    hasHiddenGraded: false,
+  };
+}
+
+describe('penilaianWorkspace domain helpers', () => {
+  it('classifies student grade status accurately (ungraded, incomplete, complete, published)', () => {
+    const c1 = makeCol({ id: 'c1', published: true });
+    const c2 = makeCol({ id: 'c2', published: true });
+
+    const rUngraded = makeRow('s1', 'Ayu', { c1: { score: null }, c2: { score: null } }, null);
+    const rIncomplete = makeRow('s2', 'Budi', { c1: { score: 80, published: true }, c2: { score: null } }, 80);
+    const rComplete = makeRow(
+      's3',
+      'Citra',
+      { c1: { score: 80, published: false }, c2: { score: 90, published: false } },
+      85
+    );
+    const rPublished = makeRow(
+      's4',
+      'Dina',
+      { c1: { score: 80, published: true }, c2: { score: 90, published: true } },
+      85
+    );
+
+    assert.equal(classifyStudentGradeStatus(rUngraded, [c1, c2]), 'ungraded');
+    assert.equal(classifyStudentGradeStatus(rIncomplete, [c1, c2]), 'incomplete');
+    assert.equal(classifyStudentGradeStatus(rComplete, [c1, c2]), 'complete');
+    assert.equal(classifyStudentGradeStatus(rPublished, [c1, c2]), 'published');
+  });
+
+  it('merges lecturer final grade overrides into KPIs and analytics (60% pass line)', () => {
+    const c1 = makeCol({ id: 'c1', weight: 50 });
+    const c2 = makeCol({ id: 'c2', weight: 50 });
+
+    const r1 = makeRow('s1', 'Ayu', { c1: { score: 50 }, c2: { score: 50 } }, 50);
+    const r2 = makeRow('s2', 'Budi', { c1: { score: 90 }, c2: { score: 90 } }, 90);
+    const r3 = makeRow('s3', 'Citra', { c1: { score: 70 }, c2: { score: null } }, 70);
+
+    const overrides = new Map<string, FinalGradeOverrideRecord>([
+      [
+        's1',
+        {
+          courseId: 'crs-1',
+          studentId: 's1',
+          score: 93,
+          note: 'Remedial exam',
+          updatedAt: new Date().toISOString(),
+        },
+      ],
+    ]);
+
+    const eff = computeEffectiveFinalGrade(r1, overrides.get('s1'));
+    assert.equal(eff.finalPercentage, 93);
+    assert.equal(eff.letterGrade, 'A');
+    assert.equal(eff.isOverridden, true);
+
+    const kpis = computePenilaianKpis([r1, r2, r3], [c1, c2], overrides);
+    assert.equal(kpis.studentCount, 3);
+    assert.equal(kpis.highestPct, 93);
+    assert.equal(kpis.lowestPct, 70);
+    assert.equal(kpis.incompleteCount, 1);
+
+    const analytics = computePenilaianAnalytics([r1, r2, r3], [c1, c2], new Map(), PASS_LINE_PCT);
+    assert.equal(analytics.passCount, 2);
+    assert.equal(analytics.failCount, 1);
+    assert.equal(analytics.needsAttention.length, 2);
+    assert.equal(analytics.needsAttention[0].row.student.id, 's1');
+    assert.equal(analytics.needsAttention[0].belowPassLine, true);
+  });
+
+  it('detects active weight imbalance accurately', () => {
+    const c1 = makeCol({ id: 'c1', weight: 35 });
+    const c2 = makeCol({ id: 'c2', weight: 50 });
+    const summary = computeActiveWeightSummary({
+      columns: [c1, c2],
+      calculationMode: 'rps_weighted',
+      configuredWeightPct: 0,
+      rpsWeightBalanced: false,
+    });
+    assert.equal(summary.totalWeightPct, 85);
+    assert.equal(summary.isBalanced, false);
+  });
+
+  it('collapses kind groups into 1 subtotal column and computes group subtotal %', () => {
+    const a1 = makeCol({ id: 'a1', kind: 'assignment', sourceType: 'assignment', maxPoints: 100 });
+    const a2 = makeCol({ id: 'a2', kind: 'assignment', sourceType: 'assignment', maxPoints: 50 });
+    const m1 = makeCol({ id: 'm1', kind: 'manual', sourceType: 'manual', maxPoints: 100 });
+
+    const { bands, displayColumns } = buildKindGroupedGridColumns(
+      [a1, a2, m1],
+      new Set<ColumnKindGroupKey>(['assignment'])
+    );
+    assert.equal(bands.length, 2);
+    assert.equal(displayColumns.length, 2);
+    assert.equal(displayColumns[0].isGroupSummary, true);
+
+    const row = makeRow('s1', 'Ayu', { a1: { score: 80 }, a2: { score: 40 }, m1: { score: 90 } }, 83);
+    assert.equal(computeGroupSubtotalPct(row, [a1, a2]), 80);
+  });
+
+  it('bounds 2D virtualization windows cleanly for 120 students x 40 columns', () => {
+    const rowWin = computeRowWindow({
+      scrollTop: 1200,
+      viewportHeight: 480,
+      totalRows: 120,
+      rowHeight: 40,
+      overscan: 4,
+    });
+    assert.ok(rowWin.startIndex > 0 && rowWin.endIndex < 120);
+    assert.equal(rowWin.topSpacerPx, rowWin.startIndex * 40);
+    assert.equal(rowWin.bottomSpacerPx, (120 - rowWin.endIndex) * 40);
+
+    const colWidths = Array.from({ length: 40 }, () => 136);
+    const colWin = computeColumnWindow({
+      scrollLeft: 1400,
+      viewportWidth: 700,
+      columnWidths: colWidths,
+      overscanPx: 200,
+    });
+    assert.ok(colWin.startCol > 0 && colWin.endCol < 40);
+    assert.equal(colWin.totalWidthPx, 40 * 136);
+    assert.ok(colWin.leftSpacerPx + colWin.rightSpacerPx < colWin.totalWidthPx);
+  });
+});
+
+describe('Penilaian navigation & role visibility', () => {
+  it('shows Penilaian in lecturer sidebar after Tugas and never in student sidebar', () => {
+    const dosenTeaching = getSidebarSections('dosen').find((s) => s.id === 'mengajar');
+    assert.ok(dosenTeaching);
+    const ids = dosenTeaching!.items.map((i) => i.id);
+    assert.equal(ids.indexOf('penilaian'), ids.indexOf('tugas') + 1);
+
+    const studentItems = getSidebarSections('mahasiswa').flatMap((s) => s.items.map((i) => i.id));
+    assert.equal(studentItems.includes('penilaian'), false);
+  });
+
+  it('round-trips /penilaian deep links and redirects students away', () => {
+    const resolved = resolvePathDeepLink(
+      '/penilaian',
+      '?course=crs-data&class=sec-a&tab=komponen',
+      'dosen'
+    );
+    assert.deepEqual(resolved?.route, {
+      view: 'penilaian',
+      courseId: 'crs-data',
+      sectionId: 'sec-a',
+      tab: 'komponen',
+    });
+    assert.equal(
+      routeToPath(resolved!.route),
+      '/penilaian?course=crs-data&class=sec-a&tab=komponen'
+    );
+
+    const studentResolved = resolvePathDeepLink('/penilaian', '?course=crs-data', 'mahasiswa');
+    assert.equal(studentResolved?.route.view, 'tugas');
+  });
+});

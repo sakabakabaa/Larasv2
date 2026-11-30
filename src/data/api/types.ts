@@ -463,6 +463,33 @@ export interface GuestMessage {
 export interface GuestSession {
   ref: string;
   token: string;
+  nim?: string;
+  displayName?: string;
+  topicLabel?: string;
+}
+
+export type GuestNimCheckResult =
+  | { found: false }
+  | {
+      found: true;
+      maskedName: string;
+      challengeToken: string;
+      maxAttempts: number;
+    };
+
+export type GuestNameVerifyResult =
+  | { verified: false; remainingAttempts: number }
+  | {
+      verified: true;
+      verificationToken: string;
+      displayName: string;
+      nim: string;
+    };
+
+export interface GuestStartOptions {
+  verificationToken?: string;
+  category?: InAppReportCategory;
+  subject?: string;
 }
 
 export type ChatThreadKind = 'course' | 'dm' | 'guest';
@@ -1790,7 +1817,42 @@ export interface GradebookChangeSetCreateInput {
   }>;
 }
 
+export interface GradebookCourseSummary {
+  courseId: string;
+  code: string;
+  title: string;
+  semester: string;
+  studentCount: number;
+  ungradedCount: number;
+  unreleasedCount: number;
+  averagePct: number | null;
+}
+
+export interface GradebookFinalOverride {
+  courseId: string;
+  studentId: string;
+  score: number;
+  note: string;
+  updatedAt: string;
+  updatedBy?: string;
+}
+
 export interface GradebookApi {
+  listCourseSummaries(): Promise<Result<{ summaries: GradebookCourseSummary[] }>>;
+  listFinalOverrides(
+    courseId: string
+  ): Promise<Result<{ overrides: GradebookFinalOverride[] }>>;
+  setFinalGradeOverride(
+    courseId: string,
+    studentId: string,
+    payload: { score: number; note?: string },
+    requestId?: string
+  ): Promise<Result<{ override: GradebookFinalOverride }>>;
+  clearFinalGradeOverride(
+    courseId: string,
+    studentId: string,
+    requestId?: string
+  ): Promise<Result<{ deleted: boolean; studentId: string }>>;
   listReleaseHistory(
     params?: PageParams & { courseId?: string }
   ): Promise<Result<PageResult<GradeReleaseRecord>>>;
@@ -1930,10 +1992,20 @@ export interface FilesApi {
 }
 
 export interface SupportApi {
+  guestCheckNim(
+    nim: string,
+    requestId: string
+  ): Promise<Result<GuestNimCheckResult>>;
+  guestVerifyName(
+    challengeToken: string,
+    fullName: string,
+    requestId: string
+  ): Promise<Result<GuestNameVerifyResult>>;
   guestStart(
     nim: string,
     message: string,
-    requestId: string
+    requestId: string,
+    options?: GuestStartOptions
   ): Promise<Result<GuestSession>>;
   guestPoll(
     ref: string,
