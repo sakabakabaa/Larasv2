@@ -208,7 +208,7 @@ export const FocusFoldMaterials: React.FC<{
               <span className="break-all min-w-0">{element.linkLabel || element.linkUrl}</span>
             </a>
           )}
-          {element.type === 'link_file' && element.mediaName && (
+          {element.type === 'link_file' && element.mediaName && !(element.linkUrl && isSafeBuilderUrl(element.linkUrl)) && (
             <button
               type="button"
               onClick={() =>

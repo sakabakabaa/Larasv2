@@ -765,7 +765,8 @@ export const ActivityElementRenderer: React.FC<ActivityElementRendererProps> = (
               <span className="break-all min-w-0">{element.linkLabel || element.linkUrl}</span>
             </a>
           )}
-          {element.mediaName && (
+          {/* The stub download is only a fallback for a file with no real link. */}
+          {element.mediaName && !(element.linkUrl && isSafeBuilderUrl(element.linkUrl)) && (
             <button
               type="button"
               onClick={(e) => {
