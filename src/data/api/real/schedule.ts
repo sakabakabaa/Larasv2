@@ -1,5 +1,5 @@
 import { CourseExam, PersonalCalendarEvent } from '../../../types/lms';
-import { TODAY_ISO } from '../../seedData';
+import { getHomeIsoDate } from '../../../shared/homeCountdown';
 import { swrCache } from '../cache';
 import { rawApiRequest, safeApiCall } from '../http';
 import { ScheduleApi, ScheduleItem, paginateArray } from '../types';
@@ -8,7 +8,8 @@ import { fetchWorkspaceCached } from './courses';
 export function createRealScheduleApi(): ScheduleApi {
   return {
     getTodayIso() {
-      return TODAY_ISO;
+      // Real calendar date in the course time zone (Asia/Jakarta), not the seed-data constant.
+      return getHomeIsoDate(new Date());
     },
     listSchedule(params) {
       return safeApiCall(async () => {

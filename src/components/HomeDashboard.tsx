@@ -171,9 +171,9 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = () => {
     },
   ]);
 
-  // Mini-calendar state (defaults to November 2026 matching TODAY_ISO)
-  const [calYear, setCalYear] = useState(2026);
-  const [calMonth, setCalMonth] = useState(10); // 0-indexed: 10 = November
+  // Mini-calendar state (starts on the month of today's date)
+  const [calYear, setCalYear] = useState(() => Number(api.schedule.getTodayIso().slice(0, 4)));
+  const [calMonth, setCalMonth] = useState(() => Number(api.schedule.getTodayIso().slice(5, 7)) - 1); // 0-indexed
   const [selectedDay, setSelectedDay] = useState<number | null>(null);
 
   // Stacked folder cards state (defaults to back card 'events' expanded)
