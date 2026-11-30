@@ -155,6 +155,9 @@ export function routeToPath(route: ActiveRoute): string {
       return appendQuery(base, { preset: route.preset });
     }
 
+    case 'pemberitahuan':
+      return '/pemberitahuan';
+
     case 'settings':
       return route.section
         ? `/settings/${encodeURIComponent(route.section)}`
@@ -184,6 +187,7 @@ export function isSameRoute(a: ActiveRoute, b: ActiveRoute): boolean {
     case 'login':
       return (a.resetToken ?? undefined) === ((b as typeof a).resetToken ?? undefined);
     case 'beranda':
+    case 'pemberitahuan':
     case 'pengguna':
     case 'academic_calendar':
     case 'ai_providers':

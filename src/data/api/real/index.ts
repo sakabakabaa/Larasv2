@@ -17,6 +17,7 @@ import { createRealGradingContextMatrixApi } from './gradingContextMatrix';
 import { createRealLearningProfilesApi } from './learningProfiles';
 import { createRealLessonPlansApi } from './lessonPlans';
 import { createRealLiveClassApi } from './liveClass';
+import { createRealNotificationsApi } from './notifications';
 import { createRealRosterApi } from './roster';
 import { createRealScheduleApi } from './schedule';
 import { createRealSupportApi } from './support';
@@ -46,5 +47,6 @@ export function createRealApi(): LarasApi {
     analytics: createRealAnalyticsApi(),
     audit: createRealAuditApi(),
     telemetry: createRealTelemetryApi(),
+    notifications: createRealNotificationsApi(),
   };
 }

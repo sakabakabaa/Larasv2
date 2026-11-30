@@ -99,6 +99,7 @@ export const CommandPalette: React.FC = () => {
             { id: 'nav-latihan', label: t('nav.item.latihan'), meta: t('palette.meta.practice'), onSelect: () => navigate({ view: 'latihan' }) },
             { id: 'nav-berkas', label: t('nav.item.berkas'), meta: t('palette.meta.files'), onSelect: () => navigate({ view: 'berkas' }) },
             { id: 'nav-nilaisaya', label: t('palette.item.gradeSummary'), meta: t('palette.meta.gradeSummary'), onSelect: () => navigate({ view: 'tugas', tab: 'nilai' }) },
+            { id: 'nav-pemberitahuan', label: t('nav.item.notifications'), meta: t('palette.meta.notifications'), onSelect: () => navigate({ view: 'pemberitahuan' }) },
           ];
 
     for (const item of navShortcuts) {

@@ -102,6 +102,7 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({
     refreshWorkspace,
     isOffline,
     sessionExpired,
+    markNotificationTargetSeen,
   } = useLMS();
   const studentClasses = useStudentClasses(courseId, role === 'dosen');
 
@@ -109,6 +110,13 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({
   const session = liveSessions.find((s) => s.id === sessionId);
   const myAttempt = session?.attempts[currentStudent.id];
   const isSubmitted = Boolean(myAttempt?.submittedAt);
+
+  useEffect(() => {
+    if (role !== 'mahasiswa' || !session || !myAttempt) return;
+    if (isLiveResultsReleased(session)) {
+      void markNotificationTargetSeen('live_results_released', session.id);
+    }
+  }, [role, session, myAttempt, markNotificationTargetSeen]);
 
   // Live clock for countdown & remaining class window pill
   const [now, setNow] = useState(() => new Date());

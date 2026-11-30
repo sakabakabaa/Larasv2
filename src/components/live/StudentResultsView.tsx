@@ -21,6 +21,9 @@ import { scoreLiveAnswers } from '../../shared/liveScoring';
 import { groupIntoActivities } from '../../shared/activities';
 import { ActivityElementRenderer } from '../ActivityElementRenderer';
 import { BackButton } from '../ui/BackButton';
+import { PerfectScoreBanner } from '../notifications/PerfectScoreBanner';
+import { isPerfectScoreAchievement } from '../../shared/notifications';
+import { useLMS } from '../../context/LMSContext';
 import { useI18n } from '../../i18n';
 
 interface StudentResultsViewProps {
@@ -41,6 +44,7 @@ export const StudentResultsView: React.FC<StudentResultsViewProps> = ({
   onGoToMaterials,
 }) => {
   const { t, locale, formatNumber } = useI18n();
+  const { authUser, role } = useLMS();
   const localeKey: 'id' | 'en' = locale === 'en' ? 'en' : 'id';
 
   const totalPoints = session.elements.reduce((acc, el) => acc + el.points, 0);
@@ -105,6 +109,21 @@ export const StudentResultsView: React.FC<StudentResultsViewProps> = ({
           </p>
           <h1 className="text-xl sm:text-2xl font-bold text-[var(--text-ink)]">{session.title}</h1>
         </div>
+
+        {role === 'mahasiswa' &&
+          isPerfectScoreAchievement({
+            released: true,
+            score: finalScore,
+            maxPoints: totalPoints,
+            provisional,
+          }) && (
+            <PerfectScoreBanner
+              studentId={authUser?.id ?? attempt.studentId}
+              studentName={authUser?.name ?? ''}
+              targetKey={`live_session:${session.id}`}
+              workTitle={session.title}
+            />
+          )}
 
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
           <div className="p-3.5 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-subtle)]">

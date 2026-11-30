@@ -95,7 +95,7 @@ test('mahasiswa sidebar sections respect student assistant flag and hide lecture
   });
   assert.deepEqual(
     getUserMenuItems('mahasiswa').map((item) => item.label),
-    ['Pengaturan', 'Bantuan']
+    ['Pemberitahuan', 'Pengaturan', 'Bantuan']
   );
 });
 

@@ -141,6 +141,8 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = () => {
     workspaceLoading,
     workspaceError,
     refreshWorkspace,
+    notifications,
+    markNotificationsSeen,
   } = useLMS();
   const { t, formatDate } = useI18n();
   // 2026-01-04 is a Sunday: a fixed reference week gives locale-aware weekday labels
@@ -1057,33 +1059,94 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = () => {
             onAllCourses={() => navigate({ view: 'kelas' })}
           />
         ) : (
-          <MobileHomeStudent
-            greeting={`${getGreeting(now)}, ${firstName}`}
-            clockText={formatLiveClock(now)}
-            dateText={formatFullDate(now)}
-            nextAction={mobileStudentAction}
-            onNextAction={handleMobileStudentAction}
-            classCard={mobileClassCard}
-            assignment={mobileAssignment}
-            lesson={mobileLesson}
-            dueSoon={mobileDueSoon}
-            onToggleTask={(taskId) => {
-              const item = unifiedTasks.find((task) => task.id === taskId);
-              if (item) handleToggleTask(item);
-            }}
-            onOpenLesson={() => {
-              if (mobileNextLesson) {
-                navigate({
-                  view: 'lesson',
-                  courseId: mobileNextLesson.courseId,
-                  lessonId: mobileNextLesson.id,
-                });
-              }
-            }}
-            courses={mobileCourseCards}
-            onOpenCourse={(courseId) => navigate({ view: 'course', courseId, tab: 'ringkasan' })}
-            onAllCourses={() => navigate({ view: 'kelas' })}
-          />
+          <div className="space-y-4">
+            <MobileHomeStudent
+              greeting={`${getGreeting(now)}, ${firstName}`}
+              clockText={formatLiveClock(now)}
+              dateText={formatFullDate(now)}
+              nextAction={mobileStudentAction}
+              onNextAction={handleMobileStudentAction}
+              classCard={mobileClassCard}
+              assignment={mobileAssignment}
+              lesson={mobileLesson}
+              dueSoon={mobileDueSoon}
+              onToggleTask={(taskId) => {
+                const item = unifiedTasks.find((task) => task.id === taskId);
+                if (item) handleToggleTask(item);
+              }}
+              onOpenLesson={() => {
+                if (mobileNextLesson) {
+                  navigate({
+                    view: 'lesson',
+                    courseId: mobileNextLesson.courseId,
+                    lessonId: mobileNextLesson.id,
+                  });
+                }
+              }}
+              courses={mobileCourseCards}
+              onOpenCourse={(courseId) => navigate({ view: 'course', courseId, tab: 'ringkasan' })}
+              onAllCourses={() => navigate({ view: 'kelas' })}
+            />
+
+            {/* Student Recently Graded card (mobile) */}
+            <section
+              aria-label={t('homeDash.recentGrades.title')}
+              className="mx-4 mb-2 bento-card p-4 space-y-2.5"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="text-sm font-bold text-[var(--text-ink)] tracking-tight">
+                  {t('homeDash.recentGrades.title')}
+                </h2>
+                <button
+                  type="button"
+                  onClick={() => navigate({ view: 'pemberitahuan' })}
+                  className="inline-flex items-center gap-1 text-xs font-semibold text-[var(--brand-text)] hover:underline whitespace-nowrap"
+                >
+                  <span>{t('notifications.viewAll')}</span>
+                  <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+                </button>
+              </div>
+              {notifications.filter((n) => !n.unavailable).length === 0 ? (
+                <p className="text-xs text-[var(--text-ink-3)]">
+                  {t('homeDash.recentGrades.empty')}
+                </p>
+              ) : (
+                <div className="divide-y divide-[var(--border-subtle)]">
+                  {notifications
+                    .filter((n) => !n.unavailable)
+                    .slice(0, 3)
+                    .map((item) => {
+                      const unseen = !item.seenAt;
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={() => {
+                            if (unseen) void markNotificationsSeen([item.id]);
+                            navigate(item.route);
+                          }}
+                          className="w-full py-2.5 first:pt-1 last:pb-0 flex items-center justify-between gap-3 text-left min-h-[44px]"
+                        >
+                          <div className="min-w-0">
+                            <p className="text-xs font-semibold text-[var(--text-ink)] truncate">
+                              {item.title}
+                            </p>
+                            <p className="text-[11px] text-[var(--text-ink-3)] mt-0.5">
+                              {item.courseCode}
+                            </p>
+                          </div>
+                          {unseen && (
+                            <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-[var(--brand-tint)] text-[var(--brand-text)] shrink-0">
+                              {t('notifications.badge.new')}
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+                </div>
+              )}
+            </section>
+          </div>
         )}
       </div>
 
@@ -1179,6 +1242,78 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = () => {
             </StaggerItem>
           </div>
         )}
+
+        {role === 'mahasiswa' && (
+          <section
+            aria-label={t('homeDash.recentGrades.title')}
+            className="bento-card px-5 py-3.5"
+          >
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2 min-w-0">
+                <h2 className="text-sm font-bold text-[var(--text-ink)] tracking-tight">
+                  {t('homeDash.recentGrades.title')}
+                </h2>
+                {notifications.filter((n) => !n.unavailable).length === 0 && (
+                  <span className="text-xs text-[var(--text-ink-3)] truncate">
+                    {t('homeDash.recentGrades.empty')}
+                  </span>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => navigate({ view: 'pemberitahuan' })}
+                className="inline-flex items-center gap-1 text-xs font-semibold text-[var(--brand-text)] hover:underline whitespace-nowrap shrink-0"
+              >
+                <span>{t('notifications.viewAll')}</span>
+                <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+              </button>
+            </div>
+
+            {notifications.filter((n) => !n.unavailable).length > 0 && (
+              <div className="mt-3 grid grid-cols-3 gap-3">
+                {notifications
+                  .filter((n) => !n.unavailable)
+                  .slice(0, 3)
+                  .map((item) => {
+                    const unseen = !item.seenAt;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => {
+                          if (unseen) void markNotificationsSeen([item.id]);
+                          navigate(item.route);
+                        }}
+                        className={`rounded-xl px-3.5 py-2.5 border text-left transition-colors flex items-center justify-between gap-2.5 min-w-0 ${
+                          unseen
+                            ? 'bg-[var(--brand-tint-soft)]/70 border-[var(--brand-action)]/25 hover:border-[var(--brand-action)]/50'
+                            : 'bg-[var(--bg-canvas)] border-[var(--border-subtle)] hover:border-[var(--border-strong)]'
+                        }`}
+                      >
+                        <div className="min-w-0">
+                          <p
+                            title={item.title}
+                            className="text-xs font-bold text-[var(--text-ink)] truncate"
+                          >
+                            {item.title}
+                          </p>
+                          <p className="text-[11px] font-medium text-[var(--text-ink-3)] mt-0.5 truncate">
+                            {item.courseCode}
+                          </p>
+                        </div>
+                        {unseen && (
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-[var(--brand-tint)] text-[var(--brand-text)] shrink-0">
+                            {t('notifications.badge.new')}
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+              </div>
+            )}
+          </section>
+        )}
+
         <div className="grid grid-cols-12 gap-5 items-stretch">
           {/* ==================== COLUMN 1: HERO + 2x4 TILES + TASKS ==================== */}
           <div className="col-span-12 lg:col-span-4 flex flex-col gap-5 lg:h-[748px]">

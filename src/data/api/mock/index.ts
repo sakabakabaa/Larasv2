@@ -17,6 +17,7 @@ import { createMockGradingContextMatrixApi } from './gradingContextMatrix';
 import { createMockLearningProfilesApi } from './learningProfiles';
 import { createMockLessonPlansApi } from './lessonPlans';
 import { createMockLiveClassApi } from './liveClass';
+import { createMockNotificationsApi } from './notifications';
 import { createMockRosterApi } from './roster';
 import { createMockScheduleApi } from './schedule';
 import { MockOptions, MockStore } from './state';
@@ -49,5 +50,6 @@ export function createMockApi(options: MockOptions = {}): LarasApi & { store: Mo
     analytics: createMockAnalyticsApi(store),
     audit: createMockAuditApi(store),
     telemetry: createMockTelemetryApi(store),
+    notifications: createMockNotificationsApi(store),
   };
 }

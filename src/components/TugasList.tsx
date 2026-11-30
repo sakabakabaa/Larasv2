@@ -32,6 +32,7 @@ export interface TugasListItem extends TugasRow {
   statusLabel?: string;
   statusTone?: StatusDisplay['tone'];
   scoreLabel?: string;
+  hasUnseenGrade?: boolean;
 }
 
 interface TugasListProps {
@@ -156,8 +157,16 @@ export const TugasList: React.FC<TugasListProps> = ({
               <span aria-hidden="true">·</span>
               <span className="truncate">{item.category}</span>
             </span>
-            <span className="block text-sm font-bold text-[var(--text-ink)] line-clamp-2 md:line-clamp-1 mt-0.5">
-              {item.title}
+            <span className="flex items-center gap-2 mt-0.5 min-w-0">
+              <span className="text-sm font-bold text-[var(--text-ink)] line-clamp-2 md:line-clamp-1 min-w-0">
+                {item.title}
+              </span>
+              {role === 'mahasiswa' && item.hasUnseenGrade && (
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-[var(--brand-tint)] text-[var(--brand-text)] whitespace-nowrap shrink-0">
+                  <span className="w-1.5 h-1.5 rounded-full bg-[var(--brand-action)]" aria-hidden="true" />
+                  {t('notifications.pill.newGrade')}
+                </span>
+              )}
             </span>
           </span>
 

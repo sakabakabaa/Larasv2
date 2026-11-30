@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  Bell,
   ChevronDown,
   ChevronsUpDown,
   HelpCircle,
@@ -14,6 +15,7 @@ import { LECTURER_AVATAR, STUDENT_AVATAR } from './Sidebar';
 import { AnimatedPopover } from './motion';
 
 const MENU_ICONS: Record<UserMenuItemId, React.FC<{ className?: string }>> = {
+  notifications: Bell,
   settings: Settings,
   help: HelpCircle,
   audit: ShieldCheck,
@@ -68,6 +70,7 @@ export const UserMenu: React.FC<UserMenuProps> = ({
       : currentStudent.year || currentStudent.major.split('&')[0].trim();
 
   const isItemActive = (id: UserMenuItemId) => {
+    if (id === 'notifications') return route.view === 'pemberitahuan';
     if (id === 'settings') return route.view === 'settings';
     if (id === 'help') return route.view === 'help';
     if (id === 'audit') return route.view === 'audit';

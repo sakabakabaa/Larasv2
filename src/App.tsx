@@ -52,6 +52,8 @@ import {
   HelpReportView,
   UserSettingsView,
 } from './components/SettingsHelpAuditViews';
+import { NotificationBell } from './components/notifications/NotificationBell';
+import { NotificationsPage } from './components/notifications/NotificationsPage';
 import { FloatingChatWidget } from './components/FloatingChatWidget';
 import { AdminOverviewView } from './components/admin/AdminOverviewView';
 import { AdminSupportView } from './components/admin/AdminSupportView';
@@ -345,6 +347,8 @@ const AppShell: React.FC = () => {
               </button>
             )}
 
+            {role === 'mahasiswa' && <NotificationBell />}
+
             {headerUtils.showThemeToggle && <ThemeToggle variant="icon" />}
 
             <div className="lg:hidden">
@@ -586,6 +590,7 @@ const AppShell: React.FC = () => {
                 <ForbiddenState onBack={() => navigate({ view: 'beranda' })} />
               </div>
             ))}
+          {route.view === 'pemberitahuan' && <NotificationsPage />}
           {route.view === 'settings' && (
             <UserSettingsView activeSection={route.section} />
           )}

@@ -25,6 +25,7 @@ const SETTINGS_SECTION_LABELS: Record<SettingsSection, TKey> = {
   profile: 'breadcrumb.settingsProfile',
   security: 'breadcrumb.settingsSecurity',
   sessions: 'breadcrumb.settingsSessions',
+  notifications: 'breadcrumb.settingsNotifications',
 };
 
 export const BreadcrumbBar: React.FC = () => {
@@ -165,6 +166,10 @@ export const BreadcrumbBar: React.FC = () => {
         list.push({
           label: route.tab === 'riset' ? t('breadcrumb.insightsResearch') : t('nav.lecturer.insights'),
         });
+        break;
+
+      case 'pemberitahuan':
+        list.push({ label: t('nav.item.notifications') });
         break;
 
       case 'help':

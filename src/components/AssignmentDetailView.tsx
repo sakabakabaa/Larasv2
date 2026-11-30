@@ -49,6 +49,8 @@ import { AnimatedAccordion, AnimatedProgressBar, MilestoneCheckBurst, SlidingTab
 import { BackButton } from './ui/BackButton';
 import { BatchPreGradeModal } from './grading/BatchPreGradeModal';
 import { GradingContextMatrixEditor } from './grading/GradingContextMatrixEditor';
+import { PerfectScoreBanner } from './notifications/PerfectScoreBanner';
+import { isPerfectScoreAchievement } from '../shared/notifications';
 
 /** Revision modes are stored enum values; the UI shows translated labels for them. */
 const SUBMISSION_MODE_KEY: Record<string, TKey> = {
@@ -81,6 +83,8 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
     saveAssignmentDraft,
     submitAssignment,
     markFeedbackRead,
+    unseenAssignmentNotificationIds,
+    markNotificationTargetSeen,
     navigate,
     goBack,
   } = useLMS();
@@ -159,6 +163,23 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
       if (timerRef.current) window.clearInterval(timerRef.current);
     };
   }, []);
+
+  // Track if this released grade was newly unseen when the student opened the detail page,
+  // and immediately mark the assignment notification seen upon opening.
+  const [openedUnseenGrade, setOpenedUnseenGrade] = useState(false);
+  useEffect(() => {
+    if (role !== 'mahasiswa' || !assignment || !submission?.released) return;
+    if (unseenAssignmentNotificationIds.has(assignment.id)) {
+      setOpenedUnseenGrade(true);
+      void markNotificationTargetSeen('grade_released', assignment.id);
+    }
+  }, [
+    role,
+    assignment,
+    submission?.released,
+    unseenAssignmentNotificationIds,
+    markNotificationTargetSeen,
+  ]);
 
   // Create and manage autosaver lifecycle for interactive student assignments
   useEffect(() => {
@@ -521,13 +542,36 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
 
   const renderReleasedFeedbackCard = () => {
     if (!isReleased || !submission || effScore === undefined) return null;
+    const isPerfect =
+      role === 'mahasiswa' &&
+      isPerfectScoreAchievement({
+        released: isReleased,
+        score: effScore,
+        maxPoints: assignment.points,
+      });
     return (
       <section className="bg-[var(--bg-surface)] border border-[var(--semantic-success)]/30 rounded-xl p-5 space-y-4">
+        {isPerfect && (
+          <PerfectScoreBanner
+            studentId={authUser?.id ?? submission.studentId}
+            studentName={authUser?.name ?? ''}
+            targetKey={`assignment:${assignment.id}`}
+            workTitle={assignment.title}
+          />
+        )}
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <p className="text-xs font-medium uppercase tracking-wider text-[var(--semantic-success)]">
-              {t('assignmentDetail.releasedGrade')}
-            </p>
+            <div className="flex items-center gap-2">
+              <p className="text-xs font-medium uppercase tracking-wider text-[var(--semantic-success)]">
+                {t('assignmentDetail.releasedGrade')}
+              </p>
+              {role === 'mahasiswa' && openedUnseenGrade && (
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-[var(--brand-tint)] text-[var(--brand-text)]">
+                  <span className="w-1.5 h-1.5 rounded-full bg-[var(--brand-action)]" aria-hidden="true" />
+                  {t('notifications.pill.newGrade')}
+                </span>
+              )}
+            </div>
             <p className="text-2xl font-mono font-semibold text-[var(--text-ink)] tabular-nums mt-0.5">
               {effScore} / {assignment.points}{' '}
               <span className="text-sm text-[var(--semantic-success)]">

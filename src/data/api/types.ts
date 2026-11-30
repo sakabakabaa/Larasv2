@@ -2507,6 +2507,26 @@ export interface CourseSectionsApi {
   ): Promise<Result<{ ok: boolean; studentId: string; status: 'dropped' }>>;
 }
 
+export interface NotificationsApi {
+  list(params?: {
+    cursor?: string;
+    unreadOnly?: boolean;
+    limit?: number;
+  }): Promise<Result<import('../../shared/notifications').NotificationListResponse>>;
+  markSeen(
+    ids: string[],
+    requestId?: string
+  ): Promise<Result<{ ok: boolean; seenAt: string; unreadCount: number }>>;
+  markAllSeen(
+    requestId?: string
+  ): Promise<Result<{ ok: boolean; seenAt: string; unreadCount: number }>>;
+  getPreferences(): Promise<Result<import('../../shared/notifications').NotificationPreferences>>;
+  setPreferences(
+    input: { emailOnRelease: boolean },
+    requestId?: string
+  ): Promise<Result<import('../../shared/notifications').NotificationPreferences>>;
+}
+
 export interface LarasApi {
   auth: AuthApi;
   admin: AdminApi;
@@ -2530,4 +2550,5 @@ export interface LarasApi {
   analytics: AnalyticsApi;
   audit: AuditApi;
   telemetry: TelemetryApi;
+  notifications: NotificationsApi;
 }

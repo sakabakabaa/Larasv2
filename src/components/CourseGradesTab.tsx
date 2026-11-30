@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo } from 'react';
 import { History } from 'lucide-react';
 import { useLMS } from '../context/LMSContext';
 import { Course, GradeReleaseAction } from '../types/lms';
@@ -28,9 +28,15 @@ export const CourseGradesTab: React.FC<{ course: Course }> = ({ course }) => {
     students,
     currentStudent,
     releaseHistory,
+    markNotificationTargetSeen,
     navigate,
   } = useLMS();
   const t = useT();
+
+  useEffect(() => {
+    if (role !== 'mahasiswa') return;
+    void markNotificationTargetSeen('gradebook_published', course.id);
+  }, [role, course.id, markNotificationTargetSeen]);
 
   const courseHistory = useMemo(
     () => releaseHistory.filter((h) => h.courseId === course.id),

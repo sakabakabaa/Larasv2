@@ -749,6 +749,7 @@ export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
   // Publish all course columns
   const handleConfirmPublish = async () => {
     if (!activeCourse || !fullLedger || !scopedLedger) return;
+    const wasPublishedBefore = fullLedger.columns.some((c) => c.published);
     setPublishing(true);
     for (const col of fullLedger.columns) {
       let colId = col.persistedId ?? col.id;
@@ -762,11 +763,14 @@ export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
     setPublishing(false);
     setPublishConfirmOpen(false);
     setUnlockedPublishedEdits(false);
+    const studentCount = scopedLedger.rows.length;
     pushToast(
-      t('penilaian.release.publishedToast', {
-        count: scopedLedger.rows.length,
-        course: `${activeCourse.code} ${activeCourse.title}`,
-      }),
+      wasPublishedBefore
+        ? t('notifications.lecturerToast.releasedWithAlready', {
+            count: studentCount,
+            already: studentCount,
+          })
+        : t('notifications.lecturerToast.released', { count: studentCount }),
       'success'
     );
     stampSaved();

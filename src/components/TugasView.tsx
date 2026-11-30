@@ -50,6 +50,7 @@ export const TugasView: React.FC<TugasViewProps> = ({
     workspaceLoading,
     workspaceError,
     refreshWorkspace,
+    unseenAssignmentNotificationIds,
   } = useLMS();
   const t = useT();
 
@@ -172,6 +173,7 @@ export const TugasView: React.FC<TugasViewProps> = ({
         done,
         statusLabel: status.label,
         statusTone: status.tone,
+        hasUnseenGrade: unseenAssignmentNotificationIds.has(asg.id),
         scoreLabel:
           effectiveScore !== undefined
             ? `${effectiveScore}/${asg.points}`
@@ -180,7 +182,7 @@ export const TugasView: React.FC<TugasViewProps> = ({
             : t('tugas.points', { points: asg.points }),
       };
     });
-  }, [assignments, role, submissions, todayIso, getCourseById, getStudentSubmission, getNeedsGradingQueue, activeBatchesByAssignment, t]);
+  }, [assignments, role, submissions, todayIso, getCourseById, getStudentSubmission, getNeedsGradingQueue, activeBatchesByAssignment, unseenAssignmentNotificationIds, t]);
 
   const handleCreateAssignment = async (e: React.FormEvent) => {
     e.preventDefault();

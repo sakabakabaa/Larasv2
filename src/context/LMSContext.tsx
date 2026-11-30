@@ -65,6 +65,14 @@ import {
 } from '../shared/navigationHistory';
 import { isStepUpValid, shouldAutoOpenWelcomeTour } from '../shared/impersonation';
 import { formatApiErrorForToast } from '../shared/errorScrubbing';
+import {
+  DEFAULT_NOTIFICATION_PREFERENCES,
+  makeNotificationId,
+  type GradeNotification,
+  type GradeNotificationKind,
+  type NotificationPreferences,
+} from '../shared/notifications';
+import { setRealNotificationsWorkspaceSnapshot } from '../data/api/real/notifications';
 import { t } from '../i18n/store';
 import {
   AcademicCalendarEventInput,
@@ -461,6 +469,23 @@ interface LMSContextValue {
     elementAnswers: Record<string, unknown>,
     requestId?: string
   ) => Promise<{ draftSavedAt?: string }>;
+  // Student grade-release notifications
+  notifications: GradeNotification[];
+  notificationsLoading: boolean;
+  notificationsError: string | null;
+  notificationsOfflineCached: boolean;
+  unreadNotificationCount: number;
+  unseenAssignmentNotificationIds: Set<string>;
+  notificationPrefs: NotificationPreferences;
+  refreshNotifications: () => Promise<void>;
+  markNotificationsSeen: (ids: string[]) => Promise<void>;
+  markAllNotificationsSeen: () => Promise<void>;
+  markNotificationTargetSeen: (
+    kind: GradeNotificationKind,
+    targetId: string
+  ) => Promise<void>;
+  updateNotificationPrefs: (input: { emailOnRelease: boolean }) => Promise<void>;
+
   submitAssignment: (
     assignmentId: string,
     payload: {
@@ -880,6 +905,13 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [students, setStudents] = useState<StudentProfile[]>([]);
   const [remindedKeys, setRemindedKeys] = useState<Record<string, boolean>>({});
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
+  const [notifications, setNotifications] = useState<GradeNotification[]>([]);
+  const [notificationsLoading, setNotificationsLoading] = useState(false);
+  const [notificationsError, setNotificationsError] = useState<string | null>(null);
+  const [notificationsOfflineCached, setNotificationsOfflineCached] = useState(false);
+  const [notificationPrefs, setNotificationPrefs] = useState<NotificationPreferences>({
+    ...DEFAULT_NOTIFICATION_PREFERENCES,
+  });
 
   const role: UserRole = authUser?.role ?? 'mahasiswa';
 
@@ -920,6 +952,131 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setToasts((prev) => prev.filter((toast) => toast.id !== id));
     }, 3600);
   }, []);
+
+  const refreshNotifications = useCallback(async () => {
+    if (!authUser || role !== 'mahasiswa') {
+      setNotifications([]);
+      setNotificationsLoading(false);
+      setNotificationsError(null);
+      setNotificationsOfflineCached(false);
+      return;
+    }
+    setNotificationsLoading(true);
+    setNotificationsError(null);
+    const res = await api.notifications.list({ limit: 100 });
+    if (res.ok) {
+      setNotifications(res.data.items);
+      setNotificationsOfflineCached(Boolean(res.data.offlineCached));
+      setNotificationsError(null);
+    } else {
+      setNotificationsError(res.error.message || t('notifications.errorTitle'));
+    }
+    setNotificationsLoading(false);
+  }, [authUser, role]);
+
+  useEffect(() => {
+    if (!authUser || role !== 'mahasiswa') {
+      setRealNotificationsWorkspaceSnapshot(null);
+      setNotifications([]);
+      setNotificationsError(null);
+      setNotificationsOfflineCached(false);
+      return;
+    }
+    setRealNotificationsWorkspaceSnapshot({
+      studentId: currentStudent.id,
+      courses,
+      assignments,
+      submissions,
+      liveSessions,
+      gradebookColumns,
+      releaseHistory,
+    });
+    void refreshNotifications();
+    void api.notifications.getPreferences().then((res) => {
+      if (res.ok) setNotificationPrefs(res.data);
+    });
+  }, [
+    authUser,
+    role,
+    currentStudent.id,
+    courses,
+    assignments,
+    submissions,
+    liveSessions,
+    gradebookColumns,
+    releaseHistory,
+    refreshNotifications,
+  ]);
+
+  const markNotificationsSeen = useCallback(
+    async (ids: string[]) => {
+      if (role !== 'mahasiswa' || ids.length === 0) return;
+      const idSet = new Set(ids);
+      const nowIso = new Date().toISOString();
+      setNotifications((prev) =>
+        prev.map((n) => (idSet.has(n.id) && !n.seenAt ? { ...n, seenAt: nowIso } : n))
+      );
+      const res = await api.notifications.markSeen(ids, generateRequestId());
+      if (res.ok) {
+        await refreshNotifications();
+      }
+    },
+    [role, refreshNotifications]
+  );
+
+  const markAllNotificationsSeen = useCallback(async () => {
+    if (role !== 'mahasiswa') return;
+    const nowIso = new Date().toISOString();
+    setNotifications((prev) =>
+      prev.map((n) => (!n.unavailable && !n.seenAt ? { ...n, seenAt: nowIso } : n))
+    );
+    const res = await api.notifications.markAllSeen(generateRequestId());
+    if (res.ok) {
+      await refreshNotifications();
+    }
+  }, [role, refreshNotifications]);
+
+  const markNotificationTargetSeen = useCallback(
+    async (kind: GradeNotificationKind, targetId: string) => {
+      if (role !== 'mahasiswa' || !targetId) return;
+      const targetNotifId = makeNotificationId(kind, targetId);
+      const matching = notifications.find(
+        (n) =>
+          (n.id === targetNotifId || (n.kind === kind && n.targetId === targetId)) &&
+          !n.seenAt &&
+          !n.unavailable
+      );
+      if (!matching) return;
+      await markNotificationsSeen([matching.id]);
+    },
+    [role, notifications, markNotificationsSeen]
+  );
+
+  const updateNotificationPrefs = useCallback(
+    async (input: { emailOnRelease: boolean }) => {
+      if (role !== 'mahasiswa') return;
+      const res = await api.notifications.setPreferences(input, generateRequestId());
+      if (res.ok) {
+        setNotificationPrefs(res.data);
+      }
+    },
+    [role]
+  );
+
+  const unreadNotificationCount = useMemo(
+    () => notifications.filter((n) => !n.seenAt && !n.unavailable).length,
+    [notifications]
+  );
+
+  const unseenAssignmentNotificationIds = useMemo(() => {
+    const set = new Set<string>();
+    for (const n of notifications) {
+      if (n.kind === 'grade_released' && !n.seenAt && !n.unavailable) {
+        set.add(n.targetId);
+      }
+    }
+    return set;
+  }, [notifications]);
 
   const recordLiveSessionSync = useCallback(
     (sessionId: string, revision: number | undefined, elements: ActivityElement[]) => {
@@ -2905,6 +3062,13 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const releaseLiveSessionResults = useCallback(
     async (sessionId: string): Promise<boolean> => {
       const prevSnapshot = liveSessions;
+      const prevSession = liveSessions.find((s) => s.id === sessionId);
+      const wasReleasedBefore = Boolean(prevSession?.resultsReleasedAt);
+      const notifiedCount = Math.max(
+        Object.keys(prevSession?.attempts ?? {}).length,
+        prevSession ? courses.find((c) => c.id === prevSession.courseId)?.enrolledCount ?? 0 : 0,
+        1
+      );
       try {
         const data = unwrapResult(
           await api.liveClass.releaseResults(sessionId, generateRequestId())
@@ -2914,7 +3078,15 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             s.id === sessionId ? { ...s, resultsReleasedAt: data.resultsReleasedAt } : s
           )
         );
-        pushToast(t('lms.toast.liveResultsReleased'), 'success');
+        pushToast(
+          wasReleasedBefore
+            ? t('notifications.lecturerToast.releasedWithAlready', {
+                count: notifiedCount,
+                already: notifiedCount,
+              })
+            : t('notifications.lecturerToast.released', { count: notifiedCount }),
+          'success'
+        );
         return true;
       } catch (err) {
         setLiveSessions(prevSnapshot);
@@ -2922,7 +3094,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return false;
       }
     },
-    [liveSessions, pushToast]
+    [courses, liveSessions, pushToast]
   );
 
   const updateLiveSessionAttendance = useCallback(
@@ -3385,7 +3557,9 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           ]);
         }
         pushToast(
-          releaseNow ? t('lms.toast.gradePublished') : t('lms.toast.gradeDraftSaved'),
+          releaseNow
+            ? t('notifications.lecturerToast.released', { count: 1 })
+            : t('lms.toast.gradeDraftSaved'),
           'success'
         );
         return { ok: true, data: undefined };
@@ -3414,8 +3588,8 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         }
         pushToast(
           data.alreadyReleased
-            ? t('lms.toast.gradeAlreadyPublished')
-            : t('lms.toast.gradePublished'),
+            ? t('notifications.lecturerToast.alreadyReleased', { count: 1 })
+            : t('notifications.lecturerToast.released', { count: 1 }),
           'success'
         );
         return { ok: true, data: undefined };
@@ -3442,7 +3616,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             ...prev.filter((r) => r.id !== data.releaseRecord!.id),
           ]);
         }
-        pushToast(t('lms.toast.gradeRepublished'), 'success');
+        pushToast(t('notifications.lecturerToast.republished', { count: 1 }), 'success');
         return { ok: true, data: undefined };
       } catch (err) {
         const apiErr = reportApiError(err);
@@ -3535,15 +3709,13 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         }
         if (data.count > 0) {
           const skipped = data.skippedCount ?? 0;
-          const failed = data.failedCount ?? 0;
           pushToast(
-            skipped > 0 || failed > 0
-              ? t('lms.toast.batchPublishedExtra', {
+            skipped > 0
+              ? t('notifications.lecturerToast.releasedWithAlready', {
                   count: data.count,
-                  skipped,
-                  failed,
+                  already: skipped,
                 })
-              : t('lms.toast.batchPublished', { count: data.count }),
+              : t('notifications.lecturerToast.released', { count: data.count }),
             'success'
           );
         } else {
@@ -4650,6 +4822,18 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     toggleVerifyReply,
     sendReminder,
     logServerAudit,
+    notifications,
+    notificationsLoading,
+    notificationsError,
+    notificationsOfflineCached,
+    unreadNotificationCount,
+    unseenAssignmentNotificationIds,
+    notificationPrefs,
+    refreshNotifications,
+    markNotificationsSeen,
+    markAllNotificationsSeen,
+    markNotificationTargetSeen,
+    updateNotificationPrefs,
   };
 
   return <LMSContext.Provider value={value}>{children}</LMSContext.Provider>;

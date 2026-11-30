@@ -104,6 +104,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     announcements,
     supportUnreadCount,
     errors24hCount,
+    unseenAssignmentNotificationIds,
     assistantOpen,
     setAssistantOpen,
   } = useLMS();
@@ -179,6 +180,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const badgeFor = (badgeKey?: SidebarItemSpec['badgeKey']): number | undefined => {
     if (badgeKey === 'tugas' && role === 'dosen' && needsGradingCount > 0) {
       return needsGradingCount;
+    }
+    if (badgeKey === 'tugas' && role === 'mahasiswa' && unseenAssignmentNotificationIds.size > 0) {
+      return unseenAssignmentNotificationIds.size;
     }
     if (badgeKey === 'dukungan' && role === 'admin' && supportUnreadCount > 0) {
       return supportUnreadCount;

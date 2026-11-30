@@ -43,12 +43,13 @@ import { downloadTextFile } from '../utils/formatters';
 import { LanguageSwitcher } from './LanguageSwitcher';
 import { EmptyState, ErrorState, ForbiddenState, LoadingSkeleton } from './states';
 import { StudentLearningProfileCard } from './profile/StudentLearningProfileCard';
+import { NotificationSettingsSection } from './notifications/NotificationSettingsSection';
 
 // ==========================================
 // 1. USER SETTINGS VIEW
 // ==========================================
 export const UserSettingsView: React.FC<{
-  activeSection?: 'profile' | 'security' | 'sessions';
+  activeSection?: 'profile' | 'security' | 'sessions' | 'notifications';
 }> = ({ activeSection = 'profile' }) => {
   const {
     authUser,
@@ -95,8 +96,11 @@ export const UserSettingsView: React.FC<{
 
   if (!authUser) return null;
 
-  const sections: { id: 'profile' | 'security' | 'sessions'; label: string }[] = [
+  const sections: { id: 'profile' | 'security' | 'sessions' | 'notifications'; label: string }[] = [
     { id: 'profile', label: t('settings.tab.profile') },
+    ...(authUser.role === 'mahasiswa'
+      ? [{ id: 'notifications' as const, label: t('settings.tab.notifications') }]
+      : []),
     { id: 'security', label: t('settings.tab.security') },
     { id: 'sessions', label: t('settings.tab.sessions') },
   ];
@@ -551,6 +555,11 @@ export const UserSettingsView: React.FC<{
             </section>
           )}
         </div>
+      )}
+
+      {/* Student Notification Preferences + Email Template Preview */}
+      {activeSection === 'notifications' && authUser.role === 'mahasiswa' && (
+        <NotificationSettingsSection />
       )}
 
       {/* Session Info */}

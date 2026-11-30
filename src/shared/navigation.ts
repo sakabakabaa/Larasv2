@@ -24,7 +24,7 @@ export type LegacyCourseTab =
   | 'qa'
   | 'aktivitas';
 
-export type SettingsSection = 'profile' | 'security' | 'sessions';
+export type SettingsSection = 'profile' | 'security' | 'sessions' | 'notifications';
 export type BuilderTargetType = 'live_class' | 'lesson' | 'assignment';
 export type PenilaianRouteTab = 'nilai' | 'komponen' | 'analitik';
 
@@ -79,6 +79,7 @@ export type ActiveRoute =
   | { view: 'academic_calendar' }
   | { view: 'ai_providers' }
   | { view: 'galat'; errorId?: string; preset?: '24h' | 'ai' }
+  | { view: 'pemberitahuan' }
   | { view: 'settings'; section?: SettingsSection }
   | { view: 'help' }
   | { view: 'audit' };
@@ -126,7 +127,7 @@ export type SidebarItemId =
   | 'galat'
   | 'settings';
 
-export type UserMenuItemId = 'settings' | 'help' | 'audit';
+export type UserMenuItemId = 'notifications' | 'settings' | 'help' | 'audit';
 
 export interface NavItemSpec {
   id: PrimaryNavId;
@@ -320,7 +321,7 @@ export function getSidebarSections(
       items: [
         { id: 'kelas', label: 'Kelas', labelKey: 'nav.item.kelas', route: { view: 'kelas', showCalendar: false }, badgeKey: 'kelas' },
         { id: 'jadwal', label: 'Jadwal', labelKey: 'nav.item.jadwal', route: { view: 'jadwal' } },
-        { id: 'tugas', label: 'Tugas', labelKey: 'nav.item.tugas', route: { view: 'tugas', tab: 'semua' } },
+        { id: 'tugas', label: 'Tugas', labelKey: 'nav.item.tugas', route: { view: 'tugas', tab: 'semua' }, badgeKey: 'tugas' },
         { id: 'latihan', label: 'Latihan', labelKey: 'nav.item.latihan', route: { view: 'latihan' } },
         { id: 'berkas', label: 'Berkas', labelKey: 'nav.item.berkas', route: { view: 'berkas' } },
       ],
@@ -393,6 +394,34 @@ export function getUserMenuItems(role: NavUserRole): UserMenuItemSpec[] {
         description: 'Riwayat seluruh aktivitas platform',
         descriptionKey: 'nav.userMenu.auditDescription',
         route: { view: 'audit' },
+      },
+      {
+        id: 'help',
+        label: 'Bantuan',
+        labelKey: 'nav.userMenu.help',
+        description: 'Panduan singkat dan laporan kendala',
+        descriptionKey: 'nav.userMenu.helpDescription',
+        route: { view: 'help' },
+      },
+    ];
+  }
+  if (role === 'mahasiswa') {
+    return [
+      {
+        id: 'notifications',
+        label: 'Pemberitahuan',
+        labelKey: 'nav.userMenu.notifications',
+        description: 'Nilai baru dan hasil kelas yang dirilis',
+        descriptionKey: 'nav.userMenu.notificationsDescription',
+        route: { view: 'pemberitahuan' },
+      },
+      {
+        id: 'settings',
+        label: 'Pengaturan',
+        labelKey: 'nav.userMenu.settings',
+        description: 'Profil, bahasa, dan keamanan akun',
+        descriptionKey: 'nav.userMenu.settingsDescription',
+        route: { view: 'settings' },
       },
       {
         id: 'help',
@@ -729,6 +758,16 @@ export function resolveRouteRedirect(
         redirectedFrom: 'penilaian',
       };
 
+    case 'pemberitahuan':
+      if (role === 'mahasiswa') {
+        return { route: { view: 'pemberitahuan' }, openAssistantPanel: false };
+      }
+      return {
+        route: { view: 'beranda' },
+        openAssistantPanel: false,
+        redirectedFrom: 'pemberitahuan',
+      };
+
     case 'tugas':
       if (role === 'admin') {
         return {
@@ -1036,10 +1075,16 @@ export function resolvePathDeepLink(
   if (head === 'practice') {
     return resolveRouteRedirect({ view: 'practice', courseId: second }, role);
   }
+  if (head === 'pemberitahuan' || head === 'notifications') {
+    return resolveRouteRedirect({ view: 'pemberitahuan' }, role);
+  }
   if (head === 'settings' || head === 'pengaturan') {
     const rawSection = second ?? params.get('section') ?? undefined;
     const section: SettingsSection | undefined =
-      rawSection === 'profile' || rawSection === 'security' || rawSection === 'sessions'
+      rawSection === 'profile' ||
+      rawSection === 'security' ||
+      rawSection === 'sessions' ||
+      rawSection === 'notifications'
         ? rawSection
         : undefined;
     return resolveRouteRedirect(section ? { view: 'settings', section } : { view: 'settings' }, role);
