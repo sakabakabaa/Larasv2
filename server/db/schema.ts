@@ -564,6 +564,8 @@ export const assignments = pgTable(
     commonErrors: jsonb('common_errors').notNull(),
     elements: jsonb('elements'),
     versions: jsonb('versions'),
+    // Set when an assignment was folded into another (for example a Textkorrektur merged into its Textproduktion as a revision). Archived assignments and their submissions are hidden everywhere.
+    archivedAt: timestamp('archived_at', { withTimezone: true }),
     ...timestamps,
   },
   (table) => [
@@ -633,6 +635,9 @@ export const submissions = pgTable(
     isLate: boolean('is_late').notNull().default(false),
     aiDraft: jsonb('ai_draft'),
     previousGradeSnapshot: jsonb('previous_grade_snapshot'),
+    // Revision rounds: lecturer requests (one extra attempt each) and the extra attempts granted.
+    revisionRequests: jsonb('revision_requests').notNull().default(sql`'[]'::jsonb`),
+    extraAttempts: integer('extra_attempts').notNull().default(0),
     feedbackReadAt: text('feedback_read_at'),
     feedbackActedOn: boolean('feedback_acted_on').notNull().default(false),
     lastActedByAdminId: text('last_acted_by_admin_id'),

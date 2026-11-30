@@ -411,7 +411,7 @@ export function getUserMenuItems(role: NavUserRole): UserMenuItemSpec[] {
         id: 'notifications',
         label: 'Pemberitahuan',
         labelKey: 'nav.userMenu.notifications',
-        description: 'Nilai baru dan hasil kelas yang dirilis',
+        description: 'Nilai dan hasil yang baru dirilis',
         descriptionKey: 'nav.userMenu.notificationsDescription',
         route: { view: 'pemberitahuan' },
       },

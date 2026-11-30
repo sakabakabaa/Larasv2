@@ -357,14 +357,49 @@ export interface Assignment {
 
 export type SubmissionStatus = 'not_started' | 'missing' | 'submitted' | 'graded';
 
+/** Full grade of one revision round, archived when the next revision replaces it. */
+export interface RevisionGrade {
+  score?: number;
+  overrideScore?: number;
+  overrideReason?: string;
+  rubricScores?: Record<string, number>;
+  feedback?: string;
+  annotations: TextAnnotation[];
+  gradedAt?: string;
+  released: boolean;
+  releasedAt?: string;
+}
+
 export interface SubmissionRevision {
   version: number;
   submittedAt: string;
   mode: 'typed' | 'file' | 'audio' | 'paper_scan';
   textResponse?: string;
   attachmentName?: string;
+  /** Kept per round so an earlier file stays reachable after a revision replaces it (lecturer only). */
+  attachmentStoragePath?: string;
+  attachmentText?: string;
+  linkUrl?: string;
   audioDurationSec?: number;
   elementAnswers?: Record<string, unknown>;
+  /** Where this round came from; absent for a normal student submission. */
+  source?: 'student' | 'migrated_tk' | 'migrated_tk_only';
+  /** The grade of this round. The latest round keeps its live grade on the submission itself. */
+  grade?: RevisionGrade;
+}
+
+export interface RevisionRequest {
+  id: string;
+  requestedAt: string;
+  requestedById?: string;
+  requestedByName?: string;
+  note: string;
+  dueAt?: string;
+  /** Revision whose grade and comments the student is asked to improve on. */
+  basedOnRevision: number;
+  status: 'open' | 'fulfilled' | 'cancelled';
+  fulfilledByRevision?: number;
+  source?: 'lecturer' | 'migrated';
 }
 
 export type AnnotationSeverity = 'minor' | 'major' | 'positive';
@@ -482,6 +517,9 @@ export interface Submission {
   isLate?: boolean;
   aiDraft?: AIDraftEvaluation;
   previousGradeSnapshot?: PreviousGradeSnapshot;
+  /** Lecturer revision requests; each one grants one extra attempt. */
+  revisionRequests?: RevisionRequest[];
+  extraAttempts?: number;
   feedbackReadAt?: string;
   feedbackActedOn?: boolean;
   lastActedByAdminId?: string | null;

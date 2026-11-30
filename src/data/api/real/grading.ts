@@ -63,6 +63,26 @@ export function createRealGradingApi(): GradingApi {
         return res;
       });
     },
+    requestRevision(submissionId, payload, requestId) {
+      return safeApiCall(async () => {
+        const res = await rawApiRequest<any>(
+          `/api/submissions/${encodeURIComponent(submissionId)}/request-revision`,
+          { method: 'POST', body: payload, requestId }
+        );
+        swrCache.invalidate('workspace');
+        return res;
+      });
+    },
+    cancelRevisionRequest(submissionId, revisionRequestId, requestId) {
+      return safeApiCall(async () => {
+        const res = await rawApiRequest<any>(
+          `/api/submissions/${encodeURIComponent(submissionId)}/revision-requests/${encodeURIComponent(revisionRequestId)}/cancel`,
+          { method: 'POST', requestId }
+        );
+        swrCache.invalidate('workspace');
+        return res;
+      });
+    },
     releaseBatch(payload, requestId) {
       return safeApiCall(async () => {
         const res = await rawApiRequest<any>('/api/grades/release-batch', {

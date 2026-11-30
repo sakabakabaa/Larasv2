@@ -1,4 +1,4 @@
-import { and, eq, inArray } from 'drizzle-orm';
+import { and, eq, inArray, sql } from 'drizzle-orm';
 import { getDb } from '../db/client.ts';
 import { assignments, submissions } from '../db/schema.ts';
 import type {
@@ -6,6 +6,8 @@ import type {
   AIDraftFinding,
   AnnotationSeverity,
   PreviousGradeSnapshot,
+  RevisionGrade,
+  RevisionRequest,
   RubricCriterion,
   Submission,
   SubmissionRevision,
@@ -25,6 +27,12 @@ import { appendAudit } from './auditRepo.ts';
 import { insertGradeReleaseRecord } from './gradesRepo.ts';
 import { getActedByAdminStamp, getSubmissionAdminStampFields } from '../requestContext.ts';
 import { getStudentJudgedAgainstByAssignmentIds } from './gradingContextMatrixRepo.ts';
+import {
+  applyRevisionRequest,
+  buildRevisionRequest,
+  canRequestRevision,
+  cancelRevisionRequest as cancelRevisionRequestPure,
+} from '../../src/shared/submissionRevisions.ts';
 
 function mapStudentPreviousSnapshot(
   raw: PreviousGradeSnapshot | null
@@ -45,6 +53,31 @@ function mapStudentAnnotations(raw: TextAnnotation[] | null | undefined): TextAn
   return raw.filter((ann) => {
     const status = (ann as { status?: string }).status;
     return !status || status === 'approved' || status === 'edited';
+  });
+}
+
+/**
+ * Students see an earlier round's grade only when that round was released, and never the
+ * internal storage path of an earlier file.
+ */
+function sanitizeRevisionsForStudent(raw: unknown): SubmissionRevision[] {
+  if (!Array.isArray(raw)) return [];
+  return (raw as SubmissionRevision[]).map((rev) => {
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars
+    const { attachmentStoragePath: _p, attachmentText: _t, grade, ...rest } = rev;
+    if (!grade || grade.released !== true) return rest;
+    return {
+      ...rest,
+      grade: {
+        score: grade.overrideScore ?? grade.score,
+        rubricScores: grade.rubricScores,
+        feedback: grade.feedback,
+        annotations: mapStudentAnnotations(grade.annotations),
+        gradedAt: grade.gradedAt,
+        released: true,
+        releasedAt: grade.releasedAt,
+      },
+    };
   });
 }
 
@@ -73,6 +106,8 @@ export function mapSubmissionRow(
         (row.draftAnswers as Record<string, unknown> | null) ?? undefined,
       draftSavedAt: row.draftSavedAt ? row.draftSavedAt.toISOString() : undefined,
       revisions: row.revisions as SubmissionRevision[],
+      revisionRequests: (row.revisionRequests as RevisionRequest[] | null) ?? [],
+      extraAttempts: row.extraAttempts ?? 0,
       score: row.score ?? undefined,
       overrideScore: row.overrideScore ?? undefined,
       overrideReason: row.overrideReason ?? undefined,
@@ -112,7 +147,9 @@ export function mapSubmissionRow(
     draftAnswers:
       (row.draftAnswers as Record<string, unknown> | null) ?? undefined,
     draftSavedAt: row.draftSavedAt ? row.draftSavedAt.toISOString() : undefined,
-    revisions: row.revisions as SubmissionRevision[],
+    revisions: sanitizeRevisionsForStudent(row.revisions),
+    revisionRequests: (row.revisionRequests as RevisionRequest[] | null) ?? [],
+    extraAttempts: row.extraAttempts ?? 0,
     score: isReleased ? (row.overrideScore ?? row.score ?? undefined) : undefined,
     rubricScores: isReleased
       ? ((row.rubricScores as Record<string, number> | null) ?? undefined)
@@ -146,6 +183,8 @@ export async function listSubmissionsForCourses(
 ): Promise<Submission[]> {
   if (courseIds.length === 0) return [];
   const db = getDb();
+  // Archived assignments (folded into another one) and their submissions are hidden everywhere.
+  const notInArchivedAssignment = sql`${submissions.assignmentId} NOT IN (SELECT id FROM assignments WHERE archived_at IS NOT NULL)`;
   const rows = options?.studentId
     ? await db
         .select()
@@ -153,10 +192,14 @@ export async function listSubmissionsForCourses(
         .where(
           and(
             inArray(submissions.courseId, courseIds),
-            eq(submissions.studentId, options.studentId)
+            eq(submissions.studentId, options.studentId),
+            notInArchivedAssignment
           )
         )
-    : await db.select().from(submissions).where(inArray(submissions.courseId, courseIds));
+    : await db
+        .select()
+        .from(submissions)
+        .where(and(inArray(submissions.courseId, courseIds), notInArchivedAssignment));
 
   const mask = Boolean(options?.studentId);
   if (!mask) {
@@ -226,11 +269,12 @@ export async function upsertStudentSubmissionDraft(params: {
       .for('update');
 
     const prevRevs = existing ? ((existing.revisions as SubmissionRevision[]) ?? []) : [];
-    if (prevRevs.length >= asg.allowedAttempts) {
+    const attemptLimit = asg.allowedAttempts + (existing?.extraAttempts ?? 0);
+    if (prevRevs.length >= attemptLimit) {
       const msg =
         asg.allowedAttempts <= 0
           ? 'Submissions are closed (0 attempts allowed).'
-          : `Maximum allowed attempts (${asg.allowedAttempts}) reached for this assignment.`;
+          : `Maximum allowed attempts (${attemptLimit}) reached for this assignment.`;
       throw Object.assign(new Error(msg), { status: 409, code: 'max_attempts_reached' });
     }
 
@@ -327,11 +371,12 @@ export async function upsertStudentSubmission(params: {
     // resubmit, including lecturer on-behalf submits). Therefore allowedAttempts <= 0 means
     // the assignment is closed to all new attempts in both branches.
     const prevRevs = existing ? ((existing.revisions as SubmissionRevision[]) ?? []) : [];
-    if (prevRevs.length >= asg.allowedAttempts) {
+    const attemptLimit = asg.allowedAttempts + (existing?.extraAttempts ?? 0);
+    if (prevRevs.length >= attemptLimit) {
       const msg =
         asg.allowedAttempts <= 0
           ? 'Submissions are closed (0 attempts allowed).'
-          : `Maximum allowed attempts (${asg.allowedAttempts}) reached for this assignment.`;
+          : `Maximum allowed attempts (${attemptLimit}) reached for this assignment.`;
       throw Object.assign(new Error(msg), { status: 409, code: 'max_attempts_reached' });
     }
 
@@ -356,8 +401,14 @@ export async function upsertStudentSubmission(params: {
         mode: params.mode,
         textResponse: params.textResponse,
         attachmentName: params.attachmentName,
+        ...(params.attachmentStoragePath !== undefined
+          ? { attachmentStoragePath: params.attachmentStoragePath }
+          : {}),
+        ...(params.attachmentText !== undefined ? { attachmentText: params.attachmentText } : {}),
+        ...(params.linkUrl !== undefined ? { linkUrl: params.linkUrl } : {}),
         audioDurationSec: params.audioDurationSec,
         ...(params.elementAnswers !== undefined ? { elementAnswers: params.elementAnswers } : {}),
+        source: 'student',
       };
 
       const hadPreviousGrade =
@@ -393,6 +444,44 @@ export async function upsertStudentSubmission(params: {
           ? null
           : existing.gradedAt;
 
+      // Keep the round being replaced complete: its file references and its full grade
+      // (including inline comments), so nothing is lost when the next revision comes in.
+      const archivedPrevRevs: SubmissionRevision[] = prevRevs.map((rev, idx) => {
+        if (idx !== prevRevs.length - 1) return rev;
+        const archived: SubmissionRevision = { ...rev };
+        if (archived.attachmentStoragePath === undefined && existing.attachmentStoragePath) {
+          archived.attachmentStoragePath = existing.attachmentStoragePath;
+        }
+        if (archived.attachmentText === undefined && existing.attachmentText) {
+          archived.attachmentText = existing.attachmentText;
+        }
+        if (archived.linkUrl === undefined && existing.linkUrl) archived.linkUrl = existing.linkUrl;
+        if (hadPreviousGrade && !archived.grade) {
+          const grade: RevisionGrade = {
+            score: existing.score ?? undefined,
+            overrideScore: existing.overrideScore ?? undefined,
+            overrideReason: existing.overrideReason ?? undefined,
+            rubricScores: (existing.rubricScores as Record<string, number> | null) ?? undefined,
+            feedback: existing.feedback ?? undefined,
+            annotations: (existing.annotations as TextAnnotation[]) ?? [],
+            gradedAt: existing.gradedAt ?? undefined,
+            released: Boolean(existing.released),
+            releasedAt: existing.releasedAt
+              ? existing.releasedAt.toISOString()
+              : (existing.releasedAtLabel ?? undefined),
+          };
+          archived.grade = grade;
+        }
+        return archived;
+      });
+      const nextRevisionNumber = prevRevs.length + 1;
+      const nextRevisionRequests = ((existing.revisionRequests as RevisionRequest[] | null) ?? []).map(
+        (r) =>
+          r.status === 'open'
+            ? { ...r, status: 'fulfilled' as const, fulfilledByRevision: nextRevisionNumber }
+            : r
+      );
+
       const [updated] = await tx
         .update(submissions)
         .set({
@@ -411,7 +500,8 @@ export async function upsertStudentSubmission(params: {
             params.elementAnswers !== undefined ? params.elementAnswers : null,
           draftAnswers: null,
           draftSavedAt: null,
-          revisions: [...prevRevs, nextRev],
+          revisions: [...archivedPrevRevs, nextRev],
+          revisionRequests: nextRevisionRequests,
           // G1 + H2: Resubmission clears previous score, feedback, draft annotations, and old AI draft
           score: resolvedScore,
           overrideScore: hadPreviousGrade ? null : existing.overrideScore,
@@ -966,5 +1056,110 @@ export async function markSubmissionFeedbackRead(
       .where(eq(submissions.id, submissionId))
       .returning();
     return updated ? mapSubmissionRow(updated, Boolean(options?.maskForStudent)) : null;
+  });
+}
+
+export async function requestSubmissionRevision(params: {
+  submissionId: string;
+  note: string;
+  dueAt?: string;
+  actor: { id: string; name: string; role: string };
+  now?: Date;
+}): Promise<Submission | null> {
+  const db = getDb();
+  const now = params.now ?? new Date();
+  return await db.transaction(async (tx) => {
+    const [existing] = await tx
+      .select()
+      .from(submissions)
+      .where(eq(submissions.id, params.submissionId))
+      .for('update');
+    if (!existing) return null;
+    const lecturerView = mapSubmissionRow(existing, false);
+    const check = canRequestRevision(lecturerView);
+    if (!check.ok) {
+      const message =
+        check.reason === 'already_open'
+          ? 'A revision request is already open for this submission.'
+          : check.reason === 'not_released'
+            ? 'Release the grade before requesting a revision, so the student can read the feedback.'
+            : 'Grade the submission before requesting a revision.';
+      throw Object.assign(new Error(message), { status: 409, code: `revision_${check.reason}` });
+    }
+    const request = buildRevisionRequest({
+      id: `rr-${now.getTime().toString(36)}-${Math.random().toString(36).slice(2, 7)}`,
+      now: now.toISOString(),
+      note: params.note,
+      dueAt: params.dueAt,
+      basedOnRevision: Math.max(1, ((existing.revisions as SubmissionRevision[]) ?? []).length),
+      requestedById: params.actor.id,
+      requestedByName: params.actor.name,
+    });
+    const next = applyRevisionRequest(lecturerView, request);
+    const [updated] = await tx
+      .update(submissions)
+      .set({ ...next, ...getSubmissionAdminStampFields(), updatedAt: now })
+      .where(eq(submissions.id, existing.id))
+      .returning();
+    await appendAudit(
+      {
+        category: 'grades',
+        actorId: params.actor.id,
+        actorName: params.actor.name,
+        actorRole: params.actor.role,
+        action: 'Requested Submission Revision',
+        target: `${existing.studentId} · ${existing.assignmentId}`,
+        targetId: existing.id,
+        courseId: existing.courseId,
+        details: `Revision ${request.basedOnRevision} -> ${request.basedOnRevision + 1}${params.dueAt ? ` by ${params.dueAt}` : ''}.`,
+      },
+      tx
+    );
+    return mapSubmissionRow(updated, false);
+  });
+}
+
+export async function cancelSubmissionRevisionRequest(params: {
+  submissionId: string;
+  requestId: string;
+  actor: { id: string; name: string; role: string };
+  now?: Date;
+}): Promise<Submission | null> {
+  const db = getDb();
+  const now = params.now ?? new Date();
+  return await db.transaction(async (tx) => {
+    const [existing] = await tx
+      .select()
+      .from(submissions)
+      .where(eq(submissions.id, params.submissionId))
+      .for('update');
+    if (!existing) return null;
+    const next = cancelRevisionRequestPure(mapSubmissionRow(existing, false), params.requestId);
+    if (!next) {
+      throw Object.assign(new Error('There is no open revision request with that id.'), {
+        status: 409,
+        code: 'revision_request_not_open',
+      });
+    }
+    const [updated] = await tx
+      .update(submissions)
+      .set({ ...next, ...getSubmissionAdminStampFields(), updatedAt: now })
+      .where(eq(submissions.id, existing.id))
+      .returning();
+    await appendAudit(
+      {
+        category: 'grades',
+        actorId: params.actor.id,
+        actorName: params.actor.name,
+        actorRole: params.actor.role,
+        action: 'Cancelled Submission Revision Request',
+        target: `${existing.studentId} · ${existing.assignmentId}`,
+        targetId: existing.id,
+        courseId: existing.courseId,
+        details: `Request ${params.requestId} cancelled.`,
+      },
+      tx
+    );
+    return mapSubmissionRow(updated, false);
   });
 }

@@ -1695,6 +1695,16 @@ export interface GradingApi {
     reason: string | undefined,
     requestId: string
   ): Promise<Result<{ submission: Submission; releaseRecord?: GradeReleaseRecord; alreadyUnreleased: boolean }>>;
+  requestRevision(
+    submissionId: string,
+    payload: { note: string; dueAt?: string },
+    requestId: string
+  ): Promise<Result<{ submission: Submission }>>;
+  cancelRevisionRequest(
+    submissionId: string,
+    revisionRequestId: string,
+    requestId: string
+  ): Promise<Result<{ submission: Submission }>>;
   releaseBatch(
     payload: {
       courseId?: string;

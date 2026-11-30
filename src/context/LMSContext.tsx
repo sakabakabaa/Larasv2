@@ -512,6 +512,16 @@ interface LMSContextValue {
     requestId?: string
   ) => Promise<Result<void>>;
   releaseSubmission: (submissionId: string, requestId?: string) => Promise<Result<void>>;
+  requestRevision: (
+    submissionId: string,
+    payload: { note: string; dueAt?: string },
+    requestId?: string
+  ) => Promise<Result<void>>;
+  cancelRevisionRequest: (
+    submissionId: string,
+    revisionRequestId: string,
+    requestId?: string
+  ) => Promise<Result<void>>;
   republishSubmission: (submissionId: string, requestId?: string) => Promise<Result<void>>;
   unreleaseSubmission: (
     submissionId: string,
@@ -3573,6 +3583,56 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [applyUpdatedSubmission, pushToast, refreshWorkspace, reportApiError]
   );
 
+  const requestRevision = useCallback(
+    async (
+      submissionId: string,
+      payload: { note: string; dueAt?: string },
+      requestId?: string
+    ): Promise<Result<void>> => {
+      try {
+        const data = unwrapResult(
+          await api.grading.requestRevision(submissionId, payload, requestId ?? generateRequestId())
+        );
+        applyUpdatedSubmission(data.submission);
+        pushToast(t('revision.toast.requested'), 'success');
+        return { ok: true, data: undefined };
+      } catch (err) {
+        const apiErr = reportApiError(err);
+        void refreshWorkspace();
+        pushToast(formatApiErrorForToast(apiErr, t('revision.toast.requestFailed')), 'error');
+        return { ok: false, error: apiErr };
+      }
+    },
+    [applyUpdatedSubmission, pushToast, refreshWorkspace, reportApiError, t]
+  );
+
+  const cancelRevisionRequest = useCallback(
+    async (
+      submissionId: string,
+      revisionRequestId: string,
+      requestId?: string
+    ): Promise<Result<void>> => {
+      try {
+        const data = unwrapResult(
+          await api.grading.cancelRevisionRequest(
+            submissionId,
+            revisionRequestId,
+            requestId ?? generateRequestId()
+          )
+        );
+        applyUpdatedSubmission(data.submission);
+        pushToast(t('revision.toast.cancelled'), 'success');
+        return { ok: true, data: undefined };
+      } catch (err) {
+        const apiErr = reportApiError(err);
+        void refreshWorkspace();
+        pushToast(formatApiErrorForToast(apiErr, t('revision.toast.cancelFailed')), 'error');
+        return { ok: false, error: apiErr };
+      }
+    },
+    [applyUpdatedSubmission, pushToast, refreshWorkspace, reportApiError, t]
+  );
+
   const releaseSubmission = useCallback(
     async (submissionId: string, requestId?: string): Promise<Result<void>> => {
       try {
@@ -4775,6 +4835,8 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     submitAssignment,
     applyUpdatedSubmission,
     gradeSubmission,
+    requestRevision,
+    cancelRevisionRequest,
     releaseSubmission,
     republishSubmission,
     unreleaseSubmission,

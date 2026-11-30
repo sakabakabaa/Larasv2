@@ -51,6 +51,13 @@ import { BatchPreGradeModal } from './grading/BatchPreGradeModal';
 import { GradingContextMatrixEditor } from './grading/GradingContextMatrixEditor';
 import { PerfectScoreBanner } from './notifications/PerfectScoreBanner';
 import { isPerfectScoreAchievement } from '../shared/notifications';
+import { RevisionRoundCard } from './revision/RevisionRoundCard';
+import {
+  effectiveAttemptLimit,
+  getFinalGrade,
+  getOpenRevisionRequest,
+  listRevisionRounds,
+} from '../shared/submissionRevisions';
 
 /** Revision modes are stored enum values; the UI shows translated labels for them. */
 const SUBMISSION_MODE_KEY: Record<string, TKey> = {
@@ -346,7 +353,10 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
     submission?.status === 'graded' && submission.released && effScore !== undefined
   );
   const revisionsUsed = submission?.revisions.length ?? 0;
-  const attemptsLeft = Math.max(0, assignment.allowedAttempts - revisionsUsed);
+  const attemptsLeft = Math.max(
+    0,
+    effectiveAttemptLimit(assignment.allowedAttempts, submission?.extraAttempts) - revisionsUsed
+  );
 
   const requiredEntries = getRequiredInteractiveElements(assignment.elements);
   const progress = countInteractiveProgress(assignment.elements, elementAnswers);
@@ -775,6 +785,62 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
     </div>
   );
 
+  const openRevisionRequest = submission ? getOpenRevisionRequest(submission) : undefined;
+
+  const renderRevisionBanner = () => {
+    if (role !== 'mahasiswa' || !submission) return null;
+    if (openRevisionRequest) {
+      return (
+        <section
+          role="status"
+          className="mb-6 rounded-xl border border-[var(--semantic-warning)] bg-[var(--semantic-warning-tint)] p-4 space-y-1.5"
+        >
+          <p className="text-sm font-semibold text-[var(--text-ink)]">{t('revision.student.banner.title')}</p>
+          <p className="text-sm text-[var(--text-ink-2)] whitespace-pre-wrap">{openRevisionRequest.note}</p>
+          <p className="text-xs text-[var(--text-ink-3)]">
+            {t('revision.student.banner.attempt')}
+            {openRevisionRequest.dueAt
+              ? ` · ${t('revision.open.due', { date: new Date(openRevisionRequest.dueAt).toLocaleDateString() })}`
+              : ''}
+          </p>
+        </section>
+      );
+    }
+    const rounds = listRevisionRounds(submission);
+    const latest = rounds[rounds.length - 1];
+    if (rounds.length > 1 && latest && !latest.graded) {
+      return (
+        <section role="status" className="mb-6 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] p-4">
+          <p className="text-sm text-[var(--text-ink-2)]">{t('revision.student.sent')}</p>
+        </section>
+      );
+    }
+    return null;
+  };
+
+  const renderEarlierRounds = () => {
+    if (!submission || submission.revisions.length < 2) return null;
+    const rounds = listRevisionRounds(submission).filter((r) => !r.isLatest && r.released);
+    if (rounds.length === 0) return null;
+    const final = getFinalGrade(submission);
+    return (
+      <div className="pt-3 space-y-2">
+        {rounds
+          .slice()
+          .reverse()
+          .map((round) => (
+            <RevisionRoundCard
+              key={round.version}
+              round={round}
+              isFinal={Boolean(final) && final!.revision === round.version}
+              provisional={Boolean(final?.provisional)}
+              defaultOpen={Boolean(final?.provisional)}
+            />
+          ))}
+      </div>
+    );
+  };
+
   const renderRevisionHistory = () => {
     if (!submission || submission.revisions.length === 0) return null;
     return (
@@ -820,6 +886,7 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
             );
           })}
         </div>
+        {renderEarlierRounds()}
       </div>
     );
   };
@@ -1337,6 +1404,7 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
       ) : (
         /* PLAIN ASSIGNMENT: ORIGINAL TWO-COLUMN LAYOUT (UNCHANGED) */
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          <div className="lg:col-span-12 empty:hidden">{renderRevisionBanner()}</div>
           {/* Left: Brief, Instructions, Rubric */}
           <div className="lg:col-span-7 space-y-5">
             {renderBriefSection()}

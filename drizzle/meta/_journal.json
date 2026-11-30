@@ -204,6 +204,13 @@
       "when": 1796030500000,
       "tag": "0028_ensure_course_sections",
       "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "7",
+      "when": 1796030600000,
+      "tag": "0029_submission_revisions",
+      "breakpoints": true
     }
   ]
 }

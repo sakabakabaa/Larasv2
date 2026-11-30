@@ -27,6 +27,7 @@ import { percentToLetter } from '../../utils/formatters';
 import { useT } from '../../i18n';
 import { AiDraftReviewPanel } from './AiDraftReviewPanel';
 import { GradeHistoryPanel } from './GradeHistoryPanel';
+import { RevisionPanel } from '../revision/RevisionPanel';
 import {
   AnimatedAccordion,
   AnimatedProgressBar,
@@ -569,7 +570,10 @@ export const GradingInspector: React.FC<GradingInspectorProps> = ({
         )}
 
         {activeTab === 'history' && (
-          <GradeHistoryPanel submissionId={submission.id} refreshKey={historyRefreshKey} />
+          <div className="space-y-5">
+            <RevisionPanel submission={submission} assignment={assignment} />
+            <GradeHistoryPanel submissionId={submission.id} refreshKey={historyRefreshKey} />
+          </div>
         )}
       </div>
 

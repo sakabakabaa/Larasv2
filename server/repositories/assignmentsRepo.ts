@@ -1,4 +1,4 @@
-import { desc, eq, inArray } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNull } from 'drizzle-orm';
 import { getDb } from '../db/client.ts';
 import { assignmentReminders, assignments } from '../db/schema.ts';
 import type {
@@ -68,7 +68,7 @@ export async function listAssignmentsForCourses(
   const rows = await db
     .select()
     .from(assignments)
-    .where(inArray(assignments.courseId, courseIds))
+    .where(and(inArray(assignments.courseId, courseIds), isNull(assignments.archivedAt)))
     .orderBy(desc(assignments.createdAt));
   return rows.map((row) => mapAssignmentRow(row, options));
 }

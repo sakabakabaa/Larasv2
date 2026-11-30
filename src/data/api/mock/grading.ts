@@ -1,3 +1,9 @@
+import {
+  applyRevisionRequest,
+  buildRevisionRequest,
+  canRequestRevision,
+  cancelRevisionRequest as cancelRevisionRequestPure,
+} from '../../../shared/submissionRevisions';
 import { GradeReleaseRecord } from '../../../types/lms';
 import { ApiError, GradingApi, paginateArray } from '../types';
 import { MockStore } from './state';
@@ -205,6 +211,48 @@ export function createMockGradingApi(store: MockStore): GradingApi {
         };
         store.workspace.releaseHistory = [releaseRecord, ...store.workspace.releaseHistory];
         return { submission: sub, releaseRecord, alreadyReleased: false };
+      });
+    },
+    requestRevision(submissionId, payload, requestId) {
+      return store.runMutation('grading.requestRevision', requestId, () => {
+        const sub = store.workspace.submissions.find((s) => s.id === submissionId);
+        if (!sub) throw new ApiError({ code: 'NOT_FOUND', status: 404, message: 'Submission not found.' });
+        const check = canRequestRevision(sub);
+        if (!check.ok) {
+          throw new ApiError({
+            code: 'CONFLICT',
+            status: 409,
+            message:
+              check.reason === 'already_open'
+                ? 'A revision request is already open for this submission.'
+                : check.reason === 'not_released'
+                  ? 'Release the grade before requesting a revision, so the student can read the feedback.'
+                  : 'Grade the submission before requesting a revision.',
+          });
+        }
+        const request = buildRevisionRequest({
+          id: `rr-${Date.now().toString(36)}`,
+          now: new Date().toISOString(),
+          note: payload.note,
+          dueAt: payload.dueAt,
+          basedOnRevision: Math.max(1, sub.revisions.length),
+          requestedById: store.currentUser?.id,
+          requestedByName: store.currentUser?.name,
+        });
+        Object.assign(sub, applyRevisionRequest(sub, request));
+        return { submission: sub };
+      });
+    },
+    cancelRevisionRequest(submissionId, revisionRequestId, requestId) {
+      return store.runMutation('grading.cancelRevisionRequest', requestId, () => {
+        const sub = store.workspace.submissions.find((s) => s.id === submissionId);
+        if (!sub) throw new ApiError({ code: 'NOT_FOUND', status: 404, message: 'Submission not found.' });
+        const next = cancelRevisionRequestPure(sub, revisionRequestId);
+        if (!next) {
+          throw new ApiError({ code: 'CONFLICT', status: 409, message: 'There is no open revision request with that id.' });
+        }
+        Object.assign(sub, next);
+        return { submission: sub };
       });
     },
     unreleaseSubmission(submissionId, reason, requestId) {

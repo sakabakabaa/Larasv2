@@ -2,6 +2,7 @@ import React from 'react';
 import { useT } from '../../i18n';
 import type { AssignmentParticipantRow } from '../../shared/gradingRules';
 import { hasPendingAiSuggestion } from '../../shared/batchPreGrading';
+import { getOpenRevisionRequest } from '../../shared/submissionRevisions';
 
 type RowState = 'notSubmitted' | 'published' | 'draft' | 'aiSuggested' | 'needsReview' | 'needsGrading';
 
@@ -63,6 +64,10 @@ export const ParticipantRailRow: React.FC<ParticipantRailRowProps> = ({
   // Rare extras are folded into the status line as plain text, not extra badges.
   const extras: string[] = [];
   if (row.isLate) extras.push(t('gradingQueue.filter.late'));
+  if (sub && getOpenRevisionRequest(sub)) extras.push(t('revision.queue.requested'));
+  else if (sub && sub.revisions.length > 1 && state === 'needsGrading') {
+    extras.push(t('revision.queue.received'));
+  }
   if (!isMissing && stale) extras.push(t('gradingQueue.staleDraftTitle'));
   else if (!isMissing && pendingAiCount > 0) {
     extras.push(t('gradingInspector.pendingAi', { count: pendingAiCount }));

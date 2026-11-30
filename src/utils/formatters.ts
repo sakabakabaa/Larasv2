@@ -1,3 +1,4 @@
+import { getFinalGrade } from '../shared/submissionRevisions';
 import { Assignment, Submission } from '../types/lms';
 import { api } from '../data/api';
 import { formatDate, formatDateTime, formatNumber, formatTime } from '../i18n/core';
@@ -45,7 +46,10 @@ export interface StatusDisplay {
 
 export function getEffectiveScore(submission?: Submission): number | undefined {
   if (!submission) return undefined;
-  return submission.overrideScore !== undefined ? submission.overrideScore : submission.score;
+  const own = submission.overrideScore !== undefined ? submission.overrideScore : submission.score;
+  if (own !== undefined) return own;
+  // A later revision is waiting to be graded: the previous graded round still counts (provisional).
+  return getFinalGrade(submission)?.score;
 }
 
 export function getStudentAssignmentStatus(

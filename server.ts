@@ -197,6 +197,7 @@ import {
   validateNumericScore,
   validateStringField,
 } from './src/shared/gradingRules.ts';
+import { MAX_REVISION_NOTE_LENGTH } from './src/shared/submissionRevisions.ts';
 import type {
   AcademicCalendarEventCategory,
   AcademicExamKind,
@@ -4741,6 +4742,71 @@ app.post('/api/submissions/:submissionId/release', requireAuth, requireDosen, as
     if (!result) return res.status(404).json({ error: 'Submission not found.' });
 
     res.json(result);
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Revision rounds: a lecturer asks for a revision after a grade was released (one extra attempt each).
+app.post('/api/submissions/:submissionId/request-revision', requireAuth, requireDosen, async (req: AuthedRequest, res, next) => {
+  try {
+    const lecturer = req.authUser!;
+    const submissionId = String(req.params.submissionId);
+    const existing = await submissionsRepo.findSubmissionById(submissionId);
+    if (!existing) return res.status(404).json({ error: 'Submission not found.' });
+
+    const check = await assertLecturerOwnsCourse(lecturer, existing.courseId);
+    if (!check.ok) return res.status(check.status).json({ error: check.error });
+
+    if (!isPlainObject(req.body)) {
+      return res.status(400).json({ error: 'Request body must be a JSON object.' });
+    }
+    const { note, dueAt } = req.body as { note?: unknown; dueAt?: unknown };
+    const noteCheck = validateStringField(note, 'note', {
+      required: true,
+      minLen: 1,
+      maxLen: MAX_REVISION_NOTE_LENGTH,
+      trim: true,
+    });
+    if (!noteCheck.ok) return res.status(400).json({ error: noteCheck.error });
+    let dueAtValue: string | undefined;
+    if (dueAt !== undefined && dueAt !== null && dueAt !== '') {
+      if (typeof dueAt !== 'string' || Number.isNaN(Date.parse(dueAt))) {
+        return res.status(400).json({ error: 'dueAt must be a valid date.' });
+      }
+      dueAtValue = new Date(dueAt).toISOString();
+    }
+
+    const submission = await submissionsRepo.requestSubmissionRevision({
+      submissionId,
+      note: noteCheck.value ?? '',
+      dueAt: dueAtValue,
+      actor: { id: lecturer.id, name: lecturer.name, role: lecturer.role },
+    });
+    if (!submission) return res.status(404).json({ error: 'Submission not found.' });
+    res.json({ submission });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.post('/api/submissions/:submissionId/revision-requests/:requestId/cancel', requireAuth, requireDosen, async (req: AuthedRequest, res, next) => {
+  try {
+    const lecturer = req.authUser!;
+    const submissionId = String(req.params.submissionId);
+    const existing = await submissionsRepo.findSubmissionById(submissionId);
+    if (!existing) return res.status(404).json({ error: 'Submission not found.' });
+
+    const check = await assertLecturerOwnsCourse(lecturer, existing.courseId);
+    if (!check.ok) return res.status(check.status).json({ error: check.error });
+
+    const submission = await submissionsRepo.cancelSubmissionRevisionRequest({
+      submissionId,
+      requestId: String(req.params.requestId),
+      actor: { id: lecturer.id, name: lecturer.name, role: lecturer.role },
+    });
+    if (!submission) return res.status(404).json({ error: 'Submission not found.' });
+    res.json({ submission });
   } catch (err) {
     next(err);
   }

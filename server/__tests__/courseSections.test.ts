@@ -615,19 +615,21 @@ test('migration 0027 applies on a populated database and existing enrollments ke
   const journal = JSON.parse(fs.readFileSync(path.resolve('drizzle/meta/_journal.json'), 'utf8')) as {
     entries: { idx: number; tag: string }[];
   };
-  const last = journal.entries[journal.entries.length - 1];
-  assert.ok(last.tag.startsWith('0027_'), `latest migration should be 0027, got ${last.tag}`);
+  const at0027 = journal.entries.findIndex((e) => e.tag.startsWith('0027_'));
+  assert.ok(at0027 >= 0, 'migration 0027 must exist in the journal');
+  // Everything before 0027; later migrations are applied together with 0027 below.
+  const before0027 = journal.entries.slice(0, at0027);
 
-  // Build a copy of the drizzle folder WITHOUT 0027, migrate, populate, then apply the real folder.
+  // Build a copy of the drizzle folder WITHOUT 0027 and later ones, migrate, populate, then apply the real folder.
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'larasv2-mig-'));
   try {
     fs.mkdirSync(path.join(tmp, 'meta'));
-    for (const e of journal.entries.slice(0, -1)) {
+    for (const e of before0027) {
       fs.copyFileSync(path.resolve('drizzle', `${e.tag}.sql`), path.join(tmp, `${e.tag}.sql`));
     }
     fs.writeFileSync(
       path.join(tmp, 'meta', '_journal.json'),
-      JSON.stringify({ ...journal, entries: journal.entries.slice(0, -1) })
+      JSON.stringify({ ...journal, entries: before0027 })
     );
 
     const pg = new PGlite();
