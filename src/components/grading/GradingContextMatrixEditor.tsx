@@ -162,31 +162,36 @@ export const GradingContextMatrixEditor: React.FC<GradingContextMatrixEditorProp
     height: 0,
   });
 
-  const hydratePayload = useCallback(
-    (data: ContextMatrixPayload) => {
-      setPayload(data);
-      setLinks(data.links);
-      setRules(data.rules);
-      setLecturerNotes(data.matrix.lecturerNotes);
-      setThresholdOverride(data.matrix.confidenceThresholdOverride);
-      setDirty(false);
-      if (!selectedCriterionId && assignment.rubric[0]) {
-        setSelectedCriterionId(assignment.rubric[0].id);
-      }
-    },
-    [assignment.rubric, selectedCriterionId]
-  );
+  // Refs keep the loader independent of values that change while the lecturer works. If the loader
+  // depended on selectedCriterionId (set on every drop or click) or on pushToast, each selection would
+  // re-run the fetch and overwrite the unsaved links with the server copy, so dragged links vanished.
+  const rubricRef = useRef(assignment.rubric);
+  rubricRef.current = assignment.rubric;
+  const pushToastRef = useRef(pushToast);
+  pushToastRef.current = pushToast;
 
+  const hydratePayload = useCallback((data: ContextMatrixPayload) => {
+    setPayload(data);
+    setLinks(data.links);
+    setRules(data.rules);
+    setLecturerNotes(data.matrix.lecturerNotes);
+    setThresholdOverride(data.matrix.confidenceThresholdOverride);
+    setDirty(false);
+    setSelectedCriterionId((prev) => prev || rubricRef.current[0]?.id || '');
+  }, []);
+
+  const courseId = course.id;
+  const assignmentId = assignment.id;
   const fetchMatrix = useCallback(async () => {
     setLoading(true);
-    const res = await api.gradingContextMatrix.get(course.id, assignment.id);
+    const res = await api.gradingContextMatrix.get(courseId, assignmentId);
     setLoading(false);
     if (!res.ok) {
-      pushToast(res.error.message, 'error');
+      pushToastRef.current(res.error.message, 'error');
       return;
     }
     hydratePayload(res.data);
-  }, [course.id, assignment.id, pushToast, hydratePayload]);
+  }, [courseId, assignmentId, hydratePayload]);
 
   useEffect(() => {
     void fetchMatrix();
@@ -423,7 +428,14 @@ export const GradingContextMatrixEditor: React.FC<GradingContextMatrixEditorProp
       const sRect = srcEl.getBoundingClientRect();
       const cRect = critEl.getBoundingClientRect();
       const x1 = sRect.right - containerRect.left;
-      const y1 = sRect.top + sRect.height / 2 - containerRect.top;
+      // Sources live in a scrollable list; when one is scrolled out of view, pin the line to the list edge
+      // instead of drawing it into empty space.
+      const listRect = srcEl.parentElement?.getBoundingClientRect();
+      const rawY1 = sRect.top + sRect.height / 2;
+      const clampedY1 = listRect
+        ? Math.min(Math.max(rawY1, listRect.top + 6), listRect.bottom - 6)
+        : rawY1;
+      const y1 = clampedY1 - containerRect.top;
       const x2 = cRect.left - containerRect.left;
       const y2 = cRect.top + cRect.height / 2 - containerRect.top;
       const dx = Math.max(40, Math.abs(x2 - x1) * 0.45);
@@ -1091,7 +1103,10 @@ export const GradingContextMatrixEditor: React.FC<GradingContextMatrixEditorProp
                     )}
 
                     {/* Source Items */}
-                    <div className="space-y-1.5 max-h-52 overflow-y-auto pr-0.5">
+                    <div
+                      className="space-y-1.5 max-h-52 overflow-y-auto pr-0.5"
+                      onScroll={recomputeEdgePaths}
+                    >
                       {items.length === 0 ? (
                         <div className="text-[11px] text-[var(--text-muted)] py-1">—</div>
                       ) : (
