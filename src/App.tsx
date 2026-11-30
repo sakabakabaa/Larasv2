@@ -435,6 +435,7 @@ const AppShell: React.FC = () => {
                   initialCourseId={route.courseId}
                   initialSectionId={route.sectionId}
                   initialTab={route.tab}
+                  initialExpanded={route.expanded}
                 />
               </DesktopOnlyGate>
             ) : (

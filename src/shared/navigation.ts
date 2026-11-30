@@ -51,6 +51,7 @@ export type ActiveRoute =
       courseId?: string;
       sectionId?: string;
       tab?: PenilaianRouteTab;
+      expanded?: boolean;
     }
   | {
       view: 'assignment';
@@ -892,12 +893,20 @@ export function resolvePathDeepLink(
       rawTab === 'komponen' || rawTab === 'analitik' || rawTab === 'nilai'
         ? rawTab
         : undefined;
+    const rawExpanded = params.get('expanded');
+    const expanded: boolean | undefined =
+      rawExpanded === '1' || rawExpanded === 'true'
+        ? true
+        : rawExpanded === '0' || rawExpanded === 'false'
+        ? false
+        : undefined;
     return resolveRouteRedirect(
       {
         view: 'penilaian',
         ...(courseId ? { courseId } : {}),
         ...(sectionId ? { sectionId } : {}),
         ...(tab ? { tab } : {}),
+        ...(expanded !== undefined ? { expanded } : {}),
       },
       role
     );

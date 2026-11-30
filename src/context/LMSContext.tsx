@@ -251,7 +251,7 @@ interface LMSContextValue {
 
   // Navigation & Search
   route: ActiveRoute;
-  navigate: (route: LegacyRoute, opts?: { replace?: boolean }) => void;
+  navigate: (route: LegacyRoute, opts?: { replace?: boolean; preserveScroll?: boolean }) => void;
   goBack: (fallback: LegacyRoute) => void;
   canGoBack: boolean;
   previousRoute: ActiveRoute | undefined;
@@ -1674,7 +1674,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   );
 
   const commitNavigation = useCallback(
-    (next: LegacyRoute, opts?: { replace?: boolean }) => {
+    (next: LegacyRoute, opts?: { replace?: boolean; preserveScroll?: boolean }) => {
       clearPendingInAppBack();
       bypassGuardOnceRef.current = false;
 
@@ -1723,7 +1723,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (resolved.route.view === 'course' && role === 'mahasiswa') {
         void markCourseAnnouncementsRead(resolved.route.courseId);
       }
-      if (typeof window !== 'undefined') {
+      if (typeof window !== 'undefined' && !opts?.preserveScroll) {
         window.scrollTo({ top: 0, behavior: 'auto' });
       }
     },
@@ -1806,7 +1806,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   );
 
   const navigate = useCallback(
-    (next: LegacyRoute, opts?: { replace?: boolean }) => {
+    (next: LegacyRoute, opts?: { replace?: boolean; preserveScroll?: boolean }) => {
       const resolved = resolveRouteRedirect(next, role);
       const currentEntry = getCurrentEntry(historyStackRef.current);
       const leavingDirtyView =

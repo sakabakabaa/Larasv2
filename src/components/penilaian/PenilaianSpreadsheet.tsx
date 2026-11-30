@@ -1,4 +1,12 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, {
+  forwardRef,
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import {
   ArrowDown,
   ArrowUp,
@@ -13,6 +21,7 @@ import {
   GripVertical,
   Lock,
   Maximize2,
+  Minimize2,
   MoreVertical,
   PenLine,
   Pin,
@@ -66,6 +75,15 @@ export type PenilaianSortKey =
   | 'final_asc'
   | 'nim_asc';
 
+export interface PenilaianSpreadsheetHandle {
+  /** True when an inline cell editor or internal popover/menu is open. */
+  hasActiveEditorOrPopover: () => boolean;
+  /** Closes any open spreadsheet popover/menu; returns true if something was closed. */
+  closeActivePopover: () => boolean;
+  /** Moves focus to the active/first grid cell unless a cell editor is already open. */
+  focusGridCell: () => void;
+}
+
 export interface PenilaianSpreadsheetProps {
   course: Course;
   lecturerId: string;
@@ -74,6 +92,9 @@ export interface PenilaianSpreadsheetProps {
   sections: readonly ClassSection[];
   overridesByStudentId: ReadonlyMap<string, FinalGradeOverrideRecord>;
   isGradesLocked: boolean;
+  isExpanded?: boolean;
+  onToggleExpanded?: () => void;
+  expandButtonRef?: React.RefObject<HTMLButtonElement | null>;
   onRequestUnlock: () => void;
   onCommitManualScore: (
     col: ResolvedGradebookColumn,
@@ -101,23 +122,32 @@ const STATUS_BADGE_CLASSES: Record<StudentGradeStatus, string> = {
 
 const RESULT_TOTAL_WIDTH = RESULT_FINAL_WIDTH + RESULT_GRADE_WIDTH + RESULT_STATUS_WIDTH;
 
-export const PenilaianSpreadsheet: React.FC<PenilaianSpreadsheetProps> = ({
-  course,
-  lecturerId,
-  rows,
-  columns,
-  sections,
-  overridesByStudentId,
-  isGradesLocked,
-  onRequestUnlock,
-  onCommitManualScore,
-  onSelectStudentRow,
-  onEditColumn,
-  onFillFromAssignment,
-  onRequestClearColumn,
-  onRequestDeleteColumn,
-  onOpenAssignment,
-}) => {
+export const PenilaianSpreadsheet = forwardRef<
+  PenilaianSpreadsheetHandle,
+  PenilaianSpreadsheetProps
+>(function PenilaianSpreadsheet(
+  {
+    course,
+    lecturerId,
+    rows,
+    columns,
+    sections,
+    overridesByStudentId,
+    isGradesLocked,
+    isExpanded = false,
+    onToggleExpanded,
+    expandButtonRef,
+    onRequestUnlock,
+    onCommitManualScore,
+    onSelectStudentRow,
+    onEditColumn,
+    onFillFromAssignment,
+    onRequestClearColumn,
+    onRequestDeleteColumn,
+    onOpenAssignment,
+  },
+  ref
+) {
   const t = useT();
 
   // Persisted layout prefs per lecturer + course
@@ -750,6 +780,84 @@ export const PenilaianSpreadsheet: React.FC<PenilaianSpreadsheetProps> = ({
     }
   }, [focusedCell, editingCell]);
 
+  // Grid-level shortcut: press F while grid has focus to toggle Expand mode
+  const handleGridContainerKeyDown = useCallback(
+    (e: React.KeyboardEvent) => {
+      if (editingCell) return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      if (
+        (e.key === 'f' || e.key === 'F') &&
+        !e.ctrlKey &&
+        !e.metaKey &&
+        !e.altKey &&
+        onToggleExpanded
+      ) {
+        e.preventDefault();
+        onToggleExpanded();
+      }
+    },
+    [editingCell, onToggleExpanded]
+  );
+
+  // Imperative handle so PenilaianWorkspace coordinates Esc precedence and focus transfer cleanly
+  useImperativeHandle(
+    ref,
+    () => ({
+      hasActiveEditorOrPopover: () =>
+        Boolean(
+          editingCell ||
+            columnsPopoverOpen ||
+            openHeaderMenuColId ||
+            openSummaryMenu ||
+            jumpOpen
+        ),
+      closeActivePopover: () => {
+        if (columnsPopoverOpen || openHeaderMenuColId || openSummaryMenu || jumpOpen) {
+          setColumnsPopoverOpen(false);
+          setOpenHeaderMenuColId(null);
+          setOpenSummaryMenu(false);
+          setJumpOpen(false);
+          return true;
+        }
+        return false;
+      },
+      focusGridCell: () => {
+        // Never discard an active inline cell edit when entering focus mode
+        if (editingCell) return;
+        const target = focusedCell ?? (processedRows.length > 0 && displayColumns.length > 0 ? { rowIdx: 0, colIdx: 0 } : null);
+        if (target) {
+          setFocusedCell(target);
+          const selector = `[data-grid-cell="${target.rowIdx}:${target.colIdx}"]`;
+          const el = scrollContainerRef.current?.querySelector<HTMLElement>(selector);
+          if (el) {
+            el.focus({ preventScroll: true });
+            return;
+          }
+        }
+        scrollContainerRef.current?.focus({ preventScroll: true });
+      },
+    }),
+    [
+      editingCell,
+      columnsPopoverOpen,
+      openHeaderMenuColId,
+      openSummaryMenu,
+      jumpOpen,
+      focusedCell,
+      processedRows.length,
+      displayColumns.length,
+    ]
+  );
+
   const sourceIcon = (col: ResolvedGradebookColumn) => {
     if (col.sourceType === 'assignment') {
       return <BookOpen className="w-3 h-3 text-[var(--brand-text)] shrink-0" />;
@@ -796,9 +904,21 @@ export const PenilaianSpreadsheet: React.FC<PenilaianSpreadsheetProps> = ({
   const hasFilters = Boolean(searchQuery.trim()) || statusFilter !== 'all';
 
   return (
-    <div className="space-y-2.5">
+    <div
+      className={
+        isExpanded
+          ? 'flex-1 min-h-0 flex flex-col gap-2 px-3 pt-2.5 pb-3'
+          : 'space-y-2.5'
+      }
+    >
       {/* Toolbar */}
-      <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3 space-y-2.5">
+      <div
+        className={
+          isExpanded
+            ? 'shrink-0 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-2'
+            : 'rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3 space-y-2.5'
+        }
+      >
         <div className="flex flex-wrap items-center justify-between gap-2.5">
           {/* Search + Status chips */}
           <div className="flex flex-wrap items-center gap-2 flex-1 min-w-[260px]">
@@ -1030,6 +1150,37 @@ export const PenilaianSpreadsheet: React.FC<PenilaianSpreadsheetProps> = ({
                 </div>
               )}
             </div>
+
+            {/* Expand / Exit full view toggle button */}
+            {onToggleExpanded && (
+              <button
+                ref={expandButtonRef}
+                type="button"
+                onClick={onToggleExpanded}
+                aria-label={
+                  isExpanded
+                    ? t('penilaian.toolbar.exitExpandBtn')
+                    : t('penilaian.toolbar.expandBtn')
+                }
+                aria-pressed={isExpanded}
+                title={
+                  isExpanded
+                    ? t('penilaian.toolbar.exitExpandBtn')
+                    : t('penilaian.toolbar.expandBtn')
+                }
+                className={`inline-flex items-center justify-center w-8 h-8 rounded-lg border transition-colors ${
+                  isExpanded
+                    ? 'border-[var(--brand-action)]/45 bg-[var(--brand-tint)] text-[var(--brand-text)] hover:bg-[var(--brand-tint-soft)]'
+                    : 'border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-[var(--text-ink-2)] hover:text-[var(--text-ink)] hover:border-[var(--border-strong)]'
+                }`}
+              >
+                {isExpanded ? (
+                  <Minimize2 className="w-3.5 h-3.5" aria-hidden="true" />
+                ) : (
+                  <Maximize2 className="w-3.5 h-3.5" aria-hidden="true" />
+                )}
+              </button>
+            )}
           </div>
         </div>
       </div>
@@ -1037,7 +1188,9 @@ export const PenilaianSpreadsheet: React.FC<PenilaianSpreadsheetProps> = ({
       {/* Viewport-Bounded 2D-Virtualized Grid Frame */}
       <div
         ref={frameRef}
-        className="relative rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] overflow-hidden flex flex-col"
+        className={`relative rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] overflow-hidden flex flex-col ${
+          isExpanded ? 'flex-1 min-h-0' : ''
+        }`}
       >
         {/* Top mirror horizontal scrollbar (always synchronized with grid) */}
         <div
@@ -1089,11 +1242,17 @@ export const PenilaianSpreadsheet: React.FC<PenilaianSpreadsheetProps> = ({
           ref={scrollContainerRef}
           onScroll={handleMainScroll}
           onWheel={handleGridWheel}
+          onKeyDown={handleGridContainerKeyDown}
+          tabIndex={-1}
           role="grid"
           aria-rowcount={processedRows.length + 1}
           aria-colcount={displayColumns.length + 4}
           aria-label={t('penilaian.grid.caption', { course: `${course.code} ${course.title}` })}
-          className="relative overflow-auto max-h-[calc(100vh-340px)] min-h-[340px]"
+          className={
+            isExpanded
+              ? 'relative flex-1 min-h-0 overflow-auto focus:outline-none'
+              : 'relative overflow-auto max-h-[calc(100vh-340px)] min-h-[340px] focus:outline-none'
+          }
           style={{ scrollbarGutter: 'stable' }}
         >
           <span className="sr-only">
@@ -1819,7 +1978,11 @@ export const PenilaianSpreadsheet: React.FC<PenilaianSpreadsheetProps> = ({
         </div>
 
         {/* Subtle keyboard & horizontal scroll hint footer */}
-        <div className="px-3.5 py-2 border-t border-[var(--border-subtle)] bg-[var(--bg-surface-2)]/60 flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--text-ink-3)]">
+        <div
+          className={`shrink-0 px-3.5 border-t border-[var(--border-subtle)] bg-[var(--bg-surface-2)]/60 flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--text-ink-3)] ${
+            isExpanded ? 'py-1.5' : 'py-2'
+          }`}
+        >
           <span>{t('penilaian.grid.footerHint')}</span>
           <span className="inline-flex items-center gap-1 font-mono tabular-nums">
             <Check className="w-3 h-3 text-[var(--semantic-success)]" />
@@ -1829,4 +1992,4 @@ export const PenilaianSpreadsheet: React.FC<PenilaianSpreadsheetProps> = ({
       </div>
     </div>
   );
-};
+});

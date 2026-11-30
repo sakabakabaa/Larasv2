@@ -4665,6 +4665,12 @@ export const en = {
   'penilaian.toolbar.onlyNeedsGrading': 'Only columns that need grading',
   'penilaian.toolbar.showAllColumns': 'Show all',
   'penilaian.toolbar.dragToReorder': 'Drag to reorder',
+  'penilaian.toolbar.expandBtn': 'Expand table (F)',
+  'penilaian.toolbar.exitExpandBtn': 'Exit full view (Esc)',
+  'penilaian.expand.dialogAria': 'Grade table full view for {course}, {classScope}',
+  'penilaian.expand.exitLabel': 'Exit',
+  'penilaian.expand.kpiSummary': '{count} students · avg {avg} · highest {highest} · lowest {lowest} · {incomplete} incomplete',
+  'penilaian.expand.moreActionsAria': 'Grade book actions',
 
   'penilaian.grid.caption': 'Student grade table for {course}. Use arrow keys to navigate cells, Enter to edit manual scores, and Alt with Left or Right arrow to resize columns.',
   'penilaian.grid.colStudent': 'Student',

@@ -741,6 +741,49 @@ export function saveLastPenilaianCourseId(courseId: string): void {
   }
 }
 
+export function expandedPrefStorageKey(lecturerId: string): string {
+  return `laras:penilaian:expanded:${lecturerId || 'default'}`;
+}
+
+export function loadExpandedPref(lecturerId: string): boolean {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return false;
+    return window.localStorage.getItem(expandedPrefStorageKey(lecturerId)) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function saveExpandedPref(lecturerId: string, expanded: boolean): void {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    window.localStorage.setItem(expandedPrefStorageKey(lecturerId), expanded ? '1' : '0');
+  } catch {
+    // Ignore storage quota / privacy mode failures
+  }
+}
+
+export function parseExpandedQueryParam(raw: string | null | undefined): boolean | undefined {
+  if (raw === '1' || raw === 'true') return true;
+  if (raw === '0' || raw === 'false') return false;
+  return undefined;
+}
+
+export function resolveInitialExpandedState(params: {
+  urlExpanded?: boolean;
+  lecturerId: string;
+  activeTab?: PenilaianTab;
+}): boolean {
+  if (params.activeTab && params.activeTab !== 'nilai') {
+    return false;
+  }
+  if (params.urlExpanded !== undefined) {
+    return params.urlExpanded;
+  }
+  return loadExpandedPref(params.lecturerId);
+}
+
 export function formatCourseSummaryLine(course: Course): string {
   return `${course.code} - ${course.title}`;
 }
+

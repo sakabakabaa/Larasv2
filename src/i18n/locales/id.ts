@@ -4667,6 +4667,12 @@ export const id: Record<TranslationKey, string> = {
   'penilaian.toolbar.onlyNeedsGrading': 'Hanya yang perlu dinilai',
   'penilaian.toolbar.showAllColumns': 'Tampilkan semua',
   'penilaian.toolbar.dragToReorder': 'Seret untuk mengurutkan',
+  'penilaian.toolbar.expandBtn': 'Perluas tabel (F)',
+  'penilaian.toolbar.exitExpandBtn': 'Tutup tampilan penuh (Esc)',
+  'penilaian.expand.dialogAria': 'Tampilan penuh tabel nilai {course}, {classScope}',
+  'penilaian.expand.exitLabel': 'Keluar',
+  'penilaian.expand.kpiSummary': '{count} mahasiswa · rata-rata {avg} · tertinggi {highest} · terendah {lowest} · {incomplete} belum lengkap',
+  'penilaian.expand.moreActionsAria': 'Tindakan buku nilai',
 
   'penilaian.grid.caption': 'Tabel nilai mahasiswa untuk {course}. Gunakan tombol panah untuk berpindah sel, Enter untuk mengedit nilai manual, dan Alt + panah kiri/kanan untuk mengubah lebar kolom.',
   'penilaian.grid.colStudent': 'Mahasiswa',

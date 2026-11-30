@@ -10,7 +10,12 @@ import {
   computePenilaianAnalytics,
   computePenilaianKpis,
   computeRowWindow,
+  expandedPrefStorageKey,
+  loadExpandedPref,
+  parseExpandedQueryParam,
   PASS_LINE_PCT,
+  resolveInitialExpandedState,
+  saveExpandedPref,
   type ColumnKindGroupKey,
   type FinalGradeOverrideRecord,
 } from '../penilaianWorkspace';
@@ -18,7 +23,7 @@ import {
   getSidebarSections,
   resolvePathDeepLink,
 } from '../navigation';
-import { routeToPath } from '../navigationHistory';
+import { isSameRoute, routeToPath, shouldReplace } from '../navigationHistory';
 import type {
   ResolvedGradebookColumn,
   ResolvedStudentRow,
@@ -249,4 +254,108 @@ describe('Penilaian navigation & role visibility', () => {
     const studentResolved = resolvePathDeepLink('/penilaian', '?course=crs-data', 'mahasiswa');
     assert.equal(studentResolved?.route.view, 'tugas');
   });
+
+  it('parses and serializes &expanded=1 while keeping replace navigation and old links working', () => {
+    const expandedResolved = resolvePathDeepLink(
+      '/penilaian',
+      '?course=crs-data&class=sec-a&expanded=1',
+      'dosen'
+    );
+    assert.deepEqual(expandedResolved?.route, {
+      view: 'penilaian',
+      courseId: 'crs-data',
+      sectionId: 'sec-a',
+      expanded: true,
+    });
+    assert.equal(
+      routeToPath(expandedResolved!.route),
+      '/penilaian?course=crs-data&class=sec-a&expanded=1'
+    );
+
+    const explicitOff = resolvePathDeepLink('/penilaian', '?course=crs-data&expanded=0', 'dosen');
+    assert.deepEqual(explicitOff?.route, {
+      view: 'penilaian',
+      courseId: 'crs-data',
+      expanded: false,
+    });
+    assert.equal(routeToPath(explicitOff!.route), '/penilaian?course=crs-data');
+
+    const normalRoute = { view: 'penilaian' as const, courseId: 'crs-data', tab: 'nilai' as const };
+    const focusRoute = { ...normalRoute, expanded: true };
+    assert.equal(isSameRoute(normalRoute, focusRoute), false);
+    assert.equal(shouldReplace(normalRoute, focusRoute), true);
+    assert.equal(shouldReplace(focusRoute, normalRoute), true);
+  });
+
+  it('persists per-lecturer expand preference safely and lets URL param override localStorage', () => {
+    assert.equal(parseExpandedQueryParam('1'), true);
+    assert.equal(parseExpandedQueryParam('0'), false);
+    assert.equal(parseExpandedQueryParam(null), undefined);
+
+    // Without window/localStorage (Node environment), gracefully falls back to false
+    assert.equal(loadExpandedPref('lec-1'), false);
+    assert.equal(
+      resolveInitialExpandedState({ lecturerId: 'lec-1', activeTab: 'nilai' }),
+      false
+    );
+    assert.equal(
+      resolveInitialExpandedState({ urlExpanded: true, lecturerId: 'lec-1', activeTab: 'nilai' }),
+      true
+    );
+    assert.equal(
+      resolveInitialExpandedState({ urlExpanded: true, lecturerId: 'lec-1', activeTab: 'komponen' }),
+      false
+    );
+
+    // Mock browser window.localStorage to test persistence & URL precedence
+    const store = new Map<string, string>();
+    const prevWindow = (globalThis as Record<string, unknown>).window;
+    (globalThis as Record<string, unknown>).window = {
+      localStorage: {
+        getItem: (k: string) => store.get(k) ?? null,
+        setItem: (k: string, v: string) => store.set(k, v),
+      },
+    };
+    try {
+      saveExpandedPref('lec-a', true);
+      saveExpandedPref('lec-b', false);
+      assert.equal(store.get(expandedPrefStorageKey('lec-a')), '1');
+      assert.equal(loadExpandedPref('lec-a'), true);
+      assert.equal(loadExpandedPref('lec-b'), false);
+
+      // Absent URL param uses localStorage
+      assert.equal(
+        resolveInitialExpandedState({ lecturerId: 'lec-a', activeTab: 'nilai' }),
+        true
+      );
+      // Explicit URL param wins over localStorage
+      assert.equal(
+        resolveInitialExpandedState({ urlExpanded: false, lecturerId: 'lec-a', activeTab: 'nilai' }),
+        false
+      );
+      assert.equal(
+        resolveInitialExpandedState({ urlExpanded: true, lecturerId: 'lec-b', activeTab: 'nilai' }),
+        true
+      );
+    } finally {
+      if (prevWindow === undefined) {
+        delete (globalThis as Record<string, unknown>).window;
+      } else {
+        (globalThis as Record<string, unknown>).window = prevWindow;
+      }
+    }
+  });
+
+  it('renders ~20+ rows in an expanded 1280x800 viewport window', () => {
+    const expandedWin = computeRowWindow({
+      scrollTop: 0,
+      viewportHeight: 640,
+      totalRows: 80,
+      rowHeight: 40,
+      overscan: 4,
+    });
+    assert.equal(expandedWin.startIndex, 0);
+    assert.ok(expandedWin.endIndex >= 20, `expected >= 20 rows, got ${expandedWin.endIndex}`);
+  });
 });
+

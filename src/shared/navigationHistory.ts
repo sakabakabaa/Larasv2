@@ -92,6 +92,7 @@ export function routeToPath(route: ActiveRoute): string {
         course: route.courseId,
         class: route.sectionId,
         tab: route.tab && route.tab !== 'nilai' ? route.tab : undefined,
+        expanded: route.expanded ? '1' : undefined,
       });
 
     case 'rps':
@@ -215,7 +216,8 @@ export function isSameRoute(a: ActiveRoute, b: ActiveRoute): boolean {
       return (
         (a.courseId ?? undefined) === (other.courseId ?? undefined) &&
         (a.sectionId ?? undefined) === (other.sectionId ?? undefined) &&
-        (a.tab ?? 'nilai') === (other.tab ?? 'nilai')
+        (a.tab ?? 'nilai') === (other.tab ?? 'nilai') &&
+        Boolean(a.expanded) === Boolean(other.expanded)
       );
     }
     case 'rps': {

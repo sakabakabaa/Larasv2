@@ -8,6 +8,7 @@ import {
   ExternalLink,
   History,
   Lock,
+  Minimize2,
   MoreHorizontal,
   Plus,
   RefreshCw,
@@ -48,6 +49,8 @@ import {
   computeActiveWeightSummary,
   computePenilaianKpis,
   loadLastPenilaianCourseId,
+  resolveInitialExpandedState,
+  saveExpandedPref,
   saveLastPenilaianCourseId,
   STANDARD_GRADEBOOK_PRESET,
   type FinalGradeOverrideRecord,
@@ -72,7 +75,10 @@ import {
 } from './GradebookImportModal';
 import { PenilaianAnalitikTab } from './PenilaianAnalitikTab';
 import { AddComponentModal, PenilaianKomponenTab } from './PenilaianKomponenTab';
-import { PenilaianSpreadsheet } from './PenilaianSpreadsheet';
+import {
+  PenilaianSpreadsheet,
+  type PenilaianSpreadsheetHandle,
+} from './PenilaianSpreadsheet';
 import { StudentDetailDrawer } from './StudentDetailDrawer';
 
 export interface PenilaianWorkspaceProps {
@@ -81,6 +87,7 @@ export interface PenilaianWorkspaceProps {
   initialCourseId?: string;
   initialSectionId?: string;
   initialTab?: PenilaianTab;
+  initialExpanded?: boolean;
 }
 
 interface QueuedManualEdit {
@@ -103,6 +110,7 @@ export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
   initialCourseId,
   initialSectionId,
   initialTab = 'nilai',
+  initialExpanded,
 }) => {
   const {
     authUser,
@@ -167,9 +175,17 @@ export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
     return courses.find((c) => c.id === selectedCourseId) ?? courses[0] ?? null;
   }, [courses, selectedCourseId, mockMode]);
 
+  const lecturerId = authUser?.id ?? 'lecturer';
   const [activeTab, setActiveTab] = useState<PenilaianTab>(initialTab);
   const [selectedSection, setSelectedSection] = useState<SectionSelection>(
     initialSectionId || 'all'
+  );
+  const [isExpanded, setIsExpanded] = useState<boolean>(() =>
+    resolveInitialExpandedState({
+      urlExpanded: initialExpanded,
+      lecturerId: authUser?.id ?? 'lecturer',
+      activeTab: initialTab,
+    })
   );
 
   useEffect(() => {
@@ -182,37 +198,80 @@ export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
     }
   }, [initialSectionId]);
 
-  // Sync standalone URL query parameters & remember last course
+  useEffect(() => {
+    if (initialExpanded !== undefined) {
+      setIsExpanded(initialExpanded);
+    }
+  }, [initialExpanded]);
+
+  // Sync standalone URL query parameters & remember last course (replace navigation)
   const syncRoute = useCallback(
-    (nextCourseId: string, nextSection: SectionSelection, nextTab: PenilaianTab) => {
+    (
+      nextCourseId: string,
+      nextSection: SectionSelection,
+      nextTab: PenilaianTab,
+      nextExpanded: boolean,
+      preserveScroll = false
+    ) => {
       if (nextCourseId) saveLastPenilaianCourseId(nextCourseId);
       if (isEmbedded) return;
-      navigate({
-        view: 'penilaian',
-        ...(nextCourseId ? { courseId: nextCourseId } : {}),
-        ...(nextSection !== 'all' ? { sectionId: nextSection } : {}),
-        tab: nextTab,
-      });
+      navigate(
+        {
+          view: 'penilaian',
+          ...(nextCourseId ? { courseId: nextCourseId } : {}),
+          ...(nextSection !== 'all' ? { sectionId: nextSection } : {}),
+          tab: nextTab,
+          ...(nextTab === 'nilai' && nextExpanded ? { expanded: true } : {}),
+        },
+        { replace: true, preserveScroll }
+      );
     },
     [isEmbedded, navigate]
   );
+
+  const setExpandedMode = useCallback(
+    (nextExpanded: boolean) => {
+      setIsExpanded(nextExpanded);
+      saveExpandedPref(lecturerId, nextExpanded);
+      syncRoute(activeCourse?.id ?? '', selectedSection, activeTab, nextExpanded, true);
+    },
+    [lecturerId, syncRoute, activeCourse?.id, selectedSection, activeTab]
+  );
+
+  const handleToggleExpanded = useCallback(() => {
+    setExpandedMode(!isExpanded);
+  }, [isExpanded, setExpandedMode]);
+
+  // If standalone route loaded from localStorage as expanded without URL param, reflect &expanded=1 via replace
+  const didSyncInitialExpandedUrlRef = useRef(false);
+  useEffect(() => {
+    if (didSyncInitialExpandedUrlRef.current) return;
+    didSyncInitialExpandedUrlRef.current = true;
+    if (!isEmbedded && isExpanded && initialExpanded === undefined && activeTab === 'nilai' && activeCourse) {
+      syncRoute(activeCourse.id, selectedSection, activeTab, true, true);
+    }
+  }, [isEmbedded, isExpanded, initialExpanded, activeTab, activeCourse, selectedSection, syncRoute]);
 
   const handleCourseChange = (nextCourseId: string) => {
     setSelectedCourseId(nextCourseId);
     setSelectedSection('all');
     setUnlockedPublishedEdits(false);
     setDrawerStudentId(null);
-    syncRoute(nextCourseId, 'all', activeTab);
+    syncRoute(nextCourseId, 'all', activeTab, isExpanded);
   };
 
   const handleSectionChange = (nextSection: SectionSelection) => {
     setSelectedSection(nextSection);
-    syncRoute(activeCourse?.id ?? '', nextSection, activeTab);
+    syncRoute(activeCourse?.id ?? '', nextSection, activeTab, isExpanded);
   };
 
   const handleTabChange = (nextTab: PenilaianTab) => {
+    const nextExpanded = nextTab === 'nilai' ? isExpanded : false;
     setActiveTab(nextTab);
-    syncRoute(activeCourse?.id ?? '', selectedSection, nextTab);
+    if (nextTab !== 'nilai' && isExpanded) {
+      setIsExpanded(false);
+    }
+    syncRoute(activeCourse?.id ?? '', selectedSection, nextTab, nextExpanded);
   };
 
   // Class sections & student section membership
@@ -363,12 +422,22 @@ export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
   const [applyingPreset, setApplyingPreset] = useState(false);
   const [syncingRps, setSyncingRps] = useState(false);
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
+  const [focusMoreMenuOpen, setFocusMoreMenuOpen] = useState(false);
 
   const moreMenuRef = useRef<HTMLDivElement>(null);
+  const focusMoreMenuRef = useRef<HTMLDivElement>(null);
+  const spreadsheetShellRef = useRef<HTMLDivElement>(null);
+  const spreadsheetHandleRef = useRef<PenilaianSpreadsheetHandle>(null);
+  const expandButtonRef = useRef<HTMLButtonElement | null>(null);
+  const lastFocusedInOverlayRef = useRef<HTMLElement | null>(null);
+
   useEffect(() => {
     const close = (e: MouseEvent) => {
       if (moreMenuRef.current && !moreMenuRef.current.contains(e.target as Node)) {
         setMoreMenuOpen(false);
+      }
+      if (focusMoreMenuRef.current && !focusMoreMenuRef.current.contains(e.target as Node)) {
+        setFocusMoreMenuOpen(false);
       }
     };
     document.addEventListener('mousedown', close);
@@ -925,6 +994,162 @@ export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
     return sections.find((s) => s.id === selectedSection)?.name ?? selectedSection;
   }, [selectedSection, sections, t]);
 
+  const showSkeleton = loadingOverrides && !scopedLedger;
+
+  const hasWorkspaceOverlayOpen = Boolean(
+    drawerStudentId ||
+      exportModalOpen ||
+      importModalOpen ||
+      addModalOpen ||
+      editColumnTarget ||
+      changeSetsOpen ||
+      publishConfirmOpen ||
+      unlockModalOpen ||
+      clearConfirmCol ||
+      deleteConfirmCol ||
+      conflictPrompt
+  );
+
+  const canShowSpreadsheet = Boolean(
+    activeCourse &&
+      mockMode !== 'error' &&
+      !loadError &&
+      !showSkeleton &&
+      scopedLedger &&
+      activeTab === 'nilai' &&
+      scopedLedger.rows.length > 0 &&
+      scopedLedger.columns.length > 0
+  );
+  const effectiveExpanded = isExpanded && canShowSpreadsheet;
+
+  // Smooth 150ms fade/scale entry (respects prefers-reduced-motion via Tailwind motion-reduce)
+  const [focusSettled, setFocusSettled] = useState<boolean>(effectiveExpanded);
+  useEffect(() => {
+    if (!effectiveExpanded) {
+      setFocusSettled(false);
+      setFocusMoreMenuOpen(false);
+      return;
+    }
+    const raf = window.requestAnimationFrame(() => setFocusSettled(true));
+    return () => window.cancelAnimationFrame(raf);
+  }, [effectiveExpanded]);
+
+  // Lock body scroll while focus mode overlay is active and restore on exit/unmount
+  useEffect(() => {
+    if (!effectiveExpanded) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [effectiveExpanded]);
+
+  // Focus transfer on entering/leaving focus mode (never discards active inline edit)
+  const wasExpandedRef = useRef<boolean>(effectiveExpanded);
+  useEffect(() => {
+    const prev = wasExpandedRef.current;
+    wasExpandedRef.current = effectiveExpanded;
+    if (prev === effectiveExpanded) return;
+    if (effectiveExpanded) {
+      const raf = window.requestAnimationFrame(() => {
+        spreadsheetHandleRef.current?.focusGridCell();
+      });
+      return () => window.cancelAnimationFrame(raf);
+    } else {
+      const raf = window.requestAnimationFrame(() => {
+        expandButtonRef.current?.focus({ preventScroll: true });
+      });
+      return () => window.cancelAnimationFrame(raf);
+    }
+  }, [effectiveExpanded]);
+
+  // Track last focused element inside focus overlay and restore focus when higher modals/drawers close
+  useEffect(() => {
+    if (!effectiveExpanded || hasWorkspaceOverlayOpen) return;
+    const shell = spreadsheetShellRef.current;
+    if (!shell) return;
+    const onFocusIn = (e: FocusEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target && shell.contains(target)) {
+        lastFocusedInOverlayRef.current = target;
+      }
+    };
+    shell.addEventListener('focusin', onFocusIn);
+    return () => shell.removeEventListener('focusin', onFocusIn);
+  }, [effectiveExpanded, hasWorkspaceOverlayOpen]);
+
+  const prevOverlayOpenRef = useRef<boolean>(hasWorkspaceOverlayOpen);
+  useEffect(() => {
+    const wasOpen = prevOverlayOpenRef.current;
+    prevOverlayOpenRef.current = hasWorkspaceOverlayOpen;
+    if (wasOpen && !hasWorkspaceOverlayOpen && effectiveExpanded) {
+      const raf = window.requestAnimationFrame(() => {
+        const prevEl = lastFocusedInOverlayRef.current;
+        if (
+          prevEl &&
+          spreadsheetShellRef.current?.contains(prevEl) &&
+          document.body.contains(prevEl)
+        ) {
+          prevEl.focus({ preventScroll: true });
+        } else {
+          spreadsheetHandleRef.current?.focusGridCell();
+        }
+      });
+      return () => window.cancelAnimationFrame(raf);
+    }
+  }, [hasWorkspaceOverlayOpen, effectiveExpanded]);
+
+  // Coordinated Esc precedence & Tab focus trap while focus mode is active
+  useEffect(() => {
+    if (!effectiveExpanded) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (e.defaultPrevented || hasWorkspaceOverlayOpen) return;
+        if (focusMoreMenuOpen) {
+          e.preventDefault();
+          setFocusMoreMenuOpen(false);
+          return;
+        }
+        if (spreadsheetHandleRef.current?.hasActiveEditorOrPopover()) {
+          if (spreadsheetHandleRef.current.closeActivePopover()) {
+            e.preventDefault();
+          }
+          return;
+        }
+        e.preventDefault();
+        setExpandedMode(false);
+        return;
+      }
+
+      if (e.key === 'Tab' && !hasWorkspaceOverlayOpen && !e.defaultPrevented) {
+        const shell = spreadsheetShellRef.current;
+        if (!shell) return;
+        const focusables = Array.from(
+          shell.querySelectorAll<HTMLElement>(
+            'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+          )
+        ).filter((el) => el.offsetParent !== null);
+        if (focusables.length === 0) return;
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        const active = document.activeElement as HTMLElement | null;
+
+        if (!active || !shell.contains(active)) {
+          e.preventDefault();
+          (e.shiftKey ? last : first).focus();
+        } else if (e.shiftKey && active === first) {
+          e.preventDefault();
+          last.focus();
+        } else if (!e.shiftKey && active === last) {
+          e.preventDefault();
+          first.focus();
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [effectiveExpanded, hasWorkspaceOverlayOpen, focusMoreMenuOpen, setExpandedMode]);
+
   // ==========================================
   // STATE VIEWS: Error, No Courses, Loading Skeleton
   // ==========================================
@@ -981,8 +1206,6 @@ export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
       </div>
     );
   }
-
-  const showSkeleton = loadingOverrides && !scopedLedger;
 
   return (
     <div
@@ -1408,35 +1631,253 @@ export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
             </div>
           </div>
         ) : (
-          <PenilaianSpreadsheet
-            course={activeCourse}
-            lecturerId={authUser?.id ?? 'lecturer'}
-            rows={scopedLedger.rows}
-            columns={scopedLedger.columns}
-            sections={sections}
-            overridesByStudentId={overridesByStudentId}
-            isGradesLocked={isGradesLocked}
-            onRequestUnlock={() => setUnlockModalOpen(true)}
-            onCommitManualScore={(col, row, score) => executeManualSave(col, row, score)}
-            onSelectStudentRow={(row) => setDrawerStudentId(row.student.id)}
-            onEditColumn={(col) => setEditColumnTarget(col)}
-            onFillFromAssignment={(col) => {
-              if (col.sourceType === 'assignment' && col.sourceId) {
-                navigate({
-                  view: 'assignment',
-                  courseId: activeCourse.id,
-                  assignmentId: col.sourceId,
-                });
-              } else {
-                setAddModalOpen(true);
-              }
-            }}
-            onRequestClearColumn={(col) => setClearConfirmCol(col)}
-            onRequestDeleteColumn={(col) => setDeleteConfirmCol(col)}
-            onOpenAssignment={(assignmentId) =>
-              navigate({ view: 'assignment', courseId: activeCourse.id, assignmentId })
+          <div
+            ref={spreadsheetShellRef}
+            role={effectiveExpanded ? 'dialog' : undefined}
+            aria-modal={effectiveExpanded ? true : undefined}
+            aria-label={
+              effectiveExpanded
+                ? t('penilaian.expand.dialogAria', {
+                    course: `${activeCourse.code} ${activeCourse.title}`,
+                    classScope: activeClassScopeLabel,
+                  })
+                : undefined
             }
-          />
+            className={
+              effectiveExpanded
+                ? `fixed inset-0 top-[var(--impersonation-bar-h)] z-40 bg-[var(--bg-canvas)] flex flex-col overflow-hidden transition-[opacity,transform] duration-150 ease-out motion-reduce:transition-none ${
+                    focusSettled ? 'opacity-100' : 'opacity-0 scale-[0.992]'
+                  }`
+                : 'relative'
+            }
+          >
+            {/* Focus-mode compact 48px top bar */}
+            {effectiveExpanded && (
+              <div className="h-12 shrink-0 px-4 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5 min-w-0 overflow-hidden">
+                  <span className="font-mono text-xs font-semibold text-[var(--brand-text)] shrink-0">
+                    {activeCourse.code}
+                  </span>
+                  <span className="text-xs font-semibold text-[var(--text-ink)] truncate max-w-[200px] xl:max-w-[260px]">
+                    {activeCourse.title}
+                  </span>
+                  <span className="shrink-0 inline-flex items-center px-2 py-0.5 rounded-md bg-[var(--brand-tint)] text-[var(--brand-text)] text-[11px] font-medium">
+                    {activeClassScopeLabel}
+                  </span>
+
+                  {isCoursePublished && (
+                    <span className="shrink-0 hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[var(--semantic-success-tint)] border border-[var(--semantic-success)]/30 text-[11px] font-semibold text-[var(--semantic-success)]">
+                      <CheckCircle2 className="w-3 h-3" aria-hidden="true" />
+                      {t('penilaian.release.publishedBadge')}
+                    </span>
+                  )}
+
+                  {isGradesLocked && (
+                    <button
+                      type="button"
+                      onClick={() => setUnlockModalOpen(true)}
+                      className="shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-[var(--semantic-warning)]/40 bg-[var(--semantic-warning-tint)] text-[11px] font-semibold text-[var(--semantic-warning)] hover:opacity-90"
+                    >
+                      <Lock className="w-3 h-3" aria-hidden="true" />
+                      {t('penilaian.release.unlockBtn')}
+                    </button>
+                  )}
+
+                  {kpis && (
+                    <>
+                      <span
+                        className="hidden lg:block h-4 w-px bg-[var(--border-subtle)] shrink-0"
+                        aria-hidden="true"
+                      />
+                      <span className="hidden lg:block truncate text-xs text-[var(--text-ink-2)] font-mono tabular-nums">
+                        {t('penilaian.expand.kpiSummary', {
+                          count: kpis.studentCount,
+                          avg: kpis.averagePct !== null ? kpis.averagePct.toFixed(1) : '-',
+                          highest: kpis.highestPct !== null ? kpis.highestPct.toFixed(1) : '-',
+                          lowest: kpis.lowestPct !== null ? kpis.lowestPct.toFixed(1) : '-',
+                          incomplete: kpis.incompleteCount,
+                        })}
+                      </span>
+                    </>
+                  )}
+                </div>
+
+                <div className="flex items-center gap-2 shrink-0">
+                  <SaveStatus
+                    status={saveStatus}
+                    pendingCount={offlineQueue.length}
+                    lastSavedAt={lastSavedAt}
+                    onRetry={() => void flushOfflineQueue()}
+                  />
+
+                  {/* Compact "..." menu for secondary & publish actions */}
+                  <div className="relative" ref={focusMoreMenuRef}>
+                    <button
+                      type="button"
+                      onClick={() => setFocusMoreMenuOpen((v) => !v)}
+                      aria-label={t('penilaian.expand.moreActionsAria')}
+                      aria-expanded={focusMoreMenuOpen}
+                      className="inline-flex items-center justify-center w-8 h-8 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-[var(--text-ink-2)] hover:text-[var(--text-ink)] hover:border-[var(--border-strong)]"
+                    >
+                      <MoreHorizontal className="w-4 h-4" aria-hidden="true" />
+                    </button>
+                    {focusMoreMenuOpen && (
+                      <div className="absolute right-0 mt-1.5 w-56 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-xl z-50 py-1 text-xs">
+                        <button
+                          type="button"
+                          disabled={!scopedLedger || scopedLedger.rows.length === 0 || publishing}
+                          onClick={() => {
+                            setFocusMoreMenuOpen(false);
+                            setPublishConfirmOpen(true);
+                          }}
+                          className="w-full px-3 py-2 text-left text-[var(--brand-text)] font-semibold hover:bg-[var(--bg-surface-2)] flex items-center gap-2 disabled:opacity-50"
+                        >
+                          <Send className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span>
+                            {isCoursePublished
+                              ? t('penilaian.release.republishBtn')
+                              : t('penilaian.release.publishBtn')}
+                          </span>
+                        </button>
+                        <div className="my-1 border-t border-[var(--border-subtle)]" />
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setFocusMoreMenuOpen(false);
+                            setAddModalOpen(true);
+                          }}
+                          className="w-full px-3 py-2 text-left text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] flex items-center gap-2"
+                        >
+                          <Plus className="w-3.5 h-3.5 text-[var(--text-ink-3)]" aria-hidden="true" />
+                          <span>{t('penilaian.action.addGrade')}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setFocusMoreMenuOpen(false);
+                            setImportModalOpen(true);
+                          }}
+                          className="w-full px-3 py-2 text-left text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] flex items-center gap-2"
+                        >
+                          <Upload className="w-3.5 h-3.5 text-[var(--text-ink-3)]" aria-hidden="true" />
+                          <span>{t('penilaian.action.import')}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setFocusMoreMenuOpen(false);
+                            setExportModalOpen(true);
+                          }}
+                          className="w-full px-3 py-2 text-left text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] flex items-center gap-2"
+                        >
+                          <Download className="w-3.5 h-3.5 text-[var(--text-ink-3)]" aria-hidden="true" />
+                          <span>{t('penilaian.action.export')}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setFocusMoreMenuOpen(false);
+                            setChangeSetsOpen(true);
+                          }}
+                          className="w-full px-3 py-2 text-left text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] flex items-center gap-2"
+                        >
+                          <History className="w-3.5 h-3.5 text-[var(--text-ink-3)]" aria-hidden="true" />
+                          <span>{t('penilaian.action.changeSets')}</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={syncingRps}
+                          onClick={() => {
+                            setFocusMoreMenuOpen(false);
+                            void handleSyncRps();
+                          }}
+                          className="w-full px-3 py-2 text-left text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] flex items-center gap-2 disabled:opacity-50"
+                        >
+                          <RefreshCw
+                            className={`w-3.5 h-3.5 text-[var(--text-ink-3)] ${syncingRps ? 'animate-spin' : ''}`}
+                            aria-hidden="true"
+                          />
+                          <span>{t('penilaian.action.syncRps')}</span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Exit focus mode button */}
+                  <button
+                    type="button"
+                    onClick={() => setExpandedMode(false)}
+                    aria-label={t('penilaian.toolbar.exitExpandBtn')}
+                    title={t('penilaian.toolbar.exitExpandBtn')}
+                    className="inline-flex items-center gap-1.5 px-2.5 h-8 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-xs font-semibold text-[var(--text-ink)] hover:border-[var(--border-strong)]"
+                  >
+                    <Minimize2 className="w-3.5 h-3.5 text-[var(--text-ink-2)]" aria-hidden="true" />
+                    <span>{t('penilaian.expand.exitLabel')}</span>
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* Offline banner stays visible inside focus mode */}
+            {effectiveExpanded &&
+              (isOffline || mockMode === 'offline' || offlineQueue.length > 0) && (
+                <div className="px-3 pt-2.5 shrink-0">
+                  <div
+                    role="status"
+                    className="rounded-xl border border-[var(--semantic-warning)]/40 bg-[var(--semantic-warning-tint)] px-4 py-2 flex flex-wrap items-center justify-between gap-3 text-xs text-[var(--semantic-warning)]"
+                  >
+                    <div className="flex items-center gap-2">
+                      <WifiOff className="w-4 h-4 shrink-0" />
+                      <span className="font-medium">
+                        {t('penilaian.state.offlineBanner', { count: offlineQueue.length })}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => void flushOfflineQueue()}
+                      className="px-3 py-1 rounded-lg bg-[var(--bg-surface)] border border-[var(--semantic-warning)]/40 font-semibold hover:opacity-90"
+                    >
+                      {t('penilaian.state.syncNowBtn')}
+                    </button>
+                  </div>
+                </div>
+              )}
+
+            <PenilaianSpreadsheet
+              key="penilaian-spreadsheet"
+              ref={spreadsheetHandleRef}
+              course={activeCourse}
+              lecturerId={lecturerId}
+              rows={scopedLedger.rows}
+              columns={scopedLedger.columns}
+              sections={sections}
+              overridesByStudentId={overridesByStudentId}
+              isGradesLocked={isGradesLocked}
+              isExpanded={effectiveExpanded}
+              onToggleExpanded={handleToggleExpanded}
+              expandButtonRef={expandButtonRef}
+              onRequestUnlock={() => setUnlockModalOpen(true)}
+              onCommitManualScore={(col, row, score) => executeManualSave(col, row, score)}
+              onSelectStudentRow={(row) => setDrawerStudentId(row.student.id)}
+              onEditColumn={(col) => setEditColumnTarget(col)}
+              onFillFromAssignment={(col) => {
+                if (col.sourceType === 'assignment' && col.sourceId) {
+                  navigate({
+                    view: 'assignment',
+                    courseId: activeCourse.id,
+                    assignmentId: col.sourceId,
+                  });
+                } else {
+                  setAddModalOpen(true);
+                }
+              }}
+              onRequestClearColumn={(col) => setClearConfirmCol(col)}
+              onRequestDeleteColumn={(col) => setDeleteConfirmCol(col)}
+              onOpenAssignment={(assignmentId) =>
+                navigate({ view: 'assignment', courseId: activeCourse.id, assignmentId })
+              }
+            />
+          </div>
         )
       ) : activeTab === 'komponen' ? (
         <PenilaianKomponenTab
