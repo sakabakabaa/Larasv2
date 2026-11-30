@@ -74,6 +74,21 @@ export class V1Source {
   courseResources(): Row[] {
     return this.all('SELECT id, title, file FROM course_resources');
   }
+  gradeComponents(): Row[] {
+    return this.all('SELECT * FROM grade_components ORDER BY course, "order", created, id');
+  }
+  gradeEntries(): Row[] {
+    return this.all('SELECT * FROM grade_entries ORDER BY created, id');
+  }
+  scheduledClasses(): Row[] {
+    return this.all('SELECT * FROM scheduled_classes ORDER BY created, id');
+  }
+  scheduledClassActivities(): Row[] {
+    return this.all('SELECT * FROM scheduled_class_activities ORDER BY "class", "position", created, id');
+  }
+  scheduledClassParticipants(): Row[] {
+    return this.all('SELECT * FROM scheduled_class_participants ORDER BY created, id');
+  }
   /** Only the NIM link is needed to resolve attendance rows to student accounts. */
   rosterNims(): Row[] {
     return this.all('SELECT id, course, nim FROM course_roster');

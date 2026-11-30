@@ -1,9 +1,10 @@
-# LARAS v1 -> Larasv2 importer (stages 1 and 2)
+# LARAS v1 -> Larasv2 importer (stages 1 to 3)
 
 One-way import from a PocketBase/SQLite snapshot into the Larasv2 Postgres database.
 Stage 1 covers users, courses (with CPL/CPMK/Sub-CPMK/assessments), class sections and enrollments.
 Stage 2 covers the weekly plan, assignments, submissions and attendance (stage names `weeklyplan`, `assignments`, `submissions`, `attendance`).
-Everything else (files and blobs, live classes, builder documents, gradebook, support, AI data, ...) is reported as "not imported" and is left for later stages.
+Stage 3 (opt-in) maps class sections onto the stage 2 data (`sectionmap`), and imports the gradebook (`gradebook`) and live classes (`live`).
+Everything else (files and blobs, builder documents, support, AI data, ...) is reported as "not imported" and is left for later stages.
 
 ## 1. Take a consistent snapshot (on the v1 server)
 
@@ -31,7 +32,7 @@ DATABASE_URL=postgres://... npx tsx scripts/import-v1/run.ts --snapshot /tmp/lar
 | Flag | Meaning |
 |---|---|
 | `--snapshot <file>` | Required. The v1 SQLite copy. |
-| `--stages users,courses,sections,enrollments,weeklyplan,assignments,submissions,attendance` | Subset of stages. Default: all. They always run in dependency order and look up earlier results in the target database, so `--stages submissions` works after a previous run. |
+| `--stages 1,2,3` or names (`users,courses,sections,enrollments,weeklyplan,assignments,submissions,attendance,sectionmap,gradebook,live`) | Subset of stages. `1` = users..enrollments, `2` = weeklyplan..attendance, `3` = sectionmap, gradebook, live. **Default: stages 1 and 2.** Stage 3 is opt-in because it changes stage 2 data (`--stages 3`, or `--stages 1,2,3` for everything). Stages always run in dependency order and look up earlier results in the target database, so `--stages submissions` and `--stages 3` work after a previous run. |
 | `--commit` | Write for real. Without it nothing is kept. |
 | `--allow-partial` | With `--commit`, keep the good rows even if some rows failed. Default: any failed row rolls the whole run back. |
 | `--no-migrate` | Do not run pending database migrations first. |
@@ -50,7 +51,7 @@ The report only contains v1 record ids, counts and reason codes: never emails, N
 
 ## 4. Idempotency and safety
 
-- Target ids are deterministic: `v1-<v1 id>` for users, courses, sections, enrollments, weekly plan entries and assignments; `v1-<id of the first row of the chain>` for submissions; `v1-att-<v1 course id>-<date>` for attendance sessions and `<session id>-<student id>` for attendance records. Running twice does not duplicate anything.
+- Target ids are deterministic: `v1-<v1 id>` for users, courses, sections, enrollments, weekly plan entries, assignments, gradebook columns and entries, live sessions and live attempts; `v1-<id of the first row of the chain>` for submissions; `v1-att-<v1 course id>-<date>` for attendance sessions and `<session id>-<student id>` for attendance records. Running twice does not duplicate anything.
 - After the first import the importer only **fills empty fields**. Stage 2 is stricter: an existing weekly plan, submission or attendance row is never touched, and an existing assignment only gets empty brief/due date/instructions/rubric/attachments filled. It never overwrites a v2 password, email, role, title, status, class assignment or anything a person edited in v2. To pick up a changed v1 value, clear the v2 field first (or delete the imported row).
 - Email and NIM are unique case-insensitively in v2. A v1 user that collides with an existing v2 user, or with an earlier user in the snapshot, is skipped and reported by v1 id.
 - Rows are written inside savepoints so one bad row is recorded as `failed` without aborting the rest. A failed row makes the exit code non-zero and rolls everything back unless `--allow-partial` is set.
@@ -77,7 +78,7 @@ The report only contains v1 record ids, counts and reason codes: never emails, N
 
 **enrollments** (`enrollments` -> `enrollments`): `owner` is the student. Status `active`, `enrolled_at` from v1 `created`, `section_id` mapped by (course, normalized section name). Rows whose course or student was not imported are skipped. A section that cannot be mapped leaves the student unassigned (note `section_unmapped_left_unassigned`).
 
-**Not imported** (counts printed in the report): admin users, `course_roster`, `roster_audit`, PocketBase internals and tokens, everything with no v2 table (AI evaluations, chats, practice, research, ...), and all later-stage tables (files, live classes, builder, grades, support, AI providers). The report also lists, per stage 2 table, the columns that have a value but no v2 field, with row counts (for example `assignments columns with no v2 field: aiPolicy=3, ...`).
+**Not imported** (counts printed in the report): admin users, `course_roster`, `roster_audit`, PocketBase internals and tokens, everything with no v2 table (AI evaluations, chats, practice, research, ...), later-stage tables (files, builder, support, AI providers) and the stage 3 leftovers listed below. The report also lists, per stage 2 table, the columns that have a value but no v2 field, with row counts (for example `assignments columns with no v2 field: aiPolicy=3, ...`).
 
 ### Stage 2
 
@@ -110,10 +111,35 @@ Requires the stage 1 data (courses, students, enrollments) in the target. Rows w
 - Insert-only: an existing v2 submission is left untouched.
 
 **attendance** (`attendance` -> `attendance_sessions` + `attendance_records`)
-- v1 attendance rows point to `class_sessions` (a meeting with a date). One v2 session per course and date: id `v1-att-<v1 course id>-<date>`, title = the first non-empty v1 session topic (else title) of that date, otherwise `Pertemuan <date>`; `section_id` is null. A session is only created when at least one record is imported. Two meetings on one date merge; the same student twice on one date keeps the most recently updated mark.
+- v1 attendance rows point to `class_sessions` (a meeting with a date). One v2 session per course and date: id `v1-att-<v1 course id>-<date>`, title = the first non-empty v1 session topic (else title) of that date, otherwise `Pertemuan <date>`; `section_id` is null (stage 3 `sectionmap` maps it). A session is only created when at least one record is imported. Two meetings on one date merge; the same student twice on one date keeps the most recently updated mark.
 - Student: the v1 `student` account if imported, else the `course_roster` entry's NIM matched to an imported student. The student must be enrolled in the course.
 - Status: `present`, `late`, `absent`, `excused` map directly; `sick`, `permission`, `izin`, `sakit` -> `excused` (counted); an empty or unknown status is skipped (`status_empty`, `status_unknown`), never guessed.
 
+### Stage 3
+
+Opt-in: `--stages 3` after stages 1 and 2 are in the target (or `--stages 1,2,3` on an empty one). Each part is idempotent and fill-only like the earlier stages.
+
+**sectionmap** (section mapping for stage 2 data; re-runs the weekly plan and attendance steps in section aware mode, reported under `stage: sectionmap`)
+- Section value: the v1 `section` of an attendance row (else of its class session). It is a v1 section record id or a plain name; either is matched, case-insensitively, to the v2 `course_sections` row of the same course (stage 1 created them; a leading `Kelas `/`Class ` is ignored when the match is unambiguous). Empty or unknown means the whole course (`section_id` null; unknown values are counted as `section_unmatched_left_whole_course`).
+- **attendance**: a date whose rows belong to one class becomes that class's session (`attendance_sessions.section_id`). A date with several classes becomes one session per class, `v1-att-<v1 course id>-<date>-<v2 section id>`; rows without a known class stay in the whole-course session `v1-att-<v1 course id>-<date>`. Sessions imported earlier get their empty `section_id` filled (a class somebody set in v2 is never changed). Records that an earlier run put into a merged session move to the class session (same status); the emptied merged session is removed, or kept (and counted) if v2 added its own records to it. The same student on one date still keeps one mark (the most recently updated).
+- Running plain stage 2 (`--stages attendance`) after the mapping does not recreate merged sessions: such a day is reported as `day_already_split_by_class_mapping` and rows that are not there yet are skipped (`day_split_by_class_mapping_rerun_stage_3`); run `--stages 3` to add them.
+- **weekly plan**: v1 keeps one `class_sessions` row per class for the same week; v2 has one plan entry per week and no class field on it. The first row (by week, created, id) stays; a same-week row of another class is merged away and counted (`section_row_merged_into_week`, and `section_row_date_differs_kept_first` when its date differs). Dropped: the other class's topic, date and activity text. A same-week row of the same class (or with no class) is still a skipped duplicate (`duplicate_week_in_course`).
+
+**gradebook** (`grade_components` -> `gradebook_columns`, `grade_entries` -> `gradebook_entries`)
+- Every imported column is `published = false` and unlocked: students see nothing until a lecturer publishes it in v2 (v1 `status`, even `published`, is only counted: `component_published_in_v1_left_unpublished`). No `grade_releases` log rows are written and submissions stay unreleased.
+- Column source: an attendance component (v1 `sourceType` attendance) becomes the persisted attendance column (`source_type = attendance`, source id `__attendance__`); a component whose `assignment` is an imported assignment of the same course becomes that assignment's persisted column (v2 derives one column per assignment itself, so a separate manual copy would count twice); everything else is `manual`. A second v1 component for the same assignment or attendance is kept as a manual column (`second_component_for_same_source_kept_manual`). If v2 already has its own persisted column for that source the v1 component and its entries are skipped (`column_exists_for_source_in_v2`). An unresolvable assignment link is dropped (`assignment_link_unresolved_kept_manual`).
+- `title` = `name` (else `description`), `kind` = v1 `kind` (`assignment`, `quiz`, `exam`, `participation`, `attendance`, `bonus`, `manual`, plus a few Indonesian/English synonyms; unknown becomes `manual` and is counted), `maxPoints` = `maxScore` (0 becomes 100, counted), `bonusMax`, `weight` (0 becomes null), `sortOrder` = v1 order x 10. `componentCode`: a name or title that equals an RPS component code or title, else the inference v2 itself uses for its columns (`component_code_inferred`, or `component_code_none`).
+- Entries: one per (column, student), id `v1-<entry id>`. `value` is a number, a numeric string, or a small JSON object (`score`/`value`/`points`/`grade`, `status` missing or excused); empty and unparsable values are skipped and counted. Students must be imported and enrolled. A score above the column maximum is imported as is (`score_above_column_max`). `note` is kept; `updated_by_name` is `v1 import`. An existing v2 entry for the same cell is never replaced.
+- Not imported: `grade_components` description, chapters, revision, `attendanceLateCredit`/`attendanceExcusedCredit` (v2's single `attendance_credit` has a different meaning, so it stays 0), status; `grade_entries` chapters, revision, source; and the tables `grade_overrides` (final-grade overrides), `grade_publications`, `grade_releases`, `grade_release_items`, `grade_change_*` (counts only).
+
+**live** (`scheduled_classes` -> `live_sessions`, `scheduled_class_participants` -> `live_attempts`, `scheduled_class_activities` -> `live_sessions.activities`)
+- Class: `startsAt` (UTC) -> `scheduled_date` and 24 hour `start_time` in Asia/Jakarta; `duration_minutes` = `endsAt - startsAt` (clamped to v2's 15-240, defaulted to 60 when `endsAt` is missing or not after `startsAt`; counted); `ends_at` = start + duration; `join_until` = v1 `joinUntil` (else start + 15 min); `join_window_label` as v2 writes it; `rps_week` from the class session the v1 class points to; `section_id` from `section` (same matching as above); title (else `Live class <date>`).
+- Status: **nothing is imported as `live`** and check-in is never left open. `cancelled` and `draft` stay; v1 completed values and every class whose end is in the past become `completed`; a future class (also a v1 `live`/`active` one, counted as `live_status_imported_as_scheduled`) becomes `scheduled`. Unknown v1 values are mapped by time and counted.
+- Results: `releaseResults = true` on a completed class sets `results_released_at` (v1 clearly says released and v2 has the same flag); on a class that is not completed the flag is ignored (counted).
+- Activities: only title and planned minutes. Each becomes an `activities` entry plus one empty `text` element carrying the title, so the structure is visible in the v2 builder. The real content (`snapshot`, `materials`, `cpmks`, `subCpmks`, `kind`, `required`) is not imported (counted).
+- Participants: a v1 participant with a `checkedInAt` becomes a `live_attempts` row (check-in time, last seen as last saved) with no answers, no submission and no score. The student is the v1 `student` account, else the roster NIM; they must be imported and enrolled. Earliest check-in wins for a student seen twice.
+- Not imported: `scheduled_activity_attempts` (answers and per-activity scores: v2 has one score per live attempt and per-element answers, and the v1 shapes and scales are not comparable), `scheduled_assessments`, `scheduled_grading_settings`, `scheduled_class_events`, `scheduled_ai_drafts`; class `instructions`, `lateAfterMin`, `revision`, `academicSnapshot`. Like every live class, an imported one gets its own derived column in the v2 gradebook; it holds no scores because none are imported.
+
 ## 6. Tests
 
-`PGLITE_DATA_DIR=memory:// npx tsx --test server/__tests__/importV1.test.ts`. The test builds a synthetic v1 SQLite file from `v1-schema.sql` (schema only, 102 tables, helper `server/__tests__/helpers/v1Fixture.ts`); no real data is in the repo.
+`PGLITE_DATA_DIR=memory:// npx tsx --test server/__tests__/importV1.test.ts`. The test builds a synthetic v1 SQLite file from `v1-schema.sql` (schema only, 102 tables, helper `server/__tests__/helpers/v1Fixture.ts`; one variant adds other-class rows for the same weeks); no real data is in the repo.

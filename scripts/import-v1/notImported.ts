@@ -1,21 +1,21 @@
-// Classification of v1 tables that this importer (stage 1) does not copy. Counts only.
+// Classification of v1 tables that this importer does not copy (stages 1-3). Counts only.
 import type { NotImportedGroup } from './report.ts';
 
-export const HANDLED_TABLES = new Set([
-  'users',
-  'courses',
-  'cpl',
-  'cpmk',
-  'sub_cpmk',
-  'assessments',
-  'course_sections',
-  'enrollments',
-  // stage 2
-  'class_sessions',
-  'assignments',
-  'assignment_submissions',
-  'attendance',
-]);
+/** Stage 1 tables: always counted as handled. */
+export const HANDLED_TABLES = new Set(['users', 'courses', 'cpl', 'cpmk', 'sub_cpmk', 'assessments', 'course_sections', 'enrollments']);
+
+/** Later tables are handled only when one of their stages runs; otherwise they are reported as not imported. */
+const TABLE_STAGES: Record<string, readonly string[]> = {
+  class_sessions: ['weeklyplan', 'sectionmap'],
+  assignments: ['assignments'],
+  assignment_submissions: ['submissions'],
+  attendance: ['attendance', 'sectionmap'],
+  grade_components: ['gradebook'],
+  grade_entries: ['gradebook'],
+  scheduled_classes: ['live'],
+  scheduled_class_participants: ['live'],
+  scheduled_class_activities: ['live'],
+};
 
 const GROUPS: Array<{ label: string; match: (t: string) => boolean }> = [
   {
@@ -61,7 +61,23 @@ const GROUPS: Array<{ label: string; match: (t: string) => boolean }> = [
     match: (t) => t === 'topics',
   },
   {
-    label: 'later stages (not part of stages 1-2)',
+    label: 'gradebook components and entries (stage 3 `gradebook` not selected)',
+    match: (t) => t === 'grade_components' || t === 'grade_entries',
+  },
+  {
+    label: 'live classes (stage 3 `live` not selected)',
+    match: (t) => ['scheduled_classes', 'scheduled_class_participants', 'scheduled_class_activities'].includes(t),
+  },
+  {
+    label: 'gradebook data with no v2 equivalent (final grade overrides, publications, releases, change logs)',
+    match: (t) => t.startsWith('grade_'),
+  },
+  {
+    label: 'live class data with no clean v2 shape (activity attempts, assessments, grading settings, events)',
+    match: (t) => t.startsWith('scheduled_'),
+  },
+  {
+    label: 'not yet imported (later stages, or a stage that was not selected)',
     match: (t) =>
       [
         'class_sessions',
@@ -84,28 +100,17 @@ const GROUPS: Array<{ label: string; match: (t: string) => boolean }> = [
         'ai_providers',
         'ai_model_prefs',
         'ai_usage_events',
-        'grade_releases',
         'support_threads',
         'support_messages',
         'support_events',
-      ].includes(t) ||
-      t.startsWith('scheduled_') ||
-      t.startsWith('builder_') ||
-      t.startsWith('grade_'),
+      ].includes(t) || t.startsWith('builder_'),
   },
 ];
 
-const STAGE2_TABLES: Record<string, string> = {
-  weeklyplan: 'class_sessions',
-  assignments: 'assignments',
-  submissions: 'assignment_submissions',
-  attendance: 'attendance',
-};
-
 export function classifyNotImported(tableCounts: Array<{ table: string; rows: number }>, stages: readonly string[] = []): NotImportedGroup[] {
-  // Stage 2 tables only count as handled when their stage runs; otherwise they are reported as not imported.
+  // Stage 2 and 3 tables only count as handled when one of their stages runs; otherwise they are reported as not imported.
   const handled = new Set(HANDLED_TABLES);
-  for (const [stage, table] of Object.entries(STAGE2_TABLES)) if (!stages.includes(stage)) handled.delete(table);
+  for (const [table, owners] of Object.entries(TABLE_STAGES)) if (owners.some((st) => stages.includes(st))) handled.add(table);
   const groups: NotImportedGroup[] = GROUPS.map((g) => ({ label: g.label, tables: [] }));
   const unclassified: NotImportedGroup = { label: 'UNCLASSIFIED tables (review the map)', tables: [] };
   for (const t of tableCounts) {
@@ -137,4 +142,15 @@ export const UNMAPPED_STAGE2: Record<string, readonly string[]> = {
     'linkedFromPublic', 'transcriptConfidence', 'revisionProvenance', 'revisionReflection',
   ],
   attendance: ['note', 'section', 'owner'],
+};
+
+/**
+ * Columns of the stage 3 tables that are not copied (no v2 field). Counted per column in the report.
+ * `attendance` loses `section` here only when the section mapping runs (see importer.ts).
+ */
+export const UNMAPPED_STAGE3: Record<string, readonly string[]> = {
+  grade_components: ['description', 'chapters', 'revision', 'attendanceLateCredit', 'attendanceExcusedCredit', 'status'],
+  grade_entries: ['chapters', 'revision', 'source'],
+  scheduled_classes: ['instructions', 'lateAfterMin', 'revision', 'academicSnapshot'],
+  scheduled_class_activities: ['kind', 'required', 'snapshot', 'materials', 'cpmks', 'subCpmks'],
 };

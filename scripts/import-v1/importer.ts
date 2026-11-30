@@ -1,13 +1,16 @@
 // One-way LARAS v1 -> Larasv2 import. Stage 1: users, courses, class sections, enrollments (this file).
 // Stage 2: weekly plan, assignments, submissions, attendance (importerStage2.ts).
+// Stage 3: section mapping of stage 2 data, gradebook, live classes (importerStage3.ts, sectionMap.ts). Opt-in.
 import { eq, like, sql } from 'drizzle-orm';
 import { courseSections, courses, enrollments, users } from '../../server/db/schema.ts';
 import { checkDatabaseHealth, closeDatabase, getDb, getDriverKind, runMigrations } from '../../server/db/client.ts';
 import { V1Source } from './v1Source.ts';
 import { ImportAbort } from './abort.ts';
 import { dbReason, guarded, type Tx } from './dbUtil.ts';
-import { UNMAPPED_STAGE2, classifyNotImported } from './notImported.ts';
+import { UNMAPPED_STAGE2, UNMAPPED_STAGE3, classifyNotImported } from './notImported.ts';
 import { importAssignments, importAttendance, importSubmissions, importWeeklyPlan } from './importerStage2.ts';
+import { importGradebook, importLive } from './importerStage3.ts';
+import { buildSectionResolver } from './sectionMap.ts';
 import { TableReport, type Comparison, type ImportReport, type UnmappedFields } from './report.ts';
 import {
   DEFAULT_ACCENT,
@@ -36,8 +39,35 @@ import {
   type Row,
 } from './transform.ts';
 
-export const ALL_STAGES = ['users', 'courses', 'sections', 'enrollments', 'weeklyplan', 'assignments', 'submissions', 'attendance'] as const;
+export const ALL_STAGES = [
+  'users', 'courses', 'sections', 'enrollments',
+  'weeklyplan', 'assignments', 'submissions', 'attendance',
+  'sectionmap', 'gradebook', 'live',
+] as const;
 export type Stage = (typeof ALL_STAGES)[number];
+
+/** Stage numbers usable in --stages: `1` users..enrollments, `2` weeklyplan..attendance, `3` sectionmap, gradebook, live. */
+export const STAGE_GROUPS: Record<string, readonly Stage[]> = {
+  '1': ['users', 'courses', 'sections', 'enrollments'],
+  '2': ['weeklyplan', 'assignments', 'submissions', 'attendance'],
+  '3': ['sectionmap', 'gradebook', 'live'],
+};
+
+/** Without --stages: stages 1 and 2. Stage 3 changes data stage 2 wrote earlier, so it is opt-in (`--stages 3`). */
+export const DEFAULT_STAGES: readonly Stage[] = [...STAGE_GROUPS['1'], ...STAGE_GROUPS['2']];
+
+/** Expands stage numbers (`3`) and stage names into a list of stage names, or returns the unknown tokens. */
+export function parseStageList(list: string[]): { stages: Stage[]; unknown: string[] } {
+  const out: Stage[] = [];
+  const unknown: string[] = [];
+  for (const raw of list) {
+    const t = raw.trim().toLowerCase().replace(/^stage/, '');
+    if (STAGE_GROUPS[t]) out.push(...STAGE_GROUPS[t]);
+    else if ((ALL_STAGES as readonly string[]).includes(t)) out.push(t as Stage);
+    else unknown.push(raw);
+  }
+  return { stages: [...new Set(out)], unknown };
+}
 
 
 export interface ImportOptions {
@@ -478,7 +508,7 @@ async function countPrefixed(tx: Tx, table: 'users' | 'courses' | 'course_sectio
 }
 
 export async function runImport(opts: ImportOptions): Promise<ImportReport> {
-  const wanted = new Set(opts.stages && opts.stages.length ? opts.stages : ALL_STAGES);
+  const wanted = new Set<Stage>(opts.stages && opts.stages.length ? opts.stages : DEFAULT_STAGES);
   const stages = ALL_STAGES.filter((s) => wanted.has(s));
   const commit = Boolean(opts.commit);
 
@@ -505,15 +535,23 @@ export async function runImport(opts: ImportOptions): Promise<ImportReport> {
     };
     const tSections = new TableReport('sections', 'course_sections', 'course_sections');
     const tEnroll = new TableReport('enrollments', 'enrollments', 'enrollments');
-    const tPlan = new TableReport('weeklyplan', 'class_sessions', 'courses.sections');
+    // The section mapping re-runs the weekly plan and attendance steps in section aware mode: report them under it.
+    const mapSections = stages.includes('sectionmap');
+    const tPlan = new TableReport(mapSections ? 'sectionmap' : 'weeklyplan', 'class_sessions', 'courses.sections');
     const tAsg = new TableReport('assignments', 'assignments', 'assignments');
     const tSub = new TableReport('submissions', 'assignment_submissions', 'submissions');
-    const tAttSessions = new TableReport('attendance', 'attendance (distinct course+date)', 'attendance_sessions');
-    const tAtt = new TableReport('attendance', 'attendance', 'attendance_records');
+    const attStage = mapSections ? 'sectionmap' : 'attendance';
+    const tAttSessions = new TableReport(attStage, 'attendance (distinct course+date)', 'attendance_sessions');
+    const tAtt = new TableReport(attStage, 'attendance', 'attendance_records');
+    const tCols = new TableReport('gradebook', 'grade_components', 'gradebook_columns');
+    const tEntries = new TableReport('gradebook', 'grade_entries', 'gradebook_entries');
+    const tLive = new TableReport('live', 'scheduled_classes', 'live_sessions');
+    const tLiveActs = new TableReport('live', 'scheduled_class_activities', 'live_sessions.activities (title and minutes only)');
+    const tLiveAttempts = new TableReport('live', 'scheduled_class_participants', 'live_attempts');
     const tables: TableReport[] = [];
     const unmappedFields: UnmappedFields[] = [];
-    const unmapped = (table: string, rows: Parameters<typeof countUnmapped>[0]) =>
-      unmappedFields.push({ table, fields: countUnmapped(rows, UNMAPPED_STAGE2[table] ?? []) });
+    const unmapped = (table: string, rows: Parameters<typeof countUnmapped>[0], fields: readonly string[] = UNMAPPED_STAGE2[table] ?? UNMAPPED_STAGE3[table] ?? []) =>
+      unmappedFields.push({ table, fields: countUnmapped(rows, fields) });
     const admins = { t: tUsers, admins: 0 };
     const comparison: Comparison[] = [];
     let blocked = false;
@@ -551,8 +589,9 @@ export async function runImport(opts: ImportOptions): Promise<ImportReport> {
           await importEnrollments(tx, src, tEnroll);
           tables.push(tEnroll);
         }
-        if (stages.includes('weeklyplan')) {
-          await importWeeklyPlan(tx, src, tPlan);
+        const sectionAware = mapSections ? { resolver: await buildSectionResolver(tx, src) } : undefined;
+        if (stages.includes('weeklyplan') || mapSections) {
+          await importWeeklyPlan(tx, src, tPlan, sectionAware);
           tables.push(tPlan);
           unmapped('class_sessions', src.classSessions());
         }
@@ -566,10 +605,22 @@ export async function runImport(opts: ImportOptions): Promise<ImportReport> {
           tables.push(tSub);
           unmapped('assignment_submissions', src.assignmentSubmissions());
         }
-        if (stages.includes('attendance')) {
-          await importAttendance(tx, src, tAttSessions, tAtt);
+        if (stages.includes('attendance') || mapSections) {
+          await importAttendance(tx, src, tAttSessions, tAtt, sectionAware);
           tables.push(tAttSessions, tAtt);
-          unmapped('attendance', src.attendance());
+          unmapped('attendance', src.attendance(), (UNMAPPED_STAGE2.attendance ?? []).filter((f) => !(mapSections && f === 'section')));
+        }
+        if (stages.includes('gradebook')) {
+          await importGradebook(tx, src, tCols, tEntries);
+          tables.push(tCols, tEntries);
+          unmapped('grade_components', src.gradeComponents());
+          unmapped('grade_entries', src.gradeEntries());
+        }
+        if (stages.includes('live')) {
+          await importLive(tx, src, sectionAware?.resolver ?? (await buildSectionResolver(tx, src)), tLive, tLiveAttempts, tLiveActs);
+          tables.push(tLive, tLiveActs, tLiveAttempts);
+          unmapped('scheduled_classes', src.scheduledClasses());
+          unmapped('scheduled_class_activities', src.scheduledClassActivities());
         }
 
         const add = async (label: string, t: TableReport, table: Parameters<typeof countPrefixed>[1]) => {
@@ -586,7 +637,7 @@ export async function runImport(opts: ImportOptions): Promise<ImportReport> {
           comparison.push({ label, source: t.read, skipped: t.skippedTotal, failed: t.failed.length, expectedInTarget: t.presentInTarget, actualInTarget: actual, ok: t.presentInTarget === actual });
         };
         const like1 = V1_ID_PREFIX + '%';
-        if (stages.includes('weeklyplan')) {
+        if (stages.includes('weeklyplan') || mapSections) {
           await addSql(
             'courses.sections (weekly plan entries)',
             tPlan,
@@ -595,9 +646,18 @@ export async function runImport(opts: ImportOptions): Promise<ImportReport> {
         }
         if (stages.includes('assignments')) await add('assignments', tAsg, 'assignments');
         if (stages.includes('submissions')) await add('submissions', tSub, 'submissions');
-        if (stages.includes('attendance')) {
+        if (stages.includes('attendance') || mapSections) {
           await addSql('attendance_sessions', tAttSessions, sql`SELECT count(*)::int AS n FROM attendance_sessions WHERE id LIKE ${V1_ID_PREFIX + 'att-%'}`);
           await addSql('attendance_records', tAtt, sql`SELECT count(*)::int AS n FROM attendance_records WHERE id LIKE ${V1_ID_PREFIX + 'att-%'}`);
+        }
+
+        if (stages.includes('gradebook')) {
+          await addSql('gradebook_columns', tCols, sql`SELECT count(*)::int AS n FROM gradebook_columns WHERE id LIKE ${like1}`);
+          await addSql('gradebook_entries', tEntries, sql`SELECT count(*)::int AS n FROM gradebook_entries WHERE id LIKE ${like1}`);
+        }
+        if (stages.includes('live')) {
+          await addSql('live_sessions', tLive, sql`SELECT count(*)::int AS n FROM live_sessions WHERE id LIKE ${like1}`);
+          await addSql('live_attempts', tLiveAttempts, sql`SELECT count(*)::int AS n FROM live_attempts WHERE id LIKE ${like1}`);
         }
 
         for (const t of tables) if (t.failed.length) report.stageFailures[t.stage] = (report.stageFailures[t.stage] ?? 0) + t.failed.length;

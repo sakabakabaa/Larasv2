@@ -1,13 +1,14 @@
-// One-way LARAS v1 -> Larasv2 importer (stages 1 and 2). See scripts/import-v1/README.md.
-//   npx tsx scripts/import-v1/run.ts --snapshot <data.db> [--stages users,courses,sections,enrollments,weeklyplan,assignments,submissions,attendance] [--commit]
+// One-way LARAS v1 -> Larasv2 importer (stages 1 to 3). See scripts/import-v1/README.md.
+//   npx tsx scripts/import-v1/run.ts --snapshot <data.db> [--stages 1,2,3 | stage names] [--commit]
 import 'dotenv/config';
-import { ALL_STAGES, ImportAbort, closeDatabase, dbReason, runImport, type Stage } from './importer.ts';
+import { ALL_STAGES, ImportAbort, closeDatabase, dbReason, parseStageList, runImport, type Stage } from './importer.ts';
 import { renderReport } from './report.ts';
 
-const USAGE = `Usage: npx tsx scripts/import-v1/run.ts --snapshot <path/to/data.db> [--stages ${ALL_STAGES.join(',')}] [--commit] [--allow-partial] [--no-migrate]
+const USAGE = `Usage: npx tsx scripts/import-v1/run.ts --snapshot <path/to/data.db> [--stages 1,2,3 | ${ALL_STAGES.join(',')}] [--commit] [--allow-partial] [--no-migrate]
 
   --snapshot       consistent copy of the v1 data.db (sqlite3 data.db ".backup out.db"); opened read-only
-  --stages         comma list; default all. Always run in dependency order.
+  --stages         comma list of stage numbers (1, 2, 3) and/or stage names; default 1,2. Stage 3 (sectionmap, gradebook, live) is opt-in.
+                   Always run in dependency order.
   --commit         write for real. Without it the run is a dry run (everything rolled back).
   --allow-partial  with --commit, keep the good rows even if some rows failed (default: any failure rolls back everything)
   --no-migrate     do not run database migrations first
@@ -34,9 +35,9 @@ function parseArgs(argv: string[]) {
     else if ((v = value('--snapshot')) !== undefined) snapshot = v;
     else if ((v = value('--stages')) !== undefined) {
       const list = v.split(',').map((s) => s.trim()).filter(Boolean);
-      const bad = list.filter((s) => !(ALL_STAGES as readonly string[]).includes(s));
-      if (bad.length || list.length === 0) throw new Error(`Unknown stage(s): ${bad.join(', ') || '(empty)'}`);
-      stages = list as Stage[];
+      const parsed = parseStageList(list);
+      if (parsed.unknown.length || list.length === 0) throw new Error(`Unknown stage(s): ${parsed.unknown.join(', ') || '(empty)'}`);
+      stages = parsed.stages;
     } else throw new Error(`Unknown argument: ${a}`);
   }
   if (!snapshot) throw new Error('--snapshot is required.');

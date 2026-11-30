@@ -540,3 +540,92 @@ export function mapAttendanceStatus(v: unknown): { status: V2AttendanceStatus | 
   if (s === 'sick' || s === 'permission' || s === 'izin' || s === 'sakit') return { status: 'excused', viaSynonym: true };
   return { status: null, viaSynonym: false };
 }
+
+// ------------------------------------------------------- stage 3 helpers
+
+/** Asia/Jakarta calendar date (YYYY-MM-DD) and a 24 hour "HH:MM" time, the format the v2 live class form writes. */
+export function toWibHm(d: Date): { date: string; time: string } {
+  const w = new Date(d.getTime() + WIB_OFFSET_MS);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return {
+    date: `${w.getUTCFullYear()}-${pad(w.getUTCMonth() + 1)}-${pad(w.getUTCDate())}`,
+    time: `${pad(w.getUTCHours())}:${pad(w.getUTCMinutes())}`,
+  };
+}
+
+export type V2ColumnKind = 'assignment' | 'quiz' | 'exam' | 'participation' | 'attendance' | 'bonus' | 'manual';
+const COLUMN_KINDS: readonly V2ColumnKind[] = ['assignment', 'quiz', 'exam', 'participation', 'attendance', 'bonus', 'manual'];
+
+/** v1 grade_components.kind / sourceType -> v2 gradebook column kind. Unknown values become `manual` (and are counted). */
+export function mapColumnKind(kind: unknown, sourceType: unknown): { kind: V2ColumnKind; known: boolean } {
+  const k = str(kind).toLowerCase();
+  const s = str(sourceType).toLowerCase();
+  if ((COLUMN_KINDS as readonly string[]).includes(k)) return { kind: k as V2ColumnKind, known: true };
+  const syn: Record<string, V2ColumnKind> = {
+    task: 'assignment', tugas: 'assignment', kuis: 'quiz', uts: 'exam', uas: 'exam', midterm: 'exam', final: 'exam', ujian: 'exam',
+    partisipasi: 'participation', kehadiran: 'attendance', presence: 'attendance',
+  };
+  if (syn[k]) return { kind: syn[k], known: true };
+  if (!k) {
+    if (isAttendanceSource(s)) return { kind: 'attendance', known: true };
+    if (s === 'assignment') return { kind: 'assignment', known: true };
+    return { kind: 'manual', known: true };
+  }
+  return { kind: 'manual', known: false };
+}
+
+export const isAttendanceSource = (sourceType: unknown): boolean => ['attendance', 'kehadiran', 'presence'].includes(str(sourceType).toLowerCase());
+
+export type ParsedGradeValue =
+  | { kind: 'score'; score: number; status: 'normal' | 'missing' }
+  | { kind: 'excused' }
+  | { kind: 'empty' }
+  | { kind: 'invalid' };
+
+/** v1 grade_entries.value is a JSON column: a number, a numeric string, null, or a small object. */
+export function parseGradeValue(raw: unknown): ParsedGradeValue {
+  let v: unknown = raw;
+  if (typeof v === 'string') {
+    const s = v.trim();
+    if (s === '' || s === 'null') return { kind: 'empty' };
+    const parsed = parseJson(s);
+    v = parsed === undefined ? s : parsed;
+  }
+  if (v == null) return { kind: 'empty' };
+  const asScore = (n: unknown, status: 'normal' | 'missing' = 'normal'): ParsedGradeValue => {
+    const x = typeof n === 'number' ? n : typeof n === 'string' && n.trim() !== '' ? Number(n) : NaN;
+    return Number.isFinite(x) && x >= 0 && x <= 1_000_000 ? { kind: 'score', score: x, status } : { kind: 'invalid' };
+  };
+  if (typeof v === 'number') return asScore(v);
+  if (typeof v === 'string') {
+    const s = v.trim().toLowerCase();
+    if (s === 'excused') return { kind: 'excused' };
+    return asScore(v);
+  }
+  if (typeof v === 'object' && !Array.isArray(v)) {
+    const o = v as Record<string, unknown>;
+    const st = str(o.status).toLowerCase();
+    if (st === 'excused' || o.excused === true) return { kind: 'excused' };
+    const n = [o.score, o.value, o.points, o.grade].find((x) => x !== undefined && x !== null && x !== '');
+    if (n === undefined) return st === 'missing' || o.missing === true ? { kind: 'score', score: 0, status: 'missing' } : { kind: 'empty' };
+    return asScore(n, st === 'missing' || o.missing === true ? 'missing' : 'normal');
+  }
+  return { kind: 'invalid' };
+}
+
+export type V2LiveStatus = 'draft' | 'scheduled' | 'live' | 'completed' | 'cancelled';
+
+/**
+ * v1 scheduled class status -> v2 live session status. Nothing is ever imported as `live`: an import must not
+ * open check-in. A class whose end is in the past is `completed`; a future one is `scheduled`.
+ */
+export function mapLiveStatus(v1Status: unknown, endsAt: Date, now: Date): { status: V2LiveStatus; wasLive: boolean; known: boolean } {
+  const s = str(v1Status).toLowerCase();
+  if (['cancelled', 'canceled', 'batal', 'dibatalkan'].includes(s)) return { status: 'cancelled', wasLive: false, known: true };
+  if (s === 'draft') return { status: 'draft', wasLive: false, known: true };
+  if (['completed', 'complete', 'ended', 'finished', 'closed', 'done', 'selesai'].includes(s)) return { status: 'completed', wasLive: false, known: true };
+  const live = ['live', 'active', 'ongoing', 'running', 'open', 'started'].includes(s);
+  const known = live || s === '' || s === 'scheduled' || s === 'planned';
+  const past = endsAt.getTime() <= now.getTime();
+  return { status: past ? 'completed' : 'scheduled', wasLive: live && !past, known };
+}

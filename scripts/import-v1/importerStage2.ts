@@ -1,8 +1,9 @@
 // Stage 2 of the one-way LARAS v1 -> Larasv2 import: weekly plan, assignments, submissions, attendance.
 // Same rules as stage 1: deterministic v1-<id> ids, fill-only on re-runs, one savepoint per row.
-import { eq, like } from 'drizzle-orm';
+import { eq, like, sql } from 'drizzle-orm';
 import { assignments, attendanceRecords, attendanceSessions, courses, enrollments, submissions, users } from '../../server/db/schema.ts';
 import type { V1Source } from './v1Source.ts';
+import type { SectionResolver } from './sectionMap.ts';
 import { guarded, type Tx } from './dbUtil.ts';
 import type { TableReport } from './report.ts';
 import {
@@ -38,7 +39,12 @@ const importedStudents = async (tx: Tx) =>
 
 // ------------------------------------------------------------- weekly plan
 
-export async function importWeeklyPlan(tx: Tx, src: V1Source, t: TableReport): Promise<void> {
+export interface SectionAware {
+  resolver: SectionResolver;
+}
+
+/** `sections` (stage 3 section mapping) turns a same-week row of another class into a note instead of a skipped duplicate. */
+export async function importWeeklyPlan(tx: Tx, src: V1Source, t: TableReport, sections?: SectionAware): Promise<void> {
   const rows = src.classSessions();
   const topics = new Map(src.topics().map((r) => [str(r.id), str(r.description) || str(r.code)]));
   const cpmkRows = src.cpmk();
@@ -50,7 +56,7 @@ export async function importWeeklyPlan(tx: Tx, src: V1Source, t: TableReport): P
     new Map(list.filter((r) => relationId(r.course) === v1Course).map((r) => [str(r.id), str(r.code)]));
 
   const byCourse = new Map<string, Array<{ row: Row; section: Record<string, unknown>; unresolved: number; specialGuessed: boolean; topicFromTopics: boolean; dateInvalid: boolean }>>();
-  const seenWeeks = new Map<string, Set<number>>();
+  const seenWeeks = new Map<string, Map<number, Row>>();
 
   for (const r of rows) {
     t.read += 1;
@@ -66,13 +72,25 @@ export async function importWeeklyPlan(tx: Tx, src: V1Source, t: TableReport): P
       t.skip('week_missing_or_invalid', v1Id);
       continue;
     }
-    const weeks = seenWeeks.get(v1Course) ?? new Set<number>();
+    const weeks = seenWeeks.get(v1Course) ?? new Map<number, Row>();
     seenWeeks.set(v1Course, weeks);
-    if (weeks.has(week)) {
+    const kept = weeks.get(week);
+    if (kept) {
+      // v1 keeps one row per class (A/B) for the same week. v2 has one plan entry per week and no class field on it,
+      // so the first row stays and the class specific differences are dropped (counted).
+      const sectionKey = (row: Row) => {
+        const m = sections?.resolver.resolve(v1Course, row.section);
+        return m?.id ?? `raw:${str(row.section).toLowerCase()}`;
+      };
+      if (sections && sectionKey(kept) !== sectionKey(r)) {
+        t.note('section_row_merged_into_week', v1Id);
+        if (sessionDate(kept.date) !== sessionDate(r.date)) t.note('section_row_date_differs_kept_first', v1Id);
+        continue;
+      }
       t.skip('duplicate_week_in_course', v1Id);
       continue;
     }
-    weeks.add(week);
+    weeks.set(week, r);
     const lookups: PlanLookups = {
       cpmk: forCourse(cpmkRows, v1Course),
       sub: forCourse(subRows, v1Course),
@@ -419,7 +437,14 @@ const hasStr = (v: unknown): boolean => str(v) !== '' && str(v) !== 'null' && st
 
 // -------------------------------------------------------------- attendance
 
-export async function importAttendance(tx: Tx, src: V1Source, tSessions: TableReport, tRecords: TableReport): Promise<void> {
+/**
+ * With `sections` (stage 3 section mapping) the v1 `section` of each attendance row (else of its class session) is
+ * matched to the v2 class of the course. A date whose rows belong to several classes becomes one v2 session per class
+ * (`<legacy id>-<v2 section id>`); rows without a known class stay in the whole-course session `<legacy id>`.
+ * Sessions imported earlier get their empty section_id filled, and records of a merged legacy session move to the
+ * per class session. Without `sections` the behavior is exactly stage 2.
+ */
+export async function importAttendance(tx: Tx, src: V1Source, tSessions: TableReport, tRecords: TableReport, sections?: SectionAware): Promise<void> {
   const rows = src.attendance();
   const sessionRows = new Map(src.classSessions().map((s) => [str(s.id), s]));
   const nimByRoster = new Map(src.rosterNims().map((r) => [str(r.id), str(r.nim).toLowerCase()]));
@@ -429,9 +454,11 @@ export async function importAttendance(tx: Tx, src: V1Source, tSessions: TableRe
   const studentByNim = new Map(students.filter((s) => s.nim).map((s) => [String(s.nim).toLowerCase(), s.id]));
   const enrolled = new Set((await tx.select({ c: enrollments.courseId, s: enrollments.studentId }).from(enrollments)).map((e) => `${e.c}\0${e.s}`));
   const existingSessions = new Map((await tx.select().from(attendanceSessions).where(like(attendanceSessions.id, 'v1-att-%'))).map((s) => [s.id, s]));
-  const existingRecords = new Set((await tx.select({ id: attendanceRecords.id }).from(attendanceRecords).where(like(attendanceRecords.id, 'v1-att-%'))).map((r) => r.id));
+  const existingRecordRows = await tx.select({ id: attendanceRecords.id, sessionId: attendanceRecords.sessionId }).from(attendanceRecords).where(like(attendanceRecords.id, 'v1-att-%'));
+  const existingRecords = new Set(existingRecordRows.map((r) => r.id));
+  const sessionOfRecord = new Map(existingRecordRows.map((r) => [r.id, r.sessionId]));
 
-  interface Kept { row: Row; session: Row; status: string; courseId: string; v1Course: string; date: string; studentId: string }
+  interface Kept { row: Row; session: Row; status: string; courseId: string; v1Course: string; date: string; studentId: string; sectionId: string }
   const kept = new Map<string, Kept>();
   const newer = (a: Row, b: Row) => (str(a.updated) || str(a.created)).localeCompare(str(b.updated) || str(b.created)) || str(a.id).localeCompare(str(b.id));
 
@@ -476,7 +503,13 @@ export async function importAttendance(tx: Tx, src: V1Source, tSessions: TableRe
     }
     const key = `${courseId}\0${date}\0${studentId}`;
     const prev = kept.get(key);
-    const entry: Kept = { row: r, session, status: st.status, courseId, v1Course, date, studentId };
+    let sectionId = '';
+    if (sections) {
+      const m = sections.resolver.resolve(v1Course, str(r.section) || str(session.section));
+      sectionId = m.id ?? '';
+      if (!m.empty && !m.id) tRecords.note('section_unmatched_left_whole_course', v1Id);
+    }
+    const entry: Kept = { row: r, session, status: st.status, courseId, v1Course, date, studentId, sectionId };
     if (st.viaSynonym) tRecords.note('sick_or_permission_mapped_to_excused', v1Id);
     if (prev) {
       tRecords.skip('duplicate_student_same_date', newer(prev.row, r) >= 0 ? str(prev.row.id) : v1Id, false);
@@ -484,23 +517,62 @@ export async function importAttendance(tx: Tx, src: V1Source, tSessions: TableRe
     } else kept.set(key, entry);
   }
 
-  // One v2 session per course + date.
+  // One v2 session per course + date (and per class when sections are mapped).
   const groups = new Map<string, Kept[]>();
-  for (const k of kept.values()) groups.set(`${k.v1Course}\0${k.date}`, [...(groups.get(`${k.v1Course}\0${k.date}`) ?? []), k]);
+  const classesOfDay = new Map<string, Set<string>>();
+  for (const k of kept.values()) {
+    const day = `${k.v1Course}\0${k.date}`;
+    groups.set(`${day}\0${k.sectionId}`, [...(groups.get(`${day}\0${k.sectionId}`) ?? []), k]);
+    classesOfDay.set(day, (classesOfDay.get(day) ?? new Set()).add(k.sectionId));
+  }
+
+  // Sessions the section mapping (stage 3) split per class: `<legacy id>-<v2 section id>`.
+  const splitsOf = new Map<string, string[]>();
+  for (const id of existingSessions.keys()) {
+    const m = /^(v1-att-.+?-\d{4}-\d{2}-\d{2})-(.+)$/.exec(id);
+    if (m) splitsOf.set(m[1], [...(splitsOf.get(m[1]) ?? []), id]);
+  }
 
   for (const [gkey, list] of groups) {
-    const [v1Course, date] = gkey.split('\0');
-    const sessId = `${V1_ID_PREFIX}att-${v1Course}-${date}`;
+    const [v1Course, date, groupSection] = gkey.split('\0');
+    const legacyId = `${V1_ID_PREFIX}att-${v1Course}-${date}`;
+    const splits = splitsOf.get(legacyId);
+    if (!sections && splits) {
+      // Plain stage 2 after the section mapping ran: that day now lives in per class sessions. Do not add a second,
+      // merged session next to them. Records that are already there count as present; missing ones need stage 3.
+      tSessions.read += 1;
+      if (!groupSection) {
+        tSessions.unchanged += splits.length + (existingSessions.has(legacyId) ? 1 : 0);
+        tSessions.note('day_already_split_by_class_mapping', legacyId);
+      }
+      for (const k of list) {
+        const here = [legacyId, ...splits].some((sid) => existingRecords.has(`${sid}-${k.studentId}`));
+        if (here) tRecords.unchanged += 1;
+        else tRecords.skip('day_split_by_class_mapping_rerun_stage_3', str(k.row.id), false);
+      }
+      continue;
+    }
+    // The legacy id stays for the whole-course group and for a day with a single class.
+    const sessId = groupSection && (classesOfDay.get(`${v1Course}\0${date}`)?.size ?? 1) > 1 ? `${legacyId}-${groupSection}` : legacyId;
     tSessions.read += 1;
     const sessionsOfDay = [...new Map(list.map((k) => [str(k.session.id), k.session])).values()].sort(
       (a, b) => num(a.week) - num(b.week) || str(a.created).localeCompare(str(b.created)) || str(a.id).localeCompare(str(b.id))
     );
     const title = sessionsOfDay.map((s) => str(s.topic) || str(s.title)).find(Boolean)?.slice(0, 200);
     if (!title) tSessions.note('title_fallback_used', sessId);
+    if (groupSection) tSessions.note('session_mapped_to_class', sessId);
 
     let ok = true;
-    if (existingSessions.has(sessId)) tSessions.unchanged += 1;
-    else {
+    const cur = existingSessions.get(sessId);
+    if (cur) {
+      if (sections && groupSection && !cur.sectionId) {
+        // Earlier import left the whole course; fill the class. A class somebody set in v2 is never changed.
+        ok = await guarded(tx, tSessions, sessId, async (sp) => {
+          await sp.update(attendanceSessions).set({ sectionId: groupSection, updatedAt: new Date() }).where(eq(attendanceSessions.id, sessId));
+        });
+        if (ok) tSessions.updated += 1;
+      } else tSessions.unchanged += 1;
+    } else {
       const first = list[0];
       const created = parsePbDate(sessionsOfDay[0]?.created) ?? new Date();
       ok = await guarded(tx, tSessions, sessId, async (sp) => {
@@ -509,12 +581,15 @@ export async function importAttendance(tx: Tx, src: V1Source, tSessions: TableRe
           courseId: first.courseId,
           title: title ?? `Pertemuan ${date}`,
           date,
-          sectionId: null,
+          sectionId: groupSection || null,
           createdAt: created,
           updatedAt: created,
         });
       });
-      if (ok) tSessions.inserted += 1;
+      if (ok) {
+        tSessions.inserted += 1;
+        existingSessions.set(sessId, { id: sessId, courseId: first.courseId, title: title ?? `Pertemuan ${date}`, date, sectionId: groupSection || null, createdAt: created, updatedAt: created });
+      }
     }
     for (const k of list) {
       const rid = `${sessId}-${k.studentId}`;
@@ -526,6 +601,22 @@ export async function importAttendance(tx: Tx, src: V1Source, tSessions: TableRe
         tRecords.unchanged += 1;
         continue;
       }
+      // A record that an earlier run put into the merged whole-course session moves to its class session.
+      const legacyRid = `${legacyId}-${k.studentId}`;
+      if (sections && sessId !== legacyId && sessionOfRecord.get(legacyRid) === legacyId) {
+        const moved = await guarded(tx, tRecords, str(k.row.id), async (sp) => {
+          await sp.update(attendanceRecords).set({ id: rid, sessionId: sessId }).where(eq(attendanceRecords.id, legacyRid));
+        });
+        if (moved) {
+          tRecords.updated += 1;
+          tRecords.note('record_moved_to_class_session', str(k.row.id));
+          existingRecords.delete(legacyRid);
+          existingRecords.add(rid);
+          sessionOfRecord.delete(legacyRid);
+          sessionOfRecord.set(rid, sessId);
+        }
+        continue;
+      }
       const created = parsePbDate(k.row.created) ?? new Date();
       const updated = parsePbDate(k.row.updated) ?? created;
       const good = await guarded(tx, tRecords, str(k.row.id), async (sp) => {
@@ -534,7 +625,34 @@ export async function importAttendance(tx: Tx, src: V1Source, tSessions: TableRe
       if (good) {
         tRecords.inserted += 1;
         existingRecords.add(rid);
+        sessionOfRecord.set(rid, sessId);
       }
+    }
+  }
+
+  if (!sections) return;
+  // A legacy merged session that no group uses any more: remove it when the move left it empty. It is an import
+  // artifact; if somebody added records to it in v2 it stays (and still counts as present).
+  const usedIds = new Set<string>();
+  for (const gkey of groups.keys()) {
+    const [v1Course, date, groupSection] = gkey.split('\0');
+    const legacyId = `${V1_ID_PREFIX}att-${v1Course}-${date}`;
+    usedIds.add(groupSection && (classesOfDay.get(`${v1Course}\0${date}`)?.size ?? 1) > 1 ? `${legacyId}-${groupSection}` : legacyId);
+  }
+  for (const [day, classes] of classesOfDay) {
+    if (classes.size < 2) continue;
+    const [v1Course, date] = day.split('\0');
+    const legacyId = `${V1_ID_PREFIX}att-${v1Course}-${date}`;
+    if (usedIds.has(legacyId) || !existingSessions.has(legacyId)) continue;
+    const [left] = await tx.select({ n: sql<number>`count(*)::int` }).from(attendanceRecords).where(eq(attendanceRecords.sessionId, legacyId));
+    if (left.n === 0) {
+      const ok = await guarded(tx, tSessions, legacyId, async (sp) => {
+        await sp.delete(attendanceSessions).where(eq(attendanceSessions.id, legacyId));
+      });
+      if (ok) tSessions.note('legacy_merged_session_removed', legacyId, true);
+    } else {
+      tSessions.unchanged += 1;
+      tSessions.note('legacy_merged_session_kept_has_other_records', legacyId, true);
     }
   }
 }

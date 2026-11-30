@@ -19,7 +19,12 @@ export function insert(db: DatabaseSync, table: string, row: Record<string, unkn
 
 const T = (n: number) => `2026-02-${String(10 + n).padStart(2, '0')} 08:00:00.000Z`;
 
-export function buildSyntheticV1(file: string): void {
+export interface FixtureOptions {
+  /** Adds a same-week class_sessions row for the other class (A/B), as real v1 data has. */
+  sectionVariants?: boolean;
+}
+
+export function buildSyntheticV1(file: string, opts: FixtureOptions = {}): void {
   fs.rmSync(file, { force: true });
   const db = new DatabaseSync(file);
   db.exec(fs.readFileSync(SCHEMA, 'utf8'));
@@ -111,6 +116,8 @@ export function buildSyntheticV1(file: string): void {
   insert(db, 'course_roster', { id: 'ro2', course: 'crs1', nim: 'S0002', name: 'Budi', created: T(2) });
   insert(db, 'roster_audit', { id: 'ra1', course: 'crs1', action: 'activate', nim: 'S0001', created: T(2) });
   addStage2(db);
+  addStage3(db);
+  if (opts.sectionVariants) addSectionVariants(db);
   db.close();
 }
 
@@ -202,4 +209,84 @@ function addStage2(db: DatabaseSync): void {
   att('at11', { session: 'csC2', student: 'stud2', roster: 'ro2', status: 'present' }); // not enrolled in course 2
   att('at12', { session: 'gone', student: 'stud1', roster: 'ro1', status: 'present' });
   att('at13', { session: 'csW2', student: '', roster: '', status: 'present' }); // no student and no roster link
+}
+
+
+/** Extra class_sessions rows for the other class of the same weeks (only in the section mapping tests). */
+function addSectionVariants(db: DatabaseSync): void {
+  const cs = (id: string, o: Record<string, unknown>) => insert(db, 'class_sessions', { id, course: 'crs1', created: T(4), updated: T(4), ...o });
+  cs('csW1B', { week: 1, date: D('2026-03-03'), topic: 'Pengantar kelas B', section: 'secB' }); // same week as csW1 (class A), other date
+  cs('csW8B', { week: 8, date: D('2026-04-20'), topic: 'Ujian tengah B', section: 'B' }); // same week and date as csW8, other class
+  cs('csW16C', { week: 16, date: D('2026-06-15'), topic: 'Ujian akhir lagi', section: '' }); // same week, no class: a true duplicate
+}
+
+
+/** Stage 3 rows: gradebook components and entries, live classes. All invented. */
+function addStage3(db: DatabaseSync): void {
+  // ---- gradebook components (course crs1 has RPS components UTS, UAS, BON)
+  const gc = (id: string, o: Record<string, unknown>) => insert(db, 'grade_components', { id, course: 'crs1', owner: 'lect1', created: T(10), updated: T(10), ...o });
+  gc('gc1', { name: 'UTS', kind: 'exam', maxScore: 100, weight: 40, order: 1, status: 'published', description: 'catatan komponen', revision: 3 });
+  gc('gc2', { name: 'Tugas Satu', assignment: 'asg1', kind: 'assignment', maxScore: 50, order: 2 });
+  gc('gc3', { name: 'Tugas Satu revisi', assignment: 'asg1', kind: 'assignment', maxScore: 100, order: 3 }); // second component for the same assignment
+  gc('gc4', { name: 'Kehadiran', sourceType: 'attendance', maxScore: 100, order: 4, attendanceLateCredit: 0.5 });
+  gc('gc5', { name: '', description: '', order: 5 }); // no name
+  gc('gc6', { course: 'crs3', name: 'Course not imported', order: 1 });
+  gc('gc7', { name: 'Bonus', kind: 'weird', maxScore: 0, bonusMax: 5, order: 6 });
+  gc('gc8', { name: 'Linked ghost', assignment: 'ghost', order: 7 });
+
+  // ---- gradebook entries (student = owner of the grade)
+  const ge = (id: string, o: Record<string, unknown>) => insert(db, 'grade_entries', { id, owner: 'lect1', created: T(11), updated: T(11), ...o });
+  ge('ge1', { component: 'gc1', student: 'stud1', value: '85', source: 'manual' });
+  ge('ge2', { component: 'gc1', student: 'stud2', value: J({ score: 70.5 }), note: 'catatan nilai', chapters: J({ a: 1 }) });
+  ge('ge3', { component: 'gc1', student: 'stud5' }); // empty value
+  ge('ge4', { component: 'gc1', student: 'stud3', value: '60' }); // student not imported
+  ge('ge6', { component: 'gc2', student: 'stud1', value: '40' });
+  ge('ge7', { component: 'gc4', student: 'stud1', value: J({ status: 'excused' }) });
+  ge('ge8', { component: 'gc1', student: 'stud6', value: 'abc' }); // unparsable
+  ge('ge9', { component: 'gc6', student: 'stud1', value: '10' }); // component not imported
+  ge('ge10', { component: 'gc7', student: 'stud2', value: J({ score: 0, status: 'missing' }) });
+  ge('ge11', { component: 'gcGone', student: 'stud1', value: '10' }); // component unknown
+  ge('ge12', { component: 'gc1', student: 'lect1', value: '10' }); // not a student
+  ge('ge13', { component: 'gc7', student: 'stud1', value: '130' }); // above the (defaulted) maximum of 100
+
+  // ---- tables with no v2 equivalent: counted only
+  insert(db, 'grade_overrides', { id: 'go1', course: 'crs1', student: 'stud1', value: 88, created: T(10) });
+  insert(db, 'grade_publications', { id: 'gp1', course: 'crs1', publishedAt: T(12), created: T(12) });
+  insert(db, 'grade_releases', { id: 'gr1', course: 'crs1', status: 'published', created: T(12) });
+
+  // ---- live classes. startsAt/endsAt are UTC instants; v2 stores the Asia/Jakarta date and time.
+  const sc = (id: string, o: Record<string, unknown>) => insert(db, 'scheduled_classes', { id, course: 'crs1', owner: 'lect1', created: T(3), updated: T(4), ...o });
+  sc('sc1', {
+    title: 'Kelas Pembuka', startsAt: '2026-03-02 02:00:00.000Z', endsAt: '2026-03-02 03:40:00.000Z', joinUntil: '2026-03-02 02:15:00.000Z', status: 'live',
+    releaseResults: 1, section: 'secA', session: 'csW1', instructions: 'Bawa laptop', lateAfterMin: 10, revision: 4,
+  });
+  sc('sc2', { title: 'Kelas Mendatang', startsAt: '2099-01-01 02:00:00.000Z', endsAt: '2099-01-01 03:00:00.000Z', status: 'live', releaseResults: 1, section: 'b', session: 'csX2' });
+  sc('sc3', { title: '', startsAt: '2026-03-09 02:00:00.000Z', endsAt: '2026-03-09 01:00:00.000Z', status: 'cancelled', section: 'A', session: 'csX3' }); // end before start
+  sc('sc4', { course: 'crs3', title: 'Course not imported', startsAt: '2026-03-02 02:00:00.000Z', endsAt: '2026-03-02 03:00:00.000Z', session: 'csX4' });
+  sc('sc5', { title: 'No start', startsAt: '', endsAt: '', session: 'csX5' });
+  sc('sc6', { course: 'crs2', title: 'Panjang', startsAt: '2026-03-03 01:00:00.000Z', endsAt: '2026-03-03 09:00:00.000Z', status: 'weird', section: 'ZZ', session: 'csC2' });
+  sc('sc7', { title: 'Future draft', startsAt: '2099-02-01 02:00:00.000Z', endsAt: '2099-02-01 03:00:00.000Z', status: 'draft', session: 'csX7' });
+
+  const sa = (id: string, o: Record<string, unknown>) => insert(db, 'scheduled_class_activities', { id, created: T(3), updated: T(3), ...o });
+  sa('sa1', { class: 'sc1', title: 'Kuis awal', minutes: 10, position: 1, kind: 'quiz', required: 1, snapshot: J({ questions: 3 }), materials: J(['m1']) });
+  sa('sa2', { class: 'sc1', title: '', minutes: 0, position: 2 });
+  sa('sa3', { class: 'gone', title: 'Verwaist', position: 1 });
+  sa('sa4', { class: 'sc4', title: 'Course not imported', position: 1 });
+
+  const sp = (id: string, o: Record<string, unknown>) => insert(db, 'scheduled_class_participants', { id, created: T(5), updated: T(5), ...o });
+  sp('sp1', { class: 'sc1', student: 'stud1', roster: 'ro1', checkedInAt: '2026-03-02 02:05:00.000Z', lastSeenAt: '2026-03-02 03:30:00.000Z' });
+  sp('sp2', { class: 'sc1', student: '', roster: 'ro2', checkedInAt: '2026-03-02 02:06:00.000Z', lastSeenAt: '' }); // through the roster NIM
+  sp('sp3', { class: 'sc3', student: 'stud1', checkedInAt: '2026-03-09 02:10:00.000Z' });
+  sp('sp3b', { class: 'sc3', student: '', roster: 'ro1', checkedInAt: '2026-03-09 02:05:00.000Z' }); // same student through the roster, earlier: wins
+  sp('sp4', { class: 'sc1', student: 'stud5', roster: 'ro5', checkedInAt: '' }); // never checked in
+  sp('sp6', { class: 'sc1', student: 'stud3', roster: 'ro3', checkedInAt: '2026-03-02 02:05:00.000Z' }); // student not imported
+  sp('sp7', { class: 'sc4', student: 'stud1', checkedInAt: '2026-03-02 02:05:00.000Z' }); // class not imported
+  sp('sp8', { class: 'sc6', student: 'stud2', checkedInAt: '2026-03-03 01:05:00.000Z' }); // not enrolled in course 2
+  sp('sp9', { class: 'sc2', student: '', roster: '', checkedInAt: '2026-03-02 02:05:00.000Z' }); // unresolved
+
+  // ---- live class data with no clean v2 shape: counted only
+  insert(db, 'scheduled_activity_attempts', { id: 'saa1', class: 'sc1', activity: 'sa1', student: 'stud1', score: 2, answers: J({ q1: 'a' }), created: T(5) });
+  insert(db, 'scheduled_assessments', { id: 'sas1', class: 'sc1', activity: 'sa1', student: 'stud1', points: 2, created: T(5) });
+  insert(db, 'scheduled_class_events', { id: 'sce1', class: 'sc1', action: 'start', created: T(5) });
+  insert(db, 'scheduled_grading_settings', { id: 'sgs1', class: 'sc1', activity: 'sa1', created: T(5) });
 }
