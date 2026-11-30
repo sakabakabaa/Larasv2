@@ -58,7 +58,7 @@ import {
 } from '../../shared/penilaianWorkspace';
 import { downloadGradebookExport } from '../../utils/gradebookExcelIO';
 import { useCourseSections } from '../course/useCourseSections';
-import { useStudentClasses } from '../course/useStudentClasses';
+import { useStudentClassesState } from '../course/useStudentClasses';
 import {
   GradebookColumnModal,
   GradebookExportModal,
@@ -276,7 +276,17 @@ export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
 
   // Class sections & student section membership
   const { sections, ready: sectionsReady } = useCourseSections(activeCourse?.id ?? '', Boolean(activeCourse));
-  const studentClasses = useStudentClasses(activeCourse?.id ?? '', Boolean(activeCourse));
+  const { map: studentClasses, status: rosterStatus } = useStudentClassesState(
+    activeCourse?.id ?? '',
+    Boolean(activeCourse)
+  );
+  // Only the students enrolled in this course (the LMS list holds every student in the system).
+  // If the roster could not be loaded, fall back to the full list instead of showing nothing.
+  const rosterLoading = Boolean(activeCourse) && rosterStatus === 'loading';
+  const courseStudents = useMemo(
+    () => (rosterStatus === 'ok' ? students.filter((s) => studentClasses.has(s.id)) : students),
+    [rosterStatus, students, studentClasses]
+  );
 
   // Overrides state (loaded via GradebookApi with local persistence fallback)
   const [overrides, setOverrides] = useState<FinalGradeOverrideRecord[]>([]);
@@ -312,10 +322,10 @@ export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
 
   // Build gradebook ledger + class scoping
   const fullLedger = useMemo(() => {
-    if (!activeCourse) return null;
+    if (!activeCourse || rosterLoading) return null;
     const raw = buildCourseGradebook({
       course: activeCourse,
-      students,
+      students: courseStudents,
       assignments,
       submissions,
       liveSessions,
@@ -327,7 +337,8 @@ export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
     return withStudentSections(raw, studentClasses);
   }, [
     activeCourse,
-    students,
+    rosterLoading,
+    courseStudents,
     assignments,
     submissions,
     liveSessions,
@@ -998,7 +1009,7 @@ export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
     return sections.find((s) => s.id === selectedSection)?.name ?? selectedSection;
   }, [selectedSection, sections, t]);
 
-  const showSkeleton = loadingOverrides && !scopedLedger;
+  const showSkeleton = (loadingOverrides || rosterLoading) && !scopedLedger;
 
   const hasWorkspaceOverlayOpen = Boolean(
     drawerStudentId ||
