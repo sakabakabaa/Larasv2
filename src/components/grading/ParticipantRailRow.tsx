@@ -20,6 +20,8 @@ interface ParticipantRailRowProps {
   selected: boolean;
   /** Show the muted class name after the status (All view of a course with classes). */
   showClass: boolean;
+  /** Front-end-only local marker indicating this draft came from an AI JSON import. */
+  isAiImported?: boolean;
   onSelect: () => void;
 }
 
@@ -31,6 +33,7 @@ export const ParticipantRailRow: React.FC<ParticipantRailRowProps> = ({
   row,
   selected,
   showClass,
+  isAiImported = false,
   onSelect,
 }) => {
   const t = useT();
@@ -105,17 +108,24 @@ export const ParticipantRailRow: React.FC<ParticipantRailRowProps> = ({
       }`}
     >
       <div className="flex-1 min-w-0">
-        <p
-          className={`text-xs truncate ${
-            selected
-              ? 'font-semibold text-[var(--text-ink)]'
-              : isMissing
-              ? 'font-medium text-[var(--text-ink-3)]'
-              : 'font-medium text-[var(--text-ink)]'
-          }`}
-        >
-          {row.student.name}
-        </p>
+        <div className="flex items-center gap-1.5 min-w-0">
+          <p
+            className={`text-xs truncate ${
+              selected
+                ? 'font-semibold text-[var(--text-ink)]'
+                : isMissing
+                ? 'font-medium text-[var(--text-ink-3)]'
+                : 'font-medium text-[var(--text-ink)]'
+            }`}
+          >
+            {row.student.name}
+          </p>
+          {isAiImported && !isMissing && (
+            <span className="shrink-0 inline-flex items-center px-1.5 py-0.5 rounded-md text-[9.5px] font-semibold bg-[var(--brand-tint)] text-[var(--brand-text)] border border-[var(--brand-action)]/20">
+              {t('aiGrading.queue.importedTag')}
+            </span>
+          )}
+        </div>
         <p className="mt-0.5 flex items-center gap-1.5 min-w-0 text-[10.5px] text-[var(--text-ink-3)]">
           {DOT_CLASS[state] && (
             <span

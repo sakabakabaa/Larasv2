@@ -22,6 +22,7 @@ import {
   Sparkles,
   Square,
   Trash2,
+  Upload,
   UserX,
   X,
 } from 'lucide-react';
@@ -113,6 +114,9 @@ import {
   hasPendingAiSuggestion,
   isHighConfidenceSuggestion,
 } from '../shared/batchPreGrading';
+import { loadAiImportedSubmissionIds } from '../shared/aiGradingImport';
+import { ExportForAiGradingModal } from './grading/ExportForAiGradingModal';
+import { ImportGradedJsonModal } from './grading/ImportGradedJsonModal';
 
 interface GradingQueueViewProps {
   initialCourseId?: string;
@@ -258,6 +262,12 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
   const [inspectorTab, setInspectorTab] = useState<GradingInspectorTab>('grade');
   const [historyRefreshKey, setHistoryRefreshKey] = useState(0);
 
+  // External AI Export / Import modals & local "Impor AI" markers
+  const [aiExportModalOpen, setAiExportModalOpen] = useState(false);
+  const [aiImportModalOpen, setAiImportModalOpen] = useState(false);
+  const [aiImportedIds, setAiImportedIds] = useState<Set<string>>(() => new Set());
+  const [importedFilterIds, setImportedFilterIds] = useState<Set<string> | null>(null);
+
   // Findings & inline mark focus sync
   const [activeMarkId, setActiveMarkId] = useState<string | null>(null);
   const [findingsTrayOpen, setFindingsTrayOpen] = useState(true);
@@ -291,6 +301,17 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
       setSelectedAssignmentId(activeAssignment.id);
     }
   }, [activeAssignment, selectedAssignmentId]);
+
+  // Load local "Impor AI" markers whenever active assignment changes
+  useEffect(() => {
+    if (!activeAssignment) {
+      setAiImportedIds(new Set());
+      setImportedFilterIds(null);
+      return;
+    }
+    setAiImportedIds(new Set(loadAiImportedSubmissionIds(activeAssignment.id)));
+    setImportedFilterIds(null);
+  }, [activeAssignment?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Fetch enrolled participants for active assignment
   useEffect(() => {
@@ -366,16 +387,16 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
     [classRows]
   );
 
-  const filteredRows = useMemo(
-    () =>
-      filterAndSortParticipants(participantRows, {
-        filter: queueFilter,
-        search: searchQuery,
-        sort: sortBy,
-        section: activeClass,
-      }),
-    [participantRows, queueFilter, searchQuery, sortBy, activeClass]
-  );
+  const filteredRows = useMemo(() => {
+    const base = filterAndSortParticipants(participantRows, {
+      filter: queueFilter,
+      search: searchQuery,
+      sort: sortBy,
+      section: activeClass,
+    });
+    if (!importedFilterIds) return base;
+    return base.filter((row) => Boolean(row.submission && importedFilterIds.has(row.submission.id)));
+  }, [participantRows, queueFilter, searchQuery, sortBy, activeClass, importedFilterIds]);
 
   // Selected student ID in the participant list
   const [selectedStudentId, setSelectedStudentId] = useState<string>(
@@ -1664,6 +1685,20 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
               sortValue={sortBy}
               onSortChange={setSortBy}
             />
+            {importedFilterIds && (
+              <div className="mt-2 rounded-xl border border-[var(--brand-action)]/30 bg-[var(--brand-tint)]/60 px-2.5 py-1.5 flex items-center justify-between gap-2 text-[11px]">
+                <span className="font-semibold text-[var(--brand-text)] truncate">
+                  {t('aiGrading.queue.filteredBanner', { count: filteredRows.length })}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setImportedFilterIds(null)}
+                  className="shrink-0 px-2 py-0.5 rounded-lg bg-[var(--bg-surface)] text-[10.5px] font-semibold text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-action)]"
+                >
+                  {t('aiGrading.queue.clearImportedFilter')}
+                </button>
+              </div>
+            )}
           </div>
 
           {/* Clean Airy Participant List */}
@@ -1683,6 +1718,7 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
                   row={row}
                   selected={selectedRow?.student.id === row.student.id}
                   showClass={showClassLabels}
+                  isAiImported={Boolean(row.submission && aiImportedIds.has(row.submission.id))}
                   onSelect={() =>
                     guardUnsaved(() => {
                       setSelectedStudentId(row.student.id);
@@ -1980,6 +2016,34 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
 
                 {activeAssignment && (
                   <>
+                    {role === 'dosen' && (
+                      <GradingToolbarMenu
+                        label={t('aiGrading.menu.label')}
+                        ariaLabel={t('aiGrading.menu.ariaLabel')}
+                        icon={<Sparkles className="w-3.5 h-3.5 shrink-0 text-[var(--brand-action)]" aria-hidden="true" />}
+                        groups={[
+                          {
+                            id: 'external-ai-grading',
+                            label: t('aiGrading.menu.groupLabel'),
+                            items: [
+                              {
+                                id: 'export-for-ai',
+                                label: t('aiGrading.menu.export'),
+                                icon: <Download aria-hidden="true" />,
+                                onSelect: () => setAiExportModalOpen(true),
+                              },
+                              {
+                                id: 'import-graded-json',
+                                label: t('aiGrading.menu.import'),
+                                icon: <Upload aria-hidden="true" />,
+                                onSelect: () => setAiImportModalOpen(true),
+                              },
+                            ],
+                          },
+                        ]}
+                      />
+                    )}
+
                     <GradingToolbarMenu
                       label={t('gradingStudio.menu.more')}
                       ariaLabel={t('gradingQueue.moreActions')}
@@ -2879,6 +2943,45 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
         onConfirm={() => void handleConfirmAcceptAllHighConf()}
         onClose={() => setAcceptHighConfOpen(false)}
       />
+
+      {activeAssignment && role === 'dosen' && (
+        <>
+          <ExportForAiGradingModal
+            open={aiExportModalOpen}
+            assignment={activeAssignment}
+            courseCode={courses.find((c) => c.id === activeAssignment.courseId)?.code ?? ''}
+            submissions={submissions}
+            students={enrolledStudents.length > 0 ? enrolledStudents : students}
+            activeClass={activeClass}
+            activeClassLabel={activeClass !== 'all' ? classLabelOf(activeClass) : undefined}
+            onClose={() => setAiExportModalOpen(false)}
+            onExportSuccess={(msg) => pushToast(msg, 'success')}
+          />
+
+          <ImportGradedJsonModal
+            open={aiImportModalOpen}
+            assignment={activeAssignment}
+            courseCode={courses.find((c) => c.id === activeAssignment.courseId)?.code ?? ''}
+            submissions={submissions}
+            students={enrolledStudents.length > 0 ? enrolledStudents : students}
+            onClose={() => setAiImportModalOpen(false)}
+            onSubmissionUpdated={applyUpdatedSubmission}
+            onImportedIdsRecorded={(ids) => {
+              setAiImportedIds((prev) => new Set([...prev, ...ids]));
+            }}
+            onOpenQueueFiltered={(savedIds) => {
+              const idSet = new Set(savedIds);
+              setQueueFilter('all');
+              setSearchQuery('');
+              setImportedFilterIds(idSet);
+              const firstSavedSub = submissions.find((s) => idSet.has(s.id));
+              if (firstSavedSub) {
+                setSelectedStudentId(firstSavedSub.studentId);
+              }
+            }}
+          />
+        </>
+      )}
     </div>
   );
 };

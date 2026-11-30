@@ -1670,6 +1670,8 @@ export interface GradingApi {
   listQueue(
     params?: PageParams & { courseId?: string; assignmentId?: string }
   ): Promise<Result<PageResult<Submission>>>;
+  /** Returns all submissions for a single assignment without pagination (including released). */
+  listAssignmentSubmissions(assignmentId: string): Promise<Result<Submission[]>>;
   gradeSubmission(
     submissionId: string,
     payload: {

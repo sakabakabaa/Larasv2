@@ -17,6 +17,12 @@ export function createRealGradingApi(): GradingApi {
         return paginateArray(queue, params);
       });
     },
+    listAssignmentSubmissions(assignmentId) {
+      return safeApiCall(async () => {
+        const ws = await fetchWorkspaceCached();
+        return (ws.submissions ?? []).filter((s) => s.assignmentId === assignmentId);
+      });
+    },
     gradeSubmission(submissionId, payload, requestId) {
       return safeApiCall(async () => {
         const res = await rawApiRequest<any>(

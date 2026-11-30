@@ -46,6 +46,12 @@ export function createMockGradingApi(store: MockStore): GradingApi {
         return paginateArray(queue, params);
       });
     },
+    listAssignmentSubmissions(assignmentId) {
+      return store.runQuery(() => {
+        if (store.isEmptyMode()) return [];
+        return store.workspace.submissions.filter((s) => s.assignmentId === assignmentId);
+      });
+    },
     gradeSubmission(submissionId, payload, requestId) {
       return store.runMutation('grading.gradeSubmission', requestId, () => {
         const sub = store.workspace.submissions.find((s) => s.id === submissionId);

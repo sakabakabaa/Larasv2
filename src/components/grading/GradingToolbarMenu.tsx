@@ -35,6 +35,8 @@ interface GradingToolbarMenuProps {
   showIndicator?: boolean;
   /** Screen reader text for the dot. */
   indicatorLabel?: string;
+  /** Optional leading icon on the trigger button (defaults to MoreHorizontal). */
+  icon?: React.ReactNode;
 }
 
 const MENU_WIDTH = 264;
@@ -50,6 +52,7 @@ export const GradingToolbarMenu: React.FC<GradingToolbarMenuProps> = ({
   groups,
   showIndicator = false,
   indicatorLabel,
+  icon,
 }) => {
   const menuId = useId();
   const [open, setOpen] = useState(false);
@@ -168,7 +171,7 @@ export const GradingToolbarMenu: React.FC<GradingToolbarMenuProps> = ({
             : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] hover:border-[var(--border-strong)]'
         } ${WS_FOCUS_RING}`}
       >
-        <MoreHorizontal className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+        {icon ?? <MoreHorizontal className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />}
         <span className="hidden sm:inline">{label}</span>
         <ChevronDown
           className={`w-3 h-3 shrink-0 text-[var(--text-ink-3)] transition-transform ${open ? 'rotate-180' : ''}`}
