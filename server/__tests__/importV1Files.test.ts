@@ -475,6 +475,7 @@ test('stages 1 to 5 together: live class file elements point at the files stage 
   const file = els.find((e) => e.id === 'v1-aQuiz-20');
   assert.deepEqual([file?.type, file?.mediaName], ['link_file', 'Panduan.pdf'], 'named after the course file stage 4 created');
   assert.equal(file?.mediaSizeKb, 1);
+  assert.equal((file as { linkUrl?: string } | undefined)?.linkUrl, '/api/files/v1-fl1/download', 'the link uses the download redirect of the file stage 4 created');
   const [att] = await getDb().select().from(liveAttempts).where(eq(liveAttempts.id, 'v1-sp10a'));
   assert.equal(att.score, 75);
   const snapshotOfDb = async () => JSON.stringify([await getDb().select().from(liveSessions).orderBy(liveSessions.id), await getDb().select().from(liveAttempts).orderBy(liveAttempts.id)]);

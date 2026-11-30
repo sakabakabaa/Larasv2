@@ -28,7 +28,7 @@ const MAX_STEPS = 50;
 const MAX_MINUTES = 600;
 
 /** Element id slots (fixed per kind of element, see the file comment). */
-export const SLOT = { text: 1, lesson: 2, url: 4, video: 10, file: 20, item: 100, block: 200, kind: 900 } as const;
+export const SLOT = { text: 1, lesson: 2, url: 4, video: 10, file: 20, item: 100, block: 200, image: 300, kind: 900 } as const;
 
 const clip = (s: string, max: number): string => (s.length > max ? s.slice(0, max) : s);
 /** A string value, trimmed; anything else is empty. */
@@ -66,11 +66,16 @@ function bilingual(de: string, id: string): Pick<ActivityElement, 'instruction' 
 }
 
 export interface FileRef {
+  /** v2 course_files id (`v1-<file id>` or `v1-<file id>-<v1 course id>`). */
+  id: string;
   name: string;
   sizeKb: number;
 }
 /** Resolves a v1 file_library id to the imported v2 course file of the session's course, or says why not. */
 export type FileLookup = (v1FileId: string) => { ok: true; file: FileRef } | { ok: false; reason: string };
+
+/** App-relative URL of v2's authenticated download redirect for a course file (`GET /api/files/:id/download`). */
+export const fileDownloadUrl = (v2FileId: string): string => `/api/files/${v2FileId}/download`;
 
 export interface PlanContext {
   files: FileLookup;
@@ -261,8 +266,8 @@ export function buildSessionPlan(activityRows: Row[], ctx: PlanContext): Session
         bump(drops, res.reason);
         return;
       }
-      // v2 link_file has no reference to a course file: it carries the file name (and size) as the v2 seed does.
-      add(SLOT.file + fi, { ...base, type: 'link_file', title: res.file.name, linkLabel: clip(res.file.name, 500), mediaName: clip(res.file.name, 500), ...(res.file.sizeKb > 0 ? { mediaSizeKb: res.file.sizeKb } : {}) });
+      // link_file has no file id field: it links to v2's authenticated download redirect and carries the name and size as v2 seeds do.
+      add(SLOT.file + fi, { ...base, type: 'link_file', title: res.file.name, linkUrl: fileDownloadUrl(res.file.id), linkLabel: clip(res.file.name, 500), mediaName: clip(res.file.name, 500), ...(res.file.sizeKb > 0 ? { mediaSizeKb: res.file.sizeKb } : {}) });
     });
 
     // worksheet -> mcq / short_answer, with the v1 answer key when there is one
@@ -278,8 +283,13 @@ export function buildSessionPlan(activityRows: Row[], ctx: PlanContext): Session
       const itemTitle = clip(prompt, 80) || `Item ${ii + 1}`;
       const copy = bilingual(prompt, translation);
       if (!copy.instruction) copy.instruction = itemTitle;
-      // v2 has no authenticated direct download URL for a course file, so a worksheet image cannot be shown
-      if (text(item.image)) bump(drops, 'worksheet_image_dropped');
+      // the item's image (a v1 file_library id) is shown through the download redirect, just before the question
+      const imageId = text(item.image);
+      if (imageId) {
+        const res = ctx.files(imageId);
+        if (!res.ok) bump(drops, `worksheet_image_${res.reason}`);
+        else add(SLOT.image + ii, { ...base, type: 'image', title: res.file.name, mediaUrl: fileDownloadUrl(res.file.id), mediaName: clip(res.file.name, 500), altText: clip(prompt || itemTitle, 2000) });
+      }
       const options = arr(item.options).filter((o): o is string => typeof o === 'string').map((o) => clip(o, MAX_OPTION)).slice(0, MAX_OPTIONS);
       const type = text(item.type);
       const isSelect = type === 'select' && options.length > 0;

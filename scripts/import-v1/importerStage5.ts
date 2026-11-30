@@ -151,7 +151,7 @@ export async function importLiveContent(
       const hit = [files.get(targetId(fid)), files.get(`${targetId(fid)}-${v1Course}`)].find((f) => f && f.courseId === v2Course);
       if (!hit) return { ok: false, reason: 'file_not_imported' };
       if (hit.trashed) return { ok: false, reason: 'file_in_trash' };
-      return { ok: true, file: { name: hit.name, sizeKb: hit.sizeBytes > 0 ? Math.max(1, Math.ceil(hit.sizeBytes / 1024)) : 0 } };
+      return { ok: true, file: { id: hit.id, name: hit.name, sizeKb: hit.sizeBytes > 0 ? Math.max(1, Math.ceil(hit.sizeBytes / 1024)) : 0 } };
     };
     const plan = buildSessionPlan(rows, {
       files: lookup,

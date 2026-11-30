@@ -408,12 +408,12 @@ function addStage5(db: DatabaseSync): void {
           { id: 'i1', prompt: 'Wähle die richtige Form', type: 'select', options: ['der', 'die', 'das'], translation: 'Pilih bentuk yang benar' },
           { id: 'i2', prompt: 'Schreibe einen Satz', type: 'text' },
           { id: 'i3', prompt: 'Pilihan tanpa opsi', type: 'select' },
-          { id: 'i4', prompt: 'Mit Bild', type: 'select', options: ['p', 'q'], image: 'gambar.png' },
+          { id: 'i4', prompt: 'Mit Bild', type: 'select', options: ['p', 'q'], image: 'fl1' }, // image = an imported library file
           { id: 'i5', prompt: 'Einzelne Buchstaben', type: 'select', options: ['A', 'B', 'C'] }, // answered with the option text "C"
           { id: 'i6', prompt: 'Getrimmt und Gross-/Kleinschreibung', type: 'select', options: ['Ja', 'Nein'] },
           { id: 'i7', prompt: 'Buchstabe ausserhalb', type: 'select', options: ['rot', 'blau'] },
           { id: 'i8', prompt: 'Buchstabe als Rueckfall', type: 'select', options: ['rot', 'blau'] },
-          { id: 'i9', prompt: 'Kein Treffer', type: 'select', options: ['eins', 'zwei'] },
+          { id: 'i9', prompt: 'Kein Treffer', type: 'select', options: ['eins', 'zwei'], image: 'flMissing' }, // image file was not imported
           { id: 'i10', prompt: 'Freitext mit Referenz', type: 'text' },
         ],
         // v1 answer key: exact (accepted values, points) and reference entries

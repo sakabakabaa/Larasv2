@@ -6808,35 +6808,51 @@ app.post('/api/files/empty-trash', requireAuth, requireDosen, async (req: Authed
 });
 
 // Authorized route returning short-lived signed download URL (private Supabase Storage bucket)
+// One access rule and one signing path for both download routes below: the JSON one for the app and the redirect one that
+// `<img src>` and `<a href>` can use (imported v1 content links to it).
+async function resolveDownloadableFile(
+  user: NonNullable<AuthedRequest['authUser']>,
+  fileId: string
+): Promise<
+  | { ok: true; file: NonNullable<Awaited<ReturnType<typeof filesRepo.findFileById>>> }
+  | { ok: false; status: number; error: string }
+> {
+  const file = await filesRepo.findFileById(fileId);
+  if (!file) return { ok: false, status: 404, error: 'File not found.' };
+  if (file.trashed || file.deletedAt) return { ok: false, status: 404, error: 'File not found.' };
+
+  const check = await assertUserCanAccessCourse(user, file.courseId);
+  if (!check.ok) return { ok: false, status: check.status, error: check.error };
+  return { ok: true, file };
+}
+
+async function signFileDownload(file: NonNullable<Awaited<ReturnType<typeof filesRepo.findFileById>>>) {
+  let storagePath = file.storagePath;
+  if (!storagePath) {
+    // Lazily materialize seeded text files into private storage on first download
+    const uploaded = await uploadPrivateFileObject({
+      courseId: file.courseId,
+      fileId: file.id,
+      fileName: file.name,
+      buffer: Buffer.from(file.extractedText || file.name, 'utf8'),
+      mimeType: file.mimeType || 'text/plain',
+    });
+    storagePath = uploaded.storagePath;
+  }
+  return createSignedDownloadUrl({
+    storagePath,
+    fileName: file.name,
+    mimeType: file.mimeType || 'application/octet-stream',
+    expiresInSeconds: 120,
+  });
+}
+
 app.get('/api/files/:fileId/download-url', requireAuth, async (req: AuthedRequest, res, next) => {
   try {
-    const fileId = String(req.params.fileId);
-    const file = await filesRepo.findFileById(fileId);
-    if (!file) return res.status(404).json({ error: 'File not found.' });
-    if (file.trashed || file.deletedAt) return res.status(404).json({ error: 'File not found.' });
-
-    const check = await assertUserCanAccessCourse(req.authUser!, file.courseId);
-    if (!check.ok) return res.status(check.status).json({ error: check.error });
-
-    let storagePath = file.storagePath;
-    if (!storagePath) {
-      // Lazily materialize seeded text files into private storage on first download
-      const uploaded = await uploadPrivateFileObject({
-        courseId: file.courseId,
-        fileId: file.id,
-        fileName: file.name,
-        buffer: Buffer.from(file.extractedText || file.name, 'utf8'),
-        mimeType: file.mimeType || 'text/plain',
-      });
-      storagePath = uploaded.storagePath;
-    }
-
-    const signed = await createSignedDownloadUrl({
-      storagePath,
-      fileName: file.name,
-      mimeType: file.mimeType || 'application/octet-stream',
-      expiresInSeconds: 120,
-    });
+    const found = await resolveDownloadableFile(req.authUser!, String(req.params.fileId));
+    if (!found.ok) return res.status(found.status).json({ error: found.error });
+    const file = found.file;
+    const signed = await signFileDownload(file);
     res.json({
       signedUrl: signed.signedUrl,
       expiresAt: signed.expiresAt,
@@ -6844,6 +6860,20 @@ app.get('/api/files/:fileId/download-url', requireAuth, async (req: AuthedReques
       mimeType: file.mimeType,
       checksumSha256: file.checksumSha256,
     });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Same checks as download-url, answered as a redirect to the short-lived signed URL, so a plain link or an <img> works.
+// Never cached; the signed URL is only in the Location header (not logged).
+app.get('/api/files/:fileId/download', requireAuth, async (req: AuthedRequest, res, next) => {
+  try {
+    const found = await resolveDownloadableFile(req.authUser!, String(req.params.fileId));
+    if (!found.ok) return res.status(found.status).json({ error: found.error });
+    const signed = await signFileDownload(found.file);
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.redirect(302, signed.signedUrl);
   } catch (err) {
     next(err);
   }

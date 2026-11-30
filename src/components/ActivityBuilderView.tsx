@@ -70,6 +70,7 @@ import {
 } from '../data/builderCatalog';
 import {
   checkPublishIssues,
+  isSafeBuilderUrl,
   type BuilderElementLike,
   type MergeConflict,
   type PublishIssue,
@@ -1378,7 +1379,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
     }
 
     for (const el of currentElements) {
-      if (el.type === 'link_file' && el.linkUrl && !isSafeHttpUrl(el.linkUrl)) {
+      if (el.type === 'link_file' && el.linkUrl && !isSafeHttpUrl(el.linkUrl) && !isSafeBuilderUrl(el.linkUrl)) {
         mustFix.push({
           elementId: el.id,
           title: el.title,

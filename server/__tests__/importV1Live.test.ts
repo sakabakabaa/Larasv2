@@ -169,6 +169,7 @@ test('live content: activities become groups of elements with deterministic ids'
       ['v1-aWs-100', 'v1-aWs', 'mcq'],
       ['v1-aWs-101', 'v1-aWs', 'short_answer'],
       ['v1-aWs-102', 'v1-aWs', 'short_answer'],
+      ['v1-aWs-303', 'v1-aWs', 'image'], // the item's image file, just before its question
       ['v1-aWs-103', 'v1-aWs', 'mcq'],
       ['v1-aWs-104', 'v1-aWs', 'mcq'],
       ['v1-aWs-105', 'v1-aWs', 'mcq'],
@@ -222,8 +223,10 @@ test('live content: activities become groups of elements with deterministic ids'
   assert.deepEqual([byId['v1-aExit-200'].title, byId['v1-aExit-200'].bodyText, byId['v1-aExit-200'].instructionDe], ['Hinweis', 'Lies zuerst\n\nBaca dulu', 'Hinweis']);
   // a video under /media/lessons keeps its path; the poster is dropped
   assert.equal(byId['v1-aMat-12'].mediaUrl, '/media/lessons/v3/v3.mp4');
-  // files carry the imported course file's name and size (v2 link_file has no file id field)
+  // files: name and size as v2 seeds do, and the link goes through the authenticated download redirect of the imported course file
   assert.deepEqual([byId['v1-aQuiz-20'].title, byId['v1-aQuiz-20'].mediaName, byId['v1-aQuiz-20'].mediaSizeKb], ['Panduan.pdf', 'Panduan.pdf', 2]);
+  assert.equal(byId['v1-aQuiz-20'].linkUrl, '/api/files/v1-fl1/download');
+  assert.deepEqual([byId['v1-aWs-303'].mediaUrl, byId['v1-aWs-303'].altText], ['/api/files/v1-fl1/download', 'Mit Bild'], 'worksheet image: download URL, alt text = the prompt');
   assert.equal(elements.filter((e) => e.id.startsWith('v1-aWs-2')).length, 1, 'the same file listed in materials and sources appears once; flMissing is dropped');
   // lesson: goal as instruction, German in the German fields, steps, scene cards and note flattened
   const lesson = byId['v1-aMat-2'];
@@ -333,9 +336,9 @@ test('live content report: counts and reason codes for what was created and what
   const run = await importedState();
   const s = run.liveContent!;
   assert.deepEqual([s.sessions.considered, s.sessions.written, s.sessions.unchanged], [4, 2, 0]);
-  assert.deepEqual(s.elementsCreated, { text: 9, link_file: 4, mcq: 9, short_answer: 5, writing: 4, explainer: 1, video: 2, read_confirm: 2, reflection: 2 });
+  assert.deepEqual(s.elementsCreated, { text: 9, link_file: 4, image: 1, mcq: 9, short_answer: 5, writing: 4, explainer: 1, video: 2, read_confirm: 2, reflection: 2 });
   assert.deepEqual(s.contentDropped, {
-    quiz_source_dropped: 1, quiz_question_without_options: 1, file_not_imported: 1, select_without_options_as_short_answer: 1, worksheet_image_dropped: 1,
+    quiz_source_dropped: 1, quiz_question_without_options: 1, file_not_imported: 1, select_without_options_as_short_answer: 1, worksheet_image_file_not_imported: 1,
     lesson_scene_sentence_dropped: 1, lesson_card_tone_dropped: 1, lesson_video_note_dropped: 1, lesson_source_dropped: 1, before_lesson_videos_dropped: 1,
     video_src_not_absolute_url: 2, video_poster_dropped: 2, worksheet_blocks_dropped: 1, worksheet_block_prompt_dropped: 1, activity_without_content: 1, activity_kind_unknown: 1,
   });
@@ -370,6 +373,18 @@ test('live content: a session whose files were not imported yet gets them on a l
   assert.equal(((after.row.versions ?? []) as Array<{ id: string }>).length, 1);
   assert.deepEqual((await attemptOf('v1-stud1')).answers, a1.answers);
   assert.equal(t(run, 'scheduled_activity_attempts').updated, 0);
+});
+
+test('files in the v2 trash or not imported are dropped and counted, never linked', async () => {
+  await reset();
+  await runImport({ snapshotPath: snapshot, commit: true, stages: BASE });
+  await getDb().insert(courseFiles).values({ id: 'v1-fl1', courseId: 'v1-crs1', name: 'Panduan.pdf', kind: 'pdf', size: '2 KB', sizeBytes: 2048, uploadedAt: 'Mar 1, 2026', tags: [], versions: [], trashed: true, deletedAt: new Date() });
+  const run = await runImport({ snapshotPath: snapshot, commit: true, stages: S5 });
+  assert.equal(run.ok, true);
+  const drops = run.liveContent!.contentDropped;
+  assert.ok(drops.file_in_trash >= 3 && drops.worksheet_image_file_in_trash === 1 && drops.worksheet_image_file_not_imported === 1, JSON.stringify(drops));
+  const { elements } = await sessionElements();
+  assert.ok(!elements.some((e) => e.type === 'image' || e.linkUrl?.startsWith('/api/files/')));
 });
 
 test('live stage 5 is idempotent: a second commit changes nothing, a stage 3 re-run keeps the content', async () => {
@@ -492,6 +507,10 @@ test('imported elements pass the v2 builder save validation, the builder shows t
     assert.ok(flagged.every((i) => i.code === 'mcqAnswerMissing'), JSON.stringify(flagged));
     if (id === 'v1-sc10') assert.deepEqual(flagged.map((i) => i.elementId), ['v1-aWs-103', 'v1-aWs-106', 'v1-aWs-107', 'v1-aWs-108'], 'keyed items (100, 104, 105) now pass the builder check; the unkeyed ones are still flagged');
     else assert.deepEqual(flagged, []);
+    for (const e of elements.filter((x) => x.type === 'image' || x.type === 'link_file')) {
+      assert.ok(!issues.mustFix.some((i) => i.elementId === e.id), `${e.id} passes the builder check`);
+      if (e.id.startsWith('v1-aWs') || e.id.startsWith('v1-aQuiz')) assert.match(e.mediaUrl ?? e.linkUrl ?? '', /^\/api\/files\/v1-fl1\/download$/);
+    }
     for (const e of elements) {
       assert.ok(e.title.length > 0 && e.title.length <= 500);
       if (e.type === 'mcq') assert.ok((e.options?.length ?? 0) > 0);
