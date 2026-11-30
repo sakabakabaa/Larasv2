@@ -97,6 +97,14 @@ export class V1Source {
   scheduledClassActivities(): Row[] {
     return this.all('SELECT * FROM scheduled_class_activities ORDER BY "class", "position", created, id');
   }
+  /** Stage 5: one row per student and activity (answers JSON, percent score, status). */
+  scheduledActivityAttempts(): Row[] {
+    return this.all('SELECT id, "class", activity, student, answers, complete, finalizedAt, revision, savedAt, score, status, created, updated FROM scheduled_activity_attempts ORDER BY created, id');
+  }
+  /** Stage 5: only the grading mode is read (to leave ungraded activities out of the score). */
+  scheduledGradingSettings(): Row[] {
+    return this.all('SELECT id, "class", activity, mode FROM scheduled_grading_settings');
+  }
   scheduledClassParticipants(): Row[] {
     return this.all('SELECT * FROM scheduled_class_participants ORDER BY created, id');
   }

@@ -2,20 +2,22 @@
 // Stage 2: weekly plan, assignments, submissions, attendance (importerStage2.ts).
 // Stage 3: section mapping of stage 2 data, gradebook, live classes (importerStage3.ts, sectionMap.ts). Opt-in.
 // Stage 4: library files and submission attachments, with their blobs (importerStage4.ts, filesSource.ts, blobStore.ts). Opt-in.
+// Stage 5: live class content (activity elements) and results (answers, scores) (importerStage5.ts, liveContent.ts). Opt-in.
 import { eq, like, sql } from 'drizzle-orm';
 import { courseSections, courses, enrollments, users } from '../../server/db/schema.ts';
 import { checkDatabaseHealth, closeDatabase, getDb, getDriverKind, runMigrations } from '../../server/db/client.ts';
 import { V1Source } from './v1Source.ts';
 import { ImportAbort } from './abort.ts';
 import { dbReason, guarded, type Tx } from './dbUtil.ts';
-import { UNMAPPED_STAGE2, UNMAPPED_STAGE3, UNMAPPED_STAGE4, classifyNotImported } from './notImported.ts';
+import { UNMAPPED_STAGE2, UNMAPPED_STAGE3, UNMAPPED_STAGE4, UNMAPPED_STAGE5, classifyNotImported } from './notImported.ts';
 import { importAssignments, importAttendance, importSubmissions, importWeeklyPlan } from './importerStage2.ts';
 import { importGradebook, importLive } from './importerStage3.ts';
+import { importLiveContent } from './importerStage5.ts';
 import { buildSectionResolver } from './sectionMap.ts';
 import { planFiles, runBlobs, writeFiles, type FilesContext } from './importerStage4.ts';
 import { FileSource } from './filesSource.ts';
 import { createV2BlobStore, type BlobStore } from './blobStore.ts';
-import { TableReport, emptyBlobSummary, type Comparison, type ImportReport, type UnmappedFields } from './report.ts';
+import { TableReport, emptyBlobSummary, emptyLiveContentSummary, type Comparison, type ImportReport, type UnmappedFields } from './report.ts';
 import {
   DEFAULT_ACCENT,
   DEFAULT_COVER_IMAGE,
@@ -48,15 +50,17 @@ export const ALL_STAGES = [
   'weeklyplan', 'assignments', 'submissions', 'attendance',
   'sectionmap', 'gradebook', 'live',
   'libraryfiles', 'submissionfiles',
+  'livecontent', 'liveresults',
 ] as const;
 export type Stage = (typeof ALL_STAGES)[number];
 
-/** Stage numbers usable in --stages: `1` users..enrollments, `2` weeklyplan..attendance, `3` sectionmap, gradebook, live, `4` libraryfiles, submissionfiles. */
+/** Stage numbers usable in --stages: `1` users..enrollments, `2` weeklyplan..attendance, `3` sectionmap, gradebook, live, `4` libraryfiles, submissionfiles, `5` livecontent, liveresults. */
 export const STAGE_GROUPS: Record<string, readonly Stage[]> = {
   '1': ['users', 'courses', 'sections', 'enrollments'],
   '2': ['weeklyplan', 'assignments', 'submissions', 'attendance'],
   '3': ['sectionmap', 'gradebook', 'live'],
   '4': ['libraryfiles', 'submissionfiles'],
+  '5': ['livecontent', 'liveresults'],
 };
 
 /** Without --stages: stages 1 and 2. Stage 3 changes data stage 2 wrote earlier, so it is opt-in (`--stages 3`). */
@@ -567,6 +571,8 @@ export async function runImport(opts: ImportOptions): Promise<ImportReport> {
     const tLiveActs = new TableReport('live', 'scheduled_class_activities', 'live_sessions.activities (title and minutes only)');
     const tLiveAttempts = new TableReport('live', 'scheduled_class_participants', 'live_attempts');
     const tLibFiles = new TableReport('libraryfiles', 'file_library', 'course_files');
+    const tLiveContent = new TableReport('livecontent', 'scheduled_class_activities (content)', 'live_sessions.elements, activities, versions');
+    const tLiveResults = new TableReport('liveresults', 'scheduled_activity_attempts', 'live_attempts.answers, score, submitted_at');
     const tSubFiles = new TableReport('submissionfiles', 'assignment_submissions (attachments)', 'submissions.attachment_storage_path');
     const tables: TableReport[] = [];
     const unmappedFields: UnmappedFields[] = [];
@@ -668,7 +674,7 @@ export async function runImport(opts: ImportOptions): Promise<ImportReport> {
           await importLive(tx, src, sectionAware?.resolver ?? (await buildSectionResolver(tx, src)), tLive, tLiveAttempts, tLiveActs);
           tables.push(tLive, tLiveActs, tLiveAttempts);
           unmapped('scheduled_classes', src.scheduledClasses());
-          unmapped('scheduled_class_activities', src.scheduledClassActivities());
+          unmapped('scheduled_class_activities', src.scheduledClassActivities(), stages.includes('livecontent') ? UNMAPPED_STAGE5.scheduled_class_activities : undefined);
         }
         if (files) {
           const plan = prePlan ?? (await planFiles(tx, src, files.ctx, fileReports));
@@ -679,6 +685,19 @@ export async function runImport(opts: ImportOptions): Promise<ImportReport> {
             unmapped('file_library', src.fileLibraryRows(), UNMAPPED_STAGE4.file_library);
           }
           if (fileReports.submissions) tables.push(tSubFiles);
+        }
+
+        const wantsContent = stages.includes('livecontent');
+        const wantsResults = stages.includes('liveresults');
+        if (wantsContent || wantsResults) {
+          report.liveContent = emptyLiveContentSummary();
+          await importLiveContent(tx, src, { content: wantsContent, results: wantsResults }, tLiveContent, tLiveResults, report.liveContent);
+          if (wantsContent) {
+            tables.push(tLiveContent);
+            // with stage 5 the activity content columns are mapped; the live stage above reports them as lost otherwise
+            if (!stages.includes('live')) unmapped('scheduled_class_activities', src.scheduledClassActivities(), UNMAPPED_STAGE5.scheduled_class_activities);
+          }
+          if (wantsResults) tables.push(tLiveResults);
         }
 
         const add = async (label: string, t: TableReport, table: Parameters<typeof countPrefixed>[1]) => {

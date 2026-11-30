@@ -22,6 +22,8 @@ const T = (n: number) => `2026-02-${String(10 + n).padStart(2, '0')} 08:00:00.00
 export interface FixtureOptions {
   /** Adds a same-week class_sessions row for the other class (A/B), as real v1 data has. */
   sectionVariants?: boolean;
+  /** Adds live class content and activity attempts of every kind (stage 5). */
+  liveContent?: boolean;
 }
 
 export function buildSyntheticV1(file: string, opts: FixtureOptions = {}): void {
@@ -118,6 +120,7 @@ export function buildSyntheticV1(file: string, opts: FixtureOptions = {}): void 
   addStage2(db);
   addStage3(db);
   if (opts.sectionVariants) addSectionVariants(db);
+  if (opts.liveContent) addStage5(db);
   db.close();
 }
 
@@ -369,4 +372,113 @@ export function addSyntheticFiles(snapshot: string, root: string, opts: { withCo
   db.prepare("UPDATE assignment_submissions SET files = ? WHERE id = 'sub2'").run(J(['../../outside.pdf'])); // path traversal
   db.close();
   return { content, outsideFile, outsideContent };
+}
+
+
+/**
+ * Stage 5 rows: live classes with activities of every kind (quiz, worksheet assignment, plain assignment, material with a
+ * lesson, exit ticket, ungraded assignment, unknown kind) and activity attempts of every answer shape. All invented.
+ * Class sc10 has points to score; sc11 only unscored activities.
+ */
+function addStage5(db: DatabaseSync): void {
+  const sc = (id: string, o: Record<string, unknown>) => insert(db, 'scheduled_classes', { id, course: 'crs1', owner: 'lect1', created: T(3), updated: T(4), status: 'completed', section: 'secA', ...o });
+  sc('sc10', { title: 'Kelas Konten', startsAt: '2026-03-16 02:00:00.000Z', endsAt: '2026-03-16 03:40:00.000Z', joinUntil: '2026-03-16 02:15:00.000Z', session: 'csS10' });
+  sc('sc11', { title: 'Kelas Tanpa Nilai', startsAt: '2026-03-23 02:00:00.000Z', endsAt: '2026-03-23 03:40:00.000Z', joinUntil: '2026-03-23 02:15:00.000Z', session: 'csS11' });
+  sc('sc12', { title: 'Kelas Kosong', startsAt: '2026-03-30 02:00:00.000Z', endsAt: '2026-03-30 03:40:00.000Z', joinUntil: '2026-03-30 02:15:00.000Z', session: 'csS12' }); // no activities
+
+  const sa = (id: string, o: Record<string, unknown>) => insert(db, 'scheduled_class_activities', { id, created: T(3), updated: T(3), class: 'sc10', ...o });
+  sa('aQuiz', {
+    title: 'Kuis Sepuluh', minutes: 10, position: 1, kind: 'quiz', required: 1, cpmks: J(['cpmk1']), materials: J(['fl1']),
+    snapshot: J({
+      content: 'Teks pengantar kuis',
+      questions: [
+        { id: 'q1', text: 'Frage eins?', options: ['Eins A', 'Eins B', 'Eins C'], correctIndex: 1, points: 2, explanation: 'Weil B', sourceId: 'fl1', sourceQuote: 'kutipan' },
+        { id: 'q2', text: 'Frage zwei?', options: ['Zwei A', 'Zwei B'], correctIndex: 0, points: 1 },
+        { id: 'q3', text: 'Frage drei ohne Optionen', options: [], correctIndex: 0, points: 1 },
+      ],
+    }),
+  });
+  sa('aWs', {
+    title: 'Lembar Kerja', minutes: 15, position: 2, kind: 'assignment', required: 1, materials: J(['fl1']),
+    snapshot: J({
+      content: 'Teks lembar kerja',
+      sources: [{ id: 'fl1', title: 'Panduan', access: 'course', filename: 'panduan.pdf', version: 1 }, { id: 'flMissing', title: 'Hilang', filename: 'x.pdf' }],
+      worksheet: {
+        items: [
+          { id: 'i1', prompt: 'Wähle die richtige Form', type: 'select', options: ['der', 'die', 'das'], translation: 'Pilih bentuk yang benar' },
+          { id: 'i2', prompt: 'Schreibe einen Satz', type: 'text' },
+          { id: 'i3', prompt: 'Pilihan tanpa opsi', type: 'select' },
+          { id: 'i4', prompt: 'Mit Bild', type: 'select', options: ['p', 'q'], image: 'gambar.png' },
+        ],
+      },
+    }),
+  });
+  sa('aPlain', { title: 'Tugas Menulis', minutes: 20, position: 3, kind: 'assignment', snapshot: J({ content: 'Tulis satu paragraf' }) });
+  sa('aMat', {
+    title: 'Materi Pelajaran', minutes: 12, position: 4, kind: 'material', materials: J(['fl1']),
+    snapshot: J({
+      content: 'Isi materi dari dosen',
+      url: 'https://example.test/sumber',
+      lesson: {
+        goal: { de: 'Ziel der Stunde', id: 'Tujuan pelajaran' },
+        note: { de: 'Eine Notiz', id: 'Sebuah catatan' },
+        steps: [{ de: 'Erster Schritt', id: 'Langkah pertama' }, { de: 'Nur Deutsch', id: '' }],
+        scenes: [
+          {
+            kind: 'dialog', title: { de: 'Szene eins', id: 'Adegan satu' }, intro: { de: 'Einleitung', id: 'Pengantar' },
+            cards: [{ label: 'A', text: 'Hallo!', tone: 'blue' }, { label: 'B', text: 'Tschüss', tone: '' }],
+            sentence: { roles: ['a'], translation: 'Halo', words: ['Hallo'] },
+          },
+        ],
+        videos: [
+          { id: 'v1', src: 'https://example.test/video.mp4', poster: 'p.png', duration: '2:00', title: { de: 'Ein Video', id: 'Sebuah video' } },
+          { id: 'v2', src: '/videos/relative.mp4', title: { de: 'Relatives Video', id: 'Video relatif' } },
+        ],
+        videoNote: { de: 'Hinweis', id: 'Catatan video' },
+        source: { sourceLabel: 'Buku', sourceMaterialId: 'fl1', sourcePage: 3 },
+      },
+      _beforeLessonVideos: { steps: [{ de: 'x', id: 'y' }] },
+    }),
+  });
+  sa('aExit', { title: 'Tiket Keluar', minutes: 5, position: 5, kind: 'exit_ticket', snapshot: J({ content: 'Apa yang kamu pelajari?', worksheet: { items: [{ id: 'e1', prompt: 'Eine Frage', type: 'text' }] } }) });
+  sa('aUng', { title: 'Tugas Tanpa Nilai', minutes: 5, position: 6, kind: 'assignment', snapshot: J({ content: 'Latihan bebas' }) });
+  sa('aUnk', { title: 'Kegiatan Aneh', minutes: 0, position: 7, kind: '', snapshot: J({}) });
+  sa('bMat', { class: 'sc11', title: 'Materi Dua', minutes: 8, position: 1, kind: 'material', snapshot: J({ content: 'Hanya materi' }) });
+  sa('bExit', { class: 'sc11', title: 'Tiket Dua', minutes: 4, position: 2, kind: 'exit_ticket', snapshot: J({ content: 'Refleksi singkat' }) });
+
+  // grading modes: aUng is explicitly ungraded; aPlain is graded by points
+  insert(db, 'scheduled_grading_settings', { id: 'sgs10a', class: 'sc10', activity: 'aUng', mode: 'ungraded', created: T(5) });
+  insert(db, 'scheduled_grading_settings', { id: 'sgs10b', class: 'sc10', activity: 'aPlain', mode: 'points', maxPoints: 10, created: T(5) });
+
+  // check-ins: stud1, stud2 and stud5 checked in; stud6 did not
+  const sp = (id: string, o: Record<string, unknown>) => insert(db, 'scheduled_class_participants', { id, created: T(5), updated: T(5), ...o });
+  sp('sp10a', { class: 'sc10', student: 'stud1', roster: 'ro1', checkedInAt: '2026-03-16 02:05:00.000Z', lastSeenAt: '2026-03-16 02:30:00.000Z' });
+  sp('sp10b', { class: 'sc10', student: 'stud2', roster: 'ro2', checkedInAt: '2026-03-16 02:06:00.000Z', lastSeenAt: '' });
+  sp('sp10c', { class: 'sc10', student: 'stud5', roster: 'ro5', checkedInAt: '2026-03-16 02:07:00.000Z', lastSeenAt: '' });
+  sp('sp11a', { class: 'sc11', student: 'stud1', roster: 'ro1', checkedInAt: '2026-03-23 02:05:00.000Z', lastSeenAt: '' });
+
+  const at = (id: string, o: Record<string, unknown>) =>
+    insert(db, 'scheduled_activity_attempts', { id, class: 'sc10', created: T(6), updated: '2026-03-16 03:30:00.000Z', status: 'submitted', complete: 1, revision: 1, ...o });
+  // stud1: every answer shape
+  at('t1quiz', { activity: 'aQuiz', student: 'stud1', answers: J({ q0: 1, q1: 1, q2: 0, q5: 0 }), score: 66.67, revision: 3, finalizedAt: '2026-03-16 03:00:00.000Z', savedAt: '2026-03-16 02:59:00.000Z' });
+  at('t1ws', { activity: 'aWs', student: 'stud1', answers: J({ responses: { i1: 'b', i2: 'Mein Satz', i3: 'freie Antwort', i4: 'e', zz: 'a' }, text: 'tidak punya elemen' }), score: 83.33, revision: 2, finalizedAt: '2026-03-16 03:10:00.000Z' });
+  at('t1plain', { activity: 'aPlain', student: 'stud1', answers: J({ acknowledged: false, text: 'Paragraf saya' }), score: 90, finalizedAt: '2026-03-16 03:20:00.000Z' });
+  at('t1mat', { activity: 'aMat', student: 'stud1', answers: J({ acknowledged: true, text: 'catatan siswa' }), score: 0, finalizedAt: '2026-03-16 02:40:00.000Z' });
+  at('t1exit', { activity: 'aExit', student: 'stud1', answers: J({ responses: { e1: 'Eine Antwort' }, text: 'Refleksi saya' }), score: 0, finalizedAt: '2026-03-16 03:25:00.000Z' });
+  at('t1ung', { activity: 'aUng', student: 'stud1', answers: J({ acknowledged: false, text: 'bebas' }), score: 50, finalizedAt: '2026-03-16 03:26:00.000Z' });
+  // stud2: expired, incomplete, bad json
+  at('t2quiz', { activity: 'aQuiz', student: 'stud2', answers: J({ q0: 0, q1: 7 }), score: 100, status: 'expired', complete: 0, finalizedAt: '', savedAt: '2026-03-16 02:50:00.000Z', revision: 5 });
+  at('t2plain', { activity: 'aPlain', student: 'stud2', answers: J({ text: '' }), score: 0, status: 'expired', complete: 0, finalizedAt: '' });
+  at('t2mat', { activity: 'aMat', student: 'stud2', answers: 'not-json', score: 0, status: 'expired', complete: 0, finalizedAt: '' });
+  // stud5: nothing scored except a percent above 100
+  at('t5exit', { activity: 'aExit', student: 'stud5', answers: J({ text: 'Hanya refleksi' }), score: 0, finalizedAt: '2026-03-16 02:55:00.000Z' });
+  at('t5plain', { activity: 'aPlain', student: 'stud5', answers: J({ text: 'x' }), score: 130, finalizedAt: '2026-03-16 03:05:00.000Z' });
+  // not imported / not checked in / unknown activity or class
+  at('t6quiz', { activity: 'aQuiz', student: 'stud6', answers: J({ q0: 0 }), score: 100, finalizedAt: '2026-03-16 03:00:00.000Z' });
+  at('t3quiz', { activity: 'aQuiz', student: 'stud3', answers: J({ q0: 0 }), score: 100, finalizedAt: '2026-03-16 03:00:00.000Z' });
+  at('tGhostAct', { activity: 'ghostAct', student: 'stud1', answers: J({}), score: 0 });
+  at('tGhostClass', { class: 'ghostClass', activity: 'ghostAct2', student: 'stud1', answers: J({}), score: 0 });
+  at('tNoStudent', { activity: 'aQuiz', student: '', answers: J({}), score: 0 });
+  // sc11: material and exit ticket only, nothing to score
+  at('t11mat', { class: 'sc11', activity: 'bMat', student: 'stud1', answers: J({ acknowledged: true, text: '' }), score: 0, finalizedAt: '2026-03-23 03:00:00.000Z' });
 }

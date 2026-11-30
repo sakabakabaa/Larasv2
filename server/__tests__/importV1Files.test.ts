@@ -12,7 +12,7 @@ process.env.PGLITE_DATA_DIR = 'memory://';
 delete process.env.DATABASE_URL;
 
 import { closeDatabase, getDb, runMigrations } from '../db/client.ts';
-import { assignments, attendanceRecords, attendanceSessions, courseFiles, courseSections, courses, enrollments, submissions, users } from '../db/schema.ts';
+import { assignments, attendanceRecords, attendanceSessions, courseFiles, courseSections, courses, enrollments, liveAttempts, liveSessions, submissions, users } from '../db/schema.ts';
 import { buildPrivateFileStoragePath, type UploadedObjectMeta } from '../storageService.ts';
 import { MAX_PAPER_BYTES } from '../paperExtract.ts';
 import { DEFAULT_STAGES, parseStageList, runImport, type ImportOptions } from '../../scripts/import-v1/importer.ts';
@@ -29,6 +29,8 @@ let snapshotNoColl = '';
 let storage = '';
 let storageNoColl = '';
 let synth: SyntheticFiles;
+let snapshotLive = '';
+let storageLive = '';
 
 before(async () => {
   await runMigrations();
@@ -41,6 +43,10 @@ before(async () => {
   buildSyntheticV1(snapshotNoColl);
   storageNoColl = path.join(dir, 'storage-nocoll');
   addSyntheticFiles(snapshotNoColl, storageNoColl, { withCollections: false });
+  snapshotLive = path.join(dir, 'synthetic-live.db');
+  buildSyntheticV1(snapshotLive, { liveContent: true });
+  storageLive = path.join(dir, 'storage-live');
+  addSyntheticFiles(snapshotLive, storageLive);
 });
 
 after(async () => {
@@ -451,4 +457,30 @@ test('CLI: stage 4 needs --v1-files (exit 2); dry run then commit report the fil
   const live = run(['--snapshot', snapshot, '--stages', '4', '--v1-files', storage, '--commit']);
   assert.equal(live.status, 2);
   assert.match(live.stderr, /SUPABASE_URL/);
+});
+
+
+test('stages 1 to 5 together: live class file elements point at the files stage 4 just imported, a second run changes nothing', async () => {
+  await reset();
+  const store = new MemoryStore();
+  const all = parseStageList(['1', '2', '3', '4', '5']).stages;
+  const run = (commit: boolean) => runImport({ snapshotPath: snapshotLive, stages: all, v1FilesDir: storageLive, commit, blobStore: store });
+  const dry = await run(false);
+  assert.equal(dry.ok, true, renderReport(dry));
+  assert.equal((await getDb().select().from(liveSessions)).length, 0, 'the dry run wrote nothing');
+  const report = await run(true);
+  assert.equal(report.ok, true, renderReport(report));
+  const [sc10] = await getDb().select().from(liveSessions).where(eq(liveSessions.id, 'v1-sc10'));
+  const els = sc10.elements as Array<{ id: string; type: string; mediaName?: string; mediaSizeKb?: number }>;
+  const file = els.find((e) => e.id === 'v1-aQuiz-20');
+  assert.deepEqual([file?.type, file?.mediaName], ['link_file', 'Panduan.pdf'], 'named after the course file stage 4 created');
+  assert.equal(file?.mediaSizeKb, 1);
+  const [att] = await getDb().select().from(liveAttempts).where(eq(liveAttempts.id, 'v1-sp10a'));
+  assert.equal(att.score, 80);
+  const snapshotOfDb = async () => JSON.stringify([await getDb().select().from(liveSessions).orderBy(liveSessions.id), await getDb().select().from(liveAttempts).orderBy(liveAttempts.id)]);
+  const before = await snapshotOfDb();
+  const again = await run(true);
+  assert.equal(again.ok, true);
+  assert.ok(again.tables.every((t) => t.inserted === 0 && t.updated === 0 && t.failed.length === 0), renderReport(again));
+  assert.equal(await snapshotOfDb(), before);
 });

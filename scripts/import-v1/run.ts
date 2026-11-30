@@ -1,14 +1,14 @@
-// One-way LARAS v1 -> Larasv2 importer (stages 1 to 4). See scripts/import-v1/README.md.
-//   npx tsx scripts/import-v1/run.ts --snapshot <data.db> [--stages 1,2,3,4 | stage names] [--v1-files <dir>] [--commit]
+// One-way LARAS v1 -> Larasv2 importer (stages 1 to 5). See scripts/import-v1/README.md.
+//   npx tsx scripts/import-v1/run.ts --snapshot <data.db> [--stages 1,2,3,4,5 | stage names] [--v1-files <dir>] [--commit]
 import 'dotenv/config';
 import { ALL_STAGES, DEFAULT_UPLOAD_CONCURRENCY, ImportAbort, closeDatabase, dbReason, parseStageList, runImport, type Stage } from './importer.ts';
 import { renderReport } from './report.ts';
 
-const USAGE = `Usage: npx tsx scripts/import-v1/run.ts --snapshot <path/to/data.db> [--stages 1,2,3,4 | ${ALL_STAGES.join(',')}] [--v1-files <dir>] [--commit] [--allow-partial] [--no-migrate]
+const USAGE = `Usage: npx tsx scripts/import-v1/run.ts --snapshot <path/to/data.db> [--stages 1,2,3,4,5 | ${ALL_STAGES.join(',')}] [--v1-files <dir>] [--commit] [--allow-partial] [--no-migrate]
 
   --snapshot       consistent copy of the v1 data.db (sqlite3 data.db ".backup out.db"); opened read-only
-  --stages         comma list of stage numbers (1, 2, 3, 4) and/or stage names; default 1,2. Stage 3 (sectionmap, gradebook, live)
-                   and stage 4 (libraryfiles, submissionfiles) are opt-in. Always run in dependency order.
+  --stages         comma list of stage numbers (1 to 5) and/or stage names; default 1,2. Stage 3 (sectionmap, gradebook, live),
+                   stage 4 (libraryfiles, submissionfiles) and stage 5 (livecontent, liveresults) are opt-in. Always run in dependency order.
   --v1-files       stage 4: the v1 PocketBase "storage" directory (<collectionId>/<recordId>/<file>); read only
   --v1-collections stage 4: only if the snapshot has no _collections table: file_library=<id>,assignment_submissions=<id>
   --upload-concurrency  stage 4: parallel uploads with --commit (default ${DEFAULT_UPLOAD_CONCURRENCY}, 1 to 16)

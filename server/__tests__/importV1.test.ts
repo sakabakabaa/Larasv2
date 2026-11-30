@@ -747,7 +747,7 @@ test('stage 3: --stages accepts numbers; default stays stages 1 and 2', () => {
   assert.deepEqual(parseStageList(['3']).stages, ['sectionmap', 'gradebook', 'live']);
   assert.deepEqual(parseStageList(['1', '2']).stages, [...DEFAULT_STAGES]);
   assert.deepEqual(parseStageList(['stage3', 'live', 'users']).stages, ['sectionmap', 'gradebook', 'live', 'users']);
-  assert.deepEqual(parseStageList(['5', 'nope']).unknown, ['5', 'nope']);
+  assert.deepEqual(parseStageList(['6', 'nope']).unknown, ['6', 'nope']);
   assert.ok(!DEFAULT_STAGES.includes('gradebook' as never) && !DEFAULT_STAGES.includes('live' as never) && !DEFAULT_STAGES.includes('sectionmap' as never));
 });
 

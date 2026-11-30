@@ -87,6 +87,42 @@ export const emptyBlobSummary = (concurrency: number): BlobSummary => ({
   sourcesChecked: 0, bytesChecked: 0, uploaded: 0, uploadedBytes: 0, alreadyInStorage: 0, uploadFailed: 0, orphanBlobs: 0, concurrency,
 });
 
+/** Stage 5 totals. Counts only. Reason counts for rows that were skipped are in the table reports. */
+export interface LiveContentSummary {
+  /** Classes with activities that were looked at, and what happened to their content. */
+  sessions: { considered: number; written: number; unchanged: number };
+  /** Activities in the sessions that were written. */
+  activitiesWritten: number;
+  /** Elements written by this run, by type. */
+  elementsCreated: Record<string, number>;
+  /** Content that was not carried over (in the sessions written by this run), by reason. */
+  contentDropped: Record<string, number>;
+  /** Student results (live_attempts) filled, already as imported, and left alone (by reason). */
+  attempts: { filled: number; unchanged: number; skipped: Record<string, number> };
+  answersMapped: number;
+  answersDropped: Record<string, number>;
+  /** live_attempts that got a score, and how many v1 activity scores went into those means. */
+  scoresSet: number;
+  activityScoresAveraged: number;
+  /** Sessions whose elements got points (session maximum exactly 100) / sessions with nothing to score. */
+  sessionsScored: number;
+  sessionsWithoutScorable: number;
+}
+
+export const emptyLiveContentSummary = (): LiveContentSummary => ({
+  sessions: { considered: 0, written: 0, unchanged: 0 },
+  activitiesWritten: 0,
+  elementsCreated: {},
+  contentDropped: {},
+  attempts: { filled: 0, unchanged: 0, skipped: {} },
+  answersMapped: 0,
+  answersDropped: {},
+  scoresSet: 0,
+  activityScoresAveraged: 0,
+  sessionsScored: 0,
+  sessionsWithoutScorable: 0,
+});
+
 export interface ImportReport {
   mode: 'dry-run' | 'commit';
   committed: boolean;
@@ -100,6 +136,8 @@ export interface ImportReport {
   comparison: Comparison[];
   /** Present when stage 4 ran. */
   blobs?: BlobSummary;
+  /** Present when stage 5 ran. */
+  liveContent?: LiveContentSummary;
   stageFailures: Record<string, number>;
   ok: boolean;
 }
@@ -148,6 +186,17 @@ export function renderReport(r: ImportReport): string {
       out.push(`  orphan blobs (uploaded, no committed row): ${b.orphanBlobs}`);
     }
     out.push(`  upload concurrency: ${b.concurrency}`);
+  }
+  if (r.liveContent) {
+    const c = r.liveContent;
+    const list = (m: Record<string, number>): string => Object.entries(m).map(([k, v]) => `${k}=${v}`).join(', ') || '(none)';
+    out.push('', '== live class content and results (stage 5)');
+    out.push(`  sessions: considered ${c.sessions.considered}, written ${c.sessions.written}, unchanged ${c.sessions.unchanged}, with points ${c.sessionsScored}, nothing to score ${c.sessionsWithoutScorable}`);
+    out.push(`  activities written: ${c.activitiesWritten}; elements created: ${list(c.elementsCreated)}`);
+    out.push(`  content not carried over: ${list(c.contentDropped)}`);
+    out.push(`  student results: filled ${c.attempts.filled}, unchanged ${c.attempts.unchanged}, left alone or skipped: ${list(c.attempts.skipped)}`);
+    out.push(`  answers mapped: ${c.answersMapped}; answers dropped: ${list(c.answersDropped)}`);
+    out.push(`  scores set: ${c.scoresSet} (from ${c.activityScoresAveraged} v1 activity scores)`);
   }
   out.push('', '== source vs target');
   for (const c of r.comparison) {

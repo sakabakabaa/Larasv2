@@ -1,10 +1,11 @@
-# LARAS v1 -> Larasv2 importer (stages 1 to 4)
+# LARAS v1 -> Larasv2 importer (stages 1 to 5)
 
 One-way import from a PocketBase/SQLite snapshot into the Larasv2 Postgres database.
 Stage 1 covers users, courses (with CPL/CPMK/Sub-CPMK/assessments), class sections and enrollments.
 Stage 2 covers the weekly plan, assignments, submissions and attendance (stage names `weeklyplan`, `assignments`, `submissions`, `attendance`).
 Stage 3 (opt-in) maps class sections onto the stage 2 data (`sectionmap`), and imports the gradebook (`gradebook`) and live classes (`live`).
 Stage 4 (opt-in) copies files and attachments with their blobs: the file library (`libraryfiles`) and submission attachments (`submissionfiles`). It needs the v1 file storage directory (`--v1-files`).
+Stage 5 (opt-in) turns the live class activities into real builder content and brings the student answers and scores over (`livecontent`, `liveresults`).
 Everything else (builder documents, support, AI data, ...) is reported as "not imported".
 
 | Stage | `--stages` | Names | Needs |
@@ -13,6 +14,7 @@ Everything else (builder documents, support, AI data, ...) is reported as "not i
 | 2 | `2` | `weeklyplan, assignments, submissions, attendance` | stage 1 data |
 | 3 (opt-in) | `3` | `sectionmap, gradebook, live` | stages 1 and 2 data |
 | 4 (opt-in) | `4` | `libraryfiles, submissionfiles` | stages 1 and 2 data, `--v1-files`, Supabase Storage env with `--commit` |
+| 5 (opt-in) | `5` | `livecontent, liveresults` | stage 3 `live` data; stage 4 `libraryfiles` for the file elements |
 
 ## 1. Take a consistent snapshot (on the v1 server)
 
@@ -40,7 +42,7 @@ DATABASE_URL=postgres://... npx tsx scripts/import-v1/run.ts --snapshot /tmp/lar
 | Flag | Meaning |
 |---|---|
 | `--snapshot <file>` | Required. The v1 SQLite copy. |
-| `--stages 1,2,3,4` or names (`users,courses,sections,enrollments,weeklyplan,assignments,submissions,attendance,sectionmap,gradebook,live,libraryfiles,submissionfiles`) | Subset of stages. `1` = users..enrollments, `2` = weeklyplan..attendance, `3` = sectionmap, gradebook, live, `4` = libraryfiles, submissionfiles. **Default: stages 1 and 2.** Stage 3 is opt-in because it changes stage 2 data (`--stages 3`, or `--stages 1,2,3` for everything). Stage 4 is opt-in too (`--stages 4`, or `--stages 1,2,3,4`). Stages always run in dependency order and look up earlier results in the target database, so `--stages submissions` and `--stages 3` work after a previous run. |
+| `--stages 1,2,3,4,5` or names (`users,courses,sections,enrollments,weeklyplan,assignments,submissions,attendance,sectionmap,gradebook,live,libraryfiles,submissionfiles,livecontent,liveresults`) | Subset of stages. `1` = users..enrollments, `2` = weeklyplan..attendance, `3` = sectionmap, gradebook, live, `4` = libraryfiles, submissionfiles, `5` = livecontent, liveresults. **Default: stages 1 and 2.** Stage 3 is opt-in because it changes stage 2 data (`--stages 3`, or `--stages 1,2,3` for everything). Stage 4 is opt-in too (`--stages 4`, or `--stages 1,2,3,4`), and so is stage 5 (`--stages 5`, or `--stages 1,2,3,4,5`). Stages always run in dependency order and look up earlier results in the target database, so `--stages submissions` and `--stages 3` work after a previous run. |
 | `--v1-files <dir>` | Stage 4, required for it: the PocketBase `storage` directory (`<collectionId>/<recordId>/<file name>`). Read only. |
 | `--v1-collections file_library=<id>,assignment_submissions=<id>` | Stage 4, optional: the PocketBase collection ids, if the snapshot has no `_collections` table. Normally not needed: the ids come from `_collections`, and if a record directory is not under the known id the importer scans `<dir>/*/<recordId>`. |
 | `--upload-concurrency <n>` | Stage 4 with `--commit`: parallel uploads (default 4, 1 to 16). |
@@ -69,6 +71,7 @@ The report only contains v1 record ids, counts and reason codes: never emails, N
 - Email and NIM are unique case-insensitively in v2. A v1 user that collides with an existing v2 user, or with an earlier user in the snapshot, is skipped and reported by v1 id.
 - Rows are written inside savepoints so one bad row is recorded as `failed` without aborting the rest. A failed row makes the exit code non-zero and rolls everything back unless `--allow-partial` is set.
 - Stage 4: rows are written in the transaction, blobs are uploaded before it. If the transaction rolls back, no row is left, but blobs that were already uploaded stay in the bucket: they are counted as `orphan blobs` in the report. They are harmless (the next run finds them by key and size and reuses them); delete `courses/v1-*/` objects only if you abandon the import.
+- Stage 5 writes into live sessions and check-in rows that stage 3 created; it never overwrites what was edited in v2 (see Stage 5 below). A dry run rolls back all of it.
 - Always dry-run against a copy of the production snapshot and a staging database first, review the report, then run with `--commit`.
 
 ## 5. What is imported and how
@@ -150,9 +153,9 @@ Opt-in: `--stages 3` after stages 1 and 2 are in the target (or `--stages 1,2,3`
 - Class: `startsAt` (UTC) -> `scheduled_date` and 24 hour `start_time` in Asia/Jakarta; `duration_minutes` = `endsAt - startsAt` (clamped to v2's 15-240, defaulted to 60 when `endsAt` is missing or not after `startsAt`; counted); `ends_at` = start + duration; `join_until` = v1 `joinUntil` (else start + 15 min); `join_window_label` as v2 writes it; `rps_week` from the class session the v1 class points to; `section_id` from `section` (same matching as above); title (else `Live class <date>`).
 - Status: **nothing is imported as `live`** and check-in is never left open. `cancelled` and `draft` stay; v1 completed values and every class whose end is in the past become `completed`; a future class (also a v1 `live`/`active` one, counted as `live_status_imported_as_scheduled`) becomes `scheduled`. Unknown v1 values are mapped by time and counted.
 - Results: `releaseResults = true` on a completed class sets `results_released_at` (v1 clearly says released and v2 has the same flag); on a class that is not completed the flag is ignored (counted).
-- Activities: only title and planned minutes. Each becomes an `activities` entry plus one empty `text` element carrying the title, so the structure is visible in the v2 builder. The real content (`snapshot`, `materials`, `cpmks`, `subCpmks`, `kind`, `required`) is not imported (counted).
+- Activities: stage 3 only brings title and planned minutes. Each becomes an `activities` entry plus one empty `text` element carrying the title, so the structure is visible in the v2 builder. The real content (`snapshot`, `materials`, `kind`) comes with stage 5; `required`, `cpmks` and `subCpmks` are never imported (counted).
 - Participants: a v1 participant with a `checkedInAt` becomes a `live_attempts` row (check-in time, last seen as last saved) with no answers, no submission and no score. The student is the v1 `student` account, else the roster NIM; they must be imported and enrolled. Earliest check-in wins for a student seen twice.
-- Not imported: `scheduled_activity_attempts` (answers and per-activity scores: v2 has one score per live attempt and per-element answers, and the v1 shapes and scales are not comparable), `scheduled_assessments`, `scheduled_grading_settings`, `scheduled_class_events`, `scheduled_ai_drafts`; class `instructions`, `lateAfterMin`, `revision`, `academicSnapshot`. Like every live class, an imported one gets its own derived column in the v2 gradebook; it holds no scores because none are imported.
+- Not imported by stage 3: `scheduled_activity_attempts` (answers and scores come with stage 5 `liveresults`), `scheduled_assessments`, `scheduled_grading_settings`, `scheduled_class_events`, `scheduled_ai_drafts`; class `instructions`, `lateAfterMin`, `revision`, `academicSnapshot`. Like every live class, an imported one gets its own derived column in the v2 gradebook; it only holds scores after stage 5 `liveresults` ran.
 
 ### Stage 4
 
@@ -186,6 +189,44 @@ npx tsx scripts/import-v1/run.ts --snapshot /srv/laras-v1/snapshot.db --stages 4
 
 Read the dry-run report first: file counts, total bytes and the skip reasons. Copy the v1 `storage` directory as a snapshot too (e.g. `rsync -a`), not from the live PocketBase folder.
 
+### Stage 5
+
+Opt-in: `--stages 5` after stages 1 to 3 (and 4, for the file elements) are in the target, or `--stages 1,2,3,4,5` on an empty one. `livecontent` writes the builder content, `liveresults` the student answers and scores; `--stages livecontent` alone is fine, `liveresults` needs the content (else every attempt is skipped as `session_content_not_imported`). Stages 1 to 4 are untouched by it.
+
+**livecontent** (`scheduled_class_activities` -> `live_sessions.activities` / `elements` / `versions`)
+- Every v1 activity (ordered by `position`) becomes a group: an `activities` entry `{id: v1-<activity id>, title, plannedMinutes}` (the same ids stage 3 used) and its elements, all with `activityId` set. Element ids are `v1-<activity id>-<slot>`; the slot is a fixed number per kind of element, not a running counter, so an id stays the same when a file is imported later or a v1 item is dropped. Slots: `1` lecturer text, `2` lesson, `4` link, `10+n` lesson video n, `20+n` file n (position in materials, then `snapshot.sources`), `100+n` worksheet item or quiz question n, `900` the kind element.
+
+| v1 | v2 element |
+|---|---|
+| `snapshot.content` | `text` (`bodyText`) |
+| `snapshot.lesson` | `explainer`: goal = instruction (German in `instructionDe`, Indonesian in `instructionId`, `showGerman` when both exist); steps, scenes (title, intro and card lines in the detail) and the note become `explainerSteps` (heading = German, detail = Indonesian; at most 50) |
+| `lesson.videos[]` with an absolute http(s) `src` | `video` (`mediaUrl`) |
+| `snapshot.url` (absolute http(s)) | `link_file` (`linkUrl`) |
+| `materials[]`, `snapshot.sources[]` | `link_file` for a file stage 4 imported into the session's course (`v1-<file id>` or `v1-<file id>-<v1 course id>`), once per file |
+| `worksheet.items`, `select` with options | `mcq` with the options and **no correct answer**, 0 points |
+| `worksheet.items`, `text` (and `select` without options) | `short_answer` (no answer key) |
+| `snapshot.questions[]` (quiz) | `mcq` with `correctOptionIndex`, `explanation` and points |
+| kind `material` | plus a `read_confirm` |
+| kind `exit_ticket` | plus a `reflection` |
+| kind `assignment` without worksheet items | plus a `writing` (holds the v1 free text) |
+
+- **v2 `link_file` cannot reference a course file by id.** It only has `linkUrl`, `linkLabel`, `mediaName` and `mediaSizeKb`. The importer therefore writes the imported file's name and size (`mediaName`, `mediaSizeKb`, `linkLabel`, title); the lecturer finds the file in the course library. Today v2's student "download" button for `mediaName` is a placeholder text file (same for v2's own seeded content), so a real link needs a lecturer to add a URL.
+- **Points**: the session total is exactly 100. A scored activity is `assignment` or `quiz` whose grading mode is not `ungraded` (`scheduled_grading_settings`, per activity, else per class). Each scored activity that has something to score shares the 100 equally (largest remainder); inside it the points go to the scorable elements: quiz `mcq` by the v1 question points, worksheet `short_answer` and the `writing` element equally. Worksheet `mcq` has no key, so it never gets points and is never auto-scored. If nothing is scorable all points stay 0 and no score is imported.
+- **Edit-safe and idempotent**: the elements are written when the session still holds only the stage 3 placeholders, or when every element id starts with `v1-` and the elements and activities still equal the one version entry the import saves (`id v1-import`, label "Imported from LARAS v1", so the lecturer can also restore it). That second case lets a later run add a file that was imported afterwards. Anything else (a non-`v1-` element, a changed imported element, an emptied session) was edited in v2: it is skipped (`session_edited_in_v2`) and its attempts are not touched. A session equal to the plan is `unchanged`; a second `--commit` changes nothing.
+- Dropped and counted (`content not carried over` in the report): lesson scene detail beyond title, intro and cards (`sentence`, card tone), `videoNote`, `source`, `_beforeLessonVideos`, video poster and duration, videos whose `src` is not an absolute URL (`video_src_not_absolute_url`), links that are not absolute (`url_not_absolute`), files that were not imported (`file_not_imported`) or are in the v2 trash (`file_in_trash`), worksheet images (`worksheet_image_dropped`), quiz `sourceId`/`sourceQuote`, quiz questions without options, worksheet answer keys (none exist in v1), `required`/`cpmks`/`subCpmks`, content over v2's limits (500 elements, 100 activities, 50 steps, 50 000 characters).
+- A class whose activities produce no element at all keeps its stage 3 placeholders (`no_content_to_import`). After the import a lecturer who publishes such a session sees v2's own checks: the worksheet `mcq` elements are flagged "needs a correct answer" until the lecturer picks one.
+
+**liveresults** (`scheduled_activity_attempts` -> `live_attempts.answers`, `score`, `submitted_at`, `graded_at`)
+- One v2 attempt per student and class, filled from all of that student's activity attempts. Only the check-in rows stage 3 created are filled (v2 has no check-in time to invent): a v1 attempt of a student who did not check in is skipped (`student_not_checked_in`).
+- Answers are keyed by the element ids above: a worksheet `select` letter `a`, `b`, `c` becomes the option index (a letter beyond the options is dropped: `select_letter_out_of_range`), worksheet text stays text, quiz `q<i>` is the option index of question `i` (out of range or for a dropped question: dropped), `acknowledged: true` becomes `true` on the `read_confirm`, `text` goes to the `writing`/`reflection` element. A `text` or `acknowledged` without such an element is dropped and counted (`text_no_target_element`, `acknowledged_no_element`). Answers that cannot be read at all are `answers_unparsable`.
+- `submitted_at` = `finalizedAt` of the latest complete (and not expired) attempt, else null: expired and incomplete attempts keep their answers but stay unsubmitted. `revision` = the highest v1 revision. `last_saved_at` moves forward to the latest v1 save.
+- **Score**: v1 has no manual grades that matter (`scheduled_assessments` is empty in practice), so v1's own percent `score` (0 to 100) is the signal. v2 keeps one integer per student and class: `score` = rounded mean of the student's v1 percent scores over the session's scored activities that the student has an attempt for (expired attempts count with their v1 score), clamped to 0..100 (so never above the session maximum of 100); null when the student has no attempt on a scored activity or when nothing in the session is scorable. `graded_at` = the latest finalization of those attempts, `feedback` stays null (v1 has none). Worksheet answers are not re-scored (no key exists). The report counts attempts with a score and how many activity scores were averaged.
+- **v2 wins**: an attempt is filled only while it is still the untouched stage 3 check-in (id `v1-...`, no answers, revision 0, no score, not submitted). An attempt that already equals the import is `unchanged`; one that changed in v2 (`attempt_changed_in_v2`) or was created in v2 (`attempt_created_in_v2`) is left alone. Results are only written when the session's elements still equal the imported ones.
+- Skip reasons (counts, never names): `class_not_imported`, `class_missing_in_v1`, `activity_missing_in_v1`, `class_has_no_content`, `student_unresolved`, `student_not_imported`, `student_not_checked_in`, `session_edited_in_v2`, `session_content_not_imported`, `attempt_changed_in_v2`, `attempt_created_in_v2`.
+- Not imported: `scheduled_assessments`, `scheduled_grading_settings` (only read to leave `ungraded` activities out of the score), `scheduled_class_events`, per-activity scores (averaged into the single session score), activity events.
+
+The report has a "live class content and results (stage 5)" section: sessions written, elements created by type, content not carried over by reason, attempts filled/unchanged/skipped, answers mapped and dropped by reason, scores set and how many v1 activity scores they come from. Ids, counts and reason codes only: no prompts, answers, titles or names.
+
 ## 6. Tests
 
-`PGLITE_DATA_DIR=memory:// npx tsx --test server/__tests__/importV1.test.ts server/__tests__/importV1Files.test.ts`. Stage 4 tests (`importV1Files.test.ts`) build a temp storage tree with tiny fake files (`addSyntheticFiles` in the fixture helper) and inject an in-memory storage client: no network, no real Supabase. The test builds a synthetic v1 SQLite file from `v1-schema.sql` (schema only, 102 tables, helper `server/__tests__/helpers/v1Fixture.ts`; one variant adds other-class rows for the same weeks); no real data is in the repo.
+`PGLITE_DATA_DIR=memory:// npx tsx --test server/__tests__/importV1.test.ts server/__tests__/importV1Files.test.ts server/__tests__/importV1Live.test.ts`. Stage 5 tests (`importV1Live.test.ts`, fixture option `liveContent`) cover every activity kind and answer shape, the 100-point split and score math, idempotency, v2-edit protection, dry-run rollback, the v2 builder save validation and the report text. Stage 4 tests (`importV1Files.test.ts`) build a temp storage tree with tiny fake files (`addSyntheticFiles` in the fixture helper) and inject an in-memory storage client: no network, no real Supabase. The test builds a synthetic v1 SQLite file from `v1-schema.sql` (schema only, 102 tables, helper `server/__tests__/helpers/v1Fixture.ts`; one variant adds other-class rows for the same weeks); no real data is in the repo.
