@@ -21,15 +21,21 @@ Isolation: nothing is shared with the MangaFlow Supabase, so the Laras service k
 
 ## Deploy an update
 
+Production only ever builds code from GitHub. Nothing is copied to the server by hand.
+
+1. Commit and push to `main` on GitHub (`sakabakabaa/Larasv2`).
+2. On the server run `/opt/laras-v2/deploy.sh` (the script lives in `deploy/vps/deploy.sh`; copy it to `/opt/laras-v2/` when it changes).
+
 ```bash
-# from a checkout of the commit you want to ship
-tar --exclude=.git --exclude=node_modules --exclude=dist --exclude=docs --exclude='.env*' -czf /tmp/laras-src.tgz .
-scp /tmp/laras-src.tgz root@31.97.48.26:/opt/laras-v2/
-ssh root@31.97.48.26 'cd /opt/laras-v2 && rm -rf src && mkdir src && tar -xzf laras-src.tgz -C src && rm laras-src.tgz \
-  && ./backup.sh && nice -n 15 docker compose build app && docker compose up -d app'
+ssh root@31.97.48.26 /opt/laras-v2/deploy.sh            # deploys origin/main
+ssh root@31.97.48.26 /opt/laras-v2/deploy.sh <sha>      # pin a commit, or roll back to one
 ```
 
-Migrations run at start. Run `./backup.sh` first whenever `drizzle/` has a new file. Roll back by checking out the previous commit and repeating, or restore the dump below.
+The script fetches with a dedicated read-only deploy key (`/root/.ssh/laras_v2_deploy`), exports the exact commit into `src/`, runs `./backup.sh` first when the change includes a new `drizzle/` migration, rebuilds the `app` image, waits for `/api/health`, and records the deployed commit in `/opt/laras-v2/.deployed-sha` and `deploy.log`. If the app is not healthy it prints the rollback command.
+
+One-time setup: add the public key from `/root/.ssh/laras_v2_deploy.pub` to the GitHub repo under Settings, Deploy keys, with write access left off.
+
+Migrations run at start. Run `./backup.sh` first whenever `drizzle/` has a new file. Roll back with `deploy.sh <previous sha>`, or restore the dump below.
 
 ## Backups
 
