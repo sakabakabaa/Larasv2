@@ -378,6 +378,8 @@ test('section-scoped attendance only records that section; whole-course keeps to
 test('section-scoped live class: only that section may check in; whole-course live class stays open to all', async () => {
   const secA = (await db.select().from(schema.courseSections).where(eq(schema.courseSections.name, 'Kelas A')))[0];
   const today = new Date().toISOString().slice(0, 10);
+  // The sessions are moved to yesterday below so their 10:00 AM start is past at any time of day.
+  const liveDay = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
 
   const mk = async (sectionId?: string) => {
     const res = await req('cs-lec', 'POST', '/api/courses/cs-c1/live-sessions', {
@@ -390,7 +392,12 @@ test('section-scoped live class: only that section may check in; whole-course li
     const session = (await json(res)).session;
     await db
       .update(schema.liveSessions)
-      .set({ status: 'live', joinUntil: new Date(Date.now() + 3_600_000), endsAt: new Date(Date.now() + 7_200_000) })
+      .set({
+        status: 'live',
+        scheduledDate: liveDay,
+        joinUntil: new Date(Date.now() + 3_600_000),
+        endsAt: new Date(Date.now() + 7_200_000),
+      })
       .where(eq(schema.liveSessions.id, session.id));
     return session;
   };
@@ -420,7 +427,7 @@ test('section-scoped live class: only that section may check in; whole-course li
   }
 
   // Attendance for the class-A live session lands in a class-A attendance session only.
-  const attRows = await db.select().from(schema.attendanceSessions).where(eq(schema.attendanceSessions.date, today));
+  const attRows = await db.select().from(schema.attendanceSessions).where(eq(schema.attendanceSessions.date, liveDay));
   const scopedAtt = attRows.filter((r) => r.sectionId === secA.id);
   assert.equal(scopedAtt.length, 1);
   const recs = await db.select().from(schema.attendanceRecords).where(eq(schema.attendanceRecords.sessionId, scopedAtt[0].id));
@@ -430,7 +437,7 @@ test('section-scoped live class: only that section may check in; whole-course li
   for (const who of ['cs-stu-3', 'cs-stu-4']) {
     assert.equal((await req(who, 'POST', `/api/live-sessions/${liveAll.id}/check-in`)).status, 200, who);
   }
-  const wholeAtt = (await db.select().from(schema.attendanceSessions).where(eq(schema.attendanceSessions.date, today))).filter(
+  const wholeAtt = (await db.select().from(schema.attendanceSessions).where(eq(schema.attendanceSessions.date, liveDay))).filter(
     (r) => r.sectionId === null
   );
   assert.equal(wholeAtt.length, 1);
