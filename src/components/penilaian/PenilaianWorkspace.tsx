@@ -142,9 +142,10 @@ export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
     return courses[0]?.id ?? '';
   });
 
-  // Follow the route only when the route itself changes. selectedCourseId must not be a
-  // dependency: otherwise picking another course re-applies the stale URL course before
-  // the navigation lands and the picker snaps back.
+  // One effect resolves the course: embedded > URL > current selection (if still valid) >
+  // last saved > first. It must not depend on selectedCourseId (picking a course would
+  // re-apply the stale URL course before navigation lands), and the URL must win over
+  // the fallback when both apply in the same pass (fresh load, list arrives late).
   useEffect(() => {
     if (embeddedCourseId) {
       setSelectedCourseId(embeddedCourseId);
@@ -152,19 +153,14 @@ export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
     }
     if (initialCourseId && courses.some((c) => c.id === initialCourseId)) {
       setSelectedCourseId(initialCourseId);
+      return;
     }
-  }, [embeddedCourseId, initialCourseId, courses]);
-
-  // Keep the selection valid when the course list changes (e.g. after load).
-  useEffect(() => {
-    if (embeddedCourseId) return;
-    if (!courses.some((c) => c.id === selectedCourseId)) {
+    setSelectedCourseId((prev) => {
+      if (courses.some((c) => c.id === prev)) return prev;
       const saved = loadLastPenilaianCourseId();
-      const next =
-        (saved && courses.some((c) => c.id === saved) ? saved : courses[0]?.id) ?? '';
-      setSelectedCourseId(next);
-    }
-  }, [embeddedCourseId, courses, selectedCourseId]);
+      return (saved && courses.some((c) => c.id === saved) ? saved : courses[0]?.id) ?? '';
+    });
+  }, [embeddedCourseId, initialCourseId, courses]);
 
   const activeCourse: Course | null = useMemo(() => {
     if (mockMode === 'empty') return null;
