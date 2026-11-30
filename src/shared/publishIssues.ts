@@ -43,7 +43,8 @@ export function isSafeBuilderUrl(raw: string): boolean {
   if (
     trimmed.startsWith('/api/') ||
     trimmed.startsWith('/src/assets/') ||
-    trimmed.startsWith('/assets/')
+    trimmed.startsWith('/assets/') ||
+    trimmed.startsWith('/media/lessons/')
   ) {
     return !trimmed.startsWith('//') && !trimmed.includes('..');
   }

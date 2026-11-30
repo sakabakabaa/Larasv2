@@ -166,7 +166,18 @@ export const FocusFoldMaterials: React.FC<{
       )}
 
       {/* Video player */}
-      {element.type === 'video' && (
+      {element.type === 'video' && element.mediaUrl && isSafeBuilderUrl(element.mediaUrl) && (
+        <video
+          controls
+          preload="metadata"
+          playsInline
+          src={element.mediaUrl}
+          aria-label={element.mediaName || element.title}
+          onClick={(e) => e.stopPropagation()}
+          className="w-full max-h-80 rounded-xl border border-[var(--border-subtle)] bg-black min-w-0"
+        />
+      )}
+      {element.type === 'video' && !(element.mediaUrl && isSafeBuilderUrl(element.mediaUrl)) && (
         <div className="rounded-xl overflow-hidden border border-[var(--border-subtle)] bg-[var(--control-dark)] text-[var(--on-control-dark)] p-4 @[480px]:p-5 flex flex-col items-center justify-center gap-2 text-center min-w-0">
           <button
             type="button"

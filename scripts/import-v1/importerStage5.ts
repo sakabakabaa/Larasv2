@@ -108,6 +108,8 @@ export async function importLiveContent(
     ? new Map((await tx.select().from(liveAttempts).where(like(liveAttempts.sessionId, `${V1_ID_PREFIX}%`))).map((a) => [`${a.sessionId}\0${a.studentId}`, a]))
     : new Map<string, typeof liveAttempts.$inferSelect>();
 
+  // v1 participant `updated` by the id stage 3 gave the check-in row: part of the "untouched since the import" ceiling
+  const participantUpdated = new Map(src.scheduledClassParticipants().map((p) => [targetId(str(p.id)), instant(p.updated)]));
   const handledClasses = new Set<string>();
 
   for (const cls of classes) {
@@ -192,6 +194,7 @@ export async function importLiveContent(
           summary.activitiesWritten += plan.activities.length;
           addCounts(summary.elementsCreated, plan.created);
           addCounts(summary.contentDropped, plan.drops);
+          addCounts(summary.worksheetKeys, plan.keys);
           current = { ...row, elements: plan.elements, activities: plan.activities, versions };
           sessions.set(sessionId, current);
         }
@@ -262,7 +265,12 @@ export async function importLiveContent(
       }
       const pristine =
         Object.keys((live.answers ?? {}) as object).length === 0 && live.revision === 0 && live.score === null && live.submittedAt === null && live.gradedAt === null && live.feedback === null;
-      if (!pristine) {
+      // Written by an earlier run of this stage and not touched since: every v2 write (a saved answer, a grade, a submit)
+      // stamps updated_at/graded_at with the current time, which is later than any v1 timestamp the importer used.
+      const ceiling = latest([target.updatedAt, target.gradedAt, target.lastSavedAt, participantUpdated.get(live.id) ?? null, live.createdAt]);
+      const untouchedSinceImport =
+        live.feedback === null && ceiling !== null && live.updatedAt.getTime() <= ceiling.getTime() && (live.gradedAt === null || live.gradedAt.getTime() <= ceiling.getTime());
+      if (!pristine && !untouchedSinceImport) {
         skipAll('attempt_changed_in_v2');
         continue;
       }

@@ -8,6 +8,7 @@ import { WebSocketServer, WebSocket } from 'ws';
 import { assertStartupConfig, getServerConfig } from './server/config.ts';
 import { checkDatabaseHealth, closeDatabase, runMigrations } from './server/db/client.ts';
 import { hashInlineScripts, securityHeaders } from './server/middleware/securityHeaders.ts';
+import { createLessonMediaHandler } from './server/lessonMedia.ts';
 import { createShutdown } from './server/shutdown.ts';
 import { runOneTimeSeedIfEnabled } from './server/db/seed.ts';
 import {
@@ -564,6 +565,9 @@ app.use('/api', attachSessionIfPresent);
 app.use('/api', impersonationGuard);
 app.use('/api', blockIfMustChangePassword);
 app.use('/api', idempotencyMiddleware);
+// Imported v1 lesson media (videos): signed-in users only, files from LESSON_MEDIA_DIR (404 when unset). Registered here, before
+// the SPA fallback, so it works in production and in dev.
+app.use('/media/lessons', attachSessionIfPresent, requireAuth, createLessonMediaHandler());
 
 // ==========================================
 // 0. PLATFORM HEALTH (SELECT 1), ROBOTS, SITEMAP

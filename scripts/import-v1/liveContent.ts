@@ -28,7 +28,7 @@ const MAX_STEPS = 50;
 const MAX_MINUTES = 600;
 
 /** Element id slots (fixed per kind of element, see the file comment). */
-export const SLOT = { text: 1, lesson: 2, url: 4, video: 10, file: 20, item: 100, kind: 900 } as const;
+export const SLOT = { text: 1, lesson: 2, url: 4, video: 10, file: 20, item: 100, block: 200, kind: 900 } as const;
 
 const clip = (s: string, max: number): string => (s.length > max ? s.slice(0, max) : s);
 /** A string value, trimmed; anything else is empty. */
@@ -39,6 +39,19 @@ const pair = (v: unknown): { de: string; id: string } => {
   const o = obj(v);
   return { de: text(o?.de), id: text(o?.id) };
 };
+
+/** v1's `normalizeAnswer`: trim, collapse whitespace, drop trailing . ! ?, lower case. */
+export const normalizeAnswer = (v: unknown): string => String(v ?? '').trim().replace(/\s+/g, ' ').replace(/[.!?]+$/g, '').toLowerCase();
+/** Index of the option equal to `value`: exact text first, then v1's normalisation; -1 when none. */
+export function matchOption(options: string[], value: string): number {
+  const exact = options.indexOf(value);
+  if (exact >= 0) return exact;
+  const n = normalizeAnswer(value);
+  return n ? options.findIndex((o) => normalizeAnswer(o) === n) : -1;
+}
+
+/** App-relative path of the v1 lesson videos; v2 serves it from `LESSON_MEDIA_DIR` (server/lessonMedia.ts). */
+export const LESSON_MEDIA_PREFIX = '/media/lessons/';
 
 export const elementId = (activityId: string, slot: number): string => `${activityId}-${slot}`;
 
@@ -91,6 +104,8 @@ export interface SessionPlan {
   created: Counts;
   /** At least one element carries points (so the session max is exactly 100 and scores can be imported). */
   scorable: boolean;
+  /** Worksheet answer keys: items keyed by element type, items without a usable key, multiple accepted values, ... */
+  keys: Counts;
 }
 
 /** Largest remainder: integer shares that sum to `total`, in proportion to `weights` (equal when all are zero). */
@@ -108,7 +123,6 @@ export function apportion(total: number, weights: number[]): number[] {
 }
 
 const SCORED_KINDS = new Set(['assignment', 'quiz']);
-const isScorable = (e: ActivityElement): boolean => e.type === 'writing' || e.type === 'short_answer' || (e.type === 'mcq' && Number.isInteger(e.correctOptionIndex));
 
 /** Builds the v2 activities and elements of one class from its v1 activity rows (already ordered by position). */
 export function buildSessionPlan(activityRows: Row[], ctx: PlanContext): SessionPlan {
@@ -117,7 +131,9 @@ export function buildSessionPlan(activityRows: Row[], ctx: PlanContext): Session
   const metas: ActivityMeta[] = [];
   const elements: ActivityElement[] = [];
   const plans: ActivityPlan[] = [];
-  const quizWeight = new Map<string, number>();
+  /** Elements with an answer key and the v1 points of that key: they are the only ones that get v2 points. */
+  const weights = new Map<string, number>();
+  const keys: Counts = {};
 
   activityRows.forEach((a, i) => {
     if (i >= MAX_ACTIVITIES) {
@@ -131,7 +147,7 @@ export function buildSessionPlan(activityRows: Row[], ctx: PlanContext): Session
     metas.push({ id: aid, title, ...(minutes > 0 ? { plannedMinutes: Math.min(minutes, MAX_MINUTES) } : {}) });
 
     const kind = str(a.kind).toLowerCase();
-    const plan: ActivityPlan = { activityId: aid, v1Id, kind, scored: SCORED_KINDS.has(kind) && !ctx.ungraded(v1Id), elements: [], worksheet: new Map(), quiz: [], };
+    const plan: ActivityPlan = { activityId: aid, v1Id, kind, scored: false, elements: [], worksheet: new Map(), quiz: [] };
     plans.push(plan);
     const snap = obj(parseJson(a.snapshot)) ?? {};
 
@@ -206,10 +222,14 @@ export function buildSessionPlan(activityRows: Row[], ctx: PlanContext): Session
         if (!video) return;
         const src = text(video.src);
         const vt = pair(video.title);
-        if (!/^https?:\/\//i.test(src) || !isSafeBuilderUrl(src)) {
+        // an absolute http(s) URL, or one of v1's lesson media paths (served by v2 from LESSON_MEDIA_DIR)
+        const lessonPath = src.startsWith(LESSON_MEDIA_PREFIX) && !src.includes('..') && !src.includes('\\');
+        if (!(lessonPath || /^https?:\/\//i.test(src)) || !isSafeBuilderUrl(src)) {
           bump(drops, 'video_src_not_absolute_url');
           return;
         }
+        // v2 has no poster field on a video element
+        if (text(video.poster)) bump(drops, 'video_poster_dropped');
         add(SLOT.video + vi, {
           ...base,
           ...bilingual(vt.de, vt.id),
@@ -245,10 +265,12 @@ export function buildSessionPlan(activityRows: Row[], ctx: PlanContext): Session
       add(SLOT.file + fi, { ...base, type: 'link_file', title: res.file.name, linkLabel: clip(res.file.name, 500), mediaName: clip(res.file.name, 500), ...(res.file.sizeKb > 0 ? { mediaSizeKb: res.file.sizeKb } : {}) });
     });
 
-    // worksheet -> mcq (no answer key) / short_answer
+    // worksheet -> mcq / short_answer, with the v1 answer key when there is one
     const worksheet = obj(snap.worksheet);
-    arr(worksheet?.items).forEach((it, ii) => {
-      const item = obj(it);
+    const keyItems = obj(obj(worksheet?.answerKey)?.items) ?? {};
+    const wsItems = arr(worksheet?.items);
+    const emitItem = (ii: number): void => {
+      const item = obj(wsItems[ii]);
       if (!item) return;
       const itemKey = str(item.id) || String(ii);
       const prompt = text(item.prompt);
@@ -256,20 +278,116 @@ export function buildSessionPlan(activityRows: Row[], ctx: PlanContext): Session
       const itemTitle = clip(prompt, 80) || `Item ${ii + 1}`;
       const copy = bilingual(prompt, translation);
       if (!copy.instruction) copy.instruction = itemTitle;
+      // v2 has no authenticated direct download URL for a course file, so a worksheet image cannot be shown
       if (text(item.image)) bump(drops, 'worksheet_image_dropped');
       const options = arr(item.options).filter((o): o is string => typeof o === 'string').map((o) => clip(o, MAX_OPTION)).slice(0, MAX_OPTIONS);
       const type = text(item.type);
-      let el: ActivityElement | null;
-      if (type === 'select' && options.length > 0) {
-        el = add(SLOT.item + ii, { ...base, ...copy, type: 'mcq', title: itemTitle, options });
-        if (el) plan.worksheet.set(itemKey, { elementId: el.id, select: true, options });
-      } else {
-        if (type === 'select') bump(drops, 'select_without_options_as_short_answer');
-        else if (type !== 'text') bump(drops, 'worksheet_type_unknown_as_short_answer');
-        el = add(SLOT.item + ii, { ...base, ...copy, type: 'short_answer', title: itemTitle });
-        if (el) plan.worksheet.set(itemKey, { elementId: el.id, select: false, options: [] });
+      const isSelect = type === 'select' && options.length > 0;
+      if (type === 'select' && !isSelect) bump(drops, 'select_without_options_as_short_answer');
+      else if (type !== 'select' && type !== 'text') bump(drops, 'worksheet_type_unknown_as_short_answer');
+
+      // answer key
+      const entry = obj(keyItems[itemKey]);
+      const extra: ActivityElement = {} as ActivityElement;
+      let weight = 0;
+      let keyed = false;
+      if (entry) {
+        const mode = text(entry.mode);
+        const accepted = [...new Set(arr(entry.accepted).map(text).filter(Boolean))];
+        const points = Number.isFinite(Number(entry.points)) && Number(entry.points) > 0 ? Number(entry.points) : 1;
+        if (mode === 'exact' && accepted.length > 0) {
+          if (isSelect) {
+            const idxs = [...new Set(accepted.map((v) => matchOption(options, v)).filter((i) => i >= 0))];
+            if (idxs.length === 0) bump(keys, 'key_no_option_match');
+            else {
+              extra.correctOptionIndex = idxs[0];
+              if (idxs.length > 1) {
+                bump(keys, 'key_multiple_accepted');
+                extra.explanation = clip(`Also accepted: ${idxs.slice(1).map((i) => options[i]).join('; ')}`, MAX_INSTRUCTION);
+              }
+              weight = points;
+              keyed = true;
+              bump(keys, 'mcq_keyed');
+            }
+          } else {
+            // v2 compares a short answer with ONE expected string: the first accepted value is the key, the rest is listed in the explanation
+            extra.answerKeyText = clip(accepted[0], MAX_INSTRUCTION);
+            if (accepted.length > 1) {
+              bump(keys, 'key_multiple_accepted');
+              extra.explanation = clip(`Also accepted: ${accepted.slice(1).join('; ')}`, MAX_INSTRUCTION);
+            }
+            weight = points;
+            keyed = true;
+            bump(keys, 'short_answer_keyed');
+          }
+        } else if (mode === 'reference' && !isSelect) {
+          const model = text(entry.modelAnswer);
+          const rubric = text(entry.rubric);
+          if (model) extra.answerKeyText = clip(model, MAX_INSTRUCTION);
+          if (rubric) extra.explanation = clip(rubric, MAX_INSTRUCTION);
+          bump(keys, 'reference');
+        } else if (mode === 'reference') bump(keys, 'key_reference_on_select_ignored');
+        else if (mode === 'exact') bump(keys, 'key_without_accepted_values');
+        else bump(keys, 'key_unknown_mode');
       }
-    });
+      if (!keyed && !(entry && text(entry.mode) === 'reference' && !isSelect)) bump(keys, 'items_without_key');
+
+      const el = isSelect
+        ? add(SLOT.item + ii, { ...base, ...copy, type: 'mcq', title: itemTitle, options, ...(extra.correctOptionIndex !== undefined ? { correctOptionIndex: extra.correctOptionIndex } : {}), ...(extra.explanation ? { explanation: extra.explanation } : {}) })
+        : add(SLOT.item + ii, { ...base, ...copy, type: 'short_answer', title: itemTitle, ...(extra.answerKeyText ? { answerKeyText: extra.answerKeyText } : {}), ...(extra.explanation ? { explanation: extra.explanation } : {}) });
+      if (el) {
+        plan.worksheet.set(itemKey, { elementId: el.id, select: isSelect, options: isSelect ? options : [] });
+        if (keyed) weights.set(el.id, weight);
+      }
+    };
+    for (const k of Object.keys(keyItems)) if (!wsItems.some((it) => str(obj(it)?.id) === k)) bump(keys, 'key_item_unknown');
+
+    // presentation blocks: honoured only when they are plain text blocks around item references
+    const blocks = arr(worksheet?.blocks);
+    type Step = { item: number } | { block: Record<string, unknown>; bi: number };
+    let order: Step[] = wsItems.map((_, ii) => ({ item: ii }));
+    if (blocks.length > 0) {
+      const ids = wsItems.map((it) => str(obj(it)?.id));
+      const placed = new Set<number>();
+      const steps: Step[] = [];
+      let simple = true;
+      blocks.forEach((b, bi) => {
+        const block = obj(b);
+        const btype = text(block?.type);
+        if (!block || !['instructions', 'writing', 'reflection', 'lesson', 'acknowledgement'].includes(btype)) {
+          simple = false;
+          return;
+        }
+        if (btype === 'instructions') steps.push({ block, bi });
+        else if (btype === 'writing' || btype === 'reflection') {
+          const refs = btype === 'writing' ? [text(block.itemId)] : arr(block.itemIds).map(text);
+          for (const r of refs) {
+            const idx = ids.indexOf(r);
+            if (idx < 0 || placed.has(idx)) simple = false;
+            else {
+              placed.add(idx);
+              steps.push({ item: idx });
+            }
+          }
+          const p = pair(block.prompt);
+          if (p.de || p.id) bump(drops, 'worksheet_block_prompt_dropped');
+        }
+      });
+      if (simple) order = [...steps, ...wsItems.map((_, ii) => ii).filter((ii) => !placed.has(ii)).map((ii) => ({ item: ii }))];
+      else bump(drops, 'worksheet_blocks_dropped');
+    }
+    for (const step of order) {
+      if ('item' in step) {
+        emitItem(step.item);
+        continue;
+      }
+      const t = pair(step.block.title);
+      const body = pair(step.block.body ?? step.block.alt);
+      const bodyText = [body.de, body.id && body.id !== body.de ? body.id : ''].filter(Boolean).join('\n\n');
+      if (!bodyText && !t.de && !t.id) continue;
+      const heading = t.de || t.id || title;
+      add(SLOT.block + step.bi, { ...base, instruction: clip(t.id || t.de || title, MAX_INSTRUCTION), instructionDe: clip(t.de, MAX_INSTRUCTION), showGerman: Boolean(t.de && t.id && t.de !== t.id), type: 'text', title: heading, bodyText: clip(bodyText || heading, MAX_BODY) });
+    }
 
     // quiz -> mcq with the answer key
     arr(snap.questions).forEach((q, qi) => {
@@ -301,7 +419,7 @@ export function buildSessionPlan(activityRows: Row[], ctx: PlanContext): Session
       });
       if (el) {
         plan.quiz[qi] = { elementId: el.id, optionCount: options.length };
-        quizWeight.set(el.id, Math.max(0, num(qo.points)));
+        if (correct !== undefined) weights.set(el.id, Math.max(0, num(qo.points)));
       } else plan.quiz[qi] = null;
     });
 
@@ -322,23 +440,26 @@ export function buildSessionPlan(activityRows: Row[], ctx: PlanContext): Session
       const el = add(SLOT.kind, { ...base, instruction: title, instructionDe: '', type: 'writing', title });
       if (el) plan.textElementId = el.id;
     } else if (!SCORED_KINDS.has(kind) && kind !== 'exit_ticket' && kind !== 'material') bump(drops, 'activity_kind_unknown');
+    // v1 only scores quizzes and worksheets that have an exact answer key (a plain assignment has no v1 score at all)
+    const keyedWorksheet = plan.elements.some((e) => (weights.get(e.id) ?? 0) > 0 && (e.type === 'short_answer' || (e.type === 'mcq' && !plan.quiz.some((q) => q?.elementId === e.id))));
+    plan.scored = !ctx.ungraded(v1Id) && (kind === 'quiz' || keyedWorksheet);
     if (plan.elements.length === 0) bump(drops, 'activity_without_content');
   });
 
-  // Points: the session total is exactly 100, shared equally by the scored activities that have something to score,
-  // and inside an activity by the v1 question points (equal otherwise).
-  const scoring = plans.filter((p) => p.scored && p.elements.some(isScorable));
+  // Points: the session total is exactly 100, shared equally by the scored activities that have keyed elements, and inside an
+  // activity in proportion to the v1 points of those elements (equal when they are all 0). Elements without a key get 0.
+  const scoring = plans.filter((p) => p.scored && p.elements.some((e) => weights.has(e.id)));
   if (scoring.length > 0) {
     const shares = apportion(100, scoring.map(() => 1));
     scoring.forEach((p, k) => {
-      const targets = p.elements.filter(isScorable);
-      const pts = apportion(shares[k], targets.map((e) => quizWeight.get(e.id) ?? 1));
+      const targets = p.elements.filter((e) => weights.has(e.id));
+      const pts = apportion(shares[k], targets.map((e) => weights.get(e.id) ?? 0));
       targets.forEach((e, j) => {
         e.points = pts[j];
       });
     });
   }
-  return { activities: metas, elements, plans, drops, created, scorable: scoring.length > 0 };
+  return { activities: metas, elements, plans, drops, created, scorable: scoring.length > 0, keys };
 }
 
 export interface MappedAnswers {
@@ -374,11 +495,7 @@ export function mapActivityAnswers(plan: ActivityPlan, raw: unknown): MappedAnsw
         // fall back to a single letter (a, b, c ...) read as the option position.
         const value = typeof val === 'string' ? val : '';
         if (!value.trim()) continue;
-        let idx = item.options.indexOf(value);
-        if (idx < 0) {
-          const norm = value.trim().toLowerCase();
-          idx = item.options.findIndex((o) => o.trim().toLowerCase() === norm);
-        }
+        const idx = matchOption(item.options, value);
         if (idx >= 0) {
           set(item.elementId, idx);
           continue;

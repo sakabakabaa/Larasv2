@@ -69,6 +69,11 @@ services:
       db: { condition: service_healthy }
       gateway: { condition: service_started }
     env_file: .env.app
+    environment:
+      # Imported v1 lesson videos, served to signed-in users at /media/lessons (404 when empty). See docs/DEPLOY-VPS.md.
+      LESSON_MEDIA_DIR: /srv/lesson-media
+    volumes:
+      - ./volumes/lesson-media:/srv/lesson-media:ro
     networks: [internal, edge]
     mem_limit: 1g
     stop_grace_period: 35s

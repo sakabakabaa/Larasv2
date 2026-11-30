@@ -37,6 +37,20 @@ One-time setup: add the public key from `/root/.ssh/laras_v2_deploy.pub` to the 
 
 Migrations run at start. Run `./backup.sh` first whenever `drizzle/` has a new file. Roll back with `deploy.sh <previous sha>`, or restore the dump below.
 
+## Lesson media (imported v1 videos)
+
+The v1 import (stage 5) keeps the lesson videos as `video` elements pointing at `/media/lessons/<id>/<id>.mp4`, the same path v1 used. The app serves that path to signed-in users from `LESSON_MEDIA_DIR` (`/srv/lesson-media` in the container, mounted read-only from `/opt/laras-v2/volumes/lesson-media` on the host, see `docker-compose.yml`). Without files in that directory (or without the variable) the route answers 404 and the video does not play; nothing else breaks. Only media file types are served, with Range support, private cache headers, no listing.
+
+Copy the files from the v1 server's public directory, keeping the `<id>/<file>` layout (run on the Laras host, adjust the v1 path; add `--dry-run` first):
+
+```bash
+mkdir -p /opt/laras-v2/volumes/lesson-media
+rsync -a --chmod=D755,F644 <v1-host>:<v1 app>/public/media/lessons/ /opt/laras-v2/volumes/lesson-media/
+cd /opt/laras-v2 && docker compose up -d app    # picks up the volume mount; the files themselves need no restart
+```
+
+Check one file: signed in, open `https://v2.laraslernen.com/media/lessons/<id>/<id>.mp4`; signed out it must answer 401.
+
 ## Backups
 
 `/etc/cron.d/laras-v2` runs `backup.sh` at 03:10 WIB: custom-format dump of `laras`, the Storage metadata schema, and a tarball of stored files, kept 7 days in `/opt/laras-v2/backups`. A restore into a scratch database was tested on 2026-11-29 (62 tables, 27 migrations). **These are on the same disk. Copy them off the host before relying on them.**

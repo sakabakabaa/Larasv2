@@ -413,7 +413,24 @@ function addStage5(db: DatabaseSync): void {
           { id: 'i6', prompt: 'Getrimmt und Gross-/Kleinschreibung', type: 'select', options: ['Ja', 'Nein'] },
           { id: 'i7', prompt: 'Buchstabe ausserhalb', type: 'select', options: ['rot', 'blau'] },
           { id: 'i8', prompt: 'Buchstabe als Rueckfall', type: 'select', options: ['rot', 'blau'] },
-          { id: 'i9', prompt: 'Kein Treffer', type: 'select', options: ['eins', 'zwei'] },        ],
+          { id: 'i9', prompt: 'Kein Treffer', type: 'select', options: ['eins', 'zwei'] },
+          { id: 'i10', prompt: 'Freitext mit Referenz', type: 'text' },
+        ],
+        // v1 answer key: exact (accepted values, points) and reference entries
+        answerKey: {
+          version: 1,
+          items: {
+            i1: { mode: 'exact', accepted: ['die'], points: 2 },
+            i2: { mode: 'exact', accepted: ['Mein Satz', 'Mein Satz!'], points: 3 }, // text, two accepted values
+            i3: { mode: 'exact', accepted: ['freie Antwort'], points: 1 }, // select without options -> short_answer
+            i5: { mode: 'exact', accepted: ['B', 'C'], points: 2 }, // two options accepted
+            i6: { mode: 'exact', accepted: ['nein.'], points: 1 }, // trailing dot is normalised away
+            i7: { mode: 'exact', accepted: ['gelb'], points: 1 }, // matches no option
+            i8: { mode: 'reference', modelAnswer: 'Nicht moeglich', rubric: 'Bei Auswahl ignoriert' }, // reference on a select item
+            i10: { mode: 'reference', modelAnswer: 'Beispielantwort', rubric: 'Kriterien beachten' },
+            ghost: { mode: 'exact', accepted: ['x'], points: 1 }, // no such item
+          },
+        },
       },
     }),
   });
@@ -437,6 +454,8 @@ function addStage5(db: DatabaseSync): void {
         videos: [
           { id: 'v1', src: 'https://example.test/video.mp4', poster: 'p.png', duration: '2:00', title: { de: 'Ein Video', id: 'Sebuah video' } },
           { id: 'v2', src: '/videos/relative.mp4', title: { de: 'Relatives Video', id: 'Video relatif' } },
+          { id: 'v3', src: '/media/lessons/v3/v3.mp4', poster: '/media/lessons/v3/v3.jpg', title: { de: 'Lokales Video', id: 'Video lokal' } },
+          { id: 'v4', src: '/media/lessons/../secret.mp4', title: { de: 'Bad path', id: 'Bad path' } },
         ],
         videoNote: { de: 'Hinweis', id: 'Catatan video' },
         source: { sourceLabel: 'Buku', sourceMaterialId: 'fl1', sourcePage: 3 },
@@ -444,8 +463,24 @@ function addStage5(db: DatabaseSync): void {
       _beforeLessonVideos: { steps: [{ de: 'x', id: 'y' }] },
     }),
   });
-  sa('aExit', { title: 'Tiket Keluar', minutes: 5, position: 5, kind: 'exit_ticket', snapshot: J({ content: 'Apa yang kamu pelajari?', worksheet: { items: [{ id: 'e1', prompt: 'Eine Frage', type: 'text' }] } }) });
-  sa('aUng', { title: 'Tugas Tanpa Nilai', minutes: 5, position: 6, kind: 'assignment', snapshot: J({ content: 'Latihan bebas' }) });
+  sa('aExit', { title: 'Tiket Keluar', minutes: 5, position: 5, kind: 'exit_ticket', snapshot: J({ content: 'Apa yang kamu pelajari?', worksheet: {
+    items: [{ id: 'e1', prompt: 'Eine Frage', type: 'text' }],
+    blocks: [
+      { id: 'b1', type: 'instructions', title: { de: 'Hinweis', id: 'Petunjuk' }, body: { de: 'Lies zuerst', id: 'Baca dulu' } },
+      { id: 'b2', type: 'writing', itemId: 'e1', responseLength: 'short', prompt: { de: 'Schreibe', id: 'Tulis' } },
+    ],
+  } }) });
+  sa('aUng', {
+    title: 'Tugas Tanpa Nilai', minutes: 5, position: 6, kind: 'assignment',
+    snapshot: J({
+      content: 'Latihan bebas',
+      worksheet: {
+        items: [{ id: 'u1', prompt: 'Frei', type: 'text' }],
+        answerKey: { version: 1, items: { u1: { mode: 'exact', accepted: ['x'], points: 1 } } },
+        blocks: [{ id: 'g1', type: 'gap', segments: [{ type: 'text', text: { de: 'Satz' } }, { type: 'gap', itemId: 'u1' }] }], // not a plain text block: dropped
+      },
+    }),
+  });
   sa('aUnk', { title: 'Kegiatan Aneh', minutes: 0, position: 7, kind: '', snapshot: J({}) });
   sa('bMat', { class: 'sc11', title: 'Materi Dua', minutes: 8, position: 1, kind: 'material', snapshot: J({ content: 'Hanya materi' }) });
   sa('bExit', { class: 'sc11', title: 'Tiket Dua', minutes: 4, position: 2, kind: 'exit_ticket', snapshot: J({ content: 'Refleksi singkat' }) });
@@ -469,7 +504,7 @@ function addStage5(db: DatabaseSync): void {
   at('t1plain', { activity: 'aPlain', student: 'stud1', answers: J({ acknowledged: false, text: 'Paragraf saya' }), score: 90, finalizedAt: '2026-03-16 03:20:00.000Z' });
   at('t1mat', { activity: 'aMat', student: 'stud1', answers: J({ acknowledged: true, text: 'catatan siswa' }), score: 0, finalizedAt: '2026-03-16 02:40:00.000Z' });
   at('t1exit', { activity: 'aExit', student: 'stud1', answers: J({ responses: { e1: 'Eine Antwort' }, text: 'Refleksi saya' }), score: 0, finalizedAt: '2026-03-16 03:25:00.000Z' });
-  at('t1ung', { activity: 'aUng', student: 'stud1', answers: J({ acknowledged: false, text: 'bebas' }), score: 50, finalizedAt: '2026-03-16 03:26:00.000Z' });
+  at('t1ung', { activity: 'aUng', student: 'stud1', answers: J({ responses: { u1: 'x' }, text: 'bebas' }), score: 50, finalizedAt: '2026-03-16 03:26:00.000Z' });
   // stud2: expired, incomplete, bad json
   at('t2quiz', { activity: 'aQuiz', student: 'stud2', answers: J({ q0: 0, q1: 7 }), score: 100, status: 'expired', complete: 0, finalizedAt: '', savedAt: '2026-03-16 02:50:00.000Z', revision: 5 });
   at('t2plain', { activity: 'aPlain', student: 'stud2', answers: J({ text: '' }), score: 0, status: 'expired', complete: 0, finalizedAt: '' });
@@ -478,6 +513,7 @@ function addStage5(db: DatabaseSync): void {
   // stud5: nothing scored except a percent above 100
   at('t5exit', { activity: 'aExit', student: 'stud5', answers: J({ text: 'Hanya refleksi' }), score: 0, finalizedAt: '2026-03-16 02:55:00.000Z' });
   at('t5plain', { activity: 'aPlain', student: 'stud5', answers: J({ text: 'x' }), score: 130, finalizedAt: '2026-03-16 03:05:00.000Z' });
+  at('t5ws', { activity: 'aWs', student: 'stud5', answers: J({ responses: { i1: 'die' } }), score: 130, finalizedAt: '2026-03-16 03:06:00.000Z' });
   // not imported / not checked in / unknown activity or class
   at('t6quiz', { activity: 'aQuiz', student: 'stud6', answers: J({ q0: 0 }), score: 100, finalizedAt: '2026-03-16 03:00:00.000Z' });
   at('t3quiz', { activity: 'aQuiz', student: 'stud3', answers: J({ q0: 0 }), score: 100, finalizedAt: '2026-03-16 03:00:00.000Z' });

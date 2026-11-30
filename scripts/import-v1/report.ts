@@ -97,6 +97,8 @@ export interface LiveContentSummary {
   elementsCreated: Record<string, number>;
   /** Content that was not carried over (in the sessions written by this run), by reason. */
   contentDropped: Record<string, number>;
+  /** Worksheet answer keys in the sessions written by this run: items keyed by element type, reference answers, items without a key, ... */
+  worksheetKeys: Record<string, number>;
   /** Student results (live_attempts) filled, already as imported, and left alone (by reason). */
   attempts: { filled: number; unchanged: number; skipped: Record<string, number> };
   answersMapped: number;
@@ -114,6 +116,7 @@ export const emptyLiveContentSummary = (): LiveContentSummary => ({
   activitiesWritten: 0,
   elementsCreated: {},
   contentDropped: {},
+  worksheetKeys: {},
   attempts: { filled: 0, unchanged: 0, skipped: {} },
   answersMapped: 0,
   answersDropped: {},
@@ -194,6 +197,7 @@ export function renderReport(r: ImportReport): string {
     out.push(`  sessions: considered ${c.sessions.considered}, written ${c.sessions.written}, unchanged ${c.sessions.unchanged}, with points ${c.sessionsScored}, nothing to score ${c.sessionsWithoutScorable}`);
     out.push(`  activities written: ${c.activitiesWritten}; elements created: ${list(c.elementsCreated)}`);
     out.push(`  content not carried over: ${list(c.contentDropped)}`);
+    out.push(`  worksheet answer keys: ${list(c.worksheetKeys)}`);
     out.push(`  student results: filled ${c.attempts.filled}, unchanged ${c.attempts.unchanged}, left alone or skipped: ${list(c.attempts.skipped)}`);
     out.push(`  answers mapped: ${c.answersMapped}; answers dropped: ${list(c.answersDropped)}`);
     out.push(`  scores set: ${c.scoresSet} (from ${c.activityScoresAveraged} v1 activity scores)`);

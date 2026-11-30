@@ -476,7 +476,7 @@ test('stages 1 to 5 together: live class file elements point at the files stage 
   assert.deepEqual([file?.type, file?.mediaName], ['link_file', 'Panduan.pdf'], 'named after the course file stage 4 created');
   assert.equal(file?.mediaSizeKb, 1);
   const [att] = await getDb().select().from(liveAttempts).where(eq(liveAttempts.id, 'v1-sp10a'));
-  assert.equal(att.score, 80);
+  assert.equal(att.score, 75);
   const snapshotOfDb = async () => JSON.stringify([await getDb().select().from(liveSessions).orderBy(liveSessions.id), await getDb().select().from(liveAttempts).orderBy(liveAttempts.id)]);
   const before = await snapshotOfDb();
   const again = await run(true);
