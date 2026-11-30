@@ -58,6 +58,9 @@ const ALLOWED_LEFT_ICON_FILES: Record<string, string> = {
   'src/components/LiveClassView.tsx': 'Live-class activity previous-item stepper (setActiveIndex)',
   'src/components/activities/ActivityStepper.tsx': 'Reusable activity/lesson stepper previous-step button (onPrev)',
   'src/components/RevertCredentialPage.tsx': 'Standalone full-width pill action beside Retry button',
+  'src/components/GuestSupportMessenger.tsx': 'Guest support flow step-back (change NIM), not route navigation',
+  'src/components/penilaian/GradebookImportModal.tsx': 'Import wizard previous-step button inside a modal',
+  'src/components/penilaian/PenilaianSpreadsheet.tsx': 'Gradebook table scroll-left edge arrow',
 };
 
 test('BackButton component exists, uses goBack, ChevronLeft, 44px touch target, and data-back-button', () => {

@@ -24,7 +24,7 @@ test('dosen sidebar sections, mobile nav, header utilities, and user menu match 
     })),
     [
       { label: null, items: ['Beranda'] },
-      { label: 'Mengajar', items: ['Kelas', 'Jadwal', 'Tugas'] },
+      { label: 'Mengajar', items: ['Kelas', 'Jadwal', 'Tugas', 'Penilaian'] },
       { label: 'Sumber', items: ['Berkas', 'Asisten'] },
       { label: 'Wawasan', items: ['Analitik', 'Research'] },
     ]

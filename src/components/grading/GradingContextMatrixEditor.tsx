@@ -130,7 +130,12 @@ export const GradingContextMatrixEditor: React.FC<GradingContextMatrixEditorProp
   const [stdLevelFilter, setStdLevelFilter] = useState<string>('B1');
   const [stdSkillFilter, setStdSkillFilter] = useState<string>('all');
 
+  // Source search / "linked only" filter shared by the Graph list and the Matrix table
+  const [sourceQuery, setSourceQuery] = useState('');
+  const [linkedOnly, setLinkedOnly] = useState(false);
+
   // Inspector "Add a source" dropdown
+  const [addSourceQuery, setAddSourceQuery] = useState('');
   const [addSourceId, setAddSourceId] = useState<string>('');
   const [addSourceRole, setAddSourceRole] = useState<ContextLinkRole>('judge_against');
 
@@ -265,7 +270,10 @@ export const GradingContextMatrixEditor: React.FC<GradingContextMatrixEditorProp
       standard: [],
       lecturer_note: [],
     };
+    const q = sourceQuery.trim().toLowerCase();
     for (const src of sources) {
+      if (q && !src.title.toLowerCase().includes(q)) continue;
+      if (linkedOnly && !linkedSourceIds.has(src.id)) continue;
       if (src.sourceType === 'standard') {
         const isLinked = linkedSourceIds.has(src.id);
         const level = typeof src.metadata?.level === 'string' ? src.metadata.level : '';
@@ -283,7 +291,36 @@ export const GradingContextMatrixEditor: React.FC<GradingContextMatrixEditorProp
       }
     }
     return grouped;
-  }, [sources, linkedSourceIds, stdLevelFilter, stdSkillFilter]);
+  }, [sources, linkedSourceIds, stdLevelFilter, stdSkillFilter, sourceQuery, linkedOnly]);
+
+  const visibleSourceCount = SOURCE_GROUP_ORDER.reduce(
+    (n, g) => n + visibleSourcesByGroup[g].length,
+    0
+  );
+
+  const sourceFilterBar = (
+    <div className="flex flex-wrap items-center gap-2">
+      <input
+        type="search"
+        value={sourceQuery}
+        onChange={(e) => setSourceQuery(e.target.value)}
+        placeholder={t('contextMatrix.sourceSearch.placeholder')}
+        aria-label={t('contextMatrix.sourceSearch.placeholder')}
+        className="flex-1 min-w-[140px] rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-xs text-[var(--text-ink)]"
+      />
+      <label className="inline-flex items-center gap-1.5 text-[11px] text-[var(--text-ink)]">
+        <input
+          type="checkbox"
+          checked={linkedOnly}
+          onChange={(e) => setLinkedOnly(e.target.checked)}
+        />
+        {t('contextMatrix.sourceSearch.linkedOnly')}
+      </label>
+      <span className="text-[11px] text-[var(--text-muted)] tabular-nums" aria-live="polite">
+        {t('contextMatrix.sourceSearch.count', { shown: visibleSourceCount, total: sources.length })}
+      </span>
+    </div>
+  );
 
   const criterionBudgets = useMemo(
     () =>
@@ -898,6 +935,7 @@ export const GradingContextMatrixEditor: React.FC<GradingContextMatrixEditorProp
               <h3 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
                 {t('contextMatrix.col.sources')}
               </h3>
+              {sourceFilterBar}
 
               {SOURCE_GROUP_ORDER.map((group) => {
                 const items = visibleSourcesByGroup[group];
@@ -1378,6 +1416,7 @@ export const GradingContextMatrixEditor: React.FC<GradingContextMatrixEditorProp
               <p className="text-xs text-[var(--text-muted)]">
                 {t('contextMatrix.viewHintMatrix')}
               </p>
+              <div className="w-full">{sourceFilterBar}</div>
               <div className="flex flex-wrap items-center gap-2">
                 <select
                   aria-label={t('contextMatrix.standards.filterLevel')}
@@ -1606,6 +1645,14 @@ export const GradingContextMatrixEditor: React.FC<GradingContextMatrixEditorProp
 
               {/* Add a source dropdown (non-drag alternative) */}
               <div className="flex flex-wrap items-center gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] p-2.5">
+                <input
+                  type="search"
+                  value={addSourceQuery}
+                  onChange={(e) => setAddSourceQuery(e.target.value)}
+                  placeholder={t('contextMatrix.sourceSearch.placeholder')}
+                  aria-label={t('contextMatrix.sourceSearch.placeholder')}
+                  className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-xs text-[var(--text-ink)]"
+                />
                 <select
                   aria-label={t('contextMatrix.inspector.addSource')}
                   value={addSourceId}
@@ -1619,7 +1666,13 @@ export const GradingContextMatrixEditor: React.FC<GradingContextMatrixEditorProp
                 >
                   <option value="">{t('contextMatrix.inspector.selectSourcePlaceholder')}</option>
                   {SOURCE_GROUP_ORDER.map((group) => {
-                    const groupSources = sources.filter((s) => s.sourceType === group);
+                    const aq = addSourceQuery.trim().toLowerCase();
+                    const groupSources = sources.filter(
+                      (s) =>
+                        s.sourceType === group &&
+                        (!aq || s.title.toLowerCase().includes(aq) || s.id === addSourceId) &&
+                        !selectedCriterionLinks.some((l) => l.sourceId === s.id)
+                    );
                     if (groupSources.length === 0) return null;
                     return (
                       <optgroup key={group} label={t(`contextMatrix.sourceGroup.${group}`)}>
