@@ -417,6 +417,41 @@ export function buildCalendarEvents(params: BuildCalendarEventsParams): Calendar
     }
   }
 
+  // 1b. Dated weekly-plan (RPS) meetings, shown as read-only all-day markers. They are skipped
+  // on days that already have a recurring meeting or a live class for the same course, so a
+  // planned week never doubles an actual session.
+  const occupied = new Set<string>();
+  for (const ev of events) if (ev.courseId) occupied.add(`${ev.courseId}:${ev.date}`);
+  for (const session of liveSessions) occupied.add(`${session.courseId}:${session.scheduledDate}`);
+  for (const course of courses) {
+    if (filterCourseId && course.id !== filterCourseId) continue;
+    for (const week of course.sections ?? []) {
+      const dateIso = week.date;
+      if (!dateIso || !isValidIsoDate(dateIso)) continue;
+      if (dateIso < rangeStartIso || dateIso > rangeEndIso) continue;
+      if (occupied.has(`${course.id}:${dateIso}`)) continue;
+      occupied.add(`${course.id}:${dateIso}`);
+      const label = (week.title || week.topic || '').trim();
+      events.push({
+        id: `plan:${course.id}:${week.id}`,
+        sourceId: course.id,
+        kind: 'class_meeting',
+        courseId: course.id,
+        courseCode: course.code,
+        courseTitle: course.title,
+        title: label ? `${course.code} · ${label}` : `${course.code} · ${course.title}`,
+        date: dateIso,
+        startMinutes: 0,
+        endMinutes: 23 * 60 + 59,
+        startTimeLabel: '00:00',
+        endTimeLabel: '23:59',
+        allDay: true,
+        notes: week.topic && week.topic !== label ? week.topic : undefined,
+        accentColor: course.accentColor || '#3730A3',
+      });
+    }
+  }
+
   // 2. Live class sessions
   for (const session of liveSessions) {
     if (filterCourseId && session.courseId !== filterCourseId) continue;

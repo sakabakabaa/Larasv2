@@ -250,6 +250,56 @@ test('buildCalendarEvents projects recurring meetings and unifies all 5 event ki
   assert.equal(onlyC1.every((e) => e.courseId === 'c-1'), true);
 });
 
+test('dated weekly-plan weeks show as read-only all-day meetings, never doubling a live class or recurring meeting', () => {
+  const week = (id: string, n: number, date: string | undefined, title = '') => ({
+    id, week: n, title, topic: `Topic ${n}`, cpmkCodes: [], learningActivity: '', assessmentNote: '', date,
+  });
+  const courses = [
+    {
+      id: 'p-1', code: 'JR241', title: 'Course One', accentColor: '#3730A3',
+      meeting: { daysOfWeek: [], startTime: '', endTime: '', room: '' },
+      sections: [
+        week('w1', 1, '2026-11-30', 'Pertemuan 1'),
+        week('w2', 2, '2026-12-01'),
+        week('w3', 3, '2026-12-02'), // a live class exists the same day
+        week('w4', 4, undefined), // no date: never shown
+        week('w5', 5, 'not-a-date'),
+        week('w6', 6, '2027-03-01'), // outside the range
+      ],
+    },
+    {
+      id: 'p-2', code: 'JR242', title: 'Course Two', accentColor: '#059669',
+      meeting: { daysOfWeek: [1], startTime: '09:00', endTime: '10:00', room: 'R1' }, // Mondays
+      sections: [week('v1', 1, '2026-11-30')], // same Monday as the recurring meeting
+    },
+  ] as unknown as Parameters<typeof buildCalendarEvents>[0]['courses'];
+  const liveSessions = [
+    {
+      id: 'l1', courseId: 'p-1', title: 'Live', scheduledDate: '2026-12-02', startTime: '10:00',
+      durationMinutes: 60, status: 'scheduled', elements: [], versions: [], attempts: {},
+      joinWindowLabel: '', joinWindowOpen: false,
+    },
+  ] as unknown as Parameters<typeof buildCalendarEvents>[0]['liveSessions'];
+
+  const events = buildCalendarEvents({
+    courses, liveSessions, assignments: [], exams: [], personalEvents: [],
+    rangeStartIso: '2026-11-30', rangeEndIso: '2026-12-06',
+  });
+  const plan = events.filter((e) => e.id.startsWith('plan:'));
+  assert.deepEqual(plan.map((e) => e.id).sort(), ['plan:p-1:w1', 'plan:p-1:w2']);
+  assert.equal(plan.every((e) => e.allDay && e.kind === 'class_meeting'), true);
+  assert.equal(plan.find((e) => e.id === 'plan:p-1:w1')?.title, 'JR241 · Pertemuan 1');
+  assert.equal(plan.find((e) => e.id === 'plan:p-1:w2')?.title, 'JR241 · Topic 2');
+  // The Monday with a recurring meeting keeps only the timed meeting.
+  assert.equal(events.filter((e) => e.courseId === 'p-2' && e.date === '2026-11-30').length, 1);
+  // Course filter applies to plan weeks too.
+  const only2 = buildCalendarEvents({
+    courses, liveSessions, assignments: [], exams: [], personalEvents: [],
+    rangeStartIso: '2026-11-30', rangeEndIso: '2026-12-06', filterCourseId: 'p-2',
+  });
+  assert.equal(only2.some((e) => e.id.startsWith('plan:p-1')), false);
+});
+
 test('layoutOverlappingEvents packs disjoint and overlapping clusters into side-by-side columns', () => {
   const mkEvent = (id: string, startMinutes: number, endMinutes: number): CalendarDisplayEvent => ({
     id,
