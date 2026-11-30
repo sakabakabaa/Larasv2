@@ -56,8 +56,18 @@ services:
       storage: { condition: service_started }
     volumes:
       - ./gateway.conf:/etc/nginx/conf.d/default.conf:ro
-    networks: [internal]
+    networks: [internal, edge]
     mem_limit: 64m
+    labels:
+      # Only the token-signed download path is public (the signature is the credential); uploads and every other
+      # Storage path stay internal. The app rewrites signed URLs to this host (STORAGE_PUBLIC_URL below).
+      traefik.enable: "true"
+      traefik.docker.network: laras-v2-edge
+      traefik.http.routers.laras-v2-storage.rule: Host(`v2.laraslernen.com`) && PathPrefix(`/storage/v1/object/sign/`)
+      traefik.http.routers.laras-v2-storage.entrypoints: websecure
+      traefik.http.routers.laras-v2-storage.tls: "true"
+      traefik.http.routers.laras-v2-storage.tls.certresolver: letsencrypt
+      traefik.http.services.laras-v2-storage.loadbalancer.server.port: "80"
     logging: *logging
 
   app:
@@ -72,6 +82,8 @@ services:
     environment:
       # Imported v1 lesson videos, served to signed-in users at /media/lessons (404 when empty). See docs/DEPLOY-VPS.md.
       LESSON_MEDIA_DIR: /srv/lesson-media
+      # Signed file URLs must name a host the browser can reach (see the gateway labels above).
+      STORAGE_PUBLIC_URL: https://v2.laraslernen.com
     volumes:
       - ./volumes/lesson-media:/srv/lesson-media:ro
     networks: [internal, edge]

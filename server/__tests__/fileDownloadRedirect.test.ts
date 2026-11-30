@@ -72,3 +72,15 @@ test('GET /api/files/:id/download redirects to the signed URL under exactly the 
     await closeDatabase();
   }
 });
+
+test('rewriteSignedUrlOrigin swaps only the origin of a signed URL', async () => {
+  const { rewriteSignedUrlOrigin } = await import('../storageService.ts');
+  const internal = 'http://gateway/storage/v1/object/sign/larasv2-files/a/b.jpg?token=abc.def&download=b.jpg';
+  assert.equal(
+    rewriteSignedUrlOrigin(internal, 'https://v2.example.test/'),
+    'https://v2.example.test/storage/v1/object/sign/larasv2-files/a/b.jpg?token=abc.def&download=b.jpg',
+  );
+  assert.equal(rewriteSignedUrlOrigin(internal, undefined), internal);
+  assert.equal(rewriteSignedUrlOrigin(internal, '  '), internal);
+  assert.equal(rewriteSignedUrlOrigin('/api/files/signed/x', 'https://v2.example.test'), '/api/files/signed/x'); // dev same-origin URLs untouched
+});

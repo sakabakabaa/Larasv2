@@ -207,6 +207,22 @@ export async function readPrivateFileObject(
 }
 
 /**
+ * The Storage client reaches Storage over the internal network (SUPABASE_URL=http://gateway), so the signed URL it
+ * returns names that internal host, which a browser cannot reach. When STORAGE_PUBLIC_URL is set, swap the origin for
+ * the public one (the signed path and token are untouched). Without it the URL is returned unchanged.
+ */
+export function rewriteSignedUrlOrigin(signedUrl: string, publicBase: string | undefined): string {
+  const base = publicBase?.trim().replace(/\/+$/, '');
+  if (!base) return signedUrl;
+  try {
+    const u = new URL(signedUrl);
+    return `${base}${u.pathname}${u.search}`;
+  } catch {
+    return signedUrl;
+  }
+}
+
+/**
  * Generates a short-lived signed download URL (default 120 seconds).
  * In production/Supabase mode, calls Supabase Storage createSignedUrl.
  * In local dev mode, returns a short-lived HMAC-signed server route URL.
@@ -230,7 +246,7 @@ export async function createSignedDownloadUrl(params: {
     if (error || !data?.signedUrl) {
       throw new Error(`Could not generate signed download URL: ${error?.message ?? 'unknown'}`);
     }
-    return { signedUrl: data.signedUrl, expiresAt };
+    return { signedUrl: rewriteSignedUrlOrigin(data.signedUrl, process.env.STORAGE_PUBLIC_URL), expiresAt };
   }
 
   const cfg = getServerConfig();
