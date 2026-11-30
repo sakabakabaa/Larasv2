@@ -57,6 +57,19 @@ export const CalendarTimeGrid: React.FC<CalendarTimeGridProps> = ({
 }) => {
   const { reducedMotion } = useMotionPreference();
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  // The hourly grid scrolls vertically and may show a classic scrollbar that narrows its columns.
+  // Measure it so the day headers above keep exactly the same column width (0 with overlay scrollbars).
+  const [scrollbarWidth, setScrollbarWidth] = useState(0);
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const measure = () => setScrollbarWidth(Math.max(0, el.offsetWidth - el.clientWidth));
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
   const [nowMinutes, setNowMinutes] = useState<number>(() => {
     const d = new Date();
     return d.getHours() * 60 + d.getMinutes();
@@ -115,7 +128,7 @@ export const CalendarTimeGrid: React.FC<CalendarTimeGridProps> = ({
   return (
     <div className="flex flex-col flex-1 min-h-0 bg-[var(--bg-surface)]">
       {/* Sticky Day Column Headers */}
-      <div className="flex border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] shrink-0 pr-[var(--scrollbar-w,0px)]">
+      <div className="flex border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] shrink-0" style={{ paddingRight: scrollbarWidth }}>
         <div className="w-14 sm:w-16 shrink-0 border-r border-[var(--border-subtle)]/70" />
         <div className="flex-1 relative overflow-hidden">
           <CalendarPeriodSlide
