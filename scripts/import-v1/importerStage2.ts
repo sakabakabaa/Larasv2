@@ -272,7 +272,7 @@ interface Candidate {
 }
 
 const revNumber = (r: Row) => num(r.revisionNumber);
-const chainOrder = (a: Row, b: Row): number =>
+export const chainOrder = (a: Row, b: Row): number =>
   revNumber(a) - revNumber(b) || str(a.created).localeCompare(str(b.created)) || str(a.id).localeCompare(str(b.id));
 
 export async function importSubmissions(tx: Tx, src: V1Source, t: TableReport): Promise<void> {

@@ -290,3 +290,83 @@ function addStage3(db: DatabaseSync): void {
   insert(db, 'scheduled_class_events', { id: 'sce1', class: 'sc1', action: 'start', created: T(5) });
   insert(db, 'scheduled_grading_settings', { id: 'sgs1', class: 'sc1', activity: 'sa1', created: T(5) });
 }
+
+
+export const FILE_COLLECTIONS = { library: 'pbc_synthlib', submissions: 'pbc_synthsub' } as const;
+
+export interface SyntheticFiles {
+  /** Bytes of the fake files by "<recordId>/<fileName>". */
+  content: Map<string, Buffer>;
+  /** A file outside the storage root that a symlink inside it points at. */
+  outsideFile: string;
+  outsideContent: Buffer;
+}
+
+/**
+ * Adds stage 4 data to a synthetic snapshot and writes a matching PocketBase-style storage tree
+ * (<root>/<collectionId>/<recordId>/<file>) with tiny fake files. Everything is invented.
+ * `withCollections: false` leaves `_collections` empty so the importer has to scan the directories.
+ */
+export function addSyntheticFiles(snapshot: string, root: string, opts: { withCollections?: boolean } = {}): SyntheticFiles {
+  const db = new DatabaseSync(snapshot);
+  const content = new Map<string, Buffer>();
+  const put = (coll: string, rec: string, name: string, data: Buffer | number): void => {
+    const dir = path.join(root, coll, rec);
+    fs.mkdirSync(dir, { recursive: true });
+    const file = path.join(dir, name);
+    if (typeof data === 'number') {
+      fs.closeSync(fs.openSync(file, 'w'));
+      fs.truncateSync(file, data); // sparse: no disk used
+    } else {
+      fs.writeFileSync(file, data);
+      content.set(`${rec}/${name}`, data);
+    }
+  };
+  if (opts.withCollections !== false) {
+    insert(db, '_collections', { id: FILE_COLLECTIONS.library, name: 'file_library' });
+    insert(db, '_collections', { id: FILE_COLLECTIONS.submissions, name: 'assignment_submissions' });
+  }
+  const L = FILE_COLLECTIONS.library;
+  const S = FILE_COLLECTIONS.submissions;
+  const lib = (id: string, o: Record<string, unknown>) => insert(db, 'file_library', { id, owner: 'lect1', created: T(2), updated: T(3), ...o });
+
+  // fl1 already exists in the base fixture (metadata only); give it a course and a blob
+  db.prepare("UPDATE file_library SET course = ?, description = 'long text' WHERE id = 'fl1'").run(J(['crs1']));
+  put(L, 'fl1', 'panduan_abc.pdf', Buffer.from('%PDF-1.4 synthetic guide'));
+  lib('flMulti', { title: 'Slides minggu satu', file: 'slides_1234567890.pptx', size: 9, course: J(['crs1', 'crs2']) }); // two courses, title has no extension
+  put(L, 'flMulti', 'slides_1234567890.pptx', Buffer.from('PK slides!!'));
+  lib('flText', { title: 'Catatan.txt', file: 'catatan_abcdefghij.txt', course: J(['crs1']), status: 'archived' });
+  put(L, 'flText', 'catatan_abcdefghij.txt', Buffer.from('catatan sintetis'));
+  lib('flMissing', { title: 'Hilang.pdf', file: 'hilang_aaaaaaaaaa.pdf', course: J(['crs1']) }); // blob not on disk
+  lib('flTrav1', { title: 'Evil one', file: '../../outside.pdf', course: J(['crs1']) });
+  lib('flTrav2', { title: 'Evil two', file: 'a/b.pdf', course: J(['crs1']) });
+  lib('fl..bad', { title: 'Evil id', file: 'ok.pdf', course: J(['crs1']) });
+  lib('flBig', { title: 'Besar.pdf', file: 'besar_aaaaaaaaaa.pdf', course: J(['crs1']) });
+  put(L, 'flBig', 'besar_aaaaaaaaaa.pdf', 10 * 1024 * 1024 + 1);
+  lib('flExe', { title: 'Tool.exe', file: 'tool_aaaaaaaaaa.exe', course: J(['crs1']) });
+  put(L, 'flExe', 'tool_aaaaaaaaaa.exe', Buffer.from('MZ'));
+  lib('flEmpty', { title: 'Kosong.pdf', file: 'kosong_aaaaaaaaaa.pdf', course: J(['crs1']) });
+  put(L, 'flEmpty', 'kosong_aaaaaaaaaa.pdf', Buffer.alloc(0));
+  lib('flNoCourse', { title: 'Tanpa kelas.pdf', file: 'x_aaaaaaaaaa.pdf', course: '[]' });
+  lib('flGhostCourse', { title: 'Kelas hantu.pdf', file: 'y_aaaaaaaaaa.pdf', course: J(['crsX']) });
+  lib('flNoFile', { title: 'Tanpa berkas', file: '', course: J(['crs1']) });
+  lib('flLink', { title: 'Tautan.pdf', file: 'tautan_aaaaaaaaaa.pdf', course: J(['crs1']) });
+  const outsideFile = path.join(path.dirname(root), `outside-${path.basename(root)}.pdf`);
+  const outsideContent = Buffer.from('SECRET outside the storage root');
+  fs.writeFileSync(outsideFile, outsideContent);
+  fs.mkdirSync(path.join(root, L, 'flLink'), { recursive: true });
+  fs.symlinkSync(outsideFile, path.join(root, L, 'flLink', 'tautan_aaaaaaaaaa.pdf'));
+
+  // submissions: sub1 -> sub1b is the latest handed-in row (two files); sub1 is an earlier revision with a file
+  put(S, 'sub1', 'a_1.pdf', Buffer.from('%PDF earlier revision'));
+  put(S, 'sub1b', 'b_1.pdf', Buffer.from('%PDF latest revision, first file'));
+  put(S, 'sub1b', 'b_2.pdf', Buffer.from('%PDF latest revision, second file'));
+  db.prepare("UPDATE assignment_submissions SET files = ? WHERE id = 'sub7'").run(J(['esai_abcdefghij.txt']));
+  put(S, 'sub7', 'esai_abcdefghij.txt', Buffer.from('Isi esai sintetis'));
+  db.prepare("UPDATE assignment_submissions SET files = ? WHERE id = 'sub3'").run(J(['lenyap_aaaaaaaaaa.pdf'])); // blob not on disk
+  db.prepare("UPDATE assignment_submissions SET files = ? WHERE id = 'sub1c'").run(J(['draft_aaaaaaaaaa.pdf'])); // draft after the latest handed-in row
+  db.prepare("UPDATE assignment_submissions SET files = ? WHERE id = 'sub5'").run(J(['siswa_aaaaaaaaaa.pdf'])); // student not imported
+  db.prepare("UPDATE assignment_submissions SET files = ? WHERE id = 'sub2'").run(J(['../../outside.pdf'])); // path traversal
+  db.close();
+  return { content, outsideFile, outsideContent };
+}

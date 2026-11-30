@@ -71,6 +71,17 @@ export class V1Source {
   fileLibrary(): Row[] {
     return this.all('SELECT id, title, file, size FROM file_library');
   }
+  /** Stage 4: every file_library record (title, file name, courses, status, ...). Blob bytes live on disk, not here. */
+  fileLibraryRows(): Row[] {
+    return this.all('SELECT * FROM file_library ORDER BY created, id');
+  }
+  /** PocketBase collection ids (the first directory level of the file storage), by collection name. */
+  collectionIds(names: readonly string[]): Record<string, string> {
+    if (!this.hasTable('_collections')) return {};
+    const out: Record<string, string> = {};
+    for (const r of this.all('SELECT id, name FROM _collections')) if (names.includes(String(r.name))) out[String(r.name)] = String(r.id);
+    return out;
+  }
   courseResources(): Row[] {
     return this.all('SELECT id, title, file FROM course_resources');
   }

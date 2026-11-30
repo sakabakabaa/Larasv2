@@ -1,4 +1,4 @@
-// Classification of v1 tables that this importer does not copy (stages 1-3). Counts only.
+// Classification of v1 tables that this importer does not copy (stages 1-4). Counts only.
 import type { NotImportedGroup } from './report.ts';
 
 /** Stage 1 tables: always counted as handled. */
@@ -15,6 +15,7 @@ const TABLE_STAGES: Record<string, readonly string[]> = {
   scheduled_classes: ['live'],
   scheduled_class_participants: ['live'],
   scheduled_class_activities: ['live'],
+  file_library: ['libraryfiles'],
 };
 
 const GROUPS: Array<{ label: string; match: (t: string) => boolean }> = [
@@ -153,4 +154,12 @@ export const UNMAPPED_STAGE3: Record<string, readonly string[]> = {
   grade_entries: ['chapters', 'revision', 'source'],
   scheduled_classes: ['instructions', 'lateAfterMin', 'revision', 'academicSnapshot'],
   scheduled_class_activities: ['kind', 'required', 'snapshot', 'materials', 'cpmks', 'subCpmks'],
+};
+
+/** Columns of file_library that are not copied (no v2 field). Counted per column in the report. */
+export const UNMAPPED_STAGE4: Record<string, readonly string[]> = {
+  file_library: [
+    'owner', 'access', 'description', 'version', 'restoredFrom', 'cpmk', 'subCpmk', 'session', 'parseStatus', 'parsedChars',
+    'parsedAt', 'contentHash', 'kind', 'restrictDownload',
+  ],
 };

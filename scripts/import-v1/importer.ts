@@ -1,17 +1,21 @@
 // One-way LARAS v1 -> Larasv2 import. Stage 1: users, courses, class sections, enrollments (this file).
 // Stage 2: weekly plan, assignments, submissions, attendance (importerStage2.ts).
 // Stage 3: section mapping of stage 2 data, gradebook, live classes (importerStage3.ts, sectionMap.ts). Opt-in.
+// Stage 4: library files and submission attachments, with their blobs (importerStage4.ts, filesSource.ts, blobStore.ts). Opt-in.
 import { eq, like, sql } from 'drizzle-orm';
 import { courseSections, courses, enrollments, users } from '../../server/db/schema.ts';
 import { checkDatabaseHealth, closeDatabase, getDb, getDriverKind, runMigrations } from '../../server/db/client.ts';
 import { V1Source } from './v1Source.ts';
 import { ImportAbort } from './abort.ts';
 import { dbReason, guarded, type Tx } from './dbUtil.ts';
-import { UNMAPPED_STAGE2, UNMAPPED_STAGE3, classifyNotImported } from './notImported.ts';
+import { UNMAPPED_STAGE2, UNMAPPED_STAGE3, UNMAPPED_STAGE4, classifyNotImported } from './notImported.ts';
 import { importAssignments, importAttendance, importSubmissions, importWeeklyPlan } from './importerStage2.ts';
 import { importGradebook, importLive } from './importerStage3.ts';
 import { buildSectionResolver } from './sectionMap.ts';
-import { TableReport, type Comparison, type ImportReport, type UnmappedFields } from './report.ts';
+import { planFiles, runBlobs, writeFiles, type FilesContext } from './importerStage4.ts';
+import { FileSource } from './filesSource.ts';
+import { createV2BlobStore, type BlobStore } from './blobStore.ts';
+import { TableReport, emptyBlobSummary, type Comparison, type ImportReport, type UnmappedFields } from './report.ts';
 import {
   DEFAULT_ACCENT,
   DEFAULT_COVER_IMAGE,
@@ -43,14 +47,16 @@ export const ALL_STAGES = [
   'users', 'courses', 'sections', 'enrollments',
   'weeklyplan', 'assignments', 'submissions', 'attendance',
   'sectionmap', 'gradebook', 'live',
+  'libraryfiles', 'submissionfiles',
 ] as const;
 export type Stage = (typeof ALL_STAGES)[number];
 
-/** Stage numbers usable in --stages: `1` users..enrollments, `2` weeklyplan..attendance, `3` sectionmap, gradebook, live. */
+/** Stage numbers usable in --stages: `1` users..enrollments, `2` weeklyplan..attendance, `3` sectionmap, gradebook, live, `4` libraryfiles, submissionfiles. */
 export const STAGE_GROUPS: Record<string, readonly Stage[]> = {
   '1': ['users', 'courses', 'sections', 'enrollments'],
   '2': ['weeklyplan', 'assignments', 'submissions', 'attendance'],
   '3': ['sectionmap', 'gradebook', 'live'],
+  '4': ['libraryfiles', 'submissionfiles'],
 };
 
 /** Without --stages: stages 1 and 2. Stage 3 changes data stage 2 wrote earlier, so it is opt-in (`--stages 3`). */
@@ -78,7 +84,17 @@ export interface ImportOptions {
   allowPartial?: boolean;
   /** Skip running migrations first (the server runs them at startup). */
   skipMigrations?: boolean;
+  /** Stage 4: the PocketBase `storage` directory (<collectionId>/<recordId>/<file>). Required for stage 4. */
+  v1FilesDir?: string;
+  /** Stage 4: v1 table -> PocketBase collection id, for when `_collections` of the snapshot does not give it. */
+  v1Collections?: Record<string, string>;
+  /** Stage 4: object storage. Default: the v2 storage service (Supabase private bucket). Tests inject an in-memory store. */
+  blobStore?: BlobStore;
+  /** Stage 4: parallel uploads (default 4). */
+  uploadConcurrency?: number;
 }
+
+export const DEFAULT_UPLOAD_CONCURRENCY = 4;
 
 class Rollback extends Error {}
 
@@ -515,6 +531,8 @@ export async function runImport(opts: ImportOptions): Promise<ImportReport> {
   if (!process.env.DATABASE_URL?.trim() && !process.env.PGLITE_DATA_DIR?.trim()) {
     throw new ImportAbort('Set DATABASE_URL (or PGLITE_DATA_DIR) explicitly: the importer will not fall back to the default local database.');
   }
+  const wantsFiles = stages.includes('libraryfiles') || stages.includes('submissionfiles');
+  if (wantsFiles && !opts.v1FilesDir) throw new ImportAbort('Stage 4 needs --v1-files <the PocketBase storage directory>.');
   const src = new V1Source(opts.snapshotPath);
   try {
     getDb();
@@ -548,10 +566,39 @@ export async function runImport(opts: ImportOptions): Promise<ImportReport> {
     const tLive = new TableReport('live', 'scheduled_classes', 'live_sessions');
     const tLiveActs = new TableReport('live', 'scheduled_class_activities', 'live_sessions.activities (title and minutes only)');
     const tLiveAttempts = new TableReport('live', 'scheduled_class_participants', 'live_attempts');
+    const tLibFiles = new TableReport('libraryfiles', 'file_library', 'course_files');
+    const tSubFiles = new TableReport('submissionfiles', 'assignment_submissions (attachments)', 'submissions.attachment_storage_path');
     const tables: TableReport[] = [];
     const unmappedFields: UnmappedFields[] = [];
     const unmapped = (table: string, rows: Parameters<typeof countUnmapped>[0], fields: readonly string[] = UNMAPPED_STAGE2[table] ?? UNMAPPED_STAGE3[table] ?? []) =>
       unmappedFields.push({ table, fields: countUnmapped(rows, fields) });
+    let files: { ctx: FilesContext; orphansPending: boolean } | undefined;
+    if (wantsFiles) {
+      const concurrency = Math.max(1, Math.min(16, Math.floor(opts.uploadConcurrency ?? DEFAULT_UPLOAD_CONCURRENCY)));
+      const collections = { ...src.collectionIds(['file_library', 'assignment_submissions']), ...(opts.v1Collections ?? {}) };
+      files = {
+        ctx: {
+          source: new FileSource(opts.v1FilesDir as string, collections),
+          store: commit ? opts.blobStore ?? createV2BlobStore() : null,
+          concurrency,
+          summary: emptyBlobSummary(concurrency),
+        },
+        orphansPending: commit,
+      };
+    }
+    const fileReports = {
+      library: stages.includes('libraryfiles') ? tLibFiles : null,
+      submissions: stages.includes('submissionfiles') ? tSubFiles : null,
+    };
+    // Stage 4 alone: plan and upload before the transaction, so it never sits open during a long upload.
+    // Together with stages 1 to 3 the rows it needs only exist inside the transaction, so it runs there.
+    const earlier = stages.some((s) => !['libraryfiles', 'submissionfiles'].includes(s));
+    let prePlan: Awaited<ReturnType<typeof planFiles>> | undefined;
+    if (files && !earlier) {
+      prePlan = await planFiles(getDb() as unknown as Tx, src, files.ctx, fileReports);
+      await runBlobs(prePlan, files.ctx);
+    }
+    let linkedBlobs = 0;
     const admins = { t: tUsers, admins: 0 };
     const comparison: Comparison[] = [];
     let blocked = false;
@@ -564,6 +611,7 @@ export async function runImport(opts: ImportOptions): Promise<ImportReport> {
       tables,
       notImported: classifyNotImported(src.tableCounts(), stages),
       adminAccountsNotImported: 0,
+      blobs: files?.ctx.summary,
       unmappedFields,
       comparison,
       stageFailures: {},
@@ -622,6 +670,16 @@ export async function runImport(opts: ImportOptions): Promise<ImportReport> {
           unmapped('scheduled_classes', src.scheduledClasses());
           unmapped('scheduled_class_activities', src.scheduledClassActivities());
         }
+        if (files) {
+          const plan = prePlan ?? (await planFiles(tx, src, files.ctx, fileReports));
+          if (!prePlan) await runBlobs(plan, files.ctx);
+          linkedBlobs = await writeFiles(tx, plan, files.ctx);
+          if (fileReports.library) {
+            tables.push(tLibFiles);
+            unmapped('file_library', src.fileLibraryRows(), UNMAPPED_STAGE4.file_library);
+          }
+          if (fileReports.submissions) tables.push(tSubFiles);
+        }
 
         const add = async (label: string, t: TableReport, table: Parameters<typeof countPrefixed>[1]) => {
           const actual = await countPrefixed(tx, table);
@@ -660,6 +718,13 @@ export async function runImport(opts: ImportOptions): Promise<ImportReport> {
           await addSql('live_attempts', tLiveAttempts, sql`SELECT count(*)::int AS n FROM live_attempts WHERE id LIKE ${like1}`);
         }
 
+        if (fileReports.library) {
+          await addSql('course_files (library)', tLibFiles, sql`SELECT count(*)::int AS n FROM course_files WHERE id LIKE ${like1}`);
+        }
+        if (fileReports.submissions) {
+          await addSql('submission attachments', tSubFiles, sql`SELECT count(*)::int AS n FROM submissions WHERE id LIKE ${like1} AND attachment_storage_path IS NOT NULL`);
+        }
+
         for (const t of tables) if (t.failed.length) report.stageFailures[t.stage] = (report.stageFailures[t.stage] ?? 0) + t.failed.length;
         report.adminAccountsNotImported = admins.admins;
         const failedRows = Object.values(report.stageFailures).reduce((a, b) => a + b, 0);
@@ -671,6 +736,9 @@ export async function runImport(opts: ImportOptions): Promise<ImportReport> {
     } catch (err) {
       if (!(err instanceof Rollback)) throw err;
     }
+    // Blobs are uploaded before the rows are written. Whatever no committed row points to is an orphan: harmless
+    // (the next run reuses it, same key) but counted.
+    if (files?.orphansPending) files.ctx.summary.orphanBlobs = report.committed ? files.ctx.summary.uploaded - linkedBlobs : files.ctx.summary.uploaded;
     return report;
   } finally {
     src.close();

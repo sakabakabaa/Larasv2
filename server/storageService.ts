@@ -42,6 +42,42 @@ export interface UploadedObjectMeta {
   checksumSha256: string;
 }
 
+/** Storage key of a library or attachment object: courses/<courseId>/<fileId>/<sanitized file name>. */
+export function buildPrivateFileStoragePath(params: { courseId: string; fileId: string; fileName: string }): string {
+  const safeName = sanitizeFileName(params.fileName);
+  return `courses/${params.courseId.replace(/[^a-zA-Z0-9_-]/g, '')}/${params.fileId.replace(
+    /[^a-zA-Z0-9_-]/g,
+    ''
+  )}/${safeName}`;
+}
+
+/** True when uploads go to the Supabase Storage private bucket (not the development disk fallback). */
+export function isSupabaseStorageConfigured(): boolean {
+  return getSupabaseStorageClient() !== null;
+}
+
+/**
+ * Size of an object in the private bucket, or null when it does not exist. Used by one-off tools to skip an upload
+ * that is already there. Any other storage error throws. Only meaningful with Supabase Storage configured; the
+ * development disk fallback is checked on disk.
+ */
+export async function statPrivateFileObject(storagePath: string): Promise<{ sizeBytes: number } | null> {
+  const supa = getSupabaseStorageClient();
+  if (supa) {
+    const { data, error } = await supa.client.storage.from(supa.bucket).info(storagePath);
+    if (error) {
+      const e = error as { status?: number; statusCode?: string | number; code?: string };
+      if (e.code === 'NoSuchKey' || e.status === 404 || e.statusCode === 404 || e.statusCode === '404') return null;
+      throw new Error(`Storage lookup failed: ${error.message}`);
+    }
+    const size = Number((data as { size?: number } | null)?.size);
+    return Number.isFinite(size) ? { sizeBytes: size } : null;
+  }
+  const fullPath = path.resolve(DEV_STORAGE_DIR, storagePath);
+  if (!fullPath.startsWith(DEV_STORAGE_DIR + path.sep) || !fs.existsSync(fullPath)) return null;
+  return { sizeBytes: fs.statSync(fullPath).size };
+}
+
 export async function uploadPrivateFileObject(params: {
   courseId: string;
   fileId: string;
@@ -49,11 +85,7 @@ export async function uploadPrivateFileObject(params: {
   buffer: Buffer;
   mimeType: string;
 }): Promise<UploadedObjectMeta> {
-  const safeName = sanitizeFileName(params.fileName);
-  const storagePath = `courses/${params.courseId.replace(/[^a-zA-Z0-9_-]/g, '')}/${params.fileId.replace(
-    /[^a-zA-Z0-9_-]/g,
-    ''
-  )}/${safeName}`;
+  const storagePath = buildPrivateFileStoragePath(params);
   const checksumSha256 = sha256Hex(params.buffer);
   const sizeBytes = params.buffer.byteLength;
 

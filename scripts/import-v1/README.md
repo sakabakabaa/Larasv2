@@ -1,10 +1,18 @@
-# LARAS v1 -> Larasv2 importer (stages 1 to 3)
+# LARAS v1 -> Larasv2 importer (stages 1 to 4)
 
 One-way import from a PocketBase/SQLite snapshot into the Larasv2 Postgres database.
 Stage 1 covers users, courses (with CPL/CPMK/Sub-CPMK/assessments), class sections and enrollments.
 Stage 2 covers the weekly plan, assignments, submissions and attendance (stage names `weeklyplan`, `assignments`, `submissions`, `attendance`).
 Stage 3 (opt-in) maps class sections onto the stage 2 data (`sectionmap`), and imports the gradebook (`gradebook`) and live classes (`live`).
-Everything else (files and blobs, builder documents, support, AI data, ...) is reported as "not imported" and is left for later stages.
+Stage 4 (opt-in) copies files and attachments with their blobs: the file library (`libraryfiles`) and submission attachments (`submissionfiles`). It needs the v1 file storage directory (`--v1-files`).
+Everything else (builder documents, support, AI data, ...) is reported as "not imported".
+
+| Stage | `--stages` | Names | Needs |
+|---|---|---|---|
+| 1 | `1` | `users, courses, sections, enrollments` | snapshot |
+| 2 | `2` | `weeklyplan, assignments, submissions, attendance` | stage 1 data |
+| 3 (opt-in) | `3` | `sectionmap, gradebook, live` | stages 1 and 2 data |
+| 4 (opt-in) | `4` | `libraryfiles, submissionfiles` | stages 1 and 2 data, `--v1-files`, Supabase Storage env with `--commit` |
 
 ## 1. Take a consistent snapshot (on the v1 server)
 
@@ -32,13 +40,18 @@ DATABASE_URL=postgres://... npx tsx scripts/import-v1/run.ts --snapshot /tmp/lar
 | Flag | Meaning |
 |---|---|
 | `--snapshot <file>` | Required. The v1 SQLite copy. |
-| `--stages 1,2,3` or names (`users,courses,sections,enrollments,weeklyplan,assignments,submissions,attendance,sectionmap,gradebook,live`) | Subset of stages. `1` = users..enrollments, `2` = weeklyplan..attendance, `3` = sectionmap, gradebook, live. **Default: stages 1 and 2.** Stage 3 is opt-in because it changes stage 2 data (`--stages 3`, or `--stages 1,2,3` for everything). Stages always run in dependency order and look up earlier results in the target database, so `--stages submissions` and `--stages 3` work after a previous run. |
+| `--stages 1,2,3,4` or names (`users,courses,sections,enrollments,weeklyplan,assignments,submissions,attendance,sectionmap,gradebook,live,libraryfiles,submissionfiles`) | Subset of stages. `1` = users..enrollments, `2` = weeklyplan..attendance, `3` = sectionmap, gradebook, live, `4` = libraryfiles, submissionfiles. **Default: stages 1 and 2.** Stage 3 is opt-in because it changes stage 2 data (`--stages 3`, or `--stages 1,2,3` for everything). Stage 4 is opt-in too (`--stages 4`, or `--stages 1,2,3,4`). Stages always run in dependency order and look up earlier results in the target database, so `--stages submissions` and `--stages 3` work after a previous run. |
+| `--v1-files <dir>` | Stage 4, required for it: the PocketBase `storage` directory (`<collectionId>/<recordId>/<file name>`). Read only. |
+| `--v1-collections file_library=<id>,assignment_submissions=<id>` | Stage 4, optional: the PocketBase collection ids, if the snapshot has no `_collections` table. Normally not needed: the ids come from `_collections`, and if a record directory is not under the known id the importer scans `<dir>/*/<recordId>`. |
+| `--upload-concurrency <n>` | Stage 4 with `--commit`: parallel uploads (default 4, 1 to 16). |
 | `--commit` | Write for real. Without it nothing is kept. |
 | `--allow-partial` | With `--commit`, keep the good rows even if some rows failed. Default: any failed row rolls the whole run back. |
 | `--no-migrate` | Do not run pending database migrations first. |
 
 Target: `DATABASE_URL`, or `PGLITE_DATA_DIR` (use `memory://` for a throwaway run). If neither is set the CLI refuses to run rather than fall back to the default local PGlite directory.
 Run it with `NODE_ENV` unset or `development` so the server's production env checks (Supabase keys etc.) do not apply to a one-off script.
+
+Stage 4 with `--commit` uploads to the same private Supabase Storage bucket the app uses: `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` and `SUPABASE_STORAGE_BUCKET` (default `larasv2-files`) must be set, and the bucket must exist. Without them the commit refuses to run (it never falls back to a local disk folder). A dry run needs none of that.
 
 Exit codes: `0` ok, `1` at least one row failed or the source-vs-target comparison does not match, `2` bad arguments, snapshot missing or target unreachable.
 
@@ -55,6 +68,7 @@ The report only contains v1 record ids, counts and reason codes: never emails, N
 - After the first import the importer only **fills empty fields**. Stage 2 is stricter: an existing weekly plan, submission or attendance row is never touched, and an existing assignment only gets empty brief/due date/instructions/rubric/attachments filled. It never overwrites a v2 password, email, role, title, status, class assignment or anything a person edited in v2. To pick up a changed v1 value, clear the v2 field first (or delete the imported row).
 - Email and NIM are unique case-insensitively in v2. A v1 user that collides with an existing v2 user, or with an earlier user in the snapshot, is skipped and reported by v1 id.
 - Rows are written inside savepoints so one bad row is recorded as `failed` without aborting the rest. A failed row makes the exit code non-zero and rolls everything back unless `--allow-partial` is set.
+- Stage 4: rows are written in the transaction, blobs are uploaded before it. If the transaction rolls back, no row is left, but blobs that were already uploaded stay in the bucket: they are counted as `orphan blobs` in the report. They are harmless (the next run finds them by key and size and reuses them); delete `courses/v1-*/` objects only if you abandon the import.
 - Always dry-run against a copy of the production snapshot and a staging database first, review the report, then run with `--commit`.
 
 ## 5. What is imported and how
@@ -97,7 +111,7 @@ Requires the stage 1 data (courses, students, enrollments) in the target. Rows w
 - `instructions` (split into lines) plus `requirements` lines -> `instructions` jsonb; `brief` = first line (else the title). `publicToken` is kept when unique, otherwise (or when empty) `tk-v1-<id>`.
 - `category`: v1 has none. `assessmentGroup` uts -> Midterm, uas -> Final; else `shape` quiz -> Quizzes, writing -> Essays; else Assignments.
 - `rubric`: v1 keeps the real criteria in `taskConfig.criteria` (`label`, `weight`); `suggestedCriteria.pending` is only provisional. The importer uses taskConfig criteria, falls back to the suggestions, and otherwise one "Overall Quality & Accuracy" criterion (what v2's own create flow does); the source is counted (`rubric_from_suggestions`, `rubric_from_default`). Weights are turned into points that sum to 100 (`points` = 100). Levels are derived like v2 does: Exemplary = max, Proficient = 80%, Developing = 55%.
-- `attachments`: metadata only (name from `file_library`/`course_resources`, size, type from the extension); `content` is empty and no blob is copied (`attachment_metadata_only_blob_not_copied`).
+- `attachments`: metadata only (name from `file_library`/`course_resources`, size, type from the extension); `content` is empty and no blob is copied (`attachment_metadata_only_blob_not_copied`); assignment attachments stay metadata only in stage 4 too (v2 stores them inline, `content` is empty).
 - `allowedAttempts`: 2 if v1 `allowRevision` else 1, raised to the longest imported revision chain.
 - Not imported, counted by column: session, subCpmk, groupInfo, stages, mode, shape, taskConfig, publicEnabled, publicMax, checkEnabled, checkMax, activityType, parentAssignment, aiAssistEnabled, feedbackMode, personalizationThreshold, aiPolicy, assessmentGroup, assessmentWeight, revisionOf, revisionWorkflow.
 
@@ -106,7 +120,7 @@ Requires the stage 1 data (courses, students, enrollments) in the target. Rows w
 - A graded earlier revision whose grade the latest no longer has is stored as v2's `previousGradeSnapshot`, never as the current grade. Drafts after a handed-in row are ignored; a chain with only drafts becomes `not_started` with `draftAnswers`.
 - `status`: `graded` -> graded (`score` = rounded `grade`, `gradedAt`); `submitted` -> submitted; `late` -> submitted with `isLate`; `revision` ("needs revision") -> submitted; `draft`, empty or unknown -> `not_started`. A grade is only used when the status is `graded`. `released` is always false: a lecturer releases grades in v2 (`graded_awaiting_release` counts them).
 - `content` -> `textResponse`, `link` -> `linkUrl`, `taskAnswers` -> `elementAnswers` (kept in the v1 shape, so the v2 renderer may not show it per element), `feedback`, `submittedAt` = v1 `created` of the latest row (v1 has no submitted-at column). `isLate` comes from the v1 `late` status only; it is not recomputed.
-- `files` -> `attachmentName` (first file name only); the blob copy is a later stage and `attachment_awaiting_blob_copy` counts how many submissions wait for it. Group submissions only exist for the student who owns the v1 row (`group_submission_kept_for_owner_only`).
+- `files` -> `attachmentName` (first file name only); the blob copy is stage 4 (`submissionfiles`) and `attachment_awaiting_blob_copy` counts how many submissions wait for it. The name stays the v1 stored file name (with PocketBase's random suffix). Group submissions only exist for the student who owns the v1 row (`group_submission_kept_for_owner_only`).
 - Not imported, counted by column: gradedBy, group, autoScore, taskReview, transcript*, linkedFromPublic, revisionProvenance, revisionReflection.
 - Insert-only: an existing v2 submission is left untouched.
 
@@ -140,6 +154,38 @@ Opt-in: `--stages 3` after stages 1 and 2 are in the target (or `--stages 1,2,3`
 - Participants: a v1 participant with a `checkedInAt` becomes a `live_attempts` row (check-in time, last seen as last saved) with no answers, no submission and no score. The student is the v1 `student` account, else the roster NIM; they must be imported and enrolled. Earliest check-in wins for a student seen twice.
 - Not imported: `scheduled_activity_attempts` (answers and per-activity scores: v2 has one score per live attempt and per-element answers, and the v1 shapes and scales are not comparable), `scheduled_assessments`, `scheduled_grading_settings`, `scheduled_class_events`, `scheduled_ai_drafts`; class `instructions`, `lateAfterMin`, `revision`, `academicSnapshot`. Like every live class, an imported one gets its own derived column in the v2 gradebook; it holds no scores because none are imported.
 
+### Stage 4
+
+Opt-in: `--stages 4 --v1-files <storage dir>` after stages 1 and 2 are in the target, or `--stages 1,2,3,4` on an empty one. Fill-only and idempotent like the earlier stages.
+
+**Where the files are.** PocketBase keeps each file at `<storage>/<collectionId>/<recordId>/<file name>`; the v1 column holds the stored file name. The collection id comes from the snapshot's `_collections` (by table name), else `--v1-collections`, else the importer scans the two directory levels for `<recordId>`. A v1 record id, collection id or file name that is empty or contains `/`, `\`, `..` or a NUL byte is rejected (`path_unsafe`). A symlink (the file, or any directory on the way) is never followed (`symlink_rejected`); the file is opened with `O_NOFOLLOW`. Nothing outside the directory is read.
+
+**libraryfiles** (`file_library` -> `course_files` + objects in the private bucket)
+- One v2 row per linked v1 course (`course` is a list): the first course gets id `v1-<record id>`, further ones `v1-<record id>-<v1 course id>`. Each row has its own object. A record with no course (`no_course_linked`) or only courses that were not imported (`course_not_imported`) is skipped: v2 files always belong to a course.
+- Row and object look like a normal v2 library upload (`POST /api/courses/:id/files`): storage key `courses/<course id>/<file id>/<sanitized name>` (the v2 scheme, from `server/storageService.ts`), `mime_type` from the extension, `size_bytes` and `checksum_sha256` of the real file, `size_label`, `kind` by extension (same rule as the upload dialog), one version entry, no folder, `uploaded_at_label` like `Nov 22, 2026`, v1 `created`/`updated` as `created_at`/`updated_at`. Name: v1 `title` (the file's extension is appended when the title has none), else the file name without PocketBase's random suffix.
+- Differences from a v2 upload: `attached_to_ai` is false (no extracted text exists yet, so the file would be an empty AI source; the lecturer switches it on). A v1 `status` of `archived`, `deleted`, `trashed` or `removed` imports the file into the v2 trash (restorable).
+- Not imported: v1 `owner`, `access`, `description`, `version`, `restoredFrom`, `cpmk`, `subCpmk`, `session`, parse status and hash columns, `kind`, `restrictDownload` (counted per column), a second file in one record (`extra_file_not_imported`), the tables `file_versions`, `file_extractions`, `file_contexts` and `course_resources` blobs (counted as not imported). An existing v2 row is never touched.
+
+**submissionfiles** (`assignment_submissions.files` -> `submissions.attachment_storage_path`)
+- v2 keeps one attachment per submission, so only the **first file of the latest handed-in row** of each chain is copied (the row stage 2 already created). Key `courses/<course id>/sub-<submission id>/<sanitized name>`. The row gets `attachment_storage_path`, and `attachment_name` if empty. Text files (`text/*`, `.txt .md .csv .json`) also fill an empty `attachment_text` (first 20 000 characters), like the v2 submission route. A submission that already has a stored file is left alone. `updated_at` is not changed.
+- Dropped, counted: the other files of the latest row (`extra_attachment_not_imported`), files of earlier revisions (`earlier_revision_attachment_not_imported`; v2 revisions only carry a name) and of drafts (`draft_attachment_not_imported`). A chain whose submission is not in the target is skipped (`submission_not_in_target`): run stage 2 first.
+
+**Skip reasons** (counts, with v1 ids, never names or paths): `file_name_missing`, `file_missing`, `path_unsafe`, `symlink_rejected`, `not_a_regular_file`, `collection_unresolved`, `empty_file`, `oversize` (limit 10 MiB, the same ceiling v2 enforces on library uploads and submission attachments), `unsupported_type` (scripts, executables and active web content: `exe dll bat cmd com scr msi sh ps1 vbs jar apk php js mjs html htm svg`; every other extension is accepted, as in v2).
+
+**Dry run** verifies each source file (exists, safe path, no symlink, type, size) and reports counts and total bytes. It does not read file contents and does not call storage at all.
+**Commit**: each blob is uploaded once through the v2 storage service (`uploadPrivateFileObject`, Supabase client, private bucket) with at most `--upload-concurrency` in flight. Keys are deterministic, so a re-run first asks the bucket for the object and skips the upload when it exists with the same size (the checksum is still computed, streamed). Memory: at most one file per worker is in memory (10 MiB ceiling), never the whole set. A failed upload makes that row `failed` (reason `upload_failed`), which rolls the run back unless `--allow-partial`.
+**Transaction**: run alone (`--stages 4`) the importer plans and uploads before opening the database transaction, so the transaction is short; combined with stages 1 to 3 it all runs in one transaction (the rows it needs only exist there), which stays open during the uploads: on a very large set run stages 1 to 3 first, then `--stages 4`.
+
+**Running it on the VPS** (v1 files copied to e.g. `/srv/laras-v1/storage`, snapshot at `/srv/laras-v1/snapshot.db`):
+
+```sh
+export DATABASE_URL=... SUPABASE_URL=... SUPABASE_SERVICE_ROLE_KEY=... SUPABASE_STORAGE_BUCKET=larasv2-files
+npx tsx scripts/import-v1/run.ts --snapshot /srv/laras-v1/snapshot.db --stages 4 --v1-files /srv/laras-v1/storage            # dry run
+npx tsx scripts/import-v1/run.ts --snapshot /srv/laras-v1/snapshot.db --stages 4 --v1-files /srv/laras-v1/storage --commit
+```
+
+Read the dry-run report first: file counts, total bytes and the skip reasons. Copy the v1 `storage` directory as a snapshot too (e.g. `rsync -a`), not from the live PocketBase folder.
+
 ## 6. Tests
 
-`PGLITE_DATA_DIR=memory:// npx tsx --test server/__tests__/importV1.test.ts`. The test builds a synthetic v1 SQLite file from `v1-schema.sql` (schema only, 102 tables, helper `server/__tests__/helpers/v1Fixture.ts`; one variant adds other-class rows for the same weeks); no real data is in the repo.
+`PGLITE_DATA_DIR=memory:// npx tsx --test server/__tests__/importV1.test.ts server/__tests__/importV1Files.test.ts`. Stage 4 tests (`importV1Files.test.ts`) build a temp storage tree with tiny fake files (`addSyntheticFiles` in the fixture helper) and inject an in-memory storage client: no network, no real Supabase. The test builds a synthetic v1 SQLite file from `v1-schema.sql` (schema only, 102 tables, helper `server/__tests__/helpers/v1Fixture.ts`; one variant adds other-class rows for the same weeks); no real data is in the repo.

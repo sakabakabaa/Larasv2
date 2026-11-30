@@ -68,6 +68,25 @@ export interface UnmappedFields {
   fields: Array<{ field: string; rows: number }>;
 }
 
+/** Stage 4 blob totals. Counts and bytes only. Reason counts for files that could not be used are in the table skips. */
+export interface BlobSummary {
+  /** Files that passed every check (exist, safe path, supported type, within the size ceiling). */
+  sourcesChecked: number;
+  bytesChecked: number;
+  /** Commit only: blobs uploaded now, blobs that were already in the bucket with the same size, failed uploads. */
+  uploaded: number;
+  uploadedBytes: number;
+  alreadyInStorage: number;
+  uploadFailed: number;
+  /** Blobs uploaded by this run that no committed row points to (the transaction rolled back, or a row failed). */
+  orphanBlobs: number;
+  concurrency: number;
+}
+
+export const emptyBlobSummary = (concurrency: number): BlobSummary => ({
+  sourcesChecked: 0, bytesChecked: 0, uploaded: 0, uploadedBytes: 0, alreadyInStorage: 0, uploadFailed: 0, orphanBlobs: 0, concurrency,
+});
+
 export interface ImportReport {
   mode: 'dry-run' | 'commit';
   committed: boolean;
@@ -79,6 +98,8 @@ export interface ImportReport {
   /** Stage 2 columns with a value that have no v2 field (names and row counts only). */
   unmappedFields: UnmappedFields[];
   comparison: Comparison[];
+  /** Present when stage 4 ran. */
+  blobs?: BlobSummary;
   stageFailures: Record<string, number>;
   ok: boolean;
 }
@@ -117,6 +138,16 @@ export function renderReport(r: ImportReport): string {
   }
   for (const u of r.unmappedFields) {
     out.push(`  ${u.table} columns with no v2 field: ${u.fields.map((f) => `${f.field}=${f.rows}`).join(', ') || '(none)'}`);
+  }
+  if (r.blobs) {
+    const b = r.blobs;
+    out.push('', '== files and blobs (stage 4)');
+    out.push(`  usable source files: ${b.sourcesChecked}, ${b.bytesChecked} bytes${r.mode === 'dry-run' ? ' (dry run: nothing was read or uploaded)' : ''}`);
+    if (r.mode === 'commit') {
+      out.push(`  uploaded: ${b.uploaded} (${b.uploadedBytes} bytes), already in storage with the same size: ${b.alreadyInStorage}, failed uploads: ${b.uploadFailed}`);
+      out.push(`  orphan blobs (uploaded, no committed row): ${b.orphanBlobs}`);
+    }
+    out.push(`  upload concurrency: ${b.concurrency}`);
   }
   out.push('', '== source vs target');
   for (const c of r.comparison) {
