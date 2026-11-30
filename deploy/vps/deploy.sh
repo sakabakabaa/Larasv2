@@ -10,6 +10,14 @@ export GIT_SSH_COMMAND="ssh -i /root/.ssh/laras_v2_deploy -o IdentitiesOnly=yes 
 git -C repo fetch --quiet --prune origin
 git -C repo checkout --quiet --detach "$REF"
 NEW="$(git -C repo rev-parse HEAD)"
+
+# Keep the server-side runner and its compose/gateway config in step with the repo.
+if ! cmp -s repo/deploy/vps/deploy.sh "$0"; then
+  cp repo/deploy/vps/deploy.sh deploy.sh.next && chmod +x deploy.sh.next && mv deploy.sh.next deploy.sh
+  exec ./deploy.sh "$@"
+fi
+install -m 644 repo/deploy/vps/docker-compose.yml docker-compose.yml
+install -m 644 repo/deploy/vps/gateway.conf gateway.conf
 OLD="$(cat .deployed-sha 2>/dev/null || true)"
 echo "deploying ${NEW:0:9} (was ${OLD:0:9})"
 
