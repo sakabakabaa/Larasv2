@@ -203,7 +203,6 @@ export const id: Record<TranslationKey, string> = {
   'auth.reset.errorFallback':
     'Gagal memperbarui kata sandi. Periksa token Anda.',
 
-  'auth.footer.crossTabSession': 'Sesi aktif lintas tab',
 
   'auth.support.promptBubble': 'Ada kendala masuk? Hubungi bantuan.',
   'auth.support.dismissPromptAria': 'Tutup pesan bantuan',

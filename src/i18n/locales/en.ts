@@ -201,7 +201,6 @@ export const en = {
     'Password updated successfully. Please sign in with your new password.',
   'auth.reset.errorFallback': 'Failed to update password. Please check your token.',
 
-  'auth.footer.crossTabSession': 'Active session across tabs',
 
   'auth.support.promptBubble': 'Trouble signing in? Contact help.',
   'auth.support.dismissPromptAria': 'Dismiss help message',

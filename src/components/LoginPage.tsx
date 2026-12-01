@@ -530,8 +530,6 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialResetToken }) => {
         <span>LARAS</span>
         <span className="mx-1.5" aria-hidden="true">·</span>
         <span>laraslernen.com</span>
-        <span className="mx-1.5" aria-hidden="true">·</span>
-        <span>{t('auth.footer.crossTabSession')}</span>
       </footer>
 
       {/* Intercom-style Floating Guest Support Messenger */}
