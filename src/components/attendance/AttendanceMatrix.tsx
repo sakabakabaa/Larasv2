@@ -10,6 +10,7 @@ import {
   isLowAttendance,
   parseIsoDate,
   planSessionsToCreate,
+  planWeekForDate,
   type AttendanceMatrixRow,
   type AttendancePlanRow,
 } from '../../shared/attendanceMatrix';
@@ -444,17 +445,18 @@ export const AttendanceMatrix: React.FC<AttendanceMatrixProps> = ({
   );
 
   const columnMeta = useMemo(() => {
-    const first = matrix.columns[0] ? parseIsoDate(matrix.columns[0].date) : null;
     return matrix.columns.map((col) => {
       const d = parseIsoDate(col.date);
       if (!d) return { dateLabel: col.date, sub: '' };
-      const week = first ? Math.round((d.getTime() - first.getTime()) / 86400000 / 7) + 1 : 1;
+      // Week number comes from the weekly plan row with the same date; no plan row, no week label.
+      const planWeek = planWeekForDate(planRows, col.date);
+      const weekday = formatDate(d, { weekday: 'short' });
       return {
         dateLabel: formatDate(d, { day: '2-digit', month: 'short' }),
-        sub: `${formatDate(d, { weekday: 'short' })} · ${t('attendanceMatrix.weekLabel', { n: week })}`,
+        sub: planWeek === null ? weekday : `${weekday} · ${t('attendanceMatrix.weekLabel', { n: planWeek })}`,
       };
     });
-  }, [matrix.columns, formatDate, t]);
+  }, [matrix.columns, planRows, formatDate, t]);
 
   const averagePercent = useMemo(() => {
     const values = matrix.rows
