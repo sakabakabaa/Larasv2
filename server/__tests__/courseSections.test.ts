@@ -302,14 +302,20 @@ test('lecturer payloads carry sectionId/sectionName; student payloads never do',
   assert.ok(ws.courseSections['cs-c1'].some((s: Json) => s.name === 'Kelas A'));
   assert.equal(ws.studentSections['cs-c1']['cs-stu-3'].sectionName, 'B');
 
-  // A student sees none of it: not their own class, not a classmate's.
+  // A student never sees the class list or a classmate's class. Their own class (and only that) is
+  // carried in their workspace so the course page can show it; the gradebook carries no class data.
   for (const who of ['cs-stu-1', 'cs-stu-3', 'cs-stu-4']) {
-    for (const p of ['/api/workspace', '/api/courses/cs-c1/gradebook']) {
-      const res = await req(who, 'GET', p);
-      assert.equal(res.status, 200, `${who} ${p}`);
-      const text = await res.text();
-      assert.ok(!/sectionId|sectionName|Kelas A|"B"/.test(text), `${who} ${p} leaked class data`);
-      assert.ok(!/courseSections|studentSections/.test(text), `${who} ${p} leaked class map`);
+    const gbRes = await req(who, 'GET', '/api/courses/cs-c1/gradebook');
+    assert.equal(gbRes.status, 200, `${who} gradebook`);
+    const gbText = await gbRes.text();
+    assert.ok(!/sectionId|sectionName|Kelas A|"B"|courseSections|studentSections/.test(gbText), `${who} gradebook leaked class data`);
+
+    const wsRes = await req(who, 'GET', '/api/workspace');
+    assert.equal(wsRes.status, 200, `${who} workspace`);
+    const wsBody = (await wsRes.json()) as { courseSections?: unknown; studentSections?: Record<string, Record<string, Json>> };
+    assert.equal(wsBody.courseSections, undefined, `${who} must not receive the course class list`);
+    for (const byStudent of Object.values(wsBody.studentSections ?? {})) {
+      assert.deepEqual(Object.keys(byStudent).filter((id) => id !== who), [], `${who} received a classmate's class`);
     }
     assert.equal((await req(who, 'GET', '/api/courses/cs-c1/students')).status, 403);
     assert.equal((await req(who, 'GET', '/api/courses/cs-c1/sections')).status, 403);
