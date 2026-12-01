@@ -1,8 +1,17 @@
-import { Course, CourseSection, Lesson, QAPost, QAReply } from '../../../types/lms';
+import { Course, CourseSection, Lesson, QAPost, QAReply, SelfEnrollMode } from '../../../types/lms';
 import { ApiError, CoursesApi, RpsCoverageRow, paginateArray } from '../types';
 import { MockStore } from './state';
 
 export function createMockCoursesApi(store: MockStore): CoursesApi {
+  const enrollmentSettings = new Map<
+    string,
+    {
+      selfEnrollMode: SelfEnrollMode;
+      enrollCode: string | null;
+      enrollClosesAt: string | null;
+      sectionMeta: Record<string, { capacity: number | null; scheduleNote: string | null }>;
+    }
+  >();
   return {
     getWorkspace() {
       return store.runQuery(() => {
@@ -416,9 +425,67 @@ export function createMockCoursesApi(store: MockStore): CoursesApi {
         };
       });
     },
-    updateEnrollmentSettings(_courseId, _input, requestId) {
+    getEnrollmentSettings(courseId) {
+      return store.runQuery(() => {
+        store.assertDosen();
+        const course = store.workspace.courses.find((c) => c.id === courseId);
+        if (!course) {
+          throw new ApiError({ code: 'NOT_FOUND', status: 404, message: 'Course not found.' });
+        }
+        const saved = enrollmentSettings.get(courseId);
+        const sections = (store.courseSections.get(courseId) ?? [])
+          .slice()
+          .sort((a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name))
+          .map((sec) => {
+            const meta = saved?.sectionMeta[sec.id];
+            return {
+              id: sec.id,
+              name: sec.name,
+              capacity: meta?.capacity ?? null,
+              scheduleNote: meta?.scheduleNote ?? null,
+            };
+          });
+        return {
+          selfEnrollMode: saved?.selfEnrollMode ?? 'closed',
+          enrollCode: saved?.enrollCode ?? null,
+          enrollClosesAt: saved?.enrollClosesAt ?? null,
+          sections,
+        };
+      });
+    },
+    updateEnrollmentSettings(courseId, input, requestId) {
       return store.runMutation('courses.updateEnrollmentSettings', requestId, () => {
         store.assertDosen();
+        const prev = enrollmentSettings.get(courseId) ?? {
+          selfEnrollMode: 'closed' as SelfEnrollMode,
+          enrollCode: null,
+          enrollClosesAt: null,
+          sectionMeta: {},
+        };
+        const nextSectionMeta = { ...prev.sectionMeta };
+        if (Array.isArray(input.sectionCapacities)) {
+          for (const item of input.sectionCapacities) {
+            nextSectionMeta[item.sectionId] = {
+              capacity: item.capacity ?? null,
+              scheduleNote:
+                item.scheduleNote !== undefined
+                  ? item.scheduleNote
+                  : nextSectionMeta[item.sectionId]?.scheduleNote ?? null,
+            };
+          }
+        }
+        enrollmentSettings.set(courseId, {
+          selfEnrollMode: input.selfEnrollMode ?? prev.selfEnrollMode,
+          enrollCode:
+            input.enrollCode !== undefined
+              ? input.enrollCode
+                ? input.enrollCode.trim().toUpperCase().slice(0, 24)
+                : null
+              : prev.enrollCode,
+          enrollClosesAt:
+            input.enrollClosesAt !== undefined ? input.enrollClosesAt : prev.enrollClosesAt,
+          sectionMeta: nextSectionMeta,
+        });
         return { ok: true as const };
       });
     },

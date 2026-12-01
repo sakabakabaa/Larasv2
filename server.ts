@@ -1776,6 +1776,20 @@ app.post('/api/courses/:courseId/self-enroll', requireAuth, async (req: AuthedRe
   }
 });
 
+app.get('/api/courses/:courseId/enrollment-settings', requireAuth, requireDosen, async (req: AuthedRequest, res, next) => {
+  try {
+    const user = req.authUser!;
+    const courseId = String(req.params.courseId);
+    const check = await assertLecturerOwnsCourse(user, courseId);
+    if (!check.ok) return res.status(check.status).json({ error: check.error });
+    const settings = await selfEnrollRepo.getCourseEnrollmentSettings(courseId);
+    if (!settings) return res.status(404).json({ error: 'Course not found.' });
+    return res.json(settings);
+  } catch (err) {
+    return next(err);
+  }
+});
+
 app.patch('/api/courses/:courseId/enrollment-settings', requireAuth, requireDosen, async (req: AuthedRequest, res, next) => {
   try {
     const user = req.authUser!;

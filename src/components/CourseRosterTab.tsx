@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   CalendarCheck,
   Eye,
@@ -13,7 +13,13 @@ import {
   X,
 } from 'lucide-react';
 import { useLMS } from '../context/LMSContext';
-import { AttendanceStatus, AuthUser, Course, StudentLearningProfile } from '../types/lms';
+import {
+  AttendanceStatus,
+  AuthUser,
+  Course,
+  CourseEnrollmentSettings,
+  StudentLearningProfile,
+} from '../types/lms';
 import { ApiError, api, generateRequestId, getApi, toApiError, unwrapResult } from '../data/api';
 import type { ClassSection, EnrollStudentStatus } from '../data/api/types';
 import { filterBySection, type PenilaianSortKey, type SectionSelection } from '../shared/penilaianSort';
@@ -32,6 +38,7 @@ import { sectionErrorMessage, sectionNameOf, useCourseSections } from './course/
 import { AttendanceMatrix } from './attendance/AttendanceMatrix';
 import { useIsDesktop } from './attendance/useIsDesktop';
 import { DateField, Select } from './ui/controls';
+import { SelfEnrollmentSettingsCard } from './courses/SelfEnrollmentSettingsCard';
 
 const SORT_OPTIONS: { key: PenilaianSortKey; label: TKey }[] = [
   { key: 'name-asc', label: 'sections.sort.nameAsc' },
@@ -91,7 +98,7 @@ export const CourseRosterTab: React.FC<{ course: Course }> = ({ course }) => {
   } = useLMS();
   const t = useT();
 
-  const [subTab, setSubTab] = useState<'roster' | 'attendance'>('roster');
+  const [subTab, setSubTab] = useState<'roster' | 'attendance' | 'enrollment'>('roster');
   // Desktop (768px+) gets the attendance matrix; phones keep the per-student list below.
   const isDesktop = useIsDesktop();
   const {
@@ -119,6 +126,11 @@ export const CourseRosterTab: React.FC<{ course: Course }> = ({ course }) => {
   const [learningProfileLoading, setLearningProfileLoading] = useState(false);
   const [learningProfileShared, setLearningProfileShared] = useState(false);
   const [learningProfileData, setLearningProfileData] = useState<StudentLearningProfile | null>(null);
+  const [enrollmentSettings, setEnrollmentSettings] = useState<CourseEnrollmentSettings | null>(null);
+  const [enrollmentLoading, setEnrollmentLoading] = useState(false);
+  const [enrollmentError, setEnrollmentError] = useState<ApiError | null>(null);
+  const [enrollmentLoadSeq, setEnrollmentLoadSeq] = useState(0);
+  const enrollmentReqIdRef = useRef(0);
 
   // Attendance creation
   const [newAttTitle, setNewAttTitle] = useState('');
@@ -155,6 +167,46 @@ export const CourseRosterTab: React.FC<{ course: Course }> = ({ course }) => {
   useEffect(() => {
     void loadStudents();
   }, [loadStudents]);
+
+  const loadEnrollmentSettings = useCallback(async () => {
+    if (role !== 'dosen') return;
+    const reqId = ++enrollmentReqIdRef.current;
+    setEnrollmentLoading(true);
+    setEnrollmentError(null);
+    try {
+      const res = await getApi().courses.getEnrollmentSettings(course.id);
+      if (reqId !== enrollmentReqIdRef.current) return;
+      if (res.ok) {
+        setEnrollmentSettings(res.data);
+        setEnrollmentLoadSeq((seq) => seq + 1);
+      } else {
+        setEnrollmentError(res.error);
+        pushToast(res.error.message || t('courseRoster.enrollmentLoadFailed'), 'error');
+      }
+    } catch (err) {
+      if (reqId !== enrollmentReqIdRef.current) return;
+      const apiErr = toApiError(err);
+      setEnrollmentError(apiErr);
+      pushToast(apiErr.message || t('courseRoster.enrollmentLoadFailed'), 'error');
+    } finally {
+      if (reqId === enrollmentReqIdRef.current) {
+        setEnrollmentLoading(false);
+      }
+    }
+  }, [course.id, pushToast, role, t]);
+
+  useEffect(() => {
+    enrollmentReqIdRef.current += 1;
+    setEnrollmentSettings(null);
+    setEnrollmentError(null);
+    setEnrollmentLoading(false);
+  }, [course.id]);
+
+  useEffect(() => {
+    if (subTab === 'enrollment') {
+      void loadEnrollmentSettings();
+    }
+  }, [subTab, loadEnrollmentSettings]);
 
   useEffect(() => {
     if (!profileStudent) {
@@ -364,11 +416,16 @@ export const CourseRosterTab: React.FC<{ course: Course }> = ({ course }) => {
     <div className="space-y-5">
       {/* Sub-tabs */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="inline-flex rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-1">
+        <div
+          role="group"
+          aria-label={t('courseRoster.subTabsLabel')}
+          className="inline-flex rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-1"
+        >
           <button
             type="button"
             onClick={() => setSubTab('roster')}
-            className={`relative px-3 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap ${
+            aria-pressed={subTab === 'roster'}
+            className={`relative px-3 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-action)]/40 ${
               subTab === 'roster'
                 ? 'text-white'
                 : 'text-[var(--text-ink-2)] hover:text-[var(--text-ink)]'
@@ -387,7 +444,8 @@ export const CourseRosterTab: React.FC<{ course: Course }> = ({ course }) => {
           <button
             type="button"
             onClick={() => setSubTab('attendance')}
-            className={`relative px-3 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap ${
+            aria-pressed={subTab === 'attendance'}
+            className={`relative px-3 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-action)]/40 ${
               subTab === 'attendance'
                 ? 'text-white'
                 : 'text-[var(--text-ink-2)] hover:text-[var(--text-ink)]'
@@ -401,6 +459,26 @@ export const CourseRosterTab: React.FC<{ course: Course }> = ({ course }) => {
             )}
             <span className="relative z-10">
               {t('courseRoster.attendanceTab', { count: courseAttendance.length })}
+            </span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setSubTab('enrollment')}
+            aria-pressed={subTab === 'enrollment'}
+            className={`relative px-3 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-action)]/40 ${
+              subTab === 'enrollment'
+                ? 'text-white'
+                : 'text-[var(--text-ink-2)] hover:text-[var(--text-ink)]'
+            }`}
+          >
+            {subTab === 'enrollment' && (
+              <SlidingTabIndicator
+                layoutId="course-roster-subtab"
+                className="rounded-md bg-[var(--brand-action)]"
+              />
+            )}
+            <span className="relative z-10">
+              {t('courseRoster.enrollmentTab')}
             </span>
           </button>
         </div>
@@ -439,7 +517,7 @@ export const CourseRosterTab: React.FC<{ course: Course }> = ({ course }) => {
               <RefreshCw className={`w-3.5 h-3.5 ${rosterLoading ? 'animate-spin' : ''}`} aria-hidden="true" />
             </button>
           </div>
-        ) : !isDesktop ? (
+        ) : subTab === 'attendance' && !isDesktop ? (
           <button
             type="button"
             onClick={() => setAddingAtt((v) => !v)}
@@ -883,6 +961,40 @@ export const CourseRosterTab: React.FC<{ course: Course }> = ({ course }) => {
               )}
             </div>
           )}
+        </div>
+      )}
+
+      {/* ENROLLMENT SETTINGS SUB-TAB */}
+      {subTab === 'enrollment' && (
+        <div>
+          {enrollmentLoading && !enrollmentSettings ? (
+            <div className="bento-card p-5">
+              <LoadingSkeleton
+                variant="list"
+                count={3}
+                label={t('courseRoster.enrollmentLoading')}
+              />
+            </div>
+          ) : enrollmentError && !enrollmentSettings ? (
+            <ErrorState
+              error={enrollmentError}
+              contextLabel={t('courseRoster.enrollmentTab')}
+              onRetry={() => void loadEnrollmentSettings()}
+            />
+          ) : enrollmentSettings ? (
+            <SelfEnrollmentSettingsCard
+              key={`${course.id}:${enrollmentLoadSeq}`}
+              courseId={course.id}
+              initialMode={enrollmentSettings.selfEnrollMode}
+              initialCode={enrollmentSettings.enrollCode}
+              initialClosesAt={enrollmentSettings.enrollClosesAt}
+              sections={enrollmentSettings.sections}
+              onSaved={() => {
+                void loadEnrollmentSettings();
+                void reloadSections();
+              }}
+            />
+          ) : null}
         </div>
       )}
 

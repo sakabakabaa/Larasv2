@@ -1018,6 +1018,20 @@ export interface CourseCatalogItem {
   sections: CourseCatalogSection[];
 }
 
+export interface CourseEnrollmentSettingsSection {
+  id: string;
+  name: string;
+  capacity: number | null;
+  scheduleNote: string | null;
+}
+
+export interface CourseEnrollmentSettings {
+  selfEnrollMode: SelfEnrollMode;
+  enrollCode: string | null;
+  enrollClosesAt: string | null;
+  sections: CourseEnrollmentSettingsSection[];
+}
+
 export interface StudentLearningProfile {
   id: string;
   studentId: string;

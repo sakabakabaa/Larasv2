@@ -9,7 +9,11 @@ import {
   enrollments,
   submissions,
 } from '../db/schema.ts';
-import type { CourseCatalogItem, SelfEnrollMode } from '../../src/types/lms';
+import type {
+  CourseCatalogItem,
+  CourseEnrollmentSettings,
+  SelfEnrollMode,
+} from '../../src/types/lms';
 
 const VALID_MODES = new Set<SelfEnrollMode>(['closed', 'open', 'code_required']);
 
@@ -287,6 +291,53 @@ export async function selfEnrollStudentInCourse(params: {
 
 /** Client error for invalid enrollment settings; the route maps it to 400. */
 export class EnrollmentSettingsError extends Error {}
+
+export async function getCourseEnrollmentSettings(
+  courseId: string
+): Promise<CourseEnrollmentSettings | null> {
+  const db = getDb();
+  const [course] = await db
+    .select({
+      id: courses.id,
+      selfEnrollMode: courses.selfEnrollMode,
+      enrollCode: courses.enrollCode,
+      enrollClosesAt: courses.enrollClosesAt,
+    })
+    .from(courses)
+    .where(eq(courses.id, courseId))
+    .limit(1);
+
+  if (!course) return null;
+
+  const sectionRows = await db
+    .select({
+      id: courseSections.id,
+      name: courseSections.name,
+      sortOrder: courseSections.sortOrder,
+      capacity: courseSections.capacity,
+      scheduleNote: courseSections.scheduleNote,
+    })
+    .from(courseSections)
+    .where(eq(courseSections.courseId, courseId));
+
+  const sections = sectionRows
+    .sort((a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name))
+    .map((s) => ({
+      id: s.id,
+      name: s.name,
+      capacity: s.capacity ?? null,
+      scheduleNote: s.scheduleNote ?? null,
+    }));
+
+  return {
+    selfEnrollMode: VALID_MODES.has(course.selfEnrollMode as SelfEnrollMode)
+      ? (course.selfEnrollMode as SelfEnrollMode)
+      : 'closed',
+    enrollCode: course.enrollCode ?? null,
+    enrollClosesAt: course.enrollClosesAt ? course.enrollClosesAt.toISOString() : null,
+    sections,
+  };
+}
 
 export async function updateCourseEnrollmentSettings(
   courseId: string,

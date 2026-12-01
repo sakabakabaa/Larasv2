@@ -243,6 +243,13 @@ export function createRealCoursesApi(): CoursesApi {
         return res;
       });
     },
+    getEnrollmentSettings(courseId) {
+      return safeApiCall(() =>
+        rawApiRequest(
+          `/api/courses/${encodeURIComponent(courseId)}/enrollment-settings`
+        )
+      );
+    },
     updateEnrollmentSettings(courseId, input, requestId) {
       return safeApiCall(async () => {
         const res = await rawApiRequest<{ ok: true }>(

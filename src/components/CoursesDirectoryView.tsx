@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { BookOpen, Calendar as CalendarIcon, LayoutGrid, Plus, Radio, Users, X } from 'lucide-react';
+import { BookOpen, Calendar as CalendarIcon, Compass, LayoutGrid, Plus, Radio, Users, X } from 'lucide-react';
 import { useLMS } from '../context/LMSContext';
 import { CalendarView } from './CalendarView';
 import {
@@ -11,6 +11,7 @@ import {
 } from './states';
 import { useT } from '../i18n';
 import { CourseCoverImage } from './course/CourseCoverImage';
+import { CourseCatalogPanel } from './courses/CourseCatalogPanel';
 
 const COVER_CHOICES = [
   {
@@ -55,6 +56,7 @@ export const CoursesDirectoryView: React.FC<{ initialShowCalendar?: boolean }> =
   const t = useT();
 
   const [showCalendar, setShowCalendar] = useState(initialShowCalendar);
+  const [studentTab, setStudentTab] = useState<'mine' | 'browse'>('mine');
   const [filterId, setFilterId] = useState<string>('all');
   const [createOpen, setCreateOpen] = useState(false);
   const [code, setCode] = useState('');
@@ -157,7 +159,49 @@ export const CoursesDirectoryView: React.FC<{ initialShowCalendar?: boolean }> =
         </div>
       </header>
 
-      {workspaceLoading && courses.length === 0 ? (
+      {role === 'mahasiswa' && !showCalendar && (
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div
+            role="group"
+            aria-label={t('coursesDir.studentViewGroup')}
+            className="inline-flex items-center gap-1 p-1 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)]"
+          >
+            <button
+              type="button"
+              onClick={() => setStudentTab('mine')}
+              aria-pressed={studentTab === 'mine'}
+              className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-semibold transition-colors whitespace-nowrap focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-action)]/40 ${
+                studentTab === 'mine'
+                  ? 'bg-[var(--brand-action)] text-white'
+                  : 'text-[var(--text-ink-2)] hover:text-[var(--text-ink)]'
+              }`}
+            >
+              <BookOpen className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>{t('coursesDir.tab.mine')}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setStudentTab('browse')}
+              aria-pressed={studentTab === 'browse'}
+              className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-semibold transition-colors whitespace-nowrap focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-action)]/40 ${
+                studentTab === 'browse'
+                  ? 'bg-[var(--brand-action)] text-white'
+                  : 'text-[var(--text-ink-2)] hover:text-[var(--text-ink)]'
+              }`}
+            >
+              <Compass className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>{t('coursesDir.tab.browse')}</span>
+            </button>
+          </div>
+          {studentTab === 'browse' && (
+            <p className="text-xs text-[var(--text-ink-3)]">{t('coursesDir.browseHint')}</p>
+          )}
+        </div>
+      )}
+
+      {role === 'mahasiswa' && !showCalendar && studentTab === 'browse' ? (
+        <CourseCatalogPanel />
+      ) : workspaceLoading && courses.length === 0 ? (
         <LoadingSkeleton variant="course-list" count={4} label={t('coursesDir.loading')} />
       ) : workspaceError && courses.length === 0 ? (
         workspaceError.code === 'FORBIDDEN' ? (

@@ -24,6 +24,7 @@ import {
   BatchAiPreview,
   Course,
   CourseCatalogItem,
+  CourseEnrollmentSettings,
   EntryCefrLevel,
   SelfEnrollMode,
   CourseExam,
@@ -1353,6 +1354,7 @@ export interface CoursesApi {
       sectionName: string | null;
     }>
   >;
+  getEnrollmentSettings(courseId: string): Promise<Result<CourseEnrollmentSettings>>;
   updateEnrollmentSettings(
     courseId: string,
     input: {
