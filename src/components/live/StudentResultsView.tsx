@@ -5,10 +5,17 @@ import {
   Calendar,
   CheckCircle2,
   Clock,
+  Info,
   MessageSquare,
   XCircle,
 } from 'lucide-react';
-import type { Course, LiveClassSession, LiveStudentAttempt } from '../../types/lms';
+import type {
+  AttendanceStatus,
+  Course,
+  Lesson,
+  LiveClassSession,
+  LiveStudentAttempt,
+} from '../../types/lms';
 import {
   computeOpenEndedElementScores,
   countActivityProgress,
@@ -16,6 +23,7 @@ import {
   formatJakartaDateShort,
   formatJakartaTime24,
   isAttemptLecturerGraded,
+  isOpenEndedElement,
 } from '../../shared/liveClassHelpers';
 import { scoreLiveAnswers } from '../../shared/liveScoring';
 import { groupIntoActivities } from '../../shared/activities';
@@ -24,22 +32,54 @@ import { BackButton } from '../ui/BackButton';
 import { ConfettiCongratulation } from '../notifications/ConfettiCongratulation';
 import { isPerfectScoreAchievement } from '../../shared/notifications';
 import { useLMS } from '../../context/LMSContext';
-import { useI18n } from '../../i18n';
+import { useI18n, type TranslationKey } from '../../i18n';
 
 interface StudentResultsViewProps {
   course: Course;
   session: LiveClassSession;
   attempt: LiveStudentAttempt;
   showSubtitles: boolean;
+  attendanceStatus?: AttendanceStatus;
+  matchingLesson?: Lesson;
+  onOpenLesson?: (lessonId: string) => void;
   onBackToSchedule: () => void;
   onGoToMaterials: () => void;
 }
+
+const ATTENDANCE_BADGE_CONFIG: Record<
+  AttendanceStatus,
+  { labelKey: TranslationKey; className: string }
+> = {
+  present: {
+    labelKey: 'liveClass.lecturer.attendancePresent',
+    className:
+      'bg-[var(--semantic-success-tint)] text-[var(--semantic-success)] border-[var(--semantic-success)]/30',
+  },
+  late: {
+    labelKey: 'liveClass.lecturer.attendanceLate',
+    className:
+      'bg-[var(--semantic-warning-tint)] text-[var(--semantic-warning)] border-[var(--semantic-warning)]/30',
+  },
+  excused: {
+    labelKey: 'liveClass.lecturer.attendanceExcused',
+    className:
+      'bg-[var(--semantic-info-tint)] text-[var(--semantic-info)] border-[var(--semantic-info)]/30',
+  },
+  absent: {
+    labelKey: 'liveClass.lecturer.attendanceAbsent',
+    className:
+      'bg-[var(--semantic-danger-tint)] text-[var(--semantic-danger)] border-[var(--semantic-danger)]/30',
+  },
+};
 
 export const StudentResultsView: React.FC<StudentResultsViewProps> = ({
   course,
   session,
   attempt,
   showSubtitles,
+  attendanceStatus,
+  matchingLesson,
+  onOpenLesson,
   onBackToSchedule,
   onGoToMaterials,
 }) => {
@@ -52,6 +92,7 @@ export const StudentResultsView: React.FC<StudentResultsViewProps> = ({
   const progress = countActivityProgress(session.elements, attempt.answers);
   const lecturerGraded = isAttemptLecturerGraded(attempt);
   const openEndedScores = computeOpenEndedElementScores(session.elements, attempt);
+  const resultsReleased = Boolean(session.resultsReleasedAt);
 
   const evaluations = session.elements.map((el) => ({
     element: el,
@@ -69,6 +110,19 @@ export const StudentResultsView: React.FC<StudentResultsViewProps> = ({
     ? evaluations.reduce((sum, item) => sum + item.evalResult.earned, 0)
     : (attempt.score ?? autoScore);
   const accuracyPct = totalPoints > 0 ? Math.round((finalScore / totalPoints) * 100) : 100;
+
+  // Compact score split: auto-graded objective items vs lecturer-graded open-ended items
+  const autoItems = evaluations.filter(
+    (item) => item.evalResult.isGradable && !isOpenEndedElement(item.element)
+  );
+  const manualItems = evaluations.filter(
+    (item) => item.evalResult.isGradable && isOpenEndedElement(item.element)
+  );
+  const autoEarned = autoItems.reduce((sum, item) => sum + item.evalResult.earned, 0);
+  const autoMax = autoItems.reduce((sum, item) => sum + item.evalResult.max, 0);
+  const manualEarned = manualItems.reduce((sum, item) => sum + item.evalResult.earned, 0);
+  const manualMax = manualItems.reduce((sum, item) => sum + item.evalResult.max, 0);
+  const hasManualAwaiting = manualItems.some((item) => item.evalResult.awaitingGrading);
 
   // Group per-element evaluations by activity (legacy sessions: one element per activity).
   const groups = groupIntoActivities(session.elements, session.activities, { legacy: 'per-element' });
@@ -88,6 +142,9 @@ export const StudentResultsView: React.FC<StudentResultsViewProps> = ({
     };
   });
 
+  const attendanceBadge = attendanceStatus ? ATTENDANCE_BADGE_CONFIG[attendanceStatus] : null;
+  const attendanceLabel = attendanceBadge ? t(attendanceBadge.labelKey) : '';
+
   return (
     <div className="max-w-4xl mx-auto px-4 sm:px-6 py-6 space-y-6 overflow-x-hidden">
       {/* Slim top header (not sticky) */}
@@ -103,16 +160,30 @@ export const StudentResultsView: React.FC<StudentResultsViewProps> = ({
 
       {/* Hero + Score KPIs */}
       <section className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl p-5 sm:p-6 space-y-5">
-        <div className="space-y-1">
-          <p className="text-xs font-semibold uppercase tracking-wide text-[var(--brand-text)]">
-            {t('liveClass.results.title')}
-          </p>
+        <div className="space-y-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <p className="text-xs font-semibold uppercase tracking-wide text-[var(--brand-text)]">
+              {t('liveClass.results.title')}
+            </p>
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium border bg-[var(--bg-surface-2)] text-[var(--text-ink-2)] border-[var(--border-subtle)]">
+              <CheckCircle2 className="w-3 h-3 text-[var(--semantic-success)] shrink-0" aria-hidden="true" />
+              {t('liveClass.results.submittedReleasedBadge')}
+            </span>
+            {attendanceBadge && (
+              <span
+                aria-label={t('liveClass.results.attendanceAria', { status: attendanceLabel })}
+                className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${attendanceBadge.className}`}
+              >
+                {attendanceLabel}
+              </span>
+            )}
+          </div>
           <h1 className="text-xl sm:text-2xl font-bold text-[var(--text-ink)]">{session.title}</h1>
         </div>
 
         {role === 'mahasiswa' &&
           isPerfectScoreAchievement({
-            released: Boolean(session.resultsReleasedAt),
+            released: resultsReleased,
             score: finalScore,
             maxPoints: totalPoints,
             provisional,
@@ -125,31 +196,72 @@ export const StudentResultsView: React.FC<StudentResultsViewProps> = ({
             />
           )}
 
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-          <div className="p-3.5 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-subtle)]">
-            <p className="text-xs text-[var(--text-ink-3)]">{t(provisional ? 'liveClass.results.kpiScoreProvisional' : 'liveClass.results.kpiScore')}</p>
-            <p className="mt-1 text-lg font-bold font-mono-tabular text-[var(--text-ink)]">
-              {formatNumber(finalScore)} / {formatNumber(totalPoints)}
-            </p>
+        <div className="space-y-2.5">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+            <div className="p-3.5 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-subtle)]">
+              <p className="text-xs text-[var(--text-ink-3)]">
+                {t(provisional ? 'liveClass.results.kpiScoreProvisional' : 'liveClass.results.kpiScore')}
+              </p>
+              <p className="mt-1 text-lg font-bold font-mono-tabular text-[var(--text-ink)]">
+                {formatNumber(finalScore)} / {formatNumber(totalPoints)}
+              </p>
+            </div>
+            <div className="p-3.5 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-subtle)]">
+              <p className="text-xs text-[var(--text-ink-3)]">{t('liveClass.results.kpiAccuracy')}</p>
+              <p className="mt-1 text-lg font-bold font-mono-tabular text-[var(--semantic-success)]">
+                {accuracyPct}%
+              </p>
+            </div>
+            <div className="p-3.5 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-subtle)]">
+              <p className="text-xs text-[var(--text-ink-3)]">{t('liveClass.results.kpiCompleted')}</p>
+              <p className="mt-1 text-lg font-bold font-mono-tabular text-[var(--text-ink)]">
+                {progress.doneRequired} / {progress.totalRequired}
+              </p>
+            </div>
+            <div className="p-3.5 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-subtle)]">
+              <p className="text-xs text-[var(--text-ink-3)]">{t('liveClass.results.kpiSubmitted')}</p>
+              <p className="mt-1 text-lg font-bold font-mono-tabular text-[var(--text-ink)]">
+                {attempt.submittedAt ? formatJakartaTime24(attempt.submittedAt) : '-'}
+              </p>
+            </div>
           </div>
-          <div className="p-3.5 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-subtle)]">
-            <p className="text-xs text-[var(--text-ink-3)]">{t('liveClass.results.kpiAccuracy')}</p>
-            <p className="mt-1 text-lg font-bold font-mono-tabular text-[var(--semantic-success)]">
-              {accuracyPct}%
-            </p>
-          </div>
-          <div className="p-3.5 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-subtle)]">
-            <p className="text-xs text-[var(--text-ink-3)]">{t('liveClass.results.kpiCompleted')}</p>
-            <p className="mt-1 text-lg font-bold font-mono-tabular text-[var(--text-ink)]">
-              {progress.doneRequired} / {progress.totalRequired}
-            </p>
-          </div>
-          <div className="p-3.5 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-subtle)]">
-            <p className="text-xs text-[var(--text-ink-3)]">{t('liveClass.results.kpiSubmitted')}</p>
-            <p className="mt-1 text-lg font-bold font-mono-tabular text-[var(--text-ink)]">
-              {attempt.submittedAt ? formatJakartaTime24(attempt.submittedAt) : '—'}
-            </p>
-          </div>
+
+          {/* Compact 1-line score split (auto-graded vs lecturer-graded) */}
+          {(autoMax > 0 || manualMax > 0) && (
+            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5 text-xs text-[var(--text-ink-2)] px-0.5">
+              {autoMax > 0 && (
+                <span className="font-mono-tabular">
+                  {t('liveClass.results.scoreBreakdownAuto', {
+                    earned: formatNumber(autoEarned),
+                    max: formatNumber(autoMax),
+                  })}
+                </span>
+              )}
+              {autoMax > 0 && manualMax > 0 && (
+                <span className="text-[var(--border-strong)]" aria-hidden="true">
+                  ·
+                </span>
+              )}
+              {manualMax > 0 && (
+                <span className="font-mono-tabular">
+                  {hasManualAwaiting
+                    ? t('liveClass.results.scoreBreakdownLecturerPending', {
+                        max: formatNumber(manualMax),
+                      })
+                    : t('liveClass.results.scoreBreakdownLecturer', {
+                        earned: formatNumber(manualEarned),
+                        max: formatNumber(manualMax),
+                      })}
+                </span>
+              )}
+              {hasManualAwaiting && (
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium border bg-[var(--semantic-warning-tint)] text-[var(--semantic-warning)] border-[var(--semantic-warning)]/30">
+                  <Clock className="w-3 h-3 shrink-0" aria-hidden="true" />
+                  {t('liveClass.results.awaitingReviewBadge')}
+                </span>
+              )}
+            </div>
+          )}
         </div>
 
         {/* Short recap */}
@@ -241,7 +353,13 @@ export const StudentResultsView: React.FC<StudentResultsViewProps> = ({
         <div className="space-y-4">
           {groupSummaries.map(({ group, items, hasGradable, earned, max, awaiting }) => {
             const multi = items.length > 1;
-            const blocks = items.map(({ element, evalResult }) => (
+            const blocks = items.map(({ element, evalResult }) => {
+              const isAutoItem = !isOpenEndedElement(element);
+              const trimmedExplanation = element.explanation?.trim() ?? '';
+              const showAutoExplanation =
+                resultsReleased && isAutoItem && trimmedExplanation.length > 0;
+
+              return (
                 <div key={element.id} id={`result-el-${element.id}`} className="space-y-2">
                   {evalResult.isGradable && (
                     <div className="flex flex-wrap items-center justify-between gap-2 text-xs px-1">
@@ -291,10 +409,21 @@ export const StudentResultsView: React.FC<StudentResultsViewProps> = ({
                     value={attempt.answers[element.id]}
                     readOnly
                     showResults
+                    hideExplanation={showAutoExplanation}
                     activityShowIndonesianSubtitle={showSubtitles}
                   />
+                  {showAutoExplanation && (
+                    <div className="p-3.5 rounded-xl bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] text-xs text-[var(--text-ink-2)] space-y-1 break-words">
+                      <p className="font-semibold text-[var(--text-ink)] inline-flex items-center gap-1.5">
+                        <Info className="w-3.5 h-3.5 text-[var(--text-ink-3)] shrink-0" aria-hidden="true" />
+                        {t('liveClass.results.explanationLabel')}
+                      </p>
+                      <p className="leading-relaxed">{trimmedExplanation}</p>
+                    </div>
+                  )}
                 </div>
-            ));
+              );
+            });
             if (!multi) return <React.Fragment key={group.id}>{blocks}</React.Fragment>;
             return (
               <section
@@ -339,12 +468,22 @@ export const StudentResultsView: React.FC<StudentResultsViewProps> = ({
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {matchingLesson && onOpenLesson && (
+            <button
+              type="button"
+              onClick={() => onOpenLesson(matchingLesson.id)}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-medium border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] whitespace-nowrap"
+            >
+              <BookOpen className="w-3.5 h-3.5" aria-hidden="true" />
+              {t('liveClass.results.reviewWeekMaterial', { week: matchingLesson.week })}
+            </button>
+          )}
           <button
             type="button"
             onClick={onGoToMaterials}
             className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-medium border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] whitespace-nowrap"
           >
-            <BookOpen className="w-3.5 h-3.5" />
+            <BookOpen className="w-3.5 h-3.5" aria-hidden="true" />
             {t('liveClass.results.goToMaterials')}
           </button>
           <button
@@ -352,12 +491,13 @@ export const StudentResultsView: React.FC<StudentResultsViewProps> = ({
             onClick={onBackToSchedule}
             className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-medium bg-[var(--brand-action)] hover:bg-[var(--brand-action-hover)] text-white whitespace-nowrap"
           >
-            <Calendar className="w-3.5 h-3.5" />
+            <Calendar className="w-3.5 h-3.5" aria-hidden="true" />
             {t('liveClass.results.goToSchedule')}
-            <ArrowRight className="w-3.5 h-3.5" />
+            <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
           </button>
         </div>
       </section>
     </div>
   );
 };
+

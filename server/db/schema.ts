@@ -312,6 +312,8 @@ export const courses = pgTable(
     selfEnrollMode: text('self_enroll_mode').notNull().default('closed'),
     enrollCode: text('enroll_code'),
     enrollClosesAt: timestamp('enroll_closes_at', { withTimezone: true }),
+    studentsChooseClass: boolean('students_choose_class').notNull().default(false),
+    archivedAt: timestamp('archived_at', { withTimezone: true }),
     ...timestamps,
   },
   (table) => [

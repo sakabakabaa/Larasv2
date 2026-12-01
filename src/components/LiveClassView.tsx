@@ -38,6 +38,7 @@ import {
   formatRemainingDuration,
   isElementRequired,
   isLiveResultsReleased,
+  resolveStudentAttendanceStatus,
 } from '../shared/liveClassHelpers';
 import { ErrorShake } from './motion';
 import {
@@ -81,6 +82,7 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({
   const {
     role,
     liveSessions,
+    lessons,
     students,
     attendance,
     currentStudent,
@@ -600,12 +602,34 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({
 
   // 7. Results screen (ONLY after class ends and lecturer releases results)
   if (myAttempt && resultsReleased) {
+    const linkedAttendance = attendance.find(
+      (att) => att.courseId === session.courseId && att.date === session.scheduledDate
+    );
+    const resolvedAttendance = resolveStudentAttendanceStatus({
+      linkedStatus: linkedAttendance?.records[currentStudent.id],
+      attempt: myAttempt,
+      startsAt: windowInfo.startsAt,
+    });
+    const myAttendanceStatus =
+      resolvedAttendance === 'not_checked_in' ? undefined : resolvedAttendance;
+    const matchingWeekLesson =
+      typeof session.rpsWeek === 'number'
+        ? lessons.find(
+            (lesson) => lesson.courseId === course.id && lesson.week === session.rpsWeek
+          )
+        : undefined;
+
     return (
       <StudentResultsView
         course={course}
         session={session}
         attempt={myAttempt}
         showSubtitles
+        attendanceStatus={myAttendanceStatus}
+        matchingLesson={matchingWeekLesson}
+        onOpenLesson={(lessonId) =>
+          navigate({ view: 'lesson', courseId: course.id, lessonId })
+        }
         onBackToSchedule={() => goBack({ view: 'course', courseId: course.id, tab: 'jadwal' })}
         onGoToMaterials={() => navigate({ view: 'course', courseId: course.id, tab: 'materi' })}
       />

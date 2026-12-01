@@ -38,6 +38,7 @@ export type ActiveRoute =
       courseId: string;
       tab: CourseTab;
       qaFocus?: boolean;
+      rosterSubTab?: 'roster' | 'attendance' | 'enrollment';
     }
   | {
       view: 'tugas';
@@ -104,6 +105,7 @@ export type LegacyRoute =
       courseId: string;
       tab: LegacyCourseTab;
       qaFocus?: boolean;
+      rosterSubTab?: 'roster' | 'attendance' | 'enrollment';
     };
 
 export type PrimaryNavId =
@@ -701,6 +703,9 @@ export function resolveRouteRedirect(
           courseId: input.courseId,
           tab: nextTab,
           qaFocus: undefined,
+          ...(nextTab === 'mahasiswa' && input.rosterSubTab
+            ? { rosterSubTab: input.rosterSubTab }
+            : {}),
         },
         openAssistantPanel: false,
         redirectedFrom,

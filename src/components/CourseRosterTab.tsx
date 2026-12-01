@@ -83,7 +83,10 @@ const ATTENDANCE_LABEL_KEY: Record<AttendanceStatus, TKey> = {
   excused: 'courseRoster.attendance.excused',
 };
 
-export const CourseRosterTab: React.FC<{ course: Course }> = ({ course }) => {
+export const CourseRosterTab: React.FC<{
+  course: Course;
+  initialSubTab?: 'roster' | 'attendance' | 'enrollment';
+}> = ({ course, initialSubTab }) => {
   const {
     role,
     navigate,
@@ -98,7 +101,12 @@ export const CourseRosterTab: React.FC<{ course: Course }> = ({ course }) => {
   } = useLMS();
   const t = useT();
 
-  const [subTab, setSubTab] = useState<'roster' | 'attendance' | 'enrollment'>('roster');
+  const [subTab, setSubTab] = useState<'roster' | 'attendance' | 'enrollment'>(
+    initialSubTab ?? 'roster'
+  );
+  useEffect(() => {
+    if (initialSubTab) setSubTab(initialSubTab);
+  }, [initialSubTab]);
   // Desktop (768px+) gets the attendance matrix; phones keep the per-student list below.
   const isDesktop = useIsDesktop();
   const {
@@ -413,19 +421,19 @@ export const CourseRosterTab: React.FC<{ course: Course }> = ({ course }) => {
     : undefined;
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-5 min-w-0 max-w-full">
       {/* Sub-tabs */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-3 min-w-0 max-w-full">
         <div
           role="group"
           aria-label={t('courseRoster.subTabsLabel')}
-          className="inline-flex rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-1"
+          className="inline-flex max-w-full overflow-x-auto no-scrollbar rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-1"
         >
           <button
             type="button"
             onClick={() => setSubTab('roster')}
             aria-pressed={subTab === 'roster'}
-            className={`relative px-3 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-action)]/40 ${
+            className={`relative shrink-0 px-3 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-action)]/40 ${
               subTab === 'roster'
                 ? 'text-white'
                 : 'text-[var(--text-ink-2)] hover:text-[var(--text-ink)]'
@@ -445,7 +453,7 @@ export const CourseRosterTab: React.FC<{ course: Course }> = ({ course }) => {
             type="button"
             onClick={() => setSubTab('attendance')}
             aria-pressed={subTab === 'attendance'}
-            className={`relative px-3 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-action)]/40 ${
+            className={`relative shrink-0 px-3 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-action)]/40 ${
               subTab === 'attendance'
                 ? 'text-white'
                 : 'text-[var(--text-ink-2)] hover:text-[var(--text-ink)]'
@@ -465,7 +473,7 @@ export const CourseRosterTab: React.FC<{ course: Course }> = ({ course }) => {
             type="button"
             onClick={() => setSubTab('enrollment')}
             aria-pressed={subTab === 'enrollment'}
-            className={`relative px-3 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-action)]/40 ${
+            className={`relative shrink-0 px-3 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-action)]/40 ${
               subTab === 'enrollment'
                 ? 'text-white'
                 : 'text-[var(--text-ink-2)] hover:text-[var(--text-ink)]'
@@ -484,7 +492,7 @@ export const CourseRosterTab: React.FC<{ course: Course }> = ({ course }) => {
         </div>
 
         {subTab === 'roster' ? (
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2 min-w-0 max-w-full">
             <button
               type="button"
               onClick={() => setManageOpen(true)}
@@ -531,9 +539,9 @@ export const CourseRosterTab: React.FC<{ course: Course }> = ({ course }) => {
 
       {/* READ-ONLY ENROLLED STUDENTS TABLE */}
       {subTab === 'roster' && (
-        <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl overflow-hidden">
-          <div className="px-4 py-3 border-b border-[var(--border-subtle)] flex flex-wrap items-center justify-between gap-3">
-            <div className="relative flex-1 min-w-48 max-w-xs">
+        <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl overflow-hidden w-full min-w-0 max-w-full">
+          <div className="px-4 py-3 border-b border-[var(--border-subtle)] flex flex-wrap items-center justify-between gap-3 min-w-0">
+            <div className="relative flex-1 min-w-0 w-full sm:w-auto sm:min-w-48 sm:max-w-xs">
               <Search className="w-3.5 h-3.5 text-[var(--text-ink-3)] absolute left-3 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
@@ -646,7 +654,7 @@ export const CourseRosterTab: React.FC<{ course: Course }> = ({ course }) => {
               />
             </div>
           ) : (
-            <div className="overflow-x-auto">
+            <div className="overflow-x-auto w-full min-w-0 max-w-full">
               <table className="w-full text-left text-xs">
                 <thead className="bg-[var(--bg-surface-2)] border-b border-[var(--border-subtle)] text-[var(--text-ink-3)] uppercase tracking-wider text-[11px]">
                   <tr>
@@ -789,13 +797,13 @@ export const CourseRosterTab: React.FC<{ course: Course }> = ({ course }) => {
 
       {/* ATTENDANCE SUB-TAB */}
       {subTab === 'attendance' && (
-        <div className="space-y-4">
+        <div className="space-y-4 min-w-0 max-w-full">
           {!isDesktop && <AnimatedAccordion open={addingAtt}>
             <form
               onSubmit={handleCreateAttendance}
-              className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl p-4 flex flex-wrap items-end gap-3"
+              className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl p-4 flex flex-wrap items-end gap-3 min-w-0"
             >
-              <div className="flex-1 min-w-52">
+              <div className="flex-1 min-w-0 w-full sm:min-w-52">
                 <label className="block text-xs font-medium text-[var(--text-ink-2)] mb-1">
                   {t('courseRoster.sessionTitle')}
                 </label>
@@ -874,9 +882,9 @@ export const CourseRosterTab: React.FC<{ course: Course }> = ({ course }) => {
               </p>
             </div>
           ) : (
-            <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl overflow-hidden">
-              <div className="px-5 py-3.5 border-b border-[var(--border-subtle)] flex flex-wrap items-center justify-between gap-3">
-                <div className="flex items-center gap-2 overflow-x-auto">
+            <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl overflow-hidden w-full min-w-0 max-w-full">
+              <div className="px-4 sm:px-5 py-3.5 border-b border-[var(--border-subtle)] flex flex-wrap items-center justify-between gap-3 min-w-0">
+                <div className="flex items-center gap-2 overflow-x-auto max-w-full min-w-0">
                   {courseAttendance.map((sess) => (
                     <button
                       key={sess.id}
@@ -918,21 +926,21 @@ export const CourseRosterTab: React.FC<{ course: Course }> = ({ course }) => {
                     return (
                       <div
                         key={stu.id}
-                        className="px-5 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                        className="px-4 sm:px-5 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 min-w-0"
                       >
-                        <div>
-                          <p className="text-sm font-medium text-[var(--text-ink)]">
+                        <div className="min-w-0">
+                          <p className="text-sm font-medium text-[var(--text-ink)] break-words">
                             {stu.name}{' '}
                             <span className="font-mono text-xs text-[var(--text-ink-3)]">({stu.nim})</span>
                           </p>
-                          <p className="text-xs text-[var(--text-ink-3)]">
+                          <p className="text-xs text-[var(--text-ink-3)] break-words">
                             {stu.major}
                             {hasSections && sectionNameOf(sections, stu.sectionId)
                               ? ` · ${t('sections.label', { name: sectionNameOf(sections, stu.sectionId) ?? '' })}`
                               : ''}
                           </p>
                         </div>
-                        <div className="flex items-center gap-1.5">
+                        <div className="flex flex-wrap items-center gap-1.5">
                           {statuses.map((st) => (
                             <button
                               key={st}
@@ -966,7 +974,7 @@ export const CourseRosterTab: React.FC<{ course: Course }> = ({ course }) => {
 
       {/* ENROLLMENT SETTINGS SUB-TAB */}
       {subTab === 'enrollment' && (
-        <div>
+        <div className="min-w-0 max-w-full">
           {enrollmentLoading && !enrollmentSettings ? (
             <div className="bento-card p-5">
               <LoadingSkeleton
@@ -988,6 +996,7 @@ export const CourseRosterTab: React.FC<{ course: Course }> = ({ course }) => {
               initialMode={enrollmentSettings.selfEnrollMode}
               initialCode={enrollmentSettings.enrollCode}
               initialClosesAt={enrollmentSettings.enrollClosesAt}
+              initialStudentsChooseClass={enrollmentSettings.studentsChooseClass}
               sections={enrollmentSettings.sections}
               onSaved={() => {
                 void loadEnrollmentSettings();
@@ -1177,7 +1186,7 @@ export const CourseRosterTab: React.FC<{ course: Course }> = ({ course }) => {
                       {t('learningProfile.goalsLabel')}
                     </p>
                     <p className="text-[var(--text-ink)] mt-0.5 whitespace-pre-wrap">
-                      {learningProfileData.goals || '—'}
+                      {learningProfileData.goals || '-'}
                     </p>
                   </div>
                   <div>
@@ -1185,7 +1194,7 @@ export const CourseRosterTab: React.FC<{ course: Course }> = ({ course }) => {
                       {t('learningProfile.priorExperienceLabel')}
                     </p>
                     <p className="text-[var(--text-ink)] mt-0.5 whitespace-pre-wrap">
-                      {learningProfileData.priorExperience || '—'}
+                      {learningProfileData.priorExperience || '-'}
                     </p>
                   </div>
                 </div>

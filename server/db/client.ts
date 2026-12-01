@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -14,6 +15,7 @@ import * as schema from './schema.ts';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const MIGRATIONS_FOLDER = path.resolve(__dirname, '../../drizzle');
+const IDEMPOTENT_CATCHUP_MIN_IDX = 28;
 
 export type AppDb = PostgresJsDatabase<typeof schema>;
 
@@ -58,6 +60,64 @@ export function getDb(): AppDb {
   return _db;
 }
 
+/**
+ * Drizzle's built-in migrator compares each journal entry's `when` timestamp against
+ * `MAX(created_at)` in `drizzle.__drizzle_migrations` and ignores hashes. If a
+ * branch/merge introduces idempotent migrations (idx >= 28) whose `when` is lower
+ * than a previously applied timestamp, Drizzle skips them silently.
+ *
+ * This catch-up checks SHA-256 hashes for idx >= 28 and applies any unrecorded
+ * idempotent migrations in journal order inside a transaction.
+ */
+async function applySkippedRecentMigrations(db: AppDb): Promise<void> {
+  const journalPath = path.join(MIGRATIONS_FOLDER, 'meta', '_journal.json');
+  if (!fs.existsSync(journalPath)) return;
+
+  const journal = JSON.parse(fs.readFileSync(journalPath, 'utf8')) as {
+    entries?: Array<{ idx: number; when: number; tag: string }>;
+  };
+  const candidates = (journal.entries ?? [])
+    .filter((entry) => entry.idx >= IDEMPOTENT_CATCHUP_MIN_IDX)
+    .sort((a, b) => a.idx - b.idx);
+  if (candidates.length === 0) return;
+
+  const existingResult = await db.execute(
+    sql`SELECT hash FROM "drizzle"."__drizzle_migrations"`
+  );
+  const existingRows: Array<{ hash?: string }> = Array.isArray(existingResult)
+    ? (existingResult as Array<{ hash?: string }>)
+    : Array.isArray((existingResult as { rows?: Array<{ hash?: string }> })?.rows)
+      ? (existingResult as { rows: Array<{ hash?: string }> }).rows
+      : [];
+  const appliedHashes = new Set(
+    existingRows.map((row) => row.hash).filter((h): h is string => typeof h === 'string')
+  );
+
+  for (const entry of candidates) {
+    const sqlPath = path.join(MIGRATIONS_FOLDER, `${entry.tag}.sql`);
+    if (!fs.existsSync(sqlPath)) continue;
+    const rawSql = fs.readFileSync(sqlPath, 'utf8');
+    const hash = crypto.createHash('sha256').update(rawSql).digest('hex');
+    if (appliedHashes.has(hash)) continue;
+
+    const statements = rawSql
+      .split('--> statement-breakpoint')
+      .map((stmt) => stmt.trim())
+      .filter((stmt) => stmt.length > 0);
+
+    await db.transaction(async (tx) => {
+      for (const stmt of statements) {
+        await tx.execute(sql.raw(stmt));
+      }
+      await tx.execute(
+        sql`INSERT INTO "drizzle"."__drizzle_migrations" ("hash", "created_at") VALUES (${hash}, ${entry.when})`
+      );
+    });
+    appliedHashes.add(hash);
+    console.log(`[Migrations] Applied catch-up migration ${entry.tag}`);
+  }
+}
+
 export async function runMigrations(): Promise<void> {
   const db = getDb();
   if (_driverKind === 'postgres') {
@@ -67,6 +127,7 @@ export async function runMigrations(): Promise<void> {
       migrationsFolder: MIGRATIONS_FOLDER,
     });
   }
+  await applySkippedRecentMigrations(db);
 }
 
 export async function checkDatabaseHealth(): Promise<boolean> {

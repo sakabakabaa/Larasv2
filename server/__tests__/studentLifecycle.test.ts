@@ -134,13 +134,14 @@ test('Student Lifecycle (Tracks 1-3): privacy acceptance, CEFR profile, enrollme
     });
     assert.equal(closedRes.status, 403);
 
-    // Lecturer opens with join code and capacity 1
+    // Lecturer opens with join code, student class choice enabled, and capacity 1
     const cfgRes = await fetch(`${base}/api/courses/${courseId}/enrollment-settings`, {
       method: 'PATCH',
       headers: headers(lecToken),
       body: JSON.stringify({
         selfEnrollMode: 'code_required',
         enrollCode: 'DEUTSCH-A1',
+        studentsChooseClass: true,
         sectionCapacities: [{ sectionId, capacity: 1, scheduleNote: 'Tue 09:00' }],
       }),
     });

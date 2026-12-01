@@ -129,6 +129,7 @@ const AppShell: React.FC = () => {
     openChat,
     pushToast,
     isOffline,
+    workspaceLoading,
     sessionExpired,
     setSessionExpired,
     login,
@@ -319,7 +320,7 @@ const AppShell: React.FC = () => {
   return (
     <>
       <ImpersonationBar />
-      <div className="min-h-screen bg-[var(--bg-canvas)] text-[var(--text-ink)] flex pt-[var(--impersonation-bar-h)]">
+      <div className="min-h-screen w-full max-w-full bg-[var(--bg-canvas)] text-[var(--text-ink)] flex pt-[var(--impersonation-bar-h)]">
         <Sidebar
           mobileOpen={mobileMenuOpen}
           onCloseMobile={() => setMobileMenuOpen(false)}
@@ -327,7 +328,7 @@ const AppShell: React.FC = () => {
           onToggleDesktop={() => setDesktopSidebarCollapsed((v) => !v)}
         />
 
-        <div className="flex-1 min-w-0 flex flex-col">
+        <div className="flex-1 min-w-0 max-w-full flex flex-col">
           {/* Sticky Top Header (Desktop: search + notifications + theme toggle + profile; Mobile: menu + logo + search + chat + notifications + theme + profile) */}
           <header className="sticky top-[var(--impersonation-bar-h)] z-30 h-16 bg-[var(--bg-canvas)]/92 backdrop-blur-md border-b border-[var(--border-subtle)]/70 px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-3">
           {/* Mobile Left: Drawer Trigger + Logo */}
@@ -434,7 +435,7 @@ const AppShell: React.FC = () => {
           </div>
         </header>
 
-        <main className={`flex-1 min-w-0 ${route.view === 'jadwal' ? 'pb-20 lg:pb-0 flex flex-col' : 'pb-24 lg:pb-10'}`}>
+        <main className={`flex-1 min-w-0 max-w-full ${route.view === 'jadwal' ? 'pb-20 lg:pb-0 flex flex-col' : 'pb-24 lg:pb-10'}`}>
           <BreadcrumbBar />
           {sessionExpired && route.view !== 'live_class' && (
             <div className="max-w-6xl mx-auto px-5 sm:px-8 pt-3">
@@ -451,10 +452,15 @@ const AppShell: React.FC = () => {
           )}
           {isOffline && route.view !== 'live_class' && route.view !== 'builder' && (
             <div className="max-w-6xl mx-auto px-5 sm:px-8 pt-3">
-              <OfflineBanner onRetrySync={() => void refreshWorkspace()} />
+              <OfflineBanner
+                visible={isOffline}
+                retrying={workspaceLoading}
+                onRetrySync={() => void refreshWorkspace()}
+              />
             </div>
           )}
           <PageTransition
+            className="min-w-0 max-w-full"
             routeKey={`${route.view}:${'courseId' in route ? route.courseId ?? '' : ''}:${'assignmentId' in route ? route.assignmentId ?? '' : ''}:${'sessionId' in route ? route.sessionId ?? '' : ''}:${'userId' in route ? route.userId ?? '' : ''}`}
           >
           {route.view === 'beranda' &&
@@ -491,6 +497,7 @@ const AppShell: React.FC = () => {
                 courseId={route.courseId}
                 activeTab={route.tab}
                 qaFocus={route.qaFocus}
+                rosterSubTab={route.rosterSubTab}
               />
             ))}
           {route.view === 'tugas' &&

@@ -1,38 +1,169 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
+  ArrowUpRight,
   CheckCircle2,
   ChevronDown,
+  ChevronRight,
   ChevronUp,
   Clock,
   GraduationCap,
   Lock,
+  MessageSquare,
+  Radio,
 } from 'lucide-react';
-import type { Course } from '../../types/lms';
+import type {
+  Assignment,
+  AttendanceSession,
+  AttendanceStatus,
+  Course,
+  LiveClassSession,
+  Submission,
+} from '../../types/lms';
 import {
   CourseGradebookLedger,
   INDONESIAN_GRADE_SCALE,
   ResolvedGradebookColumn,
   UNMAPPED_COMPONENT_CODE,
 } from '../../shared/gradebook';
-import { useT } from '../../i18n';
+import {
+  computeOpenEndedElementScores,
+  evaluateSingleElement,
+  formatJakartaDateShort,
+  formatJakartaTime24,
+  isAttemptLecturerGraded,
+  parseScheduledStartJakarta,
+  resolveStudentAttendanceStatus,
+} from '../../shared/liveClassHelpers';
+import { scoreLiveAnswers } from '../../shared/liveScoring';
+import { useMotionPreference } from '../../context/MotionContext';
+import { useI18n, type TranslationKey } from '../../i18n';
 import { EmptyState } from '../states';
 
 interface GradebookStudentViewProps {
   course: Course;
   ledger: CourseGradebookLedger;
+  assignments?: Assignment[];
+  submissions?: Submission[];
+  liveSessions?: LiveClassSession[];
+  attendance?: AttendanceSession[];
+  studentId?: string;
   onOpenAssignment: (assignmentId: string) => void;
+  onOpenLiveSession?: (sessionId: string) => void;
 }
+
+const ATTENDANCE_PILL_STYLE: Record<
+  AttendanceStatus,
+  { labelKey: TranslationKey; className: string }
+> = {
+  present: {
+    labelKey: 'liveClass.lecturer.attendancePresent',
+    className:
+      'bg-[var(--semantic-success-tint)] text-[var(--semantic-success)] border-[var(--semantic-success)]/30',
+  },
+  late: {
+    labelKey: 'liveClass.lecturer.attendanceLate',
+    className:
+      'bg-[var(--semantic-warning-tint)] text-[var(--semantic-warning)] border-[var(--semantic-warning)]/30',
+  },
+  excused: {
+    labelKey: 'liveClass.lecturer.attendanceExcused',
+    className:
+      'bg-[var(--semantic-info-tint)] text-[var(--semantic-info)] border-[var(--semantic-info)]/30',
+  },
+  absent: {
+    labelKey: 'liveClass.lecturer.attendanceAbsent',
+    className:
+      'bg-[var(--semantic-danger-tint)] text-[var(--semantic-danger)] border-[var(--semantic-danger)]/30',
+  },
+};
 
 export const GradebookStudentView: React.FC<GradebookStudentViewProps> = ({
   course,
   ledger,
+  assignments = [],
+  submissions = [],
+  liveSessions = [],
+  attendance = [],
+  studentId,
   onOpenAssignment,
+  onOpenLiveSession,
 }) => {
-  const t = useT();
+  const { t, locale, formatNumber } = useI18n();
+  const { reducedMotion } = useMotionPreference();
+  const localeKey: 'id' | 'en' = locale === 'en' ? 'en' : 'id';
   const [scaleOpen, setScaleOpen] = useState(false);
+  const [expandedColumnIds, setExpandedColumnIds] = useState<Record<string, boolean>>({});
 
   const row = ledger.rows[0];
+  const resolvedStudentId = studentId ?? row?.student.id ?? '';
   const publishedGroups = ledger.groups.filter((g) => g.columns.length > 0);
+
+  const assignmentById = useMemo(
+    () => new Map(assignments.map((a) => [a.id, a])),
+    [assignments]
+  );
+
+  const submissionByAssignmentId = useMemo(
+    () => new Map(submissions.map((s) => [s.assignmentId, s])),
+    [submissions]
+  );
+
+  const releasedLiveResults = useMemo(() => {
+    if (!resolvedStudentId) return [];
+    return liveSessions
+      .filter((session) => {
+        if (session.courseId !== course.id) return false;
+        if (!session.resultsReleasedAt) return false;
+        const attempt = session.attempts[resolvedStudentId];
+        return Boolean(attempt?.submittedAt);
+      })
+      .sort((a, b) => {
+        const dateCmp = b.scheduledDate.localeCompare(a.scheduledDate);
+        if (dateCmp !== 0) return dateCmp;
+        return b.startTime.localeCompare(a.startTime);
+      })
+      .map((session) => {
+        const attempt = session.attempts[resolvedStudentId];
+        const maxPoints = session.elements.reduce((acc, el) => acc + el.points, 0);
+        const autoScore = scoreLiveAnswers(session.elements, attempt.answers);
+        const lecturerGraded = isAttemptLecturerGraded(attempt);
+        const openEndedScores = computeOpenEndedElementScores(session.elements, attempt);
+        const evaluations = session.elements.map((el) =>
+          evaluateSingleElement(el, attempt.answers[el.id], {
+            lecturerGraded,
+            openEndedScore: openEndedScores[el.id],
+          })
+        );
+        const awaitingCount = evaluations.filter((ev) => ev.awaitingGrading).length;
+        const provisional = !lecturerGraded && awaitingCount > 0;
+        const score = provisional
+          ? evaluations.reduce((sum, ev) => sum + ev.earned, 0)
+          : (attempt.score ?? autoScore);
+
+        const linkedAttendance = attendance.find(
+          (att) => att.courseId === session.courseId && att.date === session.scheduledDate
+        );
+        const startsAt = parseScheduledStartJakarta(session.scheduledDate, session.startTime);
+        const resolvedStatus = resolveStudentAttendanceStatus({
+          linkedStatus: linkedAttendance?.records[resolvedStudentId],
+          attempt,
+          startsAt,
+        });
+        const attendanceStatus: AttendanceStatus | null =
+          resolvedStatus === 'not_checked_in' ? null : resolvedStatus;
+
+        return {
+          session,
+          score,
+          maxPoints,
+          attendanceStatus,
+        };
+      });
+  }, [attendance, course.id, liveSessions, resolvedStudentId]);
+
+  const toggleColumnExpanded = (columnId: string) => {
+    setExpandedColumnIds((prev) => ({ ...prev, [columnId]: !prev[columnId] }));
+  };
 
   const sourceLabel = (col: ResolvedGradebookColumn): string => {
     switch (col.sourceType) {
@@ -63,7 +194,7 @@ export const GradebookStudentView: React.FC<GradebookStudentViewProps> = ({
         </div>
       )}
 
-      {/* Published Summary Strip — single elevation, crisp tabular numerals */}
+      {/* Published Summary Strip: single elevation, crisp tabular numerals */}
       <section className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl p-5">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
           <div className="flex flex-wrap items-baseline gap-x-8 gap-y-3">
@@ -220,88 +351,277 @@ export const GradebookStudentView: React.FC<GradebookStudentViewProps> = ({
 
                       {group.columns.map((col) => {
                         const cell = row?.cellsByColumnId[col.id];
-                        const clickable = col.sourceType === 'assignment' && Boolean(col.sourceId);
+                        const isAssignment = col.sourceType === 'assignment' && Boolean(col.sourceId);
+                        const isLiveSession = col.sourceType === 'live_session' && Boolean(col.sourceId);
+                        const assignment = isAssignment ? assignmentById.get(col.sourceId!) : undefined;
+                        const submission = isAssignment
+                          ? submissionByAssignmentId.get(col.sourceId!)
+                          : undefined;
+
+                        // Strict unreleased gating: only expose feedback/rubric/score when released
+                        const isReleasedAssignment = Boolean(
+                          isAssignment && cell?.published && submission?.released
+                        );
+                        const isExpandable =
+                          isReleasedAssignment &&
+                          (cell?.score !== null ||
+                            Boolean(submission?.feedback?.trim()) ||
+                            Boolean(
+                              assignment?.rubric?.length &&
+                                submission?.rubricScores &&
+                                Object.keys(submission.rubricScores).length > 0
+                            ));
+                        const isExpanded = isExpandable && Boolean(expandedColumnIds[col.id]);
+                        const panelId = `gradebook-detail-${col.id.replace(/[^a-zA-Z0-9_-]/g, '_')}`;
+
                         const pct =
-                          cell && cell.score !== null && col.maxPoints > 0
+                          cell && cell.published && cell.score !== null && col.maxPoints > 0
                             ? Math.round((cell.score / col.maxPoints) * 1000) / 10
                             : null;
+
+                        const rubricRows =
+                          isReleasedAssignment &&
+                          assignment?.rubric &&
+                          assignment.rubric.length > 0 &&
+                          submission?.rubricScores
+                            ? assignment.rubric
+                                .filter((crit) => submission.rubricScores?.[crit.id] !== undefined)
+                                .map((crit) => {
+                                  const earned = submission.rubricScores![crit.id];
+                                  const matchedLevel = crit.levels.find(
+                                    (lvl) => lvl.points === earned
+                                  );
+                                  const judgedAgainst =
+                                    submission.studentJudgedAgainst?.[crit.id]?.length
+                                      ? submission.studentJudgedAgainst[crit.id]
+                                      : null;
+                                  return {
+                                    criterion: crit,
+                                    earned,
+                                    matchedLevel,
+                                    judgedAgainst,
+                                  };
+                                })
+                            : [];
+
+                        const feedbackText = isReleasedAssignment
+                          ? submission?.feedback?.trim() ?? ''
+                          : '';
+
+                        const handleRowClick = () => {
+                          if (isExpandable) {
+                            toggleColumnExpanded(col.id);
+                          } else if (isAssignment && col.sourceId) {
+                            onOpenAssignment(col.sourceId);
+                          } else if (isLiveSession && col.sourceId && cell?.published && onOpenLiveSession) {
+                            onOpenLiveSession(col.sourceId);
+                          }
+                        };
+
+                        const rowInteractive =
+                          isExpandable ||
+                          isAssignment ||
+                          Boolean(isLiveSession && cell?.published && onOpenLiveSession);
+
                         return (
-                          <tr
-                            key={col.id}
-                            onClick={
-                              clickable ? () => onOpenAssignment(col.sourceId!) : undefined
-                            }
-                            className={`h-10 ${
-                              clickable ? 'hover:bg-[var(--bg-surface-2)] cursor-pointer' : ''
-                            }`}
-                          >
-                            <td className="py-2 px-4">
-                              <span className="font-medium text-[var(--text-ink)]">
-                                {col.title}
-                              </span>
-                              {!col.includeInTotal && (
-                                <span className="ml-2 text-[11px] text-[var(--text-ink-3)]">
-                                  · {t('gradebook.excludedShort')}
-                                </span>
-                              )}
-                            </td>
-                            <td className="py-2 px-3 text-[var(--text-ink-3)]">
-                              {sourceLabel(col)}
-                            </td>
-                            <td className="py-2 px-3 text-right font-mono tabular-nums whitespace-nowrap">
-                              {cell?.status === 'excused' ? (
-                                <span className="text-[var(--text-ink-3)] font-sans">
-                                  {t('gradebook.status.excused')}
-                                </span>
-                              ) : cell && cell.published && cell.score !== null ? (
-                                <span>
-                                  <span className="font-semibold text-[var(--text-ink)]">
-                                    {cell.score}
+                          <React.Fragment key={col.id}>
+                            <tr
+                              onClick={rowInteractive ? handleRowClick : undefined}
+                              className={`h-10 ${
+                                rowInteractive ? 'hover:bg-[var(--bg-surface-2)] cursor-pointer' : ''
+                              }`}
+                            >
+                              <td className="py-2 px-4">
+                                <div className="flex items-center gap-2 min-w-0">
+                                  {isExpandable && (
+                                    <button
+                                      type="button"
+                                      aria-expanded={isExpanded}
+                                      aria-controls={panelId}
+                                      aria-label={t(
+                                        isExpanded
+                                          ? 'gradebook.student.collapseDetailsAria'
+                                          : 'gradebook.student.expandDetailsAria',
+                                        { title: col.title }
+                                      )}
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        toggleColumnExpanded(col.id);
+                                      }}
+                                      className="p-1 -ml-1 rounded-md text-[var(--text-ink-3)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] shrink-0 focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]/40"
+                                    >
+                                      <ChevronDown
+                                        className={`w-3.5 h-3.5 ${
+                                          reducedMotion ? '' : 'transition-transform duration-150'
+                                        } ${isExpanded ? 'rotate-180' : ''}`}
+                                        aria-hidden="true"
+                                      />
+                                    </button>
+                                  )}
+                                  <span className="font-medium text-[var(--text-ink)]">
+                                    {col.title}
                                   </span>
-                                  <span className="text-[var(--text-ink-3)]">
-                                    {' '}
-                                    / {col.maxPoints}
-                                  </span>
-                                  {pct !== null && (
-                                    <span className="text-[var(--text-ink-3)] ml-1.5">
-                                      ({pct}%)
+                                  {!col.includeInTotal && (
+                                    <span className="text-[11px] text-[var(--text-ink-3)]">
+                                      · {t('gradebook.excludedShort')}
                                     </span>
                                   )}
-                                </span>
-                              ) : cell?.needsGrading ? (
-                                <span className="inline-flex items-center gap-1 text-[var(--text-ink-3)] font-sans">
-                                  <Clock className="w-3 h-3" aria-hidden="true" />
-                                  {t('courseGrades.hiddenUntilReleased')}
-                                </span>
-                              ) : cell?.status === 'missing' ? (
-                                <span className="text-[var(--semantic-danger)] font-sans font-medium">
-                                  {t('gradebook.status.missing')}
-                                </span>
-                              ) : (
-                                <span className="text-[var(--text-ink-3)]">—</span>
-                              )}
-                            </td>
-                            <td className="py-2 px-4 whitespace-nowrap">
-                              {cell?.published && cell.hasFeedback ? (
-                                cell.feedbackActedOn ? (
-                                  <span className="text-[var(--semantic-success)] font-medium inline-flex items-center gap-1">
-                                    <CheckCircle2 className="w-3.5 h-3.5" />
-                                    {t('courseGrades.readActed')}
+                                </div>
+                              </td>
+                              <td className="py-2 px-3 text-[var(--text-ink-3)]">
+                                {sourceLabel(col)}
+                              </td>
+                              <td className="py-2 px-3 text-right font-mono tabular-nums whitespace-nowrap">
+                                {cell?.status === 'excused' ? (
+                                  <span className="text-[var(--text-ink-3)] font-sans">
+                                    {t('gradebook.status.excused')}
                                   </span>
-                                ) : cell.feedbackReadAt ? (
-                                  <span className="text-[var(--brand-text)]">
-                                    {t('courseGrades.read')}
+                                ) : cell &&
+                                  cell.published &&
+                                  cell.score !== null &&
+                                  (!isAssignment || isReleasedAssignment) ? (
+                                  <span>
+                                    <span className="font-semibold text-[var(--text-ink)]">
+                                      {cell.score}
+                                    </span>
+                                    <span className="text-[var(--text-ink-3)]">
+                                      {' '}
+                                      / {col.maxPoints}
+                                    </span>
+                                    {pct !== null && (
+                                      <span className="text-[var(--text-ink-3)] ml-1.5">
+                                        ({pct}%)
+                                      </span>
+                                    )}
+                                  </span>
+                                ) : cell?.needsGrading ? (
+                                  <span className="inline-flex items-center gap-1 text-[var(--text-ink-3)] font-sans">
+                                    <Clock className="w-3 h-3" aria-hidden="true" />
+                                    {t('courseGrades.hiddenUntilReleased')}
+                                  </span>
+                                ) : cell?.status === 'missing' ? (
+                                  <span className="text-[var(--semantic-danger)] font-sans font-medium">
+                                    {t('gradebook.status.missing')}
                                   </span>
                                 ) : (
-                                  <span className="text-[var(--semantic-warning)] font-medium">
-                                    {t('courseGrades.unread')}
-                                  </span>
-                                )
-                              ) : (
-                                <span className="text-[var(--text-ink-3)]">—</span>
-                              )}
-                            </td>
-                          </tr>
+                                  <span className="text-[var(--text-ink-3)]">-</span>
+                                )}
+                              </td>
+                              <td className="py-2 px-4 whitespace-nowrap">
+                                {cell?.published &&
+                                cell.hasFeedback &&
+                                (!isAssignment || isReleasedAssignment) ? (
+                                  cell.feedbackActedOn ? (
+                                    <span className="text-[var(--semantic-success)] font-medium inline-flex items-center gap-1">
+                                      <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
+                                      {t('courseGrades.readActed')}
+                                    </span>
+                                  ) : cell.feedbackReadAt ? (
+                                    <span className="text-[var(--brand-text)]">
+                                      {t('courseGrades.read')}
+                                    </span>
+                                  ) : (
+                                    <span className="text-[var(--semantic-warning)] font-medium">
+                                      {t('courseGrades.unread')}
+                                    </span>
+                                  )
+                                ) : (
+                                  <span className="text-[var(--text-ink-3)]">-</span>
+                                )}
+                              </td>
+                            </tr>
+
+                            {isExpanded && (
+                              <tr id={panelId} className="bg-[var(--bg-canvas)]">
+                                <td colSpan={4} className="px-4 py-3.5">
+                                  <div className="pl-5 space-y-3.5">
+                                    {/* Lecturer feedback comment */}
+                                    <div className="space-y-1">
+                                      <p className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-ink-3)] inline-flex items-center gap-1.5">
+                                        <MessageSquare className="w-3.5 h-3.5" aria-hidden="true" />
+                                        {t('gradebook.student.feedbackHeading')}
+                                      </p>
+                                      {feedbackText ? (
+                                        <p className="text-xs sm:text-sm text-[var(--text-ink)] leading-relaxed whitespace-pre-line">
+                                          {feedbackText}
+                                        </p>
+                                      ) : (
+                                        <p className="text-xs text-[var(--text-ink-3)]">
+                                          {t('gradebook.student.noFeedback')}
+                                        </p>
+                                      )}
+                                    </div>
+
+                                    {/* Per-criterion rubric scores */}
+                                    {rubricRows.length > 0 && (
+                                      <div className="space-y-2">
+                                        <p className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-ink-3)]">
+                                          {t('gradebook.student.rubricHeading')}
+                                        </p>
+                                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                          {rubricRows.map(
+                                            ({
+                                              criterion,
+                                              earned,
+                                              matchedLevel,
+                                              judgedAgainst,
+                                            }) => (
+                                              <div
+                                                key={criterion.id}
+                                                className="p-3 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] space-y-1"
+                                              >
+                                                <div className="flex items-start justify-between gap-2">
+                                                  <p className="text-xs font-semibold text-[var(--text-ink)]">
+                                                    {criterion.title}
+                                                  </p>
+                                                  <span className="text-xs font-mono tabular-nums font-semibold text-[var(--text-ink)] shrink-0">
+                                                    {formatNumber(earned)} / {formatNumber(criterion.maxPoints)}
+                                                  </span>
+                                                </div>
+                                                {matchedLevel && (
+                                                  <p className="text-[11px] text-[var(--text-ink-2)] leading-snug">
+                                                    <span className="font-medium text-[var(--text-ink)]">
+                                                      {matchedLevel.label}:
+                                                    </span>{' '}
+                                                    {matchedLevel.description}
+                                                  </p>
+                                                )}
+                                                {judgedAgainst && (
+                                                  <p className="text-[11px] text-[var(--text-ink-3)]">
+                                                    <span className="font-medium text-[var(--text-ink-2)]">
+                                                      {t('contextMatrix.student.judgedAgainst')}:
+                                                    </span>{' '}
+                                                    {judgedAgainst.join(', ')}
+                                                  </p>
+                                                )}
+                                              </div>
+                                            )
+                                          )}
+                                        </div>
+                                      </div>
+                                    )}
+
+                                    {/* Secondary jump to full assignment page */}
+                                    {col.sourceId && (
+                                      <div className="pt-0.5">
+                                        <button
+                                          type="button"
+                                          onClick={(e) => {
+                                            e.stopPropagation();
+                                            onOpenAssignment(col.sourceId!);
+                                          }}
+                                          className="inline-flex items-center gap-1 text-xs font-medium text-[var(--brand-text)] hover:underline"
+                                        >
+                                          {t('gradebook.student.openAssignment')}
+                                          <ArrowUpRight className="w-3.5 h-3.5" aria-hidden="true" />
+                                        </button>
+                                      </div>
+                                    )}
+                                  </div>
+                                </td>
+                              </tr>
+                            )}
+                          </React.Fragment>
                         );
                       })}
                     </React.Fragment>
@@ -312,6 +632,79 @@ export const GradebookStudentView: React.FC<GradebookStudentViewProps> = ({
           </div>
         </div>
       )}
+
+      {/* Second Section: Released Live Class Results */}
+      <section className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl overflow-hidden">
+        <div className="px-4 py-3.5 border-b border-[var(--border-subtle)] flex items-center justify-between gap-2">
+          <div className="min-w-0">
+            <h3 className="text-sm font-semibold text-[var(--text-ink)] inline-flex items-center gap-2">
+              <Radio className="w-4 h-4 text-[var(--brand-text)] shrink-0" aria-hidden="true" />
+              {t('gradebook.student.liveResultsTitle')}
+            </h3>
+            <p className="text-xs text-[var(--text-ink-3)] mt-0.5">
+              {t('gradebook.student.liveResultsSubtitle')}
+            </p>
+          </div>
+          {releasedLiveResults.length > 0 && (
+            <span className="text-xs font-mono tabular-nums text-[var(--text-ink-3)] shrink-0">
+              {formatNumber(releasedLiveResults.length)}
+            </span>
+          )}
+        </div>
+
+        {releasedLiveResults.length === 0 ? (
+          <div className="px-4 py-4 text-xs text-[var(--text-ink-3)]">
+            {t('gradebook.student.liveResultsEmpty')}
+          </div>
+        ) : (
+          <div className="divide-y divide-[var(--border-subtle)]">
+            {releasedLiveResults.map(({ session, score, maxPoints, attendanceStatus }) => {
+              const badge = attendanceStatus ? ATTENDANCE_PILL_STYLE[attendanceStatus] : null;
+              const badgeLabel = badge ? t(badge.labelKey) : '';
+              return (
+                <button
+                  key={session.id}
+                  type="button"
+                  onClick={() => onOpenLiveSession?.(session.id)}
+                  aria-label={t('gradebook.student.openLiveResultAria', { title: session.title })}
+                  className="w-full text-left px-4 py-3 flex flex-wrap sm:flex-nowrap items-center justify-between gap-3 hover:bg-[var(--bg-surface-2)] transition-colors"
+                >
+                  <div className="min-w-0 flex-1 space-y-0.5">
+                    <p className="text-xs sm:text-sm font-medium text-[var(--text-ink)] truncate">
+                      {session.title}
+                    </p>
+                    <p className="text-[11px] font-mono tabular-nums text-[var(--text-ink-3)]">
+                      {formatJakartaDateShort(session.scheduledDate, localeKey)} ·{' '}
+                      {formatJakartaTime24(session.startTime)}
+                    </p>
+                  </div>
+
+                  <div className="flex items-center gap-2.5 shrink-0">
+                    {badge && (
+                      <span
+                        className={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold border ${badge.className}`}
+                      >
+                        {badgeLabel}
+                      </span>
+                    )}
+                    <span className="text-xs sm:text-sm font-mono tabular-nums font-semibold text-[var(--text-ink)] whitespace-nowrap">
+                      {formatNumber(score)}{' '}
+                      <span className="font-normal text-[var(--text-ink-3)]">
+                        / {formatNumber(maxPoints)}
+                      </span>
+                    </span>
+                    <ChevronRight
+                      className="w-4 h-4 text-[var(--text-ink-3)] shrink-0"
+                      aria-hidden="true"
+                    />
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </section>
     </div>
   );
 };
+

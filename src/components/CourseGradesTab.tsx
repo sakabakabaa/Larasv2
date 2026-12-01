@@ -73,14 +73,45 @@ export const CourseGradesTab: React.FC<{ course: Course }> = ({ course }) => {
     gradebookEntries,
   ]);
 
+  const courseAssignments = useMemo(
+    () => assignments.filter((a) => a.courseId === course.id),
+    [assignments, course.id]
+  );
+
+  const studentSubmissions = useMemo(
+    () =>
+      submissions.filter(
+        (s) => s.courseId === course.id && s.studentId === currentStudent.id
+      ),
+    [submissions, course.id, currentStudent.id]
+  );
+
+  const courseLiveSessions = useMemo(
+    () => liveSessions.filter((s) => s.courseId === course.id),
+    [liveSessions, course.id]
+  );
+
+  const courseAttendance = useMemo(
+    () => attendance.filter((a) => a.courseId === course.id),
+    [attendance, course.id]
+  );
+
   if (role === 'mahasiswa') {
     if (!studentLedger) return null;
     return (
       <GradebookStudentView
         course={course}
         ledger={studentLedger}
+        assignments={courseAssignments}
+        submissions={studentSubmissions}
+        liveSessions={courseLiveSessions}
+        attendance={courseAttendance}
+        studentId={currentStudent.id}
         onOpenAssignment={(assignmentId) =>
           navigate({ view: 'assignment', courseId: course.id, assignmentId })
+        }
+        onOpenLiveSession={(sessionId) =>
+          navigate({ view: 'live_class', courseId: course.id, sessionId })
         }
       />
     );

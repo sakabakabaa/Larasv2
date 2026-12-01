@@ -32,7 +32,7 @@ export const OfflineBanner: React.FC<OfflineBannerProps> = ({
     <div
       role="status"
       aria-live="polite"
-      className={`rounded-2xl border border-[var(--semantic-warning)]/40 bg-[var(--semantic-warning-tint)] px-4 py-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 ${className}`}
+      className={`min-w-0 max-w-full rounded-2xl border border-[var(--semantic-warning)]/40 bg-[var(--semantic-warning-tint)] px-4 py-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 ${className}`}
     >
       <div className="flex items-start sm:items-center gap-2.5 min-w-0">
         <div className="w-8 h-8 rounded-xl bg-[var(--bg-surface)] border border-[var(--semantic-warning)]/30 text-[var(--semantic-warning)] flex items-center justify-center shrink-0">

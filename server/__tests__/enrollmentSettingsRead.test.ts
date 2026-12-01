@@ -124,6 +124,7 @@ test('GET /api/courses/:courseId/enrollment-settings: owner read, access guards,
       selfEnrollMode: string;
       enrollCode: string | null;
       enrollClosesAt: string | null;
+      studentsChooseClass: boolean;
       sections: Array<{
         id: string;
         name: string;
@@ -134,6 +135,7 @@ test('GET /api/courses/:courseId/enrollment-settings: owner read, access guards,
     assert.equal(ownerBody.selfEnrollMode, 'code_required');
     assert.equal(ownerBody.enrollCode, joinCode);
     assert.equal(ownerBody.enrollClosesAt, closesAt);
+    assert.equal(ownerBody.studentsChooseClass, false);
     assert.equal(ownerBody.sections.length, 2);
     const gotA = ownerBody.sections.find((s) => s.id === secAId);
     const gotB = ownerBody.sections.find((s) => s.id === secBId);

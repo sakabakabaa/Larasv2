@@ -107,6 +107,7 @@ import {
   setMemoryToken,
   subscribeAuthSync,
   subscribeGlobalApiError,
+  subscribeGlobalApiSuccess,
   subscribeImpersonationSync,
   swrCache,
   toApiError,
@@ -188,6 +189,8 @@ interface WorkspacePayload {
   gradebookEntries?: GradebookEntry[];
   students: StudentProfile[];
   remindedKeys: Record<string, boolean>;
+  courseSections?: Record<string, Array<{ id: string; name: string; sortOrder: number }>>;
+  studentSections?: Record<string, Record<string, { sectionId: string; sectionName: string }>>;
 }
 
 export interface NavigationGuard {
@@ -309,6 +312,11 @@ interface LMSContextValue {
   students: StudentProfile[];
   currentStudent: StudentProfile;
   remindedKeys: Record<string, boolean>;
+  courseSectionsByCourse: Record<string, Array<{ id: string; name: string; sortOrder: number }>>;
+  studentSectionsByCourse: Record<
+    string,
+    Record<string, { sectionId: string; sectionName: string }>
+  >;
   supportUnreadCount: number;
   errors24hCount: number;
   setErrors24hCount: (count: number) => void;
@@ -338,6 +346,7 @@ interface LMSContextValue {
   saveCourseRpsPlan: (courseId: string, plan: RpsPlan) => Promise<boolean>;
   setCourseTerm: (courseId: string, termId: string | null) => Promise<Course | null>;
   setEmptyCellMode: (courseId: string, mode: 'skip' | 'zero', requestId?: string) => Promise<Result<void>>;
+  setCourseArchived: (courseId: string, archived: boolean, requestId?: string) => Promise<Result<Course>>;
   resolveCourseRpsDiff: (courseId: string, proposed: CourseSection[], decisions: Record<string, 'accept' | 'reject'>) => Promise<CourseSection[] | null>;
   updateCourseAILimits: (courseId: string, limits: StudentAILimits) => Promise<void>;
   incrementStudentAIUsage: (courseId: string, usedToday?: number) => void;
@@ -723,17 +732,28 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [authLoading, setAuthLoading] = useState(true);
   const [workspaceLoading, setWorkspaceLoading] = useState(false);
   const [workspaceError, setWorkspaceError] = useState<ApiError | null>(null);
-  const [isOffline, setIsOffline] = useState<boolean>(() =>
+  const [browserOffline, setBrowserOffline] = useState<boolean>(() =>
     typeof navigator !== 'undefined' ? navigator.onLine === false : false
   );
+  const [restSyncFailed, setRestSyncFailed] = useState<boolean>(false);
+  const isOffline = browserOffline || restSyncFailed;
+  const setIsOffline = useCallback((offline: boolean) => {
+    setRestSyncFailed(offline);
+    if (!offline && (typeof navigator === 'undefined' || navigator.onLine !== false)) {
+      setBrowserOffline(false);
+    }
+  }, []);
   const [sessionExpired, setSessionExpired] = useState(false);
   const [workspaceClaimed, setWorkspaceClaimed] = useState(false);
   const [sessionExpiresAt, setSessionExpiresAt] = useState<string | null>(null);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
-    const onOffline = () => setIsOffline(true);
-    const onOnline = () => setIsOffline(false);
+    const onOffline = () => setBrowserOffline(true);
+    const onOnline = () => {
+      setBrowserOffline(false);
+      setRestSyncFailed(false);
+    };
     window.addEventListener('offline', onOffline);
     window.addEventListener('online', onOnline);
     return () => {
@@ -742,10 +762,19 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     };
   }, []);
 
+  useEffect(() => {
+    return subscribeGlobalApiSuccess(() => {
+      setRestSyncFailed(false);
+      if (typeof navigator === 'undefined' || navigator.onLine !== false) {
+        setBrowserOffline(false);
+      }
+    });
+  }, []);
+
   const reportApiError = useCallback((error: unknown): ApiError => {
     const apiErr = toApiError(error);
     if (apiErr.code === 'OFFLINE' || apiErr.code === 'NETWORK_ERROR') {
-      setIsOffline(true);
+      setRestSyncFailed(true);
     }
     if (apiErr.code === 'UNAUTHORIZED') {
       setSessionExpired(true);
@@ -929,6 +958,12 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [gradebookEntries, setGradebookEntries] = useState<GradebookEntry[]>([]);
   const [students, setStudents] = useState<StudentProfile[]>([]);
   const [remindedKeys, setRemindedKeys] = useState<Record<string, boolean>>({});
+  const [courseSectionsByCourse, setCourseSectionsByCourse] = useState<
+    Record<string, Array<{ id: string; name: string; sortOrder: number }>>
+  >({});
+  const [studentSectionsByCourse, setStudentSectionsByCourse] = useState<
+    Record<string, Record<string, { sectionId: string; sectionName: string }>>
+  >({});
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const [notifications, setNotifications] = useState<GradeNotification[]>([]);
   const [notificationsLoading, setNotificationsLoading] = useState(false);
@@ -1136,6 +1171,8 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setGradebookEntries([]);
     setStudents([]);
     setRemindedKeys({});
+    setCourseSectionsByCourse({});
+    setStudentSectionsByCourse({});
     setSupportUnreadCount(0);
     setErrors24hCount(0);
     setChatUnreadCount(0);
@@ -1176,6 +1213,8 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setGradebookEntries(data.gradebookEntries ?? []);
       setStudents(data.students ?? []);
       setRemindedKeys(data.remindedKeys ?? {});
+      setCourseSectionsByCourse(data.courseSections ?? {});
+      setStudentSectionsByCourse(data.studentSections ?? {});
       setSessionExpired(false);
       setIsOffline(typeof navigator !== 'undefined' ? navigator.onLine === false : false);
     } catch (err) {
@@ -2461,6 +2500,21 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         );
         setCourses((prev) => prev.map((c) => (c.id === courseId ? data.course : c)));
         return { ok: true, data: undefined };
+      } catch (err) {
+        return { ok: false, error: reportApiError(err) };
+      }
+    },
+    [reportApiError]
+  );
+
+  const setCourseArchived = useCallback(
+    async (courseId: string, archived: boolean, requestId?: string): Promise<Result<Course>> => {
+      try {
+        const data = unwrapResult(
+          await api.courses.setCourseArchived(courseId, archived, requestId ?? generateRequestId())
+        );
+        setCourses((prev) => prev.map((c) => (c.id === courseId ? data.course : c)));
+        return { ok: true, data: data.course };
       } catch (err) {
         return { ok: false, error: reportApiError(err) };
       }
@@ -4883,6 +4937,8 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     students,
     currentStudent,
     remindedKeys,
+    courseSectionsByCourse,
+    studentSectionsByCourse,
     supportUnreadCount,
     errors24hCount,
     setErrors24hCount,
@@ -4903,6 +4959,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     saveCourseRpsPlan,
     setCourseTerm,
     setEmptyCellMode,
+    setCourseArchived,
     resolveCourseRpsDiff,
     updateCourseAILimits,
     incrementStudentAIUsage,

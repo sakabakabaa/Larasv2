@@ -250,8 +250,15 @@
     {
       "idx": 35,
       "version": "7",
+      "when": 1796116000000,
+      "tag": "0035_course_archived_at",
+      "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "7",
       "when": 1796117000000,
-      "tag": "0035_session_persistence",
+      "tag": "0036_session_persistence",
       "breakpoints": true
     }
   ]
