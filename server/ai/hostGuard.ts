@@ -1,5 +1,5 @@
 import { lookup as dnsLookup } from 'node:dns/promises';
-import { isIP } from 'node:net';
+import { isIP, type LookupFunction } from 'node:net';
 import https from 'node:https';
 
 type LookupResult = { address: string; family: number }[];
@@ -112,7 +112,7 @@ async function resolvePinned(host: string, lookup: Lookup): Promise<string | nul
   } catch { return null; }
 }
 
-function fetchPinned(url: string, init: RequestInit, address: string): Promise<Response> {
+export function fetchPinned(url: string, init: RequestInit, address: string): Promise<Response> {
   return new Promise((resolve, reject) => {
     const parsed = new URL(url);
     const request = https.request({
@@ -123,7 +123,12 @@ function fetchPinned(url: string, init: RequestInit, address: string): Promise<R
       method: init.method ?? 'GET',
       headers: init.headers as Record<string, string> | undefined,
       servername: parsed.hostname,
-      lookup: (_hostname, _options, callback) => callback(null, address, isIP(address)),
+      // Node 20+ (autoSelectFamily) calls lookup with { all: true } and expects an array of results.
+      lookup: ((_hostname: string, options: { all?: boolean }, callback: (...args: unknown[]) => void) => {
+        const family = isIP(address);
+        if (options && options.all) callback(null, [{ address, family }]);
+        else callback(null, address, family);
+      }) as unknown as LookupFunction,
       signal: init.signal ?? undefined,
     }, (response) => {
       const chunks: Buffer[] = [];
