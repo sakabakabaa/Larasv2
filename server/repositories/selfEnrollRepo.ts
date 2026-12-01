@@ -201,6 +201,18 @@ export async function selfEnrollStudentInCourse(params: {
       };
     }
 
+    // Already enrolled and not explicitly choosing a class: never touch the class the lecturer
+    // (or an earlier choice) placed them in. Without this a plain re-join cleared their section.
+    if (existing && existing.status === 'active' && (!course.studentsChooseClass || !requestedSectionId)) {
+      const kept = cSections.find((s) => s.id === existing.sectionId) ?? null;
+      return {
+        ok: true,
+        status: 'already_enrolled',
+        sectionId: existing.sectionId ?? null,
+        sectionName: kept?.name ?? null,
+      };
+    }
+
     // Prevent students from freely switching classes once attendance or submissions exist
     if (existing && existing.status === 'active') {
       if ((existing.sectionId ?? null) === (chosenSection?.id ?? null)) {

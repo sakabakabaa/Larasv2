@@ -750,8 +750,9 @@ export function studentCardSummary(input: {
     today,
   } = input;
 
-  const progress = planProgress(course.sections, today);
-  const upcomingClass = nextClass(course.sections, course.meeting, today);
+  const planRows = course.sections ?? [];
+  const progress = planProgress(planRows, today);
+  const upcomingClass = nextClass(planRows, course.meeting, today);
 
   const courseAsgs = assignments.filter((a) => a.courseId === course.id && a.published !== false);
   const asgById = new Map(courseAsgs.map((a) => [a.id, a]));

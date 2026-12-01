@@ -1,7 +1,7 @@
 import type { AdminCourseRowDTO } from '../data/api/types';
 
 export type AdminCourseFlag = 'noStudents' | 'inactive' | 'openPastClose' | 'unassignedStudents';
-export type AdminCourseFilter = 'all' | 'attention' | 'openEnrollment';
+export type AdminCourseFilter = 'active' | 'attention' | 'openEnrollment' | 'archived' | 'all';
 export type AdminCourseSort = 'code' | 'students' | 'toGrade' | 'activity';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -9,6 +9,8 @@ export const INACTIVE_AFTER_DAYS = 30;
 
 export function courseFlags(course: AdminCourseRowDTO, now: number = Date.now()): AdminCourseFlag[] {
   const flags: AdminCourseFlag[] = [];
+  // An archived course is finished on purpose, so nothing about it needs attention.
+  if (course.archivedAt) return flags;
   if (course.studentCount === 0) flags.push('noStudents');
   const lastMs = course.lastActivityAt ? Date.parse(course.lastActivityAt) : NaN;
   if (course.studentCount > 0 && (Number.isNaN(lastMs) || now - lastMs > INACTIVE_AFTER_DAYS * DAY_MS)) {
@@ -41,6 +43,9 @@ export function filterAndSortCourses(
         .toLowerCase();
       if (!haystack.includes(q)) return false;
     }
+    if (options.filter === 'archived') return Boolean(c.archivedAt);
+    if (options.filter === 'all') return true;
+    if (c.archivedAt) return false;
     if (options.filter === 'attention') return courseFlags(c, now).length > 0;
     if (options.filter === 'openEnrollment') return c.enrollment.mode !== 'closed';
     return true;

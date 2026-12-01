@@ -66,6 +66,7 @@ test('GET /api/admin/courses: admin only, counts without grades or enrollment co
     assert.equal(row.studentCount, 1, 'dropped students are not counted');
     assert.deepEqual(row.enrollment, { mode: 'code_required', closesAt: null, codeSet: true });
     assert.equal(row.toGradeCount, 0);
+    assert.equal(row.archivedAt, null);
     assert.ok(!('score' in row) && !('grades' in row));
   } finally {
     await new Promise((resolve) => server.close(resolve));

@@ -646,6 +646,7 @@ export interface AdminCourseRowDTO {
   assignmentCount: number;
   toGradeCount: number;
   lastActivityAt: string | null;
+  archivedAt: string | null;
   createdAt: string;
 }
 
@@ -668,6 +669,7 @@ export async function listAdminCourses(): Promise<AdminCourseRowDTO[]> {
         selfEnrollMode: courses.selfEnrollMode,
         enrollCode: courses.enrollCode,
         enrollClosesAt: courses.enrollClosesAt,
+        archivedAt: courses.archivedAt,
         createdAt: courses.createdAt,
         updatedAt: courses.updatedAt,
       })
@@ -729,6 +731,7 @@ export async function listAdminCourses(): Promise<AdminCourseRowDTO[]> {
       assignmentCount: Number(assignment?.n ?? 0),
       toGradeCount: Number(toGradeRows.find((s) => s.courseId === c.id)?.n ?? 0),
       lastActivityAt: stamps.length ? new Date(Math.max(...stamps)).toISOString() : null,
+      archivedAt: toIso(c.archivedAt),
       createdAt: toIso(c.createdAt) ?? new Date(0).toISOString(),
     };
   });

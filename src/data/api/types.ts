@@ -829,6 +829,7 @@ export interface AdminCourseRowDTO {
   assignmentCount: number;
   toGradeCount: number;
   lastActivityAt: string | null;
+  archivedAt: string | null;
   createdAt: string;
 }
 

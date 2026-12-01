@@ -1636,6 +1636,16 @@ app.get('/api/workspace', requireAuth, async (req: AuthedRequest, res, next) => 
           ])
         : [null, null];
 
+    // Students only ever receive their own class per course (never a peer's).
+    const ownSectionsByCourse: Record<string, Record<string, unknown>> | null =
+      user.role === 'mahasiswa'
+        ? Object.fromEntries(
+            Object.entries(await courseSectionsRepo.listSectionAssignmentsForCourses(courseIds))
+              .filter(([, byStudent]) => (byStudent as Record<string, unknown>)[user.id] !== undefined)
+              .map(([courseId, byStudent]) => [courseId, { [user.id]: (byStudent as Record<string, unknown>)[user.id] }])
+          )
+        : null;
+
     const students = enrolledStudents
       .filter((u) => u.role === 'mahasiswa')
       .map((u) => ({
@@ -1700,6 +1710,7 @@ app.get('/api/workspace', requireAuth, async (req: AuthedRequest, res, next) => 
             studentSections: studentSectionsByCourse,
           }
         : {}),
+      ...(ownSectionsByCourse ? { studentSections: ownSectionsByCourse } : {}),
     });
   } catch (err) {
     next(err);

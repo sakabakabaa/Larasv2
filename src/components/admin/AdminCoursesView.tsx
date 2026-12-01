@@ -34,7 +34,7 @@ export const AdminCoursesView: React.FC = () => {
   const [rows, setRows] = useState<AdminCourseRowDTO[] | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [query, setQuery] = useState('');
-  const [filter, setFilter] = useState<AdminCourseFilter>('all');
+  const [filter, setFilter] = useState<AdminCourseFilter>('active');
   const [sort, setSort] = useState<AdminCourseSort>('code');
 
   const load = useCallback(async () => {
@@ -109,9 +109,11 @@ export const AdminCoursesView: React.FC = () => {
           onChange={(e) => setFilter(e.target.value as AdminCourseFilter)}
           className="h-9 px-2.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-semibold text-[var(--text-ink)]"
         >
+          <option value="active">{t('adminCourses.filter.active')}</option>
           <option value="all">{t('adminCourses.filter.all')}</option>
           <option value="attention">{t('adminCourses.filter.attention')}</option>
           <option value="openEnrollment">{t('adminCourses.filter.openEnrollment')}</option>
+          <option value="archived">{t('adminCourses.filter.archived')}</option>
         </Select>
         <Select
           aria-label={t('adminCourses.sortLabel')}
@@ -158,7 +160,10 @@ export const AdminCoursesView: React.FC = () => {
                     <td className="px-4 py-3 min-w-[200px]">
                       <div className="font-mono-tabular text-[11px] font-bold text-[var(--brand-text)]">{c.code}</div>
                       <div className="font-semibold text-[var(--text-ink)]">{c.title}</div>
-                      <div className="text-xs text-[var(--text-ink-3)]">{c.semester}</div>
+                      <div className="text-xs text-[var(--text-ink-3)]">
+                        {c.semester}
+                        {c.archivedAt ? ` · ${t('adminCourses.archivedBadge')}` : ''}
+                      </div>
                       {flags.length > 0 && (
                         <ul className="mt-1.5 flex flex-wrap gap-1.5">
                           {flags.map((f) => (

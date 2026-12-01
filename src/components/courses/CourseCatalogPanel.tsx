@@ -60,7 +60,7 @@ export const CourseCatalogPanel: React.FC = () => {
           }),
           'success'
         );
-      } else if (course.sections.length > 0 || !course.studentsChooseClass) {
+      } else if (course.sections.length > 0) {
         pushToast(
           t('selfEnroll.enrolledUnassignedToast', { code: course.code }),
           'success'

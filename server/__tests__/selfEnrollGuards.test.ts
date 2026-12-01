@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { and, eq } from 'drizzle-orm';
 
 test('Self-enrollment guards: code check, guess rate limit, removed students and settings validation', async () => {
   process.env.NODE_ENV = 'test';
@@ -144,6 +145,34 @@ test('Self-enrollment guards: code check, guess rate limit, removed students and
     assert.equal(ignoredSec.status, 201);
     const ignoredSecBody = (await ignoredSec.json()) as { sectionId: string | null; sectionName: string | null };
     assert.equal(ignoredSecBody.sectionId, null);
+
+    // 1b. A lecturer-placed student who re-joins without choosing a class keeps their class.
+    await db
+      .update(schema.enrollments)
+      .set({ sectionId: secA })
+      .where(and(eq(schema.enrollments.courseId, classCourse.id), eq(schema.enrollments.studentId, 'seg-s4')));
+    const rejoin = await enrollClass(s4, {});
+    assert.equal(rejoin.status, 200);
+    const rejoinBody = (await rejoin.json()) as { status?: string; sectionId: string | null; sectionName: string | null };
+    assert.equal(rejoinBody.sectionId, secA);
+    assert.equal(rejoinBody.sectionName, 'Kelas A');
+    const [afterRejoin] = await db
+      .select({ sectionId: schema.enrollments.sectionId })
+      .from(schema.enrollments)
+      .where(and(eq(schema.enrollments.courseId, classCourse.id), eq(schema.enrollments.studentId, 'seg-s4')));
+    assert.equal(afterRejoin?.sectionId, secA, 'a plain re-join must not clear the lecturer-assigned class');
+    // The student's own workspace carries only their own class, never a peer's.
+    const ws = await fetch(`${base}/api/workspace`, { headers: headers(s4) });
+    assert.equal(ws.status, 200);
+    const wsBody = (await ws.json()) as { studentSections?: Record<string, Record<string, { sectionId: string }>> };
+    assert.deepEqual(Object.keys(wsBody.studentSections?.[classCourse.id] ?? {}), ['seg-s4']);
+    assert.equal(wsBody.studentSections?.[classCourse.id]?.['seg-s4']?.sectionId, secA);
+
+    // Restore the original state so the capacity checks below are unaffected.
+    await db
+      .update(schema.enrollments)
+      .set({ sectionId: null })
+      .where(and(eq(schema.enrollments.courseId, classCourse.id), eq(schema.enrollments.studentId, 'seg-s4')));
 
     // 2. When studentsChooseClass = true: invalid/foreign sectionId is rejected with 400 invalid_section
     assert.equal((await patchClassSettings({ studentsChooseClass: true })).status, 200);
