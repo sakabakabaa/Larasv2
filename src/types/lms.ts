@@ -824,6 +824,10 @@ export interface Course {
   studentAILimits: StudentAILimits;
   /** How an empty score cell counts in the final grade: ignored ('skip') or as 0 ('zero'). Defaults to 'skip'. */
   emptyCellMode?: 'skip' | 'zero';
+  /** ISO timestamp when the lecturer archived the course, or null when not archived. */
+  archivedAt?: string | null;
+  /** Whether self-enrolling students may pick their own class section. Defaults to false. */
+  studentsChooseClass?: boolean;
 }
 
 export type GradebookColumnSourceType =
@@ -1013,6 +1017,7 @@ export interface CourseCatalogItem {
   scheduleLabel: string;
   selfEnrollMode: SelfEnrollMode;
   enrollClosesAt: string | null;
+  studentsChooseClass: boolean;
   alreadyEnrolled: boolean;
   enrolledSectionId: string | null;
   sections: CourseCatalogSection[];
@@ -1029,6 +1034,7 @@ export interface CourseEnrollmentSettings {
   selfEnrollMode: SelfEnrollMode;
   enrollCode: string | null;
   enrollClosesAt: string | null;
+  studentsChooseClass: boolean;
   sections: CourseEnrollmentSettingsSection[];
 }
 

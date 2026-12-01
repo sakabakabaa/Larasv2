@@ -32,11 +32,13 @@ interface CourseWorkspaceProps {
   courseId: string;
   activeTab: CourseTab;
   qaFocus?: boolean;
+  rosterSubTab?: 'roster' | 'attendance' | 'enrollment';
 }
 
 export const CourseWorkspace: React.FC<CourseWorkspaceProps> = ({
   courseId,
   activeTab,
+  rosterSubTab,
 }) => {
   const {
     role,
@@ -199,9 +201,9 @@ export const CourseWorkspace: React.FC<CourseWorkspaceProps> = ({
   }));
 
   return (
-    <div className="max-w-6xl mx-auto px-4 sm:px-8 pt-4 pb-12 space-y-4">
+    <div className="max-w-6xl w-full min-w-0 mx-auto px-4 sm:px-8 pt-4 pb-12 space-y-4">
       {/* 1. Slim Course Header with Inline Tabular Stats & Contextual Next-Up CTA */}
-      <header className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+      <header className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 min-w-0">
         <div className="flex items-start sm:items-center gap-3 min-w-0">
           <BackButton
             fallback={{ view: 'kelas' }}
@@ -272,7 +274,7 @@ export const CourseWorkspace: React.FC<CourseWorkspaceProps> = ({
         </div>
 
         {/* Right Contextual Actions */}
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex flex-wrap items-center gap-2 min-w-0 max-w-full sm:shrink-0">
           {role === 'dosen' && (
             <>
               <button
@@ -351,7 +353,7 @@ export const CourseWorkspace: React.FC<CourseWorkspaceProps> = ({
       {/* 2. Single-Row Flattened Tab Bar */}
       <nav
         aria-label={t('courseWs.sectionsLabel')}
-        className="flex items-center gap-1 overflow-x-auto no-scrollbar border-b border-[var(--border-subtle)]"
+        className="flex items-center gap-1 overflow-x-auto no-scrollbar max-w-full min-w-0 border-b border-[var(--border-subtle)]"
       >
         {visibleTabs.map((tab) => {
           const isActive = activeTab === tab.id;
@@ -393,7 +395,7 @@ export const CourseWorkspace: React.FC<CourseWorkspaceProps> = ({
       </nav>
 
       {/* 3. Active Tab Body */}
-      <div>
+      <div className="min-w-0 max-w-full">
         {activeTab === 'materi' && (
           <CourseOverviewTab
             course={course}
@@ -408,7 +410,9 @@ export const CourseWorkspace: React.FC<CourseWorkspaceProps> = ({
           </div>
         )}
         {activeTab === 'diskusi' && <CourseQATab course={course} />}
-        {activeTab === 'mahasiswa' && role === 'dosen' && <CourseRosterTab course={course} />}
+        {activeTab === 'mahasiswa' && role === 'dosen' && (
+          <CourseRosterTab course={course} initialSubTab={rosterSubTab} />
+        )}
         {activeTab === 'berkas' && <CourseFilesView filterCourseId={course.id} embedded />}
         {activeTab === 'nilai' && <CourseGradesTab course={course} />}
         {activeTab === 'audit' && role === 'dosen' && <CourseAuditTab course={course} />}

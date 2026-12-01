@@ -86,6 +86,8 @@ export function mapCourseRow(row: typeof courses.$inferSelect, enrolledCount: nu
     courseDetails: (row.courseDetails ?? {}) as Course['courseDetails'],
     studentAILimits: row.studentAILimits as Course['studentAILimits'],
     emptyCellMode: row.emptyCellMode === 'zero' ? 'zero' : 'skip',
+    archivedAt: row.archivedAt ? row.archivedAt.toISOString() : null,
+    studentsChooseClass: Boolean(row.studentsChooseClass),
   };
 }
 
@@ -304,6 +306,47 @@ export async function setCourseEmptyCellMode(
         targetId: courseId,
         courseId,
         details: `Empty score cells now count as ${mode === 'zero' ? '0' : 'nothing (skipped)'} in the final grade.`,
+      },
+      tx
+    );
+    return updated;
+  });
+  if (!row) return null;
+  const counts = await countActiveEnrollmentsByCourse([row.id]);
+  return mapCourseRow(row, counts[row.id] ?? 0);
+}
+
+export async function setCourseArchived(
+  courseId: string,
+  archived: boolean,
+  actor: { id: string; name: string; role: string }
+): Promise<Course | null> {
+  const db = getDb();
+  const now = new Date();
+  // Read active enrollment counts after the transaction commits so PGlite's single connection never deadlocks.
+  const row = await db.transaction(async (tx) => {
+    const [updated] = await tx
+      .update(courses)
+      .set({
+        archivedAt: archived ? now : null,
+        updatedAt: now,
+      })
+      .where(eq(courses.id, courseId))
+      .returning();
+    if (!updated) return null;
+    await appendAudit(
+      {
+        category: 'roster',
+        actorId: actor.id,
+        actorName: actor.name,
+        actorRole: actor.role,
+        action: archived ? 'Archived Course' : 'Restored Course',
+        target: updated.code || courseId,
+        targetId: courseId,
+        courseId,
+        details: archived
+          ? `Archived course ${updated.code} (${updated.title}).`
+          : `Restored course ${updated.code} (${updated.title}) from archive.`,
       },
       tx
     );

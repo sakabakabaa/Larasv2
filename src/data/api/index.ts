@@ -4,6 +4,7 @@ import {
   AuthSyncEventType,
   AuthSyncPayload,
   GlobalApiErrorListener,
+  GlobalApiSuccessListener,
   ImpersonationSyncEventType,
   ImpersonationSyncPayload,
   broadcastAuthChange,
@@ -15,6 +16,7 @@ import {
   setMemoryToken,
   subscribeAuthSync,
   subscribeGlobalApiError,
+  subscribeGlobalApiSuccess,
   subscribeImpersonationSync,
 } from './http';
 import {
@@ -65,6 +67,7 @@ export {
   setMockConfigOverride,
   subscribeAuthSync,
   subscribeGlobalApiError,
+  subscribeGlobalApiSuccess,
   subscribeImpersonationSync,
   swrCache,
 };
@@ -72,6 +75,7 @@ export type {
   AuthSyncEventType,
   AuthSyncPayload,
   GlobalApiErrorListener,
+  GlobalApiSuccessListener,
   ImpersonationSyncEventType,
   ImpersonationSyncPayload,
 };

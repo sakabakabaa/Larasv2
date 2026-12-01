@@ -37,9 +37,9 @@ export const CourseCatalogPanel: React.FC = () => {
     setEnrollingId(course.id);
     try {
       const sectionId =
-        selectedSection[course.id] ||
-        course.sections.find((sec) => !sec.isFull)?.id ||
-        null;
+        course.studentsChooseClass && selectedSection[course.id]
+          ? selectedSection[course.id]
+          : null;
       const enrollCode = (enrollCodes[course.id] ?? '').trim() || null;
       const res = await getApi().courses.selfEnroll(
         course.id,
@@ -50,12 +50,24 @@ export const CourseCatalogPanel: React.FC = () => {
         pushToast(res.error.message, 'error');
         return;
       }
-      pushToast(
-        res.data.status === 'already_enrolled'
-          ? t('selfEnroll.alreadyEnrolledToast')
-          : t('selfEnroll.enrolledToast'),
-        'success'
-      );
+      if (res.data.status === 'already_enrolled') {
+        pushToast(t('selfEnroll.alreadyEnrolledToast'), 'success');
+      } else if (res.data.sectionName) {
+        pushToast(
+          t('selfEnroll.enrolledWithClassToast', {
+            code: course.code,
+            section: res.data.sectionName,
+          }),
+          'success'
+        );
+      } else if (course.sections.length > 0 || !course.studentsChooseClass) {
+        pushToast(
+          t('selfEnroll.enrolledUnassignedToast', { code: course.code }),
+          'success'
+        );
+      } else {
+        pushToast(t('selfEnroll.enrolledToast'), 'success');
+      }
       await Promise.all([refreshWorkspace(), loadCatalog()]);
     } finally {
       setEnrollingId(null);
@@ -83,10 +95,8 @@ export const CourseCatalogPanel: React.FC = () => {
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
           {courses.map((course) => {
-            const sectionVal =
-              selectedSection[course.id] ??
-              course.sections.find((sec) => !sec.isFull)?.id ??
-              '';
+            const canChooseClass = course.studentsChooseClass && course.sections.length > 0;
+            const sectionVal = selectedSection[course.id] ?? '';
             const needsCode = course.selfEnrollMode === 'code_required';
             const busy = enrollingId === course.id;
             return (
@@ -125,9 +135,15 @@ export const CourseCatalogPanel: React.FC = () => {
                   </p>
                 </div>
 
-                {!course.alreadyEnrolled && (
+                {course.alreadyEnrolled ? (
+                  !course.enrolledSectionId && course.sections.length > 0 ? (
+                    <p className="text-xs text-[var(--text-ink-3)] pt-1">
+                      {t('selfEnroll.joinedAwaitingClassBanner')}
+                    </p>
+                  ) : null
+                ) : (
                   <div className="space-y-2 pt-1">
-                    {course.sections.length > 0 && (
+                    {canChooseClass ? (
                       <div className="flex items-center gap-2">
                         <Users className="w-3.5 h-3.5 text-[var(--text-ink-3)] shrink-0" aria-hidden="true" />
                         <Select
@@ -141,6 +157,7 @@ export const CourseCatalogPanel: React.FC = () => {
                           }
                           className="w-full"
                         >
+                          <option value="">{t('selfEnroll.assignLaterOption')}</option>
                           {course.sections.map((sec) => (
                             <option key={sec.id} value={sec.id} disabled={sec.isFull}>
                               {sec.name}
@@ -152,7 +169,11 @@ export const CourseCatalogPanel: React.FC = () => {
                           ))}
                         </Select>
                       </div>
-                    )}
+                    ) : course.sections.length > 0 ? (
+                      <p className="text-xs text-[var(--text-ink-3)]">
+                        {t('selfEnroll.lecturerAssignsClassNote')}
+                      </p>
+                    ) : null}
 
                     {needsCode && (
                       <input
@@ -173,7 +194,7 @@ export const CourseCatalogPanel: React.FC = () => {
                       type="button"
                       disabled={busy || (needsCode && !(enrollCodes[course.id] ?? '').trim())}
                       onClick={() => void handleEnroll(course)}
-                      className="w-full inline-flex items-center justify-center px-3 py-2 rounded-xl text-xs font-semibold btn-brand disabled:opacity-50"
+                      className="w-full min-h-[44px] sm:min-h-0 inline-flex items-center justify-center px-3 py-2 rounded-xl text-xs font-semibold btn-brand disabled:opacity-50"
                     >
                       {busy ? t('selfEnroll.enrolling') : t('selfEnroll.enrollButton')}
                     </button>

@@ -76,6 +76,96 @@ test('Self-enrollment guards: code check, guess rate limit, removed students and
     let last = 0;
     for (let i = 0; i < 11; i += 1) last = (await enroll(s3, `BAD${i}`)).status;
     assert.equal(last, 429);
+
+    // Optional class selection & studentsChooseClass guards
+    await db.insert(schema.users).values([
+      { id: 'seg-s4', role: 'mahasiswa', name: 'Student Four', email: 'seg-s4@example.test', nim: '30260004', initials: 'S4', passwordHash: hashPassword(password) },
+      { id: 'seg-s5', role: 'mahasiswa', name: 'Student Five', email: 'seg-s5@example.test', nim: '30260005', initials: 'S5', passwordHash: hashPassword(password) },
+      { id: 'seg-s6', role: 'mahasiswa', name: 'Student Six', email: 'seg-s6@example.test', nim: '30260006', initials: 'S6', passwordHash: hashPassword(password) },
+      { id: 'seg-s7', role: 'mahasiswa', name: 'Student Seven', email: 'seg-s7@example.test', nim: '30260007', initials: 'S7', passwordHash: hashPassword(password) },
+    ]);
+    const s4 = await login('seg-s4@example.test');
+    const s5 = await login('seg-s5@example.test');
+    const s6 = await login('seg-s6@example.test');
+    const s7 = await login('seg-s7@example.test');
+
+    const classCourse = await createCourseRecord({
+      lecturerId: 'seg-lec',
+      instructorName: 'Dr. Guard',
+      code: 'SEG202',
+      title: 'Optional Class Guards',
+      semester: 'Ganjil 2026/2027',
+    });
+    const otherCourse = await createCourseRecord({
+      lecturerId: 'seg-lec',
+      instructorName: 'Dr. Guard',
+      code: 'SEG203',
+      title: 'Other Course',
+      semester: 'Ganjil 2026/2027',
+    });
+
+    const createSec = async (cid: string, name: string) => {
+      const r = await fetch(`${base}/api/courses/${cid}/sections`, {
+        method: 'POST',
+        headers: headers(lec),
+        body: JSON.stringify({ name }),
+      });
+      assert.equal(r.status, 201);
+      return ((await r.json()) as { section: { id: string } }).section.id;
+    };
+    const secA = await createSec(classCourse.id, 'Kelas A');
+    const foreignSec = await createSec(otherCourse.id, 'Foreign A');
+
+    const patchClassSettings = (body: unknown) =>
+      fetch(`${base}/api/courses/${classCourse.id}/enrollment-settings`, {
+        method: 'PATCH',
+        headers: headers(lec),
+        body: JSON.stringify(body),
+      });
+    const enrollClass = (token: string, body: unknown) =>
+      fetch(`${base}/api/courses/${classCourse.id}/self-enroll`, {
+        method: 'POST',
+        headers: headers(token),
+        body: JSON.stringify(body),
+      });
+
+    // Reject non-boolean studentsChooseClass
+    assert.equal((await patchClassSettings({ studentsChooseClass: 'yes' })).status, 400);
+
+    // 1. Default (studentsChooseClass = false): student enrolls without sectionId AND client-supplied sectionId is ignored
+    assert.equal((await patchClassSettings({ selfEnrollMode: 'open', sectionCapacities: [{ sectionId: secA, capacity: 1 }] })).status, 200);
+    const defaultNoSec = await enrollClass(s4, {});
+    assert.equal(defaultNoSec.status, 201);
+    const defaultNoSecBody = (await defaultNoSec.json()) as { sectionId: string | null; sectionName: string | null };
+    assert.equal(defaultNoSecBody.sectionId, null);
+    assert.equal(defaultNoSecBody.sectionName, null);
+
+    const ignoredSec = await enrollClass(s5, { sectionId: secA });
+    assert.equal(ignoredSec.status, 201);
+    const ignoredSecBody = (await ignoredSec.json()) as { sectionId: string | null; sectionName: string | null };
+    assert.equal(ignoredSecBody.sectionId, null);
+
+    // 2. When studentsChooseClass = true: invalid/foreign sectionId is rejected with 400 invalid_section
+    assert.equal((await patchClassSettings({ studentsChooseClass: true })).status, 200);
+    const badSecRes = await enrollClass(s6, { sectionId: foreignSec });
+    assert.equal(badSecRes.status, 400);
+    assert.equal(((await badSecRes.json()) as { code: string }).code, 'invalid_section');
+
+    // 3. When studentsChooseClass = true: valid sectionId succeeds and counts toward section capacity
+    const pickSecRes = await enrollClass(s6, { sectionId: secA });
+    assert.equal(pickSecRes.status, 201);
+    const pickSecBody = (await pickSecRes.json()) as { sectionId: string | null; sectionName: string | null };
+    assert.equal(pickSecBody.sectionId, secA);
+    assert.equal(pickSecBody.sectionName, 'Kelas A');
+
+    // 4. Capacity full -> 409 section_full if choosing full section, but unassigned (sectionId: null) still succeeds
+    const fullSecRes = await enrollClass(s7, { sectionId: secA });
+    assert.equal(fullSecRes.status, 409);
+    assert.equal(((await fullSecRes.json()) as { code: string }).code, 'section_full');
+
+    const unassignedWhenFull = await enrollClass(s7, { sectionId: null });
+    assert.equal(unassignedWhenFull.status, 201);
+    assert.equal(((await unassignedWhenFull.json()) as { sectionId: string | null }).sectionId, null);
   } finally {
     server.close();
   }

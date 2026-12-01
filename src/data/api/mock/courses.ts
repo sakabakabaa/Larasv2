@@ -9,6 +9,7 @@ export function createMockCoursesApi(store: MockStore): CoursesApi {
       selfEnrollMode: SelfEnrollMode;
       enrollCode: string | null;
       enrollClosesAt: string | null;
+      studentsChooseClass: boolean;
       sectionMeta: Record<string, { capacity: number | null; scheduleNote: string | null }>;
     }
   >();
@@ -223,6 +224,19 @@ export function createMockCoursesApi(store: MockStore): CoursesApi {
         return { course };
       });
     },
+    setCourseArchived(courseId, archived, requestId) {
+      return store.runMutation('courses.setCourseArchived', requestId, () => {
+        store.assertDosen();
+        const idx = store.workspace.courses.findIndex((c) => c.id === courseId);
+        if (idx < 0) throw new ApiError({ code: 'NOT_FOUND', status: 404, message: 'Course not found.' });
+        const course: Course = {
+          ...store.workspace.courses[idx],
+          archivedAt: archived ? new Date().toISOString() : null,
+        };
+        store.workspace.courses[idx] = course;
+        return { course };
+      });
+    },
     updateAiLimits(courseId, limits, requestId) {
       return store.runMutation('courses.updateAiLimits', requestId, () => {
         const idx = store.workspace.courses.findIndex((c) => c.id === courseId);
@@ -398,29 +412,37 @@ export function createMockCoursesApi(store: MockStore): CoursesApi {
     },
     listCatalog() {
       return store.runQuery(() => ({
-        courses: store.workspace.courses.map((c) => ({
-          id: c.id,
-          code: c.code,
-          title: c.title,
-          instructor: c.instructor,
-          semester: c.semester,
-          termId: c.termId ?? null,
-          scheduleLabel: '',
-          selfEnrollMode: 'open' as const,
-          enrollClosesAt: null,
-          alreadyEnrolled: true,
-          enrolledSectionId: null,
-          sections: [],
-        })),
+        courses: store.workspace.courses
+          .filter((c) => !c.archivedAt)
+          .map((c) => {
+            const saved = enrollmentSettings.get(c.id);
+            return {
+              id: c.id,
+              code: c.code,
+              title: c.title,
+              instructor: c.instructor,
+              semester: c.semester,
+              termId: c.termId ?? null,
+              scheduleLabel: c.scheduleLabel ?? '',
+              selfEnrollMode: saved?.selfEnrollMode ?? ('open' as const),
+              enrollClosesAt: saved?.enrollClosesAt ?? null,
+              studentsChooseClass: saved?.studentsChooseClass ?? Boolean(c.studentsChooseClass),
+              alreadyEnrolled: true,
+              enrolledSectionId: null,
+              sections: [],
+            };
+          }),
       }));
     },
-    selfEnroll(_courseId, input, requestId) {
+    selfEnroll(courseId, input, requestId) {
       return store.runMutation('courses.selfEnroll', requestId, () => {
         store.assertAcademic();
+        const saved = enrollmentSettings.get(courseId);
+        const allowChoice = saved?.studentsChooseClass ?? false;
         return {
           ok: true as const,
           status: 'enrolled' as const,
-          sectionId: input.sectionId ?? null,
+          sectionId: allowChoice ? input.sectionId ?? null : null,
           sectionName: null,
         };
       });
@@ -449,6 +471,7 @@ export function createMockCoursesApi(store: MockStore): CoursesApi {
           selfEnrollMode: saved?.selfEnrollMode ?? 'closed',
           enrollCode: saved?.enrollCode ?? null,
           enrollClosesAt: saved?.enrollClosesAt ?? null,
+          studentsChooseClass: saved?.studentsChooseClass ?? Boolean(course.studentsChooseClass),
           sections,
         };
       });
@@ -460,6 +483,7 @@ export function createMockCoursesApi(store: MockStore): CoursesApi {
           selfEnrollMode: 'closed' as SelfEnrollMode,
           enrollCode: null,
           enrollClosesAt: null,
+          studentsChooseClass: false,
           sectionMeta: {},
         };
         const nextSectionMeta = { ...prev.sectionMeta };
@@ -474,6 +498,10 @@ export function createMockCoursesApi(store: MockStore): CoursesApi {
             };
           }
         }
+        const nextStudentsChooseClass =
+          typeof input.studentsChooseClass === 'boolean'
+            ? input.studentsChooseClass
+            : prev.studentsChooseClass;
         enrollmentSettings.set(courseId, {
           selfEnrollMode: input.selfEnrollMode ?? prev.selfEnrollMode,
           enrollCode:
@@ -484,8 +512,16 @@ export function createMockCoursesApi(store: MockStore): CoursesApi {
               : prev.enrollCode,
           enrollClosesAt:
             input.enrollClosesAt !== undefined ? input.enrollClosesAt : prev.enrollClosesAt,
+          studentsChooseClass: nextStudentsChooseClass,
           sectionMeta: nextSectionMeta,
         });
+        const idx = store.workspace.courses.findIndex((c) => c.id === courseId);
+        if (idx >= 0) {
+          store.workspace.courses[idx] = {
+            ...store.workspace.courses[idx],
+            studentsChooseClass: nextStudentsChooseClass,
+          };
+        }
         return { ok: true as const };
       });
     },

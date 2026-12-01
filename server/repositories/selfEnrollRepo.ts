@@ -1,5 +1,5 @@
 import crypto from 'crypto';
-import { and, eq, inArray, ne, sql } from 'drizzle-orm';
+import { and, eq, inArray, isNull, ne, sql } from 'drizzle-orm';
 import { getDb } from '../db/client.ts';
 import {
   attendanceRecords,
@@ -34,8 +34,8 @@ export async function listCourseCatalogForStudent(
 ): Promise<CourseCatalogItem[]> {
   const db = getDb();
   const whereClause = termId
-    ? and(ne(courses.selfEnrollMode, 'closed'), eq(courses.termId, termId))
-    : ne(courses.selfEnrollMode, 'closed');
+    ? and(ne(courses.selfEnrollMode, 'closed'), isNull(courses.archivedAt), eq(courses.termId, termId))
+    : and(ne(courses.selfEnrollMode, 'closed'), isNull(courses.archivedAt));
 
   const openCourses = await db.select().from(courses).where(whereClause);
   if (openCourses.length === 0) return [];
@@ -94,6 +94,7 @@ export async function listCourseCatalogForStudent(
         ? (c.selfEnrollMode as SelfEnrollMode)
         : 'closed',
       enrollClosesAt: c.enrollClosesAt ? c.enrollClosesAt.toISOString() : null,
+      studentsChooseClass: Boolean(c.studentsChooseClass),
       alreadyEnrolled: myEnrollmentByCourse.has(c.id),
       enrolledSectionId: myEnrollmentByCourse.get(c.id) ?? null,
       sections: cSections,
@@ -121,6 +122,14 @@ export async function selfEnrollStudentInCourse(params: {
 
     if (!course) {
       return { ok: false, status: 404, code: 'course_not_found', error: 'Course not found.' };
+    }
+    if (course.archivedAt) {
+      return {
+        ok: false,
+        status: 403,
+        code: 'course_archived',
+        error: 'This course has been archived and is closed for self-enrollment.',
+      };
     }
     if (course.selfEnrollMode === 'closed') {
       return {
@@ -157,16 +166,15 @@ export async function selfEnrollStudentInCourse(params: {
       .where(eq(courseSections.courseId, course.id));
 
     let chosenSection: (typeof cSections)[number] | null = null;
-    if (cSections.length > 0) {
-      if (!params.sectionId) {
-        return {
-          ok: false,
-          status: 400,
-          code: 'section_required',
-          error: 'Please select a class section before enrolling.',
-        };
-      }
-      chosenSection = cSections.find((s) => s.id === params.sectionId) ?? null;
+    const requestedSectionId =
+      typeof params.sectionId === 'string' && params.sectionId.trim()
+        ? params.sectionId.trim()
+        : null;
+
+    // Only honor a client-supplied class section when the lecturer enabled studentsChooseClass.
+    // Even when enabled, picking a class is optional (null means unassigned for lecturer placement).
+    if (Boolean(course.studentsChooseClass) && requestedSectionId) {
+      chosenSection = cSections.find((s) => s.id === requestedSectionId) ?? null;
       if (!chosenSection) {
         return {
           ok: false,
@@ -302,6 +310,7 @@ export async function getCourseEnrollmentSettings(
       selfEnrollMode: courses.selfEnrollMode,
       enrollCode: courses.enrollCode,
       enrollClosesAt: courses.enrollClosesAt,
+      studentsChooseClass: courses.studentsChooseClass,
     })
     .from(courses)
     .where(eq(courses.id, courseId))
@@ -335,6 +344,7 @@ export async function getCourseEnrollmentSettings(
       : 'closed',
     enrollCode: course.enrollCode ?? null,
     enrollClosesAt: course.enrollClosesAt ? course.enrollClosesAt.toISOString() : null,
+    studentsChooseClass: Boolean(course.studentsChooseClass),
     sections,
   };
 }
@@ -345,6 +355,7 @@ export async function updateCourseEnrollmentSettings(
     selfEnrollMode?: SelfEnrollMode;
     enrollCode?: string | null;
     enrollClosesAt?: string | null;
+    studentsChooseClass?: unknown;
     sectionCapacities?: Array<{ sectionId: string; capacity: number | null; scheduleNote?: string | null }>;
   }
 ) {
@@ -368,6 +379,12 @@ export async function updateCourseEnrollmentSettings(
       }
       courseUpdate.enrollClosesAt = closes;
     }
+  }
+  if (patch.studentsChooseClass !== undefined) {
+    if (typeof patch.studentsChooseClass !== 'boolean') {
+      throw new EnrollmentSettingsError('studentsChooseClass must be a boolean.');
+    }
+    courseUpdate.studentsChooseClass = patch.studentsChooseClass;
   }
 
   await db.update(courses).set(courseUpdate).where(eq(courses.id, courseId));

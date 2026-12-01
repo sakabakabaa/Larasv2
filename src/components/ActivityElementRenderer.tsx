@@ -53,6 +53,8 @@ export interface ActivityElementRendererProps {
   showPlannedTime?: boolean;
   /** When true, omits outer card chrome & materials (rendered inside Live Class focus card). */
   focusMode?: boolean;
+  /** When true, omits inline explanation so caller can render its own explanation callout. */
+  hideExplanation?: boolean;
 }
 
 const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
@@ -677,6 +679,7 @@ export const ActivityElementRenderer: React.FC<ActivityElementRendererProps> = (
   activityShowIndonesianSubtitle = true,
   showPlannedTime = true,
   focusMode = false,
+  hideExplanation = false,
 }) => {
   const { t, formatNumber } = useI18n();
   const [explainerStep, setExplainerStep] = useState(0);
@@ -1185,7 +1188,10 @@ export const ActivityElementRenderer: React.FC<ActivityElementRendererProps> = (
     return (
       <div className="@container min-w-0 max-w-full space-y-4">
         {renderInteractiveBody()}
-        {showResults && (element.explanation || element.answerKeyText || element.gapAnswers) && (
+        {showResults &&
+          ((!hideExplanation && Boolean(element.explanation?.trim())) ||
+            element.answerKeyText ||
+            element.gapAnswers) && (
           <div className="p-3.5 bg-[var(--semantic-success-tint)] border border-[var(--semantic-success)]/30 rounded-xl text-xs text-[var(--text-ink)] space-y-1 break-words">
             <p className="font-semibold flex items-center gap-1.5">
               <CheckCircle2 className="w-3.5 h-3.5 text-[var(--semantic-success)] shrink-0" />
@@ -1197,7 +1203,7 @@ export const ActivityElementRenderer: React.FC<ActivityElementRendererProps> = (
             {element.gapAnswers && (
               <p>{t('activity.results.expectedBlanks', { answers: element.gapAnswers.join(', ') })}</p>
             )}
-            {element.explanation && (
+            {!hideExplanation && element.explanation && (
               <p className="text-[var(--semantic-success)]">{element.explanation}</p>
             )}
           </div>
@@ -1262,7 +1268,10 @@ export const ActivityElementRenderer: React.FC<ActivityElementRendererProps> = (
       {renderInteractiveBody()}
 
       {/* Results & Answer Key Footer (only shown when showResults === true) */}
-      {showResults && (element.explanation || element.answerKeyText || element.gapAnswers) && (
+      {showResults &&
+        ((!hideExplanation && Boolean(element.explanation?.trim())) ||
+          element.answerKeyText ||
+          element.gapAnswers) && (
         <div className="p-3.5 bg-[var(--semantic-success-tint)] border border-[var(--semantic-success)]/30 rounded-xl text-xs text-[var(--text-ink)] space-y-1 break-words">
           <p className="font-semibold flex items-center gap-1.5">
             <CheckCircle2 className="w-3.5 h-3.5 text-[var(--semantic-success)] shrink-0" />
@@ -1274,7 +1283,7 @@ export const ActivityElementRenderer: React.FC<ActivityElementRendererProps> = (
           {element.gapAnswers && (
             <p>{t('activity.results.expectedBlanks', { answers: element.gapAnswers.join(', ') })}</p>
           )}
-          {element.explanation && (
+          {!hideExplanation && element.explanation && (
             <p className="text-[var(--semantic-success)]">{element.explanation}</p>
           )}
         </div>

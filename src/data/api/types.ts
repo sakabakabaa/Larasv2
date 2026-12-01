@@ -295,6 +295,8 @@ export interface WorkspacePayload {
   gradebookEntries?: GradebookEntry[];
   students: StudentProfile[];
   remindedKeys: Record<string, boolean>;
+  courseSections?: Record<string, Array<{ id: string; name: string; sortOrder: number }>>;
+  studentSections?: Record<string, Record<string, { sectionId: string; sectionName: string }>>;
 }
 
 export interface NewCourseInput {
@@ -1282,6 +1284,7 @@ export interface CoursesApi {
   saveRpsPlan(courseId: string, plan: RpsPlan, requestId: string): Promise<Result<{ courseId: string; plan: RpsPlan }>>;
   setCourseTerm(courseId: string, termId: string | null, requestId: string): Promise<Result<{ course: Course }>>;
   setEmptyCellMode(courseId: string, mode: 'skip' | 'zero', requestId: string): Promise<Result<{ course: Course }>>;
+  setCourseArchived(courseId: string, archived: boolean, requestId: string): Promise<Result<{ course: Course }>>;
   uploadThumbnail(
     courseId: string,
     payload: { contentBase64: string; mimeType: string },
@@ -1361,6 +1364,7 @@ export interface CoursesApi {
       selfEnrollMode?: SelfEnrollMode;
       enrollCode?: string | null;
       enrollClosesAt?: string | null;
+      studentsChooseClass?: boolean;
       sectionCapacities?: Array<{
         sectionId: string;
         capacity: number | null;

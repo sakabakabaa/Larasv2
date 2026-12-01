@@ -91,6 +91,16 @@ export function createRealCoursesApi(): CoursesApi {
         return res;
       });
     },
+    setCourseArchived(courseId, archived, requestId) {
+      return safeApiCall(async () => {
+        const res = await rawApiRequest<any>(
+          `/api/courses/${encodeURIComponent(courseId)}/archive`,
+          { method: 'PATCH', body: { archived }, requestId }
+        );
+        swrCache.invalidate('workspace');
+        return res;
+      });
+    },
     uploadThumbnail(courseId, payload, requestId) {
       return safeApiCall(async () => {
         const res = await rawApiRequest<any>(

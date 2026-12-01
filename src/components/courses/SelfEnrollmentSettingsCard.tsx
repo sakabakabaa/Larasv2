@@ -18,6 +18,7 @@ export interface SelfEnrollmentSettingsCardProps {
   initialMode?: SelfEnrollMode;
   initialCode?: string | null;
   initialClosesAt?: string | null;
+  initialStudentsChooseClass?: boolean;
   sections?: SelfEnrollmentSectionOption[];
   onSaved?: () => void;
 }
@@ -39,6 +40,7 @@ export const SelfEnrollmentSettingsCard: React.FC<SelfEnrollmentSettingsCardProp
   initialMode = 'closed',
   initialCode = '',
   initialClosesAt = '',
+  initialStudentsChooseClass = false,
   sections = [],
   onSaved,
 }) => {
@@ -48,6 +50,9 @@ export const SelfEnrollmentSettingsCard: React.FC<SelfEnrollmentSettingsCardProp
   const [mode, setMode] = useState<SelfEnrollMode>(initialMode);
   const [enrollCode, setEnrollCode] = useState(initialCode ?? '');
   const [closesAt, setClosesAt] = useState(() => isoToLocalDateTimeInput(initialClosesAt));
+  const [studentsChooseClass, setStudentsChooseClass] = useState<boolean>(
+    Boolean(initialStudentsChooseClass)
+  );
   const [capacities, setCapacities] = useState<Record<string, string>>(() => {
     const initial: Record<string, string> = {};
     for (const sec of sections) {
@@ -85,6 +90,7 @@ export const SelfEnrollmentSettingsCard: React.FC<SelfEnrollmentSettingsCardProp
           selfEnrollMode: mode,
           enrollCode: mode === 'code_required' ? enrollCode.trim() || null : null,
           enrollClosesAt,
+          studentsChooseClass,
           sectionCapacities,
         },
         generateRequestId()
@@ -171,7 +177,43 @@ export const SelfEnrollmentSettingsCard: React.FC<SelfEnrollmentSettingsCardProp
       )}
 
       {sections.length > 0 && (
-        <div className="space-y-2 text-xs">
+        <div className="space-y-3 text-xs">
+          <div className="flex items-start justify-between gap-4 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3.5 py-3">
+            <div className="min-w-0 space-y-0.5">
+              <p
+                id={`${idPrefix}-choose-class-label`}
+                className="font-medium text-[var(--text-ink)]"
+              >
+                {t('selfEnroll.studentsChooseClassLabel')}
+              </p>
+              <p
+                id={`${idPrefix}-choose-class-hint`}
+                className="text-[11px] text-[var(--text-ink-3)] leading-relaxed"
+              >
+                {t('selfEnroll.studentsChooseClassHint')}
+              </p>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={studentsChooseClass}
+              aria-labelledby={`${idPrefix}-choose-class-label`}
+              aria-describedby={`${idPrefix}-choose-class-hint`}
+              onClick={() => setStudentsChooseClass((prev) => !prev)}
+              className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-action)]/40 ${
+                studentsChooseClass
+                  ? 'bg-[var(--brand-action)]'
+                  : 'bg-[var(--bg-surface-3)] border border-[var(--border-strong)]'
+              }`}
+            >
+              <span
+                className={`inline-block h-4 w-4 rounded-full bg-white shadow-xs transition-transform ${
+                  studentsChooseClass ? 'translate-x-6' : 'translate-x-1'
+                }`}
+              />
+            </button>
+          </div>
+
           <p className="font-medium text-[var(--text-ink-2)]">
             {t('selfEnroll.sectionCapacitiesLabel')}
           </p>

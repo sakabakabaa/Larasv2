@@ -42,6 +42,26 @@ export function notifyGlobalApiError(error: ApiError): void {
   }
 }
 
+export type GlobalApiSuccessListener = () => void;
+const globalApiSuccessListeners = new Set<GlobalApiSuccessListener>();
+
+export function subscribeGlobalApiSuccess(listener: GlobalApiSuccessListener): () => void {
+  globalApiSuccessListeners.add(listener);
+  return () => {
+    globalApiSuccessListeners.delete(listener);
+  };
+}
+
+export function notifyGlobalApiSuccess(): void {
+  for (const listener of globalApiSuccessListeners) {
+    try {
+      listener();
+    } catch {
+      // ignore listener errors
+    }
+  }
+}
+
 export function generateRequestId(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
     return crypto.randomUUID();
@@ -142,6 +162,8 @@ async function performHttpRequest(
     }
     throw errObj;
   }
+
+  notifyGlobalApiSuccess();
 
   const rotatedToken = res.headers.get('X-Session-Token');
   if (rotatedToken) {

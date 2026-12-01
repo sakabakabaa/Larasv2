@@ -1800,6 +1800,7 @@ app.patch('/api/courses/:courseId/enrollment-settings', requireAuth, requireDose
       selfEnrollMode?: 'closed' | 'open' | 'code_required';
       enrollCode?: string | null;
       enrollClosesAt?: string | null;
+      studentsChooseClass?: unknown;
       sectionCapacities?: Array<{ sectionId: string; capacity: number | null; scheduleNote?: string | null }>;
     };
     try {
@@ -1810,6 +1811,14 @@ app.patch('/api/courses/:courseId/enrollment-settings', requireAuth, requireDose
       }
       throw settingsErr;
     }
+    const auditParts = [`Updated self-enrollment mode to "${body.selfEnrollMode ?? 'unchanged'}".`];
+    if (typeof body.studentsChooseClass === 'boolean') {
+      auditParts.push(
+        body.studentsChooseClass
+          ? 'Students may choose their class.'
+          : 'Lecturer assigns student classes.'
+      );
+    }
     await auditRepo.appendAudit({
       category: 'roster',
       actorId: user.id,
@@ -1819,7 +1828,7 @@ app.patch('/api/courses/:courseId/enrollment-settings', requireAuth, requireDose
       target: courseId,
       targetId: courseId,
       courseId,
-      details: `Updated self-enrollment mode to "${body.selfEnrollMode ?? 'unchanged'}".`,
+      details: auditParts.join(' '),
     });
     return res.json({ ok: true });
   } catch (err) {
@@ -2562,6 +2571,28 @@ app.patch('/api/courses/:courseId/empty-cell-mode', requireAuth, requireDosen, a
       return res.status(400).json({ error: "mode must be 'skip' or 'zero'." });
     }
     const updated = await coursesRepo.setCourseEmptyCellMode(courseId, mode, {
+      id: req.authUser!.id,
+      name: req.authUser!.name,
+      role: 'dosen',
+    });
+    if (!updated) return res.status(404).json({ error: 'Course not found.' });
+    return res.json({ course: updated });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+app.patch('/api/courses/:courseId/archive', requireAuth, requireDosen, async (req: AuthedRequest, res, next) => {
+  try {
+    const courseId = String(req.params.courseId);
+    const check = await assertLecturerOwnsCourse(req.authUser!, courseId);
+    if (!check.ok) return res.status(check.status).json({ error: check.error });
+
+    const archived = isPlainObject(req.body) ? (req.body as { archived?: unknown }).archived : undefined;
+    if (typeof archived !== 'boolean') {
+      return res.status(400).json({ error: 'archived must be a boolean.' });
+    }
+    const updated = await coursesRepo.setCourseArchived(courseId, archived, {
       id: req.authUser!.id,
       name: req.authUser!.name,
       role: 'dosen',
