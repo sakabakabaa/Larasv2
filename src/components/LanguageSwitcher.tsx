@@ -1,5 +1,5 @@
 import React from 'react';
-import { ChevronDown, Globe } from 'lucide-react';
+import { Globe } from 'lucide-react';
 import { useI18n, type LocaleCode } from '../i18n';
 import { Select } from './ui/controls';
 
@@ -62,7 +62,7 @@ export const LanguageSwitcher: React.FC<LanguageSwitcherProps> = ({
           onChange={(e) => setLocale(e.target.value as LocaleCode)}
           aria-label={t('language.switcher.label')}
           title={t('language.switcher.title')}
-          className="appearance-none pl-9 pr-8 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-semibold text-[var(--text-ink)] hover:border-[var(--border-strong)] focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]/40 focus:border-[var(--brand-action)] disabled:opacity-60 transition-colors"
+          className="appearance-none pl-9 pr-2 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-semibold text-[var(--text-ink)] hover:border-[var(--border-strong)] focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]/40 focus:border-[var(--brand-action)] disabled:opacity-60 transition-colors"
         >
           {supportedLocales.map((entry) => (
             <option key={entry.code} value={entry.code} lang={entry.code}>
@@ -70,10 +70,6 @@ export const LanguageSwitcher: React.FC<LanguageSwitcherProps> = ({
             </option>
           ))}
         </Select>
-        <ChevronDown
-          className="w-3.5 h-3.5 text-[var(--text-ink-3)] absolute right-2.5 pointer-events-none"
-          aria-hidden="true"
-        />
       </div>
     );
   }
@@ -94,7 +90,7 @@ export const LanguageSwitcher: React.FC<LanguageSwitcherProps> = ({
         onChange={(e) => setLocale(e.target.value as LocaleCode)}
         aria-label={t('language.switcher.label')}
         title={t('language.switcher.title')}
-        className="appearance-none bg-transparent pl-8 pr-7 py-2 min-h-[40px] text-xs font-semibold text-current cursor-pointer focus:outline-none disabled:opacity-60"
+        className="appearance-none bg-transparent pl-8 pr-2 py-2 min-h-[40px] text-xs font-semibold text-current cursor-pointer focus:outline-none disabled:opacity-60"
       >
         {supportedLocales.map((entry) => (
           <option
@@ -107,10 +103,6 @@ export const LanguageSwitcher: React.FC<LanguageSwitcherProps> = ({
           </option>
         ))}
       </Select>
-      <ChevronDown
-        className="w-3.5 h-3.5 text-[var(--text-ink-3)] absolute right-2.5 pointer-events-none shrink-0"
-        aria-hidden="true"
-      />
     </div>
   );
 };
