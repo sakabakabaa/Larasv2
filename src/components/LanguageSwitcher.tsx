@@ -90,7 +90,7 @@ export const LanguageSwitcher: React.FC<LanguageSwitcherProps> = ({
         onChange={(e) => setLocale(e.target.value as LocaleCode)}
         aria-label={t('language.switcher.label')}
         title={t('language.switcher.title')}
-        className="appearance-none bg-transparent pl-8 pr-2 py-2 min-h-[40px] text-xs font-semibold text-current cursor-pointer focus:outline-none disabled:opacity-60"
+        className="appearance-none border-transparent bg-transparent shadow-none rounded-full hover:bg-transparent focus-visible:shadow-none pl-8 pr-2 py-2 min-h-[40px] text-xs font-semibold text-current cursor-pointer focus:outline-none disabled:opacity-60"
       >
         {supportedLocales.map((entry) => (
           <option
