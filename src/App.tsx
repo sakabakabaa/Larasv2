@@ -30,6 +30,13 @@ import {
 } from './components/motion';
 import { ThemeToggle } from './components/ThemeToggle';
 import { LoginPage } from './components/LoginPage';
+import {
+  LEGAL_NAV_EVENT,
+  LegalNoticePage,
+  getLegalNoticeFromPath,
+  openLegalNotice,
+  type LegalNoticeKind,
+} from './components/LegalNoticePage';
 import { AccountGuards } from './components/AccountGuards';
 import { Sidebar } from './components/Sidebar';
 import { BreadcrumbBar } from './components/BreadcrumbBar';
@@ -124,6 +131,10 @@ const AppShell: React.FC = () => {
     refreshWorkspace,
   } = useLMS();
   const t = useT();
+  const [legalNoticeKind, setLegalNoticeKind] = useState<LegalNoticeKind | null>(() => {
+    if (typeof window === 'undefined') return null;
+    return getLegalNoticeFromPath(window.location.pathname);
+  });
   const [revertCredentialToken, setRevertCredentialToken] = useState<string | null>(() => {
     if (typeof window === 'undefined') return null;
     return extractRevertTokenFromSearch(window.location.search);
@@ -162,6 +173,27 @@ const AppShell: React.FC = () => {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const syncLegalFromLocation = () => {
+      setLegalNoticeKind(getLegalNoticeFromPath(window.location.pathname));
+    };
+    const onLegalEvent = (event: Event) => {
+      const detail = (event as CustomEvent<{ kind?: LegalNoticeKind | null }>).detail;
+      if (detail && 'kind' in detail) {
+        setLegalNoticeKind(detail.kind ?? null);
+      } else {
+        syncLegalFromLocation();
+      }
+    };
+    window.addEventListener('popstate', syncLegalFromLocation);
+    window.addEventListener(LEGAL_NAV_EVENT, onLegalEvent);
+    return () => {
+      window.removeEventListener('popstate', syncLegalFromLocation);
+      window.removeEventListener(LEGAL_NAV_EVENT, onLegalEvent);
+    };
+  }, []);
+
   // Dev-only ControlsLab preview route (/ui-lab)
   if (
     import.meta.env.DEV &&
@@ -174,6 +206,25 @@ const AppShell: React.FC = () => {
           onClose={() => {
             window.history.pushState(window.history.state, '', '/');
             window.location.reload();
+          }}
+        />
+        <ToastContainer />
+      </>
+    );
+  }
+
+  // Public Privacy & Cookie Notice routes (accessible signed in or signed out)
+  if (legalNoticeKind) {
+    return (
+      <>
+        <LegalNoticePage
+          kind={legalNoticeKind}
+          onSwitch={(next) => openLegalNotice(next)}
+          onClose={() => {
+            setLegalNoticeKind(null);
+            if (typeof window !== 'undefined' && getLegalNoticeFromPath(window.location.pathname)) {
+              window.history.pushState(window.history.state, '', '/');
+            }
           }}
         />
         <ToastContainer />

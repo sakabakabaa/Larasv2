@@ -17,6 +17,7 @@ import { LoginWorldMapBackground } from './LoginWorldMapBackground';
 import { ThemeToggle } from './ThemeToggle';
 import { ErrorShake } from './motion';
 import { BackButton } from './ui/BackButton';
+import { openLegalNotice } from './LegalNoticePage';
 
 interface LoginPageProps {
   initialResetToken?: string;
@@ -24,7 +25,7 @@ interface LoginPageProps {
 
 export const LoginPage: React.FC<LoginPageProps> = ({ initialResetToken }) => {
   const { workspaceClaimed, login, bootstrapWorkspace, pushToast } = useLMS();
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
 
   const [mode, setMode] = useState<'login' | 'forgot' | 'reset'>(
     initialResetToken ? 'reset' : 'login'
@@ -525,11 +526,40 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialResetToken }) => {
       {/* Quiet Footer */}
       <footer
         data-map-keep
-        className="relative z-10 py-5 px-5 text-center text-xs text-[var(--text-ink-3)]"
+        className="relative z-10 py-5 px-5 text-center text-xs text-[var(--text-ink-3)] space-y-1"
       >
-        <span>LARAS</span>
-        <span className="mx-1.5" aria-hidden="true">·</span>
-        <span>laraslernen.com</span>
+        <div>
+          <span>LARAS</span>
+          <span className="mx-1.5" aria-hidden="true">·</span>
+          <span>laraslernen.com</span>
+          <span className="mx-1.5" aria-hidden="true">·</span>
+          <a
+            href="/privacy"
+            onClick={(e) => {
+              e.preventDefault();
+              openLegalNotice('privacy');
+            }}
+            className="hover:text-[var(--text-ink)] underline-offset-2 hover:underline transition-colors"
+          >
+            {locale === 'id' ? 'Privasi' : 'Privacy'}
+          </a>
+          <span className="mx-1.5" aria-hidden="true">·</span>
+          <a
+            href="/cookies"
+            onClick={(e) => {
+              e.preventDefault();
+              openLegalNotice('cookies');
+            }}
+            className="hover:text-[var(--text-ink)] underline-offset-2 hover:underline transition-colors"
+          >
+            {locale === 'id' ? 'Cookie' : 'Cookies'}
+          </a>
+        </div>
+        <p className="text-[11px] text-[var(--text-ink-3)]/80">
+          {locale === 'id'
+            ? 'Hanya menggunakan penyimpanan sesi & preferensi esensial, tanpa pelacak pihak ketiga.'
+            : 'Uses essential session & preference storage only, with no third-party trackers.'}
+        </p>
       </footer>
 
       {/* Intercom-style Floating Guest Support Messenger */}

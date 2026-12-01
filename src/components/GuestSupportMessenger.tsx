@@ -20,6 +20,7 @@ import {
   X,
 } from 'lucide-react';
 import { useI18n } from '../i18n';
+import { openLegalNotice } from './LegalNoticePage';
 import {
   api,
   generateRequestId,
@@ -839,6 +840,62 @@ export const GuestSupportMessenger: React.FC = () => {
                   </>
                 )}
               </button>
+
+              <p className="text-[11px] text-[var(--text-ink-3)] leading-relaxed pt-0.5">
+                {locale === 'id' ? (
+                  <>
+                    Obrolan bantuan ini menyimpan sesi sementara di peramban (sessionStorage) dan mencatat tiket untuk pemulihan akun. Lihat{' '}
+                    <a
+                      href="/privacy"
+                      onClick={(e) => {
+                        e.preventDefault();
+                        openLegalNotice('privacy');
+                      }}
+                      className="underline hover:text-[var(--text-ink)]"
+                    >
+                      Pemberitahuan Privasi
+                    </a>{' '}
+                    &amp;{' '}
+                    <a
+                      href="/cookies"
+                      onClick={(e) => {
+                        e.preventDefault();
+                        openLegalNotice('cookies');
+                      }}
+                      className="underline hover:text-[var(--text-ink)]"
+                    >
+                      Cookie
+                    </a>
+                    .
+                  </>
+                ) : (
+                  <>
+                    This help chat uses temporary browser storage (sessionStorage) and logs your ticket for login recovery. See our{' '}
+                    <a
+                      href="/privacy"
+                      onClick={(e) => {
+                        e.preventDefault();
+                        openLegalNotice('privacy');
+                      }}
+                      className="underline hover:text-[var(--text-ink)]"
+                    >
+                      Privacy Notice
+                    </a>{' '}
+                    &amp;{' '}
+                    <a
+                      href="/cookies"
+                      onClick={(e) => {
+                        e.preventDefault();
+                        openLegalNotice('cookies');
+                      }}
+                      className="underline hover:text-[var(--text-ink)]"
+                    >
+                      Cookies
+                    </a>
+                    .
+                  </>
+                )}
+              </p>
             </form>
 
             {/* Blocked state when NIM is not found in student roster */}

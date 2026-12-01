@@ -20,7 +20,8 @@ import {
 import { useLMS } from '../context/LMSContext';
 import { useMotionPreference } from '../context/MotionContext';
 import { useTheme } from '../context/ThemeContext';
-import { useT } from '../i18n';
+import { useI18n, useT } from '../i18n';
+import { openLegalNotice } from './LegalNoticePage';
 import { SlidingTabIndicator } from './motion';
 import { LanguageCode } from '../types/lms';
 import {
@@ -65,6 +66,7 @@ export const UserSettingsView: React.FC<{
   const { theme, setTheme } = useTheme();
   const { preference: motionPref, setPreference: setMotionPref } = useMotionPreference();
   const t = useT();
+  const { locale } = useI18n();
   const [name, setName] = useState(authUser?.name ?? '');
   const [language, setLanguage] = useState<LanguageCode>(authUser?.language ?? 'en');
   const [recoveryEmail, setRecoveryEmail] = useState(authUser?.recoveryEmail ?? '');
@@ -583,6 +585,39 @@ export const UserSettingsView: React.FC<{
               })}
             </p>
           )}
+          <div className="pt-3 mt-3 border-t border-[var(--border-subtle)] space-y-2">
+            <h3 className="text-xs font-semibold text-[var(--text-ink)]">
+              {locale === 'id' ? 'Privasi & Penyimpanan Peramban' : 'Privacy & Browser Storage'}
+            </h3>
+            <p className="leading-relaxed">
+              {locale === 'id'
+                ? 'LARAS hanya menggunakan cookie sesi dan penyimpanan preferensi esensial tanpa pelacak pihak ketiga. Untuk permintaan akses, perbaikan, atau penghapusan data pribadi sesuai UU PDP, hubungi administrator mata kuliah.'
+                : 'LARAS uses essential session cookies and preference storage only, with no third-party trackers. To request access, correction, or deletion of your personal data under UU PDP, contact your course administrator.'}
+            </p>
+            <div className="flex flex-wrap items-center gap-3 pt-0.5">
+              <a
+                href="/privacy"
+                onClick={(e) => {
+                  e.preventDefault();
+                  openLegalNotice('privacy');
+                }}
+                className="font-semibold text-[var(--brand-text)] hover:underline"
+              >
+                {locale === 'id' ? 'Baca Pemberitahuan Privasi' : 'Read Privacy Notice'}
+              </a>
+              <span aria-hidden="true">·</span>
+              <a
+                href="/cookies"
+                onClick={(e) => {
+                  e.preventDefault();
+                  openLegalNotice('cookies');
+                }}
+                className="font-semibold text-[var(--brand-text)] hover:underline"
+              >
+                {locale === 'id' ? 'Lihat Daftar Cookie & Penyimpanan' : 'View Cookie & Storage Inventory'}
+              </a>
+            </div>
+          </div>
         </section>
       )}
     </div>
