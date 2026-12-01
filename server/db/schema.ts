@@ -662,6 +662,9 @@ export const submissions = pgTable(
     extraAttempts: integer('extra_attempts').notNull().default(0),
     feedbackReadAt: text('feedback_read_at'),
     feedbackActedOn: boolean('feedback_acted_on').notNull().default(false),
+    // True when the grade and feedback came from AI (for example imported Gemini grading) and the
+    // lecturer has not edited them since. Students then see "AI feedback" instead of "Lecturer feedback".
+    gradedByAi: boolean('graded_by_ai').notNull().default(false),
     lastActedByAdminId: text('last_acted_by_admin_id'),
     lastActedByAdminName: text('last_acted_by_admin_name'),
     ...timestamps,

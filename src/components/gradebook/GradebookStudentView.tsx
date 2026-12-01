@@ -539,7 +539,7 @@ export const GradebookStudentView: React.FC<GradebookStudentViewProps> = ({
                                     <div className="space-y-1">
                                       <p className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-ink-3)] inline-flex items-center gap-1.5">
                                         <MessageSquare className="w-3.5 h-3.5" aria-hidden="true" />
-                                        {t('gradebook.student.feedbackHeading')}
+                                        {t(submission?.gradedByAi ? 'gradebook.student.aiFeedbackHeading' : 'gradebook.student.feedbackHeading')}
                                       </p>
                                       {feedbackText ? (
                                         <p className="text-xs sm:text-sm text-[var(--text-ink)] leading-relaxed whitespace-pre-line">

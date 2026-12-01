@@ -611,7 +611,7 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
         {submission.feedback && (
           <div className="p-3.5 rounded-lg bg-[var(--semantic-success-tint)] border border-[var(--semantic-success)]/30 space-y-1">
             <p className="text-xs font-semibold text-[var(--semantic-success)]">
-              {t('assignmentDetail.lecturerFeedback')}
+              {t(submission.gradedByAi ? 'assignmentDetail.aiFeedback' : 'assignmentDetail.lecturerFeedback')}
             </p>
             <p className="text-xs text-[var(--text-ink-2)] leading-relaxed">{submission.feedback}</p>
           </div>

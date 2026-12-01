@@ -125,6 +125,7 @@ export function mapSubmissionRow(
         (row.previousGradeSnapshot as PreviousGradeSnapshot | null) ?? undefined,
       feedbackReadAt: row.feedbackReadAt ?? undefined,
       feedbackActedOn: row.feedbackActedOn,
+      gradedByAi: row.gradedByAi,
     };
   }
 
@@ -171,6 +172,7 @@ export function mapSubmissionRow(
       : undefined,
     feedbackReadAt: row.feedbackReadAt ?? undefined,
     feedbackActedOn: row.feedbackActedOn,
+    ...(isReleased ? { gradedByAi: row.gradedByAi } : {}),
     ...(isReleased && studentJudgedAgainst && Object.keys(studentJudgedAgainst).length > 0
       ? { studentJudgedAgainst }
       : {}),

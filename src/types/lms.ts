@@ -543,6 +543,8 @@ export interface Submission {
   extraAttempts?: number;
   feedbackReadAt?: string;
   feedbackActedOn?: boolean;
+  /** Grade and feedback came from AI and have not been edited by the lecturer. */
+  gradedByAi?: boolean;
   lastActedByAdminId?: string | null;
   lastActedByAdminName?: string | null;
   /** Sanitized per-criterion "Judged against" source labels shown to students ONLY after grade release. */

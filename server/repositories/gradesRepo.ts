@@ -249,6 +249,8 @@ export async function gradeSubmissionRecord(params: {
         releasedAt: newlyReleased || (params.releaseNow && existing.released) ? now : existing.releasedAt,
         releasedAtLabel: newlyReleased || (params.releaseNow && existing.released) ? nowIso : existing.releasedAtLabel,
         aiDraft: nextDraft,
+        // A lecturer who changes the score, rubric or feedback takes over the grade from the AI.
+        ...(scoreChanged || feedbackChanged || rubricChanged ? { gradedByAi: false } : {}),
         ...getSubmissionAdminStampFields(),
         updatedAt: now,
       })
@@ -371,6 +373,8 @@ export async function overrideSubmissionGradeRecord(params: {
       .set({
         overrideScore: params.overrideScore,
         overrideReason: params.reason,
+        // A lecturer override means the lecturer, not the AI, decided this grade.
+        gradedByAi: false,
         ...getSubmissionAdminStampFields(),
         updatedAt: now,
       })
