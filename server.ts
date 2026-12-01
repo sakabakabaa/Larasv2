@@ -276,7 +276,6 @@ app.use('/api/support/guest', express.json({ limit: '32kb' }));
 app.use(express.json({ limit: '15mb' }));
 
 const SESSION_COOKIE = 'larasv2_session';
-const ONE_YEAR_SECONDS = 365 * 24 * 60 * 60;
 
 interface ImpersonationContext {
   active: boolean;
@@ -321,10 +320,14 @@ function getPublicBaseUrl(req: Request): string {
   return `${proto}://${host}`;
 }
 
-function setSessionCookie(res: Response, token: string) {
+function setSessionCookie(res: Response, session: { token: string; persistent: boolean; expiresAt: Date }) {
+  // Not kept signed in: omit Max-Age so the browser drops the cookie when it closes.
+  const maxAge = session.persistent
+    ? `; Max-Age=${Math.max(0, Math.floor((session.expiresAt.getTime() - Date.now()) / 1000))}`
+    : '';
   res.setHeader(
     'Set-Cookie',
-    `${SESSION_COOKIE}=${encodeURIComponent(token)}; Path=/; Max-Age=${ONE_YEAR_SECONDS}; HttpOnly; Secure; SameSite=Lax`
+    `${SESSION_COOKIE}=${encodeURIComponent(session.token)}; Path=/${maxAge}; HttpOnly; Secure; SameSite=Lax`
   );
 }
 
@@ -396,7 +399,7 @@ async function attachSessionIfPresent(req: AuthedRequest, res: Response, next: N
           req.impersonation = null;
         }
         if (found.rotated) {
-          setSessionCookie(res, found.session.token);
+          setSessionCookie(res, found.session);
           res.setHeader('X-Session-Token', found.session.token);
         }
         return runWithRequestActorContext(
@@ -743,7 +746,7 @@ app.post('/api/auth/bootstrap', async (req, res, next) => {
     }
 
     const session = await sessionsRepo.createSession(user.id);
-    setSessionCookie(res, session.token);
+    setSessionCookie(res, session);
 
     return res.json({
       authenticated: true,
@@ -759,7 +762,13 @@ app.post('/api/auth/bootstrap', async (req, res, next) => {
 
 app.post('/api/auth/login', async (req, res, next) => {
   try {
-    const { identifier, password } = req.body as { identifier?: string; password?: string };
+    const { identifier, password, keepSignedIn: keepRaw } = req.body as {
+      identifier?: string;
+      password?: string;
+      keepSignedIn?: unknown;
+    };
+    // Older clients omit the flag; they keep today's behaviour (persistent).
+    const keepSignedIn = keepRaw === undefined ? true : keepRaw === true;
     if (!identifier || !password) {
       return res.status(400).json({ error: 'Email/NIM and password are required.' });
     }
@@ -800,8 +809,8 @@ app.post('/api/auth/login', async (req, res, next) => {
     await usersRepo.recordLastLogin(user.id, loginTime);
     user.lastLoginAt = loginTime.toISOString();
 
-    const session = await sessionsRepo.createSession(user.id);
-    setSessionCookie(res, session.token);
+    const session = await sessionsRepo.createSession(user.id, { persistent: keepSignedIn });
+    setSessionCookie(res, session);
 
     await auditRepo.appendAudit({
       category: 'auth',
@@ -811,7 +820,7 @@ app.post('/api/auth/login', async (req, res, next) => {
       action: 'Signed In',
       target: user.email,
       targetId: user.id,
-      details: 'Long-lived 1-year session issued.',
+      details: session.persistent ? 'Kept-signed-in session issued.' : 'Browser-session sign-in issued (not kept).',
     });
 
     return res.json({
@@ -7887,8 +7896,8 @@ export async function processChatWsMessage(
       const threadId = data.threadId.trim().slice(0, 128);
       if (!threadId) return { blocked: false };
       const thread = await supportRepo.findChatThreadById(threadId);
-      if (thread && supportRepo.canUserAccessThread(client.user, thread)) {
-        broadcastChatTyping(thread, client.user, isTyping);
+      if (thread && (await supportRepo.canUserAccessThread(client.user, thread))) {
+        await broadcastChatTyping(thread, client.user, isTyping);
       }
       return { blocked: false };
     }
@@ -7909,11 +7918,11 @@ function broadcastPresence() {
 }
 
 async function broadcastChatMessage(thread: supportRepo.ChatThread, message: supportRepo.ChatMessage) {
-  const allUsers = await usersRepo.listAllUsers();
+  const [allUsers, audience] = await Promise.all([usersRepo.listAllUsers(), supportRepo.resolveThreadAudience(thread)]);
   const usersById = new Map(allUsers.map((u) => [u.id, u]));
 
   for (const c of chatClients) {
-    if (c.user && supportRepo.canUserAccessThread(c.user, thread)) {
+    if (c.user && supportRepo.isInThreadAudience(c.user, audience)) {
       safeSendWs(c.ws, {
         type: 'chat:message',
         threadId: thread.id,
@@ -7925,11 +7934,11 @@ async function broadcastChatMessage(thread: supportRepo.ChatThread, message: sup
 }
 
 async function broadcastThreadCreated(thread: supportRepo.ChatThread) {
-  const allUsers = await usersRepo.listAllUsers();
+  const [allUsers, audience] = await Promise.all([usersRepo.listAllUsers(), supportRepo.resolveThreadAudience(thread)]);
   const usersById = new Map(allUsers.map((u) => [u.id, u]));
 
   for (const c of chatClients) {
-    if (c.user && supportRepo.canUserAccessThread(c.user, thread)) {
+    if (c.user && supportRepo.isInThreadAudience(c.user, audience)) {
       safeSendWs(c.ws, {
         type: 'chat:thread',
         thread: supportRepo.serializeThreadForUser(thread, c.user, usersById),
@@ -7938,9 +7947,10 @@ async function broadcastThreadCreated(thread: supportRepo.ChatThread) {
   }
 }
 
-function broadcastChatRead(thread: supportRepo.ChatThread, readerUserId: string, lastReadAtMs: number) {
+async function broadcastChatRead(thread: supportRepo.ChatThread, readerUserId: string, lastReadAtMs: number) {
+  const audience = await supportRepo.resolveThreadAudience(thread);
   for (const c of chatClients) {
-    if (c.user && supportRepo.canUserAccessThread(c.user, thread)) {
+    if (c.user && supportRepo.isInThreadAudience(c.user, audience)) {
       safeSendWs(c.ws, {
         type: 'chat:read',
         threadId: thread.id,
@@ -7951,13 +7961,14 @@ function broadcastChatRead(thread: supportRepo.ChatThread, readerUserId: string,
   }
 }
 
-function broadcastChatReaction(
+async function broadcastChatReaction(
   thread: supportRepo.ChatThread,
   messageId: string,
   reactions: Record<string, string[]>
 ) {
+  const audience = await supportRepo.resolveThreadAudience(thread);
   for (const c of chatClients) {
-    if (c.user && supportRepo.canUserAccessThread(c.user, thread)) {
+    if (c.user && supportRepo.isInThreadAudience(c.user, audience)) {
       safeSendWs(c.ws, {
         type: 'chat:reaction',
         threadId: thread.id,
@@ -7968,16 +7979,17 @@ function broadcastChatReaction(
   }
 }
 
-function broadcastChatTyping(
+async function broadcastChatTyping(
   thread: supportRepo.ChatThread,
   typer: usersRepo.ServerUser,
   isTyping: boolean
 ) {
+  const audience = await supportRepo.resolveThreadAudience(thread);
   for (const c of chatClients) {
     if (
       c.user &&
       c.user.id !== typer.id &&
-      supportRepo.canUserAccessThread(c.user, thread)
+      supportRepo.isInThreadAudience(c.user, audience)
     ) {
       safeSendWs(c.ws, {
         type: 'chat:typing',
@@ -8084,7 +8096,7 @@ app.post('/api/chat/threads/:id/messages', requireAuth, async (req: AuthedReques
       return res.status(403).json({ error: 'Direct messages are between lecturers and students.' });
     }
     const thread = await supportRepo.findChatThreadById(String(req.params.id));
-    if (!thread || !supportRepo.canUserAccessThread(user, thread)) {
+    if (!thread || !(await supportRepo.canUserAccessThread(user, thread))) {
       return res.status(404).json({ error: 'Conversation not found.' });
     }
 
@@ -8135,11 +8147,11 @@ app.post('/api/chat/threads/:id/read', requireAuth, async (req: AuthedRequest, r
       return res.status(403).json({ error: 'Direct messages are between lecturers and students.' });
     }
     const thread = await supportRepo.findChatThreadById(String(req.params.id));
-    if (!thread || !supportRepo.canUserAccessThread(user, thread)) {
+    if (!thread || !(await supportRepo.canUserAccessThread(user, thread))) {
       return res.status(404).json({ error: 'Conversation not found.' });
     }
     const lastReadAtMs = await supportRepo.markChatThreadReadForUser(thread.id, user.id);
-    broadcastChatRead(thread, user.id, lastReadAtMs);
+    await broadcastChatRead(thread, user.id, lastReadAtMs);
     res.json({ ok: true, lastReadAtMs });
   } catch (err) {
     next(err);
@@ -8156,7 +8168,7 @@ app.post(
         return res.status(403).json({ error: 'Direct messages are between lecturers and students.' });
       }
       const thread = await supportRepo.findChatThreadById(String(req.params.id));
-      if (!thread || !supportRepo.canUserAccessThread(user, thread)) {
+      if (!thread || !(await supportRepo.canUserAccessThread(user, thread))) {
         return res.status(404).json({ error: 'Percakapan tidak ditemukan.' });
       }
       const emoji = typeof req.body?.emoji === 'string' ? req.body.emoji.trim() : '';
@@ -8176,7 +8188,7 @@ app.post(
       if (!updated) {
         return res.status(404).json({ error: 'Pesan tidak ditemukan.' });
       }
-      broadcastChatReaction(thread, updated.messageId, updated.reactions);
+      await broadcastChatReaction(thread, updated.messageId, updated.reactions);
       res.json(updated);
     } catch (err) {
       next(err);
@@ -9932,6 +9944,15 @@ app.get('/api/admin/users', requireAuth, requireAdmin, async (req: AuthedRequest
     });
     res.setHeader('Cache-Control', 'private, no-store');
     return res.json(result);
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.get('/api/admin/courses', requireAuth, requireAdmin, async (_req: AuthedRequest, res, next) => {
+  try {
+    res.setHeader('Cache-Control', 'private, no-store');
+    return res.json({ courses: await adminCrmRepo.listAdminCourses() });
   } catch (err) {
     next(err);
   }

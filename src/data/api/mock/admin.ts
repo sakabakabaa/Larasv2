@@ -828,6 +828,13 @@ export function createMockAdminApi(store: MockStore): AdminApi {
       });
     },
 
+    listCourses() {
+      return store.runQuery(() => {
+        store.assertAdmin();
+        return { courses: [] };
+      });
+    },
+
     listUsersDirectory(params = {}) {
       return store.runQuery(() => {
         store.assertAdmin();

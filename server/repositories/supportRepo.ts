@@ -1,6 +1,6 @@
 import { and, asc, desc, eq, inArray } from 'drizzle-orm';
 import { getDb } from '../db/client.ts';
-import { chatMessages, chatThreadReads, chatThreads } from '../db/schema.ts';
+import { chatMessages, chatThreadReads, chatThreads, courses, enrollments } from '../db/schema.ts';
 import { getActedByAdminStamp } from '../requestContext.ts';
 import { appendAudit } from './auditRepo.ts';
 import { listAllUsers, listUsersByRole, ServerUser, ServerUserRole } from './usersRepo.ts';
@@ -96,12 +96,44 @@ export function validateChatAttachment(raw: unknown): ChatAttachment | undefined
   };
 }
 
-export function canUserAccessThread(user: ServerUser, thread: ChatThread): boolean {
-  if (user.role === 'admin') return false;
-  if (thread.kind === 'course') return true;
-  if (user.role === 'dosen') return true;
-  if (user.role === 'mahasiswa') return thread.kind === 'dm' && thread.studentId === user.id;
-  return false;
+/**
+ * Who may see a thread, as a set of user ids.
+ * - course: the course's lecturer and its actively enrolled students (nobody else).
+ * - dm: the participants only.
+ * - guest: nobody here; guest support is served by guestSupportRepo and the admin board.
+ */
+export async function resolveThreadAudience(
+  thread: Pick<ChatThread, 'kind' | 'courseId' | 'studentId' | 'participantIds'>
+): Promise<ReadonlySet<string>> {
+  if (thread.kind === 'course') {
+    if (!thread.courseId) return new Set();
+    const db = getDb();
+    const [course] = await db
+      .select({ lecturerId: courses.lecturerId })
+      .from(courses)
+      .where(eq(courses.id, thread.courseId))
+      .limit(1);
+    if (!course) return new Set();
+    const rows = await db
+      .select({ studentId: enrollments.studentId })
+      .from(enrollments)
+      .where(and(eq(enrollments.courseId, thread.courseId), eq(enrollments.status, 'active')));
+    return new Set([course.lecturerId, ...rows.map((r) => r.studentId)]);
+  }
+  if (thread.kind === 'dm') {
+    return new Set([...(thread.participantIds ?? []), ...(thread.studentId ? [thread.studentId] : [])]);
+  }
+  return new Set();
+}
+
+export function isInThreadAudience(user: ServerUser, audience: ReadonlySet<string>): boolean {
+  if (user.role !== 'dosen' && user.role !== 'mahasiswa') return false;
+  return audience.has(user.id);
+}
+
+export async function canUserAccessThread(user: ServerUser, thread: ChatThread): Promise<boolean> {
+  if (user.role !== 'dosen' && user.role !== 'mahasiswa') return false;
+  return isInThreadAudience(user, await resolveThreadAudience(thread));
 }
 
 export function serializeThreadForUser(
@@ -220,7 +252,8 @@ export async function listAccessibleThreadsForUser(user: ServerUser): Promise<Ch
   const db = getDb();
   const rows = await db.select().from(chatThreads).orderBy(desc(chatThreads.updatedAtMs));
   const hydrated = await hydrateThreads(rows);
-  return hydrated.filter((t) => canUserAccessThread(user, t));
+  const audiences = await Promise.all(hydrated.map((t) => resolveThreadAudience(t)));
+  return hydrated.filter((_, i) => isInThreadAudience(user, audiences[i]!));
 }
 
 export async function findChatThreadById(threadId: string): Promise<ChatThread | null> {
@@ -347,6 +380,7 @@ export async function appendChatMessage(
   const msgId = `cm-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
 
   const allUsers = await listAllUsers();
+  const audience = await resolveThreadAudience(thread);
   const adminStamp = getActedByAdminStamp();
 
   await db.transaction(async (tx) => {
@@ -396,7 +430,7 @@ export async function appendChatMessage(
       .where(eq(chatThreads.id, thread.id));
 
     for (const u of allUsers) {
-      if (!canUserAccessThread(u, thread)) continue;
+      if (!isInThreadAudience(u, audience)) continue;
       if (u.id === params.senderId) {
         await tx
           .insert(chatThreadReads)

@@ -15,7 +15,6 @@ import {
   MessageCircle,
   RefreshCw,
   Send,
-  ShieldCheck,
   UserCheck,
   X,
 } from 'lucide-react';
@@ -33,7 +32,6 @@ import {
   type GuestSupportTopicDef,
   type GuestSupportTopicId,
 } from '../shared/guestVerification';
-import { LarasLogo } from './LarasLogo';
 import { AnimatedPopover, ErrorShake } from './motion';
 import { computeRetryDelayMs, formatRetryAfter, getErrorCopy } from './states';
 
@@ -711,16 +709,15 @@ export const GuestSupportMessenger: React.FC = () => {
         <div className="relative px-5 pt-4 pb-5 bg-gradient-to-br from-[var(--brand-action)] via-[var(--brand-action)] to-[var(--brand-action-hover)] text-[var(--on-brand)] shrink-0">
           <div className="flex items-start justify-between gap-3">
             <div className="flex items-center gap-3 min-w-0">
-              <div className="w-9 h-9 rounded-xl bg-white/15 border border-white/20 flex items-center justify-center shrink-0 shadow-xs">
-                <LarasLogo variant="icon" size="sm" />
-              </div>
               <div className="min-w-0">
                 <h2 className="text-[15px] font-bold tracking-[-0.015em] leading-snug truncate">
-                  {t('auth.support.title')}
+                  {step === 'nim' ? t('auth.support.titleNim') : t('auth.support.title')}
                 </h2>
-                <p className="text-[12px] text-white/85 leading-snug truncate">
-                  {headerSubtitle}
-                </p>
+                {step !== 'nim' && (
+                  <p className="text-[12px] text-white/85 leading-snug truncate">
+                    {headerSubtitle}
+                  </p>
+                )}
               </div>
             </div>
 
@@ -734,16 +731,13 @@ export const GuestSupportMessenger: React.FC = () => {
             </button>
           </div>
 
-          {/* Unboxed step / ticket metadata line */}
+          {/* Step / ticket metadata line (not shown on the first, single-field step) */}
+          {step !== 'nim' && (
           <div className="mt-3.5 pt-2.5 border-t border-white/15 flex items-center justify-between gap-2 text-[11px] font-medium text-white/90">
             <span className="font-mono-tabular truncate">{headerMetaText}</span>
             {step !== 'chat' && (
               <div className="flex items-center gap-1.5 shrink-0" aria-hidden="true">
-                <span
-                  className={`h-1.5 rounded-full transition-all ${
-                    step === 'nim' ? 'w-5 bg-white' : 'w-2 bg-white/60'
-                  }`}
-                />
+                <span className="h-1.5 w-2 rounded-full bg-white/60 transition-all" />
                 <span
                   className={`h-1.5 rounded-full transition-all ${
                     step === 'verify_name' ? 'w-5 bg-white' : 'w-2 bg-white/35'
@@ -752,6 +746,7 @@ export const GuestSupportMessenger: React.FC = () => {
               </div>
             )}
           </div>
+          )}
         </div>
 
         {/* =========================================
@@ -763,25 +758,17 @@ export const GuestSupportMessenger: React.FC = () => {
               onSubmit={handleCheckNim}
               className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl p-4 shadow-[0_2px_10px_rgba(15,23,42,0.04)] space-y-4"
             >
-              <div className="flex items-start gap-3">
-                <div className="w-9 h-9 rounded-xl bg-[var(--brand-tint)] text-[var(--brand-text)] flex items-center justify-center shrink-0">
-                  <ShieldCheck className="w-4.5 h-4.5" aria-hidden="true" />
-                </div>
-                <div className="min-w-0 space-y-0.5">
-                  <h3 className="text-[14px] font-semibold text-[var(--text-ink)] tracking-tight">
-                    {t('auth.support.nimGateTitle')}
-                  </h3>
-                  <p className="text-[12px] text-[var(--text-ink-2)] leading-relaxed">
-                    {t('auth.support.nimGateDesc')}
-                  </p>
-                </div>
+              <div className="space-y-1">
+                <h3 className="text-[16px] font-semibold text-[var(--text-ink)] tracking-tight">
+                  {t('auth.support.nimLead')}
+                </h3>
+                <p className="text-[13px] text-[var(--text-ink-2)] leading-relaxed">
+                  {t('auth.support.nimLeadSub')}
+                </p>
               </div>
 
               <div className="space-y-1.5">
-                <label
-                  htmlFor="guest-support-nim"
-                  className="block text-[11.5px] font-semibold text-[var(--text-ink-2)]"
-                >
+                <label htmlFor="guest-support-nim" className="sr-only">
                   {t('auth.support.nimLabel')}
                 </label>
                 <div className="relative flex items-center">
@@ -841,61 +828,6 @@ export const GuestSupportMessenger: React.FC = () => {
                 )}
               </button>
 
-              <p className="text-[11px] text-[var(--text-ink-3)] leading-relaxed pt-0.5">
-                {locale === 'id' ? (
-                  <>
-                    Obrolan bantuan ini menyimpan sesi sementara di peramban (sessionStorage) dan mencatat tiket untuk pemulihan akun. Lihat{' '}
-                    <a
-                      href="/privacy"
-                      onClick={(e) => {
-                        e.preventDefault();
-                        openLegalNotice('privacy');
-                      }}
-                      className="underline hover:text-[var(--text-ink)]"
-                    >
-                      Pemberitahuan Privasi
-                    </a>{' '}
-                    &amp;{' '}
-                    <a
-                      href="/cookies"
-                      onClick={(e) => {
-                        e.preventDefault();
-                        openLegalNotice('cookies');
-                      }}
-                      className="underline hover:text-[var(--text-ink)]"
-                    >
-                      Cookie
-                    </a>
-                    .
-                  </>
-                ) : (
-                  <>
-                    This help chat uses temporary browser storage (sessionStorage) and logs your ticket for login recovery. See our{' '}
-                    <a
-                      href="/privacy"
-                      onClick={(e) => {
-                        e.preventDefault();
-                        openLegalNotice('privacy');
-                      }}
-                      className="underline hover:text-[var(--text-ink)]"
-                    >
-                      Privacy Notice
-                    </a>{' '}
-                    &amp;{' '}
-                    <a
-                      href="/cookies"
-                      onClick={(e) => {
-                        e.preventDefault();
-                        openLegalNotice('cookies');
-                      }}
-                      className="underline hover:text-[var(--text-ink)]"
-                    >
-                      Cookies
-                    </a>
-                    .
-                  </>
-                )}
-              </p>
             </form>
 
             {/* Blocked state when NIM is not found in student roster */}
@@ -953,9 +885,32 @@ export const GuestSupportMessenger: React.FC = () => {
               );
             })()}
 
-            <p className="px-1 text-[11.5px] text-[var(--text-ink-3)] leading-relaxed text-center">
-              {t('auth.support.nimPrivacyNote')}
-            </p>
+          </div>
+        )}
+
+        {step === 'nim' && (
+          <div className="shrink-0 px-4 py-3 text-center text-[12px] text-[var(--text-ink-3)]">
+            <a
+              href="/privacy"
+              onClick={(e) => {
+                e.preventDefault();
+                openLegalNotice('privacy');
+              }}
+              className="underline-offset-2 hover:text-[var(--text-ink)] hover:underline"
+            >
+              {locale === 'id' ? 'Privasi' : 'Privacy'}
+            </a>
+            <span className="mx-1.5" aria-hidden="true">·</span>
+            <a
+              href="/cookies"
+              onClick={(e) => {
+                e.preventDefault();
+                openLegalNotice('cookies');
+              }}
+              className="underline-offset-2 hover:text-[var(--text-ink)] hover:underline"
+            >
+              {locale === 'id' ? 'Cookie' : 'Cookies'}
+            </a>
           </div>
         )}
 

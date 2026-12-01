@@ -22,7 +22,7 @@ test('admin sidebar, mobile nav, user menu, and course tabs match P1.4 spec', ()
     })),
     [
       { label: null, collapsible: false, items: ['Beranda'] },
-      { label: 'Operasional', collapsible: true, items: ['Dukungan', 'Pengguna', 'Penilaian'] },
+      { label: 'Operasional', collapsible: true, items: ['Dukungan', 'Pengguna', 'Mata kuliah'] },
       {
         label: 'Sistem',
         collapsible: true,

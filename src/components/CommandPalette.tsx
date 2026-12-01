@@ -73,7 +73,7 @@ export const CommandPalette: React.FC = () => {
             { id: 'nav-beranda', label: t('nav.item.beranda'), meta: t('palette.meta.adminHome'), onSelect: () => navigate({ view: 'beranda' }) },
             { id: 'nav-dukungan', label: t('nav.item.dukungan'), meta: t('palette.meta.support'), onSelect: () => navigate({ view: 'dukungan' }) },
             { id: 'nav-pengguna', label: t('nav.item.pengguna'), meta: t('palette.meta.users'), onSelect: () => navigate({ view: 'pengguna' }) },
-            { id: 'nav-penilaian', label: t('nav.item.penilaian'), meta: t('palette.meta.penilaian'), onSelect: () => navigate({ view: 'penilaian' }) },
+            { id: 'nav-admin-courses', label: t('nav.item.adminCourses'), meta: t('palette.meta.adminCourses'), onSelect: () => navigate({ view: 'admin_courses' }) },
             { id: 'nav-ai-providers', label: t('nav.item.aiProviders'), meta: t('palette.meta.aiProviders'), onSelect: () => navigate({ view: 'ai_providers' }) },
             { id: 'nav-audit', label: t('nav.item.audit'), meta: t('palette.meta.audit'), onSelect: () => navigate({ view: 'audit' }) },
             { id: 'nav-galat', label: t('nav.item.galat'), meta: t('palette.meta.errors'), onSelect: () => navigate({ view: 'galat' }) },

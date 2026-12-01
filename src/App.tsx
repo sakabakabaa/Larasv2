@@ -52,6 +52,7 @@ import { DesktopOnlyGate } from './components/workspace';
 import { LessonView } from './components/LessonView';
 import { TugasView } from './components/TugasView';
 import { PenilaianWorkspace } from './components/penilaian';
+import { AdminCoursesView } from './components/admin/AdminCoursesView';
 import { CourseFilesView } from './components/CourseFilesView';
 import { StudentPracticeView } from './components/StudentPracticeView';
 import { AnalyticsResearchView } from './components/AnalyticsResearchView';
@@ -506,7 +507,7 @@ const AppShell: React.FC = () => {
               />
             ))}
           {route.view === 'penilaian' &&
-            (role === 'dosen' || role === 'admin' ? (
+            (role === 'dosen' ? (
               <DesktopOnlyGate
                 name={t('workspace.desktopOnly.namePenilaian')}
                 backFallback={{ view: 'beranda' }}
@@ -579,6 +580,14 @@ const AppShell: React.FC = () => {
           {route.view === 'academic_calendar' &&
             (role === 'admin' ? (
               <AdminAcademicCalendarView />
+            ) : (
+              <div className="max-w-3xl mx-auto px-5 sm:px-8 pt-6">
+                <ForbiddenState onBack={() => navigate({ view: 'beranda' })} />
+              </div>
+            ))}
+          {route.view === 'admin_courses' &&
+            (role === 'admin' ? (
+              <AdminCoursesView />
             ) : (
               <div className="max-w-3xl mx-auto px-5 sm:px-8 pt-6">
                 <ForbiddenState onBack={() => navigate({ view: 'beranda' })} />

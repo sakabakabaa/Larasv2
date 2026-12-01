@@ -18,6 +18,7 @@ import { ThemeToggle } from './ThemeToggle';
 import { ErrorShake } from './motion';
 import { BackButton } from './ui/BackButton';
 import { openLegalNotice } from './LegalNoticePage';
+import { loadLoginPrefs, saveLoginPrefs } from '../shared/loginPrefs';
 
 interface LoginPageProps {
   initialResetToken?: string;
@@ -30,7 +31,10 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialResetToken }) => {
   const [mode, setMode] = useState<'login' | 'forgot' | 'reset'>(
     initialResetToken ? 'reset' : 'login'
   );
-  const [identifier, setIdentifier] = useState('');
+  const [initialPrefs] = useState(() => loadLoginPrefs());
+  const [identifier, setIdentifier] = useState(initialPrefs.identifier);
+  const [rememberMe, setRememberMe] = useState(initialPrefs.remember);
+  const [keepSignedIn, setKeepSignedIn] = useState(initialPrefs.keepSignedIn);
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [bootstrapPassword, setBootstrapPassword] = useState('');
@@ -80,7 +84,8 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialResetToken }) => {
     setError('');
     setSubmitting(true);
     try {
-      await login(identifier, password);
+      await login(identifier, password, { keepSignedIn });
+      saveLoginPrefs({ remember: rememberMe, keepSignedIn, identifier });
     } catch (err) {
       setError(err instanceof Error ? err.message : t('auth.login.errorFallback'));
     } finally {
@@ -148,10 +153,8 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialResetToken }) => {
       {/* Floating Minimal Top Utility Bar */}
       <header
         data-map-keep
-        className="relative z-10 w-full max-w-5xl mx-auto px-5 sm:px-8 pt-5 pb-2 flex items-center justify-between gap-4"
+        className="relative z-10 w-full max-w-5xl mx-auto px-5 sm:px-8 pt-5 pb-2 flex items-center justify-end gap-4"
       >
-        <LarasLogo variant="full" size="sm" showTagline={false} />
-
         <div className="flex items-center gap-2 shrink-0">
           <LanguageSwitcher variant="compact" />
           <ThemeToggle variant="icon" className="rounded-full min-w-[40px] min-h-[40px]" />
@@ -179,9 +182,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialResetToken }) => {
 
             {/* Centered Emblem & Heading */}
             <div className="flex flex-col items-center text-center space-y-3">
-              <div className="w-16 h-16 rounded-[20px] bg-[var(--bg-surface)] border border-[var(--border-subtle)] shadow-[var(--tile-shadow)] flex items-center justify-center">
-                <LarasLogo variant="icon" size="lg" />
-              </div>
+              <LarasLogo variant="full" size="lg" showTagline />
 
               <div className="space-y-1.5">
                 <h1
@@ -370,6 +371,27 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialResetToken }) => {
                   </div>
                 </div>
 
+                <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-1 text-[13px] text-[var(--text-ink-2)]">
+                  <label className="inline-flex items-center gap-2 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={rememberMe}
+                      onChange={(e) => setRememberMe(e.target.checked)}
+                      className="w-4 h-4 rounded accent-[var(--brand-action)]"
+                    />
+                    <span>{t('auth.login.rememberMe')}</span>
+                  </label>
+                  <label className="inline-flex items-center gap-2 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={keepSignedIn}
+                      onChange={(e) => setKeepSignedIn(e.target.checked)}
+                      className="w-4 h-4 rounded accent-[var(--brand-action)]"
+                    />
+                    <span>{t('auth.login.keepSignedIn')}</span>
+                  </label>
+                </div>
+
                 <button
                   type="submit"
                   disabled={submitting}
@@ -529,8 +551,6 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialResetToken }) => {
         className="relative z-10 py-5 px-5 text-center text-xs text-[var(--text-ink-3)] space-y-1"
       >
         <div>
-          <span>LARAS</span>
-          <span className="mx-1.5" aria-hidden="true">·</span>
           <span>laraslernen.com</span>
           <span className="mx-1.5" aria-hidden="true">·</span>
           <a

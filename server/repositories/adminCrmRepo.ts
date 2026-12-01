@@ -1,11 +1,14 @@
 import { and, count, desc, eq, gt, ilike, inArray, isNull, lt, or, sql } from 'drizzle-orm';
 import { getDb } from '../db/client.ts';
 import {
+  assignments,
   auditLogs,
+  courseSections,
   courses,
   enrollments,
   guestSupportThreads,
   sessions,
+  submissions,
   users,
 } from '../db/schema.ts';
 import * as aiSettingsRepo from './aiSettingsRepo.ts';
@@ -628,4 +631,105 @@ export async function getUser360(userId: string): Promise<User360DTO | null> {
     })),
     recentErrors,
   };
+}
+
+export interface AdminCourseRowDTO {
+  id: string;
+  code: string;
+  title: string;
+  semester: string;
+  lecturer: { id: string; name: string; email: string };
+  studentCount: number;
+  sections: Array<{ id: string; name: string; studentCount: number }>;
+  unassignedStudentCount: number;
+  enrollment: { mode: string; closesAt: string | null; codeSet: boolean };
+  assignmentCount: number;
+  toGradeCount: number;
+  lastActivityAt: string | null;
+  createdAt: string;
+}
+
+/**
+ * Oversight list of every course. Numbers only: no grades, no submission content, no enrollment
+ * code value. Admins reach a course's data by impersonating its lecturer.
+ */
+export async function listAdminCourses(): Promise<AdminCourseRowDTO[]> {
+  const db = getDb();
+  const [courseRows, sectionRows, enrollmentRows, assignmentRows, toGradeRows, lastSubmissionRows] = await Promise.all([
+    db
+      .select({
+        id: courses.id,
+        code: courses.code,
+        title: courses.title,
+        semester: courses.semester,
+        lecturerId: courses.lecturerId,
+        lecturerName: users.name,
+        lecturerEmail: users.email,
+        selfEnrollMode: courses.selfEnrollMode,
+        enrollCode: courses.enrollCode,
+        enrollClosesAt: courses.enrollClosesAt,
+        createdAt: courses.createdAt,
+        updatedAt: courses.updatedAt,
+      })
+      .from(courses)
+      .innerJoin(users, eq(courses.lecturerId, users.id))
+      .orderBy(courses.code),
+    db.select({ id: courseSections.id, courseId: courseSections.courseId, name: courseSections.name, sortOrder: courseSections.sortOrder }).from(courseSections),
+    db
+      .select({ courseId: enrollments.courseId, sectionId: enrollments.sectionId, n: count() })
+      .from(enrollments)
+      .where(eq(enrollments.status, 'active'))
+      .groupBy(enrollments.courseId, enrollments.sectionId),
+    db
+      .select({ courseId: assignments.courseId, n: count(), lastAt: sql<Date | null>`max(${assignments.updatedAt})` })
+      .from(assignments)
+      .groupBy(assignments.courseId),
+    db
+      .select({ courseId: submissions.courseId, n: count() })
+      .from(submissions)
+      .where(and(eq(submissions.status, 'submitted'), isNull(submissions.gradedAt)))
+      .groupBy(submissions.courseId),
+    db
+      .select({ courseId: submissions.courseId, lastAt: sql<Date | null>`max(${submissions.updatedAt})` })
+      .from(submissions)
+      .groupBy(submissions.courseId),
+  ]);
+
+  const toIso = (value: Date | string | null | undefined): string | null => {
+    if (!value) return null;
+    const d = value instanceof Date ? value : new Date(value);
+    return Number.isNaN(d.getTime()) ? null : d.toISOString();
+  };
+
+  return courseRows.map((c) => {
+    const secs = sectionRows.filter((s) => s.courseId === c.id).sort((a, b) => a.sortOrder - b.sortOrder);
+    const enr = enrollmentRows.filter((e) => e.courseId === c.id);
+    const studentCount = enr.reduce((sum, e) => sum + Number(e.n), 0);
+    const sections = secs.map((s) => ({
+      id: s.id,
+      name: s.name,
+      studentCount: enr.filter((e) => e.sectionId === s.id).reduce((sum, e) => sum + Number(e.n), 0),
+    }));
+    const unassigned = enr.filter((e) => !e.sectionId || !secs.some((s) => s.id === e.sectionId)).reduce((sum, e) => sum + Number(e.n), 0);
+    const assignment = assignmentRows.find((a) => a.courseId === c.id);
+    const lastSubmission = lastSubmissionRows.find((s) => s.courseId === c.id);
+    const stamps = [c.updatedAt, assignment?.lastAt, lastSubmission?.lastAt]
+      .map((v) => (v ? new Date(v as Date | string).getTime() : 0))
+      .filter((n) => n > 0);
+    return {
+      id: c.id,
+      code: c.code,
+      title: c.title,
+      semester: c.semester,
+      lecturer: { id: c.lecturerId, name: c.lecturerName, email: c.lecturerEmail },
+      studentCount,
+      sections,
+      unassignedStudentCount: unassigned,
+      enrollment: { mode: c.selfEnrollMode, closesAt: toIso(c.enrollClosesAt), codeSet: Boolean(c.enrollCode) },
+      assignmentCount: Number(assignment?.n ?? 0),
+      toGradeCount: Number(toGradeRows.find((s) => s.courseId === c.id)?.n ?? 0),
+      lastActivityAt: stamps.length ? new Date(Math.max(...stamps)).toISOString() : null,
+      createdAt: toIso(c.createdAt) ?? new Date(0).toISOString(),
+    };
+  });
 }

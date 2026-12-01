@@ -233,7 +233,7 @@ interface LMSContextValue {
   workspaceClaimed: boolean;
   sessionExpiresAt: string | null;
   role: UserRole;
-  login: (identifier: string, password: string) => Promise<void>;
+  login: (identifier: string, password: string, options?: { keepSignedIn?: boolean }) => Promise<void>;
   bootstrapWorkspace: (password: string, initialRole: UserRole) => Promise<void>;
   logout: () => Promise<void>;
   changePassword: (currentPassword: string, newPassword: string) => Promise<void>;
@@ -1505,10 +1505,10 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, [authUser, refreshSupportUnread]);
 
   const login = useCallback(
-    async (identifier: string, password: string) => {
+    async (identifier: string, password: string, options?: { keepSignedIn?: boolean }) => {
       const prevUserId = authUserIdRef.current;
       const data = unwrapResult(
-        await api.auth.login(identifier, password, generateRequestId())
+        await api.auth.login(identifier, password, generateRequestId(), options)
       );
       swrCache.clear();
       clearGuestSupportSessionStorage();

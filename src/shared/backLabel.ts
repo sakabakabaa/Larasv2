@@ -154,6 +154,9 @@ export function describeRouteForBack(
     case 'ai_providers':
       return t('nav.item.aiProviders');
 
+    case 'admin_courses':
+      return t('nav.item.adminCourses');
+
     case 'galat':
       return t('nav.item.galat');
 

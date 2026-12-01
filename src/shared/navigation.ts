@@ -78,6 +78,7 @@ export type ActiveRoute =
   | { view: 'admin_user'; userId: string }
   | { view: 'academic_calendar' }
   | { view: 'ai_providers' }
+  | { view: 'admin_courses' }
   | { view: 'galat'; errorId?: string; preset?: '24h' | 'ai' }
   | { view: 'pemberitahuan' }
   | { view: 'settings'; section?: SettingsSection }
@@ -124,6 +125,7 @@ export type SidebarItemId =
   | 'riset'
   | 'academic_calendar'
   | 'ai_providers'
+  | 'admin_courses'
   | 'galat'
   | 'settings';
 
@@ -248,7 +250,7 @@ export function getSidebarSections(
         items: [
           { id: 'dukungan', label: 'Dukungan', labelKey: 'nav.item.dukungan', route: { view: 'dukungan' }, badgeKey: 'dukungan' },
           { id: 'pengguna', label: 'Pengguna', labelKey: 'nav.item.pengguna', route: { view: 'pengguna' } },
-          { id: 'penilaian', label: 'Penilaian', labelKey: 'nav.item.penilaian', route: { view: 'penilaian' } },
+          { id: 'admin_courses', label: 'Mata kuliah', labelKey: 'nav.item.adminCourses', route: { view: 'admin_courses' } },
         ],
       },
       {
@@ -553,6 +555,7 @@ export function resolveRouteRedirect(
     case 'admin_user':
     case 'academic_calendar':
     case 'ai_providers':
+    case 'admin_courses':
     case 'audit':
       if (role === 'admin') {
         return { route: input, openAssistantPanel: false };
@@ -749,8 +752,12 @@ export function resolveRouteRedirect(
       return { route: input, openAssistantPanel: false };
 
     case 'penilaian':
-      if (role === 'dosen' || role === 'admin') {
+      if (role === 'dosen') {
         return { route: input, openAssistantPanel: false };
+      }
+      if (role === 'admin') {
+        // Admins have no courses of their own; the Courses list replaces this page for them.
+        return { route: { view: 'admin_courses' }, openAssistantPanel: false, redirectedFrom: 'penilaian' };
       }
       return {
         route: { view: 'tugas', tab: 'nilai', ...(input.courseId ? { courseId: input.courseId } : {}) },
@@ -842,6 +849,9 @@ export function resolvePathDeepLink(
     }
     if (sub === 'academic-calendar' || sub === 'academic_calendar' || sub === 'kalender-akademik') {
       return resolveRouteRedirect({ view: 'academic_calendar' }, role);
+    }
+    if (sub === 'courses' || sub === 'mata-kuliah') {
+      return resolveRouteRedirect({ view: 'admin_courses' }, role);
     }
     if (sub === 'ai-providers' || sub === 'ai_providers') {
       return resolveRouteRedirect({ view: 'ai_providers' }, role);

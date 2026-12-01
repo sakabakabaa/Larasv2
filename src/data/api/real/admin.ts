@@ -9,6 +9,7 @@ import {
   AdminSupportSummaryDTO,
   AdminTicketDetailDTO,
   AdminTicketsListResponse,
+  AdminCourseRowDTO,
   AdminUsersDirectoryResponse,
   ErrorEventDTO,
   InternalNoteDTO,
@@ -149,6 +150,9 @@ export function createRealAdminApi(): AdminApi {
       const qs = buildAdminUsersQuery(params);
       const url = qs ? `/api/admin/users?${qs}` : '/api/admin/users';
       return safeApiCall(() => rawApiRequest<AdminUsersDirectoryResponse>(url));
+    },
+    listCourses() {
+      return safeApiCall(() => rawApiRequest<{ courses: AdminCourseRowDTO[] }>('/api/admin/courses'));
     },
     getUser360(userId) {
       return safeApiCall(() =>

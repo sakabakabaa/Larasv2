@@ -150,6 +150,10 @@ export const BreadcrumbBar: React.FC = () => {
         list.push({ label: t('nav.item.aiProviders') });
         break;
 
+      case 'admin_courses':
+        list.push({ label: t('nav.item.adminCourses') });
+        break;
+
       case 'galat':
         if (route.errorId) {
           list.push({

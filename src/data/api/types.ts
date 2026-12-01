@@ -814,6 +814,22 @@ export interface AdminUsersDirectoryParams {
   pageSize?: number;
 }
 
+export interface AdminCourseRowDTO {
+  id: string;
+  code: string;
+  title: string;
+  semester: string;
+  lecturer: { id: string; name: string; email: string };
+  studentCount: number;
+  sections: Array<{ id: string; name: string; studentCount: number }>;
+  unassignedStudentCount: number;
+  enrollment: { mode: string; closesAt: string | null; codeSet: boolean };
+  assignmentCount: number;
+  toGradeCount: number;
+  lastActivityAt: string | null;
+  createdAt: string;
+}
+
 export interface AdminUsersDirectoryResponse {
   users: AdminUserDirectoryRowDTO[];
   total: number;
@@ -1128,6 +1144,7 @@ export interface AdminApi {
     params?: AdminUsersDirectoryParams
   ): Promise<Result<AdminUsersDirectoryResponse>>;
   getUser360(userId: string): Promise<Result<User360DTO>>;
+  listCourses(): Promise<Result<{ courses: AdminCourseRowDTO[] }>>;
   listTickets(params?: AdminTicketsListParams): Promise<Result<AdminTicketsListResponse>>;
   getTicketDetail(ref: string): Promise<Result<{ ticket: AdminTicketDetailDTO }>>;
   updateTicket(
@@ -1200,7 +1217,8 @@ export interface AuthApi {
   login(
     identifier: string,
     password: string,
-    requestId: string
+    requestId: string,
+    options?: { keepSignedIn?: boolean }
   ): Promise<Result<{ token: string; sessionExpiresAt: string; user: AuthUser }>>;
   logout(requestId: string): Promise<Result<{ ok: boolean }>>;
   forgotPassword(

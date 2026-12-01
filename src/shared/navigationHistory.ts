@@ -148,6 +148,9 @@ export function routeToPath(route: ActiveRoute): string {
     case 'ai_providers':
       return '/admin/ai-providers';
 
+    case 'admin_courses':
+      return '/admin/courses';
+
     case 'galat': {
       const base = route.errorId
         ? `/admin/galat/${encodeURIComponent(route.errorId)}`
@@ -191,6 +194,7 @@ export function isSameRoute(a: ActiveRoute, b: ActiveRoute): boolean {
     case 'pengguna':
     case 'academic_calendar':
     case 'ai_providers':
+    case 'admin_courses':
     case 'help':
     case 'audit':
       return true;
