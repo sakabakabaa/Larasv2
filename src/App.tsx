@@ -67,6 +67,7 @@ import { CommandPalette } from './components/CommandPalette';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { ToastContainer } from './components/Toast';
 import { DevThemePage } from './components/DevThemePage';
+import { ControlsLab } from './components/ui/controls/ControlsLab';
 import { AssistantDrawer } from './components/AssistantDrawer';
 import { UserMenu } from './components/UserMenu';
 import { ProfilePictureEditorModal } from './components/profile/ProfilePictureEditorModal';
@@ -160,6 +161,25 @@ const AppShell: React.FC = () => {
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
+
+  // Dev-only ControlsLab preview route (/ui-lab)
+  if (
+    import.meta.env.DEV &&
+    typeof window !== 'undefined' &&
+    window.location.pathname.replace(/\/+$/, '') === '/ui-lab'
+  ) {
+    return (
+      <>
+        <ControlsLab
+          onClose={() => {
+            window.history.pushState(window.history.state, '', '/');
+            window.location.reload();
+          }}
+        />
+        <ToastContainer />
+      </>
+    );
+  }
 
   // Public 24h credential revert landing (accessible signed in or signed out)
   if (revertCredentialToken) {
