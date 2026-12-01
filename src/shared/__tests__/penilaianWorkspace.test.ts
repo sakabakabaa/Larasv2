@@ -99,6 +99,13 @@ function makeRow(
     configuredWeightPct: 100,
     missingCount: 0,
     hasHiddenGraded: false,
+    // Fixture: both versions equal the official final (no zero-fill modelled).
+    finalPercentageSkip: finalPercentage,
+    letterGradeSkip: finalPercentage !== null ? (finalPercentage >= 92 ? 'A' : finalPercentage >= 60 ? 'C' : 'D') : null,
+    mutuSkip: finalPercentage !== null ? (finalPercentage >= 92 ? 4 : finalPercentage >= 60 ? 2 : 1) : null,
+    finalPercentageZero: finalPercentage,
+    letterGradeZero: finalPercentage !== null ? (finalPercentage >= 92 ? 'A' : finalPercentage >= 60 ? 'C' : 'D') : null,
+    mutuZero: finalPercentage !== null ? (finalPercentage >= 92 ? 4 : finalPercentage >= 60 ? 2 : 1) : null,
   };
 }
 

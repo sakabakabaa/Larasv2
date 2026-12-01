@@ -297,6 +297,7 @@ export const courses = pgTable(
     subCpmkOutcomes: jsonb('sub_cpmk_outcomes').notNull().default([]),
     sections: jsonb('sections').notNull(),
     assessmentComponents: jsonb('assessment_components').notNull().default([]),
+    emptyCellMode: text('empty_cell_mode', { enum: ['skip', 'zero'] }).notNull().default('skip'),
     courseDetails: jsonb('course_details').notNull().default({}),
     studentAILimits: jsonb('student_ai_limits').notNull(),
     ...timestamps,
@@ -304,6 +305,7 @@ export const courses = pgTable(
   (table) => [
     index('courses_lecturer_id_idx').on(table.lecturerId),
     index('courses_term_id_idx').on(table.termId),
+    check('courses_empty_cell_mode_check', sql`${table.emptyCellMode} IN ('skip', 'zero')`),
   ]
 );
 

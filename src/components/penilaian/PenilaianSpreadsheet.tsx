@@ -49,6 +49,7 @@ import {
   computeEffectiveFinalGrade,
   computeGroupSubtotalPct,
   computeRowWindow,
+  isEmptyCountedCell,
   DEFAULT_LAYOUT_PREFS,
   GROUP_SUMMARY_COL_WIDTH,
   loadLayoutPrefs,
@@ -67,13 +68,15 @@ import {
   type StudentGradeStatus,
 } from '../../shared/penilaianWorkspace';
 import { useT } from '../../i18n';
-
-export type PenilaianSortKey =
-  | 'name_asc'
-  | 'name_desc'
-  | 'final_desc'
-  | 'final_asc'
-  | 'nim_asc';
+import {
+  compareRowsByColumn,
+  matchesColumnFilter,
+  type ColumnFilterValue,
+  type ColumnSort,
+  type ColumnSortContext,
+} from '../../shared/penilaianColumnSort';
+import type { SectionSelection } from '../../shared/penilaianSort';
+import { HeaderSortMenu, MenuItem, MenuSection } from './HeaderSortMenu';
 
 export interface PenilaianSpreadsheetHandle {
   /** True when an inline cell editor or internal popover/menu is open. */
@@ -107,7 +110,18 @@ export interface PenilaianSpreadsheetProps {
   onRequestClearColumn: (col: ResolvedGradebookColumn) => void;
   onRequestDeleteColumn: (col: ResolvedGradebookColumn) => void;
   onOpenAssignment: (assignmentId: string) => void;
+  /** Class scope shared with the ClassScopeControl (one source of truth in the workspace). */
+  sectionSelection: SectionSelection;
+  onSectionChange: (next: SectionSelection) => void;
+  sectionCounts: { total: number; unassigned: number; bySectionId: Record<string, number> };
+  /** Course rule for empty cells in the final grade. Changing it goes through the workspace confirm dialog. */
+  emptyCellMode: 'skip' | 'zero';
+  onEmptyCellModeChange?: (next: 'skip' | 'zero') => void;
+  /** Column ids where an empty, counted cell is zero-filled in the zero version (from the ledger). */
+  zeroFillColumnIds: readonly string[];
 }
+
+const formatFinalPct = (value: number | null): string => (value === null ? '-' : value.toFixed(1));
 
 const STATUS_BADGE_CLASSES: Record<StudentGradeStatus, string> = {
   published:
@@ -121,6 +135,7 @@ const STATUS_BADGE_CLASSES: Record<StudentGradeStatus, string> = {
 };
 
 const RESULT_TOTAL_WIDTH = RESULT_FINAL_WIDTH + RESULT_GRADE_WIDTH + RESULT_STATUS_WIDTH;
+const KELAS_COL_W = 96;
 
 export const PenilaianSpreadsheet = forwardRef<
   PenilaianSpreadsheetHandle,
@@ -145,6 +160,12 @@ export const PenilaianSpreadsheet = forwardRef<
     onRequestClearColumn,
     onRequestDeleteColumn,
     onOpenAssignment,
+    sectionSelection,
+    onSectionChange,
+    sectionCounts,
+    emptyCellMode,
+    onEmptyCellModeChange,
+    zeroFillColumnIds,
   },
   ref
 ) {
@@ -173,7 +194,9 @@ export const PenilaianSpreadsheet = forwardRef<
   // Toolbar filters
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<PenilaianStatusFilter>('all');
-  const [sortBy, setSortBy] = useState<PenilaianSortKey>('name_asc');
+  // Column header sort (key: name | nim | kelas | final | status | col:<id>) and per-score-column filters
+  const [sort, setSort] = useState<ColumnSort>({ key: 'name', dir: 'asc' });
+  const [columnFilters, setColumnFilters] = useState<Record<string, ColumnFilterValue>>({});
   const [onlyNeedsGradingCols, setOnlyNeedsGradingCols] = useState(false);
   const [columnsPopoverOpen, setColumnsPopoverOpen] = useState(false);
   const [jumpQuery, setJumpQuery] = useState('');
@@ -183,6 +206,8 @@ export const PenilaianSpreadsheet = forwardRef<
   // Header menu & column drag-reorder state
   const [openHeaderMenuColId, setOpenHeaderMenuColId] = useState<string | null>(null);
   const [openSummaryMenu, setOpenSummaryMenu] = useState(false);
+  // Excel-style sort/filter menu on a header. One at a time. Key: student | kelas | final | grade | status | col:<id>
+  const [openSortMenu, setOpenSortMenu] = useState<string | null>(null);
   const [dragColId, setDragColId] = useState<string | null>(null);
 
   // Active grid focus & inline editing state
@@ -242,12 +267,51 @@ export const PenilaianSpreadsheet = forwardRef<
         setColumnsPopoverOpen(false);
         setOpenHeaderMenuColId(null);
         setOpenSummaryMenu(false);
+        setOpenSortMenu(null);
         setJumpOpen(false);
       }
     };
     document.addEventListener('mousedown', handleDocClick);
     return () => document.removeEventListener('mousedown', handleDocClick);
   }, []);
+
+  // Keep one menu open at a time: any other popover opening closes the header sort menu
+  useEffect(() => {
+    if (openSortMenu && (columnsPopoverOpen || openHeaderMenuColId || openSummaryMenu || jumpOpen)) {
+      setOpenSortMenu(null);
+    }
+  }, [openSortMenu, columnsPopoverOpen, openHeaderMenuColId, openSummaryMenu, jumpOpen]);
+
+  const setSortMenu = useCallback((key: string, open: boolean) => {
+    if (!open) {
+      setOpenSortMenu((prev) => (prev === key ? null : prev));
+      return;
+    }
+    setColumnsPopoverOpen(false);
+    setOpenHeaderMenuColId(null);
+    setOpenSummaryMenu(false);
+    setJumpOpen(false);
+    setOpenSortMenu(key);
+  }, []);
+
+  // Apply a sort from a header menu and close that menu
+  const pickSort = useCallback((key: string, dir: 'asc' | 'desc') => {
+    setSort({ key, dir });
+    setOpenSortMenu(null);
+  }, []);
+
+  const setColumnFilter = useCallback((colId: string, value: ColumnFilterValue | null) => {
+    setColumnFilters((prev) => {
+      const next = { ...prev };
+      if (value === null) delete next[colId];
+      else next[colId] = value;
+      return next;
+    });
+    setOpenSortMenu(null);
+  }, []);
+
+  const sortDirFor = (key: string): 'asc' | 'desc' | null => (sort.key === key ? sort.dir : null);
+  const isSortActive = (key: string, dir: 'asc' | 'desc') => sort.key === key && sort.dir === dir;
 
   const sectionNameMap = useMemo(() => {
     const map = new Map<string, string>();
@@ -299,9 +363,24 @@ export const PenilaianSpreadsheet = forwardRef<
     });
   }, [displayColumns, prefs.widths]);
 
+  // Group-summary display columns: their source columns drive the subtotal sort
+  const groupSourcesById = useMemo(() => {
+    const map = new Map<string, ResolvedGradebookColumn[]>();
+    for (const dc of displayColumns) {
+      if (dc.isGroupSummary) map.set(dc.id, dc.sourceColumns);
+    }
+    return map;
+  }, [displayColumns]);
+
+  const sortContext = useMemo<ColumnSortContext>(
+    () => ({ sectionNameMap, groupSourcesById }),
+    [sectionNameMap, groupSourcesById]
+  );
+
   // 2. Filtered & sorted rows
   const processedRows = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
+    const filterEntries = Object.entries(columnFilters) as [string, ColumnFilterValue][];
     const list = rows
       .map((row) => {
         const override = overridesByStudentId.get(row.student.id) ?? null;
@@ -315,46 +394,45 @@ export const PenilaianSpreadsheet = forwardRef<
           const hay = `${row.student.name} ${row.student.nim} ${row.student.email}`.toLowerCase();
           if (!hay.includes(q)) return false;
         }
+        for (const [colId, filter] of filterEntries) {
+          if (!matchesColumnFilter(row.cellsByColumnId[colId], filter)) return false;
+        }
         return true;
       });
 
-    list.sort((a, b) => {
-      switch (sortBy) {
-        case 'name_asc':
-          return a.row.student.name.localeCompare(b.row.student.name, 'id', {
-            sensitivity: 'base',
-          });
-        case 'name_desc':
-          return b.row.student.name.localeCompare(a.row.student.name, 'id', {
-            sensitivity: 'base',
-          });
-        case 'nim_asc':
-          return (a.row.student.nim || 'zzzz').localeCompare(b.row.student.nim || 'zzzz', undefined, {
-            numeric: true,
-          });
-        case 'final_desc': {
-          const fa = a.effective.finalPercentage ?? -1;
-          const fb = b.effective.finalPercentage ?? -1;
-          if (fb !== fa) return fb - fa;
-          return a.row.student.name.localeCompare(b.row.student.name);
-        }
-        case 'final_asc': {
-          const fa = a.effective.finalPercentage ?? 999;
-          const fb = b.effective.finalPercentage ?? 999;
-          if (fa !== fb) return fa - fb;
-          return a.row.student.name.localeCompare(b.row.student.name);
-        }
-      }
-    });
+    list.sort((a, b) => compareRowsByColumn(a, b, sort, sortContext));
 
     return list;
-  }, [rows, columns, overridesByStudentId, searchQuery, statusFilter, sortBy]);
+  }, [rows, columns, overridesByStudentId, searchQuery, statusFilter, columnFilters, sort, sortContext]);
 
   // 3. 2D Virtualization windows
   const rowHeight = prefs.density === 'compact' ? ROW_HEIGHT_COMPACT : ROW_HEIGHT_COMFORTABLE;
+
+  const hasEmptyCountedCells = useMemo(
+    () =>
+      rows.some((row) =>
+        displayColumns.some(
+          (dc) =>
+            !!dc.column && isEmptyCountedCell(row.cellsByColumnId[dc.column.id], dc.column.id, zeroFillColumnIds)
+        )
+      ),
+    [rows, displayColumns, zeroFillColumnIds]
+  );
+
+  const emptyZeroMarker =
+    emptyCellMode === 'zero' ? (
+      <span
+        title={t('penilaian.emptyMode.finalMarkerTitle')}
+        className="ml-1 font-mono text-[10px] font-medium text-[var(--text-ink-3)]"
+      >
+        (0)
+      </span>
+    ) : null;
   const studentColWidth = clampColumnWidth(prefs.studentWidth, true);
+  // Whole sticky-left block: Student cell + Kelas cell
+  const frozenWidth = studentColWidth + KELAS_COL_W;
   const pinnedRightWidth = prefs.rightPinned ? RESULT_TOTAL_WIDTH : 0;
-  const middleViewportWidth = Math.max(200, viewportSize.width - studentColWidth - pinnedRightWidth);
+  const middleViewportWidth = Math.max(200, viewportSize.width - frozenWidth - pinnedRightWidth);
 
   const rowWindow = useMemo(
     () =>
@@ -379,7 +457,7 @@ export const PenilaianSpreadsheet = forwardRef<
     [scrollPos.left, middleViewportWidth, displayColWidths]
   );
 
-  const totalTableWidth = studentColWidth + colWindow.totalWidthPx + RESULT_TOTAL_WIDTH;
+  const totalTableWidth = frozenWidth + colWindow.totalWidthPx + RESULT_TOTAL_WIDTH;
   const maxScrollLeft = Math.max(0, totalTableWidth - viewportSize.width);
   const canScrollLeft = scrollPos.left > 4;
   const canScrollRight = maxScrollLeft > 4 && scrollPos.left < maxScrollLeft - 4;
@@ -790,7 +868,8 @@ export const PenilaianSpreadsheet = forwardRef<
         (target.tagName === 'INPUT' ||
           target.tagName === 'TEXTAREA' ||
           target.tagName === 'SELECT' ||
-          target.isContentEditable)
+          target.isContentEditable ||
+          target.closest('[data-penilaian-popover]'))
       ) {
         return;
       }
@@ -818,13 +897,15 @@ export const PenilaianSpreadsheet = forwardRef<
             columnsPopoverOpen ||
             openHeaderMenuColId ||
             openSummaryMenu ||
+            openSortMenu ||
             jumpOpen
         ),
       closeActivePopover: () => {
-        if (columnsPopoverOpen || openHeaderMenuColId || openSummaryMenu || jumpOpen) {
+        if (columnsPopoverOpen || openHeaderMenuColId || openSummaryMenu || openSortMenu || jumpOpen) {
           setColumnsPopoverOpen(false);
           setOpenHeaderMenuColId(null);
           setOpenSummaryMenu(false);
+          setOpenSortMenu(null);
           setJumpOpen(false);
           return true;
         }
@@ -851,6 +932,7 @@ export const PenilaianSpreadsheet = forwardRef<
       columnsPopoverOpen,
       openHeaderMenuColId,
       openSummaryMenu,
+      openSortMenu,
       jumpOpen,
       focusedCell,
       processedRows.length,
@@ -901,7 +983,18 @@ export const PenilaianSpreadsheet = forwardRef<
     { id: 'published', label: t('penilaian.toolbar.statusPublished') },
   ];
 
-  const hasFilters = Boolean(searchQuery.trim()) || statusFilter !== 'all';
+  const hasFilters =
+    Boolean(searchQuery.trim()) ||
+    statusFilter !== 'all' ||
+    Object.keys(columnFilters).length > 0 ||
+    sectionSelection !== 'all';
+
+  const clearAllFilters = () => {
+    setSearchQuery('');
+    setStatusFilter('all');
+    setColumnFilters({});
+    onSectionChange('all');
+  };
 
   return (
     <div
@@ -933,6 +1026,16 @@ export const PenilaianSpreadsheet = forwardRef<
               />
             </div>
 
+            {hasFilters && (
+              <button
+                type="button"
+                onClick={clearAllFilters}
+                className="px-2 py-1.5 rounded-lg text-xs font-medium text-[var(--brand-text)] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-action)]"
+              >
+                {t('penilaian.state.clearFilters')}
+              </button>
+            )}
+
             <div className="flex flex-wrap items-center gap-1" role="group" aria-label={t('penilaian.grid.colStatus')}>
               {statusChips.map((chip) => {
                 const active = statusFilter === chip.id;
@@ -956,22 +1059,44 @@ export const PenilaianSpreadsheet = forwardRef<
 
           {/* Right controls: Sort, Density, Jump to column, Columns popover */}
           <div className="flex flex-wrap items-center gap-2">
-            {/* Sort */}
-            <label className="inline-flex items-center gap-1.5 text-xs text-[var(--text-ink-3)]">
-              <span className="hidden xl:inline">{t('penilaian.toolbar.sortLabel')}:</span>
-              <select
-                aria-label={t('penilaian.toolbar.sortLabel')}
-                value={sortBy}
-                onChange={(e) => setSortBy(e.target.value as PenilaianSortKey)}
-                className="px-2.5 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-xs font-medium text-[var(--text-ink)] focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]"
+            {/* Empty cells rule (lecturer): skipped or counted as 0 in the final grade */}
+            <div
+              className="inline-flex items-center gap-1.5"
+              title={isGradesLocked ? t('penilaian.emptyMode.disabledLocked') : undefined}
+            >
+              <span className="text-[11px] font-medium text-[var(--text-ink-3)] whitespace-nowrap">
+                {t('penilaian.emptyMode.label')}
+              </span>
+              <div
+                role="group"
+                aria-label={t('penilaian.emptyMode.label')}
+                className="inline-flex rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] p-0.5"
               >
-                <option value="name_asc">{t('penilaian.toolbar.sortNameAsc')}</option>
-                <option value="name_desc">{t('penilaian.toolbar.sortNameDesc')}</option>
-                <option value="final_desc">{t('penilaian.toolbar.sortFinalDesc')}</option>
-                <option value="final_asc">{t('penilaian.toolbar.sortFinalAsc')}</option>
-                <option value="nim_asc">{t('penilaian.toolbar.sortNim')}</option>
-              </select>
-            </label>
+                {(['skip', 'zero'] as const).map((mode) => {
+                  const active = emptyCellMode === mode;
+                  const disabled = !onEmptyCellModeChange || isGradesLocked;
+                  return (
+                    <button
+                      key={mode}
+                      type="button"
+                      aria-pressed={active}
+                      disabled={disabled}
+                      title={mode === 'skip' ? t('penilaian.emptyMode.hintSkip') : t('penilaian.emptyMode.hintZero')}
+                      onClick={() => {
+                        if (!active) onEmptyCellModeChange?.(mode);
+                      }}
+                      className={`px-2 py-1 rounded-md text-[11px] font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${
+                        active
+                          ? 'bg-[var(--bg-surface)] text-[var(--text-ink)] shadow-xs'
+                          : 'text-[var(--text-ink-3)] hover:text-[var(--text-ink)]'
+                      }`}
+                    >
+                      {mode === 'skip' ? t('penilaian.emptyMode.skip') : t('penilaian.emptyMode.zero')}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
 
             {/* Density toggle */}
             <div className="inline-flex rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] p-0.5">
@@ -1209,7 +1334,7 @@ export const PenilaianSpreadsheet = forwardRef<
             onClick={() => scrollByStep(-1)}
             aria-label={t('penilaian.grid.scrollLeft')}
             title={t('penilaian.grid.scrollLeft')}
-            style={{ left: `${studentColWidth + 8}px` }}
+            style={{ left: `${frozenWidth + 8}px` }}
             className="absolute top-14 z-30 w-7 h-7 rounded-full border border-[var(--border-strong)] bg-[var(--bg-surface)]/95 shadow-md flex items-center justify-center text-[var(--text-ink)] hover:border-[var(--brand-action)] hover:text-[var(--brand-text)] transition-colors"
           >
             <ChevronLeft className="w-4 h-4" />
@@ -1246,7 +1371,7 @@ export const PenilaianSpreadsheet = forwardRef<
           tabIndex={-1}
           role="grid"
           aria-rowcount={processedRows.length + 1}
-          aria-colcount={displayColumns.length + 4}
+          aria-colcount={displayColumns.length + 5}
           aria-label={t('penilaian.grid.caption', { course: `${course.code} ${course.title}` })}
           className={
             isExpanded
@@ -1272,7 +1397,7 @@ export const PenilaianSpreadsheet = forwardRef<
                 <div className="flex items-stretch h-7 border-b border-[var(--border-subtle)] bg-[var(--bg-surface-2)]/70 text-[10.5px] font-semibold uppercase tracking-wider text-[var(--text-ink-3)]">
                   {/* Frozen Left Corner */}
                   <div
-                    style={{ width: `${studentColWidth}px` }}
+                    style={{ width: `${frozenWidth}px` }}
                     className={`sticky left-0 z-30 shrink-0 px-3 flex items-center bg-[var(--bg-surface-2)] border-r border-[var(--border-subtle)] ${
                       canScrollLeft ? 'shadow-[4px_0_10px_-4px_rgba(0,0,0,0.18)]' : ''
                     }`}
@@ -1340,7 +1465,10 @@ export const PenilaianSpreadsheet = forwardRef<
                         : ''
                     }`}
                   >
-                    <span>{t('penilaian.grid.colFinal')}</span>
+                    <span>
+                      {t('penilaian.grid.colFinal')}
+                      {emptyZeroMarker}
+                    </span>
                     <div className="relative" data-penilaian-popover>
                       <button
                         type="button"
@@ -1400,37 +1528,141 @@ export const PenilaianSpreadsheet = forwardRef<
 
               {/* Row 2: Column Headers */}
               <div className="flex items-stretch h-16 bg-[var(--bg-surface)]">
-                {/* Frozen Left Student Header */}
+                {/* Frozen Left Block: Student + Kelas headers (one sticky block) */}
                 <div
-                  role="columnheader"
-                  tabIndex={0}
-                  onKeyDown={(e) => {
-                    if (e.altKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
-                      e.preventDefault();
-                      const delta = e.key === 'ArrowLeft' ? -8 : 8;
-                      updatePrefs((p) => ({
-                        ...p,
-                        studentWidth: clampColumnWidth(p.studentWidth + delta, true),
-                      }));
-                    }
-                  }}
-                  style={{ width: `${studentColWidth}px` }}
-                  className={`sticky left-0 z-30 shrink-0 px-3 py-2 flex items-center justify-between bg-[var(--bg-surface)] border-r border-[var(--border-subtle)] relative ${
+                  style={{ width: `${frozenWidth}px` }}
+                  className={`sticky left-0 z-30 shrink-0 flex items-stretch bg-[var(--bg-surface)] ${
                     canScrollLeft ? 'shadow-[4px_0_10px_-4px_rgba(0,0,0,0.18)]' : ''
                   }`}
                 >
-                  <span className="text-xs font-semibold text-[var(--text-ink)]">
-                    {t('penilaian.grid.colStudent')}
-                  </span>
                   <div
-                    data-resize-handle
-                    onMouseDown={(e) =>
-                      startColumnResize(e, '__student__', true, studentColWidth)
-                    }
-                    onDoubleClick={() => autoFitColumn('__student__', true)}
-                    title={t('penilaian.colMenu.resetWidths')}
-                    className="absolute top-0 right-0 bottom-0 w-1.5 cursor-col-resize hover:bg-[var(--brand-action)]/45 transition-colors"
-                  />
+                    role="columnheader"
+                    tabIndex={0}
+                    onKeyDown={(e) => {
+                      if (e.altKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+                        e.preventDefault();
+                        const delta = e.key === 'ArrowLeft' ? -8 : 8;
+                        updatePrefs((p) => ({
+                          ...p,
+                          studentWidth: clampColumnWidth(p.studentWidth + delta, true),
+                        }));
+                      }
+                    }}
+                    style={{ width: `${studentColWidth}px` }}
+                    className="shrink-0 px-3 py-2 flex items-center justify-between bg-[var(--bg-surface)] border-r border-[var(--border-subtle)] relative"
+                  >
+                    <span className="text-xs font-semibold text-[var(--text-ink)] truncate min-w-0">
+                      {t('penilaian.grid.colStudent')}
+                    </span>
+                    <div className="mr-1.5">
+                      <HeaderSortMenu
+                        label={t('penilaian.grid.colStudent')}
+                        open={openSortMenu === 'student'}
+                        onOpenChange={(o) => setSortMenu('student', o)}
+                        sortDir={sort.key === 'name' || sort.key === 'nim' ? sort.dir : null}
+                        filterActive={searchQuery.trim() !== ''}
+                        align="left"
+                      >
+                        <MenuSection title={t('penilaian.colSort.sortHeading')}>
+                          <MenuItem active={isSortActive('name', 'asc')} onClick={() => pickSort('name', 'asc')}>
+                            {t('penilaian.colSort.nameAsc')}
+                          </MenuItem>
+                          <MenuItem active={isSortActive('name', 'desc')} onClick={() => pickSort('name', 'desc')}>
+                            {t('penilaian.colSort.nameDesc')}
+                          </MenuItem>
+                          <MenuItem active={isSortActive('nim', 'asc')} onClick={() => pickSort('nim', 'asc')}>
+                            {t('penilaian.colSort.nimAsc')}
+                          </MenuItem>
+                          <MenuItem active={isSortActive('nim', 'desc')} onClick={() => pickSort('nim', 'desc')}>
+                            {t('penilaian.colSort.nimDesc')}
+                          </MenuItem>
+                        </MenuSection>
+                        <MenuSection title={t('penilaian.colSort.filterHeading')}>
+                          <div className="px-3 pt-1 pb-2">
+                            <input
+                              type="search"
+                              value={searchQuery}
+                              onChange={(e) => setSearchQuery(e.target.value)}
+                              placeholder={t('penilaian.colSort.searchStudent')}
+                              aria-label={t('penilaian.colSort.searchStudent')}
+                              className="w-full px-2.5 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-xs text-[var(--text-ink)] placeholder:text-[var(--text-ink-3)] focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]"
+                            />
+                          </div>
+                        </MenuSection>
+                      </HeaderSortMenu>
+                    </div>
+                    <div
+                      data-resize-handle
+                      onMouseDown={(e) =>
+                        startColumnResize(e, '__student__', true, studentColWidth)
+                      }
+                      onDoubleClick={() => autoFitColumn('__student__', true)}
+                      title={t('penilaian.colMenu.resetWidths')}
+                      className="absolute top-0 right-0 bottom-0 w-1.5 cursor-col-resize hover:bg-[var(--brand-action)]/45 transition-colors"
+                    />
+                  </div>
+                  <div
+                    role="columnheader"
+                    style={{ width: `${KELAS_COL_W}px` }}
+                    className="shrink-0 px-2 py-2 flex items-center gap-1 bg-[var(--bg-surface)] border-r border-[var(--border-subtle)]"
+                  >
+                    <span className="flex-1 min-w-0 text-xs font-semibold text-[var(--text-ink)] truncate">
+                      {t('penilaian.grid.colClass')}
+                    </span>
+                    <HeaderSortMenu
+                      label={t('penilaian.grid.colClass')}
+                      open={openSortMenu === 'kelas'}
+                      onOpenChange={(o) => setSortMenu('kelas', o)}
+                      sortDir={sortDirFor('kelas')}
+                      filterActive={sectionSelection !== 'all'}
+                    >
+                      <MenuSection title={t('penilaian.colSort.sortHeading')}>
+                        <MenuItem active={isSortActive('kelas', 'asc')} onClick={() => pickSort('kelas', 'asc')}>
+                          {t('penilaian.colSort.classAsc')}
+                        </MenuItem>
+                        <MenuItem active={isSortActive('kelas', 'desc')} onClick={() => pickSort('kelas', 'desc')}>
+                          {t('penilaian.colSort.classDesc')}
+                        </MenuItem>
+                      </MenuSection>
+                      <MenuSection title={t('penilaian.colSort.classHeading')}>
+                        <MenuItem
+                          active={sectionSelection === 'all'}
+                          onClick={() => {
+                            onSectionChange('all');
+                            setOpenSortMenu(null);
+                          }}
+                          trailing={sectionCounts.total}
+                        >
+                          {t('penilaian.classAll')}
+                        </MenuItem>
+                        {sections.map((sec) => (
+                          <MenuItem
+                            key={sec.id}
+                            active={sectionSelection === sec.id}
+                            onClick={() => {
+                              onSectionChange(sec.id);
+                              setOpenSortMenu(null);
+                            }}
+                            trailing={sectionCounts.bySectionId[sec.id] ?? 0}
+                          >
+                            {sec.name}
+                          </MenuItem>
+                        ))}
+                        {sectionCounts.unassigned > 0 && (
+                          <MenuItem
+                            active={sectionSelection === 'unassigned'}
+                            onClick={() => {
+                              onSectionChange('unassigned');
+                              setOpenSortMenu(null);
+                            }}
+                            trailing={sectionCounts.unassigned}
+                          >
+                            {t('penilaian.classUnassigned')}
+                          </MenuItem>
+                        )}
+                      </MenuSection>
+                    </HeaderSortMenu>
+                  </div>
                 </div>
 
                 {/* Virtualized Middle Headers */}
@@ -1446,6 +1678,7 @@ export const PenilaianSpreadsheet = forwardRef<
 
                     if (dc.isGroupSummary) {
                       const groupLabel = t(`penilaian.grid.group.${dc.groupKey}`);
+                      const groupSortKey = `col:${dc.id}`;
                       return (
                         <div
                           key={dc.id}
@@ -1453,18 +1686,42 @@ export const PenilaianSpreadsheet = forwardRef<
                           style={{ width: `${width}px` }}
                           className="shrink-0 px-2.5 py-2 border-r border-[var(--border-subtle)] bg-[var(--bg-surface-2)]/40 flex flex-col justify-center"
                         >
-                          <button
-                            type="button"
-                            onClick={() => toggleGroupCollapsed(dc.groupKey)}
-                            className="text-left group"
-                          >
-                            <span className="text-[11px] font-semibold text-[var(--brand-text)] group-hover:underline block truncate">
-                              {t('penilaian.grid.groupSubtotal', { group: groupLabel })}
-                            </span>
-                            <span className="text-[10px] text-[var(--text-ink-3)] font-mono">
-                              {dc.sourceColumns.length} col (%)
-                            </span>
-                          </button>
+                          <div className="flex items-start justify-between gap-1 min-w-0">
+                            <button
+                              type="button"
+                              onClick={() => toggleGroupCollapsed(dc.groupKey)}
+                              className="text-left group min-w-0 flex-1"
+                            >
+                              <span className="text-[11px] font-semibold text-[var(--brand-text)] group-hover:underline block truncate">
+                                {t('penilaian.grid.groupSubtotal', { group: groupLabel })}
+                              </span>
+                              <span className="text-[10px] text-[var(--text-ink-3)] font-mono">
+                                {dc.sourceColumns.length} col (%)
+                              </span>
+                            </button>
+                            <HeaderSortMenu
+                              label={t('penilaian.grid.groupSubtotal', { group: groupLabel })}
+                              open={openSortMenu === groupSortKey}
+                              onOpenChange={(o) => setSortMenu(groupSortKey, o)}
+                              sortDir={sortDirFor(groupSortKey)}
+                              filterActive={false}
+                            >
+                              <MenuSection title={t('penilaian.colSort.sortHeading')}>
+                                <MenuItem
+                                  active={isSortActive(groupSortKey, 'asc')}
+                                  onClick={() => pickSort(groupSortKey, 'asc')}
+                                >
+                                  {t('penilaian.colSort.lowHigh')}
+                                </MenuItem>
+                                <MenuItem
+                                  active={isSortActive(groupSortKey, 'desc')}
+                                  onClick={() => pickSort(groupSortKey, 'desc')}
+                                >
+                                  {t('penilaian.colSort.highLow')}
+                                </MenuItem>
+                              </MenuSection>
+                            </HeaderSortMenu>
+                          </div>
                         </div>
                       );
                     }
@@ -1529,6 +1786,48 @@ export const PenilaianSpreadsheet = forwardRef<
                           >
                             <MoreVertical className="w-3.5 h-3.5" />
                           </button>
+                          <HeaderSortMenu
+                            label={col.title}
+                            open={openSortMenu === `col:${col.id}`}
+                            onOpenChange={(o) => setSortMenu(`col:${col.id}`, o)}
+                            sortDir={sortDirFor(`col:${col.id}`)}
+                            filterActive={columnFilters[col.id] !== undefined}
+                          >
+                            <MenuSection title={t('penilaian.colSort.sortHeading')}>
+                              <MenuItem
+                                active={isSortActive(`col:${col.id}`, 'asc')}
+                                onClick={() => pickSort(`col:${col.id}`, 'asc')}
+                              >
+                                {t('penilaian.colSort.lowHigh')}
+                              </MenuItem>
+                              <MenuItem
+                                active={isSortActive(`col:${col.id}`, 'desc')}
+                                onClick={() => pickSort(`col:${col.id}`, 'desc')}
+                              >
+                                {t('penilaian.colSort.highLow')}
+                              </MenuItem>
+                            </MenuSection>
+                            <MenuSection title={t('penilaian.colSort.filterHeading')}>
+                              <MenuItem
+                                active={columnFilters[col.id] === undefined}
+                                onClick={() => setColumnFilter(col.id, null)}
+                              >
+                                {t('penilaian.colSort.showAll')}
+                              </MenuItem>
+                              <MenuItem
+                                active={columnFilters[col.id] === 'empty'}
+                                onClick={() => setColumnFilter(col.id, 'empty')}
+                              >
+                                {t('penilaian.colSort.emptyOnly')}
+                              </MenuItem>
+                              <MenuItem
+                                active={columnFilters[col.id] === 'filled'}
+                                onClick={() => setColumnFilter(col.id, 'filled')}
+                              >
+                                {t('penilaian.colSort.filledOnly')}
+                              </MenuItem>
+                            </MenuSection>
+                          </HeaderSortMenu>
                         </div>
 
                         <div className="flex items-center justify-between gap-1 text-[10.5px] font-mono tabular-nums text-[var(--text-ink-3)]">
@@ -1647,23 +1946,88 @@ export const PenilaianSpreadsheet = forwardRef<
                   <div
                     role="columnheader"
                     style={{ width: `${RESULT_FINAL_WIDTH}px` }}
-                    className="shrink-0 px-2.5 py-2 flex items-center justify-end text-xs font-semibold text-[var(--text-ink)] border-r border-[var(--border-subtle)]"
+                    className="shrink-0 px-2 py-2 flex items-center justify-between gap-1 text-xs font-semibold text-[var(--text-ink)] border-r border-[var(--border-subtle)]"
                   >
-                    {t('penilaian.grid.colFinal')}
+                    <span className="truncate min-w-0">
+                      {t('penilaian.grid.colFinal')}
+                      {emptyZeroMarker}
+                    </span>
+                    <HeaderSortMenu
+                      label={t('penilaian.grid.colFinal')}
+                      open={openSortMenu === 'final'}
+                      onOpenChange={(o) => setSortMenu('final', o)}
+                      sortDir={sortDirFor('final')}
+                      filterActive={false}
+                    >
+                      <MenuSection title={t('penilaian.colSort.sortHeading')}>
+                        <MenuItem active={isSortActive('final', 'desc')} onClick={() => pickSort('final', 'desc')}>
+                          {t('penilaian.colSort.highLow')}
+                        </MenuItem>
+                        <MenuItem active={isSortActive('final', 'asc')} onClick={() => pickSort('final', 'asc')}>
+                          {t('penilaian.colSort.lowHigh')}
+                        </MenuItem>
+                      </MenuSection>
+                    </HeaderSortMenu>
                   </div>
                   <div
                     role="columnheader"
                     style={{ width: `${RESULT_GRADE_WIDTH}px` }}
-                    className="shrink-0 px-2 py-2 flex items-center justify-center text-xs font-semibold text-[var(--text-ink)] border-r border-[var(--border-subtle)]"
+                    className="shrink-0 px-1.5 py-2 flex items-center justify-between gap-0.5 text-xs font-semibold text-[var(--text-ink)] border-r border-[var(--border-subtle)]"
                   >
-                    {t('penilaian.grid.colGrade')}
+                    <span className="truncate min-w-0">{t('penilaian.grid.colGrade')}</span>
+                    <HeaderSortMenu
+                      label={t('penilaian.grid.colGrade')}
+                      open={openSortMenu === 'grade'}
+                      onOpenChange={(o) => setSortMenu('grade', o)}
+                      sortDir={sortDirFor('final')}
+                      filterActive={false}
+                    >
+                      <MenuSection title={t('penilaian.colSort.sortHeading')}>
+                        <MenuItem active={isSortActive('final', 'desc')} onClick={() => pickSort('final', 'desc')}>
+                          {t('penilaian.colSort.highLow')}
+                        </MenuItem>
+                        <MenuItem active={isSortActive('final', 'asc')} onClick={() => pickSort('final', 'asc')}>
+                          {t('penilaian.colSort.lowHigh')}
+                        </MenuItem>
+                      </MenuSection>
+                    </HeaderSortMenu>
                   </div>
                   <div
                     role="columnheader"
                     style={{ width: `${RESULT_STATUS_WIDTH}px` }}
-                    className="shrink-0 px-2.5 py-2 flex items-center justify-center text-xs font-semibold text-[var(--text-ink)]"
+                    className="shrink-0 px-2.5 py-2 flex items-center justify-between gap-1 text-xs font-semibold text-[var(--text-ink)]"
                   >
-                    {t('penilaian.grid.colStatus')}
+                    <span className="truncate min-w-0">{t('penilaian.grid.colStatus')}</span>
+                    <HeaderSortMenu
+                      label={t('penilaian.grid.colStatus')}
+                      open={openSortMenu === 'status'}
+                      onOpenChange={(o) => setSortMenu('status', o)}
+                      sortDir={sortDirFor('status')}
+                      filterActive={statusFilter !== 'all'}
+                    >
+                      <MenuSection title={t('penilaian.colSort.statusRank')}>
+                        <MenuItem active={isSortActive('status', 'asc')} onClick={() => pickSort('status', 'asc')}>
+                          {t('penilaian.colSort.lowHigh')}
+                        </MenuItem>
+                        <MenuItem active={isSortActive('status', 'desc')} onClick={() => pickSort('status', 'desc')}>
+                          {t('penilaian.colSort.highLow')}
+                        </MenuItem>
+                      </MenuSection>
+                      <MenuSection title={t('penilaian.colSort.filterHeading')}>
+                        {statusChips.map((chip) => (
+                          <MenuItem
+                            key={chip.id}
+                            active={statusFilter === chip.id}
+                            onClick={() => {
+                              setStatusFilter(chip.id);
+                              setOpenSortMenu(null);
+                            }}
+                          >
+                            {chip.label}
+                          </MenuItem>
+                        ))}
+                      </MenuSection>
+                    </HeaderSortMenu>
                   </div>
                 </div>
               </div>
@@ -1680,10 +2044,7 @@ export const PenilaianSpreadsheet = forwardRef<
                 {hasFilters && (
                   <button
                     type="button"
-                    onClick={() => {
-                      setSearchQuery('');
-                      setStatusFilter('all');
-                    }}
+                    onClick={clearAllFilters}
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-xs font-medium text-[var(--text-ink)] hover:border-[var(--brand-action)]"
                   >
                     <X className="w-3.5 h-3.5" />
@@ -1699,7 +2060,13 @@ export const PenilaianSpreadsheet = forwardRef<
 
                 {visibleRows.map((item, localRowIdx) => {
                   const globalRowIdx = rowWindow.startIndex + localRowIdx;
-                  const { row, effective, status } = item;
+                  const { row, effective, status, override } = item;
+                  const finalCellTitle = effective.isOverridden
+                    ? effective.overrideNote || t('penilaian.grid.overrideTag')
+                    : t('penilaian.emptyMode.finalTooltip', {
+                        skip: formatFinalPct(computeEffectiveFinalGrade(row, override, 'skip').finalPercentage),
+                        zero: formatFinalPct(computeEffectiveFinalGrade(row, override, 'zero').finalPercentage),
+                      });
                   const sectionName = row.student.sectionId
                     ? sectionNameMap.get(row.student.sectionId) ?? row.student.sectionName
                     : row.student.sectionName;
@@ -1712,45 +2079,56 @@ export const PenilaianSpreadsheet = forwardRef<
                       style={{ height: `${rowHeight}px` }}
                       className="flex items-stretch border-b border-[var(--border-subtle)]/75 hover:bg-[var(--bg-surface-2)]/55 transition-colors group"
                     >
-                      {/* Frozen Left Student Cell (click opens Student Detail Drawer) */}
-                      <button
-                        type="button"
-                        onClick={() => onSelectStudentRow(row)}
-                        style={{ width: `${studentColWidth}px` }}
-                        className={`sticky left-0 z-10 shrink-0 px-3 text-left flex items-center justify-between gap-2 bg-[var(--bg-surface)] group-hover:bg-[var(--bg-surface-2)] border-r border-[var(--border-subtle)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--brand-action)] ${
+                      {/* Frozen Left Block: Student button + Kelas cell (one sticky block) */}
+                      <div
+                        style={{ width: `${frozenWidth}px` }}
+                        className={`sticky left-0 z-10 shrink-0 flex items-stretch bg-[var(--bg-surface)] group-hover:bg-[var(--bg-surface-2)] transition-colors ${
                           canScrollLeft ? 'shadow-[4px_0_10px_-4px_rgba(0,0,0,0.16)]' : ''
                         }`}
                       >
-                        <div className="min-w-0 flex-1">
-                          <div className="flex items-center gap-1.5 min-w-0">
-                            <span className="text-xs font-semibold text-[var(--text-ink)] truncate">
-                              {row.student.name}
-                            </span>
-                            {effective.isOverridden && (
-                              <span
-                                title={t('penilaian.grid.overrideTag')}
-                                className="px-1.5 py-0.5 rounded bg-[var(--semantic-warning-tint)] text-[var(--semantic-warning)] text-[9.5px] font-semibold shrink-0"
-                              >
-                                {t('penilaian.grid.overrideTag')}
+                        {/* Student Cell (click opens Student Detail Drawer) */}
+                        <button
+                          type="button"
+                          onClick={() => onSelectStudentRow(row)}
+                          style={{ width: `${studentColWidth}px` }}
+                          className="shrink-0 px-3 text-left flex items-center justify-between gap-2 bg-[var(--bg-surface)] group-hover:bg-[var(--bg-surface-2)] border-r border-[var(--border-subtle)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--brand-action)]"
+                        >
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <span className="text-xs font-semibold text-[var(--text-ink)] truncate">
+                                {row.student.name}
                               </span>
-                            )}
-                          </div>
-                          {prefs.density === 'comfortable' && (
-                            <div className="flex items-center gap-1.5 text-[10.5px] text-[var(--text-ink-3)] truncate">
-                              <span className="font-mono tabular-nums truncate">
-                                {row.student.nim?.trim()
-                                  ? row.student.nim
-                                  : t('penilaian.grid.nimMissing')}
-                              </span>
-                              {sectionName && (
-                                <span className="px-1.5 py-0 rounded bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] text-[9.5px] text-[var(--text-ink-2)] shrink-0">
-                                  {sectionName}
+                              {effective.isOverridden && (
+                                <span
+                                  title={t('penilaian.grid.overrideTag')}
+                                  className="px-1.5 py-0.5 rounded bg-[var(--semantic-warning-tint)] text-[var(--semantic-warning)] text-[9.5px] font-semibold shrink-0"
+                                >
+                                  {t('penilaian.grid.overrideTag')}
                                 </span>
                               )}
                             </div>
-                          )}
+                            {prefs.density === 'comfortable' && (
+                              <div className="flex items-center gap-1.5 text-[10.5px] text-[var(--text-ink-3)] truncate">
+                                <span className="font-mono tabular-nums truncate">
+                                  {row.student.nim?.trim()
+                                    ? row.student.nim
+                                    : t('penilaian.grid.nimMissing')}
+                                </span>
+                              </div>
+                            )}
+                          </div>
+                        </button>
+
+                        {/* Kelas Cell (class of the student; "-" when unassigned) */}
+                        <div
+                          role="gridcell"
+                          title={sectionName || undefined}
+                          style={{ width: `${KELAS_COL_W}px` }}
+                          className="shrink-0 px-2 flex items-center border-r border-[var(--border-subtle)] text-xs text-[var(--text-ink-2)]"
+                        >
+                          <span className="truncate">{sectionName || '-'}</span>
                         </div>
-                      </button>
+                      </div>
 
                       {/* Virtualized Middle Score Cells */}
                       <div
@@ -1796,6 +2174,8 @@ export const PenilaianSpreadsheet = forwardRef<
                           const isEditing =
                             editingCell?.rowIdx === globalRowIdx &&
                             editingCell?.colIdx === globalColIdx;
+                          const showEmptyRed =
+                            !isEditing && isEmptyCountedCell(cell, col.id, zeroFillColumnIds);
                           const isUnreleasedLive =
                             col.sourceType === 'live_session' &&
                             cell?.score !== null &&
@@ -1819,7 +2199,15 @@ export const PenilaianSpreadsheet = forwardRef<
                               aria-colindex={globalColIdx + 2}
                               data-grid-cell={`${globalRowIdx}:${globalColIdx}`}
                               tabIndex={isFocused || (globalRowIdx === 0 && globalColIdx === 0 && !focusedCell) ? 0 : -1}
-                              title={readOnlyTooltip ?? (cell?.score === null ? t('penilaian.grid.emptyCellTitle') : undefined)}
+                              title={
+                                showEmptyRed
+                                  ? t(
+                                      emptyCellMode === 'zero'
+                                        ? 'penilaian.emptyMode.cellEmptyZeroTitle'
+                                        : 'penilaian.emptyMode.cellEmptySkipTitle'
+                                    )
+                                  : readOnlyTooltip ?? (cell?.score === null ? t('penilaian.grid.emptyCellTitle') : undefined)
+                              }
                               onFocus={() => setFocusedCell({ rowIdx: globalRowIdx, colIdx: globalColIdx })}
                               onClick={(e) => {
                                 e.stopPropagation();
@@ -1840,8 +2228,12 @@ export const PenilaianSpreadsheet = forwardRef<
                               }}
                               style={{ width: `${width}px` }}
                               className={`shrink-0 px-2.5 flex items-center justify-end gap-1.5 border-r border-[var(--border-subtle)]/80 relative transition-colors focus:outline-none focus:ring-2 focus:ring-inset focus:ring-[var(--brand-action)] ${
-                                isHighlighted ? 'bg-[var(--brand-tint-soft)]' : ''
-                              } ${isManual ? 'cursor-text' : 'cursor-default bg-[var(--bg-surface-2)]/20'}`}
+                                showEmptyRed
+                                  ? 'bg-[var(--semantic-danger-tint)]'
+                                  : isHighlighted
+                                  ? 'bg-[var(--brand-tint-soft)]'
+                                  : ''
+                              } ${isManual ? 'cursor-text' : `cursor-default ${showEmptyRed ? '' : 'bg-[var(--bg-surface-2)]/20'}`}`}
                             >
                               {isEditing ? (
                                 <div className="w-full relative">
@@ -1903,6 +2295,10 @@ export const PenilaianSpreadsheet = forwardRef<
                                     <span className="text-xs font-mono tabular-nums font-medium text-[var(--text-ink)]">
                                       {cell.score}
                                     </span>
+                                  ) : showEmptyRed ? (
+                                    <span className="text-xs font-mono tabular-nums font-semibold text-[var(--semantic-danger)]">
+                                      {emptyCellMode === 'zero' ? '0' : '-'}
+                                    </span>
                                   ) : (
                                     <span
                                       aria-label={t('penilaian.grid.emptyCellTitle')}
@@ -1935,6 +2331,7 @@ export const PenilaianSpreadsheet = forwardRef<
                         }`}
                       >
                         <div
+                          title={finalCellTitle}
                           style={{ width: `${RESULT_FINAL_WIDTH}px` }}
                           className="shrink-0 px-2.5 flex items-center justify-end font-mono tabular-nums text-xs font-bold text-[var(--text-ink)] border-r border-[var(--border-subtle)]/70"
                         >
@@ -1983,7 +2380,18 @@ export const PenilaianSpreadsheet = forwardRef<
             isExpanded ? 'py-1.5' : 'py-2'
           }`}
         >
-          <span>{t('penilaian.grid.footerHint')}</span>
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+            <span>{t('penilaian.grid.footerHint')}</span>
+            {hasEmptyCountedCells && (
+              <span className="inline-flex items-center gap-1.5">
+                <span
+                  aria-hidden="true"
+                  className="inline-block w-2.5 h-2.5 rounded-sm border border-[var(--semantic-danger)]/40 bg-[var(--semantic-danger-tint)]"
+                />
+                {t('penilaian.emptyMode.legendEmpty')}
+              </span>
+            )}
+          </div>
           <span className="inline-flex items-center gap-1 font-mono tabular-nums">
             <Check className="w-3 h-3 text-[var(--semantic-success)]" />
             {processedRows.length}/{rows.length}

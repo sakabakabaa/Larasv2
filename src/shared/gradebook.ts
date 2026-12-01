@@ -18,6 +18,9 @@ import { filterBySection, type SectionSelection } from './penilaianSort';
 // ==========================================
 // 1. INDONESIAN UNIVERSITY GRADING SCALE (UPI / DIKTI 9-TIER)
 // ==========================================
+/** How an empty score cell counts in the final grade. Course setting, default 'skip'. */
+export type EmptyCellMode = 'skip' | 'zero';
+
 export type IndonesianLetterGrade =
   | 'A'
   | 'A-'
@@ -134,6 +137,14 @@ export interface ResolvedStudentRow {
   missingCount: number;
   /** True when student has graded scores not yet published (safe boolean for student notice). */
   hasHiddenGraded: boolean;
+  /** Final with empty cells ignored ('skip'). Same value as finalPercentage when the course mode is 'skip'. */
+  finalPercentageSkip: number | null;
+  letterGradeSkip: IndonesianLetterGrade | null;
+  mutuSkip: number | null;
+  /** Final with empty cells counted as 0 ('zero'), for columns somebody has scored. */
+  finalPercentageZero: number | null;
+  letterGradeZero: IndonesianLetterGrade | null;
+  mutuZero: number | null;
 }
 
 export interface ResolvedComponentGroup {
@@ -160,6 +171,8 @@ export interface CourseGradebookLedger {
   totalUnreleasedCount: number;
   /** Class average final percentage across students with a final score. */
   classAveragePct: number | null;
+  /** Column ids where an empty, counted cell is zero-filled in the 'zero' final version. */
+  zeroFillColumnIds: string[];
 }
 
 export interface BuildCourseGradebookInput {
@@ -529,10 +542,11 @@ export function buildCourseGradebook(
 
   // 2) Build student rows + cells
   let totalUnreleasedCount = 0;
-  const rows: ResolvedStudentRow[] = students.map((student) => {
+  const pass1 = students.map((student) => {
     const cellsByColumnId: Record<string, ResolvedGradebookCell> = {};
     let missingCount = 0;
     let hasHiddenGraded = false;
+    const hiddenColIds = new Set<string>();
 
     for (const col of allColumns) {
       const entry = col.persistedId
@@ -630,6 +644,7 @@ export function buildCourseGradebook(
       if (isStudentView) {
         if (!col.published) continue;
         if (!cellPublished) {
+          hiddenColIds.add(col.id);
           cellsByColumnId[col.id] = {
             columnId: col.id,
             studentId: student.id,
@@ -672,11 +687,36 @@ export function buildCourseGradebook(
       };
     }
 
-    // 3) Compute RPS component subtotals, bonus points, attendance credit, & final weighted grade
-    const componentSubtotals: Record<string, ResolvedComponentSubtotal> = {};
-    const includedCols = visibleColumns.filter((c) => c.includeInTotal);
-    const regularCols = includedCols.filter((c) => c.kind !== 'bonus');
-    const bonusCols = includedCols.filter((c) => c.kind === 'bonus');
+    return { student, cellsByColumnId, missingCount, hasHiddenGraded, hiddenColIds };
+  });
+
+  // 3) Final grades. Two versions: 'skip' (empty cells ignored) and 'zero' (empty cells count as 0).
+  const includedCols = visibleColumns.filter((c) => c.includeInTotal);
+  const regularCols = includedCols.filter((c) => c.kind !== 'bonus');
+  const bonusCols = includedCols.filter((c) => c.kind === 'bonus');
+
+  // Columns where an empty cell counts as 0 in the zero version: regular, in the total, not attendance,
+  // and either published or scored by at least one student. A column that is neither (e.g. UAS before the exam)
+  // is never zero-filled. A student's own view only holds that student's data, so it cannot see classmates'
+  // scores: there the rule is simply "the column is published" (students only see published columns).
+  const zeroFillColIds = new Set<string>();
+  for (const col of regularCols) {
+    if (col.sourceType === 'attendance') continue;
+    if (isStudentView || col.published) {
+      zeroFillColIds.add(col.id);
+      continue;
+    }
+    const someoneScored = pass1.some((p) => {
+      const cell = p.cellsByColumnId[col.id];
+      return !!cell && cell.score !== null && cell.status !== 'excused';
+    });
+    if (someoneScored) zeroFillColIds.add(col.id);
+  }
+
+  const pass1ById = new Map(pass1.map((p) => [p.student.id, p]));
+  const rows: ResolvedStudentRow[] = students.map((student) => {
+    const pass = pass1ById.get(student.id)!;
+    const { cellsByColumnId, missingCount, hasHiddenGraded, hiddenColIds } = pass;
 
     // Compute extra-credit bonus points from dedicated bonus columns (capped by bonusMax || maxPoints)
     let totalBonusPoints = 0;
@@ -700,54 +740,102 @@ export function buildCourseGradebook(
       }
     }
 
-    if (calculationMode === 'rps_weighted') {
-      let weightedSum = 0;
-      let coveredWeightPct = 0;
+    // Score that feeds the final for one column, or null when it does not count.
+    // zeroFill: an empty cell counts as 0 (never excused, never waiting for grading, never a hidden placeholder).
+    const scoreForFinal = (col: ResolvedGradebookColumn, zeroFill: boolean): number | null => {
+      const cell = cellsByColumnId[col.id];
+      if (!cell || cell.status === 'excused') return null;
+      if (isStudentView && !cell.published) return null;
+      if (cell.score !== null) return cell.score;
+      if (!zeroFill || !zeroFillColIds.has(col.id) || cell.needsGrading) return null;
+      if (isStudentView && hiddenColIds.has(col.id)) return null;
+      return 0;
+    };
 
-      for (const comp of weightedComponents) {
-        const compCols = regularCols.filter((c) => c.componentCode === comp.code);
-        let earnedPoints = 0;
-        let possiblePoints = 0;
-        let scoredCount = 0;
+    const computeFinal = (zeroFill: boolean) => {
+      const componentSubtotals: Record<string, ResolvedComponentSubtotal> = {};
 
-        for (const col of compCols) {
-          const cell = cellsByColumnId[col.id];
-          if (!cell || cell.status === 'excused' || cell.score === null) continue;
-          if (isStudentView && !cell.published) continue;
-          const maxWithBonus = col.maxPoints + Math.max(0, col.bonusMax);
-          const cappedScore = Math.max(0, Math.min(cell.score, maxWithBonus));
-          const colWeight = col.weight && col.weight > 0 ? col.weight : null;
-          if (colWeight !== null) {
-            earnedPoints += (cappedScore / col.maxPoints) * colWeight;
-            possiblePoints += colWeight;
-          } else {
-            earnedPoints += cappedScore;
-            possiblePoints += col.maxPoints;
+      if (calculationMode === 'rps_weighted') {
+        let weightedSum = 0;
+        let coveredWeightPct = 0;
+
+        for (const comp of weightedComponents) {
+          const compCols = regularCols.filter((c) => c.componentCode === comp.code);
+          let earnedPoints = 0;
+          let possiblePoints = 0;
+          let scoredCount = 0;
+
+          for (const col of compCols) {
+            const score = scoreForFinal(col, zeroFill);
+            if (score === null) continue;
+            const maxWithBonus = col.maxPoints + Math.max(0, col.bonusMax);
+            const cappedScore = Math.max(0, Math.min(score, maxWithBonus));
+            const colWeight = col.weight && col.weight > 0 ? col.weight : null;
+            if (colWeight !== null) {
+              earnedPoints += (cappedScore / col.maxPoints) * colWeight;
+              possiblePoints += colWeight;
+            } else {
+              earnedPoints += cappedScore;
+              possiblePoints += col.maxPoints;
+            }
+            scoredCount += 1;
           }
-          scoredCount += 1;
+
+          const pct = possiblePoints > 0 ? roundOneDecimal((earnedPoints / possiblePoints) * 100) : null;
+          const weight = Number(comp.weight ?? 0);
+          componentSubtotals[comp.code] = {
+            componentCode: comp.code,
+            title: comp.title,
+            weight,
+            percentage: pct,
+            earnedPoints: roundOneDecimal(earnedPoints),
+            possiblePoints: roundOneDecimal(possiblePoints),
+            scoredCount,
+            totalColumnCount: compCols.length,
+          };
+
+          if (pct !== null && weight > 0) {
+            weightedSum += pct * weight;
+            coveredWeightPct += weight;
+          }
         }
 
-        const pct = possiblePoints > 0 ? roundOneDecimal((earnedPoints / possiblePoints) * 100) : null;
-        const weight = Number(comp.weight ?? 0);
-        componentSubtotals[comp.code] = {
-          componentCode: comp.code,
-          title: comp.title,
-          weight,
-          percentage: pct,
-          earnedPoints: roundOneDecimal(earnedPoints),
-          possiblePoints: roundOneDecimal(possiblePoints),
-          scoredCount,
-          totalColumnCount: compCols.length,
+        const basePct =
+          coveredWeightPct > 0 ? weightedSum / coveredWeightPct : null;
+        const finalPercentage =
+          basePct !== null
+            ? roundOneDecimal(Math.min(100, basePct + totalBonusPoints + totalAttendanceCredit))
+            : null;
+        const gradeInfo = finalPercentage !== null ? percentToIndonesianGrade(finalPercentage) : null;
+
+        return {
+          finalPercentage,
+          letterGrade: gradeInfo?.letter ?? null,
+          mutu: gradeInfo?.mutu ?? null,
+          componentSubtotals,
+          coveredWeightPct: roundOneDecimal(coveredWeightPct),
+          configuredWeightPct,
         };
-
-        if (pct !== null && weight > 0) {
-          weightedSum += pct * weight;
-          coveredWeightPct += weight;
-        }
       }
 
-      const basePct =
-        coveredWeightPct > 0 ? weightedSum / coveredWeightPct : null;
+      // Fallback when course has no RPS weights yet: column-weighted or total points earned / possible
+      let earnedPoints = 0;
+      let possiblePoints = 0;
+      const anyExplicitWeight = regularCols.some((c) => typeof c.weight === 'number' && c.weight > 0);
+      for (const col of regularCols) {
+        const score = scoreForFinal(col, zeroFill);
+        if (score === null) continue;
+        const maxWithBonus = col.maxPoints + Math.max(0, col.bonusMax);
+        const cappedScore = Math.max(0, Math.min(score, maxWithBonus));
+        if (anyExplicitWeight && col.weight && col.weight > 0) {
+          earnedPoints += (cappedScore / col.maxPoints) * col.weight;
+          possiblePoints += col.weight;
+        } else {
+          earnedPoints += cappedScore;
+          possiblePoints += col.maxPoints;
+        }
+      }
+      const basePct = possiblePoints > 0 ? (earnedPoints / possiblePoints) * 100 : null;
       const finalPercentage =
         basePct !== null
           ? roundOneDecimal(Math.min(100, basePct + totalBonusPoints + totalAttendanceCredit))
@@ -755,55 +843,36 @@ export function buildCourseGradebook(
       const gradeInfo = finalPercentage !== null ? percentToIndonesianGrade(finalPercentage) : null;
 
       return {
-        student,
-        cellsByColumnId,
-        componentSubtotals,
         finalPercentage,
         letterGrade: gradeInfo?.letter ?? null,
         mutu: gradeInfo?.mutu ?? null,
-        coveredWeightPct: roundOneDecimal(coveredWeightPct),
-        configuredWeightPct,
-        missingCount,
-        hasHiddenGraded,
+        componentSubtotals,
+        coveredWeightPct: finalPercentage !== null ? 100 : 0,
+        configuredWeightPct: 0,
       };
-    }
+    };
 
-    // Fallback when course has no RPS weights yet: column-weighted or total points earned / possible
-    let earnedPoints = 0;
-    let possiblePoints = 0;
-    const anyExplicitWeight = regularCols.some((c) => typeof c.weight === 'number' && c.weight > 0);
-    for (const col of regularCols) {
-      const cell = cellsByColumnId[col.id];
-      if (!cell || cell.status === 'excused' || cell.score === null) continue;
-      if (isStudentView && !cell.published) continue;
-      const maxWithBonus = col.maxPoints + Math.max(0, col.bonusMax);
-      const cappedScore = Math.max(0, Math.min(cell.score, maxWithBonus));
-      if (anyExplicitWeight && col.weight && col.weight > 0) {
-        earnedPoints += (cappedScore / col.maxPoints) * col.weight;
-        possiblePoints += col.weight;
-      } else {
-        earnedPoints += cappedScore;
-        possiblePoints += col.maxPoints;
-      }
-    }
-    const basePct = possiblePoints > 0 ? (earnedPoints / possiblePoints) * 100 : null;
-    const finalPercentage =
-      basePct !== null
-        ? roundOneDecimal(Math.min(100, basePct + totalBonusPoints + totalAttendanceCredit))
-        : null;
-    const gradeInfo = finalPercentage !== null ? percentToIndonesianGrade(finalPercentage) : null;
+    const skip = computeFinal(false);
+    const zero = computeFinal(true);
+    const official = course.emptyCellMode === 'zero' ? zero : skip;
 
     return {
       student,
       cellsByColumnId,
-      componentSubtotals,
-      finalPercentage,
-      letterGrade: gradeInfo?.letter ?? null,
-      mutu: gradeInfo?.mutu ?? null,
-      coveredWeightPct: finalPercentage !== null ? 100 : 0,
-      configuredWeightPct: 0,
+      componentSubtotals: skip.componentSubtotals,
+      finalPercentage: official.finalPercentage,
+      letterGrade: official.letterGrade,
+      mutu: official.mutu,
+      coveredWeightPct: skip.coveredWeightPct,
+      configuredWeightPct: skip.configuredWeightPct,
       missingCount,
       hasHiddenGraded,
+      finalPercentageSkip: skip.finalPercentage,
+      letterGradeSkip: skip.letterGrade,
+      mutuSkip: skip.mutu,
+      finalPercentageZero: zero.finalPercentage,
+      letterGradeZero: zero.letterGrade,
+      mutuZero: zero.mutu,
     };
   });
 
@@ -854,6 +923,7 @@ export function buildCourseGradebook(
     rows,
     totalUnreleasedCount: isStudentView ? 0 : totalUnreleasedCount,
     classAveragePct,
+    zeroFillColumnIds: [...zeroFillColIds],
   };
 }
 

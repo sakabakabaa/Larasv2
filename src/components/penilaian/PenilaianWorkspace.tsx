@@ -48,6 +48,7 @@ import {
 import {
   computeActiveWeightSummary,
   computePenilaianKpis,
+  countStudentsAffectedByEmptyMode,
   loadLastPenilaianCourseId,
   resolveInitialExpandedState,
   saveExpandedPref,
@@ -59,6 +60,7 @@ import {
 import { downloadGradebookExport } from '../../utils/gradebookExcelIO';
 import { useCourseSections } from '../course/useCourseSections';
 import { useStudentClassesState } from '../course/useStudentClasses';
+import { ClassScopeControl } from './ClassScopeControl';
 import {
   GradebookColumnModal,
   GradebookExportModal,
@@ -67,7 +69,7 @@ import {
 } from '../gradebook/GradebookModals';
 import { GradebookChangeSetsModal } from '../gradebook/GradebookChangeSetsModal';
 import { AnimatedModal } from '../motion';
-import { SaveStatus, type SaveStatusKind } from '../states';
+import { ConfirmDialog, SaveStatus, type SaveStatusKind } from '../states';
 import {
   GradebookImportModal,
   type GradebookImportApplyProgress,
@@ -133,6 +135,7 @@ export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
     deleteGradebookColumn,
     upsertGradebookEntry,
     syncGradebookWithRps,
+    setEmptyCellMode,
   } = useLMS();
   const t = useT();
   const { locale } = useI18n();
@@ -354,6 +357,33 @@ export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
     return scopeGradebookLedger(fullLedger, selectedSection);
   }, [fullLedger, selectedSection]);
 
+  // Full course (not class-scoped): the confirm dialog counts every student who would change.
+  const emptyModeAffectedCount = useMemo(
+    () => (fullLedger ? countStudentsAffectedByEmptyMode(fullLedger.rows, overridesByStudentId) : 0),
+    [fullLedger, overridesByStudentId]
+  );
+
+  const handleEmptyCellModeChange = (next: 'skip' | 'zero') => {
+    if (next === emptyCellMode) return;
+    setEmptyModeTarget(next);
+  };
+
+  const handleConfirmEmptyMode = async () => {
+    if (!activeCourse || !emptyModeTarget) return;
+    setEmptyModeSaving(true);
+    const res = await setEmptyCellMode(activeCourse.id, emptyModeTarget);
+    setEmptyModeSaving(false);
+    if (res.ok) {
+      pushToast(
+        t(emptyModeTarget === 'zero' ? 'penilaian.emptyMode.successZero' : 'penilaian.emptyMode.successSkip'),
+        'success'
+      );
+      setEmptyModeTarget(null);
+    } else {
+      pushToast(t('penilaian.emptyMode.error'), 'error');
+    }
+  };
+
   const sectionCounts = useMemo(() => {
     const bySectionId: Record<string, number> = {};
     for (const sec of sections) bySectionId[sec.id] = 0;
@@ -426,6 +456,10 @@ export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
   const [editColumnTarget, setEditColumnTarget] = useState<ResolvedGradebookColumn | null>(null);
   const [changeSetsOpen, setChangeSetsOpen] = useState(false);
   const [publishConfirmOpen, setPublishConfirmOpen] = useState(false);
+  // Empty-cell rule: the target mode waits in the confirm dialog until Apply.
+  const [emptyModeTarget, setEmptyModeTarget] = useState<'skip' | 'zero' | null>(null);
+  const [emptyModeSaving, setEmptyModeSaving] = useState(false);
+  const emptyCellMode: 'skip' | 'zero' = activeCourse?.emptyCellMode ?? 'skip';
   const [publishing, setPublishing] = useState(false);
   const [clearConfirmCol, setClearConfirmCol] = useState<ResolvedGradebookColumn | null>(null);
   const [deleteConfirmCol, setDeleteConfirmCol] = useState<ResolvedGradebookColumn | null>(null);
@@ -1258,7 +1292,7 @@ export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
           <p className="text-xs text-[var(--text-ink-3)]">{t('penilaian.subtitle')}</p>
         </div>
 
-        {/* Right Header Controls: Course Picker, Class Segmented Control, Export, Add Grade, More */}
+        {/* Right Header Controls: Course Picker, Import, Export, Add Grade, More (class scope lives next to the tabs and in expanded mode's top bar) */}
         <div className="flex flex-wrap items-center gap-2.5">
           {!isEmbedded && (
             <select
@@ -1273,70 +1307,6 @@ export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
                 </option>
               ))}
             </select>
-          )}
-
-          {/* Placeholder keeps the header from jumping while the new course's classes load */}
-          {!sectionsReady && (
-            <div
-              aria-hidden="true"
-              className="inline-flex items-center gap-1 p-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] animate-pulse"
-            >
-              {[56, 44, 44, 84].map((w) => (
-                <span
-                  key={w}
-                  style={{ width: w }}
-                  className="h-6 rounded-lg bg-[var(--bg-surface-2)]"
-                />
-              ))}
-            </div>
-          )}
-
-          {/* Class Segmented Control */}
-          {sectionsReady && sections.length > 0 && (
-            <div
-              role="group"
-              aria-label={t('penilaian.classAll')}
-              className="inline-flex items-center p-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]"
-            >
-              <button
-                type="button"
-                onClick={() => handleSectionChange('all')}
-                className={`px-2.5 py-1 rounded-lg text-xs font-medium transition-colors ${
-                  selectedSection === 'all'
-                    ? 'bg-[var(--brand-tint)] text-[var(--brand-text)] font-semibold'
-                    : 'text-[var(--text-ink-2)] hover:text-[var(--text-ink)]'
-                }`}
-              >
-                {t('penilaian.classAll')} ({sectionCounts.total})
-              </button>
-              {sections.map((sec) => (
-                <button
-                  key={sec.id}
-                  type="button"
-                  onClick={() => handleSectionChange(sec.id)}
-                  className={`px-2.5 py-1 rounded-lg text-xs font-medium transition-colors ${
-                    selectedSection === sec.id
-                      ? 'bg-[var(--brand-tint)] text-[var(--brand-text)] font-semibold'
-                      : 'text-[var(--text-ink-2)] hover:text-[var(--text-ink)]'
-                  }`}
-                >
-                  {sec.name} ({sectionCounts.bySectionId[sec.id] ?? 0})
-                </button>
-              ))}
-              {sectionCounts.unassigned > 0 && (
-                <button
-                  type="button"
-                  onClick={() => handleSectionChange('unassigned')}
-                  className={`px-2.5 py-1 rounded-lg text-xs font-medium transition-colors ${
-                    selectedSection === 'unassigned'
-                      ? 'bg-[var(--brand-tint)] text-[var(--brand-text)] font-semibold'
-                      : 'text-[var(--text-ink-2)] hover:text-[var(--text-ink)]'
-                  }`}
-                >
-                  {t('penilaian.classUnassigned')} ({sectionCounts.unassigned})
-                </button>
-              )}
-            </div>
           )}
 
           <button
@@ -1545,7 +1515,14 @@ export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
             })}
           </nav>
 
-          <div className="pb-2">
+          <div className="pb-2 flex flex-wrap items-center gap-3">
+            <ClassScopeControl
+              sections={sections}
+              counts={sectionCounts}
+              value={selectedSection}
+              onChange={handleSectionChange}
+              ready={sectionsReady}
+            />
             <SaveStatus
               status={saveStatus}
               pendingCount={offlineQueue.length}
@@ -1676,9 +1653,14 @@ export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
                   <span className="text-xs font-semibold text-[var(--text-ink)] truncate max-w-[200px] xl:max-w-[260px]">
                     {activeCourse.title}
                   </span>
-                  <span className="shrink-0 inline-flex items-center px-2 py-0.5 rounded-md bg-[var(--brand-tint)] text-[var(--brand-text)] text-[11px] font-medium">
-                    {activeClassScopeLabel}
-                  </span>
+                  <ClassScopeControl
+                    compact
+                    sections={sections}
+                    counts={sectionCounts}
+                    value={selectedSection}
+                    onChange={handleSectionChange}
+                    ready={sectionsReady}
+                  />
 
                   {isCoursePublished && (
                     <span className="shrink-0 hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[var(--semantic-success-tint)] border border-[var(--semantic-success)]/30 text-[11px] font-semibold text-[var(--semantic-success)]">
@@ -1888,6 +1870,12 @@ export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
               }}
               onRequestClearColumn={(col) => setClearConfirmCol(col)}
               onRequestDeleteColumn={(col) => setDeleteConfirmCol(col)}
+              sectionSelection={selectedSection}
+              onSectionChange={handleSectionChange}
+              sectionCounts={sectionCounts}
+              emptyCellMode={emptyCellMode}
+              onEmptyCellModeChange={handleEmptyCellModeChange}
+              zeroFillColumnIds={scopedLedger.zeroFillColumnIds}
               onOpenAssignment={(assignmentId) =>
                 navigate({ view: 'assignment', courseId: activeCourse.id, assignmentId })
               }
@@ -2036,6 +2024,19 @@ export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
           </button>
         </div>
       </AnimatedModal>
+
+      {/* Empty-cell rule change: applies only after Apply */}
+      <ConfirmDialog
+        open={emptyModeTarget !== null}
+        title={t('penilaian.emptyMode.confirmTitle')}
+        itemName={`${activeCourse.code} ${activeCourse.title}`}
+        description={t('penilaian.emptyMode.confirmBody', { count: emptyModeAffectedCount })}
+        confirmLabel={t('penilaian.emptyMode.confirmApply')}
+        destructive={false}
+        busy={emptyModeSaving}
+        onCancel={() => setEmptyModeTarget(null)}
+        onConfirm={handleConfirmEmptyMode}
+      />
 
       {/* Post-Release Edit Unlock Confirmation */}
       <AnimatedModal

@@ -17,6 +17,7 @@ import {
   percentToIndonesianGrade,
   type CourseGradebookLedger,
   type IndonesianLetterGrade,
+  type ResolvedGradebookCell,
   type ResolvedGradebookColumn,
   type ResolvedStudentRow,
 } from './gradebook';
@@ -87,13 +88,13 @@ export const ROW_HEIGHT_COMFORTABLE = 40;
 export const ROW_HEIGHT_COMPACT = 32;
 export const COL_MIN_WIDTH = 72;
 export const COL_MAX_WIDTH = 320;
-export const COL_DEFAULT_WIDTH = 136;
+export const COL_DEFAULT_WIDTH = 168;
 export const STUDENT_COL_MIN_WIDTH = 180;
 export const STUDENT_COL_MAX_WIDTH = 380;
 export const STUDENT_COL_DEFAULT_WIDTH = 224;
 export const GROUP_SUMMARY_COL_WIDTH = 112;
-export const RESULT_FINAL_WIDTH = 96;
-export const RESULT_GRADE_WIDTH = 72;
+export const RESULT_FINAL_WIDTH = 120;
+export const RESULT_GRADE_WIDTH = 88;
 export const RESULT_STATUS_WIDTH = 128;
 
 export const KIND_GROUP_ORDER: readonly ColumnKindGroupKey[] = [
@@ -144,9 +145,25 @@ export function resolveColumnKindGroup(col: Pick<ResolvedGradebookColumn, 'kind'
   return 'manual';
 }
 
+/**
+ * Final grade shown for a student. 'official' (default) is the course's mode ('skip' or 'zero');
+ * 'skip' and 'zero' pick one version for comparison. A lecturer override wins in every case.
+ */
 export function computeEffectiveFinalGrade(
-  row: Pick<ResolvedStudentRow, 'finalPercentage' | 'letterGrade' | 'mutu'>,
-  override?: FinalGradeOverrideRecord | null
+  row: Pick<
+    ResolvedStudentRow,
+    | 'finalPercentage'
+    | 'letterGrade'
+    | 'mutu'
+    | 'finalPercentageSkip'
+    | 'letterGradeSkip'
+    | 'mutuSkip'
+    | 'finalPercentageZero'
+    | 'letterGradeZero'
+    | 'mutuZero'
+  >,
+  override?: FinalGradeOverrideRecord | null,
+  which: 'official' | 'skip' | 'zero' = 'official'
 ): EffectiveFinalGrade {
   if (override && Number.isFinite(override.score)) {
     const pct = roundOneDecimal(Math.max(0, Math.min(100, override.score)));
@@ -159,6 +176,24 @@ export function computeEffectiveFinalGrade(
       overrideNote: override.note?.trim() || null,
     };
   }
+  if (which === 'skip') {
+    return {
+      finalPercentage: row.finalPercentageSkip,
+      letterGrade: row.letterGradeSkip,
+      mutu: row.mutuSkip,
+      isOverridden: false,
+      overrideNote: null,
+    };
+  }
+  if (which === 'zero') {
+    return {
+      finalPercentage: row.finalPercentageZero,
+      letterGrade: row.letterGradeZero,
+      mutu: row.mutuZero,
+      isOverridden: false,
+      overrideNote: null,
+    };
+  }
   return {
     finalPercentage: row.finalPercentage,
     letterGrade: row.letterGrade,
@@ -166,6 +201,39 @@ export function computeEffectiveFinalGrade(
     isOverridden: false,
     overrideNote: null,
   };
+}
+
+/**
+ * True when a grid cell is an empty score that counts in the final grade (the zero-fill rule of the
+ * resolver): the cell exists, has no score, is not excused, is not waiting for grading, and its
+ * column is one of the zero-fill columns of the ledger.
+ */
+export function isEmptyCountedCell(
+  cell: Pick<ResolvedGradebookCell, 'score' | 'status' | 'needsGrading'> | null | undefined,
+  columnId: string,
+  zeroFillColumnIds: readonly string[]
+): boolean {
+  if (!cell) return false;
+  if (cell.score !== null) return false;
+  if (cell.status === 'excused') return false;
+  if (cell.needsGrading) return false;
+  return zeroFillColumnIds.includes(columnId);
+}
+
+/**
+ * Number of students whose final grade changes when the course switches between 'skip' and 'zero'.
+ * Students with a lecturer final override are not counted: the override wins in both modes.
+ */
+export function countStudentsAffectedByEmptyMode(
+  rows: readonly Pick<ResolvedStudentRow, 'finalPercentageSkip' | 'finalPercentageZero' | 'student'>[],
+  overridesByStudentId: ReadonlyMap<string, unknown>
+): number {
+  let count = 0;
+  for (const row of rows) {
+    if (overridesByStudentId.has(row.student.id)) continue;
+    if (row.finalPercentageSkip !== row.finalPercentageZero) count += 1;
+  }
+  return count;
 }
 
 export function classifyStudentGradeStatus(

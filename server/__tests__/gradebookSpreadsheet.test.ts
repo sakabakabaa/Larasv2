@@ -107,6 +107,14 @@ function makeFixtureLedger(): CourseGradebookLedger {
       configuredWeightPct: 100,
       missingCount: 0,
       hasHiddenGraded: false,
+    
+      // Fixture: both versions equal the official final.
+      finalPercentageSkip: 86,
+      letterGradeSkip: 'A-',
+      mutuSkip: 3.7,
+      finalPercentageZero: 86,
+      letterGradeZero: 'A-',
+      mutuZero: 3.7,
     },
     {
       student: {
@@ -135,6 +143,14 @@ function makeFixtureLedger(): CourseGradebookLedger {
       configuredWeightPct: 100,
       missingCount: 1,
       hasHiddenGraded: false,
+    
+      // Fixture: both versions equal the official final.
+      finalPercentageSkip: 70,
+      letterGradeSkip: 'C+',
+      mutuSkip: 2.4,
+      finalPercentageZero: 70,
+      letterGradeZero: 'C+',
+      mutuZero: 2.4,
     },
   ];
 
@@ -152,6 +168,7 @@ function makeFixtureLedger(): CourseGradebookLedger {
     rows,
     totalUnreleasedCount: 0,
     classAveragePct: 78,
+    zeroFillColumnIds: [],
   };
 }
 

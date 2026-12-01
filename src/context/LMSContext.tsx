@@ -329,6 +329,7 @@ interface LMSContextValue {
   /** Saves the whole RPS silently (used by autosave). Resolves true when stored. */
   saveCourseRpsPlan: (courseId: string, plan: RpsPlan) => Promise<boolean>;
   setCourseTerm: (courseId: string, termId: string | null) => Promise<Course | null>;
+  setEmptyCellMode: (courseId: string, mode: 'skip' | 'zero', requestId?: string) => Promise<Result<void>>;
   resolveCourseRpsDiff: (courseId: string, proposed: CourseSection[], decisions: Record<string, 'accept' | 'reject'>) => Promise<CourseSection[] | null>;
   updateCourseAILimits: (courseId: string, limits: StudentAILimits) => Promise<void>;
   incrementStudentAIUsage: (courseId: string, usedToday?: number) => void;
@@ -2398,6 +2399,21 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
     },
     [pushToast]
+  );
+
+  const setEmptyCellMode = useCallback(
+    async (courseId: string, mode: 'skip' | 'zero', requestId?: string): Promise<Result<void>> => {
+      try {
+        const data = unwrapResult(
+          await api.courses.setEmptyCellMode(courseId, mode, requestId ?? generateRequestId())
+        );
+        setCourses((prev) => prev.map((c) => (c.id === courseId ? data.course : c)));
+        return { ok: true, data: undefined };
+      } catch (err) {
+        return { ok: false, error: reportApiError(err) };
+      }
+    },
+    [reportApiError]
   );
 
   const resolveCourseRpsDiff = useCallback(
@@ -4788,6 +4804,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     updateCourseRPS,
     saveCourseRpsPlan,
     setCourseTerm,
+    setEmptyCellMode,
     resolveCourseRpsDiff,
     updateCourseAILimits,
     incrementStudentAIUsage,

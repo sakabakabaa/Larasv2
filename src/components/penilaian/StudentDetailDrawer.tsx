@@ -89,6 +89,11 @@ export const StudentDetailDrawer: React.FC<StudentDetailDrawerProps> = ({
     : row?.student.sectionName ?? null;
 
   const effective = row ? computeEffectiveFinalGrade(row, override) : null;
+  // Both versions of the final grade. The override wins, so both are equal (and the block hides) when overridden.
+  const activeEmptyCellMode: 'skip' | 'zero' = course.emptyCellMode ?? 'skip';
+  const skipVersionPct = row ? computeEffectiveFinalGrade(row, override, 'skip').finalPercentage : null;
+  const zeroVersionPct = row ? computeEffectiveFinalGrade(row, override, 'zero').finalPercentage : null;
+  const showEmptyModeComparison = skipVersionPct !== zeroVersionPct;
   const status = row ? classifyStudentGradeStatus(row, columns, override) : 'ungraded';
 
   const activeWeightSum = columns
@@ -191,6 +196,34 @@ export const StudentDetailDrawer: React.FC<StudentDetailDrawerProps> = ({
                     </span>
                   )}
                 </div>
+                {showEmptyModeComparison && (
+                  <div className="pt-1 space-y-0.5 font-mono tabular-nums text-[11px]">
+                    {(
+                      [
+                        { mode: 'skip' as const, label: t('penilaian.emptyMode.drawerSkip'), value: skipVersionPct },
+                        { mode: 'zero' as const, label: t('penilaian.emptyMode.drawerZero'), value: zeroVersionPct },
+                      ]
+                    ).map((line) => {
+                      const isActive = line.mode === activeEmptyCellMode;
+                      return (
+                        <p
+                          key={line.mode}
+                          className={`flex items-center gap-1 ${
+                            isActive ? 'font-semibold text-[var(--text-ink)]' : 'text-[var(--text-ink-3)]'
+                          }`}
+                        >
+                          {isActive ? (
+                            <CheckCircle2 className="w-3 h-3 shrink-0" aria-hidden="true" />
+                          ) : (
+                            <span className="w-3 h-3 shrink-0" aria-hidden="true" />
+                          )}
+                          <span className="font-sans">{line.label}</span>
+                          <span>{line.value !== null ? line.value.toFixed(1) : '-'}</span>
+                        </p>
+                      );
+                    })}
+                  </div>
+                )}
                 {effective.isOverridden && (
                   <div className="flex flex-wrap items-center gap-2 pt-1">
                     <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[var(--semantic-warning-tint)] text-[var(--semantic-warning)] text-[11px] font-semibold">

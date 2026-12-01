@@ -205,6 +205,15 @@ export function createMockCoursesApi(store: MockStore): CoursesApi {
         return { coverage };
       });
     },
+    setEmptyCellMode(courseId, mode, requestId) {
+      return store.runMutation('courses.setEmptyCellMode', requestId, () => {
+        const idx = store.workspace.courses.findIndex((c) => c.id === courseId);
+        if (idx < 0) throw new ApiError({ code: 'NOT_FOUND', status: 404, message: 'Course not found.' });
+        const course: Course = { ...store.workspace.courses[idx], emptyCellMode: mode };
+        store.workspace.courses[idx] = course;
+        return { course };
+      });
+    },
     updateAiLimits(courseId, limits, requestId) {
       return store.runMutation('courses.updateAiLimits', requestId, () => {
         const idx = store.workspace.courses.findIndex((c) => c.id === courseId);

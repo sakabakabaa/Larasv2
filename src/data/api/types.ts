@@ -1264,6 +1264,7 @@ export interface CoursesApi {
   getRpsCoverage(courseId: string): Promise<Result<{ coverage: RpsCoverageRow[] }>>;
   saveRpsPlan(courseId: string, plan: RpsPlan, requestId: string): Promise<Result<{ courseId: string; plan: RpsPlan }>>;
   setCourseTerm(courseId: string, termId: string | null, requestId: string): Promise<Result<{ course: Course }>>;
+  setEmptyCellMode(courseId: string, mode: 'skip' | 'zero', requestId: string): Promise<Result<{ course: Course }>>;
   uploadThumbnail(
     courseId: string,
     payload: { contentBase64: string; mimeType: string },

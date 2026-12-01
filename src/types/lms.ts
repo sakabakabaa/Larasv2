@@ -800,6 +800,8 @@ export interface Course {
   assessmentComponents: AssessmentComponent[];
   courseDetails: CourseDetails;
   studentAILimits: StudentAILimits;
+  /** How an empty score cell counts in the final grade: ignored ('skip') or as 0 ('zero'). Defaults to 'skip'. */
+  emptyCellMode?: 'skip' | 'zero';
 }
 
 export type GradebookColumnSourceType =
