@@ -5041,6 +5041,8 @@ export const en = {
   'perfectScore.fallbackName': 'Student',
   'perfectScore.title': 'Well done, {name}! Perfect score.',
   'perfectScore.subtitle': 'You earned full marks on {title}. Keep up the great work.',
+  'perfectScore.replayBurst': 'Replay confetti burst',
+  'perfectScore.replayShort': 'Celebrate',
 
   // External AI grading export & import (lecturer only)
   'aiGrading.menu.label': 'AI Grading',

@@ -5043,6 +5043,8 @@ export const id: Record<TranslationKey, string> = {
   'perfectScore.fallbackName': 'Mahasiswa',
   'perfectScore.title': 'Selamat, {name}! Nilai sempurna.',
   'perfectScore.subtitle': 'Anda meraih nilai penuh pada {title}. Pertahankan capaian terbaik ini.',
+  'perfectScore.replayBurst': 'Putar ulang konfeti',
+  'perfectScore.replayShort': 'Rayakan',
 
   // Ekspor & impor penilaian AI eksternal (khusus dosen)
   'aiGrading.menu.label': 'Penilaian AI',

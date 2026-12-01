@@ -49,7 +49,7 @@ import { AnimatedAccordion, AnimatedProgressBar, MilestoneCheckBurst, SlidingTab
 import { BackButton } from './ui/BackButton';
 import { BatchPreGradeModal } from './grading/BatchPreGradeModal';
 import { GradingContextMatrixEditor } from './grading/GradingContextMatrixEditor';
-import { PerfectScoreBanner } from './notifications/PerfectScoreBanner';
+import { ConfettiCongratulation } from './notifications/ConfettiCongratulation';
 import { isPerfectScoreAchievement } from '../shared/notifications';
 import { RevisionRoundCard } from './revision/RevisionRoundCard';
 import {
@@ -562,7 +562,7 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
     return (
       <section className="bg-[var(--bg-surface)] border border-[var(--semantic-success)]/30 rounded-xl p-5 space-y-4">
         {isPerfect && (
-          <PerfectScoreBanner
+          <ConfettiCongratulation
             studentId={authUser?.id ?? submission.studentId}
             studentName={authUser?.name ?? ''}
             targetKey={`assignment:${assignment.id}`}

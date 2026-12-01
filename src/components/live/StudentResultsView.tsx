@@ -21,7 +21,7 @@ import { scoreLiveAnswers } from '../../shared/liveScoring';
 import { groupIntoActivities } from '../../shared/activities';
 import { ActivityElementRenderer } from '../ActivityElementRenderer';
 import { BackButton } from '../ui/BackButton';
-import { PerfectScoreBanner } from '../notifications/PerfectScoreBanner';
+import { ConfettiCongratulation } from '../notifications/ConfettiCongratulation';
 import { isPerfectScoreAchievement } from '../../shared/notifications';
 import { useLMS } from '../../context/LMSContext';
 import { useI18n } from '../../i18n';
@@ -112,12 +112,12 @@ export const StudentResultsView: React.FC<StudentResultsViewProps> = ({
 
         {role === 'mahasiswa' &&
           isPerfectScoreAchievement({
-            released: true,
+            released: Boolean(session.resultsReleasedAt),
             score: finalScore,
             maxPoints: totalPoints,
             provisional,
           }) && (
-            <PerfectScoreBanner
+            <ConfettiCongratulation
               studentId={authUser?.id ?? attempt.studentId}
               studentName={authUser?.name ?? ''}
               targetKey={`live_session:${session.id}`}
