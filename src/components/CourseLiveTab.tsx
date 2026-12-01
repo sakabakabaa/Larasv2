@@ -34,6 +34,7 @@ import { useI18n } from '../i18n';
 import { sectionNameOf, useCourseSections } from './course/useCourseSections';
 import { useStudentClasses } from './course/useStudentClasses';
 import { studentsInSection } from '../shared/liveSessionAudience';
+import { DateField, Select, TimeField } from './ui/controls';
 
 const DURATION_PRESETS = [45, 60, 90, 120] as const;
 
@@ -468,7 +469,7 @@ export const CourseLiveTab: React.FC<{ course: Course }> = ({ course }) => {
                   <label className="block text-xs font-medium text-[var(--text-ink-2)] mb-1">
                     {t('courseLive.fromRpsWeek')}
                   </label>
-                  <select
+                  <Select
                     value={selectedRpsWeek ?? ''}
                     onChange={(e) => handleSelectRpsWeekForCreate(e.target.value)}
                     className="w-full px-2.5 py-2 rounded-lg border border-[var(--border-strong)] text-xs bg-[var(--bg-surface)] text-[var(--text-ink)]"
@@ -481,7 +482,7 @@ export const CourseLiveTab: React.FC<{ course: Course }> = ({ course }) => {
                         {sec.date ? ` (${sec.date})` : ''}
                       </option>
                     ))}
-                  </select>
+                  </Select>
                 </div>
               )}
 
@@ -506,16 +507,14 @@ export const CourseLiveTab: React.FC<{ course: Course }> = ({ course }) => {
                   {t('courseLive.dateTime')}
                 </label>
                 <div className="flex gap-1.5">
-                  <input
+                  <DateField
                     required
-                    type="date"
                     value={date}
                     onChange={(e) => setDate(e.target.value)}
                     className="w-full px-2 py-2 rounded-lg border border-[var(--border-strong)] text-xs font-mono bg-[var(--bg-surface)] text-[var(--text-ink)]"
                   />
-                  <input
+                  <TimeField
                     required
-                    type="time"
                     value={startTime}
                     onChange={(e) => setStartTime(e.target.value)}
                     className="w-24 px-2 py-2 rounded-lg border border-[var(--border-strong)] text-xs font-mono bg-[var(--bg-surface)] text-[var(--text-ink)]"
@@ -532,7 +531,7 @@ export const CourseLiveTab: React.FC<{ course: Course }> = ({ course }) => {
                 >
                   {t('sections.audience')}
                 </label>
-                <select
+                <Select
                   id="live-create-class"
                   value={newSectionId}
                   onChange={(e) => setNewSectionId(e.target.value)}
@@ -544,7 +543,7 @@ export const CourseLiveTab: React.FC<{ course: Course }> = ({ course }) => {
                       {t('sections.label', { name: sec.name })}
                     </option>
                   ))}
-                </select>
+                </Select>
               </div>
             )}
 
@@ -827,7 +826,7 @@ export const CourseLiveTab: React.FC<{ course: Course }> = ({ course }) => {
                             <label className="block text-xs font-medium text-[var(--text-ink-2)] mb-1">
                               {t('courseLive.fromRpsWeek')}
                             </label>
-                            <select
+                            <Select
                               value={editRpsWeek ?? ''}
                               onChange={(e) => handleSelectRpsWeekForEdit(e.target.value)}
                               className="w-full px-2.5 py-2 rounded-lg border border-[var(--border-strong)] text-xs bg-[var(--bg-surface)] text-[var(--text-ink)]"
@@ -840,7 +839,7 @@ export const CourseLiveTab: React.FC<{ course: Course }> = ({ course }) => {
                                   {sec.date ? ` (${sec.date})` : ''}
                                 </option>
                               ))}
-                            </select>
+                            </Select>
                           </div>
                         )}
                         <div className={sortedSections.length > 0 ? 'sm:col-span-1 lg:col-span-2' : 'sm:col-span-2'}>
@@ -859,16 +858,14 @@ export const CourseLiveTab: React.FC<{ course: Course }> = ({ course }) => {
                             {t('courseLive.dateTime')}
                           </label>
                           <div className="flex gap-1.5">
-                            <input
+                            <DateField
                               required
-                              type="date"
                               value={editDate}
                               onChange={(e) => setEditDate(e.target.value)}
                               className="w-full px-2 py-2 rounded-lg border border-[var(--border-strong)] text-xs font-mono bg-[var(--bg-surface)] text-[var(--text-ink)]"
                             />
-                            <input
+                            <TimeField
                               required
-                              type="time"
                               value={editStartTime}
                               onChange={(e) => setEditStartTime(e.target.value)}
                               className="w-24 px-2 py-2 rounded-lg border border-[var(--border-strong)] text-xs font-mono bg-[var(--bg-surface)] text-[var(--text-ink)]"

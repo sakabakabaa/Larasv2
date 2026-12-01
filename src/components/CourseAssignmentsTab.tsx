@@ -21,6 +21,7 @@ import { api, generateRequestId, unwrapResult } from '../data/api';
 import { PaperExtractModal } from './grading/GradingModals';
 import { useT, type TKey } from '../i18n';
 import { AnimatedModal } from './motion';
+import { DateField, Select } from './ui/controls';
 
 const CATEGORY_KEY: Record<string, TKey> = {
   Assignments: 'courseAsg.category.assignments',
@@ -404,7 +405,7 @@ export const CourseAssignmentsTab: React.FC<{ course: Course }> = ({ course }) =
                 </div>
                 <div>
                   <label className="block text-xs font-medium text-[var(--text-ink-2)] mb-1">{t('courseAsg.fieldCategory')}</label>
-                  <select
+                  <Select
                     value={category}
                     onChange={(e) => setCategory(e.target.value as AssignmentCategory)}
                     className="w-full px-3 py-2 rounded-lg border border-[var(--border-strong)] text-sm"
@@ -415,15 +416,14 @@ export const CourseAssignmentsTab: React.FC<{ course: Course }> = ({ course }) =
                     <option value="Essays">{t('courseAsg.category.essays')}</option>
                     <option value="Midterm">{t('courseAsg.category.midterm')}</option>
                     <option value="Final">{t('courseAsg.category.final')}</option>
-                  </select>
+                  </Select>
                 </div>
               </div>
 
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                 <div>
                   <label className="block text-xs font-medium text-[var(--text-ink-2)] mb-1">{t('courseAsg.fieldDueDate')}</label>
-                  <input
-                    type="date"
+                  <DateField
                     value={dueDate}
                     onChange={(e) => setDueDate(e.target.value)}
                     className="w-full px-2.5 py-2 rounded-lg border border-[var(--border-strong)] text-xs font-mono"

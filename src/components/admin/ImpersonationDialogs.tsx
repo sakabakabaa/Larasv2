@@ -32,6 +32,7 @@ import {
   isStepUpValid,
   mapImpersonationErrorMessage,
 } from '../../shared/impersonation';
+import { Select } from '../ui/controls';
 
 interface AccessibleDialogProps {
   open: boolean;
@@ -538,7 +539,7 @@ export const StartImpersonationDialog: React.FC<{
               >
                 {t('impersonation.dialog.start.durationLabel')}
               </label>
-              <select
+              <Select
                 id="imp-start-ttl"
                 value={ttlMinutes}
                 onChange={(e) => setTtlMinutes(Number(e.target.value))}
@@ -557,7 +558,7 @@ export const StartImpersonationDialog: React.FC<{
                     <option value={60}>{t('impersonation.dialog.duration.max', { count: 60 })}</option>
                   </>
                 )}
-              </select>
+              </Select>
             </div>
           </div>
 
@@ -814,7 +815,7 @@ export const GlobalUpgradeImpersonationDialog: React.FC = () => {
             >
               {t('impersonation.dialog.upgrade.durationLabel')}
             </label>
-            <select
+            <Select
               id="imp-upgrade-ttl"
               value={ttlMinutes}
               onChange={(e) => setTtlMinutes(Number(e.target.value))}
@@ -823,7 +824,7 @@ export const GlobalUpgradeImpersonationDialog: React.FC = () => {
               <option value={10}>{t('impersonation.dialog.duration.plain', { count: 10 })}</option>
               <option value={15}>{t('impersonation.dialog.duration.default', { count: 15 })}</option>
               <option value={30}>{t('impersonation.dialog.duration.max', { count: 30 })}</option>
-            </select>
+            </Select>
           </div>
         </div>
 

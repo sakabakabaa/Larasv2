@@ -32,6 +32,7 @@ import { EmptyState, ErrorState, ForbiddenState, LoadingSkeleton } from '../stat
 import { StartImpersonationDialog } from './ImpersonationDialogs';
 import { RosterManagerPanel } from './RosterManagerPanel';
 import { SlidingTabIndicator } from '../motion';
+import { Select } from '../ui/controls';
 
 const ROLE_LABEL_KEYS: Readonly<Record<string, TranslationKey>> = {
   mahasiswa: 'auth.role.student',
@@ -256,7 +257,7 @@ export const AdminUsersView: React.FC = () => {
                 />
               </div>
 
-              <select
+              <Select
                 aria-label={t('adminUsers.filter.roleAria')}
                 value={filters.role}
                 onChange={(e) =>
@@ -268,9 +269,9 @@ export const AdminUsersView: React.FC = () => {
                 <option value="mahasiswa">{t('auth.role.student')}</option>
                 <option value="dosen">{t('auth.role.lecturer')}</option>
                 <option value="admin">{t('adminUsers.role.adminShort')}</option>
-              </select>
+              </Select>
 
-              <select
+              <Select
                 aria-label={t('adminUsers.filter.statusAria')}
                 value={filters.status}
                 onChange={(e) =>
@@ -282,7 +283,7 @@ export const AdminUsersView: React.FC = () => {
                 <option value="active">{t('adminUsers.status.active')}</option>
                 <option value="pending">{t('adminUsers.status.pending')}</option>
                 <option value="deactivated">{t('adminUsers.status.deactivated')}</option>
-              </select>
+              </Select>
 
               <input
                 type="text"
@@ -293,7 +294,7 @@ export const AdminUsersView: React.FC = () => {
                 className="w-40 px-3 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs text-[var(--text-ink)] placeholder:text-[var(--text-ink-3)]"
               />
 
-              <select
+              <Select
                 aria-label={t('adminUsers.filter.lastLoginAria')}
                 value={filters.lastLogin}
                 onChange={(e) =>
@@ -309,7 +310,7 @@ export const AdminUsersView: React.FC = () => {
                 <option value="7d">{t('adminUsers.filter.lastLogin7d')}</option>
                 <option value="30d">{t('adminUsers.filter.lastLogin30d')}</option>
                 <option value="older">{t('adminUsers.filter.lastLoginOlder')}</option>
-              </select>
+              </Select>
 
               {hasActiveFilter && (
                 <button
@@ -577,7 +578,7 @@ export const AdminUsersView: React.FC = () => {
                 <div className="flex flex-wrap items-center gap-2">
                   <label className="inline-flex items-center gap-1.5">
                     <span className="text-[var(--text-ink-3)]">{t('adminUsers.pagination.perPage')}</span>
-                    <select
+                    <Select
                       aria-label={t('adminUsers.pagination.perPageAria')}
                       value={filters.pageSize}
                       onChange={(e) =>
@@ -590,7 +591,7 @@ export const AdminUsersView: React.FC = () => {
                           {size}
                         </option>
                       ))}
-                    </select>
+                    </Select>
                   </label>
 
                   <div className="inline-flex items-center gap-1">

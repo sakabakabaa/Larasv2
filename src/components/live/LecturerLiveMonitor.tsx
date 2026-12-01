@@ -40,6 +40,7 @@ import { SlidingTabIndicator } from '../motion';
 import { ConfirmDialog } from '../states';
 import { BackButton } from '../ui/BackButton';
 import { useI18n } from '../../i18n';
+import { Select } from '../ui/controls';
 
 interface LecturerLiveMonitorProps {
   course: Course;
@@ -412,7 +413,7 @@ export const LecturerLiveMonitor: React.FC<LecturerLiveMonitorProps> = ({
             onClick={() => setMirrorStudentId(null)}
           />
 
-          <select
+          <Select
             value={mirrorStudentId}
             onChange={(e) => openStudentMirror(e.target.value)}
             className="px-3 py-1.5 text-xs font-medium bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-lg text-[var(--text-ink)]"
@@ -424,7 +425,7 @@ export const LecturerLiveMonitor: React.FC<LecturerLiveMonitorProps> = ({
                   : t('liveClass.lecturer.mirrorOptionNotJoined', { name: s.name, nim: s.nim })}
               </option>
             ))}
-          </select>
+          </Select>
         </div>
 
         <div className="bg-[var(--semantic-warning-tint)] border border-[var(--semantic-warning)]/30 rounded-2xl p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
@@ -879,7 +880,7 @@ export const LecturerLiveMonitor: React.FC<LecturerLiveMonitorProps> = ({
                             {t('liveClass.lecturer.viewAnswers')}
                           </button>
 
-                          <select
+                          <Select
                             aria-label={t('liveClass.lecturer.setAttendanceAria', {
                               name: student.name,
                             })}
@@ -899,7 +900,7 @@ export const LecturerLiveMonitor: React.FC<LecturerLiveMonitorProps> = ({
                                 {attendanceBadgeLabel[opt]}
                               </option>
                             ))}
-                          </select>
+                          </Select>
                         </div>
                       </td>
                     </tr>

@@ -45,6 +45,7 @@ import { EmptyState, ErrorState, ForbiddenState, LoadingSkeleton } from './state
 import { StudentLearningProfileCard } from './profile/StudentLearningProfileCard';
 import { ProfilePictureSection } from './profile/ProfilePictureSection';
 import { NotificationSettingsSection } from './notifications/NotificationSettingsSection';
+import { Select } from './ui/controls';
 
 // ==========================================
 // 1. USER SETTINGS VIEW
@@ -240,7 +241,7 @@ export const UserSettingsView: React.FC<{
               <label className="block text-xs font-medium text-[var(--text-ink-2)] mb-1.5">
                 {t('settings.instructionLanguage')}
               </label>
-              <select
+              <Select
                 value={language}
                 onChange={(e) => setLanguage(e.target.value as LanguageCode)}
                 className="w-full px-3.5 py-2.5 rounded-xl border border-[var(--border-subtle)] text-sm bg-[var(--bg-surface)] focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]/40 focus:border-[var(--brand-action)]"
@@ -248,7 +249,7 @@ export const UserSettingsView: React.FC<{
                 <option value="id">Bahasa Indonesia (ID)</option>
                 <option value="en">English (EN)</option>
                 <option value="de">Deutsch (DE)</option>
-              </select>
+              </Select>
             </div>
           </div>
 
@@ -765,7 +766,7 @@ export const HelpReportView: React.FC = () => {
                 <label className="block text-xs font-medium text-[var(--text-ink-2)] mb-1">
                   {t('help.report.category')}
                 </label>
-                <select
+                <Select
                   aria-label={t('help.report.categoryAria')}
                   value={category}
                   onChange={(e) => setCategory(e.target.value as InAppReportCategory)}
@@ -776,7 +777,7 @@ export const HelpReportView: React.FC = () => {
                       {opt.label}
                     </option>
                   ))}
-                </select>
+                </Select>
               </div>
               <div className="sm:col-span-2">
                 <label className="block text-xs font-medium text-[var(--text-ink-2)] mb-1">
@@ -1051,7 +1052,7 @@ export const AuditLogsView: React.FC = () => {
           </h1>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <select
+          <Select
             value={catFilter}
             onChange={(e) => setCatFilter(e.target.value)}
             aria-label={t('audit.filterAria')}
@@ -1066,7 +1067,7 @@ export const AuditLogsView: React.FC = () => {
             <option value="live_class">{t('audit.category.liveClass')}</option>
             <option value="admin">{t('audit.category.admin')}</option>
             <option value="impersonation">{t('audit.category.impersonation')}</option>
-          </select>
+          </Select>
           <button
             type="button"
             onClick={() => void loadLogs()}

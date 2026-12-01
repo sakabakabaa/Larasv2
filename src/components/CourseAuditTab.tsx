@@ -6,6 +6,7 @@ import { Course } from '../types/lms';
 import { ApiError, AuditEntry, api, toApiError, unwrapResult } from '../data/api';
 import { downloadTextFile } from '../utils/formatters';
 import { EmptyState, ErrorState, ForbiddenState, LoadingSkeleton } from './states';
+import { Select } from './ui/controls';
 
 export const CourseAuditTab: React.FC<{ course: Course }> = ({ course }) => {
   const { role, navigate, pushToast } = useLMS();
@@ -65,7 +66,7 @@ export const CourseAuditTab: React.FC<{ course: Course }> = ({ course }) => {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <select
+          <Select
             aria-label={t('courseAudit.filterAria')}
             value={catFilter}
             onChange={(e) => setCatFilter(e.target.value)}
@@ -78,7 +79,7 @@ export const CourseAuditTab: React.FC<{ course: Course }> = ({ course }) => {
             <option value="roster">{t('courseAudit.cat.roster')}</option>
             <option value="support">{t('courseAudit.cat.support')}</option>
             <option value="auth">{t('courseAudit.cat.auth')}</option>
-          </select>
+          </Select>
           <button
             type="button"
             onClick={() => void loadLogs()}

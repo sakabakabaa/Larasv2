@@ -67,6 +67,7 @@ import {
   menuItemClass,
   menuItemDangerClass,
 } from './GradebookControls';
+import { Select } from '../ui/controls';
 
 interface GradebookLecturerGridProps {
   course: Course;
@@ -987,7 +988,7 @@ export const GradebookLecturerGrid: React.FC<GradebookLecturerGridProps> = ({
             />
           </div>
 
-          <select
+          <Select
             aria-label={t('sections.sortLabel')}
             value={sortKey}
             onChange={(e) => setSortKey(e.target.value as GradebookSortKey)}
@@ -998,7 +999,7 @@ export const GradebookLecturerGrid: React.FC<GradebookLecturerGridProps> = ({
                 {t(opt.label)}
               </option>
             ))}
-          </select>
+          </Select>
 
           {/* RPS component tabs: quiet underline tabs, own row below 1100px */}
           <div

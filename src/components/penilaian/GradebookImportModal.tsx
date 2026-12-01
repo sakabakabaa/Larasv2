@@ -41,6 +41,7 @@ import {
 } from '../../utils/gradebookExcelIO';
 import { AnimatedModal } from '../motion';
 import { useI18n, useT } from '../../i18n';
+import { Select } from '../ui/controls';
 
 export interface GradebookImportApplyProgress {
   completed: number;
@@ -602,7 +603,7 @@ export const GradebookImportModal: React.FC<GradebookImportModalProps> = ({
                     >
                       {t('penilaian.import.sheetLabel')}
                     </label>
-                    <select
+                    <Select
                       id="gb-import-sheet-select"
                       value={selectedSheetIndex}
                       onChange={(e) => handleSheetIndexChange(Number(e.target.value))}
@@ -613,7 +614,7 @@ export const GradebookImportModal: React.FC<GradebookImportModalProps> = ({
                           {s.name} ({s.rows.length})
                         </option>
                       ))}
-                    </select>
+                    </Select>
                   </div>
                 )}
 
@@ -654,7 +655,7 @@ export const GradebookImportModal: React.FC<GradebookImportModalProps> = ({
                   >
                     {t('penilaian.import.nimColLabel')}
                   </label>
-                  <select
+                  <Select
                     id="gb-map-nim"
                     value={identifiers.nimColIndex ?? ''}
                     onChange={(e) => handleIdentifierChange('nimColIndex', e.target.value)}
@@ -666,7 +667,7 @@ export const GradebookImportModal: React.FC<GradebookImportModalProps> = ({
                         {h}
                       </option>
                     ))}
-                  </select>
+                  </Select>
                 </div>
                 <div>
                   <label
@@ -675,7 +676,7 @@ export const GradebookImportModal: React.FC<GradebookImportModalProps> = ({
                   >
                     {t('penilaian.import.emailColLabel')}
                   </label>
-                  <select
+                  <Select
                     id="gb-map-email"
                     value={identifiers.emailColIndex ?? ''}
                     onChange={(e) => handleIdentifierChange('emailColIndex', e.target.value)}
@@ -687,7 +688,7 @@ export const GradebookImportModal: React.FC<GradebookImportModalProps> = ({
                         {h}
                       </option>
                     ))}
-                  </select>
+                  </Select>
                 </div>
                 <div>
                   <label
@@ -696,7 +697,7 @@ export const GradebookImportModal: React.FC<GradebookImportModalProps> = ({
                   >
                     {t('penilaian.import.nameColLabel')}
                   </label>
-                  <select
+                  <Select
                     id="gb-map-name"
                     value={identifiers.nameColIndex ?? ''}
                     onChange={(e) => handleIdentifierChange('nameColIndex', e.target.value)}
@@ -708,7 +709,7 @@ export const GradebookImportModal: React.FC<GradebookImportModalProps> = ({
                         {h}
                       </option>
                     ))}
-                  </select>
+                  </Select>
                 </div>
               </div>
               {!hasValidIdentifier && (
@@ -766,7 +767,7 @@ export const GradebookImportModal: React.FC<GradebookImportModalProps> = ({
                         </div>
 
                         <div className="flex flex-wrap items-center gap-2">
-                          <select
+                          <Select
                             aria-label={`${m.header} action`}
                             value={m.action}
                             onChange={(e) =>
@@ -784,10 +785,10 @@ export const GradebookImportModal: React.FC<GradebookImportModalProps> = ({
                               {t('penilaian.import.actionCreateNew')}
                             </option>
                             <option value="skip">{t('penilaian.import.actionSkip')}</option>
-                          </select>
+                          </Select>
 
                           {m.action === 'map' && (
-                            <select
+                            <Select
                               aria-label={`${m.header} target`}
                               value={m.targetColumnId ?? ''}
                               onChange={(e) =>
@@ -811,7 +812,7 @@ export const GradebookImportModal: React.FC<GradebookImportModalProps> = ({
                                   ))}
                                 </optgroup>
                               )}
-                            </select>
+                            </Select>
                           )}
                         </div>
                       </div>
@@ -1107,7 +1108,7 @@ export const GradebookImportModal: React.FC<GradebookImportModalProps> = ({
                         <div className="flex flex-wrap items-center gap-2">
                           <div className="inline-flex items-center gap-1.5">
                             <Link2 className="w-3.5 h-3.5 text-[var(--text-ink-3)]" />
-                            <select
+                            <Select
                               aria-label={t('penilaian.import.linkStudentLabel')}
                               value={currentChoice === 'skip' ? '' : currentChoice}
                               onChange={(e) => {
@@ -1131,7 +1132,7 @@ export const GradebookImportModal: React.FC<GradebookImportModalProps> = ({
                                   </option>
                                 );
                               })}
-                            </select>
+                            </Select>
                           </div>
                           <button
                             type="button"

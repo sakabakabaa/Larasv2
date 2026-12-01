@@ -33,6 +33,7 @@ import type { FinalGradeOverrideRecord } from '../../shared/penilaianWorkspace';
 import { downloadGradebookExport } from '../../utils/gradebookExcelIO';
 import { AnimatedModal } from '../motion';
 import { useI18n, useT } from '../../i18n';
+import { DateField, Select } from '../ui/controls';
 
 // ==========================================
 // 1. ADD / EDIT COLUMN MODAL
@@ -231,7 +232,7 @@ export const GradebookColumnModal: React.FC<ColumnModalProps> = ({
             <label htmlFor="gb-col-comp" className="block text-xs font-medium text-[var(--text-ink-2)] mb-1">
               {t('gradebook.modal.rpsComponent')}
             </label>
-            <select
+            <Select
               id="gb-col-comp"
               value={componentCode}
               onChange={(e) => setComponentCode(e.target.value)}
@@ -243,7 +244,7 @@ export const GradebookColumnModal: React.FC<ColumnModalProps> = ({
                   {comp.title} ({comp.weight ?? 0}%)
                 </option>
               ))}
-            </select>
+            </Select>
           </div>
 
           <div>
@@ -270,7 +271,7 @@ export const GradebookColumnModal: React.FC<ColumnModalProps> = ({
             <label htmlFor="gb-col-kind" className="block text-xs font-medium text-[var(--text-ink-2)] mb-1">
               {t('gradebook.modal.kindLabel')}
             </label>
-            <select
+            <Select
               id="gb-col-kind"
               value={kind}
               onChange={(e) => setKind(e.target.value as GradebookColumnKind)}
@@ -281,7 +282,7 @@ export const GradebookColumnModal: React.FC<ColumnModalProps> = ({
                   {t(`gradebook.kind.${k}`)}
                 </option>
               ))}
-            </select>
+            </Select>
           </div>
 
           <div>
@@ -343,9 +344,8 @@ export const GradebookColumnModal: React.FC<ColumnModalProps> = ({
             <label htmlFor="gb-col-date" className="block text-xs font-medium text-[var(--text-ink-2)] mb-1">
               {t('gradebook.modal.dateOptional')}
             </label>
-            <input
+            <DateField
               id="gb-col-date"
-              type="date"
               value={dueDate}
               onChange={(e) => setDueDate(e.target.value)}
               className="w-full px-3 py-2 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] font-mono text-sm text-[var(--text-ink)] focus:outline-none focus:border-[var(--brand-action)]"
@@ -943,7 +943,7 @@ export const GradebookExportModal: React.FC<ExportCsvModalProps> = ({
             >
               {t('gradebook.export.classScopeLabel')}
             </label>
-            <select
+            <Select
               id="gb-export-class-scope"
               value={selectedSection}
               onChange={(e) => setSelectedSection(e.target.value)}
@@ -958,7 +958,7 @@ export const GradebookExportModal: React.FC<ExportCsvModalProps> = ({
               {hasUnassigned && (
                 <option value="unassigned">{t('penilaian.classUnassigned')}</option>
               )}
-            </select>
+            </Select>
           </div>
         ) : classLabel ? (
           <p className="text-xs text-[var(--text-ink-2)]">

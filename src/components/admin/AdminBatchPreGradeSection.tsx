@@ -12,6 +12,7 @@ import { api, generateRequestId } from '../../data/api';
 import { useI18n } from '../../i18n';
 import { useLMS } from '../../context/LMSContext';
 import type { BatchAiAdminOverview } from '../../types/lms';
+import { Select } from '../ui/controls';
 
 interface EditableOverride {
   key: string;
@@ -254,7 +255,7 @@ export const AdminBatchPreGradeSection: React.FC = () => {
                         key={ov.key}
                         className="grid grid-cols-1 sm:grid-cols-[120px_1fr_110px_36px] gap-2 items-center"
                       >
-                        <select
+                        <Select
                           value={ov.scope}
                           onChange={(e) => {
                             const nextScope = e.target.value as 'course' | 'lecturer';
@@ -274,9 +275,9 @@ export const AdminBatchPreGradeSection: React.FC = () => {
                         >
                           <option value="course">{t('batchPreGrade.admin.scopeCourse')}</option>
                           <option value="lecturer">{t('batchPreGrade.admin.scopeLecturer')}</option>
-                        </select>
+                        </Select>
 
-                        <select
+                        <Select
                           value={ov.targetId}
                           onChange={(e) =>
                             setOverrides((prev) =>
@@ -299,7 +300,7 @@ export const AdminBatchPreGradeSection: React.FC = () => {
                                   {l.name}
                                 </option>
                               ))}
-                        </select>
+                        </Select>
 
                         <input
                           type="number"

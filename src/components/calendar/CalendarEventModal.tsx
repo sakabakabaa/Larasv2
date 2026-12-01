@@ -17,6 +17,7 @@ import {
 } from '../motion';
 import { useLMS } from '../../context/LMSContext';
 import { useI18n } from '../../i18n';
+import { DateField, Select, TimeField } from '../ui/controls';
 
 const DURATION_PRESETS = [45, 60, 90, 120] as const;
 
@@ -429,7 +430,7 @@ export const CalendarEventModal: React.FC<CalendarEventModalProps> = ({
             >
               {t('calendar.modal.courseLabel')}
             </label>
-            <select
+            <Select
               id="cal-ev-course"
               value={courseId}
               onChange={(e) => setCourseId(e.target.value)}
@@ -443,7 +444,7 @@ export const CalendarEventModal: React.FC<CalendarEventModalProps> = ({
                   {c.code} · {c.title}
                 </option>
               ))}
-            </select>
+            </Select>
           </div>
         )}
 
@@ -456,9 +457,8 @@ export const CalendarEventModal: React.FC<CalendarEventModalProps> = ({
             >
               {t('calendar.modal.dateLabel')}
             </label>
-            <input
+            <DateField
               id="cal-ev-date"
-              type="date"
               value={date}
               onChange={(e) => setDate(e.target.value)}
               className="w-full px-3 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-2)]/50 text-[13px] font-mono-tabular text-[var(--text-ink)] focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]"
@@ -485,9 +485,8 @@ export const CalendarEventModal: React.FC<CalendarEventModalProps> = ({
               >
                 {t('calendar.modal.timeLabel')}
               </label>
-              <input
+              <TimeField
                 id="cal-ev-time"
-                type="time"
                 value={startTime}
                 onChange={(e) => setStartTime(e.target.value)}
                 className="w-full px-3 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-2)]/50 text-[13px] font-mono-tabular text-[var(--text-ink)] focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]"
@@ -506,9 +505,8 @@ export const CalendarEventModal: React.FC<CalendarEventModalProps> = ({
               >
                 {t('calendar.modal.startLabel')}
               </label>
-              <input
+              <TimeField
                 id="cal-ev-start"
-                type="time"
                 value={startTime}
                 onChange={(e) => setStartTime(e.target.value)}
                 className="w-full px-3 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-2)]/50 text-[13px] font-mono-tabular text-[var(--text-ink)] focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]"
@@ -521,9 +519,8 @@ export const CalendarEventModal: React.FC<CalendarEventModalProps> = ({
               >
                 {t('calendar.modal.endLabel')}
               </label>
-              <input
+              <TimeField
                 id="cal-ev-end"
-                type="time"
                 value={endTime}
                 onChange={(e) => setEndTime(e.target.value)}
                 className="w-full px-3 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-2)]/50 text-[13px] font-mono-tabular text-[var(--text-ink)] focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]"

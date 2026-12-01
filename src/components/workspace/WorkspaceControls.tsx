@@ -10,6 +10,7 @@ import {
   WS_FOCUS_RING,
   WS_INNER_RADIUS,
 } from './tokens';
+import { Select, type SelectProps } from '../ui/controls';
 
 export interface ToolbarIconButtonProps
   extends Omit<React.ButtonHTMLAttributes<HTMLButtonElement>, 'title'> {
@@ -229,8 +230,10 @@ export function SegmentedControl<T extends string>({
 }
 
 export interface ToolbarSelectProps
-  extends React.SelectHTMLAttributes<HTMLSelectElement> {
+  extends Omit<SelectProps, 'aria-label' | 'className' | 'children'> {
   ariaLabel: string;
+  className?: string;
+  children?: React.ReactNode;
 }
 
 export const ToolbarSelect: React.FC<ToolbarSelectProps> = ({
@@ -239,13 +242,13 @@ export const ToolbarSelect: React.FC<ToolbarSelectProps> = ({
   children,
   ...rest
 }) => (
-  <select
+  <Select
     aria-label={ariaLabel}
     className={`${WS_CONTROL_H} px-2.5 ${WS_CONTROL_RADIUS} border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-medium text-[var(--text-ink)] hover:border-[var(--border-strong)] transition-colors truncate shrink-0 ${WS_FOCUS_RING} ${className}`.trim()}
     {...rest}
   >
     {children}
-  </select>
+  </Select>
 );
 
 export type StatusPillTone = 'neutral' | 'brand' | 'success' | 'warning' | 'danger' | 'info';

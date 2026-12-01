@@ -5,6 +5,7 @@ import { api, unwrapResult } from '../data/api';
 import { downloadTextFile, getEffectiveScore } from '../utils/formatters';
 import { ForbiddenState } from './states';
 import { useT } from '../i18n';
+import { Select } from './ui/controls';
 
 interface AnalyticsResearchViewProps {
   initialTab?: 'analitik' | 'riset';
@@ -205,7 +206,7 @@ export const AnalyticsResearchView: React.FC<AnalyticsResearchViewProps> = ({ in
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <select
+          <Select
             value={selectedCourseId}
             onChange={(e) => setSelectedCourseId(e.target.value)}
             className="px-3 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-medium text-[var(--text-ink-2)]"
@@ -216,7 +217,7 @@ export const AnalyticsResearchView: React.FC<AnalyticsResearchViewProps> = ({ in
                 {c.code}
               </option>
             ))}
-          </select>
+          </Select>
 
           <div className="inline-flex rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-1 text-xs">
             {(

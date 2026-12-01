@@ -42,6 +42,7 @@ import {
 } from '../../data/api';
 import { EmptyState, ErrorState, ForbiddenState, LoadingSkeleton } from '../states';
 import { AnimatedAccordion, AnimatedModal } from '../motion';
+import { Select } from '../ui/controls';
 
 export interface RosterManagerPanelProps {
   courseId?: string;
@@ -941,7 +942,7 @@ export const RosterManagerPanel: React.FC<RosterManagerPanelProps> = ({
                         </span>
                       </td>
                       <td className="py-3 px-4">
-                        <select
+                        <Select
                           aria-label={t('rosterManager.languageSelectAria', { name: stu.name })}
                           value={stu.language}
                           onChange={(e) => handleLanguageChange(stu.id, e.target.value as LanguageCode)}
@@ -950,7 +951,7 @@ export const RosterManagerPanel: React.FC<RosterManagerPanelProps> = ({
                           <option value="id">Bahasa Indonesia (ID)</option>
                           <option value="en">English (EN)</option>
                           <option value="de">Deutsch (DE)</option>
-                        </select>
+                        </Select>
                       </td>
                       {courseId && (
                         <td className="py-3 px-4 font-mono font-medium text-[var(--text-ink)] tabular-nums">

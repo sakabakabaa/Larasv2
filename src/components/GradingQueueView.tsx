@@ -117,6 +117,7 @@ import {
 import { loadAiImportedSubmissionIds } from '../shared/aiGradingImport';
 import { ExportForAiGradingModal } from './grading/ExportForAiGradingModal';
 import { ImportGradedJsonModal } from './grading/ImportGradedJsonModal';
+import { Select } from './ui/controls';
 
 interface GradingQueueViewProps {
   initialCourseId?: string;
@@ -2565,7 +2566,7 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
                                       placeholder={t('gradingQueue.notePlaceholder')}
                                       className="sm:col-span-4 px-2.5 py-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] text-xs text-[var(--text-ink)]"
                                     />
-                                    <select
+                                    <Select
                                       aria-label={t('gradingQueue.noteLevelAria')}
                                       value={annSeverity}
                                       onChange={(e) =>
@@ -2576,7 +2577,7 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
                                       <option value="minor">{t('aiReview.severity.minor')}</option>
                                       <option value="major">{t('aiReview.severity.major')}</option>
                                       <option value="positive">{t('aiReview.severity.positive')}</option>
-                                    </select>
+                                    </Select>
                                     <div className="sm:col-span-2 flex gap-1">
                                       <button
                                         type="submit"
@@ -2626,7 +2627,7 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
                                               onChange={(e) => setEditingAnnQuote(e.target.value)}
                                               className="sm:col-span-8 px-2.5 py-1 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] text-xs"
                                             />
-                                            <select
+                                            <Select
                                               value={editingAnnSeverity}
                                               onChange={(e) =>
                                                 setEditingAnnSeverity(
@@ -2638,7 +2639,7 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
                                               <option value="minor">{t('aiReview.severity.minor')}</option>
                                               <option value="major">{t('aiReview.severity.major')}</option>
                                               <option value="positive">{t('aiReview.severity.positive')}</option>
-                                            </select>
+                                            </Select>
                                           </div>
                                           <textarea
                                             rows={2}

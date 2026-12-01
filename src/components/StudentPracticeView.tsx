@@ -26,6 +26,7 @@ import {
   SlidingTabIndicator,
 } from './motion';
 import { computeUnseenDelta, isNearScrollBottom } from '../shared/chatMotionHelpers';
+import { Select } from './ui/controls';
 
 type PracticeMode = 'assistant' | 'practice' | 'conversation' | 'speaking' | 'quiz';
 
@@ -248,7 +249,7 @@ export const StudentPracticeView: React.FC<{
           </div>
         )}
 
-        <select
+        <Select
           value={courseId}
           onChange={(e) => setCourseId(e.target.value)}
           aria-label={t('practice.selectCourseAria')}
@@ -259,7 +260,7 @@ export const StudentPracticeView: React.FC<{
               {c.code} · {c.title}
             </option>
           ))}
-        </select>
+        </Select>
       </header>
 
       {/* Lecturer Guardrail Status Strip */}

@@ -3,6 +3,7 @@ import { ChevronDown, Lock } from 'lucide-react';
 import type { AcademicTerm, CourseDetails, WorkloadDetails } from '../../types/lms';
 import { useI18n } from '../../i18n';
 import { FieldShell, NumberField, RPS_INPUT_CLASS, TextField } from './rpsFields';
+import { Select } from '../ui/controls';
 
 interface RpsDetailsPanelProps {
   details: CourseDetails;
@@ -73,7 +74,7 @@ export const RpsDetailsPanel: React.FC<RpsDetailsPanelProps> = ({
                 : t('rps.details.noTermHint')
             }
           >
-            <select
+            <Select
               id={termSelectId}
               value={selectedTermId ?? ''}
               disabled={savingTerm}
@@ -89,7 +90,7 @@ export const RpsDetailsPanel: React.FC<RpsDetailsPanelProps> = ({
                   {term.name}
                 </option>
               ))}
-            </select>
+            </Select>
           </FieldShell>
         )}
 

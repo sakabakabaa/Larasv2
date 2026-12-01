@@ -50,6 +50,7 @@ import {
 import { useI18n, type TranslationKey } from '../../i18n';
 import { EmptyState, ErrorState, ForbiddenState, LoadingSkeleton } from '../states';
 import { AnimatedDrawer, ErrorShake } from '../motion';
+import { Select } from '../ui/controls';
 
 interface AdminSupportBoardViewProps {
   initialTicketRef?: string;
@@ -497,7 +498,7 @@ export const AdminSupportBoardView: React.FC<AdminSupportBoardViewProps> = ({
           />
         </div>
 
-        <select
+        <Select
           aria-label={t('adminSupport.filter.sourceAria')}
           value={sourceFilter}
           onChange={(e) => setSourceFilter(e.target.value as 'all' | TicketSource)}
@@ -506,9 +507,9 @@ export const AdminSupportBoardView: React.FC<AdminSupportBoardViewProps> = ({
           <option value="all">{t('adminSupport.filter.sourceAll')}</option>
           <option value="guest">{t('adminCrm.source.guest')}</option>
           <option value="in_app">{t('adminCrm.source.inApp')}</option>
-        </select>
+        </Select>
 
-        <select
+        <Select
           aria-label={t('adminSupport.filter.assigneeAria')}
           value={assigneeFilter}
           onChange={(e) => setAssigneeFilter(e.target.value)}
@@ -521,7 +522,7 @@ export const AdminSupportBoardView: React.FC<AdminSupportBoardViewProps> = ({
               {adm.name}
             </option>
           ))}
-        </select>
+        </Select>
 
         {(searchInput || sourceFilter !== 'all' || assigneeFilter !== 'all') && (
           <button
@@ -717,7 +718,7 @@ export const AdminSupportBoardView: React.FC<AdminSupportBoardViewProps> = ({
                                 </span>
                               </div>
 
-                              <select
+                              <Select
                                 aria-label={t('adminSupport.card.changeStatusAria', { ref: ticket.ref })}
                                 value={ticket.pipelineStatus}
                                 disabled={patching}
@@ -734,7 +735,7 @@ export const AdminSupportBoardView: React.FC<AdminSupportBoardViewProps> = ({
                                     {t(opt.labelKey)}
                                   </option>
                                 ))}
-                              </select>
+                              </Select>
                             </div>
                           </article>
                         );
@@ -835,7 +836,7 @@ export const AdminSupportBoardView: React.FC<AdminSupportBoardViewProps> = ({
                       <label className="block text-[11px] font-medium text-[var(--text-ink-3)] mb-1">
                         {t('adminSupport.drawer.pipelineLabel')}
                       </label>
-                      <select
+                      <Select
                         aria-label={t('adminSupport.drawer.pipelineLabel')}
                         disabled={patching}
                         value={detail.pipelineStatus}
@@ -851,14 +852,14 @@ export const AdminSupportBoardView: React.FC<AdminSupportBoardViewProps> = ({
                             {t(c.labelKey)}
                           </option>
                         ))}
-                      </select>
+                      </Select>
                     </div>
 
                     <div>
                       <label className="block text-[11px] font-medium text-[var(--text-ink-3)] mb-1">
                         {t('adminSupport.drawer.priorityLabel')}
                       </label>
-                      <select
+                      <Select
                         aria-label={t('adminSupport.drawer.priorityAria')}
                         disabled={patching}
                         value={detail.priority}
@@ -874,14 +875,14 @@ export const AdminSupportBoardView: React.FC<AdminSupportBoardViewProps> = ({
                             {t(PRIORITY_LABEL_KEYS[p])}
                           </option>
                         ))}
-                      </select>
+                      </Select>
                     </div>
 
                     <div>
                       <label className="block text-[11px] font-medium text-[var(--text-ink-3)] mb-1">
                         {t('adminSupport.drawer.assigneeLabel')}
                       </label>
-                      <select
+                      <Select
                         aria-label={t('adminSupport.drawer.assigneeAria')}
                         disabled={patching}
                         value={detail.assigneeId ?? ''}
@@ -898,7 +899,7 @@ export const AdminSupportBoardView: React.FC<AdminSupportBoardViewProps> = ({
                             {adm.name}
                           </option>
                         ))}
-                      </select>
+                      </Select>
                     </div>
                   </section>
 
@@ -966,7 +967,7 @@ export const AdminSupportBoardView: React.FC<AdminSupportBoardViewProps> = ({
                           </ErrorShake>
                         )}
                         <div className="flex flex-wrap gap-2">
-                          <select
+                          <Select
                             aria-label={t('adminSupport.linker.modeAria')}
                             value={linkMode}
                             onChange={(e) =>
@@ -977,7 +978,7 @@ export const AdminSupportBoardView: React.FC<AdminSupportBoardViewProps> = ({
                             <option value="nim">NIM</option>
                             <option value="email">{t('adminSupport.linker.modeEmail')}</option>
                             <option value="userId">{t('adminUser360.profile.userId')}</option>
-                          </select>
+                          </Select>
                           <input
                             type="text"
                             value={linkValue}

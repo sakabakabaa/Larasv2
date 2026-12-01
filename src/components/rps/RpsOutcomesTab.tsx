@@ -21,6 +21,7 @@ import {
   WeekChips,
   countFilled,
 } from './rpsFields';
+import { Select } from '../ui/controls';
 
 interface RpsOutcomesTabProps {
   plan: RpsPlan;
@@ -88,7 +89,7 @@ export const RpsOutcomesTab: React.FC<RpsOutcomesTabProps> = ({ plan, update }) 
               <label className="block text-[11px] font-semibold text-[var(--text-ink-2)]" htmlFor={`tax-${cpmk.code}`}>
                 {t('rps.outcomes.taxonomy')}
               </label>
-              <select
+              <Select
                 id={`tax-${cpmk.code}`}
                 value={cpmk.taxonomy ?? ''}
                 onChange={(event) =>
@@ -106,7 +107,7 @@ export const RpsOutcomesTab: React.FC<RpsOutcomesTabProps> = ({ plan, update }) 
                     {t(`rps.outcomes.bloom${level}` as 'rps.outcomes.bloom1')}
                   </option>
                 ))}
-              </select>
+              </Select>
             </div>
             <NumberField
               label={t('rps.outcomes.weight')}

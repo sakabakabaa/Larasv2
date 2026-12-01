@@ -44,6 +44,7 @@ import {
   findUnassessedRpsOutcomes,
   nextLinkRole,
 } from '../../shared/gradingContextMatrix';
+import { Select } from '../ui/controls';
 
 interface GradingContextMatrixEditorProps {
   course: Course;
@@ -983,7 +984,7 @@ export const GradingContextMatrixEditor: React.FC<GradingContextMatrixEditorProp
                     {/* CEFR filters */}
                     {group === 'standard' && (
                       <div className="grid grid-cols-2 gap-1.5">
-                        <select
+                        <Select
                           aria-label={t('contextMatrix.standards.filterLevel')}
                           value={stdLevelFilter}
                           onChange={(e) => setStdLevelFilter(e.target.value)}
@@ -996,8 +997,8 @@ export const GradingContextMatrixEditor: React.FC<GradingContextMatrixEditorProp
                             </option>
                           ))}
                           <option value="custom">Custom</option>
-                        </select>
-                        <select
+                        </Select>
+                        <Select
                           aria-label={t('contextMatrix.standards.filterSkill')}
                           value={stdSkillFilter}
                           onChange={(e) => setStdSkillFilter(e.target.value)}
@@ -1008,7 +1009,7 @@ export const GradingContextMatrixEditor: React.FC<GradingContextMatrixEditorProp
                           <option value="writing">Writing</option>
                           <option value="listening">Listening</option>
                           <option value="speaking">Speaking</option>
-                        </select>
+                        </Select>
                       </div>
                     )}
 
@@ -1418,7 +1419,7 @@ export const GradingContextMatrixEditor: React.FC<GradingContextMatrixEditorProp
               </p>
               <div className="w-full">{sourceFilterBar}</div>
               <div className="flex flex-wrap items-center gap-2">
-                <select
+                <Select
                   aria-label={t('contextMatrix.standards.filterLevel')}
                   value={stdLevelFilter}
                   onChange={(e) => setStdLevelFilter(e.target.value)}
@@ -1431,7 +1432,7 @@ export const GradingContextMatrixEditor: React.FC<GradingContextMatrixEditorProp
                     </option>
                   ))}
                   <option value="custom">Custom</option>
-                </select>
+                </Select>
                 <button
                   type="button"
                   onClick={() => setShowCustomStandardModal(true)}
@@ -1653,7 +1654,7 @@ export const GradingContextMatrixEditor: React.FC<GradingContextMatrixEditorProp
                   aria-label={t('contextMatrix.sourceSearch.placeholder')}
                   className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-xs text-[var(--text-ink)]"
                 />
-                <select
+                <Select
                   aria-label={t('contextMatrix.inspector.addSource')}
                   value={addSourceId}
                   onChange={(e) => {
@@ -1684,9 +1685,9 @@ export const GradingContextMatrixEditor: React.FC<GradingContextMatrixEditorProp
                       </optgroup>
                     );
                   })}
-                </select>
+                </Select>
 
-                <select
+                <Select
                   aria-label={t('contextMatrix.edge.changeRole')}
                   value={addSourceRole}
                   onChange={(e) => setAddSourceRole(e.target.value as ContextLinkRole)}
@@ -1695,7 +1696,7 @@ export const GradingContextMatrixEditor: React.FC<GradingContextMatrixEditorProp
                   <option value="judge_against">{t('contextMatrix.role.judge_against')}</option>
                   <option value="check_content">{t('contextMatrix.role.check_content')}</option>
                   <option value="align_to">{t('contextMatrix.role.align_to')}</option>
-                </select>
+                </Select>
 
                 <button
                   type="button"
@@ -1749,7 +1750,7 @@ export const GradingContextMatrixEditor: React.FC<GradingContextMatrixEditorProp
                           </div>
 
                           <div className="flex items-center gap-1.5">
-                            <select
+                            <Select
                               value={lnk.role}
                               onChange={(e) =>
                                 updateLinkRole(lnk.id, e.target.value as ContextLinkRole)
@@ -1763,7 +1764,7 @@ export const GradingContextMatrixEditor: React.FC<GradingContextMatrixEditorProp
                                 {t('contextMatrix.role.check_content')}
                               </option>
                               <option value="align_to">{t('contextMatrix.role.align_to')}</option>
-                            </select>
+                            </Select>
                             <button
                               type="button"
                               onClick={() => removeLinkById(lnk.id)}
@@ -2021,7 +2022,7 @@ const RulesAndThresholdCard: React.FC<RulesAndThresholdCardProps> = ({
 
       {/* Add structured rule */}
       <div className="flex items-center gap-1.5">
-        <select
+        <Select
           value={newRuleType}
           onChange={(e) => setNewRuleType(e.target.value as GradingRuleType)}
           className="flex-1 min-w-0 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-1.5 text-[11px] text-[var(--text-ink)]"
@@ -2041,7 +2042,7 @@ const RulesAndThresholdCard: React.FC<RulesAndThresholdCardProps> = ({
           <option value="block_on_condition">
             {t('contextMatrix.rules.type.block_on_condition')}
           </option>
-        </select>
+        </Select>
         <button
           type="button"
           onClick={() => onAddRule(newRuleType)}
@@ -2125,7 +2126,7 @@ const RulesAndThresholdCard: React.FC<RulesAndThresholdCardProps> = ({
 
               {rule.ruleType === 'cap_level_on_condition' && (
                 <div className="space-y-1.5">
-                  <select
+                  <Select
                     value={rule.criterionId ?? ''}
                     onChange={(e) => updateRule(idx, { criterionId: e.target.value || null })}
                     className="w-full rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 py-1"
@@ -2136,7 +2137,7 @@ const RulesAndThresholdCard: React.FC<RulesAndThresholdCardProps> = ({
                         {c.title}
                       </option>
                     ))}
-                  </select>
+                  </Select>
                   <div className="grid grid-cols-2 gap-1.5">
                     <label className="space-y-0.5">
                       <span className="text-[10px] text-[var(--text-muted)]">
@@ -2196,7 +2197,7 @@ const RulesAndThresholdCard: React.FC<RulesAndThresholdCardProps> = ({
                     }
                     className="w-full rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 py-1"
                   />
-                  <select
+                  <Select
                     value={rule.params.missingAction ?? 'flag_review'}
                     onChange={(e) =>
                       updateRule(idx, {
@@ -2210,7 +2211,7 @@ const RulesAndThresholdCard: React.FC<RulesAndThresholdCardProps> = ({
                   >
                     <option value="flag_review">{t('contextMatrix.routing.needsReview')}</option>
                     <option value="lower_level">{t('contextMatrix.rules.param.capLevel')}</option>
-                  </select>
+                  </Select>
                 </div>
               )}
 

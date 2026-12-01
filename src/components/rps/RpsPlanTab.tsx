@@ -36,6 +36,7 @@ import {
   TextField,
   type PickerOption,
 } from './rpsFields';
+import { DateField, Select } from '../ui/controls';
 
 export interface RpsFocusTarget {
   id: string;
@@ -284,7 +285,7 @@ export const RpsPlanTab: React.FC<RpsPlanTabProps> = ({
                     inputClassName="text-center font-semibold"
                     onChange={(week) => week !== null && update((previous) => patchSection(previous, section.id, { week }))}
                   />
-                  <select
+                  <Select
                     aria-label={t('rps.plan.weekTypeAria', { week: section.week })}
                     value={section.specialWeek ?? 'normal'}
                     onChange={(event) =>
@@ -300,10 +301,9 @@ export const RpsPlanTab: React.FC<RpsPlanTabProps> = ({
                         {t(`rps.plan.type.${kind}` as 'rps.plan.type.normal')}
                       </option>
                     ))}
-                  </select>
+                  </Select>
                   <div className="inline-flex items-center gap-1">
-                    <input
-                      type="date"
+                    <DateField
                       aria-label={t('rps.plan.dateAria', { week: section.week })}
                       value={section.date ?? ''}
                       onChange={(event) =>

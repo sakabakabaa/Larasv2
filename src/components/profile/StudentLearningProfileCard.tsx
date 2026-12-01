@@ -8,6 +8,7 @@ import type {
 import { generateRequestId, getApi } from '../../data/api';
 import { useI18n } from '../../i18n';
 import { useLMS } from '../../context/LMSContext';
+import { Select } from '../ui/controls';
 
 const SUPPORT_STYLES: LearningSupportStyle[] = [
   'step_by_step',
@@ -184,7 +185,7 @@ export const StudentLearningProfileCard: React.FC = () => {
               <label className="block text-xs font-medium text-[var(--text-ink-2)] mb-1.5">
                 {t('learningProfile.explanationLangLabel')}
               </label>
-              <select
+              <Select
                 value={preferredExplanationLanguage}
                 onChange={(e) =>
                   setPreferredExplanationLanguage(e.target.value as LearningExplanationLanguage)
@@ -196,7 +197,7 @@ export const StudentLearningProfileCard: React.FC = () => {
                     {t(`learningProfile.explanationLang.${lang}` as any)}
                   </option>
                 ))}
-              </select>
+              </Select>
             </div>
           </div>
 

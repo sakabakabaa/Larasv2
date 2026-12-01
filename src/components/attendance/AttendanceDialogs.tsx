@@ -11,6 +11,7 @@ import type { AttendancePastePlan } from '../../shared/attendanceMatrixEditing';
 import { isValidIsoDate } from '../../shared/calendarLayout';
 import { useI18n, useT } from '../../i18n';
 import { AnimatedModal } from '../motion';
+import { DateField } from '../ui/controls';
 
 export interface CreateMeetingsInput {
   sectionId: string | null;
@@ -125,7 +126,7 @@ const MeetingForm: React.FC<MeetingDialogProps> = ({
           {t('attendanceMatrix.meeting.date')}
           {parsed ? <span className="ml-2 font-normal text-[var(--text-ink-3)]">{formatDate(parsed, { weekday: 'long', day: 'numeric', month: 'short', year: 'numeric' })}</span> : null}
         </label>
-        <input id={dateId} type="date" required value={date} onChange={(e) => changeDate(e.target.value)} className={`${INPUT} font-mono`} />
+        <DateField id={dateId} required value={date} onChange={(e) => changeDate(e.target.value)} className={`${INPUT} font-mono`} />
       </div>
 
       <div className="space-y-1.5">

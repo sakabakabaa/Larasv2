@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Send, X } from 'lucide-react';
 import { useT } from '../../i18n';
+import { DateField } from '../ui/controls';
 
 export const RequestRevisionDialog: React.FC<{
   studentName: string;
@@ -54,8 +55,7 @@ export const RequestRevisionDialog: React.FC<{
           </label>
           <label className="block space-y-1.5">
             <span className="text-xs font-medium text-[var(--text-ink)]">{t('revision.request.dueLabel')}</span>
-            <input
-              type="date"
+            <DateField
               value={due}
               onChange={(e) => setDue(e.target.value)}
               className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 text-sm text-[var(--text-ink)]"

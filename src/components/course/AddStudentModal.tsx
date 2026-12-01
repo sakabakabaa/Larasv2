@@ -6,6 +6,7 @@ import type { AuthUser } from '../../types/lms';
 import { useT } from '../../i18n';
 import { AnimatedModal } from '../motion';
 import { sectionErrorMessage } from './useCourseSections';
+import { Select } from '../ui/controls';
 
 interface Props {
   open: boolean;
@@ -103,7 +104,7 @@ export const AddStudentModal: React.FC<Props> = ({
             <label htmlFor="add-student-class" className="block text-xs font-medium text-[var(--text-ink-2)] mb-1">
               {t('sections.classOptional')}
             </label>
-            <select
+            <Select
               id="add-student-class"
               value={sectionId}
               onChange={(e) => setSectionId(e.target.value)}
@@ -115,7 +116,7 @@ export const AddStudentModal: React.FC<Props> = ({
                   {t('sections.label', { name: s.name })}
                 </option>
               ))}
-            </select>
+            </Select>
           </div>
         )}
 

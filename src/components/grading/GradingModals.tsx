@@ -13,6 +13,7 @@ import { api, generateRequestId } from '../../data/api';
 import { countDraftFindings, describeGradingMessage } from '../../shared/gradingRules';
 import { useT } from '../../i18n';
 import { t as translateNow } from '../../i18n/store';
+import { Select } from '../ui/controls';
 
 // ==========================================
 // 1. PUBLISH CONFIRMATION MODAL (G5)
@@ -658,7 +659,7 @@ export const PaperExtractModal: React.FC<PaperExtractModalProps> = ({
             <label className="block text-xs font-medium text-[var(--text-ink-2)] mb-1">
               {t('gradingModals.paper.studentLabel')}
             </label>
-            <select
+            <Select
               required
               value={selectedStudentId}
               onChange={(e) => setSelectedStudentId(e.target.value)}
@@ -670,7 +671,7 @@ export const PaperExtractModal: React.FC<PaperExtractModalProps> = ({
                   {s.name} (NIM {s.nim})
                 </option>
               ))}
-            </select>
+            </Select>
           </div>
 
           <div className="flex justify-end gap-2 pt-2 border-t border-[var(--border-subtle)]">

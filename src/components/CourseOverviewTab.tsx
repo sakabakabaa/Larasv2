@@ -29,6 +29,7 @@ import {
 import { formatJakartaDateShort, formatJakartaTime24 } from '../shared/liveClassHelpers';
 import { CourseAnnouncementsModal } from './course/CourseAnnouncementsModal';
 import { LessonPlanModal } from './course/LessonPlanModal';
+import { Select } from './ui/controls';
 
 interface CourseOverviewTabProps {
   course: Course;
@@ -829,7 +830,7 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
               <label className="block text-xs font-semibold text-[var(--text-ink-2)] mb-1">
                 {t('courseOv.type')}
               </label>
-              <select
+              <Select
                 value={newLessonType}
                 onChange={(e) => setNewLessonType(e.target.value as LessonType)}
                 className="w-full px-3 py-2 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-sm"
@@ -838,7 +839,7 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
                 <option value="slides">{t('courseOv.type.slides')}</option>
                 <option value="video">{t('courseOv.type.video')}</option>
                 <option value="lab">{t('courseOv.type.lab')}</option>
-              </select>
+              </Select>
             </div>
             <div>
               <label className="block text-xs font-semibold text-[var(--text-ink-2)] mb-1">

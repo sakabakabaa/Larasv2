@@ -134,6 +134,7 @@ import {
   SaveStatusKind,
 } from './states';
 import { useI18n, type TranslateFn, type TranslationKey } from '../i18n';
+import { DateField, Select } from './ui/controls';
 
 const ISO_TIMESTAMP_RE = /^\d{4}-\d{2}-\d{2}T/;
 
@@ -3178,7 +3179,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                             <label className="block font-semibold text-[var(--text-ink-2)] mb-1">
                               {t('builder.inspector.activity.assign')}
                             </label>
-                            <select
+                            <Select
                               value={selectedElementActivityId ?? ''}
                               onChange={(e) =>
                                 moveElementToActivity(selectedElement.id, e.target.value)
@@ -3191,7 +3192,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                                 </option>
                               ))}
                               <option value="__new__">{t('builder.inspector.activity.newOption')}</option>
-                            </select>
+                            </Select>
                           </div>
                         )}
 
@@ -4113,8 +4114,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                           <label className="block font-semibold text-[var(--text-ink-2)] mb-1">
                             {t('builder.pageSettings.dueDate')}
                           </label>
-                          <input
-                            type="date"
+                          <DateField
                             value={assignment.dueDate}
                             onChange={(e) =>
                               updateAssignmentElements(assignment.id, currentElements, {

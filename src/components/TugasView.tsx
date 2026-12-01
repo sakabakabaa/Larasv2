@@ -22,6 +22,7 @@ import { daysUntil } from '../shared/tugasList';
 import { GlobalGradesView } from './GlobalGradesView';
 import { ErrorState, ForbiddenState, LoadingSkeleton } from './states';
 import { AnimatedModal, CountBadgePop, SlidingTabIndicator } from './motion';
+import { DateField, Select, TimeField } from './ui/controls';
 
 interface TugasViewProps {
   initialTab?: 'semua' | 'perlu_dinilai' | 'nilai';
@@ -428,7 +429,7 @@ export const TugasView: React.FC<TugasViewProps> = ({
                 <label className="block text-xs font-semibold text-[var(--text-ink-2)] mb-1">
                   {t('tugas.form.course')}
                 </label>
-                <select
+                <Select
                   value={targetCourseId}
                   onChange={(e) => setTargetCourseId(e.target.value)}
                   className="w-full px-3 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-sm text-[var(--text-ink)]"
@@ -438,13 +439,13 @@ export const TugasView: React.FC<TugasViewProps> = ({
                       {c.code} · {c.title}
                     </option>
                   ))}
-                </select>
+                </Select>
               </div>
               <div>
                 <label className="block text-xs font-semibold text-[var(--text-ink-2)] mb-1">
                   {t('tugas.form.category')}
                 </label>
-                <select
+                <Select
                   value={category}
                   onChange={(e) => setCategory(e.target.value as AssignmentCategory)}
                   className="w-full px-3 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-sm text-[var(--text-ink)]"
@@ -453,7 +454,7 @@ export const TugasView: React.FC<TugasViewProps> = ({
                   <option value="Labs">{t('courseAsg.category.labs')}</option>
                   <option value="Quizzes">{t('courseAsg.category.quizzes')}</option>
                   <option value="Exams">{t('tugas.form.categoryExams')}</option>
-                </select>
+                </Select>
               </div>
             </div>
 
@@ -475,8 +476,7 @@ export const TugasView: React.FC<TugasViewProps> = ({
                 <label className="block text-xs font-semibold text-[var(--text-ink-2)] mb-1">
                   {t('tugas.form.dueDate')}
                 </label>
-                <input
-                  type="date"
+                <DateField
                   value={dueDate}
                   onChange={(e) => setDueDate(e.target.value)}
                   className="w-full px-2.5 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-xs font-mono-tabular text-[var(--text-ink)]"
@@ -486,8 +486,7 @@ export const TugasView: React.FC<TugasViewProps> = ({
                 <label className="block text-xs font-semibold text-[var(--text-ink-2)] mb-1">
                   {t('tugas.form.time')}
                 </label>
-                <input
-                  type="time"
+                <TimeField
                   value={dueTime}
                   onChange={(e) => setDueTime(e.target.value)}
                   className="w-full px-2.5 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-xs font-mono-tabular text-[var(--text-ink)]"

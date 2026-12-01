@@ -23,6 +23,7 @@ import { formatIsoTimestamp } from '../../utils/formatters';
 import { VisualBlocksRenderer } from '../VisualBlocksRenderer';
 import { MarkedAnswerScript } from './MarkedAnswerScript';
 import { useT } from '../../i18n';
+import { Select } from '../ui/controls';
 
 interface InteractiveSubmissionViewProps {
   assignment: Assignment;
@@ -346,7 +347,7 @@ export const InteractiveSubmissionView: React.FC<InteractiveSubmissionViewProps>
           {submission.revisions.length > 1 && (
             <label className="inline-flex items-center gap-1.5 text-[11px] text-[var(--text-ink-2)]">
               <History className="w-3.5 h-3.5 text-[var(--text-ink-3)]" aria-hidden="true" />
-              <select
+              <Select
                 aria-label={t('gradingQueue.interactive.selectRevisionAria')}
                 value={effectiveVersion}
                 onChange={(e) => setSelectedVersion(Number(e.target.value))}
@@ -357,7 +358,7 @@ export const InteractiveSubmissionView: React.FC<InteractiveSubmissionViewProps>
                     Rev #{rev.version} · {formatIsoTimestamp(rev.submittedAt)}
                   </option>
                 ))}
-              </select>
+              </Select>
             </label>
           )}
         </div>

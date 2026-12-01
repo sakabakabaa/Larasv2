@@ -19,6 +19,7 @@ import type {
   CriterionAiTrace,
   Submission,
 } from '../../types/lms';
+import { Select } from '../ui/controls';
 
 interface CriterionTracesPanelProps {
   submission: Submission;
@@ -279,7 +280,7 @@ export const CriterionTracesPanel: React.FC<CriterionTracesPanelProps> = ({
                       <span className="text-[11px] font-medium text-[var(--text-muted)]">
                         {t('contextMatrix.traces.edit')}
                       </span>
-                      <select
+                      <Select
                         value={editLevel}
                         onChange={(e) => {
                           const nextLvl = e.target.value;
@@ -294,7 +295,7 @@ export const CriterionTracesPanel: React.FC<CriterionTracesPanelProps> = ({
                             {lvl.label} ({lvl.points} pts)
                           </option>
                         ))}
-                      </select>
+                      </Select>
                     </label>
                   ) : (
                     <label className="flex flex-col gap-1 text-xs">

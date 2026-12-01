@@ -82,6 +82,7 @@ import {
   type PenilaianSpreadsheetHandle,
 } from './PenilaianSpreadsheet';
 import { StudentDetailDrawer } from './StudentDetailDrawer';
+import { Select } from '../ui/controls';
 
 export interface PenilaianWorkspaceProps {
   /** When set (Course > Nilai tab), locks to this course without the standalone course picker. */
@@ -1295,7 +1296,7 @@ export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
         {/* Right Header Controls: Course Picker, Import, Export, Add Grade, More (class scope lives next to the tabs and in expanded mode's top bar) */}
         <div className="flex flex-wrap items-center gap-2.5">
           {!isEmbedded && (
-            <select
+            <Select
               aria-label={t('penilaian.coursePickerLabel')}
               value={activeCourse.id}
               onChange={(e) => handleCourseChange(e.target.value)}
@@ -1306,7 +1307,7 @@ export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
                   {c.code} - {c.title}
                 </option>
               ))}
-            </select>
+            </Select>
           )}
 
           <button

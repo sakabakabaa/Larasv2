@@ -30,6 +30,7 @@ import {
   isNearScrollBottom,
   shouldAnimateAppendedMessage,
 } from '../shared/chatMotionHelpers';
+import { Select } from './ui/controls';
 
 const TASK_STATUS_KEY: Record<string, TKey> = {
   running: 'aiStudio.taskStatus.running',
@@ -290,7 +291,7 @@ export const AIStudioView: React.FC<{ embedded?: boolean }> = ({ embedded = fals
         <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl overflow-hidden flex flex-col">
           <div className="px-5 py-3.5 border-b border-[var(--border-subtle)] flex flex-wrap items-center justify-between gap-3 bg-[var(--bg-surface-2)]/70">
             <div className="flex flex-wrap items-center gap-2">
-              <select
+              <Select
                 value={selectedCourseId}
                 onChange={(e) => setSelectedCourseId(e.target.value)}
                 className="px-3 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-medium text-[var(--text-ink-2)]"
@@ -300,7 +301,7 @@ export const AIStudioView: React.FC<{ embedded?: boolean }> = ({ embedded = fals
                     {t('aiStudio.contextOption', { code: c.code, title: c.title })}
                   </option>
                 ))}
-              </select>
+              </Select>
 
               {(
                 [

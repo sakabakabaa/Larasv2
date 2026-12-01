@@ -31,6 +31,7 @@ import { AddStudentModal } from './course/AddStudentModal';
 import { sectionErrorMessage, sectionNameOf, useCourseSections } from './course/useCourseSections';
 import { AttendanceMatrix } from './attendance/AttendanceMatrix';
 import { useIsDesktop } from './attendance/useIsDesktop';
+import { DateField, Select } from './ui/controls';
 
 const SORT_OPTIONS: { key: PenilaianSortKey; label: TKey }[] = [
   { key: 'name-asc', label: 'sections.sort.nameAsc' },
@@ -51,7 +52,7 @@ const ClassFilterSelect: React.FC<{
   const t = useT();
   const withCount = (label: string, count: number) => t('sections.optionWithCount', { label, count });
   return (
-    <select
+    <Select
       aria-label={t('sections.filterLabel')}
       value={value}
       onChange={(e) => onChange(e.target.value)}
@@ -64,7 +65,7 @@ const ClassFilterSelect: React.FC<{
           {withCount(t('sections.label', { name: sec.name }), counts.bySection[sec.id] ?? 0)}
         </option>
       ))}
-    </select>
+    </Select>
   );
 };
 
@@ -472,7 +473,7 @@ export const CourseRosterTab: React.FC<{ course: Course }> = ({ course }) => {
                 counts={rosterCounts}
               />
             )}
-            <select
+            <Select
               aria-label={t('sections.sortLabel')}
               value={sortKey}
               onChange={(e) => setSortKey(e.target.value as PenilaianSortKey)}
@@ -483,7 +484,7 @@ export const CourseRosterTab: React.FC<{ course: Course }> = ({ course }) => {
                   {t(opt.label)}
                 </option>
               ))}
-            </select>
+            </Select>
             <span className="text-xs text-[var(--text-ink-3)] tabular-nums sm:ml-auto">
               {t('courseRoster.summary', { count: filteredStudents.length })}
             </span>
@@ -494,7 +495,7 @@ export const CourseRosterTab: React.FC<{ course: Course }> = ({ course }) => {
               <span className="text-xs font-medium text-[var(--brand-text)] tabular-nums">
                 {t('sections.selected', { count: visibleSelected.length })}
               </span>
-              <select
+              <Select
                 aria-label={t('sections.moveTo')}
                 value={bulkTarget}
                 onChange={(e) => setBulkTarget(e.target.value)}
@@ -509,7 +510,7 @@ export const CourseRosterTab: React.FC<{ course: Course }> = ({ course }) => {
                     {t('sections.label', { name: sec.name })}
                   </option>
                 ))}
-              </select>
+              </Select>
               <button
                 type="button"
                 disabled={!bulkTarget || bulkBusy}
@@ -629,7 +630,7 @@ export const CourseRosterTab: React.FC<{ course: Course }> = ({ course }) => {
                         </td>
                         {hasSections && (
                           <td className="py-2.5 px-3 whitespace-nowrap">
-                            <select
+                            <Select
                               aria-label={t('sections.assignAria', { name: stu.name })}
                               value={stu.sectionId ?? ''}
                               onChange={(e) => void moveStudents([stu.id], e.target.value || null)}
@@ -641,7 +642,7 @@ export const CourseRosterTab: React.FC<{ course: Course }> = ({ course }) => {
                                   {t('sections.label', { name: sec.name })}
                                 </option>
                               ))}
-                            </select>
+                            </Select>
                           </td>
                         )}
                         <td className="py-2.5 px-3 whitespace-nowrap">
@@ -732,8 +733,7 @@ export const CourseRosterTab: React.FC<{ course: Course }> = ({ course }) => {
                 <label className="block text-xs font-medium text-[var(--text-ink-2)] mb-1">
                   {t('courseRoster.date')}
                 </label>
-                <input
-                  type="date"
+                <DateField
                   value={newAttDate}
                   onChange={(e) => setNewAttDate(e.target.value)}
                   className="px-3 py-2 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] text-sm font-mono"
@@ -744,7 +744,7 @@ export const CourseRosterTab: React.FC<{ course: Course }> = ({ course }) => {
                   <label className="block text-xs font-medium text-[var(--text-ink-2)] mb-1">
                     {t('sections.audience')}
                   </label>
-                  <select
+                  <Select
                     value={newAttSectionId}
                     onChange={(e) => setNewAttSectionId(e.target.value)}
                     className="px-3 py-2 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] text-sm text-[var(--text-ink)]"
@@ -755,7 +755,7 @@ export const CourseRosterTab: React.FC<{ course: Course }> = ({ course }) => {
                         {t('sections.label', { name: sec.name })}
                       </option>
                     ))}
-                  </select>
+                  </Select>
                 </div>
               )}
               <button

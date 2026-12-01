@@ -57,6 +57,8 @@ const ALLOWED_LEFT_ICON_FILES: Record<string, string> = {
   'src/components/admin/RosterManagerPanel.tsx': 'Roster table pagination previous-page chevron',
   'src/components/LiveClassView.tsx': 'Live-class activity previous-item stepper (setActiveIndex)',
   'src/components/activities/ActivityStepper.tsx': 'Reusable activity/lesson stepper previous-step button (onPrev)',
+  'src/components/ui/controls/Calendar.tsx': 'Date picker previous-month chevron',
+  'src/components/ui/controls/ControlsLab.tsx': 'Dev-only /ui-lab page close button (not a route back)',
   'src/components/RevertCredentialPage.tsx': 'Standalone full-width pill action beside Retry button',
   'src/components/GuestSupportMessenger.tsx': 'Guest support flow step-back (change NIM), not route navigation',
   'src/components/penilaian/GradebookImportModal.tsx': 'Import wizard previous-step button inside a modal',

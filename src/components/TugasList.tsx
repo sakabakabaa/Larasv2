@@ -19,6 +19,7 @@ import type { StatusDisplay } from '../utils/formatters';
 import { EmptyState } from './states';
 import { useT, type TKey } from '../i18n';
 import { AnimatedAccordion, AnimatedProgressBar } from './motion';
+import { Select } from './ui/controls';
 
 export interface TugasListItem extends TugasRow {
   accentColor?: string;
@@ -285,7 +286,7 @@ export const TugasList: React.FC<TugasListProps> = ({
         </label>
 
         <div className="flex items-center gap-2 w-full md:w-auto md:contents overflow-x-auto no-scrollbar pb-0.5 md:pb-0">
-        <select
+        <Select
           aria-label={t('tugas.filterCourseAria')}
           value={courseFilter}
           onChange={(e) => onCourseFilterChange(e.target.value)}
@@ -297,9 +298,9 @@ export const TugasList: React.FC<TugasListProps> = ({
               {c.code}
             </option>
           ))}
-        </select>
+        </Select>
 
-        <select
+        <Select
           aria-label={t('tugas.filterCategoryAria')}
           value={category}
           onChange={(e) => setCategory(e.target.value)}
@@ -311,9 +312,9 @@ export const TugasList: React.FC<TugasListProps> = ({
               {c}
             </option>
           ))}
-        </select>
+        </Select>
 
-        <select
+        <Select
           aria-label={t('tugas.filterStatusAria')}
           value={status}
           onChange={(e) => setStatus(e.target.value as TugasStatusFilter)}
@@ -324,9 +325,9 @@ export const TugasList: React.FC<TugasListProps> = ({
               {t(o.labelKey)}
             </option>
           ))}
-        </select>
+        </Select>
 
-        <select
+        <Select
           aria-label={t('tugas.sortAria')}
           value={sort}
           onChange={(e) => setSort(e.target.value as TugasSort)}
@@ -337,7 +338,7 @@ export const TugasList: React.FC<TugasListProps> = ({
               {t('tugas.sortPrefix', { label: t(o.labelKey) })}
             </option>
           ))}
-        </select>
+        </Select>
         </div>
       </div>
 

@@ -2,6 +2,7 @@ import React from 'react';
 import { Users } from 'lucide-react';
 import { useT } from '../../i18n';
 import type { SectionSelection } from '../../shared/penilaianSort';
+import { Select } from '../ui/controls';
 
 interface ClassScopeControlProps {
   sections: ReadonlyArray<{ id: string; name: string }>;
@@ -60,7 +61,7 @@ export const ClassScopeControl: React.FC<ClassScopeControlProps> = ({
       </span>
 
       {/* Narrow screens: one select */}
-      <select
+      <Select
         aria-label={t('penilaian.classLabel')}
         value={value}
         onChange={(e) => onChange(e.target.value as SectionSelection)}
@@ -71,7 +72,7 @@ export const ClassScopeControl: React.FC<ClassScopeControlProps> = ({
             {o.label} ({o.count})
           </option>
         ))}
-      </select>
+      </Select>
 
       {/* Wide screens: segmented control */}
       <div

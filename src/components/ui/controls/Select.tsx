@@ -23,8 +23,8 @@ type DataAttributes = {
 };
 
 export interface SelectProps extends DataAttributes {
-  value?: string;
-  defaultValue?: string;
+  value?: string | number;
+  defaultValue?: string | number;
   onChange?: (event: SelectChangeEvent) => void;
   disabled?: boolean;
   className?: string;
@@ -149,11 +149,14 @@ export const Select: React.FC<SelectProps> = ({
     return parseOptionItems(raw);
   }, [children]);
 
-  const isControlled = value !== undefined;
+  // Native selects accept numbers for value; normalise to strings so option values compare equal.
+  const valueStr = value === undefined ? undefined : String(value);
+  const defaultStr = defaultValue === undefined ? undefined : String(defaultValue);
+  const isControlled = valueStr !== undefined;
   const [internalValue, setInternalValue] = useState<string>(
-    defaultValue ?? options[0]?.value ?? ''
+    defaultStr ?? options[0]?.value ?? ''
   );
-  const currentValue = isControlled ? value : internalValue;
+  const currentValue = isControlled ? valueStr : internalValue;
 
   const selectedIndex = useMemo(
     () => options.findIndex((item) => item.value === currentValue),
@@ -203,8 +206,8 @@ export const Select: React.FC<SelectProps> = ({
         required={required}
         autoFocus={autoFocus}
         disabled={disabled}
-        value={isControlled ? value : undefined}
-        defaultValue={!isControlled ? defaultValue : undefined}
+        value={isControlled ? valueStr : undefined}
+        defaultValue={!isControlled ? defaultStr : undefined}
         aria-label={ariaLabel}
         aria-labelledby={ariaLabelledBy}
         aria-describedby={ariaDescribedBy}

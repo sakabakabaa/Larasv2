@@ -39,6 +39,7 @@ import {
   type ValidatedImportResult,
 } from '../../shared/aiGradingImport';
 import { useI18n, useT } from '../../i18n';
+import { Select } from '../ui/controls';
 
 interface ImportGradedJsonModalProps {
   open: boolean;
@@ -1145,7 +1146,7 @@ export const ImportGradedJsonModal: React.FC<ImportGradedJsonModalProps> = ({
                   >
                     {t('aiGrading.import.sortLabel')}
                   </label>
-                  <select
+                  <Select
                     id="ai-import-sort"
                     value={sortBy}
                     onChange={(e) => setSortBy(e.target.value as PreviewSort)}
@@ -1155,7 +1156,7 @@ export const ImportGradedJsonModal: React.FC<ImportGradedJsonModalProps> = ({
                     <option value="name_asc">{t('aiGrading.import.sortNameAsc')}</option>
                     <option value="score_asc">{t('aiGrading.import.sortScoreAsc')}</option>
                     <option value="score_desc">{t('aiGrading.import.sortScoreDesc')}</option>
-                  </select>
+                  </Select>
                 </div>
               </div>
             </div>

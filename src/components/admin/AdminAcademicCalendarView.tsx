@@ -32,6 +32,7 @@ import {
 } from '../../shared/academicSchedule';
 import { EmptyState, ForbiddenState } from '../states';
 import { AnimatedModal, SlidingTabIndicator } from '../motion';
+import { DateField, Select } from '../ui/controls';
 
 const CATEGORY_LABEL_KEYS: Record<AcademicCalendarEventCategory, TranslationKey> = {
   national_holiday: 'academicCalendar.category.national_holiday',
@@ -637,7 +638,7 @@ export const AdminAcademicCalendarView: React.FC = () => {
               />
             </div>
 
-            <select
+            <Select
               value={filterTermId}
               onChange={(e) => setFilterTermId(e.target.value)}
               aria-label={t('academicCalendar.event.termScope')}
@@ -650,9 +651,9 @@ export const AdminAcademicCalendarView: React.FC = () => {
                   {term.name}
                 </option>
               ))}
-            </select>
+            </Select>
 
-            <select
+            <Select
               value={filterCategory}
               onChange={(e) => setFilterCategory(e.target.value)}
               aria-label={t('academicCalendar.event.category')}
@@ -664,7 +665,7 @@ export const AdminAcademicCalendarView: React.FC = () => {
                   {t(CATEGORY_LABEL_KEYS[cat])}
                 </option>
               ))}
-            </select>
+            </Select>
           </div>
 
           <div className="bento-card bg-[var(--bg-surface)] border border-[var(--border-subtle)] overflow-hidden">
@@ -839,7 +840,7 @@ export const AdminAcademicCalendarView: React.FC = () => {
               <label className="block text-xs font-semibold text-[var(--text-ink-2)] mb-1">
                 {t('academicCalendar.term.semester')}
               </label>
-              <select
+              <Select
                 value={termForm.semester}
                 onChange={(e) =>
                   setTermForm((p) => ({ ...p, semester: e.target.value as AcademicSemester }))
@@ -851,15 +852,14 @@ export const AdminAcademicCalendarView: React.FC = () => {
                     {t(SEMESTER_LABEL_KEYS[sem])}
                   </option>
                 ))}
-              </select>
+              </Select>
             </div>
 
             <div>
               <label className="block text-xs font-semibold text-[var(--text-ink-2)] mb-1">
                 {t('academicCalendar.term.startDate')}
               </label>
-              <input
-                type="date"
+              <DateField
                 required
                 value={termForm.startDate}
                 onChange={(e) => setTermForm((p) => ({ ...p, startDate: e.target.value }))}
@@ -871,8 +871,7 @@ export const AdminAcademicCalendarView: React.FC = () => {
               <label className="block text-xs font-semibold text-[var(--text-ink-2)] mb-1">
                 {t('academicCalendar.term.endDate')}
               </label>
-              <input
-                type="date"
+              <DateField
                 required
                 value={termForm.endDate}
                 onChange={(e) => setTermForm((p) => ({ ...p, endDate: e.target.value }))}
@@ -1000,7 +999,7 @@ export const AdminAcademicCalendarView: React.FC = () => {
               <label className="block text-xs font-semibold text-[var(--text-ink-2)] mb-1">
                 {t('academicCalendar.event.category')}
               </label>
-              <select
+              <Select
                 value={eventForm.category}
                 onChange={(e) => {
                   const nextCat = e.target.value as AcademicCalendarEventCategory;
@@ -1018,14 +1017,14 @@ export const AdminAcademicCalendarView: React.FC = () => {
                     {t(CATEGORY_LABEL_KEYS[cat])}
                   </option>
                 ))}
-              </select>
+              </Select>
             </div>
 
             <div>
               <label className="block text-xs font-semibold text-[var(--text-ink-2)] mb-1">
                 {t('academicCalendar.event.termScope')}
               </label>
-              <select
+              <Select
                 value={eventForm.termId}
                 onChange={(e) => setEventForm((p) => ({ ...p, termId: e.target.value }))}
                 className="w-full px-3 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-sm text-[var(--text-ink)]"
@@ -1036,7 +1035,7 @@ export const AdminAcademicCalendarView: React.FC = () => {
                     {term.name}
                   </option>
                 ))}
-              </select>
+              </Select>
             </div>
 
             {eventForm.category === 'exam_period' && (
@@ -1044,7 +1043,7 @@ export const AdminAcademicCalendarView: React.FC = () => {
                 <label className="block text-xs font-semibold text-[var(--text-ink-2)] mb-1">
                   {t('academicCalendar.event.examKind')}
                 </label>
-                <select
+                <Select
                   value={eventForm.examKind}
                   onChange={(e) =>
                     setEventForm((p) => ({
@@ -1060,7 +1059,7 @@ export const AdminAcademicCalendarView: React.FC = () => {
                       {kind.toUpperCase()}
                     </option>
                   ))}
-                </select>
+                </Select>
               </div>
             )}
 
@@ -1068,8 +1067,7 @@ export const AdminAcademicCalendarView: React.FC = () => {
               <label className="block text-xs font-semibold text-[var(--text-ink-2)] mb-1">
                 {t('academicCalendar.event.startDate')}
               </label>
-              <input
-                type="date"
+              <DateField
                 required
                 value={eventForm.startDate}
                 onChange={(e) => setEventForm((p) => ({ ...p, startDate: e.target.value }))}
@@ -1081,8 +1079,7 @@ export const AdminAcademicCalendarView: React.FC = () => {
               <label className="block text-xs font-semibold text-[var(--text-ink-2)] mb-1">
                 {t('academicCalendar.event.endDateOptional')}
               </label>
-              <input
-                type="date"
+              <DateField
                 value={eventForm.endDate}
                 onChange={(e) => setEventForm((p) => ({ ...p, endDate: e.target.value }))}
                 className="w-full px-3 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-sm text-[var(--text-ink)]"
@@ -1225,7 +1222,7 @@ export const AdminAcademicCalendarView: React.FC = () => {
             <label className="block text-xs font-semibold text-[var(--text-ink-2)] mb-1">
               {t('academicCalendar.import.termPickerLabel')}
             </label>
-            <select
+            <Select
               value={importTermId}
               onChange={(e) => {
                 setImportTermId(e.target.value);
@@ -1239,7 +1236,7 @@ export const AdminAcademicCalendarView: React.FC = () => {
                   {term.name}
                 </option>
               ))}
-            </select>
+            </Select>
             <p className="text-[11px] text-[var(--text-ink-3)] mt-1">
               {t('academicCalendar.import.termPickerHint')}
             </p>

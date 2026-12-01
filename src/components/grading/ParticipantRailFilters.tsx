@@ -6,6 +6,7 @@ import type { GradingQueueFilter, GradingQueueSort } from '../../shared/gradingR
 import type { PenilaianSortKey, SectionSelection } from '../../shared/penilaianSort';
 import type { RosterCounts } from '../../shared/rosterView';
 import { ClassFilterSelect, useClassSelectionLabel } from '../course/ClassFilterSelect';
+import { Select } from '../ui/controls';
 
 interface RailOption<V extends string> {
   value: V;
@@ -152,7 +153,7 @@ export const ParticipantRailFilters: React.FC<ParticipantRailFiltersProps> = ({
           title={`${t('gradingQueue.filterStatusAria')}: ${statusOpt ? t(statusOpt.labelKey) : ''}`}
           className="flex-[1.1_1_0]"
         >
-          <select
+          <Select
             aria-label={t('gradingQueue.filterStatusAria')}
             value={statusValue}
             onChange={(e) => onStatusChange(e.target.value as GradingQueueFilter)}
@@ -163,7 +164,7 @@ export const ParticipantRailFilters: React.FC<ParticipantRailFiltersProps> = ({
                 {t(opt.labelKey)}
               </option>
             ))}
-          </select>
+          </Select>
         </RailSelectFace>
 
         <RailSelectFace
@@ -172,7 +173,7 @@ export const ParticipantRailFilters: React.FC<ParticipantRailFiltersProps> = ({
           title={`${t('gradingQueue.sortAria')}: ${sortOpt ? t(sortOpt.labelKey) : ''}`}
           className="flex-[1.15_1_0]"
         >
-          <select
+          <Select
             aria-label={t('gradingQueue.sortAria')}
             value={sortValue}
             onChange={(e) => onSortChange(e.target.value as GradingQueueSort)}
@@ -183,7 +184,7 @@ export const ParticipantRailFilters: React.FC<ParticipantRailFiltersProps> = ({
                 {t(opt.labelKey)}
               </option>
             ))}
-          </select>
+          </Select>
         </RailSelectFace>
       </div>
     </div>

@@ -39,6 +39,7 @@ import { FILE_KIND_DETAIL_LABEL_KEYS, FINDER_TAGS, getTagMeta, MacFileIcon, MacF
 import { useT, type TKey } from '../i18n';
 import { EmptyState, ErrorState, LoadingSkeleton } from './states';
 import { DRAWER_SPRING, FAST_TRANSITION } from './motion';
+import { Select } from './ui/controls';
 
 export type MobileFinderSortKey = 'name' | 'date' | 'size' | 'kind';
 
@@ -1508,7 +1509,7 @@ export const CourseFilesMobile: React.FC<CourseFilesMobileProps> = ({
                 <label htmlFor="mobile-upload-course" className="block text-xs font-medium text-[var(--text-ink-2)] mb-1">
                   {t('files.info.course')}
                 </label>
-                <select
+                <Select
                   id="mobile-upload-course"
                   value={uploadCourseId}
                   onChange={(e) => setUploadCourseId(e.target.value)}
@@ -1519,7 +1520,7 @@ export const CourseFilesMobile: React.FC<CourseFilesMobileProps> = ({
                       {c.code} · {c.title}
                     </option>
                   ))}
-                </select>
+                </Select>
               </div>
             )}
 
@@ -1557,7 +1558,7 @@ export const CourseFilesMobile: React.FC<CourseFilesMobileProps> = ({
                 <label htmlFor="mobile-upload-kind" className="block text-xs font-medium text-[var(--text-ink-2)] mb-1">
                   {t('files.col.kind')}
                 </label>
-                <select
+                <Select
                   id="mobile-upload-kind"
                   value={uploadKind}
                   onChange={(e) => setUploadKind(e.target.value as CourseFileKind)}
@@ -1569,7 +1570,7 @@ export const CourseFilesMobile: React.FC<CourseFilesMobileProps> = ({
                   <option value="dataset">{t('files.kind.dataset')}</option>
                   <option value="image">{t('files.kind.image')}</option>
                   <option value="audio">{t('files.kind.audio')}</option>
-                </select>
+                </Select>
               </div>
 
               <div>

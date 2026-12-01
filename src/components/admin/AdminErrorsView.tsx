@@ -35,6 +35,7 @@ import {
 } from '../../data/api';
 import { EmptyState, ErrorState, ForbiddenState, LoadingSkeleton } from '../states';
 import { AnimatedDrawer, ErrorShake } from '../motion';
+import { DateTimeField, Select } from '../ui/controls';
 
 interface AdminErrorsViewProps {
   initialErrorId?: string;
@@ -617,7 +618,7 @@ export const AdminErrorsView: React.FC<AdminErrorsViewProps> = ({
             <label className="block text-[11px] font-medium text-[var(--text-ink-3)] mb-1">
               {t('adminErrors.filter.sourceLabel')}
             </label>
-            <select
+            <Select
               aria-label={t('adminErrors.filter.sourceAria')}
               value={sourceFilter}
               onChange={(e) => {
@@ -629,7 +630,7 @@ export const AdminErrorsView: React.FC<AdminErrorsViewProps> = ({
               <option value="all">{t('adminErrors.filter.sourceAll')}</option>
               <option value="server">{t('adminErrors.source.server')}</option>
               <option value="client">{t('adminErrors.source.client')}</option>
-            </select>
+            </Select>
           </div>
 
           {/* Status */}
@@ -638,7 +639,7 @@ export const AdminErrorsView: React.FC<AdminErrorsViewProps> = ({
               {t('adminErrors.filter.statusLabel')}
             </label>
             <div className="flex gap-1.5">
-              <select
+              <Select
                 aria-label={t('adminErrors.filter.statusAria')}
                 value={statusMode}
                 onChange={(e) => {
@@ -660,7 +661,7 @@ export const AdminErrorsView: React.FC<AdminErrorsViewProps> = ({
                 <option value="429">429</option>
                 <option value="0">{t('adminErrors.filter.statusNetwork')}</option>
                 <option value="custom">{t('adminErrors.filter.statusCustom')}</option>
-              </select>
+              </Select>
               {statusMode === 'custom' && (
                 <input
                   type="number"
@@ -767,8 +768,7 @@ export const AdminErrorsView: React.FC<AdminErrorsViewProps> = ({
             <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto sm:ml-2 pt-1 sm:pt-0">
               <label className="inline-flex items-center gap-1.5 text-[11px] text-[var(--text-ink-3)]">
                 {t('adminErrors.time.from')}
-                <input
-                  type="datetime-local"
+                <DateTimeField
                   aria-label={t('adminErrors.time.fromAria')}
                   value={customFrom}
                   onChange={(e) => {
@@ -780,8 +780,7 @@ export const AdminErrorsView: React.FC<AdminErrorsViewProps> = ({
               </label>
               <label className="inline-flex items-center gap-1.5 text-[11px] text-[var(--text-ink-3)]">
                 {t('adminErrors.time.to')}
-                <input
-                  type="datetime-local"
+                <DateTimeField
                   aria-label={t('adminErrors.time.toAria')}
                   value={customTo}
                   onChange={(e) => {

@@ -22,6 +22,7 @@ import {
 import { ErrorState, ForbiddenState, LoadingSkeleton } from '../states';
 import { AdminBatchPreGradeSection } from './AdminBatchPreGradeSection';
 import { AdminAgreementReportSection } from './AdminAgreementReportSection';
+import { Select } from '../ui/controls';
 
 const routingFeatures: (keyof AIFeatureRouting)[] = [
   'lecturerAssistant',
@@ -437,7 +438,7 @@ export const AISettingsPanel: React.FC = () => {
             <span className="font-medium text-[var(--text-ink-2)]">
               {t('aiSettings.routing.platformDefaultLabel')}
             </span>
-            <select
+            <Select
               value={defaultProviderId ?? ''}
               onChange={(e) => void handleDefaultProviderChange(e.target.value)}
               className="px-2.5 py-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] text-xs"
@@ -448,7 +449,7 @@ export const AISettingsPanel: React.FC = () => {
                   {provider.name} ({provider.model})
                 </option>
               ))}
-            </select>
+            </Select>
           </label>
           {routing && (
             <div className="space-y-3">
@@ -460,7 +461,7 @@ export const AISettingsPanel: React.FC = () => {
                     className="grid grid-cols-1 sm:grid-cols-[1fr_auto_auto] items-center gap-2 text-xs"
                   >
                     <span className="font-medium text-[var(--text-ink-2)]">{featureLabel}</span>
-                    <select
+                    <Select
                       value={routing[key].providerId}
                       onChange={(e) => void handleRoutingChange(key, e.target.value)}
                       className="px-2.5 py-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] text-xs"
@@ -471,7 +472,7 @@ export const AISettingsPanel: React.FC = () => {
                           {p.name} ({p.model})
                         </option>
                       ))}
-                    </select>
+                    </Select>
                     <input
                       role="combobox"
                       aria-label={t('aiSettings.routing.modelIdAria', { feature: featureLabel })}
@@ -520,13 +521,13 @@ export const AISettingsPanel: React.FC = () => {
                 <label className="block text-xs font-medium text-[var(--text-ink-2)] mb-1">
                   {t('aiSettings.form.kindLabel')}
                 </label>
-                <select
+                <Select
                   value={provKind}
                   onChange={(e) => setProvKind(e.target.value as 'openai-compatible')}
                   className="w-full px-3 py-2 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] text-xs"
                 >
                   <option value="openai-compatible">{t('aiSettings.form.kindOpenAi')}</option>
-                </select>
+                </Select>
               </div>
             </div>
 

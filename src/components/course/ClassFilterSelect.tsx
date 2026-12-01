@@ -3,6 +3,7 @@ import { useT } from '../../i18n';
 import type { ClassSection } from '../../data/api/types';
 import type { SectionSelection } from '../../shared/penilaianSort';
 import type { RosterCounts } from '../../shared/rosterView';
+import { Select } from '../ui/controls';
 
 /** Display label for a class selection: All, Unassigned or `Class A`. */
 export function useClassSelectionLabel(sections: readonly ClassSection[]) {
@@ -30,7 +31,7 @@ export const ClassFilterSelect: React.FC<{
   const withCount = (label: string, count: number) =>
     t('sections.optionWithCount', { label, count });
   return (
-    <select
+    <Select
       aria-label={t('sections.filterLabel')}
       value={value}
       onChange={(e) => onChange(e.target.value)}
@@ -43,6 +44,6 @@ export const ClassFilterSelect: React.FC<{
           {withCount(t('sections.label', { name: sec.name }), counts.bySection[sec.id] ?? 0)}
         </option>
       ))}
-    </select>
+    </Select>
   );
 };

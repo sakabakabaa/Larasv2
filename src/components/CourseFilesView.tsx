@@ -53,6 +53,7 @@ import {
   WS_CONTROL_H,
   WS_CONTROL_RADIUS,
 } from './workspace';
+import { Select } from './ui/controls';
 
 interface CourseFilesViewProps {
   filterCourseId?: string;
@@ -2417,7 +2418,7 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
               {!activeCourseScopeId && (
                 <div>
                   <label className="block text-xs font-medium text-[var(--text-ink-2)] mb-1">{t('files.info.course')}</label>
-                  <select
+                  <Select
                     value={uploadCourseId}
                     onChange={(e) => setUploadCourseId(e.target.value)}
                     className="w-full px-3 py-2 rounded-lg border border-[var(--border-strong)] text-xs bg-[var(--bg-surface)]"
@@ -2427,7 +2428,7 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
                         {c.code} · {c.title}
                       </option>
                     ))}
-                  </select>
+                  </Select>
                 </div>
               )}
 
@@ -2457,7 +2458,7 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
                 </div>
                 <div>
                   <label className="block text-xs font-medium text-[var(--text-ink-2)] mb-1">{t('files.col.kind')}</label>
-                  <select
+                  <Select
                     value={uploadKind}
                     onChange={(e) => setUploadKind(e.target.value as CourseFileKind)}
                     className="w-full px-2.5 py-2 rounded-lg border border-[var(--border-strong)] text-xs bg-[var(--bg-surface)]"
@@ -2468,7 +2469,7 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
                     <option value="dataset">{t('files.kind.dataset')}</option>
                     <option value="image">{t('files.kind.image')}</option>
                     <option value="audio">{t('files.kind.audio')}</option>
-                  </select>
+                  </Select>
                 </div>
               </div>
 

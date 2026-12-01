@@ -30,6 +30,7 @@ import {
 } from '../../shared/penilaianWorkspace';
 import { useT } from '../../i18n';
 import { AnimatedModal } from '../motion';
+import { Select } from '../ui/controls';
 
 // ==========================================
 // ADD COMPONENT MODAL (Manual vs From Assignment)
@@ -239,7 +240,7 @@ export const AddComponentModal: React.FC<AddComponentModalProps> = ({
                 >
                   {t('penilaian.addModal.kindLabel')}
                 </label>
-                <select
+                <Select
                   id="penilaian-add-kind"
                   value={kind}
                   onChange={(e) => setKind(e.target.value as GradebookColumnKind)}
@@ -250,7 +251,7 @@ export const AddComponentModal: React.FC<AddComponentModalProps> = ({
                       {t(`gradebook.kind.${k}`)}
                     </option>
                   ))}
-                </select>
+                </Select>
               </div>
               <div>
                 <label
@@ -308,7 +309,7 @@ export const AddComponentModal: React.FC<AddComponentModalProps> = ({
               >
                 {t('penilaian.addModal.selectAssignment')}
               </label>
-              <select
+              <Select
                 id="penilaian-link-assignment"
                 value={selectedAssignmentId || unlinkedAssignments[0]?.id || ''}
                 onChange={(e) => setSelectedAssignmentId(e.target.value)}
@@ -319,7 +320,7 @@ export const AddComponentModal: React.FC<AddComponentModalProps> = ({
                     {a.title} ({t('penilaian.grid.maxShort', { max: a.points })})
                   </option>
                 ))}
-              </select>
+              </Select>
             </div>
             <div>
               <label

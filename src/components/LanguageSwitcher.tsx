@@ -1,6 +1,7 @@
 import React from 'react';
 import { ChevronDown, Globe } from 'lucide-react';
 import { useI18n, type LocaleCode } from '../i18n';
+import { Select } from './ui/controls';
 
 export interface LanguageSwitcherProps {
   variant?: 'compact' | 'full';
@@ -54,7 +55,7 @@ export const LanguageSwitcher: React.FC<LanguageSwitcherProps> = ({
           className="w-4 h-4 text-[var(--text-ink-3)] absolute left-3 pointer-events-none"
           aria-hidden="true"
         />
-        <select
+        <Select
           id={id}
           value={locale}
           disabled={isLoading}
@@ -68,7 +69,7 @@ export const LanguageSwitcher: React.FC<LanguageSwitcherProps> = ({
               {entry.nativeName}
             </option>
           ))}
-        </select>
+        </Select>
         <ChevronDown
           className="w-3.5 h-3.5 text-[var(--text-ink-3)] absolute right-2.5 pointer-events-none"
           aria-hidden="true"
@@ -86,7 +87,7 @@ export const LanguageSwitcher: React.FC<LanguageSwitcherProps> = ({
         className="w-3.5 h-3.5 text-[var(--text-ink-3)] absolute left-3 pointer-events-none shrink-0"
         aria-hidden="true"
       />
-      <select
+      <Select
         id={id}
         value={locale}
         disabled={isLoading}
@@ -105,7 +106,7 @@ export const LanguageSwitcher: React.FC<LanguageSwitcherProps> = ({
             {entry.nativeName}
           </option>
         ))}
-      </select>
+      </Select>
       <ChevronDown
         className="w-3.5 h-3.5 text-[var(--text-ink-3)] absolute right-2.5 pointer-events-none shrink-0"
         aria-hidden="true"
