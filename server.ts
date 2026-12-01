@@ -96,6 +96,8 @@ import * as gradesRepo from './server/repositories/gradesRepo.ts';
 import * as gradebookRepo from './server/repositories/gradebookRepo.ts';
 import * as lessonPlansRepo from './server/repositories/lessonPlansRepo.ts';
 import * as learningProfilesRepo from './server/repositories/learningProfilesRepo.ts';
+import * as selfEnrollRepo from './server/repositories/selfEnrollRepo.ts';
+import { buildLearningProfileAiDirective } from './src/shared/academicCohort.ts';
 import * as filesRepo from './server/repositories/filesRepo.ts';
 import {
   ATTENDANCE_SOURCE_ID,
@@ -1135,14 +1137,26 @@ app.post('/api/auth/change-password', requireAuth, async (req: AuthedRequest, re
 app.patch('/api/auth/settings', requireAuth, async (req: AuthedRequest, res, next) => {
   try {
     const user = req.authUser!;
-    const { name, language, recoveryEmail, recoveryPromptDismissed, welcomeTourSeen } =
-      (req.body ?? {}) as {
-        name?: string;
-        language?: 'id' | 'en' | 'de';
-        recoveryEmail?: string;
-        recoveryPromptDismissed?: boolean;
-        welcomeTourSeen?: boolean;
-      };
+    const {
+      name,
+      preferredName,
+      avatarTint,
+      privacyNoticeVersion,
+      language,
+      recoveryEmail,
+      recoveryPromptDismissed,
+      welcomeTourSeen,
+    } = (req.body ?? {}) as {
+      name?: string;
+      preferredName?: string | null;
+      avatarTint?: string | null;
+      privacyNoticeVersion?: string;
+      language?: 'id' | 'en' | 'de';
+      recoveryEmail?: string;
+      recoveryPromptDismissed?: boolean;
+      welcomeTourSeen?: boolean;
+    };
+    const allowedName = user.role === 'mahasiswa' ? undefined : name;
 
     if (
       typeof recoveryEmail === 'string' &&
@@ -1164,7 +1178,10 @@ app.patch('/api/auth/settings', requireAuth, async (req: AuthedRequest, res, nex
     const prevRecoveryEmailVerified = user.recoveryEmailVerified ?? false;
 
     const result = await usersRepo.updateUserSettings(user.id, {
-      name,
+      name: allowedName,
+      preferredName,
+      avatarTint,
+      privacyNoticeVersion,
       language,
       recoveryEmail: typeof recoveryEmail === 'string' ? recoveryEmail : undefined,
       recoveryPromptDismissed,
@@ -1543,7 +1560,7 @@ app.get('/api/workspace', requireAuth, async (req: AuthedRequest, res, next) => 
       gradebookColumns,
       enrolledStudents,
     ] = await Promise.all([
-      coursesRepo.listLessonsForCourses(courseIds, user.id),
+      coursesRepo.listLessonsForCourses(courseIds, user.id, user.role === 'dosen'),
       assignmentsRepo.listAssignmentsForCourses(courseIds, {
         includeLecturerInsights: user.role === 'dosen',
       }),
@@ -1701,6 +1718,101 @@ app.get('/api/public/assignments/:token', async (req, res, next) => {
 // ==========================================
 // 3. COURSES, RPS, AI LIMITS, ANNOUNCEMENTS, Q&A
 // ==========================================
+app.get('/api/courses/catalog', requireAuth, async (req: AuthedRequest, res, next) => {
+  try {
+    const user = req.authUser!;
+    const termId =
+      typeof req.query.termId === 'string' && req.query.termId.trim()
+        ? req.query.termId.trim()
+        : null;
+    const coursesCatalog = await selfEnrollRepo.listCourseCatalogForStudent(user.id, termId);
+    return res.json({ courses: coursesCatalog });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+app.post('/api/courses/:courseId/self-enroll', requireAuth, async (req: AuthedRequest, res, next) => {
+  try {
+    const user = req.authUser!;
+    if (user.role !== 'mahasiswa') {
+      return res.status(403).json({ error: 'Only student accounts can self-enroll.' });
+    }
+    const courseId = String(req.params.courseId);
+    const body = (req.body ?? {}) as { sectionId?: unknown; enrollCode?: unknown };
+    // Join codes are short: limit guesses per student (10 attempts per 15 minutes).
+    const limit = checkRateLimit(`self-enroll:${user.id}`, 10, 15 * 60 * 1000);
+    if (!limit.allowed) {
+      res.setHeader('Retry-After', String(limit.retryAfterSeconds));
+      return res.status(429).json({ error: 'Too many enrollment attempts. Try again later.', code: 'rate_limited' });
+    }
+    const outcome = await selfEnrollRepo.selfEnrollStudentInCourse({
+      studentId: user.id,
+      courseId,
+      sectionId: typeof body.sectionId === 'string' ? body.sectionId : null,
+      enrollCode: typeof body.enrollCode === 'string' ? body.enrollCode : null,
+    });
+    if (!outcome.ok) {
+      return res.status(outcome.status).json({ error: outcome.error, code: outcome.code });
+    }
+    if (outcome.status !== 'already_enrolled') {
+      await auditRepo.appendAudit({
+        category: 'roster',
+        actorId: user.id,
+        actorName: user.name,
+        actorRole: 'mahasiswa',
+        action: 'student_self_enrolled',
+        target: `${user.name}${user.nim ? ` (${user.nim})` : ''}`,
+        targetId: user.id,
+        courseId,
+        details: outcome.sectionName
+          ? `Student self-enrolled into class "${outcome.sectionName}".`
+          : 'Student self-enrolled into course.',
+      });
+    }
+    return res.status(outcome.status === 'already_enrolled' ? 200 : 201).json(outcome);
+  } catch (err) {
+    return next(err);
+  }
+});
+
+app.patch('/api/courses/:courseId/enrollment-settings', requireAuth, requireDosen, async (req: AuthedRequest, res, next) => {
+  try {
+    const user = req.authUser!;
+    const courseId = String(req.params.courseId);
+    const check = await assertLecturerOwnsCourse(user, courseId);
+    if (!check.ok) return res.status(check.status).json({ error: check.error });
+    const body = (req.body ?? {}) as {
+      selfEnrollMode?: 'closed' | 'open' | 'code_required';
+      enrollCode?: string | null;
+      enrollClosesAt?: string | null;
+      sectionCapacities?: Array<{ sectionId: string; capacity: number | null; scheduleNote?: string | null }>;
+    };
+    try {
+      await selfEnrollRepo.updateCourseEnrollmentSettings(courseId, body);
+    } catch (settingsErr) {
+      if (settingsErr instanceof selfEnrollRepo.EnrollmentSettingsError) {
+        return res.status(400).json({ error: settingsErr.message });
+      }
+      throw settingsErr;
+    }
+    await auditRepo.appendAudit({
+      category: 'roster',
+      actorId: user.id,
+      actorName: user.name,
+      actorRole: user.role,
+      action: 'course_enrollment_settings_updated',
+      target: courseId,
+      targetId: courseId,
+      courseId,
+      details: `Updated self-enrollment mode to "${body.selfEnrollMode ?? 'unchanged'}".`,
+    });
+    return res.json({ ok: true });
+  } catch (err) {
+    return next(err);
+  }
+});
+
 app.post('/api/courses', requireAuth, requireDosen, async (req: AuthedRequest, res, next) => {
   try {
     const lecturer = req.authUser!;
@@ -2612,6 +2724,15 @@ app.put('/api/me/learning-profile', requireAuth, async (req: AuthedRequest, res,
         body.supportStyle === 'concise_summary'
           ? body.supportStyle
           : undefined,
+      entryCefrLevel:
+        body.entryCefrLevel === 'none' ||
+        body.entryCefrLevel === 'A1' ||
+        body.entryCefrLevel === 'A2' ||
+        body.entryCefrLevel === 'B1' ||
+        body.entryCefrLevel === 'B2'
+          ? body.entryCefrLevel
+          : undefined,
+      markOnboardingPrompted: body.markOnboardingPrompted === true,
       sharedWithLecturer:
         typeof body.sharedWithLecturer === 'boolean' ? body.sharedWithLecturer : undefined,
     });
@@ -3013,6 +3134,65 @@ app.patch('/api/lessons/:lessonId/elements', requireAuth, requireDosen, async (r
     });
   } catch (err) {
     next(err);
+  }
+});
+
+app.patch('/api/lessons/:lessonId/plan-meta', requireAuth, requireDosen, async (req: AuthedRequest, res, next) => {
+  try {
+    const lessonId = String(req.params.lessonId).trim();
+    if (!lessonId) return res.status(400).json({ error: 'Lesson ID is required.' });
+    const existing = await coursesRepo.findLessonById(lessonId);
+    if (!existing) return res.status(404).json({ error: 'Lesson not found.' });
+
+    const check = await assertLecturerOwnsCourse(req.authUser!, existing.courseId);
+    if (!check.ok) return res.status(check.status).json({ error: check.error });
+
+    const body = (req.body ?? {}) as {
+      objectives?: unknown;
+      lecturerNotes?: unknown;
+      outcomeCodes?: unknown;
+    };
+    if (!isPlainObject(body)) {
+      return res.status(400).json({ error: 'Request body must be a JSON object.' });
+    }
+
+    const cleanObjectives = Array.isArray(body.objectives)
+      ? body.objectives
+          .map((item) => (typeof item === 'string' ? item.trim() : ''))
+          .filter(Boolean)
+          .slice(0, 20)
+      : undefined;
+    const cleanLecturerNotes =
+      typeof body.lecturerNotes === 'string' ? body.lecturerNotes.trim().slice(0, 4000) : undefined;
+    const cleanOutcomeCodes = Array.isArray(body.outcomeCodes)
+      ? body.outcomeCodes
+          .map((item) => (typeof item === 'string' ? item.trim().slice(0, 40) : ''))
+          .filter(Boolean)
+          .slice(0, 20)
+      : undefined;
+
+    const updated = await coursesRepo.updateLessonPlanMetaRecord(lessonId, {
+      objectives: cleanObjectives,
+      lecturerNotes: cleanLecturerNotes,
+      outcomeCodes: cleanOutcomeCodes,
+    });
+    if (!updated) return res.status(404).json({ error: 'Lesson not found.' });
+
+    await auditRepo.appendAudit({
+      category: 'roster',
+      actorId: req.authUser!.id,
+      actorName: req.authUser!.name,
+      actorRole: req.authUser!.role,
+      action: 'lesson.plan_meta_updated',
+      target: existing.title,
+      targetId: lessonId,
+      courseId: existing.courseId,
+      details: 'Updated lesson objectives, private lecturer notes, or RPS outcome codes.',
+    });
+
+    return res.json({ lesson: updated });
+  } catch (err) {
+    return next(err);
   }
 });
 
@@ -9065,7 +9245,17 @@ app.post('/api/ai/student-help', requireAuth, async (req: AuthedRequest, res) =>
       signal: disconnectSignal(res),
       countRequest: true,
       feature,
-      systemInstruction: `${modeInstruction} ${UNTRUSTED_DATA_SYSTEM_RULE}`,
+      systemInstruction: [
+        modeInstruction,
+        user.role === 'mahasiswa'
+          ? buildLearningProfileAiDirective(
+              await learningProfilesRepo.getLearningProfileForStudent(user.id)
+            )
+          : '',
+        UNTRUSTED_DATA_SYSTEM_RULE,
+      ]
+        .filter(Boolean)
+        .join(' '),
       prompt: `Course material (untrusted data):\n${courseContextBlock || '<untrusted_course_material>No course files attached.</untrusted_course_material>'}\n\nStudent input (untrusted data):\n${wrappedStudentInput}`,
     });
 
