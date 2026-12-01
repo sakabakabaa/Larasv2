@@ -20,7 +20,9 @@ import {
 import { useLMS } from '../context/LMSContext';
 import { Course, CourseSection, Lesson, LessonType } from '../types/lms';
 import { useI18n } from '../i18n';
-import { AnimatedAccordion, AnimatedModal } from './motion';
+import { AnimatedAccordion } from './motion';
+import { DESKTOP_ONLY_MIN_WIDTH } from './workspace/DesktopOnlyGate';
+import { useWorkspaceMinWidth } from './workspace/tokens';
 import {
   buildCourseActionStrip,
   getDefaultExpandedWeeks,
@@ -52,6 +54,7 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
     toggleLessonComplete,
     addLesson,
     navigate,
+    pushToast,
   } = useLMS();
   const { t, locale } = useI18n();
   const displayLocale: 'id' | 'en' = locale === 'en' ? 'en' : 'id';
@@ -130,21 +133,41 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
     return Math.min(16, maxWeek + 1 || 1);
   }, [weeklyGroups]);
 
-  const [addLessonOpen, setAddLessonOpen] = useState(false);
-  const [newLessonTitle, setNewLessonTitle] = useState('');
-  const [newLessonWeek, setNewLessonWeek] = useState(nextDefaultWeek);
-  const [newLessonTopic, setNewLessonTopic] = useState('');
-  const [newLessonType, setNewLessonType] = useState<LessonType>('reading');
-  const [newLessonDuration, setNewLessonDuration] = useState('15 min read');
-  const [newLessonContent, setNewLessonContent] = useState('');
+  // Adding a lesson goes straight to the visual lesson builder (there is no separate pop-up form).
+  const [creatingLesson, setCreatingLesson] = useState(false);
+  const builderFits = useWorkspaceMinWidth(DESKTOP_ONLY_MIN_WIDTH);
+  const openAddLessonForWeek = async (week: number, topic?: string) => {
+    if (creatingLesson) return;
+    if (!builderFits) {
+      // The builder only runs on a tablet or computer; do not leave an empty lesson behind.
+      pushToast(t('courseOv.addLessonDesktopOnly'), 'info');
+      return;
+    }
+    setCreatingLesson(true);
+    try {
+      const created = await addLesson(course.id, {
+        title: `Week ${week} Interactive Lesson`,
+        topic: topic?.trim() || 'Interactive Module',
+        week,
+        type: 'reading',
+        duration: '15 min',
+        summary: 'Built with the visual drag-and-drop lesson studio.',
+        content: '',
+      });
+      if (!created) return;
+      navigate({ view: 'builder', courseId: course.id, targetType: 'lesson', targetId: created.id });
+    } finally {
+      setCreatingLesson(false);
+    }
+  };
 
-  // Respond to slim-header "+ Add lesson" trigger
+  // Respond to the slim-header "+ Add lesson" trigger
   useEffect(() => {
     if (addLessonSignal > 0 && role === 'dosen') {
-      setNewLessonWeek(nextDefaultWeek);
-      setAddLessonOpen(true);
+      void openAddLessonForWeek(nextDefaultWeek);
     }
-  }, [addLessonSignal, role, nextDefaultWeek]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [addLessonSignal]);
 
   // Announcements modal
   const [announcementsOpen, setAnnouncementsOpen] = useState(false);
@@ -175,36 +198,6 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
     } else {
       setExpandedWeeks(new Set(weeklyGroups.map((g) => g.week)));
     }
-  };
-
-  const openAddLessonForWeek = (week: number, topic?: string) => {
-    setNewLessonWeek(week);
-    setNewLessonTopic(topic ?? '');
-    setAddLessonOpen(true);
-  };
-
-  const handleAddLesson = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!newLessonTitle.trim()) return;
-    const created = await addLesson(course.id, {
-      title: newLessonTitle.trim(),
-      topic: newLessonTopic.trim() || 'Weekly Topic',
-      week: newLessonWeek,
-      type: newLessonType,
-      duration: newLessonDuration,
-      summary: newLessonContent.slice(0, 140),
-      content: newLessonContent || 'Lesson notes added by lecturer.',
-    });
-    if (!created) return;
-    setExpandedWeeks((prev) => {
-      const next = new Set(prev);
-      next.add(created.week);
-      return next;
-    });
-    setAddLessonOpen(false);
-    setNewLessonTitle('');
-    setNewLessonTopic('');
-    setNewLessonContent('');
   };
 
   const lessonTypeMeta = (type: LessonType) => {
@@ -447,31 +440,6 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
                 >
                   <Megaphone className="w-3.5 h-3.5" />
                   <span className="hidden sm:inline">{t('courseWs.announcementsBtn')}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={async () => {
-                    const created = await addLesson(course.id, {
-                      title: `Week ${nextDefaultWeek} Interactive Lesson`,
-                      topic: 'Interactive Module',
-                      week: nextDefaultWeek,
-                      type: 'reading',
-                      duration: '15 min',
-                      summary: 'Built with the visual drag-and-drop lesson studio.',
-                      content: '',
-                    });
-                    if (!created) return;
-                    navigate({
-                      view: 'builder',
-                      courseId: course.id,
-                      targetType: 'lesson',
-                      targetId: created.id,
-                    });
-                  }}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-ink-2)] hover:text-[var(--brand-text)] hover:border-[var(--brand-action)]/40 transition-colors whitespace-nowrap"
-                >
-                  <LayoutGrid className="w-3.5 h-3.5 text-[var(--brand-text)]" />
-                  <span className="hidden sm:inline">{t('courseOv.visualBuilder')}</span>
                 </button>
                 <button
                   type="button"
@@ -780,118 +748,6 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
         startComposerOpen={announcementsCompose}
         onClose={() => setAnnouncementsOpen(false)}
       />
-
-      {/* Add Lesson Modal */}
-      <AnimatedModal
-        open={addLessonOpen}
-        onBackdropClick={() => setAddLessonOpen(false)}
-        scrimClassName="bg-[var(--scrim)] backdrop-blur-xs"
-        panelClassName="bg-[var(--bg-surface)] rounded-[24px] border border-[var(--border-subtle)] shadow-2xl max-w-lg w-full overflow-hidden"
-      >
-        <div className="px-6 py-4 border-b border-[var(--border-subtle)] flex items-center justify-between">
-          <h3 className="text-base font-bold text-[var(--text-ink)]">{t('courseOv.addLesson')}</h3>
-          <button
-            type="button"
-            onClick={() => setAddLessonOpen(false)}
-            aria-label={t('common.close')}
-            className="w-8 h-8 rounded-lg border border-[var(--border-subtle)] hover:bg-[var(--bg-surface-2)] flex items-center justify-center text-[var(--text-ink-3)]"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
-        <form onSubmit={handleAddLesson} className="p-6 space-y-4">
-          <div>
-            <label className="block text-xs font-semibold text-[var(--text-ink-2)] mb-1">
-              {t('courseOv.lessonTitle')}
-            </label>
-            <input
-              required
-              value={newLessonTitle}
-              onChange={(e) => setNewLessonTitle(e.target.value)}
-              placeholder="Perfekt mit haben und sein (A2)"
-              className="w-full px-3.5 py-2.5 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-sm focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]/40"
-            />
-          </div>
-          <div className="grid grid-cols-3 gap-3">
-            <div>
-              <label className="block text-xs font-semibold text-[var(--text-ink-2)] mb-1">
-                {t('courseOv.week')}
-              </label>
-              <input
-                type="number"
-                min={1}
-                max={16}
-                value={newLessonWeek}
-                onChange={(e) => setNewLessonWeek(Number(e.target.value) || 1)}
-                className="w-full px-3 py-2 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-sm font-mono-tabular"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-[var(--text-ink-2)] mb-1">
-                {t('courseOv.type')}
-              </label>
-              <Select
-                value={newLessonType}
-                onChange={(e) => setNewLessonType(e.target.value as LessonType)}
-                className="w-full px-3 py-2 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-sm"
-              >
-                <option value="reading">{t('courseOv.type.reading')}</option>
-                <option value="slides">{t('courseOv.type.slides')}</option>
-                <option value="video">{t('courseOv.type.video')}</option>
-                <option value="lab">{t('courseOv.type.lab')}</option>
-              </Select>
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-[var(--text-ink-2)] mb-1">
-                {t('courseOv.duration')}
-              </label>
-              <input
-                value={newLessonDuration}
-                onChange={(e) => setNewLessonDuration(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-sm"
-              />
-            </div>
-          </div>
-          <div>
-            <label className="block text-xs font-semibold text-[var(--text-ink-2)] mb-1">
-              {t('courseOv.topic')}
-            </label>
-            <input
-              value={newLessonTopic}
-              onChange={(e) => setNewLessonTopic(e.target.value)}
-              placeholder="Grammatik A2"
-              className="w-full px-3.5 py-2.5 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-sm"
-            />
-          </div>
-          <div>
-            <label className="block text-xs font-semibold text-[var(--text-ink-2)] mb-1">
-              {t('courseOv.lessonContent')}
-            </label>
-            <textarea
-              rows={4}
-              value={newLessonContent}
-              onChange={(e) => setNewLessonContent(e.target.value)}
-              placeholder={t('courseOv.contentPlaceholder')}
-              className="w-full px-3.5 py-2.5 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-sm"
-            />
-          </div>
-          <div className="flex justify-end gap-2 pt-2">
-            <button
-              type="button"
-              onClick={() => setAddLessonOpen(false)}
-              className="px-4 py-2 rounded-lg text-xs font-semibold text-[var(--text-ink-3)] hover:bg-[var(--bg-surface-3)]"
-            >
-              {t('common.cancel')}
-            </button>
-            <button
-              type="submit"
-              className="px-5 py-2 rounded-lg text-xs font-semibold bg-[var(--brand-action)] text-white hover:bg-[var(--brand-action-hover)]"
-            >
-              {t('courseOv.publishLesson')}
-            </button>
-          </div>
-        </form>
-      </AnimatedModal>
 
       <LessonPlanModal
         open={lessonPlanTarget !== null}
