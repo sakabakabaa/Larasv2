@@ -102,5 +102,25 @@ export function createRealRosterApi(): RosterApi {
         return res;
       });
     },
+    bulkSetAttendance(courseId, changes, requestId) {
+      return safeApiCall(async () => {
+        const res = await rawApiRequest<any>(
+          `/api/courses/${encodeURIComponent(courseId)}/attendance/cells`,
+          { method: 'PATCH', body: { changes }, requestId }
+        );
+        swrCache.invalidate('workspace');
+        return res;
+      });
+    },
+    createAttendanceBatch(courseId, input, requestId) {
+      return safeApiCall(async () => {
+        const res = await rawApiRequest<any>(
+          `/api/courses/${encodeURIComponent(courseId)}/attendance/batch`,
+          { method: 'POST', body: input, requestId }
+        );
+        swrCache.invalidate('workspace');
+        return res;
+      });
+    },
   };
 }

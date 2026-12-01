@@ -29,6 +29,8 @@ import { AnimatedAccordion, AnimatedModal, SlidingTabIndicator } from './motion'
 import { ManageClassesModal } from './course/ManageClassesModal';
 import { AddStudentModal } from './course/AddStudentModal';
 import { sectionErrorMessage, sectionNameOf, useCourseSections } from './course/useCourseSections';
+import { AttendanceMatrix } from './attendance/AttendanceMatrix';
+import { useIsDesktop } from './attendance/useIsDesktop';
 
 const SORT_OPTIONS: { key: PenilaianSortKey; label: TKey }[] = [
   { key: 'name-asc', label: 'sections.sort.nameAsc' },
@@ -80,13 +82,17 @@ export const CourseRosterTab: React.FC<{ course: Course }> = ({ course }) => {
     students: workspaceStudents,
     attendance,
     updateAttendanceStatus,
+    setAttendanceCells,
     createAttendanceSession,
+    createAttendanceBatch,
     getCourseStudentAverage,
     pushToast,
   } = useLMS();
   const t = useT();
 
   const [subTab, setSubTab] = useState<'roster' | 'attendance'>('roster');
+  // Desktop (768px+) gets the attendance matrix; phones keep the per-student list below.
+  const isDesktop = useIsDesktop();
   const {
     sections,
     setListing: setSectionsListing,
@@ -432,7 +438,7 @@ export const CourseRosterTab: React.FC<{ course: Course }> = ({ course }) => {
               <RefreshCw className={`w-3.5 h-3.5 ${rosterLoading ? 'animate-spin' : ''}`} aria-hidden="true" />
             </button>
           </div>
-        ) : (
+        ) : !isDesktop ? (
           <button
             type="button"
             onClick={() => setAddingAtt((v) => !v)}
@@ -441,7 +447,7 @@ export const CourseRosterTab: React.FC<{ course: Course }> = ({ course }) => {
             <Plus className="w-3.5 h-3.5" aria-hidden="true" />
             {t('courseRoster.newSheet')}
           </button>
-        )}
+        ) : null}
       </div>
 
       {/* READ-ONLY ENROLLED STUDENTS TABLE */}
@@ -705,7 +711,7 @@ export const CourseRosterTab: React.FC<{ course: Course }> = ({ course }) => {
       {/* ATTENDANCE SUB-TAB */}
       {subTab === 'attendance' && (
         <div className="space-y-4">
-          <AnimatedAccordion open={addingAtt}>
+          {!isDesktop && <AnimatedAccordion open={addingAtt}>
             <form
               onSubmit={handleCreateAttendance}
               className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl p-4 flex flex-wrap items-end gap-3"
@@ -759,9 +765,30 @@ export const CourseRosterTab: React.FC<{ course: Course }> = ({ course }) => {
                 {t('courseRoster.saveSheet')}
               </button>
             </form>
-          </AnimatedAccordion>
+          </AnimatedAccordion>}
 
-          {courseAttendance.length === 0 ? (
+          {isDesktop ? (
+            <AttendanceMatrix
+              key={course.id}
+              sessions={courseAttendance}
+              students={attendanceStudents}
+              sections={sections}
+              onApplyChanges={(changes) => {
+                void setAttendanceCells(course.id, changes);
+              }}
+              courseCode={course.code}
+              planRows={course.sections.map((row) => ({
+                id: row.id,
+                week: row.week,
+                date: row.date,
+                title: row.title,
+                topic: row.topic,
+              }))}
+              todayIso={api.schedule.getTodayIso()}
+              onCreateMeetings={(input) => createAttendanceBatch(course.id, input)}
+              onNotify={pushToast}
+            />
+          ) : courseAttendance.length === 0 ? (
             <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl p-8 text-center">
               <CalendarCheck className="w-6 h-6 text-[var(--text-ink-3)] mx-auto" aria-hidden="true" />
               <p className="text-sm text-[var(--text-ink-2)] mt-2">

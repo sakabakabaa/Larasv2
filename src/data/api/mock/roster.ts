@@ -1,4 +1,5 @@
 import { AttendanceSession, StudentProfile } from '../../../types/lms';
+import { applyAttendanceChangesLocally } from '../../../shared/attendanceMatrix';
 import { ApiError, RosterApi, RosterRowResult, RosterStatusItem } from '../types';
 import { MOCK_LECTURER_USER, MockStore, studentToAuthUser } from './state';
 
@@ -294,6 +295,63 @@ export function createMockRosterApi(store: MockStore): RosterApi {
         if (!sess) throw new ApiError({ code: 'NOT_FOUND', status: 404, message: 'Attendance session not found.' });
         sess.records = { ...sess.records, [input.studentId]: input.status };
         return { sessionId, studentId: input.studentId, status: input.status };
+      });
+    },
+    bulkSetAttendance(courseId, changes, requestId) {
+      return store.runMutation('roster.bulkSetAttendance', requestId, () => {
+        store.assertDosen();
+        for (const change of changes) {
+          const sess = store.workspace.attendance.find((a) => a.id === change.sessionId);
+          if (!sess || sess.courseId !== courseId) {
+            throw new ApiError({
+              code: 'BAD_REQUEST',
+              status: 400,
+              message: `Attendance session ${change.sessionId} does not belong to this class.`,
+            });
+          }
+        }
+        const touched = new Set(changes.map((c) => c.sessionId));
+        store.workspace.attendance = applyAttendanceChangesLocally(store.workspace.attendance, changes);
+        const sessions = store.workspace.attendance.filter((a) => touched.has(a.id));
+        return { sessions };
+      });
+    },
+    createAttendanceBatch(courseId, input, requestId) {
+      return store.runMutation('roster.createAttendanceBatch', requestId, () => {
+        store.assertDosen();
+        const sectionId = input.sectionId ?? null;
+        const prefill = input.prefill ?? 'present';
+        const taken = new Set(
+          store.workspace.attendance
+            .filter((a) => a.courseId === courseId && (a.sectionId ?? null) === sectionId)
+            .map((a) => a.date)
+        );
+        const classStudents = store.workspace.students.filter(
+          (s) => sectionId === null || s.sectionId === sectionId
+        );
+        const sessions: AttendanceSession[] = [];
+        const skipped: { title: string; date: string }[] = [];
+        for (const item of input.sessions) {
+          if (taken.has(item.date)) {
+            skipped.push({ title: item.title, date: item.date });
+            continue;
+          }
+          taken.add(item.date);
+          const records: AttendanceSession['records'] = {};
+          if (prefill === 'present') {
+            for (const s of classStudents) records[s.id] = 'present';
+          }
+          sessions.push({
+            id: `att-sess-${Date.now().toString(36)}-${sessions.length}`,
+            courseId,
+            title: item.title,
+            date: item.date,
+            sectionId,
+            records,
+          });
+        }
+        store.workspace.attendance = [...sessions, ...store.workspace.attendance];
+        return { sessions, skipped };
       });
     },
   };

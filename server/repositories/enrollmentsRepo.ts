@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { getDb } from '../db/client.ts';
 import {
@@ -8,6 +9,7 @@ import {
   sessions,
   users,
 } from '../db/schema.ts';
+import type { AttendanceCellChange, AttendanceSession, AttendanceStatus } from '../../src/types/lms.ts';
 import { hashPassword } from '../security.ts';
 import {
   ROSTER_MAX_BATCH_SIZE,
@@ -873,6 +875,57 @@ export async function listRosterStatusPaginated(params: {
 // ==========================================
 // Attendance Sessions & Records
 // ==========================================
+type AttendanceStatusValue = AttendanceStatus;
+const ATTENDANCE_STATUSES: readonly AttendanceStatusValue[] = ['present', 'late', 'absent', 'excused'];
+export const ATTENDANCE_NOTE_MAX = 200;
+
+/** Client error for a bulk attendance request; the route maps it to 400. */
+export class AttendanceChangeError extends Error {}
+
+function groupAttendanceRecords(
+  recRows: { sessionId: string; studentId: string; status: string; note: string | null }[]
+) {
+  const records: Record<string, Record<string, AttendanceStatusValue>> = {};
+  const notes: Record<string, Record<string, string>> = {};
+  for (const r of recRows) {
+    (records[r.sessionId] ??= {})[r.studentId] = r.status as AttendanceStatusValue;
+    if (r.note) (notes[r.sessionId] ??= {})[r.studentId] = r.note;
+  }
+  return { records, notes };
+}
+
+function attendanceSessionPayload(
+  sess: { id: string; courseId: string; title: string; date: string; sectionId: string | null },
+  grouped: ReturnType<typeof groupAttendanceRecords>
+): AttendanceSession {
+  const notes = grouped.notes[sess.id];
+  return {
+    id: sess.id,
+    courseId: sess.courseId,
+    title: sess.title,
+    date: sess.date,
+    sectionId: sess.sectionId ?? null,
+    records: grouped.records[sess.id] ?? {},
+    ...(notes ? { notes } : {}),
+  };
+}
+
+async function loadAttendanceSessionsByIds(sessionIds: string[]): Promise<AttendanceSession[]> {
+  if (sessionIds.length === 0) return [];
+  const db = getDb();
+  const sessRows = await db
+    .select()
+    .from(attendanceSessions)
+    .where(inArray(attendanceSessions.id, sessionIds));
+  const recRows = await db
+    .select()
+    .from(attendanceRecords)
+    .where(inArray(attendanceRecords.sessionId, sessionIds));
+  const grouped = groupAttendanceRecords(recRows);
+  const byId = new Map(sessRows.map((s) => [s.id, attendanceSessionPayload(s, grouped)]));
+  return sessionIds.flatMap((id) => (byId.has(id) ? [byId.get(id)!] : []));
+}
+
 export async function listAttendanceForCourses(
   courseIds: string[],
   options?: { forStudentId?: string }
@@ -891,14 +944,10 @@ export async function listAttendanceForCourses(
     .from(attendanceRecords)
     .where(inArray(attendanceRecords.sessionId, sessIds));
 
-  const recBySession: Record<string, Record<string, 'present' | 'late' | 'absent' | 'excused'>> = {};
-  for (const r of recRows) {
-    if (!recBySession[r.sessionId]) recBySession[r.sessionId] = {};
-    recBySession[r.sessionId][r.studentId] = r.status as 'present' | 'late' | 'absent' | 'excused';
-  }
+  const grouped = groupAttendanceRecords(recRows);
 
   if (options?.forStudentId) {
-    // Student view: never expose class ids; hide sessions scoped to another class.
+    // Student view: never expose class ids or other students' notes; hide sessions scoped to another class.
     const own = await db
       .select({ courseId: enrollments.courseId, sectionId: enrollments.sectionId })
       .from(enrollments)
@@ -911,18 +960,11 @@ export async function listAttendanceForCourses(
         courseId: s.courseId,
         title: s.title,
         date: s.date,
-        records: recBySession[s.id] ?? {},
+        records: grouped.records[s.id] ?? {},
       }));
   }
 
-  return sessRows.map((s) => ({
-    id: s.id,
-    courseId: s.courseId,
-    title: s.title,
-    date: s.date,
-    sectionId: s.sectionId ?? null,
-    records: recBySession[s.id] ?? {},
-  }));
+  return sessRows.map((s) => attendanceSessionPayload(s, grouped));
 }
 
 export async function findAttendanceSessionById(sessionId: string) {
@@ -941,11 +983,14 @@ export async function createAttendanceSessionRecord(params: {
   date: string;
   /** Optional class; only students actively enrolled in that class get records. null = whole course. */
   sectionId?: string | null;
+  /** 'present' (default) marks every enrolled student present; 'none' creates the session with no records. */
+  prefill?: 'present' | 'none';
 }) {
   const db = getDb();
   const now = new Date();
   const id = `att-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
   const sectionId = params.sectionId ?? null;
+  const prefill = params.prefill ?? 'present';
 
   return await db.transaction(async (tx) => {
     await tx.insert(attendanceSessions).values({
@@ -958,32 +1003,34 @@ export async function createAttendanceSessionRecord(params: {
       updatedAt: now,
     });
 
-    const enrolled = await tx
-      .select({ studentId: enrollments.studentId })
-      .from(enrollments)
-      .where(
-        and(
-          eq(enrollments.courseId, params.courseId),
-          eq(enrollments.status, 'active'),
-          sectionId ? eq(enrollments.sectionId, sectionId) : undefined
-        )
-      );
+    const records: Record<string, AttendanceStatusValue> = {};
+    if (prefill === 'present') {
+      const enrolled = await tx
+        .select({ studentId: enrollments.studentId })
+        .from(enrollments)
+        .where(
+          and(
+            eq(enrollments.courseId, params.courseId),
+            eq(enrollments.status, 'active'),
+            sectionId ? eq(enrollments.sectionId, sectionId) : undefined
+          )
+        );
 
-    const records: Record<string, 'present' | 'late' | 'absent' | 'excused'> = {};
-    if (enrolled.length > 0) {
-      await tx.insert(attendanceRecords).values(
-        enrolled.map((e) => {
-          records[e.studentId] = 'present';
-          return {
-            id: `ar-${id}-${e.studentId}`,
-            sessionId: id,
-            studentId: e.studentId,
-            status: 'present' as const,
-            createdAt: now,
-            updatedAt: now,
-          };
-        })
-      );
+      if (enrolled.length > 0) {
+        await tx.insert(attendanceRecords).values(
+          enrolled.map((e) => {
+            records[e.studentId] = 'present';
+            return {
+              id: `ar-${id}-${e.studentId}`,
+              sessionId: id,
+              studentId: e.studentId,
+              status: 'present' as const,
+              createdAt: now,
+              updatedAt: now,
+            };
+          })
+        );
+      }
     }
 
     return {
@@ -995,6 +1042,223 @@ export async function createAttendanceSessionRecord(params: {
       records,
     };
   });
+}
+
+/**
+ * Creates several sessions of one class in a single transaction. A session whose
+ * (course, date, section-or-null) already exists, or that repeats a date earlier in
+ * the same batch, is skipped and reported instead of duplicated.
+ */
+export async function createAttendanceSessionsBatch(params: {
+  courseId: string;
+  sectionId?: string | null;
+  sessions: { title: string; date: string }[];
+  prefill: 'present' | 'none';
+}): Promise<{ sessions: AttendanceSession[]; skipped: { title: string; date: string }[] }> {
+  const db = getDb();
+  const now = new Date();
+  const sectionId = params.sectionId ?? null;
+
+  return await db.transaction(async (tx) => {
+    const dates = [...new Set(params.sessions.map((s) => s.date))];
+    const existing = await tx
+      .select({ date: attendanceSessions.date })
+      .from(attendanceSessions)
+      .where(
+        and(
+          eq(attendanceSessions.courseId, params.courseId),
+          inArray(attendanceSessions.date, dates),
+          sectionId ? eq(attendanceSessions.sectionId, sectionId) : isNull(attendanceSessions.sectionId)
+        )
+      );
+    const taken = new Set(existing.map((r) => r.date));
+
+    const enrolled =
+      params.prefill === 'present'
+        ? await tx
+            .select({ studentId: enrollments.studentId })
+            .from(enrollments)
+            .where(
+              and(
+                eq(enrollments.courseId, params.courseId),
+                eq(enrollments.status, 'active'),
+                sectionId ? eq(enrollments.sectionId, sectionId) : undefined
+              )
+            )
+        : [];
+
+    const sessions: AttendanceSession[] = [];
+    const skipped: { title: string; date: string }[] = [];
+    for (const item of params.sessions) {
+      if (taken.has(item.date)) {
+        skipped.push({ title: item.title, date: item.date });
+        continue;
+      }
+      taken.add(item.date);
+      const id = `att-${randomUUID()}`;
+      await tx.insert(attendanceSessions).values({
+        id,
+        courseId: params.courseId,
+        title: item.title,
+        date: item.date,
+        sectionId,
+        createdAt: now,
+        updatedAt: now,
+      });
+
+      const records: Record<string, AttendanceStatusValue> = {};
+      if (enrolled.length > 0) {
+        await tx.insert(attendanceRecords).values(
+          enrolled.map((e) => {
+            records[e.studentId] = 'present';
+            return {
+              id: `ar-${id}-${e.studentId}`,
+              sessionId: id,
+              studentId: e.studentId,
+              status: 'present' as const,
+              createdAt: now,
+              updatedAt: now,
+            };
+          })
+        );
+      }
+      sessions.push({
+        id,
+        courseId: params.courseId,
+        title: item.title,
+        date: item.date,
+        sectionId,
+        records,
+      });
+    }
+    return { sessions, skipped };
+  });
+}
+
+/**
+ * Applies lecturer cell edits to one class's attendance in a single transaction.
+ * Rejects the whole request if any session is outside the class or any student is not
+ * actively enrolled in the course (and in the session's section, when it has one).
+ * Returns the affected sessions with their records and notes after commit.
+ */
+export async function applyAttendanceChanges(
+  courseId: string,
+  changes: AttendanceCellChange[],
+  actor: { id: string; name: string; role: string }
+): Promise<AttendanceSession[]> {
+  if (changes.length === 0) return [];
+  const db = getDb();
+  const now = new Date();
+  const sessionIds = [...new Set(changes.map((c) => c.sessionId))];
+
+  // Validate every change before opening the transaction.
+  const normalized = changes.map((change) => {
+    if (change.status !== null && !ATTENDANCE_STATUSES.includes(change.status)) {
+      throw new AttendanceChangeError(`Invalid attendance status for student ${change.studentId}.`);
+    }
+    // undefined = leave the stored note alone; '' = clear it; otherwise the trimmed text.
+    let note: string | null | undefined;
+    if (typeof change.note === 'string') {
+      const trimmed = change.note.trim();
+      if (trimmed.length > ATTENDANCE_NOTE_MAX) {
+        throw new AttendanceChangeError(`Notes must be ${ATTENDANCE_NOTE_MAX} characters or fewer.`);
+      }
+      note = trimmed === '' ? null : trimmed;
+    }
+    return { ...change, note };
+  });
+
+  await db.transaction(async (tx) => {
+    // Every query here runs on tx: the global db would wait on this transaction (PGlite is single connection).
+    const sessRows = await tx
+      .select({
+        id: attendanceSessions.id,
+        courseId: attendanceSessions.courseId,
+        sectionId: attendanceSessions.sectionId,
+      })
+      .from(attendanceSessions)
+      .where(inArray(attendanceSessions.id, sessionIds));
+    const sessionById = new Map(sessRows.map((s) => [s.id, s]));
+    for (const id of sessionIds) {
+      const sess = sessionById.get(id);
+      if (!sess || sess.courseId !== courseId) {
+        throw new AttendanceChangeError(`Attendance session ${id} does not belong to this class.`);
+      }
+    }
+
+    const enrolledRows = await tx
+      .select({ studentId: enrollments.studentId, sectionId: enrollments.sectionId })
+      .from(enrollments)
+      .where(and(eq(enrollments.courseId, courseId), eq(enrollments.status, 'active')));
+    const sectionsByStudent = new Map<string, Set<string | null>>();
+    for (const row of enrolledRows) {
+      const set = sectionsByStudent.get(row.studentId) ?? new Set<string | null>();
+      set.add(row.sectionId ?? null);
+      sectionsByStudent.set(row.studentId, set);
+    }
+    for (const change of normalized) {
+      const sess = sessionById.get(change.sessionId)!;
+      const sections = sectionsByStudent.get(change.studentId);
+      const allowed = sections !== undefined && (!sess.sectionId || sections.has(sess.sectionId));
+      if (!allowed) {
+        throw new AttendanceChangeError(
+          `Student ${change.studentId} is not actively enrolled in this session's class (session ${change.sessionId}).`
+        );
+      }
+    }
+
+    for (const change of normalized) {
+      if (change.status === null) {
+        await tx
+          .delete(attendanceRecords)
+          .where(
+            and(
+              eq(attendanceRecords.sessionId, change.sessionId),
+              eq(attendanceRecords.studentId, change.studentId)
+            )
+          );
+        continue;
+      }
+      await tx
+        .insert(attendanceRecords)
+        .values({
+          id: `ar-${change.sessionId}-${change.studentId}`,
+          sessionId: change.sessionId,
+          studentId: change.studentId,
+          status: change.status,
+          note: change.note ?? null,
+          createdAt: now,
+          updatedAt: now,
+        })
+        .onConflictDoUpdate({
+          target: [attendanceRecords.sessionId, attendanceRecords.studentId],
+          set: {
+            status: change.status,
+            updatedAt: now,
+            ...(change.note !== undefined ? { note: change.note } : {}),
+          },
+        });
+    }
+
+    const cellCount = normalized.length;
+    const sessionCount = sessionIds.length;
+    await appendAudit(
+      {
+        category: 'grades',
+        actorId: actor.id,
+        actorName: actor.name,
+        actorRole: actor.role,
+        action: 'Updated Attendance',
+        target: courseId,
+        targetId: courseId,
+        courseId,
+        details: `${cellCount} ${cellCount === 1 ? 'cell' : 'cells'} changed in ${sessionCount} ${sessionCount === 1 ? 'session' : 'sessions'}`,
+      },
+      tx
+    );
+  });
+
+  return loadAttendanceSessionsByIds(sessionIds);
 }
 
 export async function upsertAttendanceStatus(
@@ -1063,17 +1327,11 @@ export async function findAttendanceSessionForCourseDate(
     .from(attendanceRecords)
     .where(eq(attendanceRecords.sessionId, sess.id));
 
-  const records: Record<string, 'present' | 'late' | 'absent' | 'excused'> = {};
-  for (const r of recRows) {
-    records[r.studentId] = r.status as 'present' | 'late' | 'absent' | 'excused';
-  }
-  return {
-    id: sess.id,
-    courseId: sess.courseId,
-    title: sess.title,
-    date: sess.date,
-    records,
-  };
+  const grouped = groupAttendanceRecords(recRows.map((r) => ({ ...r, sessionId: sess.id })));
+  return attendanceSessionPayload(
+    { id: sess.id, courseId: sess.courseId, title: sess.title, date: sess.date, sectionId: sess.sectionId ?? null },
+    grouped
+  );
 }
 
 export async function upsertLiveSessionAttendance(params: {

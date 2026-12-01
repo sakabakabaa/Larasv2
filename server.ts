@@ -207,6 +207,7 @@ import type {
   AgentTask,
   AIRecommendation,
   AssignmentCategory,
+  AttendanceCellChange,
   AttendanceStatus,
   CPLOutcome,
   CPMKOutcome,
@@ -2906,13 +2907,17 @@ app.post('/api/courses/:courseId/attendance', requireAuth, requireDosen, async (
     const check = await assertLecturerOwnsCourse(req.authUser!, courseId);
     if (!check.ok) return res.status(check.status).json({ error: check.error });
 
-    const { title, date, sectionId: rawSectionId } = (req.body ?? {}) as {
+    const { title, date, sectionId: rawSectionId, prefill: rawPrefill } = (req.body ?? {}) as {
       title?: string;
       date?: string;
       sectionId?: unknown;
+      prefill?: unknown;
     };
     if (!title?.trim() || !date?.trim()) {
       return res.status(400).json({ error: 'Attendance title and date are required.' });
+    }
+    if (rawPrefill !== undefined && rawPrefill !== 'present' && rawPrefill !== 'none') {
+      return res.status(400).json({ error: "prefill must be 'present' or 'none'." });
     }
     const sectionCheck = await resolveOptionalCourseSectionId(courseId, rawSectionId);
     if (!sectionCheck.ok) return res.status(sectionCheck.status).json({ error: sectionCheck.error });
@@ -2921,8 +2926,118 @@ app.post('/api/courses/:courseId/attendance', requireAuth, requireDosen, async (
       title: title.trim(),
       date: date.trim(),
       sectionId: sectionCheck.sectionId,
+      prefill: rawPrefill === 'none' ? 'none' : 'present',
     });
     res.status(201).json({ session });
+  } catch (err) {
+    next(err);
+  }
+});
+
+const ATTENDANCE_CELL_CHANGES_MAX = 500;
+const ATTENDANCE_BATCH_SESSIONS_MAX = 40;
+const ATTENDANCE_TITLE_MAX = 160;
+const ATTENDANCE_ID_MAX = 128;
+const ATTENDANCE_STATUS_VALUES: readonly string[] = ['present', 'late', 'absent', 'excused'];
+
+function parseAttendanceCellChanges(
+  raw: unknown
+): { ok: true; changes: AttendanceCellChange[] } | { ok: false; error: string } {
+  if (!Array.isArray(raw) || raw.length < 1 || raw.length > ATTENDANCE_CELL_CHANGES_MAX) {
+    return { ok: false, error: `changes must be an array of 1 to ${ATTENDANCE_CELL_CHANGES_MAX} cell edits.` };
+  }
+  const changes: AttendanceCellChange[] = [];
+  for (let i = 0; i < raw.length; i++) {
+    const item: unknown = raw[i];
+    if (!isPlainObject(item)) return { ok: false, error: `changes[${i}] must be an object.` };
+    const { sessionId, studentId, status, note } = item;
+    if (typeof sessionId !== 'string' || sessionId.length < 1 || sessionId.length > ATTENDANCE_ID_MAX) {
+      return { ok: false, error: `changes[${i}].sessionId must be a string of 1 to ${ATTENDANCE_ID_MAX} characters.` };
+    }
+    if (typeof studentId !== 'string' || studentId.length < 1 || studentId.length > ATTENDANCE_ID_MAX) {
+      return { ok: false, error: `changes[${i}].studentId must be a string of 1 to ${ATTENDANCE_ID_MAX} characters.` };
+    }
+    if (status !== null && (typeof status !== 'string' || !ATTENDANCE_STATUS_VALUES.includes(status))) {
+      return { ok: false, error: `changes[${i}].status must be present, late, absent, excused or null.` };
+    }
+    if (note !== undefined && note !== null) {
+      if (typeof note !== 'string' || note.trim().length > enrollmentsRepo.ATTENDANCE_NOTE_MAX) {
+        return { ok: false, error: `changes[${i}].note must be text of ${enrollmentsRepo.ATTENDANCE_NOTE_MAX} characters or fewer, or null.` };
+      }
+    }
+    changes.push({
+      sessionId,
+      studentId,
+      status: status as AttendanceStatus | null,
+      ...(note !== undefined ? { note: note as string | null } : {}),
+    });
+  }
+  return { ok: true, changes };
+}
+
+app.patch('/api/courses/:courseId/attendance/cells', requireAuth, requireDosen, async (req: AuthedRequest, res, next) => {
+  try {
+    const courseId = String(req.params.courseId);
+    const check = await assertLecturerOwnsCourse(req.authUser!, courseId);
+    if (!check.ok) return res.status(check.status).json({ error: check.error });
+
+    const parsed = parseAttendanceCellChanges(isPlainObject(req.body) ? req.body.changes : undefined);
+    if (!parsed.ok) return res.status(400).json({ error: parsed.error });
+
+    const sessions = await enrollmentsRepo.applyAttendanceChanges(courseId, parsed.changes, {
+      id: req.authUser!.id,
+      name: req.authUser!.name,
+      role: 'dosen',
+    });
+    res.json({ sessions });
+  } catch (err) {
+    if (err instanceof enrollmentsRepo.AttendanceChangeError) {
+      return res.status(400).json({ error: err.message });
+    }
+    next(err);
+  }
+});
+
+app.post('/api/courses/:courseId/attendance/batch', requireAuth, requireDosen, async (req: AuthedRequest, res, next) => {
+  try {
+    const courseId = String(req.params.courseId);
+    const check = await assertLecturerOwnsCourse(req.authUser!, courseId);
+    if (!check.ok) return res.status(check.status).json({ error: check.error });
+
+    const body = isPlainObject(req.body) ? req.body : {};
+    const sectionCheck = await resolveOptionalCourseSectionId(courseId, body.sectionId);
+    if (!sectionCheck.ok) return res.status(sectionCheck.status).json({ error: sectionCheck.error });
+
+    const prefillRaw = body.prefill;
+    if (prefillRaw !== undefined && prefillRaw !== 'present' && prefillRaw !== 'none') {
+      return res.status(400).json({ error: "prefill must be 'present' or 'none'." });
+    }
+
+    const rawSessions: unknown = body.sessions;
+    if (!Array.isArray(rawSessions) || rawSessions.length < 1 || rawSessions.length > ATTENDANCE_BATCH_SESSIONS_MAX) {
+      return res.status(400).json({ error: `sessions must be an array of 1 to ${ATTENDANCE_BATCH_SESSIONS_MAX} items.` });
+    }
+    const sessions: { title: string; date: string }[] = [];
+    for (let i = 0; i < rawSessions.length; i++) {
+      const item: unknown = rawSessions[i];
+      const title = isPlainObject(item) ? item.title : undefined;
+      const date = isPlainObject(item) ? item.date : undefined;
+      if (typeof title !== 'string' || title.trim().length < 1 || title.trim().length > ATTENDANCE_TITLE_MAX) {
+        return res.status(400).json({ error: `sessions[${i}].title must be 1 to ${ATTENDANCE_TITLE_MAX} characters.` });
+      }
+      if (typeof date !== 'string' || !isValidIsoDate(date.trim())) {
+        return res.status(400).json({ error: `sessions[${i}].date must be a valid YYYY-MM-DD date.` });
+      }
+      sessions.push({ title: title.trim(), date: date.trim() });
+    }
+
+    const result = await enrollmentsRepo.createAttendanceSessionsBatch({
+      courseId,
+      sectionId: sectionCheck.sectionId,
+      sessions,
+      prefill: prefillRaw === 'none' ? 'none' : 'present',
+    });
+    res.status(201).json(result);
   } catch (err) {
     next(err);
   }

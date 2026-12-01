@@ -470,6 +470,7 @@ export const attendanceRecords = pgTable(
       .notNull()
       .references(() => users.id, { onDelete: 'cascade' }),
     status: text('status').notNull().default('present'),
+    note: text('note'),
     ...timestamps,
   },
   (table) => [

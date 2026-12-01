@@ -14,6 +14,7 @@ import {
   Announcement,
   Assignment,
   AssignmentCategory,
+  AttendanceCellChange,
   AttendanceSession,
   AttendanceStatus,
   AuthUser,
@@ -1357,6 +1358,20 @@ export interface RosterApi {
     input: { studentId: string; status: AttendanceStatus },
     requestId: string
   ): Promise<Result<{ sessionId: string; studentId: string; status: AttendanceStatus }>>;
+  bulkSetAttendance(
+    courseId: string,
+    changes: AttendanceCellChange[],
+    requestId: string
+  ): Promise<Result<{ sessions: AttendanceSession[] }>>;
+  createAttendanceBatch(
+    courseId: string,
+    input: {
+      sectionId?: string | null;
+      prefill?: 'present' | 'none';
+      sessions: { title: string; date: string }[];
+    },
+    requestId: string
+  ): Promise<Result<{ sessions: AttendanceSession[]; skipped: { title: string; date: string }[] }>>;
 }
 
 export interface PersonalEventInput {

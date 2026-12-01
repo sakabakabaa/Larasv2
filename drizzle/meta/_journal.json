@@ -218,6 +218,13 @@
       "when": 1796030700000,
       "tag": "0030_course_empty_cell_mode",
       "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "7",
+      "when": 1796030800000,
+      "tag": "0031_attendance_record_note",
+      "breakpoints": true
     }
   ]
 }

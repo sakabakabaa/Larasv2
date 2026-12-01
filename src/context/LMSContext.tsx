@@ -13,6 +13,7 @@ import {
   Announcement,
   Assignment,
   AssignmentCategory,
+  AttendanceCellChange,
   AttendanceSession,
   AttendanceStatus,
   AuthUser,
@@ -43,6 +44,7 @@ import {
   ToastMessage,
   UserRole,
 } from '../types/lms';
+import { applyAttendanceChangesLocally } from '../shared/attendanceMatrix';
 import { resolvePathDeepLink, resolveRouteRedirect, type NavUserRole } from '../shared/navigation';
 import {
   canGoBackInHistory,
@@ -346,6 +348,12 @@ interface LMSContextValue {
     date: string,
     sectionId?: string | null
   ) => Promise<void>;
+  /** Applies matrix cell edits at once (optimistic; rolls back on failure). */
+  setAttendanceCells: (courseId: string, changes: AttendanceCellChange[]) => Promise<void>;
+  createAttendanceBatch: (
+    courseId: string,
+    input: { sectionId?: string | null; prefill?: 'present' | 'none'; sessions: { title: string; date: string }[] }
+  ) => Promise<{ created: number; skipped: number }>;
 
   // Live Class & Activity Builder actions
   createLiveSession: (
@@ -2546,6 +2554,46 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
     },
     [attendance, pushToast]
+  );
+
+  const setAttendanceCells = useCallback(
+    async (courseId: string, changes: AttendanceCellChange[]) => {
+      if (changes.length === 0) return;
+      const prevSnapshot = attendance;
+      // Optimistic: show the edit now; the server response replaces the affected sessions.
+      setAttendance((prev) => applyAttendanceChangesLocally(prev, changes));
+      try {
+        const data = unwrapResult(
+          await api.roster.bulkSetAttendance(courseId, changes, generateRequestId())
+        );
+        const updated = new Map(data.sessions.map((s) => [s.id, s]));
+        setAttendance((prev) => prev.map((sess) => updated.get(sess.id) ?? sess));
+      } catch (err) {
+        setAttendance(prevSnapshot);
+        pushToast(formatApiErrorForToast(err, t('lms.toast.attendanceUpdateFailed')), 'error');
+      }
+    },
+    [attendance, pushToast]
+  );
+
+  const createAttendanceBatch = useCallback(
+    async (
+      courseId: string,
+      input: { sectionId?: string | null; prefill?: 'present' | 'none'; sessions: { title: string; date: string }[] }
+    ) => {
+      try {
+        const data = unwrapResult(
+          await api.roster.createAttendanceBatch(courseId, input, generateRequestId())
+        );
+        const createdIds = new Set(data.sessions.map((s) => s.id));
+        setAttendance((prev) => [...data.sessions, ...prev.filter((a) => !createdIds.has(a.id))]);
+        return { created: data.sessions.length, skipped: data.skipped.length };
+      } catch (err) {
+        pushToast(formatApiErrorForToast(err, t('lms.toast.attendanceCreateFailed')), 'error');
+        return { created: 0, skipped: 0 };
+      }
+    },
+    [pushToast]
   );
 
   // ==========================================
@@ -4812,6 +4860,8 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     updateStudentLanguageLocal,
     updateAttendanceStatus,
     createAttendanceSession,
+    setAttendanceCells,
+    createAttendanceBatch,
     createLiveSession,
     updateLiveSessionMeta,
     deleteLiveSession,

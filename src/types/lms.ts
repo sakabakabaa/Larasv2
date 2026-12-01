@@ -206,6 +206,17 @@ export interface AttendanceSession {
   /** Lecturer/admin payloads only. null/absent = whole course. */
   sectionId?: string | null;
   records: Record<string, AttendanceStatus>; // studentId -> status
+  /** studentId -> short note. Present only when at least one record has a note. */
+  notes?: Record<string, string>;
+}
+
+/** One cell edit in the attendance matrix. status null clears the cell. */
+export interface AttendanceCellChange {
+  sessionId: string;
+  studentId: string;
+  status: AttendanceStatus | null;
+  /** undefined or null keeps the stored note; an empty string clears it. */
+  note?: string | null;
 }
 
 // ==========================================
