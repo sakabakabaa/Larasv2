@@ -14,17 +14,80 @@ export interface Mailer {
  * reset links, or verification tokens, so only a generic status is logged.
  */
 class ConsoleDevMailer implements Mailer {
-  async sendMail(message: MailMessage): Promise<void> {
+  async sendMail(_message: MailMessage): Promise<void> {
     if (process.env.NODE_ENV === 'production') {
-      // In production, operators should register a real SMTP/API transport via setMailer().
-      console.warn('[mailer] No production mailer configured; message not delivered.');
+      console.warn(
+        '[mailer] No production mailer configured (set RESEND_API_KEY + MAIL_FROM or MAILER_WEBHOOK_URL, or call setMailer()); message not delivered.'
+      );
       return;
     }
     console.info('[mailer:dev] Message generated.');
   }
 }
 
-let activeMailer: Mailer = new ConsoleDevMailer();
+class ResendApiMailer implements Mailer {
+  constructor(
+    private readonly apiKey: string,
+    private readonly from: string,
+    private readonly endpoint = 'https://api.resend.com/emails'
+  ) {}
+
+  async sendMail(message: MailMessage): Promise<void> {
+    const res = await fetch(this.endpoint, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${this.apiKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        from: this.from,
+        to: [message.to],
+        subject: message.subject,
+        text: message.text,
+        ...(message.html ? { html: message.html } : {}),
+      }),
+    });
+    if (!res.ok) {
+      throw new Error(`Resend API mail delivery failed with HTTP ${res.status}.`);
+    }
+  }
+}
+
+class WebhookMailer implements Mailer {
+  constructor(
+    private readonly webhookUrl: string,
+    private readonly bearerToken?: string
+  ) {}
+
+  async sendMail(message: MailMessage): Promise<void> {
+    const res = await fetch(this.webhookUrl, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(this.bearerToken ? { Authorization: `Bearer ${this.bearerToken}` } : {}),
+      },
+      body: JSON.stringify(message),
+    });
+    if (!res.ok) {
+      throw new Error(`Webhook mail delivery failed with HTTP ${res.status}.`);
+    }
+  }
+}
+
+function createDefaultMailer(): Mailer {
+  const resendKey = process.env.RESEND_API_KEY?.trim();
+  const mailFrom = process.env.MAIL_FROM?.trim();
+  if (resendKey && mailFrom) {
+    return new ResendApiMailer(resendKey, mailFrom);
+  }
+  const webhookUrl = process.env.MAILER_WEBHOOK_URL?.trim();
+  if (webhookUrl) {
+    return new WebhookMailer(webhookUrl, process.env.MAILER_WEBHOOK_TOKEN?.trim() || undefined);
+  }
+  return new ConsoleDevMailer();
+}
+
+let activeMailer: Mailer = createDefaultMailer();
 
 export function getMailer(): Mailer {
   return activeMailer;
@@ -35,7 +98,7 @@ export function setMailer(mailer: Mailer): void {
 }
 
 export function resetMailer(): void {
-  activeMailer = new ConsoleDevMailer();
+  activeMailer = createDefaultMailer();
 }
 
 export async function sendPasswordResetEmail(params: {
@@ -46,7 +109,7 @@ export async function sendPasswordResetEmail(params: {
 }): Promise<void> {
   await getMailer().sendMail({
     to: params.to,
-    subject: 'LARAS — Reset your password',
+    subject: 'LARAS - Reset your password',
     text: [
       `Hi ${params.recipientName},`,
       '',
@@ -68,7 +131,7 @@ export async function sendEmailVerificationEmail(params: {
   const label = params.purpose === 'recovery_email' ? 'recovery email' : 'email address';
   await getMailer().sendMail({
     to: params.to,
-    subject: 'LARAS — Verify your email address',
+    subject: 'LARAS - Verify your email address',
     text: [
       `Hi ${params.recipientName},`,
       '',
@@ -105,15 +168,15 @@ function describeChangeKindId(kind: CredentialChangeKind): string {
 function subjectForChangeKindId(kind: CredentialChangeKind): string {
   switch (kind) {
     case 'email':
-      return 'LARAS — Pemberitahuan Perubahan Alamat Email Akun';
+      return 'LARAS - Pemberitahuan Perubahan Alamat Email Akun';
     case 'password':
-      return 'LARAS — Pemberitahuan Perubahan Kata Sandi Akun';
+      return 'LARAS - Pemberitahuan Perubahan Kata Sandi Akun';
     case 'recovery_email':
-      return 'LARAS — Pemberitahuan Perubahan Email Pemulihan Akun';
+      return 'LARAS - Pemberitahuan Perubahan Email Pemulihan Akun';
     case 'recovery_reset':
-      return 'LARAS — Pemberitahuan Penghapusan Email Pemulihan Akun';
+      return 'LARAS - Pemberitahuan Penghapusan Email Pemulihan Akun';
     case 'deactivate':
-      return 'LARAS — Pemberitahuan Penonaktifan Akun';
+      return 'LARAS - Pemberitahuan Penonaktifan Akun';
   }
 }
 
@@ -162,7 +225,7 @@ export async function sendEmailChangedInfoToNewAddress(params: {
 }): Promise<void> {
   await getMailer().sendMail({
     to: params.to,
-    subject: 'LARAS — Alamat Email Akun Anda Telah Diperbarui',
+    subject: 'LARAS - Alamat Email Akun Anda Telah Diperbarui',
     text: [
       `Halo ${params.recipientName},`,
       '',
@@ -195,7 +258,7 @@ export async function sendAccountReactivatedEmail(params: {
 
   await getMailer().sendMail({
     to: params.to,
-    subject: 'LARAS — Akun Anda Telah Diaktifkan Kembali',
+    subject: 'LARAS - Akun Anda Telah Diaktifkan Kembali',
     text: lines.join('\n'),
   });
 }

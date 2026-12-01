@@ -1,7 +1,7 @@
 import type { TranslationKey } from './en';
 
 /**
- * Indonesian (id) translation catalog — default UI locale for LARAS.
+ * Indonesian (id) translation catalog (default UI locale for LARAS).
  *
  * Typed strictly against `Record<TranslationKey, string>` so any missing or
  * misspelled key fails `npm run lint` (`tsc --noEmit`).
@@ -2506,7 +2506,7 @@ export const id: Record<TranslationKey, string> = {
 
   // Activity element renderer
   'activity.pointsShort': '{count} poin',
-  'activity.pacingTitle': 'Panduan durasi informatif — tidak mengunci jawaban',
+  'activity.pacingTitle': 'Panduan durasi informatif, tidak mengunci jawaban',
   'activity.minutesApprox': '~{count} mnt',
   'activity.germanPrefix': 'Deutsch: {text}',
   'activity.resourceFrom': 'Sumber dari "{title}"',
@@ -2734,7 +2734,7 @@ export const id: Record<TranslationKey, string> = {
   'builder.layout.halfWidth': 'Setengah Lebar',
   'builder.layout.twoColHint': 'Berpasangan dalam 2 kolom',
   'builder.layout.pacingLabel': 'Estimasi Durasi (menit)',
-  'builder.layout.pacingHint': 'Hanya sebagai panduan durasi — tidak pernah mengunci mahasiswa.',
+  'builder.layout.pacingHint': 'Hanya sebagai panduan durasi; tidak pernah mengunci mahasiswa.',
   'builder.layout.position': 'Posisi',
   'builder.grading.pointsValue': 'Nilai Poin',
   'builder.grading.explanationLabel': 'Penjelasan Pasca-Tinjauan',
@@ -4327,11 +4327,11 @@ export const id: Record<TranslationKey, string> = {
   'learningProfile.priorExperienceLabel': 'Pengalaman sebelumnya',
   'learningProfile.priorExperiencePlaceholder': 'Ceritakan mata kuliah terkait, level bahasa, atau latar belakang Anda…',
   'learningProfile.confidenceLabel': 'Tingkat percaya diri',
-  'learningProfile.confidenceLevel1': '1 — Baru mulai mengenal materi',
-  'learningProfile.confidenceLevel2': '2 — Membutuhkan bimbingan ekstra',
-  'learningProfile.confidenceLevel3': '3 — Cukup nyaman mengikuti kelas',
-  'learningProfile.confidenceLevel4': '4 — Percaya diri di sebagian besar topik',
-  'learningProfile.confidenceLevel5': '5 — Sangat percaya diri, siap tantangan lanjutan',
+  'learningProfile.confidenceLevel1': '1 - Baru mulai mengenal materi',
+  'learningProfile.confidenceLevel2': '2 - Membutuhkan bimbingan ekstra',
+  'learningProfile.confidenceLevel3': '3 - Cukup nyaman mengikuti kelas',
+  'learningProfile.confidenceLevel4': '4 - Percaya diri di sebagian besar topik',
+  'learningProfile.confidenceLevel5': '5 - Sangat percaya diri, siap tantangan lanjutan',
   'learningProfile.explanationLangLabel': 'Bahasa penjelasan yang disukai',
   'learningProfile.explanationLangShort': 'Bahasa',
   'learningProfile.explanationLang.id': 'Bahasa Indonesia',
@@ -4390,7 +4390,7 @@ export const id: Record<TranslationKey, string> = {
   'courseThumbnail.readError': 'Gagal membaca berkas gambar yang dipilih.',
   'courseThumbnail.toastUploaded': 'Gambar sampul mata kuliah diperbarui.',
   'courseThumbnail.toastRemoved': 'Gambar sampul mata kuliah dihapus.',
-  'courseThumbnail.noImageState': 'Belum ada sampul khusus — menampilkan sampul warna aksen mata kuliah.',
+  'courseThumbnail.noImageState': 'Belum ada sampul khusus; menampilkan sampul warna aksen mata kuliah.',
 
   // Pra-Penilaian AI Massal (Batch AI Pre-Grading)
   'batchPreGrade.action': 'Pra-nilai dengan AI',
@@ -4420,7 +4420,7 @@ export const id: Record<TranslationKey, string> = {
   'batchPreGrade.activeBatchNotice': 'Batch pra-penilaian sudah berjalan untuk tugas ini ({status}). Anda dapat memantau progresnya tanpa menjalankan ulang.',
   'batchPreGrade.noEligibleNotice': 'Tidak ada pengumpulan teks yang belum dinilai dan memenuhi syarat untuk pra-penilaian.',
   'batchPreGrade.geminiMissingNotice': 'Gemini Batch API belum dikonfigurasi di server ini. Tidak ada pengumpulan yang dikirim.',
-  'batchPreGrade.privacyNotice': 'Teks jawaban mahasiswa, instruksi tugas, dan rubrik dikirim ke Google Gemini API dengan referensi anonim (tanpa nama, email, atau NIM). AI hanya memberi saran—tidak ada yang terlihat oleh mahasiswa sampai Anda menyetujui dan merilis nilai.',
+  'batchPreGrade.privacyNotice': 'Teks jawaban mahasiswa, instruksi tugas, dan rubrik dikirim ke Google Gemini API dengan referensi anonim (tanpa nama, email, atau NIM). AI hanya memberi saran; tidak ada yang terlihat oleh mahasiswa sampai Anda menyetujui dan merilis nilai.',
   'batchPreGrade.confirmStart': 'Mulai batch ({count})',
   'batchPreGrade.starting': 'Memulai batch...',
   'batchPreGrade.status.queued': 'Dalam antrean',
@@ -4432,7 +4432,7 @@ export const id: Record<TranslationKey, string> = {
   'batchPreGrade.statusSummary': '{done}/{total} diproses · {succeeded} siap{failedPart}{flaggedPart}',
   'batchPreGrade.statusFailedPart': ' · {count} gagal',
   'batchPreGrade.statusFlaggedPart': ' · {count} ditandai',
-  'batchPreGrade.backgroundHint': 'Berjalan secara asinkron — Anda boleh menutup halaman ini dan kembali nanti.',
+  'batchPreGrade.backgroundHint': 'Berjalan secara asinkron; Anda boleh menutup halaman ini dan kembali nanti.',
   'batchPreGrade.cancelBtn': 'Batalkan batch',
   'batchPreGrade.cancelling': 'Membatalkan...',
   'batchPreGrade.retryAllBtn': 'Coba ulang semua yang gagal ({count})',
@@ -4554,8 +4554,8 @@ export const id: Record<TranslationKey, string> = {
   'contextMatrix.routing.blocked': 'Diblokir',
   'contextMatrix.routing.blockedDesc': 'Di luar topik, bahasa salah, atau indikasi injeksi prompt',
   'contextMatrix.budget.tokens': '{used} / {limit} perkiraan token',
-  'contextMatrix.budget.nearLimit': 'Mendekati batas konteks — persempit materi panjang ke bab atau rentang halaman.',
-  'contextMatrix.budget.overLimit': 'Melebihi batas konteks per kriteria — persempit sumber panjang ke bab, halaman, atau tag.',
+  'contextMatrix.budget.nearLimit': 'Mendekati batas konteks: persempit materi panjang ke bab atau rentang halaman.',
+  'contextMatrix.budget.overLimit': 'Melebihi batas konteks per kriteria: persempit sumber panjang ke bab, halaman, atau tag.',
   'contextMatrix.unassessed.title': 'Capaian RPS belum dinilai ({count})',
   'contextMatrix.unassessed.desc': 'Capaian mata kuliah berikut belum ditautkan ke kriteria rubrik mana pun pada tugas ini:',
   'contextMatrix.inspector.title': 'Inspektor Kriteria',
@@ -4602,7 +4602,7 @@ export const id: Record<TranslationKey, string> = {
   'contextMatrix.notes.includeCommonErrors': 'Sertakan daftar kesalahan umum tugas sebagai sumber yang dapat ditautkan',
   'contextMatrix.notes.neverShownToStudents': 'Catatan dosen tidak pernah ditampilkan kepada mahasiswa.',
   'contextMatrix.rules.heading': 'Aturan Penilaian Deterministik',
-  'contextMatrix.rules.subtitle': 'Aturan dijalankan oleh aplikasi setelah AI memilih tingkat rubrik — AI tidak pernah menghitung poin atau total.',
+  'contextMatrix.rules.subtitle': 'Aturan dijalankan oleh aplikasi setelah AI memilih tingkat rubrik; AI tidak pernah menghitung poin atau total.',
   'contextMatrix.rules.thresholdLabel': 'Ambang keyakinan (0–100)',
   'contextMatrix.rules.thresholdCourseDefault': 'Bawaan mata kuliah: {threshold}%',
   'contextMatrix.rules.thresholdOverridePlaceholder': 'Gunakan bawaan mata kuliah',
@@ -5365,6 +5365,73 @@ export const id: Record<TranslationKey, string> = {
   'controls.lab.numberLabel': 'Angka (tanpa tombol panah bawaan)',
   'controls.lab.switchLabel': 'Sakelar (.ctl-switch)',
   'controls.lab.fileLabel': 'Input berkas',
+
+  // Unified Materi + Rencana Ajar
+  'lessonPlanMeta.present': 'Mode Presentasi',
+  'lessonPlanMeta.exitPresent': 'Keluar Presentasi',
+  'lessonPlanMeta.whatYouWillLearn': 'Yang Akan Dipelajari',
+  'lessonPlanMeta.drawerTitle': 'Catatan Dosen & Rencana Ajar (Privat)',
+  'lessonPlanMeta.objectivesLabel': 'Tujuan Pembelajaran (tampil ke mahasiswa, 1 per baris)',
+  'lessonPlanMeta.notesLabel': 'Catatan Mengajar Privat (hanya dosen)',
+  'lessonPlanMeta.notesPlaceholder': 'Contoh: Kelas A butuh 10 menit tambahan di Dativ...',
+  'lessonPlanMeta.outcomesLabel': 'Kode RPS / CPMK (pisahkan dengan koma)',
+  'lessonPlanMeta.outcomesPlaceholder': 'CPMK-2, Sub-CPMK-2.1',
+  'lessonPlanMeta.save': 'Simpan Catatan',
+  'lessonPlanMeta.saving': 'Menyimpan...',
+  'lessonPlanMeta.savedToast': 'Catatan mengajar tersimpan.',
+
+
+  // Student Lifecycle: CEFR entry level
+  'learningProfile.cefrLabel': 'Tingkat bahasa Jerman saat ini (CEFR)',
+  'learningProfile.cefrHint': 'Membantu asisten belajar AI menyesuaikan penjelasan dengan tingkat awal Anda.',
+  'learningProfile.cefr.none': 'Pemula total (belum pernah belajar bahasa Jerman)',
+  'learningProfile.cefr.A1': 'A1 (Pemula)',
+  'learningProfile.cefr.A2': 'A2 (Dasar)',
+  'learningProfile.cefr.B1': 'B1 (Menengah)',
+  'learningProfile.cefr.B2': 'B2 (Menengah atas)',
+
+  // Student Lifecycle: Course Catalog & Self-Enrollment
+  'selfEnroll.catalogTitle': 'Katalog Mata Kuliah',
+  'selfEnroll.catalogSubtitle': 'Jelajahi mata kuliah yang terbuka dan daftar ke kelas yang sesuai.',
+  'selfEnroll.loading': 'Memuat mata kuliah terbuka...',
+  'selfEnroll.empty': 'Saat ini belum ada mata kuliah yang membuka pendaftaran mandiri.',
+  'selfEnroll.enrolledBadge': 'Terdaftar',
+  'selfEnroll.openBadge': 'Terbuka',
+  'selfEnroll.codeRequiredBadge': 'Perlu kode kelas',
+  'selfEnroll.chooseSection': 'Pilih kelas',
+  'selfEnroll.sectionFull': 'Penuh',
+  'selfEnroll.codePlaceholder': 'Masukkan kode kelas',
+  'selfEnroll.enrollButton': 'Daftar',
+  'selfEnroll.enrolling': 'Mendaftar...',
+  'selfEnroll.enrolledToast': 'Berhasil terdaftar di mata kuliah.',
+  'selfEnroll.alreadyEnrolledToast': 'Anda sudah terdaftar di mata kuliah ini.',
+  'selfEnroll.settingsTitle': 'Pengaturan Pendaftaran Mandiri',
+  'selfEnroll.settingsSubtitle': 'Atur apakah mahasiswa dapat mendaftar sendiri dan tentukan kapasitas tiap kelas.',
+  'selfEnroll.modeLabel': 'Mode pendaftaran',
+  'selfEnroll.modeClosed': 'Tertutup (dosen menambahkan mahasiswa)',
+  'selfEnroll.modeOpen': 'Terbuka (mahasiswa dapat langsung bergabung)',
+  'selfEnroll.modeCodeRequired': 'Memerlukan kode bergabung',
+  'selfEnroll.codeLabel': 'Kode bergabung mata kuliah',
+  'selfEnroll.codeInputPlaceholder': 'Contoh: JR241-A1',
+  'selfEnroll.closesAtLabel': 'Batas waktu pendaftaran (opsional)',
+  'selfEnroll.sectionCapacitiesLabel': 'Kapasitas kelas',
+  'selfEnroll.capacityUnlimitedPlaceholder': 'Tanpa batas',
+  'selfEnroll.saveSettings': 'Simpan Pengaturan Pendaftaran',
+  'selfEnroll.savingSettings': 'Menyimpan...',
+  'selfEnroll.settingsSavedToast': 'Pengaturan pendaftaran tersimpan.',
+
+  // Student Lifecycle: Privacy Notice Acceptance Gate
+  'privacyGate.title': 'Pemberitahuan Privasi & Cookie',
+  'privacyGate.subtitle': 'Sebelum melanjutkan, mohon tinjau bagaimana LARAS mengelola data akademik dan cookie sesi esensial Anda.',
+  'privacyGate.bulletAcademic': 'Tugas, kehadiran, dan nilai disimpan untuk kebutuhan mata kuliah dan arsip akademik institusi.',
+  'privacyGate.bulletCookies': 'Hanya penyimpanan sesi dan preferensi esensial yang digunakan; tanpa cookie iklan atau pelacak pihak ketiga.',
+  'privacyGate.readPrivacy': 'Baca Pemberitahuan Privasi',
+  'privacyGate.readCookies': 'Baca Pemberitahuan Cookie',
+  'privacyGate.acceptButton': 'Saya Mengerti & Lanjutkan',
+  'privacyGate.saving': 'Menyimpan...',
+  'privacyGate.signOut': 'Keluar',
+  'privacyGate.saveError': 'Gagal menyimpan persetujuan pemberitahuan privasi. Silakan coba lagi.',
+
 };
 
 export default id;

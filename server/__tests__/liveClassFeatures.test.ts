@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { getJakartaTodayIso } from '../../src/shared/liveClassHelpers.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -135,12 +136,7 @@ test('Live Class end-to-end features: auto-refresh payload, manual/bulk/auto att
       minute: '2-digit',
       hour12: true,
     });
-    const todayDate = new Intl.DateTimeFormat('en-CA', {
-      timeZone: 'Asia/Jakarta',
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-    }).format(now);
+    const todayDate = getJakartaTodayIso(pastStart);
 
     const createRes = await call(lec1, `/api/courses/${courseId}/live-sessions`, 'POST', {
       title: 'Woche 5 · Bahnhof & Dialog',
@@ -420,12 +416,7 @@ test('Live Class end-to-end features: auto-refresh payload, manual/bulk/auto att
       minute: '2-digit',
       hour12: true,
     });
-    const futureDate = new Intl.DateTimeFormat('en-CA', {
-      timeZone: 'Asia/Jakarta',
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-    }).format(futureStart);
+    const futureDate = getJakartaTodayIso(futureStart);
     const createRes2 = await call(lec1, `/api/courses/${courseId}/live-sessions`, 'POST', {
       title: 'Woche 6 · Cancellable Session',
       scheduledDate: futureDate,

@@ -17,6 +17,7 @@ import {
 import { LarasLogo } from './LarasLogo';
 import { ThemeToggle } from './ThemeToggle';
 import { useTheme, type ThemeMode } from '../context/ThemeContext';
+import { useI18n } from '../i18n';
 import {
   evaluateThemeContrast,
   THEME_TOKENS,
@@ -472,7 +473,8 @@ const ThemeShowcasePanel: React.FC<{ mode: 'light' | 'dark' }> = ({ mode }) => {
 };
 
 export const DevThemePage: React.FC = () => {
-  const { theme, setTheme } = useTheme();
+  const { theme, setTheme , toggleTheme } = useTheme();
+  const { locale, setLocale } = useI18n();
   const lightContrast = evaluateThemeContrast('light');
   const darkContrast = evaluateThemeContrast('dark');
   const totalChecks = lightContrast.length + darkContrast.length;
@@ -533,6 +535,32 @@ export const DevThemePage: React.FC = () => {
                 );
               })}
             </div>
+            {import.meta.env.DEV && (
+              <>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    const rect = e.currentTarget.getBoundingClientRect();
+                    toggleTheme({
+                      origin: {
+                        x: rect.left + rect.width / 2,
+                        y: rect.top + rect.height / 2,
+                      },
+                    });
+                  }}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-semibold text-[var(--text-ink-2)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] transition-colors"
+                >
+                  Replay theme transition
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setLocale(locale === 'id' ? 'en' : 'id')}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-semibold text-[var(--text-ink-2)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] transition-colors"
+                >
+                  Replay language transition ({locale.toUpperCase()})
+                </button>
+              </>
+            )}
             <ThemeToggle variant="icon" />
           </div>
         </div>

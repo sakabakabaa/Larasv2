@@ -1,5 +1,5 @@
-import React, { useCallback, useMemo, useRef, useState } from 'react';
-import { CheckCircle2, Download } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { BookOpenCheck, CheckCircle2, ChevronDown, ChevronUp, Download, Maximize2, Minimize2, NotebookPen, Save } from 'lucide-react';
 import type { ActivityElement, ActivityMeta, Attachment } from '../../types/lms';
 import {
   groupIntoActivities,
@@ -34,6 +34,9 @@ export interface LessonReaderData {
   slides?: { title: string; points: string[] }[];
   completed: boolean;
   studentsCompletedCount: number;
+  objectives?: string[];
+  lecturerNotes?: string;
+  outcomeCodes?: string[];
 }
 
 interface LessonReaderProps {
@@ -46,6 +49,8 @@ interface LessonReaderProps {
   /** Extra header action (e.g. "Edit in Visual Builder" for lecturers). */
   headerAction?: React.ReactNode;
   onToggleComplete: () => void;
+  /** Lecturer-only save callback for unified Rencana Ajar fields on this lesson. */
+  onSavePlanMeta?: (patch: { objectives: string[]; lecturerNotes: string; outcomeCodes: string[] }) => Promise<void>;
   /** Builder preview: same layout, but no persistence, no scrolling, and completion is disabled. */
   preview?: boolean;
 }
@@ -61,9 +66,23 @@ export const LessonReader: React.FC<LessonReaderProps> = ({
   backSlot,
   headerAction,
   onToggleComplete,
+  onSavePlanMeta,
   preview = false,
 }) => {
   const { t } = useI18n();
+  const isStaff = role === 'dosen' || role === 'admin';
+  const [presentMode, setPresentMode] = useState(false);
+  const [planDrawerOpen, setPlanDrawerOpen] = useState(false);
+  const [objectivesDraft, setObjectivesDraft] = useState((lesson.objectives ?? []).join('\n'));
+  const [lecturerNotesDraft, setLecturerNotesDraft] = useState(lesson.lecturerNotes ?? '');
+  const [outcomesDraft, setOutcomesDraft] = useState((lesson.outcomeCodes ?? []).join(', '));
+  const [savingMeta, setSavingMeta] = useState(false);
+
+  useEffect(() => {
+    setObjectivesDraft((lesson.objectives ?? []).join('\n'));
+    setLecturerNotesDraft(lesson.lecturerNotes ?? '');
+    setOutcomesDraft((lesson.outcomeCodes ?? []).join(', '));
+  }, [lesson.id, lesson.objectives, lesson.lecturerNotes, lesson.outcomeCodes]);
 
   const hasElements = Boolean(lesson.elements && lesson.elements.length > 0);
   const groups = useMemo(
@@ -99,6 +118,32 @@ export const LessonReader: React.FC<LessonReaderProps> = ({
     },
     [groups.length, lesson.id, preview, viewerId]
   );
+
+  useEffect(() => {
+    if (!presentMode) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setPresentMode(false);
+      else if (showStepper && e.key === 'ArrowRight') setActiveIndex(safeIndex + 1);
+      else if (showStepper && e.key === 'ArrowLeft') setActiveIndex(safeIndex - 1);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [presentMode, showStepper, safeIndex, setActiveIndex]);
+
+  const handleSaveMeta = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!onSavePlanMeta) return;
+    setSavingMeta(true);
+    try {
+      await onSavePlanMeta({
+        objectives: objectivesDraft.split('\n').map((s) => s.trim()).filter(Boolean),
+        lecturerNotes: lecturerNotesDraft.trim(),
+        outcomeCodes: outcomesDraft.split(',').map((s) => s.trim()).filter(Boolean),
+      });
+    } finally {
+      setSavingMeta(false);
+    }
+  };
 
   const handleAnswerChange = useCallback((elementId: string, value: unknown) => {
     setAnswers((prev) => ({ ...prev, [elementId]: value }));
@@ -178,9 +223,18 @@ export const LessonReader: React.FC<LessonReaderProps> = ({
     </>
   );
 
+  const visibleObjectives = lesson.objectives ?? [];
+
   return (
-    <div data-lesson-page="" className="@container max-w-4xl mx-auto px-3 @[520px]:px-6 py-3.5 @[520px]:py-6 space-y-4 min-w-0 overflow-x-hidden">
-      {backSlot}
+    <div
+      data-lesson-page=""
+      className={
+        presentMode
+          ? 'fixed inset-0 z-50 bg-[var(--bg-canvas)] overflow-y-auto px-6 sm:px-12 py-6 space-y-5'
+          : '@container max-w-4xl mx-auto px-3 @[520px]:px-6 py-3.5 @[520px]:py-6 space-y-4 min-w-0 overflow-x-hidden'
+      }
+    >
+      {!presentMode && backSlot}
 
       <header className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl px-4 @[520px]:px-5 py-4 flex flex-wrap items-start justify-between gap-3 min-w-0">
         <div className="min-w-0">
@@ -191,12 +245,105 @@ export const LessonReader: React.FC<LessonReaderProps> = ({
               duration: lesson.duration,
             })}
           </p>
-          <h1 className="text-lg @[520px]:text-2xl font-bold text-[var(--text-ink)] mt-1 break-words">
+          <h1 className={`${presentMode ? 'text-2xl sm:text-3xl' : 'text-lg @[520px]:text-2xl'} font-bold text-[var(--text-ink)] mt-1 break-words`}>
             {lesson.title}
           </h1>
         </div>
-        {headerAction}
+        <div className="flex items-center gap-2 shrink-0">
+          {isStaff && !preview && (
+            <button
+              type="button"
+              onClick={() => setPresentMode((v) => !v)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-[var(--text-ink)] text-xs font-semibold hover:bg-[var(--bg-surface-3)] transition-colors whitespace-nowrap"
+            >
+              {presentMode ? <Minimize2 className="w-3.5 h-3.5" aria-hidden="true" /> : <Maximize2 className="w-3.5 h-3.5" aria-hidden="true" />}
+              <span>{presentMode ? t('lessonPlanMeta.exitPresent') : t('lessonPlanMeta.present')}</span>
+            </button>
+          )}
+          {!presentMode && headerAction}
+        </div>
       </header>
+
+      {visibleObjectives.length > 0 && (
+        <section className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl px-4 @[520px]:px-5 py-3.5 space-y-1.5">
+          <p className="text-xs font-semibold text-[var(--text-ink)] flex items-center gap-1.5">
+            <BookOpenCheck className="w-3.5 h-3.5 text-[var(--brand-text)]" aria-hidden="true" />
+            <span>{t('lessonPlanMeta.whatYouWillLearn')}</span>
+          </p>
+          <ul className="list-disc pl-5 text-xs text-[var(--text-ink-2)] space-y-1">
+            {visibleObjectives.map((obj, idx) => (
+              <li key={idx}>{obj}</li>
+            ))}
+          </ul>
+        </section>
+      )}
+
+      {isStaff && !preview && !presentMode && (
+        <section className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl overflow-hidden">
+          <button
+            type="button"
+            onClick={() => setPlanDrawerOpen((v) => !v)}
+            className="w-full px-4 @[520px]:px-5 py-3 flex items-center justify-between gap-2 text-xs font-semibold text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)]/60 transition-colors"
+          >
+            <span className="inline-flex items-center gap-1.5">
+              <NotebookPen className="w-3.5 h-3.5 text-[var(--brand-text)]" aria-hidden="true" />
+              <span>{t('lessonPlanMeta.drawerTitle')}</span>
+            </span>
+            {planDrawerOpen ? <ChevronUp className="w-4 h-4" aria-hidden="true" /> : <ChevronDown className="w-4 h-4" aria-hidden="true" />}
+          </button>
+          {planDrawerOpen && (
+            <form onSubmit={handleSaveMeta} className="px-4 @[520px]:px-5 pb-4 pt-2 border-t border-[var(--border-subtle)] space-y-3 text-xs">
+              <div>
+                <label className="block font-medium text-[var(--text-ink-2)] mb-1">
+                  {t('lessonPlanMeta.objectivesLabel')}
+                </label>
+                <textarea
+                  rows={2}
+                  value={objectivesDraft}
+                  onChange={(e) => setObjectivesDraft(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-ink)]"
+                />
+              </div>
+              <div>
+                <label className="block font-medium text-[var(--text-ink-2)] mb-1">
+                  {t('lessonPlanMeta.notesLabel')}
+                </label>
+                <textarea
+                  rows={3}
+                  value={lecturerNotesDraft}
+                  onChange={(e) => setLecturerNotesDraft(e.target.value)}
+                  placeholder={t('lessonPlanMeta.notesPlaceholder')}
+                  className="w-full px-3 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-ink)]"
+                />
+              </div>
+              <div>
+                <label className="block font-medium text-[var(--text-ink-2)] mb-1">
+                  {t('lessonPlanMeta.outcomesLabel')}
+                </label>
+                <input
+                  type="text"
+                  value={outcomesDraft}
+                  onChange={(e) => setOutcomesDraft(e.target.value)}
+                  placeholder={t('lessonPlanMeta.outcomesPlaceholder')}
+                  className="w-full px-3 py-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] font-mono-tabular text-[var(--text-ink)]"
+                />
+              </div>
+              {onSavePlanMeta && (
+                <div className="flex justify-end">
+                  <button
+                    type="submit"
+                    disabled={savingMeta}
+                    className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-xl text-xs font-semibold btn-brand disabled:opacity-50"
+                  >
+                    <Save className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>{savingMeta ? t('lessonPlanMeta.saving') : t('lessonPlanMeta.save')}</span>
+                  </button>
+                </div>
+              )}
+            </form>
+          )}
+        </section>
+      )}
 
       {showStepper && currentGroup ? (
         <ActivityStepper

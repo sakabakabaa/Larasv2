@@ -1,5 +1,6 @@
 import React from 'react';
 import { LayoutGrid } from 'lucide-react';
+import { generateRequestId, getApi } from '../data/api';
 import { useLMS } from '../context/LMSContext';
 import { useI18n } from '../i18n';
 import { LessonReader } from './activities/LessonReader';
@@ -16,7 +17,7 @@ interface LessonViewProps {
  * `LessonReader`, which the Builder preview shares.
  */
 export const LessonView: React.FC<LessonViewProps> = ({ courseId, lessonId }) => {
-  const { role, authUser, currentStudent, lessons, getCourseById, toggleLessonComplete, navigate } =
+  const { role, authUser, currentStudent, lessons, getCourseById, toggleLessonComplete, refreshWorkspace, pushToast, navigate } =
     useLMS();
   const { t } = useI18n();
 
@@ -64,6 +65,19 @@ export const LessonView: React.FC<LessonViewProps> = ({ courseId, lessonId }) =>
         ) : undefined
       }
       onToggleComplete={() => void toggleLessonComplete(lesson.id)}
+      onSavePlanMeta={async (patch) => {
+        const res = await getApi().courses.updateLessonPlanMeta(
+          lesson.id,
+          patch,
+          generateRequestId()
+        );
+        if (!res.ok) {
+          pushToast(res.error.message, 'error');
+          return;
+        }
+        pushToast(t('lessonPlanMeta.savedToast'), 'success');
+        await refreshWorkspace();
+      }}
     />
   );
 };

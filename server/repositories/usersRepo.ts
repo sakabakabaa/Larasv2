@@ -25,6 +25,11 @@ export interface ServerUser {
   nim?: string;
   major?: string;
   year?: string;
+  preferredName?: string | null;
+  cohortYear?: number | null;
+  avatarTint?: string | null;
+  privacyNoticeVersion?: string | null;
+  privacyNoticeAcceptedAt?: string | null;
   initials: string;
   avatarUrl?: string | null;
   avatarStoragePath?: string | null;
@@ -56,6 +61,11 @@ export function mapUserRow(row: typeof users.$inferSelect): ServerUser {
     nim: row.nim ?? undefined,
     major: row.major ?? undefined,
     year: row.year ?? undefined,
+    preferredName: row.preferredName ?? null,
+    cohortYear: row.cohortYear ?? null,
+    avatarTint: row.avatarTint ?? null,
+    privacyNoticeVersion: row.privacyNoticeVersion ?? null,
+    privacyNoticeAcceptedAt: row.privacyNoticeAcceptedAt ? row.privacyNoticeAcceptedAt.toISOString() : null,
     initials: row.initials,
     avatarUrl: row.avatarUrl ?? null,
     avatarStoragePath: row.avatarStoragePath ?? null,
@@ -86,6 +96,11 @@ export function sanitizeUser(user: ServerUser) {
     nim: user.nim,
     major: user.major,
     year: user.year,
+    preferredName: user.preferredName ?? null,
+    cohortYear: user.cohortYear ?? null,
+    avatarTint: user.avatarTint ?? null,
+    privacyNoticeVersion: user.privacyNoticeVersion ?? null,
+    privacyNoticeAcceptedAt: user.privacyNoticeAcceptedAt ?? null,
     initials: user.initials,
     avatarUrl: user.avatarUrl ?? null,
     language: user.language,
@@ -518,6 +533,9 @@ export async function updateUserSettings(
     recoveryEmail?: string | null;
     recoveryPromptDismissed?: boolean;
     welcomeTourSeen?: boolean;
+    preferredName?: string | null;
+    avatarTint?: string | null;
+    privacyNoticeVersion?: string;
   }
 ): Promise<{ user: ServerUser; recoveryEmailChanged: boolean; changedFields: string[] } | null> {
   const db = getDb();
@@ -565,6 +583,25 @@ export async function updateUserSettings(
   ) {
     updateSet.welcomeTourSeen = patch.welcomeTourSeen;
     changedFields.push('welcomeTourSeen');
+  }
+  if (patch.preferredName !== undefined) {
+    const cleanPref = patch.preferredName ? patch.preferredName.trim().slice(0, 60) : null;
+    if (cleanPref !== (existing.preferredName ?? null)) {
+      updateSet.preferredName = cleanPref;
+      changedFields.push('preferredName');
+    }
+  }
+  if (patch.avatarTint !== undefined) {
+    const cleanTint = patch.avatarTint ? patch.avatarTint.trim().slice(0, 24) : null;
+    if (cleanTint !== (existing.avatarTint ?? null)) {
+      updateSet.avatarTint = cleanTint;
+      changedFields.push('avatarTint');
+    }
+  }
+  if (typeof patch.privacyNoticeVersion === 'string' && patch.privacyNoticeVersion.trim()) {
+    updateSet.privacyNoticeVersion = patch.privacyNoticeVersion.trim().slice(0, 32);
+    updateSet.privacyNoticeAcceptedAt = new Date();
+    changedFields.push('privacyNoticeAcceptedAt');
   }
 
   const [row] = await db

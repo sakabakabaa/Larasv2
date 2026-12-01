@@ -9,6 +9,11 @@ export interface AuthUser {
   nim?: string;
   major?: string;
   year?: string;
+  preferredName?: string | null;
+  cohortYear?: number | null;
+  avatarTint?: string | null;
+  privacyNoticeVersion?: string | null;
+  privacyNoticeAcceptedAt?: string | null;
   initials: string;
   avatarUrl?: string | null;
   language: LanguageCode;
@@ -195,6 +200,10 @@ export interface Lesson {
   elements?: ActivityElement[];
   activities?: ActivityMeta[];
   versions?: ActivityVersion[];
+  objectives?: string[];
+  /** Lecturer-only private teaching notes; stripped server-side for students. */
+  lecturerNotes?: string;
+  outcomeCodes?: string[];
 }
 
 export type AttendanceStatus = 'present' | 'late' | 'absent' | 'excused';
@@ -982,6 +991,33 @@ export type LearningSupportStyle =
   | 'practice_heavy'
   | 'concise_summary';
 
+export type EntryCefrLevel = 'none' | 'A1' | 'A2' | 'B1' | 'B2';
+export type SelfEnrollMode = 'closed' | 'open' | 'code_required';
+
+export interface CourseCatalogSection {
+  id: string;
+  name: string;
+  enrolledCount: number;
+  capacity: number | null;
+  scheduleNote: string | null;
+  isFull: boolean;
+}
+
+export interface CourseCatalogItem {
+  id: string;
+  code: string;
+  title: string;
+  instructor: string;
+  semester: string;
+  termId: string | null;
+  scheduleLabel: string;
+  selfEnrollMode: SelfEnrollMode;
+  enrollClosesAt: string | null;
+  alreadyEnrolled: boolean;
+  enrolledSectionId: string | null;
+  sections: CourseCatalogSection[];
+}
+
 export interface StudentLearningProfile {
   id: string;
   studentId: string;
@@ -990,6 +1026,8 @@ export interface StudentLearningProfile {
   confidence: number; // 1..5
   preferredExplanationLanguage: LearningExplanationLanguage;
   supportStyle: LearningSupportStyle;
+  entryCefrLevel?: EntryCefrLevel;
+  onboardingPromptedAt?: string | null;
   sharedWithLecturer: boolean;
   sharedUpdatedAt?: string | null;
   createdAt?: string;

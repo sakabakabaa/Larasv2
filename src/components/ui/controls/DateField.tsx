@@ -212,7 +212,7 @@ export const DateField: React.FC<DateFieldProps> = ({
           onClick={() => {
             if (!disabled) setOpen((prev) => !prev);
           }}
-          className="ctl-select-chevron"
+          className="ctl-date-chevron"
         >
           <ChevronsUpDown className="w-3 h-3 stroke-[2.25]" aria-hidden="true" />
         </button>

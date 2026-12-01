@@ -433,7 +433,8 @@ export async function deleteExamRecord(examId: string): Promise<boolean> {
 
 export async function listLessonsForCourses(
   courseIds: string[],
-  viewerUserId: string
+  viewerUserId: string,
+  includeLecturerNotes = false
 ): Promise<Lesson[]> {
   if (courseIds.length === 0) return [];
   const db = getDb();
@@ -474,7 +475,38 @@ export async function listLessonsForCourses(
     elements: (l.elements as ActivityElement[] | null) ?? undefined,
     activities: (l.activities as ActivityMeta[] | null) ?? undefined,
     versions: (l.versions as ActivityVersion[] | null) ?? undefined,
+    objectives: Array.isArray(l.objectives) ? (l.objectives as string[]) : [],
+    lecturerNotes: includeLecturerNotes ? (l.lecturerNotes ?? '') : undefined,
+    outcomeCodes: Array.isArray(l.outcomeCodes) ? (l.outcomeCodes as string[]) : [],
   }));
+}
+
+export async function updateLessonPlanMetaRecord(
+  lessonId: string,
+  patch: {
+    objectives?: string[];
+    lecturerNotes?: string;
+    outcomeCodes?: string[];
+  }
+): Promise<{ id: string; objectives: string[]; lecturerNotes: string; outcomeCodes: string[] } | null> {
+  const db = getDb();
+  const [updated] = await db
+    .update(lessons)
+    .set({
+      ...(patch.objectives !== undefined ? { objectives: patch.objectives } : {}),
+      ...(patch.lecturerNotes !== undefined ? { lecturerNotes: patch.lecturerNotes } : {}),
+      ...(patch.outcomeCodes !== undefined ? { outcomeCodes: patch.outcomeCodes } : {}),
+      updatedAt: new Date(),
+    })
+    .where(eq(lessons.id, lessonId))
+    .returning();
+  if (!updated) return null;
+  return {
+    id: updated.id,
+    objectives: Array.isArray(updated.objectives) ? (updated.objectives as string[]) : [],
+    lecturerNotes: updated.lecturerNotes ?? '',
+    outcomeCodes: Array.isArray(updated.outcomeCodes) ? (updated.outcomeCodes as string[]) : [],
+  };
 }
 
 export async function findLessonById(lessonId: string) {

@@ -50,6 +50,7 @@
     /* LARAS Light Palette */
     --bg-canvas: #f5f6f8;
     --bg-surface: #ffffff;
+    --bg-surface-1: var(--bg-surface);
     --bg-surface-2: #f0f2f5;
     --bg-surface-3: #e9ecf1;
     --border-subtle: #e3e6eb;
@@ -122,9 +123,9 @@
     --ws-panel-left-w: 256px;
     --ws-panel-right-w: 320px;
     /* macOS-style Form Control Tokens (Light) */
-    --ctl-accent: #0A84FF;
-    --ctl-accent-fg: #ffffff;
-    --ctl-accent-text: #0A84FF;
+    --ctl-accent: var(--brand-action);
+    --ctl-accent-fg: var(--on-brand);
+    --ctl-accent-text: var(--brand-text);
     --ctl-surface: #ffffff;
     --ctl-surface-hover: #f9fafb;
     --ctl-border: rgba(20, 24, 31, 0.22);
@@ -144,9 +145,9 @@
   [data-theme="dark"] {
     color-scheme: dark;
     /* macOS-style Form Control Tokens (Dark) */
-    --ctl-accent: #0A84FF;
-    --ctl-accent-fg: #ffffff;
-    --ctl-accent-text: #409CFF;
+    --ctl-accent: var(--brand-action);
+    --ctl-accent-fg: var(--on-brand);
+    --ctl-accent-text: var(--brand-text);
     --ctl-surface: #232830;
     --ctl-surface-hover: #2b313b;
     --ctl-border: rgba(255, 255, 255, 0.16);
@@ -163,6 +164,7 @@
     /* LARAS Dark Palette */
     --bg-canvas: #0f1216;
     --bg-surface: #171b22;
+    --bg-surface-1: var(--bg-surface);
     --bg-surface-2: #20252e;
     --bg-surface-3: #272e38;
     --border-subtle: #2a313b;
@@ -492,6 +494,21 @@
   outline: none;
 }
 
+/* View Transitions API: theme circular reveal & language/theme crossfade */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+
+::view-transition-old(root) {
+  z-index: 1;
+}
+
+::view-transition-new(root) {
+  z-index: 2;
+}
+
 /* Honor in-app Reduced Motion override immediately */
 :root[data-reduced-motion="true"] *,
 :root[data-reduced-motion="true"] *::before,
@@ -500,6 +517,12 @@
   animation-iteration-count: 1 !important;
   transition-duration: 0.01ms !important;
   scroll-behavior: auto !important;
+}
+
+:root[data-reduced-motion="true"]::view-transition-group(*),
+:root[data-reduced-motion="true"]::view-transition-old(*),
+:root[data-reduced-motion="true"]::view-transition-new(*) {
+  animation-duration: 0.01ms !important;
 }
 
 /* Honor OS prefers-reduced-motion unless user explicitly chose Full Motion in Settings */
@@ -511,6 +534,12 @@
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
+  }
+
+  :root:not([data-motion-pref="full"])::view-transition-group(*),
+  :root:not([data-motion-pref="full"])::view-transition-old(*),
+  :root:not([data-motion-pref="full"])::view-transition-new(*) {
+    animation-duration: 0.01ms !important;
   }
 }
 
@@ -575,6 +604,26 @@
   }
 
   .ctl-select-chevron {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    width: 16px;
+    height: 16px;
+    color: var(--text-ink-3);
+    transition: transform 150ms cubic-bezier(0.22, 1, 0.36, 1), color 120ms ease;
+  }
+
+  .ctl-select:hover:not(:disabled) .ctl-select-chevron,
+  .ctl-select[aria-expanded="true"] .ctl-select-chevron {
+    color: var(--text-ink-2);
+  }
+
+  .ctl-select[aria-expanded="true"] .ctl-select-chevron {
+    transform: rotate(180deg);
+  }
+
+  .ctl-date-chevron {
     display: inline-flex;
     align-items: center;
     justify-content: center;

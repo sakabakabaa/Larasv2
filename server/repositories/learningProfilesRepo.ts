@@ -3,12 +3,14 @@ import { eq, inArray } from 'drizzle-orm';
 import { getDb } from '../db/client.ts';
 import { studentLearningProfiles } from '../db/schema.ts';
 import type {
+  EntryCefrLevel,
   LearningExplanationLanguage,
   LearningSupportStyle,
   StudentLearningProfile,
 } from '../../src/types/lms';
 
 const VALID_EXPLANATION_LANGS = new Set<LearningExplanationLanguage>(['id', 'en', 'bilingual']);
+const VALID_CEFR_LEVELS = new Set<EntryCefrLevel>(['none', 'A1', 'A2', 'B1', 'B2']);
 const VALID_SUPPORT_STYLES = new Set<LearningSupportStyle>([
   'step_by_step',
   'examples_first',
@@ -29,6 +31,8 @@ export function defaultLearningProfile(studentId: string): StudentLearningProfil
     confidence: 3,
     preferredExplanationLanguage: 'id',
     supportStyle: 'step_by_step',
+    entryCefrLevel: 'none',
+    onboardingPromptedAt: null,
     sharedWithLecturer: false,
     sharedUpdatedAt: null,
   };
@@ -49,6 +53,10 @@ function toDto(row: typeof studentLearningProfiles.$inferSelect): StudentLearnin
     supportStyle: VALID_SUPPORT_STYLES.has(row.supportStyle as LearningSupportStyle)
       ? (row.supportStyle as LearningSupportStyle)
       : 'step_by_step',
+    entryCefrLevel: VALID_CEFR_LEVELS.has(row.entryCefrLevel as EntryCefrLevel)
+      ? (row.entryCefrLevel as EntryCefrLevel)
+      : 'none',
+    onboardingPromptedAt: row.onboardingPromptedAt ? row.onboardingPromptedAt.toISOString() : null,
     sharedWithLecturer: row.sharedWithLecturer,
     sharedUpdatedAt: row.sharedUpdatedAt ? row.sharedUpdatedAt.toISOString() : null,
     createdAt: row.createdAt.toISOString(),
@@ -111,6 +119,8 @@ export async function upsertLearningProfileForStudent(
     confidence?: number;
     preferredExplanationLanguage?: LearningExplanationLanguage;
     supportStyle?: LearningSupportStyle;
+    entryCefrLevel?: EntryCefrLevel;
+    markOnboardingPrompted?: boolean;
     sharedWithLecturer?: boolean;
   }
 ): Promise<StudentLearningProfile> {
@@ -149,7 +159,14 @@ export async function upsertLearningProfileForStudent(
       ? input.sharedWithLecturer
       : existing?.sharedWithLecturer ?? false;
 
+  const entryCefrLevel: EntryCefrLevel =
+    input.entryCefrLevel && VALID_CEFR_LEVELS.has(input.entryCefrLevel)
+      ? input.entryCefrLevel
+      : (existing?.entryCefrLevel as EntryCefrLevel) ?? 'none';
   const now = new Date();
+  const onboardingPromptedAt = input.markOnboardingPrompted
+    ? now
+    : existing?.onboardingPromptedAt ?? null;
   const sharingChanged = existing ? existing.sharedWithLecturer !== sharedWithLecturer : sharedWithLecturer;
   const sharedUpdatedAt = sharingChanged ? now : existing?.sharedUpdatedAt ?? null;
 
@@ -162,6 +179,8 @@ export async function upsertLearningProfileForStudent(
         confidence,
         preferredExplanationLanguage,
         supportStyle,
+        entryCefrLevel,
+        onboardingPromptedAt,
         sharedWithLecturer,
         sharedUpdatedAt,
         updatedAt: now,
@@ -183,6 +202,8 @@ export async function upsertLearningProfileForStudent(
       confidence,
       preferredExplanationLanguage,
       supportStyle,
+      entryCefrLevel,
+      onboardingPromptedAt,
       sharedWithLecturer,
       sharedUpdatedAt,
       createdAt: now,

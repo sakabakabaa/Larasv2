@@ -1,5 +1,5 @@
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
-import { Check, ChevronsUpDown } from 'lucide-react';
+import { Check, ChevronDown } from 'lucide-react';
 import {
   firstEnabledIndex,
   jumpEnabledIndex,
@@ -376,7 +376,7 @@ export const Select: React.FC<SelectProps> = ({
       >
         <span className="ctl-select-label">{selectedLabel}</span>
         <span className="ctl-select-chevron" aria-hidden="true">
-          <ChevronsUpDown className="w-3 h-3 stroke-[2.25]" />
+          <ChevronDown className="w-3.5 h-3.5 stroke-[2]" />
         </span>
       </button>
 

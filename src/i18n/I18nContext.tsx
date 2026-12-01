@@ -4,8 +4,10 @@ import React, {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from 'react';
+import { flushSync } from 'react-dom';
 import {
   LOCALE_STORAGE_KEY,
   applyLocaleToDocument,
@@ -35,6 +37,8 @@ import {
   type LocaleDefinition,
   type TextDirection,
 } from './registry';
+import { useMotionPreference } from '../context/MotionContext';
+import { runWithViewTransition } from '../shared/viewTransition';
 import {
   loadLocaleCatalog,
   setCatalogInStore,
@@ -94,7 +98,10 @@ function readInitialLocale(): LocaleCode {
   return resolved;
 }
 
+const LANGUAGE_FADE_DURATION_MS = 200;
+
 export const I18nProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const { reducedMotion } = useMotionPreference();
   const [locale, setLocaleState] = useState<LocaleCode>(readInitialLocale);
   const [catalogs, setCatalogs] = useState<Record<string, Catalog>>(() =>
     getEagerCatalogs(LOCALES)
@@ -102,6 +109,16 @@ export const I18nProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [isLoading, setIsLoading] = useState<boolean>(
     () => !getEagerCatalogs(LOCALES)[locale]
   );
+
+  const localeRef = useRef<LocaleCode>(locale);
+  const isLoadingRef = useRef<boolean>(isLoading);
+  const reducedMotionRef = useRef<boolean>(reducedMotion);
+  const catalogsRef = useRef<Record<string, Catalog>>(catalogs);
+
+  localeRef.current = locale;
+  isLoadingRef.current = isLoading;
+  reducedMotionRef.current = reducedMotion;
+  catalogsRef.current = catalogs;
 
   // Sync module store + document lang/dir whenever locale changes
   useEffect(() => {
@@ -155,12 +172,38 @@ export const I18nProvider: React.FC<{ children: React.ReactNode }> = ({ children
       defaultLocale: DEFAULT_LOCALE,
     }) as LocaleCode;
 
-    setCurrentLocale(resolved);
-    setLocaleState(resolved);
     persistLocale(resolved, getSafeStorage(), LOCALE_STORAGE_KEY);
-    if (typeof document !== 'undefined') {
-      applyLocaleToDocument(resolved, document, LOCALES);
+
+    if (resolved === localeRef.current) {
+      setCurrentLocale(resolved);
+      if (typeof document !== 'undefined') {
+        applyLocaleToDocument(resolved, document, LOCALES);
+      }
+      return;
     }
+
+    const applyUpdate = () => {
+      setCurrentLocale(resolved);
+      flushSync(() => setLocaleState(resolved));
+      if (typeof document !== 'undefined') {
+        applyLocaleToDocument(resolved, document, LOCALES);
+      }
+    };
+
+    if (isLoadingRef.current || !catalogsRef.current[resolved]) {
+      setCurrentLocale(resolved);
+      setLocaleState(resolved);
+      if (typeof document !== 'undefined') {
+        applyLocaleToDocument(resolved, document, LOCALES);
+      }
+      return;
+    }
+
+    void runWithViewTransition(applyUpdate, {
+      kind: 'fade',
+      durationMs: LANGUAGE_FADE_DURATION_MS,
+      reducedMotion: reducedMotionRef.current,
+    });
   }, []);
 
   const t = useCallback<TranslateFn>(

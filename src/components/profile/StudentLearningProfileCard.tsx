@@ -1,12 +1,13 @@
 import React, { useEffect, useState } from 'react';
 import { Eye, EyeOff, GraduationCap, Save } from 'lucide-react';
 import type {
+  EntryCefrLevel,
   LearningExplanationLanguage,
   LearningSupportStyle,
   StudentLearningProfile,
 } from '../../types/lms';
 import { generateRequestId, getApi } from '../../data/api';
-import { useI18n } from '../../i18n';
+import { useI18n, type TKey } from '../../i18n';
 import { useLMS } from '../../context/LMSContext';
 import { Select } from '../ui/controls';
 
@@ -18,6 +19,43 @@ const SUPPORT_STYLES: LearningSupportStyle[] = [
 ];
 
 const EXPLANATION_LANGUAGES: LearningExplanationLanguage[] = ['id', 'en', 'bilingual'];
+const CEFR_LEVELS: EntryCefrLevel[] = ['none', 'A1', 'A2', 'B1', 'B2'];
+
+const CEFR_LEVEL_KEYS: Record<EntryCefrLevel, TKey> = {
+  none: 'learningProfile.cefr.none',
+  A1: 'learningProfile.cefr.A1',
+  A2: 'learningProfile.cefr.A2',
+  B1: 'learningProfile.cefr.B1',
+  B2: 'learningProfile.cefr.B2',
+};
+
+const CONFIDENCE_LEVEL_KEYS: Record<number, TKey> = {
+  1: 'learningProfile.confidenceLevel1',
+  2: 'learningProfile.confidenceLevel2',
+  3: 'learningProfile.confidenceLevel3',
+  4: 'learningProfile.confidenceLevel4',
+  5: 'learningProfile.confidenceLevel5',
+};
+
+const EXPLANATION_LANG_KEYS: Record<LearningExplanationLanguage, TKey> = {
+  id: 'learningProfile.explanationLang.id',
+  en: 'learningProfile.explanationLang.en',
+  bilingual: 'learningProfile.explanationLang.bilingual',
+};
+
+const SUPPORT_STYLE_KEYS: Record<LearningSupportStyle, TKey> = {
+  step_by_step: 'learningProfile.supportStyle.step_by_step',
+  examples_first: 'learningProfile.supportStyle.examples_first',
+  practice_heavy: 'learningProfile.supportStyle.practice_heavy',
+  concise_summary: 'learningProfile.supportStyle.concise_summary',
+};
+
+const SUPPORT_STYLE_DESC_KEYS: Record<LearningSupportStyle, TKey> = {
+  step_by_step: 'learningProfile.supportStyleDesc.step_by_step',
+  examples_first: 'learningProfile.supportStyleDesc.examples_first',
+  practice_heavy: 'learningProfile.supportStyleDesc.practice_heavy',
+  concise_summary: 'learningProfile.supportStyleDesc.concise_summary',
+};
 
 export const StudentLearningProfileCard: React.FC = () => {
   const { t } = useI18n();
@@ -30,6 +68,7 @@ export const StudentLearningProfileCard: React.FC = () => {
   const [preferredExplanationLanguage, setPreferredExplanationLanguage] =
     useState<LearningExplanationLanguage>('id');
   const [supportStyle, setSupportStyle] = useState<LearningSupportStyle>('step_by_step');
+  const [entryCefrLevel, setEntryCefrLevel] = useState<EntryCefrLevel>('none');
   const [sharedWithLecturer, setSharedWithLecturer] = useState(false);
 
   const hydrate = (profile: StudentLearningProfile) => {
@@ -38,6 +77,7 @@ export const StudentLearningProfileCard: React.FC = () => {
     setConfidence(profile.confidence);
     setPreferredExplanationLanguage(profile.preferredExplanationLanguage);
     setSupportStyle(profile.supportStyle);
+    setEntryCefrLevel(profile.entryCefrLevel ?? 'none');
     setSharedWithLecturer(profile.sharedWithLecturer);
   };
 
@@ -73,6 +113,7 @@ export const StudentLearningProfileCard: React.FC = () => {
           confidence,
           preferredExplanationLanguage,
           supportStyle,
+          entryCefrLevel,
           sharedWithLecturer,
         },
         generateRequestId()
@@ -177,7 +218,7 @@ export const StudentLearningProfileCard: React.FC = () => {
                 ))}
               </div>
               <p className="text-[11px] text-[var(--text-ink-3)] mt-1">
-                {t(`learningProfile.confidenceLevel${confidence}` as any)}
+                {t(CONFIDENCE_LEVEL_KEYS[confidence] ?? 'learningProfile.confidenceLevel3')}
               </p>
             </div>
 
@@ -194,7 +235,7 @@ export const StudentLearningProfileCard: React.FC = () => {
               >
                 {EXPLANATION_LANGUAGES.map((lang) => (
                   <option key={lang} value={lang}>
-                    {t(`learningProfile.explanationLang.${lang}` as any)}
+                    {t(EXPLANATION_LANG_KEYS[lang])}
                   </option>
                 ))}
               </Select>
@@ -220,10 +261,10 @@ export const StudentLearningProfileCard: React.FC = () => {
                     }`}
                   >
                     <p className="text-xs font-semibold text-[var(--text-ink)]">
-                      {t(`learningProfile.supportStyle.${style}` as any)}
+                      {t(SUPPORT_STYLE_KEYS[style])}
                     </p>
                     <p className="text-[11px] text-[var(--text-ink-3)] mt-0.5">
-                      {t(`learningProfile.supportStyleDesc.${style}` as any)}
+                      {t(SUPPORT_STYLE_DESC_KEYS[style])}
                     </p>
                   </button>
                 );

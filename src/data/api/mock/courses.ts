@@ -330,6 +330,26 @@ export function createMockCoursesApi(store: MockStore): CoursesApi {
         return { lessonId, completed: lesson.completed };
       });
     },
+    updateLessonPlanMeta(lessonId, input, requestId) {
+      return store.runMutation('courses.updateLessonPlanMeta', requestId, () => {
+        store.assertDosen();
+        const lesson = store.workspace.lessons.find((l) => l.id === lessonId);
+        if (!lesson) {
+          throw new ApiError({ code: 'NOT_FOUND', status: 404, message: 'Lesson not found.' });
+        }
+        lesson.objectives = [...input.objectives];
+        lesson.lecturerNotes = input.lecturerNotes;
+        lesson.outcomeCodes = [...input.outcomeCodes];
+        return {
+          lesson: {
+            id: lesson.id,
+            objectives: lesson.objectives,
+            lecturerNotes: lesson.lecturerNotes,
+            outcomeCodes: lesson.outcomeCodes,
+          },
+        };
+      });
+    },
     listStudents(courseId) {
       return store.runQuery(() => {
         store.assertDosen();
@@ -365,6 +385,41 @@ export function createMockCoursesApi(store: MockStore): CoursesApi {
               };
             }),
         };
+      });
+    },
+    listCatalog() {
+      return store.runQuery(() => ({
+        courses: store.workspace.courses.map((c) => ({
+          id: c.id,
+          code: c.code,
+          title: c.title,
+          instructor: c.instructor,
+          semester: c.semester,
+          termId: c.termId ?? null,
+          scheduleLabel: '',
+          selfEnrollMode: 'open' as const,
+          enrollClosesAt: null,
+          alreadyEnrolled: true,
+          enrolledSectionId: null,
+          sections: [],
+        })),
+      }));
+    },
+    selfEnroll(_courseId, input, requestId) {
+      return store.runMutation('courses.selfEnroll', requestId, () => {
+        store.assertAcademic();
+        return {
+          ok: true as const,
+          status: 'enrolled' as const,
+          sectionId: input.sectionId ?? null,
+          sectionName: null,
+        };
+      });
+    },
+    updateEnrollmentSettings(_courseId, _input, requestId) {
+      return store.runMutation('courses.updateEnrollmentSettings', requestId, () => {
+        store.assertDosen();
+        return { ok: true as const };
       });
     },
   };

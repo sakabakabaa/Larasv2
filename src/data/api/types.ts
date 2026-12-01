@@ -23,6 +23,9 @@ import {
   BatchAiLimitsConfig,
   BatchAiPreview,
   Course,
+  CourseCatalogItem,
+  EntryCefrLevel,
+  SelfEnrollMode,
   CourseExam,
   CourseFile,
   CourseFileKind,
@@ -1232,6 +1235,9 @@ export interface AuthApi {
       recoveryEmail?: string;
       recoveryPromptDismissed?: boolean;
       welcomeTourSeen?: boolean;
+      preferredName?: string | null;
+      avatarTint?: string | null;
+      privacyNoticeVersion?: string;
     },
     requestId: string
   ): Promise<Result<{ user: AuthUser; verificationSent?: boolean }>>;
@@ -1319,7 +1325,48 @@ export interface CoursesApi {
     lessonId: string,
     requestId: string
   ): Promise<Result<{ lessonId: string; completed: boolean }>>;
+  updateLessonPlanMeta(
+    lessonId: string,
+    input: { objectives: string[]; lecturerNotes: string; outcomeCodes: string[] },
+    requestId: string
+  ): Promise<
+    Result<{
+      lesson: {
+        id: string;
+        objectives: string[];
+        lecturerNotes: string;
+        outcomeCodes: string[];
+      };
+    }>
+  >;
   listStudents(courseId: string): Promise<Result<{ students: AuthUser[] }>>;
+  listCatalog(termId?: string | null): Promise<Result<{ courses: CourseCatalogItem[] }>>;
+  selfEnroll(
+    courseId: string,
+    input: { sectionId?: string | null; enrollCode?: string | null },
+    requestId: string
+  ): Promise<
+    Result<{
+      ok: true;
+      status: 'enrolled' | 'already_enrolled';
+      sectionId: string | null;
+      sectionName: string | null;
+    }>
+  >;
+  updateEnrollmentSettings(
+    courseId: string,
+    input: {
+      selfEnrollMode?: SelfEnrollMode;
+      enrollCode?: string | null;
+      enrollClosesAt?: string | null;
+      sectionCapacities?: Array<{
+        sectionId: string;
+        capacity: number | null;
+        scheduleNote?: string | null;
+      }>;
+    },
+    requestId: string
+  ): Promise<Result<{ ok: true }>>;
 }
 
 export interface RosterApi {
@@ -2347,6 +2394,8 @@ export interface StudentLearningProfileInput {
   confidence?: number;
   preferredExplanationLanguage?: LearningExplanationLanguage;
   supportStyle?: LearningSupportStyle;
+  entryCefrLevel?: EntryCefrLevel;
+  markOnboardingPrompted?: boolean;
   sharedWithLecturer?: boolean;
 }
 

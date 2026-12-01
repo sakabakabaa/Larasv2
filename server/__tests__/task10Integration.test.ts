@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { getJakartaTodayIso } from '../../src/shared/liveClassHelpers.ts';
 
 test('fresh PGlite Express flow covers login, course enrollment, assignment grading, live work, and guest support', async () => {
   process.env.NODE_ENV = 'test';
@@ -53,7 +54,7 @@ test('fresh PGlite Express flow covers login, course enrollment, assignment grad
     const now = new Date();
     const start = new Date(now.getTime() - 5 * 60_000);
     const time = start.toLocaleTimeString('en-US', { timeZone: 'Asia/Jakarta', hour: 'numeric', minute: '2-digit', hour12: true });
-    const date = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jakarta', year: 'numeric', month: '2-digit', day: '2-digit' }).format(now);
+    const date = getJakartaTodayIso(start);
     const liveResponse = await lecturerCall(`/api/courses/${courseId}/live-sessions`, 'POST', { title: 'Integration Live', scheduledDate: date, startTime: time });
     assert.equal(liveResponse.status, 201);
     const liveId = (await liveResponse.json() as { session: { id: string } }).session.id;

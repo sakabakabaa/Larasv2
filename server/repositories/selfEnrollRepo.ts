@@ -1,0 +1,346 @@
+import crypto from 'crypto';
+import { and, eq, inArray, ne, sql } from 'drizzle-orm';
+import { getDb } from '../db/client.ts';
+import {
+  attendanceRecords,
+  attendanceSessions,
+  courses,
+  courseSections,
+  enrollments,
+  submissions,
+} from '../db/schema.ts';
+import type { CourseCatalogItem, SelfEnrollMode } from '../../src/types/lms';
+
+const VALID_MODES = new Set<SelfEnrollMode>(['closed', 'open', 'code_required']);
+
+/** Constant-time comparison (hashes first so the lengths always match). */
+function enrollCodesMatch(expected: string, provided: string): boolean {
+  const a = crypto.createHash('sha256').update(expected).digest();
+  const b = crypto.createHash('sha256').update(provided).digest();
+  return crypto.timingSafeEqual(a, b);
+}
+
+function newId(prefix: string): string {
+  return `${prefix}-${Date.now().toString(36)}-${crypto.randomBytes(4).toString('hex')}`;
+}
+
+export async function listCourseCatalogForStudent(
+  studentId: string,
+  termId?: string | null
+): Promise<CourseCatalogItem[]> {
+  const db = getDb();
+  const whereClause = termId
+    ? and(ne(courses.selfEnrollMode, 'closed'), eq(courses.termId, termId))
+    : ne(courses.selfEnrollMode, 'closed');
+
+  const openCourses = await db.select().from(courses).where(whereClause);
+  if (openCourses.length === 0) return [];
+
+  const courseIds = openCourses.map((c) => c.id);
+  const [sectionRows, activeEnrollRows] = await Promise.all([
+    db.select().from(courseSections).where(inArray(courseSections.courseId, courseIds)),
+    db
+      .select({
+        courseId: enrollments.courseId,
+        studentId: enrollments.studentId,
+        sectionId: enrollments.sectionId,
+      })
+      .from(enrollments)
+      .where(and(inArray(enrollments.courseId, courseIds), eq(enrollments.status, 'active'))),
+  ]);
+
+  const countBySection = new Map<string, number>();
+  const myEnrollmentByCourse = new Map<string, string | null>();
+
+  for (const row of activeEnrollRows) {
+    if (row.sectionId) {
+      countBySection.set(row.sectionId, (countBySection.get(row.sectionId) ?? 0) + 1);
+    }
+    if (row.studentId === studentId) {
+      myEnrollmentByCourse.set(row.courseId, row.sectionId ?? null);
+    }
+  }
+
+  return openCourses.map((c) => {
+    const cSections = sectionRows
+      .filter((s) => s.courseId === c.id)
+      .sort((a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name))
+      .map((s) => {
+        const enrolledCount = countBySection.get(s.id) ?? 0;
+        const capacity = s.capacity ?? null;
+        return {
+          id: s.id,
+          name: s.name,
+          enrolledCount,
+          capacity,
+          scheduleNote: s.scheduleNote ?? null,
+          isFull: capacity !== null && enrolledCount >= capacity,
+        };
+      });
+
+    return {
+      id: c.id,
+      code: c.code,
+      title: c.title,
+      instructor: c.instructor,
+      semester: c.semester,
+      termId: c.termId ?? null,
+      scheduleLabel: c.scheduleLabel,
+      selfEnrollMode: VALID_MODES.has(c.selfEnrollMode as SelfEnrollMode)
+        ? (c.selfEnrollMode as SelfEnrollMode)
+        : 'closed',
+      enrollClosesAt: c.enrollClosesAt ? c.enrollClosesAt.toISOString() : null,
+      alreadyEnrolled: myEnrollmentByCourse.has(c.id),
+      enrolledSectionId: myEnrollmentByCourse.get(c.id) ?? null,
+      sections: cSections,
+    };
+  });
+}
+
+export type SelfEnrollOutcome =
+  | { ok: true; status: 'enrolled' | 'reactivated' | 'already_enrolled'; sectionId: string | null; sectionName: string | null }
+  | { ok: false; status: number; code: string; error: string };
+
+export async function selfEnrollStudentInCourse(params: {
+  studentId: string;
+  courseId: string;
+  sectionId?: string | null;
+  enrollCode?: string | null;
+}): Promise<SelfEnrollOutcome> {
+  const db = getDb();
+  return db.transaction(async (tx) => {
+    const [course] = await tx
+      .select()
+      .from(courses)
+      .where(eq(courses.id, params.courseId))
+      .limit(1);
+
+    if (!course) {
+      return { ok: false, status: 404, code: 'course_not_found', error: 'Course not found.' };
+    }
+    if (course.selfEnrollMode === 'closed') {
+      return {
+        ok: false,
+        status: 403,
+        code: 'enrollment_closed',
+        error: 'Self-enrollment is closed for this course.',
+      };
+    }
+    if (course.enrollClosesAt && course.enrollClosesAt.getTime() < Date.now()) {
+      return {
+        ok: false,
+        status: 403,
+        code: 'enrollment_deadline_passed',
+        error: 'The self-enrollment deadline for this course has passed.',
+      };
+    }
+    if (course.selfEnrollMode === 'code_required') {
+      const expected = (course.enrollCode ?? '').trim().toUpperCase();
+      const provided = (params.enrollCode ?? '').trim().toUpperCase();
+      if (!expected || !enrollCodesMatch(expected, provided)) {
+        return {
+          ok: false,
+          status: 403,
+          code: 'invalid_enroll_code',
+          error: 'Invalid course enrollment code.',
+        };
+      }
+    }
+
+    const cSections = await tx
+      .select()
+      .from(courseSections)
+      .where(eq(courseSections.courseId, course.id));
+
+    let chosenSection: (typeof cSections)[number] | null = null;
+    if (cSections.length > 0) {
+      if (!params.sectionId) {
+        return {
+          ok: false,
+          status: 400,
+          code: 'section_required',
+          error: 'Please select a class section before enrolling.',
+        };
+      }
+      chosenSection = cSections.find((s) => s.id === params.sectionId) ?? null;
+      if (!chosenSection) {
+        return {
+          ok: false,
+          status: 400,
+          code: 'invalid_section',
+          error: 'Selected class section does not belong to this course.',
+        };
+      }
+    }
+
+    const [existing] = await tx
+      .select()
+      .from(enrollments)
+      .where(and(eq(enrollments.courseId, course.id), eq(enrollments.studentId, params.studentId)))
+      .limit(1);
+
+    // A lecturer removed this student: only a lecturer can add them back.
+    if (existing && existing.status === 'dropped') {
+      return {
+        ok: false,
+        status: 403,
+        code: 'enrollment_removed',
+        error: 'You were removed from this course. Ask your lecturer to add you back.',
+      };
+    }
+
+    // Prevent students from freely switching classes once attendance or submissions exist
+    if (existing && existing.status === 'active') {
+      if ((existing.sectionId ?? null) === (chosenSection?.id ?? null)) {
+        return {
+          ok: true,
+          status: 'already_enrolled',
+          sectionId: existing.sectionId ?? null,
+          sectionName: chosenSection?.name ?? null,
+        };
+      }
+      const [hasSub] = await tx
+        .select({ id: submissions.id })
+        .from(submissions)
+        .where(and(eq(submissions.courseId, course.id), eq(submissions.studentId, params.studentId)))
+        .limit(1);
+      const [hasAtt] = await tx
+        .select({ id: attendanceRecords.id })
+        .from(attendanceRecords)
+        .innerJoin(attendanceSessions, eq(attendanceSessions.id, attendanceRecords.sessionId))
+        .where(
+          and(
+            eq(attendanceRecords.studentId, params.studentId),
+            eq(attendanceSessions.courseId, course.id)
+          )
+        )
+        .limit(1);
+      if (hasSub || hasAtt) {
+        return {
+          ok: false,
+          status: 409,
+          code: 'section_switch_locked',
+          error: 'Class section changes require your lecturer after coursework or attendance begins.',
+        };
+      }
+    }
+
+    // Check section capacity inside the transaction
+    if (chosenSection && chosenSection.capacity !== null) {
+      const [{ count }] = await tx
+        .select({ count: sql<number>`count(*)::int` })
+        .from(enrollments)
+        .where(
+          and(
+            eq(enrollments.courseId, course.id),
+            eq(enrollments.sectionId, chosenSection.id),
+            eq(enrollments.status, 'active')
+          )
+        );
+      if (count >= chosenSection.capacity) {
+        return {
+          ok: false,
+          status: 409,
+          code: 'section_full',
+          error: `Class ${chosenSection.name} has reached its maximum capacity.`,
+        };
+      }
+    }
+
+    const now = new Date();
+    if (existing) {
+      await tx
+        .update(enrollments)
+        .set({
+          status: 'active',
+          sectionId: chosenSection?.id ?? null,
+          updatedAt: now,
+        })
+        .where(eq(enrollments.id, existing.id));
+      return {
+        ok: true,
+        status: existing.status === 'dropped' ? 'reactivated' : 'enrolled',
+        sectionId: chosenSection?.id ?? null,
+        sectionName: chosenSection?.name ?? null,
+      };
+    }
+
+    await tx.insert(enrollments).values({
+      id: newId('enr'),
+      courseId: course.id,
+      studentId: params.studentId,
+      status: 'active',
+      sectionId: chosenSection?.id ?? null,
+      enrolledAt: now,
+      createdAt: now,
+      updatedAt: now,
+    });
+
+    return {
+      ok: true,
+      status: 'enrolled',
+      sectionId: chosenSection?.id ?? null,
+      sectionName: chosenSection?.name ?? null,
+    };
+  });
+}
+
+/** Client error for invalid enrollment settings; the route maps it to 400. */
+export class EnrollmentSettingsError extends Error {}
+
+export async function updateCourseEnrollmentSettings(
+  courseId: string,
+  patch: {
+    selfEnrollMode?: SelfEnrollMode;
+    enrollCode?: string | null;
+    enrollClosesAt?: string | null;
+    sectionCapacities?: Array<{ sectionId: string; capacity: number | null; scheduleNote?: string | null }>;
+  }
+) {
+  const db = getDb();
+  const now = new Date();
+  const courseUpdate: Partial<typeof courses.$inferInsert> = { updatedAt: now };
+
+  if (patch.selfEnrollMode && VALID_MODES.has(patch.selfEnrollMode)) {
+    courseUpdate.selfEnrollMode = patch.selfEnrollMode;
+  }
+  if (patch.enrollCode !== undefined) {
+    courseUpdate.enrollCode = patch.enrollCode ? patch.enrollCode.trim().toUpperCase().slice(0, 24) : null;
+  }
+  if (patch.enrollClosesAt !== undefined) {
+    if (patch.enrollClosesAt === null || patch.enrollClosesAt === '') {
+      courseUpdate.enrollClosesAt = null;
+    } else {
+      const closes = new Date(patch.enrollClosesAt);
+      if (Number.isNaN(closes.getTime())) {
+        throw new EnrollmentSettingsError('enrollClosesAt must be a valid date.');
+      }
+      courseUpdate.enrollClosesAt = closes;
+    }
+  }
+
+  await db.update(courses).set(courseUpdate).where(eq(courses.id, courseId));
+
+  if (Array.isArray(patch.sectionCapacities)) {
+    for (const item of patch.sectionCapacities) {
+      let cap: number | null = null;
+      if (item.capacity !== null && item.capacity !== undefined) {
+        const n = Math.round(Number(item.capacity));
+        if (!Number.isFinite(n) || n < 1 || n > 5000) {
+          throw new EnrollmentSettingsError('Section capacity must be a whole number between 1 and 5000.');
+        }
+        cap = n;
+      }
+      await db
+        .update(courseSections)
+        .set({
+          capacity: cap,
+          ...(item.scheduleNote !== undefined
+            ? { scheduleNote: item.scheduleNote ? item.scheduleNote.trim().slice(0, 120) : null }
+            : {}),
+          updatedAt: now,
+        })
+        .where(and(eq(courseSections.id, item.sectionId), eq(courseSections.courseId, courseId)));
+    }
+  }
+}

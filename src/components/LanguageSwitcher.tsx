@@ -2,6 +2,7 @@ import React from 'react';
 import { Globe } from 'lucide-react';
 import { useI18n, type LocaleCode } from '../i18n';
 import { Select } from './ui/controls';
+import { SlidingTabIndicator } from './motion';
 
 export interface LanguageSwitcherProps {
   variant?: 'compact' | 'full';
@@ -35,13 +36,21 @@ export const LanguageSwitcher: React.FC<LanguageSwitcherProps> = ({
                 aria-pressed={active}
                 disabled={isLoading}
                 onClick={() => setLocale(entry.code as LocaleCode)}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap disabled:opacity-60 ${
+                className={`relative inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap disabled:opacity-60 ${
                   active
-                    ? 'bg-[var(--bg-surface)] text-[var(--text-ink)] shadow-xs border border-[var(--border-subtle)]'
-                    : 'text-[var(--text-ink-3)] hover:text-[var(--text-ink)] border border-transparent'
+                    ? 'text-[var(--text-ink)]'
+                    : 'text-[var(--text-ink-3)] hover:text-[var(--text-ink)]'
                 }`}
               >
-                <span lang={entry.code}>{entry.nativeName}</span>
+                {active && (
+                  <SlidingTabIndicator
+                    layoutId={id ? `lang-pill-${id}` : 'lang-pill-default'}
+                    className="rounded-lg bg-[var(--bg-surface)] shadow-xs border border-[var(--border-subtle)]"
+                  />
+                )}
+                <span className="relative z-10" lang={entry.code}>
+                  {entry.nativeName}
+                </span>
               </button>
             );
           })}

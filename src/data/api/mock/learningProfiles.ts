@@ -13,6 +13,8 @@ export function createMockLearningProfilesApi(store: MockStore): LearningProfile
     confidence: 3,
     preferredExplanationLanguage: 'id',
     supportStyle: 'step_by_step',
+    entryCefrLevel: 'none',
+    onboardingPromptedAt: null,
     sharedWithLecturer: false,
     sharedUpdatedAt: null,
   });
@@ -40,6 +42,8 @@ export function createMockLearningProfilesApi(store: MockStore): LearningProfile
             preferredExplanationLanguage:
               input.preferredExplanationLanguage ?? prev.preferredExplanationLanguage,
             supportStyle: input.supportStyle ?? prev.supportStyle,
+            entryCefrLevel: input.entryCefrLevel ?? prev.entryCefrLevel ?? 'none',
+            onboardingPromptedAt: input.markOnboardingPrompted ? now : prev.onboardingPromptedAt ?? null,
             sharedWithLecturer: input.sharedWithLecturer ?? prev.sharedWithLecturer,
             sharedUpdatedAt:
               input.sharedWithLecturer !== undefined &&

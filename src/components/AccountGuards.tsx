@@ -1,17 +1,28 @@
 import React, { useState } from 'react';
 import { motion } from 'motion/react';
-import { AlertCircle, KeyRound, LogOut, Mail, X } from 'lucide-react';
+import { AlertCircle, KeyRound, LogOut, Mail, ShieldCheck, X } from 'lucide-react';
+import { generateRequestId, getApi } from '../data/api';
 import { useLMS } from '../context/LMSContext';
 import { useMotionPreference } from '../context/MotionContext';
 import { useT } from '../i18n';
 import { shouldShowRecoveryEmailPrompt } from '../shared/impersonation';
 import { isRecoveryPromptSnoozed, snoozeRecoveryPrompt } from '../utils/recoverySnooze';
 import { LarasLogo } from './LarasLogo';
+import { openLegalNotice } from './LegalNoticePage';
 import { ThemeToggle } from './ThemeToggle';
+
+export const CURRENT_PRIVACY_NOTICE_VERSION = '2026-04';
+
+/**
+ * The acceptance gate is OFF until the notice text and its version are final (the public /privacy page is
+ * dated 2026-12-01, this version is '2026-04'). Turn it on by setting this to true; acceptance is already
+ * stored per user (users.privacy_notice_version), so nothing else changes.
+ */
+export const PRIVACY_GATE_ENABLED = false;
 import { AnimatedModal, ErrorShake, MODAL_TRANSITION } from './motion';
 
 export const AccountGuards: React.FC = () => {
-  const { authUser, impersonation, changePassword, submitRecoveryEmail, logout } = useLMS();
+  const { authUser, impersonation, changePassword, submitRecoveryEmail, refreshWorkspace, logout } = useLMS();
   const { reducedMotion } = useMotionPreference();
   const t = useT();
 
@@ -24,6 +35,8 @@ export const AccountGuards: React.FC = () => {
   const [savingRecovery, setSavingRecovery] = useState(false);
   const [recoveryError, setRecoveryError] = useState('');
   const [snoozedLocally, setSnoozedLocally] = useState(false);
+  const [savingPrivacy, setSavingPrivacy] = useState(false);
+  const [privacyError, setPrivacyError] = useState('');
 
   if (!authUser) return null;
 
@@ -127,6 +140,101 @@ export const AccountGuards: React.FC = () => {
             {savingPw ? t('account.forced.saving') : t('account.forced.save')}
           </button>
         </motion.form>
+      </div>
+    );
+  }
+
+  // 1.5. PRIVACY & COOKIE NOTICE ACCEPTANCE GATE (suppressed during admin impersonation)
+  if (
+    PRIVACY_GATE_ENABLED &&
+    !impersonation?.active &&
+    authUser.privacyNoticeVersion !== CURRENT_PRIVACY_NOTICE_VERSION
+  ) {
+    const handleAcceptPrivacy = async () => {
+      setPrivacyError('');
+      setSavingPrivacy(true);
+      try {
+        const res = await getApi().auth.updateSettings(
+          { privacyNoticeVersion: CURRENT_PRIVACY_NOTICE_VERSION },
+          generateRequestId()
+        );
+        if (!res.ok) {
+          setPrivacyError(res.error.message || t('privacyGate.saveError'));
+          return;
+        }
+        await refreshWorkspace();
+      } catch (err) {
+        setPrivacyError(err instanceof Error ? err.message : t('privacyGate.saveError'));
+      } finally {
+        setSavingPrivacy(false);
+      }
+    };
+
+    return (
+      <div className="fixed inset-0 z-50 bg-[var(--bg-canvas)]/95 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
+        <div className="w-full max-w-md bento-card p-6 sm:p-7 space-y-5 shadow-lg">
+          <div className="flex items-start gap-3">
+            <div className="w-10 h-10 rounded-xl bg-[var(--brand-tint)] text-[var(--brand-text)] flex items-center justify-center shrink-0">
+              <ShieldCheck className="w-5 h-5" aria-hidden="true" />
+            </div>
+            <div className="min-w-0">
+              <h2 className="text-base font-bold text-[var(--text-ink)]">
+                {t('privacyGate.title')}
+              </h2>
+              <p className="text-xs text-[var(--text-ink-2)] mt-1 leading-relaxed">
+                {t('privacyGate.subtitle')}
+              </p>
+            </div>
+          </div>
+
+          <ul className="space-y-2 text-xs text-[var(--text-ink-2)] list-disc pl-5 leading-relaxed">
+            <li>{t('privacyGate.bulletAcademic')}</li>
+            <li>{t('privacyGate.bulletCookies')}</li>
+          </ul>
+
+          <div className="flex flex-wrap items-center gap-3 text-xs font-semibold">
+            <button
+              type="button"
+              onClick={() => openLegalNotice('privacy')}
+              className="text-[var(--brand-text)] hover:underline"
+            >
+              {t('privacyGate.readPrivacy')}
+            </button>
+            <button
+              type="button"
+              onClick={() => openLegalNotice('cookies')}
+              className="text-[var(--brand-text)] hover:underline"
+            >
+              {t('privacyGate.readCookies')}
+            </button>
+          </div>
+
+          {privacyError && (
+            <div className="flex items-start gap-2 rounded-xl border border-[var(--semantic-danger)]/30 bg-[var(--semantic-danger-tint)] px-3 py-2 text-xs text-[var(--semantic-danger)]">
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+              <span>{privacyError}</span>
+            </div>
+          )}
+
+          <div className="flex items-center justify-between gap-3 pt-1">
+            <button
+              type="button"
+              onClick={() => void logout()}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-medium text-[var(--text-ink-3)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] transition-colors"
+            >
+              <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>{t('privacyGate.signOut')}</span>
+            </button>
+            <button
+              type="button"
+              disabled={savingPrivacy}
+              onClick={() => void handleAcceptPrivacy()}
+              className="inline-flex items-center justify-center px-4 py-2 rounded-xl text-xs font-semibold btn-brand disabled:opacity-50"
+            >
+              {savingPrivacy ? t('privacyGate.saving') : t('privacyGate.acceptButton')}
+            </button>
+          </div>
+        </div>
       </div>
     );
   }

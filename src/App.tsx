@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useEffect, useState } from 'react';
+import React, { lazy, Suspense, useEffect, useState } from 'react';
 import {
   BookOpen,
   FileText,
@@ -73,8 +73,12 @@ import { AdminErrorsView } from './components/admin/AdminErrorsView';
 import { CommandPalette } from './components/CommandPalette';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { ToastContainer } from './components/Toast';
-import { DevThemePage } from './components/DevThemePage';
-import { ControlsLab } from './components/ui/controls/ControlsLab';
+const DevThemePage = lazy(() =>
+  import('./components/DevThemePage').then((m) => ({ default: m.DevThemePage }))
+);
+const ControlsLab = lazy(() =>
+  import('./components/ui/controls/ControlsLab').then((m) => ({ default: m.ControlsLab }))
+);
 import { AssistantDrawer } from './components/AssistantDrawer';
 import { UserMenu } from './components/UserMenu';
 import { ProfilePictureEditorModal } from './components/profile/ProfilePictureEditorModal';
@@ -202,12 +206,14 @@ const AppShell: React.FC = () => {
   ) {
     return (
       <>
-        <ControlsLab
-          onClose={() => {
-            window.history.pushState(window.history.state, '', '/');
-            window.location.reload();
-          }}
-        />
+        <Suspense fallback={null}>
+          <ControlsLab
+            onClose={() => {
+              window.history.pushState(window.history.state, '', '/');
+              window.location.reload();
+            }}
+          />
+        </Suspense>
         <ToastContainer />
       </>
     );
@@ -813,16 +819,18 @@ const AppShell: React.FC = () => {
 
 export default function App() {
   const isDevThemeRoute =
+    import.meta.env.DEV &&
     typeof window !== 'undefined' &&
-    window.location.pathname === '/dev/theme' &&
-    (import.meta.env.DEV || new URLSearchParams(window.location.search).has('dev'));
+    window.location.pathname.replace(/\/+$/, '') === '/dev/theme';
 
   return (
-    <ThemeProvider>
-      <MotionProvider>
+    <MotionProvider>
+      <ThemeProvider>
         <I18nProvider>
           {isDevThemeRoute ? (
-            <DevThemePage />
+            <Suspense fallback={null}>
+              <DevThemePage />
+            </Suspense>
           ) : (
             <LMSProvider>
               <ErrorBoundary>
@@ -831,7 +839,7 @@ export default function App() {
             </LMSProvider>
           )}
         </I18nProvider>
-      </MotionProvider>
-    </ThemeProvider>
+      </ThemeProvider>
+    </MotionProvider>
   );
 }

@@ -198,12 +198,64 @@ export function createRealCoursesApi(): CoursesApi {
         return res;
       });
     },
+    updateLessonPlanMeta(lessonId, input, requestId) {
+      return safeApiCall(async () => {
+        const res = await rawApiRequest<{
+          lesson: {
+            id: string;
+            objectives: string[];
+            lecturerNotes: string;
+            outcomeCodes: string[];
+          };
+        }>(`/api/lessons/${encodeURIComponent(lessonId)}/plan-meta`, {
+          method: 'PATCH',
+          body: input,
+          requestId,
+        });
+        swrCache.invalidate('workspace');
+        return res;
+      });
+    },
     listStudents(courseId) {
       return safeApiCall(() =>
         swrCache.getOrFetch(`course-students:${courseId}`, () =>
           rawApiRequest(`/api/courses/${encodeURIComponent(courseId)}/students`)
         )
       );
+    },
+    listCatalog(termId) {
+      const qs = termId ? `?termId=${encodeURIComponent(termId)}` : '';
+      return safeApiCall(() => rawApiRequest(`/api/courses/catalog${qs}`));
+    },
+    selfEnroll(courseId, input, requestId) {
+      return safeApiCall(async () => {
+        const res = await rawApiRequest<{
+          ok: true;
+          status: 'enrolled' | 'already_enrolled';
+          sectionId: string | null;
+          sectionName: string | null;
+        }>(`/api/courses/${encodeURIComponent(courseId)}/self-enroll`, {
+          method: 'POST',
+          body: input,
+          requestId,
+        });
+        swrCache.invalidate('workspace');
+        return res;
+      });
+    },
+    updateEnrollmentSettings(courseId, input, requestId) {
+      return safeApiCall(async () => {
+        const res = await rawApiRequest<{ ok: true }>(
+          `/api/courses/${encodeURIComponent(courseId)}/enrollment-settings`,
+          {
+            method: 'PATCH',
+            body: input,
+            requestId,
+          }
+        );
+        swrCache.invalidate('workspace');
+        return res;
+      });
     },
   };
 }
