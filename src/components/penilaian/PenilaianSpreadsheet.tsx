@@ -228,14 +228,21 @@ export const PenilaianSpreadsheet = forwardRef<
   const frameRef = useRef<HTMLDivElement>(null);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const topMirrorRef = useRef<HTMLDivElement>(null);
-  const syncingScrollRef = useRef<'main' | 'mirror' | null>(null);
+  // Echo guards for the main <-> top-mirror scroll sync: a scroll caused by our own assignment must not
+  // be copied back (that fight is what made side scrolling jitter at fractional or momentum positions).
+  const mirrorEchoRef = useRef<{ value: number; at: number } | null>(null);
+  const mainEchoRef = useRef<{ value: number; at: number } | null>(null);
+  const scrollRafRef = useRef<number | null>(null);
   const panStateRef = useRef<{ active: boolean; startX: number; startScrollLeft: number }>({
     active: false,
     startX: 0,
     startScrollLeft: 0,
   });
   const [isPanning, setIsPanning] = useState(false);
+  // Quantised scroll position that drives virtualisation (the windows have wide overscan), so the grid
+  // re-renders only when the visible window can actually change, not on every scroll event.
   const [scrollPos, setScrollPos] = useState({ top: 0, left: 0 });
+  const [scrollEdges, setScrollEdges] = useState({ left: false, right: false });
   const [viewportSize, setViewportSize] = useState({ width: 960, height: 520 });
 
   // Measure viewport via ResizeObserver (adapts to 150% zoom & sidebar toggle)
@@ -459,36 +466,82 @@ export const PenilaianSpreadsheet = forwardRef<
 
   const totalTableWidth = frozenWidth + colWindow.totalWidthPx + RESULT_TOTAL_WIDTH;
   const maxScrollLeft = Math.max(0, totalTableWidth - viewportSize.width);
-  const canScrollLeft = scrollPos.left > 4;
-  const canScrollRight = maxScrollLeft > 4 && scrollPos.left < maxScrollLeft - 4;
+  const canScrollLeft = scrollEdges.left;
+  const canScrollRight = scrollEdges.right;
 
   // Synchronized scrolling (Main <-> Top Mirror)
+  const SCROLL_STEP_X = 40;
+  const SCROLL_STEP_Y = 24;
+  const SCROLL_ECHO_MS = 160;
+
+  const flushScrollState = useCallback(() => {
+    scrollRafRef.current = null;
+    const el = scrollContainerRef.current;
+    if (!el) return;
+    const left = el.scrollLeft;
+    const top = el.scrollTop;
+    const qLeft = Math.floor(left / SCROLL_STEP_X) * SCROLL_STEP_X;
+    const qTop = Math.floor(top / SCROLL_STEP_Y) * SCROLL_STEP_Y;
+    setScrollPos((prev) => (prev.left === qLeft && prev.top === qTop ? prev : { top: qTop, left: qLeft }));
+    const maxLeft = Math.max(0, el.scrollWidth - el.clientWidth);
+    const nextLeft = left > 4;
+    const nextRight = maxLeft > 4 && left < maxLeft - 4;
+    setScrollEdges((prev) =>
+      prev.left === nextLeft && prev.right === nextRight ? prev : { left: nextLeft, right: nextRight }
+    );
+  }, []);
+
+  const scheduleScrollState = useCallback(() => {
+    if (scrollRafRef.current === null) {
+      scrollRafRef.current = requestAnimationFrame(flushScrollState);
+    }
+  }, [flushScrollState]);
+
+  useEffect(
+    () => () => {
+      if (scrollRafRef.current !== null) cancelAnimationFrame(scrollRafRef.current);
+    },
+    []
+  );
+
+  const isScrollEcho = (ref: React.MutableRefObject<{ value: number; at: number } | null>, value: number) => {
+    const echo = ref.current;
+    if (!echo) return false;
+    if (performance.now() - echo.at > SCROLL_ECHO_MS) {
+      ref.current = null;
+      return false;
+    }
+    return Math.abs(value - echo.value) <= 1.5;
+  };
+
   const handleMainScroll = useCallback(() => {
     const el = scrollContainerRef.current;
     if (!el) return;
-    setScrollPos({ top: el.scrollTop, left: el.scrollLeft });
-    if (syncingScrollRef.current === 'mirror') return;
-    syncingScrollRef.current = 'main';
-    if (topMirrorRef.current) {
-      topMirrorRef.current.scrollLeft = el.scrollLeft;
+    scheduleScrollState();
+    if (isScrollEcho(mainEchoRef, el.scrollLeft)) return;
+    const mirror = topMirrorRef.current;
+    if (mirror && Math.abs(mirror.scrollLeft - el.scrollLeft) > 1) {
+      mirrorEchoRef.current = { value: el.scrollLeft, at: performance.now() };
+      mirror.scrollLeft = el.scrollLeft;
     }
-    requestAnimationFrame(() => {
-      syncingScrollRef.current = null;
-    });
-  }, []);
+  }, [scheduleScrollState]);
 
   const handleMirrorScroll = useCallback(() => {
     const mirror = topMirrorRef.current;
     const main = scrollContainerRef.current;
     if (!mirror || !main) return;
-    if (syncingScrollRef.current === 'main') return;
-    syncingScrollRef.current = 'mirror';
-    main.scrollLeft = mirror.scrollLeft;
-    setScrollPos((prev) => ({ ...prev, left: mirror.scrollLeft }));
-    requestAnimationFrame(() => {
-      syncingScrollRef.current = null;
-    });
-  }, []);
+    if (isScrollEcho(mirrorEchoRef, mirror.scrollLeft)) return;
+    if (Math.abs(main.scrollLeft - mirror.scrollLeft) > 1) {
+      mainEchoRef.current = { value: mirror.scrollLeft, at: performance.now() };
+      main.scrollLeft = mirror.scrollLeft;
+    }
+    scheduleScrollState();
+  }, [scheduleScrollState]);
+
+  // Edge arrows/shadows must reflect size changes (resize, column widths, filters) without a scroll event.
+  useEffect(() => {
+    scheduleScrollState();
+  }, [totalTableWidth, viewportSize.width, viewportSize.height, processedRows.length, scheduleScrollState]);
 
   // Shift + wheel horizontal pan
   const handleGridWheel = useCallback((e: React.WheelEvent<HTMLDivElement>) => {
