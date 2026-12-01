@@ -17,13 +17,15 @@ const LOCKUP_PX = { sm: 38, md: 46, lg: 60 };
 const MARK_SRC = '/brand/laras-mark.png';
 const WHITE_MARK_SRC = '/brand/laras-leaf-mark.webp';
 const LOCKUP_SRC = '/brand/laras-lockup.png';
+/** Same lockup with the tagline recoloured white so it reads on dark surfaces. */
+const LOCKUP_DARK_SRC = '/brand/laras-lockup-dark.png';
 
 /**
  * LARAS logo built from the official brand files in /public/brand.
  * - icon: the red mark.
  * - full on light surfaces: the official lockup image.
- * - full on dark surfaces: the mark beside typeset white lettering, because the
- *   lockup's dark-red lettering does not reach 3:1 contrast on dark backgrounds.
+ * - full on dark surfaces: the same lockup with a white tagline. Without the tagline
+ *   the mark sits beside typeset white lettering instead.
  */
 export const LarasLogo: React.FC<LarasLogoProps> = ({
   variant = 'full',
@@ -94,15 +96,16 @@ export const LarasLogo: React.FC<LarasLogoProps> = ({
     </div>
   );
 
-  const lockup = (
+  const lockupImage = (src: string) => (
     <img
-      src={LOCKUP_SRC}
+      src={src}
       alt={logoLabel}
       style={{ height: LOCKUP_PX[size], width: 'auto' }}
       className="shrink-0"
       draggable={false}
     />
   );
+  const lockup = lockupImage(LOCKUP_SRC);
 
   let body: React.ReactNode;
   if (onDarkBrand) {
@@ -114,16 +117,15 @@ export const LarasLogo: React.FC<LarasLogoProps> = ({
   } else if (tone === 'light') {
     body = showTagline ? lockup : <Markless light={false} />;
   } else {
-    // auto: follow the theme. The lockup on light; mark + white lettering on dark.
+    // auto: follow the theme. The lockup on light; the white-tagline lockup on dark.
     body = (
       <>
         <span className="dark:hidden inline-flex">{showTagline ? lockup : <Markless light={false} />}</span>
         <span
           className="hidden dark:inline-flex"
-          role="img"
-          aria-label={logoLabel}
+          {...(showTagline ? {} : { role: 'img', 'aria-label': logoLabel })}
         >
-          <Markless light />
+          {showTagline ? lockupImage(LOCKUP_DARK_SRC) : <Markless light />}
         </span>
       </>
     );
