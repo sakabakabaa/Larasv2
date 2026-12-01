@@ -69,6 +69,7 @@ import { ToastContainer } from './components/Toast';
 import { DevThemePage } from './components/DevThemePage';
 import { AssistantDrawer } from './components/AssistantDrawer';
 import { UserMenu } from './components/UserMenu';
+import { ProfilePictureEditorModal } from './components/profile/ProfilePictureEditorModal';
 import { LarasLogo } from './components/LarasLogo';
 import { ImpersonationBar } from './components/ImpersonationBar';
 import { RevertCredentialPage } from './components/RevertCredentialPage';
@@ -249,7 +250,7 @@ const AppShell: React.FC = () => {
         />
 
         <div className="flex-1 min-w-0 flex flex-col">
-          {/* Sticky Top Header (Desktop: search + theme toggle; Mobile: menu + logo + search + theme + avatar) */}
+          {/* Sticky Top Header (Desktop: search + notifications + theme toggle + profile; Mobile: menu + logo + search + chat + notifications + theme + profile) */}
           <header className="sticky top-[var(--impersonation-bar-h)] z-30 h-16 bg-[var(--bg-canvas)]/92 backdrop-blur-md border-b border-[var(--border-subtle)]/70 px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-3">
           {/* Mobile Left: Drawer Trigger + Logo */}
           <div className="flex lg:hidden items-center gap-2.5 min-w-0">
@@ -351,9 +352,7 @@ const AppShell: React.FC = () => {
 
             {headerUtils.showThemeToggle && <ThemeToggle variant="icon" />}
 
-            <div className="lg:hidden">
-              <UserMenu compact />
-            </div>
+            <UserMenu />
           </div>
         </header>
 
@@ -606,6 +605,8 @@ const AppShell: React.FC = () => {
           </PageTransition>
         </main>
       </div>
+
+        <ProfilePictureEditorModal />
 
         <AnimatedModal
           open={reauthOpen}

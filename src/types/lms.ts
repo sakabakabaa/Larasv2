@@ -10,6 +10,7 @@ export interface AuthUser {
   major?: string;
   year?: string;
   initials: string;
+  avatarUrl?: string | null;
   language: LanguageCode;
   mustChangePassword: boolean;
   emailVerified: boolean;
@@ -703,6 +704,7 @@ export interface StudentProfile {
   major: string;
   year: string;
   initials: string;
+  avatarUrl?: string | null;
   language: LanguageCode;
   mustChangePassword?: boolean;
   activatedBy?: string;

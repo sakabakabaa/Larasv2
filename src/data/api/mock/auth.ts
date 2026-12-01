@@ -238,6 +238,48 @@ export function createMockAuthApi(store: MockStore): AuthApi {
         return { user: { ...updated }, verificationSent };
       });
     },
+    uploadAvatar(payload, requestId) {
+      return store.runMutation('auth.uploadAvatar', requestId, () => {
+        if (!store.currentUser) {
+          throw new ApiError({ code: 'UNAUTHORIZED', status: 401, message: 'Not signed in.' });
+        }
+        const mime = (payload.mimeType || '').trim().toLowerCase();
+        const normalizedMime = mime === 'image/jpg' ? 'image/jpeg' : mime;
+        if (
+          normalizedMime !== 'image/png' &&
+          normalizedMime !== 'image/jpeg' &&
+          normalizedMime !== 'image/webp'
+        ) {
+          throw new ApiError({
+            code: 'VALIDATION_ERROR',
+            status: 400,
+            message: 'Only valid PNG, JPEG, or WebP images are allowed.',
+          });
+        }
+        const rawBase64 = (payload.contentBase64 || '').replace(/^data:[^;]+;base64,/, '').trim();
+        if (!rawBase64 || !/^[A-Za-z0-9+/=]+$/.test(rawBase64)) {
+          throw new ApiError({
+            code: 'VALIDATION_ERROR',
+            status: 400,
+            message: 'Invalid image payload.',
+          });
+        }
+        const dataUrl = `data:${normalizedMime};base64,${rawBase64}`;
+        const updated = store.updateAnyUser(store.currentUser.id, { avatarUrl: dataUrl })!;
+        store.currentUser = updated;
+        return { user: { ...updated } };
+      });
+    },
+    deleteAvatar(requestId) {
+      return store.runMutation('auth.deleteAvatar', requestId, () => {
+        if (!store.currentUser) {
+          throw new ApiError({ code: 'UNAUTHORIZED', status: 401, message: 'Not signed in.' });
+        }
+        const updated = store.updateAnyUser(store.currentUser.id, { avatarUrl: null })!;
+        store.currentUser = updated;
+        return { user: { ...updated } };
+      });
+    },
     getAdminAccessHistory() {
       return store.runQuery(() => {
         if (!store.currentUser) {

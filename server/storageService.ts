@@ -129,6 +129,67 @@ export async function uploadPrivateFileObject(params: {
   };
 }
 
+/** Storage key for a user's profile avatar: avatars/<userId>/<fileId>.<ext>. */
+export function buildPrivateAvatarStoragePath(params: {
+  userId: string;
+  fileId: string;
+  ext: 'png' | 'jpg' | 'webp';
+}): string {
+  const safeUser = params.userId.replace(/[^a-zA-Z0-9_-]/g, '');
+  const safeFile = params.fileId.replace(/[^a-zA-Z0-9_-]/g, '');
+  return `avatars/${safeUser || 'user'}/${safeFile || 'avatar'}.${params.ext}`;
+}
+
+export async function uploadPrivateAvatarObject(params: {
+  userId: string;
+  fileId: string;
+  ext: 'png' | 'jpg' | 'webp';
+  buffer: Buffer;
+  mimeType: 'image/png' | 'image/jpeg' | 'image/webp';
+}): Promise<UploadedObjectMeta> {
+  const storagePath = buildPrivateAvatarStoragePath(params);
+  const checksumSha256 = sha256Hex(params.buffer);
+  const sizeBytes = params.buffer.byteLength;
+
+  const supa = getSupabaseStorageClient();
+  if (supa) {
+    const { error } = await supa.client.storage
+      .from(supa.bucket)
+      .upload(storagePath, params.buffer, {
+        contentType: params.mimeType,
+        upsert: true,
+      });
+    if (error) {
+      throw new Error(`Storage upload failed: ${error.message}`);
+    }
+    return {
+      storagePath,
+      sizeBytes,
+      mimeType: params.mimeType,
+      checksumSha256,
+    };
+  }
+
+  const cfg = getServerConfig();
+  if (cfg.isProduction) {
+    throw new Error('Supabase Storage configuration is required in production.');
+  }
+
+  const destPath = path.resolve(DEV_STORAGE_DIR, storagePath);
+  if (!destPath.startsWith(DEV_STORAGE_DIR + path.sep)) {
+    throw new Error('Invalid storage path.');
+  }
+  fs.mkdirSync(path.dirname(destPath), { recursive: true });
+  fs.writeFileSync(destPath, params.buffer);
+
+  return {
+    storagePath,
+    sizeBytes,
+    mimeType: params.mimeType,
+    checksumSha256,
+  };
+}
+
 export async function deletePrivateFileObject(storagePath: string | null | undefined): Promise<void> {
   if (!storagePath) return;
   const supa = getSupabaseStorageClient();

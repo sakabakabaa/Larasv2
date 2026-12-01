@@ -1,8 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Bell,
-  ChevronDown,
-  ChevronsUpDown,
+  Camera,
   HelpCircle,
   LogOut,
   Settings,
@@ -11,8 +10,8 @@ import {
 import { useLMS } from '../context/LMSContext';
 import { useT } from '../i18n';
 import { getUserMenuItems, UserMenuItemId } from '../shared/navigation';
-import { LECTURER_AVATAR, STUDENT_AVATAR } from './Sidebar';
 import { AnimatedPopover } from './motion';
+import { UserAvatar } from './profile/UserAvatar';
 
 const MENU_ICONS: Record<UserMenuItemId, React.FC<{ className?: string }>> = {
   notifications: Bell,
@@ -22,22 +21,13 @@ const MENU_ICONS: Record<UserMenuItemId, React.FC<{ className?: string }>> = {
 };
 
 interface UserMenuProps {
-  compact?: boolean;
-  placement?: 'header' | 'sidebar';
-  collapsed?: boolean;
   onAction?: () => void;
 }
 
-export const UserMenu: React.FC<UserMenuProps> = ({
-  compact = false,
-  placement = 'header',
-  collapsed = false,
-  onAction,
-}) => {
-  const { authUser, role, route, currentStudent, navigate, logout } = useLMS();
+export const UserMenu: React.FC<UserMenuProps> = ({ onAction }) => {
+  const { authUser, role, route, currentStudent, navigate, logout, openAvatarEditor } = useLMS();
   const t = useT();
   const [open, setOpen] = useState(false);
-  const [avatarFailed, setAvatarFailed] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -61,7 +51,6 @@ export const UserMenu: React.FC<UserMenuProps> = ({
   if (!authUser) return null;
 
   const menuItems = getUserMenuItems(role);
-  const avatarSrc = role === 'dosen' ? LECTURER_AVATAR : role === 'mahasiswa' ? STUDENT_AVATAR : null;
   const roleLabel =
     role === 'admin'
       ? t('auth.role.admin')
@@ -77,163 +66,137 @@ export const UserMenu: React.FC<UserMenuProps> = ({
     return false;
   };
 
-  const isSidebar = placement === 'sidebar';
+  const handleOpenPhotoEditor = () => {
+    setOpen(false);
+    onAction?.();
+    openAvatarEditor();
+  };
 
   return (
     <div ref={containerRef} className="relative">
-      {isSidebar ? (
-        <button
-          type="button"
-          onClick={() => setOpen((v) => !v)}
-          aria-expanded={open}
-          aria-haspopup="menu"
-          aria-label={t('nav.userMenu.label')}
-          title={collapsed ? `${authUser.name} (${roleLabel})` : undefined}
-          className={`w-full flex items-center rounded-xl transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-action)] ${
-            collapsed
-              ? 'justify-center p-1.5 hover:bg-[var(--bg-surface-2)]'
-              : 'gap-2.5 p-2 text-left hover:bg-[var(--bg-surface-2)]'
-          } ${open ? 'bg-[var(--bg-surface-2)]' : ''}`}
-        >
-          <span className="w-8 h-8 rounded-[10px] overflow-hidden bg-[var(--brand-tint)] text-[var(--brand-text)] font-semibold text-xs flex items-center justify-center shrink-0">
-            {avatarSrc && !avatarFailed ? (
-              <img
-                src={avatarSrc}
-                alt={authUser.name}
-                referrerPolicy="no-referrer"
-                onError={() => setAvatarFailed(true)}
-                className="w-full h-full object-cover"
-              />
-            ) : (
-              authUser.initials
-            )}
-          </span>
-          {!collapsed && (
-            <>
-              <span className="min-w-0 flex-1">
-                <span className="block text-[12.5px] font-semibold text-[var(--text-ink)] truncate leading-tight">
-                  {authUser.name}
-                </span>
-                <span className="block text-[11px] text-[var(--text-ink-3)] font-medium truncate leading-tight mt-0.5">
-                  {roleLabel}
-                </span>
-              </span>
-              <ChevronsUpDown className="w-3.5 h-3.5 text-[var(--text-ink-3)] shrink-0" />
-            </>
-          )}
-        </button>
-      ) : (
-        <button
-          type="button"
-          onClick={() => setOpen((v) => !v)}
-          aria-expanded={open}
-          aria-haspopup="menu"
-          aria-label={t('nav.userMenu.label')}
-          className={`inline-flex items-center gap-2 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] hover:border-[var(--border-strong)] transition-colors ${
-            compact ? 'p-1' : 'pl-1.5 pr-3 py-1'
-          }`}
-        >
-          <span className="w-7 h-7 rounded-full overflow-hidden bg-[var(--brand-tint)] text-[var(--brand-text)] font-semibold text-xs flex items-center justify-center shrink-0">
-            {avatarSrc && !avatarFailed ? (
-              <img
-                src={avatarSrc}
-                alt={authUser.name}
-                referrerPolicy="no-referrer"
-                onError={() => setAvatarFailed(true)}
-                className="w-full h-full object-cover"
-              />
-            ) : (
-              authUser.initials
-            )}
-          </span>
-          {!compact && (
-            <>
-              <span className="text-xs font-semibold text-[var(--text-ink)] max-w-[128px] truncate">
-                {authUser.name}
-              </span>
-              <ChevronDown
-                className={`w-3.5 h-3.5 text-[var(--text-ink-3)] transition-transform ${
-                  open ? 'rotate-180' : ''
-                }`}
-              />
-            </>
-          )}
-        </button>
-      )}
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        aria-expanded={open}
+        aria-haspopup="menu"
+        aria-label={`${t('nav.userMenu.label')}: ${authUser.name}`}
+        title={`${authUser.name} (${roleLabel})`}
+        className={`relative inline-flex items-center justify-center w-9 h-9 rounded-full p-0.5 bg-[var(--bg-surface)] border transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-action)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg-canvas)] ${
+          open
+            ? 'border-[var(--brand-action)] ring-2 ring-[var(--brand-action)]/20'
+            : 'border-[var(--border-subtle)] hover:border-[var(--border-strong)]'
+        }`}
+      >
+        <UserAvatar
+          name={authUser.name}
+          initials={authUser.initials}
+          avatarUrl={authUser.avatarUrl}
+          size="sm"
+          className="w-full h-full"
+        />
+      </button>
 
       <AnimatedPopover
         open={open}
-        placement={isSidebar ? 'top-left' : 'bottom-right'}
+        placement="bottom-right"
         role="menu"
         ariaLabel={t('nav.userMenu.label')}
-        className={`absolute z-50 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] shadow-xl py-2 ${
-          isSidebar
-            ? collapsed
-              ? 'left-0 bottom-full mb-2 w-60'
-              : 'left-0 right-0 bottom-full mb-2 min-w-[212px]'
-            : 'right-0 mt-2 w-64'
-        }`}
+        className="absolute right-0 mt-2 z-50 w-72 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] shadow-xl py-2"
       >
-          <div className="px-4 py-2.5 border-b border-[var(--border-subtle)]">
+        <div className="px-4 py-2.5 border-b border-[var(--border-subtle)] flex items-center gap-3">
+          <button
+            type="button"
+            role="menuitem"
+            onClick={handleOpenPhotoEditor}
+            aria-label={t('profileAvatar.changePhoto')}
+            title={t('profileAvatar.changePhoto')}
+            className="group relative rounded-full shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-action)]"
+          >
+            <UserAvatar
+              name={authUser.name}
+              initials={authUser.initials}
+              avatarUrl={authUser.avatarUrl}
+              size="lg"
+              className="border border-[var(--border-subtle)]"
+            />
+            <span
+              aria-hidden="true"
+              className="absolute inset-0 rounded-full bg-black/50 text-white flex items-center justify-center opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 transition-opacity"
+            >
+              <Camera className="w-4 h-4" />
+            </span>
+          </button>
+
+          <div className="min-w-0 flex-1">
             <p className="text-xs font-bold text-[var(--text-ink)] truncate">{authUser.name}</p>
             <p className="text-[11px] text-[var(--text-ink-3)] truncate mt-0.5">
               {roleLabel} · {authUser.email}
             </p>
-          </div>
-
-          <div className="py-1.5 px-1.5 space-y-0.5">
-            {menuItems.map((item) => {
-              const Icon = MENU_ICONS[item.id];
-              const active = isItemActive(item.id);
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    navigate(item.route);
-                    setOpen(false);
-                    onAction?.();
-                  }}
-                  className={`w-full flex items-start gap-2.5 px-3 py-2 rounded-xl text-left transition-colors ${
-                    active
-                      ? 'bg-[var(--brand-tint)] text-[var(--brand-text)]'
-                      : 'text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)] hover:text-[var(--text-ink)]'
-                  }`}
-                >
-                  <Icon
-                    className={`w-4 h-4 mt-0.5 shrink-0 ${
-                      active ? 'text-[var(--brand-text)]' : 'text-[var(--text-ink-3)]'
-                    }`}
-                  />
-                  <span className="min-w-0">
-                    <span className="block text-xs font-semibold leading-tight">
-                      {t(item.labelKey)}
-                    </span>
-                    <span className="block text-[11px] text-[var(--text-ink-3)] leading-tight mt-0.5">
-                      {t(item.descriptionKey)}
-                    </span>
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-
-          <div className="pt-1.5 px-1.5 border-t border-[var(--border-subtle)]">
             <button
               type="button"
               role="menuitem"
-              onClick={() => {
-                setOpen(false);
-                onAction?.();
-                void logout();
-              }}
-              className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-semibold text-[var(--semantic-danger)] hover:bg-[var(--semantic-danger-tint)] transition-colors"
+              onClick={handleOpenPhotoEditor}
+              className="mt-1 inline-flex items-center gap-1 text-[11px] font-semibold text-[var(--brand-text)] hover:underline focus-visible:outline-none focus-visible:underline"
             >
-              <LogOut className="w-4 h-4 shrink-0" />
-              <span>{t('nav.userMenu.signOut')}</span>
+              <Camera className="w-3 h-3" />
+              <span>{t('profileAvatar.changePhoto')}</span>
             </button>
           </div>
+        </div>
+
+        <div className="py-1.5 px-1.5 space-y-0.5">
+          {menuItems.map((item) => {
+            const Icon = MENU_ICONS[item.id];
+            const active = isItemActive(item.id);
+            return (
+              <button
+                key={item.id}
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  navigate(item.route);
+                  setOpen(false);
+                  onAction?.();
+                }}
+                className={`w-full flex items-start gap-2.5 px-3 py-2 rounded-xl text-left transition-colors ${
+                  active
+                    ? 'bg-[var(--brand-tint)] text-[var(--brand-text)]'
+                    : 'text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)] hover:text-[var(--text-ink)]'
+                }`}
+              >
+                <Icon
+                  className={`w-4 h-4 mt-0.5 shrink-0 ${
+                    active ? 'text-[var(--brand-text)]' : 'text-[var(--text-ink-3)]'
+                  }`}
+                />
+                <span className="min-w-0">
+                  <span className="block text-xs font-semibold leading-tight">
+                    {t(item.labelKey)}
+                  </span>
+                  <span className="block text-[11px] text-[var(--text-ink-3)] leading-tight mt-0.5">
+                    {t(item.descriptionKey)}
+                  </span>
+                </span>
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="pt-1.5 px-1.5 border-t border-[var(--border-subtle)]">
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              setOpen(false);
+              onAction?.();
+              void logout();
+            }}
+            className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-semibold text-[var(--semantic-danger)] hover:bg-[var(--semantic-danger-tint)] transition-colors"
+          >
+            <LogOut className="w-4 h-4 shrink-0" />
+            <span>{t('nav.userMenu.signOut')}</span>
+          </button>
+        </div>
       </AnimatedPopover>
     </div>
   );

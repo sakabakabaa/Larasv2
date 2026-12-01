@@ -57,6 +57,7 @@ export function createMockRosterApi(store: MockStore): RosterApi {
           major: s.major,
           year: s.year,
           initials: s.initials,
+          avatarUrl: s.avatarUrl ?? null,
           language: s.language,
           mustChangePassword: Boolean(s.mustChangePassword),
           activationState: s.mustChangePassword ? 'pending_first_login' : 'active',

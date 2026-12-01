@@ -192,6 +192,7 @@ export function studentToAuthUser(
     major: stu.major,
     year: stu.year,
     initials: stu.initials,
+    avatarUrl: stu.avatarUrl ?? null,
     language: stu.language,
     mustChangePassword: Boolean(stu.mustChangePassword),
     emailVerified: true,
@@ -794,14 +795,25 @@ export class MockStore {
   }
 
   updateAnyUser(userId: string, patch: Partial<AuthUser>): AuthUser | null {
+    const syncContact = (next: AuthUser) => {
+      const contact = this.chatContacts.find((c) => c.id === userId);
+      if (contact) {
+        contact.name = next.name;
+        if (patch.avatarUrl !== undefined) {
+          contact.avatarUrl = next.avatarUrl ?? null;
+        }
+      }
+    };
     const adm = this.admins.find((a) => a.id === userId);
     if (adm) {
       Object.assign(adm, patch);
+      syncContact(adm);
       return { ...adm };
     }
     const lec = this.lecturers.find((l) => l.id === userId);
     if (lec) {
       Object.assign(lec, patch);
+      syncContact(lec);
       return { ...lec };
     }
     const stu = this.workspace.students.find((s) => s.id === userId);
@@ -810,9 +822,12 @@ export class MockStore {
       if (patch.email !== undefined) stu.email = patch.email;
       if (patch.language !== undefined) stu.language = patch.language;
       if (patch.mustChangePassword !== undefined) stu.mustChangePassword = patch.mustChangePassword;
+      if (patch.avatarUrl !== undefined) stu.avatarUrl = patch.avatarUrl;
       const existing = this.studentAccountOverrides.get(stu.id) ?? {};
       this.studentAccountOverrides.set(stu.id, { ...existing, ...patch });
-      return studentToAuthUser(stu, this.studentAccountOverrides.get(stu.id));
+      const mapped = studentToAuthUser(stu, this.studentAccountOverrides.get(stu.id));
+      syncContact(mapped);
+      return mapped;
     }
     return null;
   }

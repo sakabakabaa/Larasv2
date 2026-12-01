@@ -382,6 +382,7 @@ export interface RosterStatusItem {
   major: string;
   year: string;
   initials: string;
+  avatarUrl?: string | null;
   language: LanguageCode;
   mustChangePassword: boolean;
   activationState: ActivationState;
@@ -540,6 +541,7 @@ export interface ChatContact {
   role: 'admin' | 'dosen' | 'mahasiswa';
   nim?: string;
   initials: string;
+  avatarUrl?: string | null;
   major?: string;
   year?: string;
 }
@@ -795,6 +797,7 @@ export interface AdminUserDirectoryRowDTO {
   courseCodes: string[];
   openTicketCount: number;
   activated: boolean;
+  avatarUrl?: string | null;
 }
 
 export interface AdminUsersDirectoryParams {
@@ -820,6 +823,7 @@ export interface User360DTO {
     name: string;
     email: string;
     initials: string;
+    avatarUrl?: string | null;
     role: string;
     nim: string | null;
     program: string | null;
@@ -1231,6 +1235,11 @@ export interface AuthApi {
     },
     requestId: string
   ): Promise<Result<{ user: AuthUser; verificationSent?: boolean }>>;
+  uploadAvatar(
+    payload: { contentBase64: string; mimeType: string },
+    requestId: string
+  ): Promise<Result<{ user: AuthUser }>>;
+  deleteAvatar(requestId: string): Promise<Result<{ user: AuthUser }>>;
   getAdminAccessHistory(): Promise<Result<{ entries: AdminAccessEntry[] }>>;
   revertCredentialPreview(
     token: string,

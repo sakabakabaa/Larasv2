@@ -61,6 +61,8 @@ export const users = pgTable(
     major: text('major'),
     year: text('year'),
     initials: text('initials').notNull(),
+    avatarUrl: text('avatar_url'),
+    avatarStoragePath: text('avatar_storage_path'),
     language: text('language').notNull().default('id'),
     passwordHash: text('password_hash'),
     passwordHashAlgo: text('password_hash_algo').notNull().default('scrypt'),

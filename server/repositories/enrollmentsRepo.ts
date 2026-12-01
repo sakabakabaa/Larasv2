@@ -730,6 +730,7 @@ export interface RosterStatusListItem {
   major: string;
   year: string;
   initials: string;
+  avatarUrl?: string | null;
   language: RosterLanguage;
   mustChangePassword: boolean;
   activationState: RosterActivationState;
@@ -853,6 +854,7 @@ export async function listRosterStatusPaginated(params: {
       major: row.major ?? 'General Studies',
       year: row.year ?? 'Semester 1',
       initials: row.initials,
+      avatarUrl: row.avatarUrl ?? null,
       language: (row.language as RosterLanguage) || 'id',
       mustChangePassword: row.mustChangePassword,
       activationState: classifyActivationState(row.mustChangePassword),

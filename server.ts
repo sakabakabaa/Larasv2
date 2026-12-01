@@ -62,6 +62,7 @@ import {
   deletePrivateFileObject,
   detectSafeImageFormat,
   readPrivateFileObject,
+  uploadPrivateAvatarObject,
   uploadPrivateFileObject,
   verifyAndReadDevSignedFile,
 } from './server/storageService.ts';
@@ -1235,6 +1236,143 @@ app.patch('/api/auth/settings', requireAuth, async (req: AuthedRequest, res, nex
   }
 });
 
+const MAX_PROFILE_AVATAR_BYTES = 2 * 1024 * 1024; // 2 MB
+
+app.put('/api/auth/avatar', requireAuth, async (req: AuthedRequest, res, next) => {
+  try {
+    const user = req.authUser!;
+    if (!isPlainObject(req.body)) {
+      return res.status(400).json({ error: 'Request body must be a JSON object.' });
+    }
+    const body = req.body as { contentBase64?: unknown; mimeType?: unknown };
+    if (typeof body.contentBase64 !== 'string' || !body.contentBase64.trim()) {
+      return res.status(400).json({ error: 'contentBase64 is required.' });
+    }
+
+    const rawBase64 = body.contentBase64.replace(/^data:[^;]+;base64,/, '').trim();
+    if (!/^[A-Za-z0-9+/=]+$/.test(rawBase64)) {
+      return res.status(400).json({ error: 'Invalid base64 image payload.' });
+    }
+    const buffer = Buffer.from(rawBase64, 'base64');
+    if (buffer.byteLength === 0 || buffer.byteLength > MAX_PROFILE_AVATAR_BYTES) {
+      return res.status(400).json({ error: 'Profile photo must be non-empty and at most 2 MB.' });
+    }
+
+    const detected = detectSafeImageFormat(buffer);
+    if (!detected) {
+      return res.status(400).json({ error: 'Only valid PNG, JPEG, or WebP images are allowed.' });
+    }
+
+    if (typeof body.mimeType === 'string' && body.mimeType.trim()) {
+      const declared = body.mimeType.trim().toLowerCase();
+      const allowedDeclared =
+        declared === detected.mimeType ||
+        (declared === 'image/jpg' && detected.mimeType === 'image/jpeg');
+      if (!allowedDeclared) {
+        return res.status(400).json({ error: 'Image content does not match declared MIME type.' });
+      }
+    }
+
+    const existing = await usersRepo.findUserById(user.id);
+    if (!existing) return res.status(404).json({ error: 'Account not found.' });
+
+    const uploaded = await uploadPrivateAvatarObject({
+      userId: user.id,
+      fileId: `avatar-${Date.now().toString(36)}`,
+      ext: detected.ext,
+      buffer,
+      mimeType: detected.mimeType,
+    });
+
+    const avatarUrl = `/api/users/${encodeURIComponent(user.id)}/avatar?v=${Date.now()}`;
+    const updated = await usersRepo.updateUserAvatar(user.id, avatarUrl, uploaded.storagePath);
+    if (!updated) return res.status(404).json({ error: 'Account not found.' });
+
+    if (existing.avatarStoragePath && existing.avatarStoragePath !== uploaded.storagePath) {
+      await deletePrivateFileObject(existing.avatarStoragePath).catch(() => {});
+    }
+
+    await auditRepo.appendAudit({
+      category: 'auth',
+      actorId: updated.id,
+      actorName: updated.name,
+      actorRole: updated.role,
+      action: existing.avatarStoragePath ? 'Replaced Profile Photo' : 'Uploaded Profile Photo',
+      target: updated.email,
+      targetId: updated.id,
+      details: `mimeType=${detected.mimeType}, bytes=${uploaded.sizeBytes}.`,
+    });
+
+    return res.json({ user: usersRepo.sanitizeUser(updated) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.delete('/api/auth/avatar', requireAuth, async (req: AuthedRequest, res, next) => {
+  try {
+    const user = req.authUser!;
+    const existing = await usersRepo.findUserById(user.id);
+    if (!existing) return res.status(404).json({ error: 'Account not found.' });
+
+    if (existing.avatarStoragePath) {
+      await deletePrivateFileObject(existing.avatarStoragePath).catch(() => {});
+    }
+
+    const updated = await usersRepo.updateUserAvatar(user.id, null, null);
+    if (!updated) return res.status(404).json({ error: 'Account not found.' });
+
+    await auditRepo.appendAudit({
+      category: 'auth',
+      actorId: updated.id,
+      actorName: updated.name,
+      actorRole: updated.role,
+      action: 'Removed Profile Photo',
+      target: updated.email,
+      targetId: updated.id,
+      details: 'Cleared custom profile photo.',
+    });
+
+    return res.json({ user: usersRepo.sanitizeUser(updated) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.get('/api/users/:userId/avatar', requireAuth, async (req: AuthedRequest, res, next) => {
+  try {
+    const viewer = req.authUser!;
+    const targetUserId = String(req.params.userId);
+    const targetUser = await usersRepo.findUserById(targetUserId);
+    if (!targetUser || !targetUser.avatarStoragePath) {
+      return res.status(404).json({ error: 'Profile photo not found.' });
+    }
+    if (
+      targetUser.status === 'deactivated' &&
+      viewer.role !== 'admin' &&
+      viewer.id !== targetUser.id
+    ) {
+      return res.status(404).json({ error: 'Profile photo not found.' });
+    }
+
+    const buffer = await readPrivateFileObject(targetUser.avatarStoragePath);
+    if (!buffer) {
+      return res.status(404).json({ error: 'Profile photo not found.' });
+    }
+    const detected = detectSafeImageFormat(buffer);
+    if (!detected) {
+      return res.status(415).json({ error: 'Stored profile photo format is invalid.' });
+    }
+
+    res.setHeader('Content-Type', detected.mimeType);
+    res.setHeader('Cache-Control', 'private, max-age=300');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    return res.send(buffer);
+  } catch (err) {
+    next(err);
+  }
+});
+
 app.get('/api/auth/admin-access', requireAuth, async (req: AuthedRequest, res, next) => {
   try {
     const entries = await credentialNoticesRepo.listUserAdminAccessHistory(req.authUser!.id);
@@ -1482,6 +1620,7 @@ app.get('/api/workspace', requireAuth, async (req: AuthedRequest, res, next) => 
         major: u.major ?? 'General Studies',
         year: u.year ?? 'Semester 1',
         initials: u.initials,
+        avatarUrl: u.avatarUrl ?? null,
         language: u.language,
         mustChangePassword: u.mustChangePassword,
         activatedBy: u.activatedBy,
@@ -4408,6 +4547,7 @@ app.get('/api/assignments/:assignmentId/participants', requireAuth, requireDosen
         major: stu.major ?? 'General Studies',
         year: stu.year ?? 'Semester 1',
         initials: stu.initials,
+        avatarUrl: stu.avatarUrl ?? null,
         language: stu.language,
         practiceSessionsCount: stu.practiceSessionsCount,
         feedbackUptakeRate: stu.feedbackUptakeRate,
@@ -5216,6 +5356,7 @@ async function buildAuthoritativeCourseGradebook(
       major: u.major ?? 'General Studies',
       year: u.year ?? 'Semester 1',
       initials: u.initials,
+      avatarUrl: u.avatarUrl ?? null,
       language: u.language,
       mustChangePassword: u.mustChangePassword,
       activatedBy: u.activatedBy,
@@ -7689,6 +7830,7 @@ app.get('/api/chat/threads', requireAuth, async (req: AuthedRequest, res, next) 
         role: u.role,
         nim: u.nim,
         initials: u.initials,
+        avatarUrl: u.avatarUrl ?? null,
         major: u.major,
         year: u.year,
       }));

@@ -26,6 +26,8 @@ export interface ServerUser {
   major?: string;
   year?: string;
   initials: string;
+  avatarUrl?: string | null;
+  avatarStoragePath?: string | null;
   language: 'id' | 'en' | 'de';
   passwordHash: string | null;
   passwordHashAlgo: PasswordHashAlgo;
@@ -55,6 +57,8 @@ export function mapUserRow(row: typeof users.$inferSelect): ServerUser {
     major: row.major ?? undefined,
     year: row.year ?? undefined,
     initials: row.initials,
+    avatarUrl: row.avatarUrl ?? null,
+    avatarStoragePath: row.avatarStoragePath ?? null,
     language: row.language as 'id' | 'en' | 'de',
     passwordHash: row.passwordHash,
     passwordHashAlgo: row.passwordHashAlgo as PasswordHashAlgo,
@@ -83,6 +87,7 @@ export function sanitizeUser(user: ServerUser) {
     major: user.major,
     year: user.year,
     initials: user.initials,
+    avatarUrl: user.avatarUrl ?? null,
     language: user.language,
     mustChangePassword: user.mustChangePassword,
     emailVerified: user.emailVerified,
@@ -568,4 +573,22 @@ export async function updateUserSettings(
     .where(eq(users.id, userId))
     .returning();
   return row ? { user: mapUserRow(row), recoveryEmailChanged, changedFields } : null;
+}
+
+export async function updateUserAvatar(
+  userId: string,
+  avatarUrl: string | null,
+  avatarStoragePath: string | null
+): Promise<ServerUser | null> {
+  const db = getDb();
+  const [row] = await db
+    .update(users)
+    .set({
+      avatarUrl,
+      avatarStoragePath,
+      updatedAt: new Date(),
+    })
+    .where(eq(users.id, userId))
+    .returning();
+  return row ? mapUserRow(row) : null;
 }

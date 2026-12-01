@@ -246,6 +246,12 @@ interface LMSContextValue {
     recoveryPromptDismissed?: boolean;
     welcomeTourSeen?: boolean;
   }) => Promise<void>;
+  uploadProfileAvatar: (payload: { contentBase64: string; mimeType: string }) => Promise<AuthUser>;
+  removeProfileAvatar: () => Promise<AuthUser>;
+  avatarEditorOpen: boolean;
+  avatarEditorInitialFile: File | null;
+  openAvatarEditor: (initialFile?: File | null) => void;
+  closeAvatarEditor: () => void;
   refreshSession: () => Promise<void>;
   refreshWorkspace: () => Promise<void>;
   verifyStepUp: (password: string) => Promise<StepUpResponse>;
@@ -1823,6 +1829,44 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     },
     [pushToast]
   );
+
+  const [avatarEditorOpen, setAvatarEditorOpen] = useState(false);
+  const [avatarEditorInitialFile, setAvatarEditorInitialFile] = useState<File | null>(null);
+
+  const openAvatarEditor = useCallback((initialFile?: File | null) => {
+    setAvatarEditorInitialFile(initialFile ?? null);
+    setAvatarEditorOpen(true);
+  }, []);
+
+  const closeAvatarEditor = useCallback(() => {
+    setAvatarEditorOpen(false);
+    setAvatarEditorInitialFile(null);
+  }, []);
+
+  const uploadProfileAvatar = useCallback(
+    async (payload: { contentBase64: string; mimeType: string }) => {
+      const data = unwrapResult(await api.auth.uploadAvatar(payload, generateRequestId()));
+      setAuthUser(data.user);
+      setStudents((prev) =>
+        prev.map((s) =>
+          s.id === data.user.id ? { ...s, avatarUrl: data.user.avatarUrl ?? null } : s
+        )
+      );
+      pushToast(t('profileAvatar.savedToast'), 'success');
+      return data.user;
+    },
+    [pushToast]
+  );
+
+  const removeProfileAvatar = useCallback(async () => {
+    const data = unwrapResult(await api.auth.deleteAvatar(generateRequestId()));
+    setAuthUser(data.user);
+    setStudents((prev) =>
+      prev.map((s) => (s.id === data.user.id ? { ...s, avatarUrl: null } : s))
+    );
+    pushToast(t('profileAvatar.removedToast'), 'success');
+    return data.user;
+  }, [pushToast]);
 
   const markCourseAnnouncementsRead = useCallback(
     async (courseId: string) => {
@@ -4780,6 +4824,12 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     submitRecoveryEmail,
     resendEmailVerification,
     updateUserSettings,
+    uploadProfileAvatar,
+    removeProfileAvatar,
+    avatarEditorOpen,
+    avatarEditorInitialFile,
+    openAvatarEditor,
+    closeAvatarEditor,
     refreshSession,
     refreshWorkspace,
     verifyStepUp,

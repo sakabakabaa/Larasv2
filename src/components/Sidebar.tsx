@@ -31,7 +31,6 @@ import {
   SidebarItemSpec,
 } from '../shared/navigation';
 import { LarasLogo } from './LarasLogo';
-import { UserMenu } from './UserMenu';
 import {
   AnimatedAccordion,
   AnimatedDrawer,
@@ -39,11 +38,6 @@ import {
   PANE_SPRING,
   SlidingTabIndicator,
 } from './motion';
-
-export const LECTURER_AVATAR =
-  '/src/assets/images/avatar_lecturer_portrait_1795610728495.jpg';
-export const STUDENT_AVATAR =
-  '/src/assets/images/avatar_student_portrait_1795610729113.jpg';
 
 const COLLAPSED_GROUPS_STORAGE_KEY = 'laras-sidebar-collapsed-groups';
 
@@ -387,11 +381,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
           );
         })}
       </nav>
-
-      {/* 3. Sidebar Bottom User Block (opens upward menu) */}
-      <div className="px-2.5 py-2.5 border-t border-[var(--border-subtle)] shrink-0">
-        <UserMenu placement="sidebar" collapsed={collapsed} onAction={onCloseMobile} />
-      </div>
     </div>
   );
 

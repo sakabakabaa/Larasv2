@@ -103,6 +103,23 @@ export function createRealAuthApi(): AuthApi {
         })
       );
     },
+    uploadAvatar(payload, requestId) {
+      return safeApiCall(() =>
+        rawApiRequest('/api/auth/avatar', {
+          method: 'PUT',
+          body: payload,
+          requestId,
+        })
+      );
+    },
+    deleteAvatar(requestId) {
+      return safeApiCall(() =>
+        rawApiRequest('/api/auth/avatar', {
+          method: 'DELETE',
+          requestId,
+        })
+      );
+    },
     getAdminAccessHistory() {
       return safeApiCall(() => rawApiRequest('/api/auth/admin-access'));
     },

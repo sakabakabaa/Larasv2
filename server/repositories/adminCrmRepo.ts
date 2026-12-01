@@ -68,6 +68,7 @@ export interface AdminUserDirectoryRowDTO {
   courseCodes: string[];
   openTicketCount: number;
   activated: boolean;
+  avatarUrl?: string | null;
 }
 
 export interface User360DTO {
@@ -76,6 +77,7 @@ export interface User360DTO {
     name: string;
     email: string;
     initials: string;
+    avatarUrl?: string | null;
     role: string;
     nim: string | null;
     program: string | null;
@@ -341,6 +343,7 @@ export async function listAdminUsersDirectory(filters: {
       id: users.id,
       name: users.name,
       email: users.email,
+      avatarUrl: users.avatarUrl,
       role: users.role,
       nim: users.nim,
       major: users.major,
@@ -430,6 +433,7 @@ export async function listAdminUsersDirectory(filters: {
       courseCodes: Array.from(codesByUser.get(u.id) ?? []).sort(),
       openTicketCount: ticketCountByUser.get(u.id) ?? 0,
       activated: Boolean(u.passwordHash) && !u.mustChangePassword,
+      avatarUrl: u.avatarUrl ?? null,
     })),
     total,
     page,
@@ -445,6 +449,7 @@ export async function getUser360(userId: string): Promise<User360DTO | null> {
       name: users.name,
       email: users.email,
       initials: users.initials,
+      avatarUrl: users.avatarUrl,
       role: users.role,
       nim: users.nim,
       major: users.major,
@@ -567,6 +572,7 @@ export async function getUser360(userId: string): Promise<User360DTO | null> {
       name: userRow.name,
       email: userRow.email,
       initials: userRow.initials,
+      avatarUrl: userRow.avatarUrl ?? null,
       role: userRow.role,
       nim: userRow.nim ?? null,
       program: userRow.major ?? null,

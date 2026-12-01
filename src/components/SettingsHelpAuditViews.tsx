@@ -43,6 +43,7 @@ import { downloadTextFile } from '../utils/formatters';
 import { LanguageSwitcher } from './LanguageSwitcher';
 import { EmptyState, ErrorState, ForbiddenState, LoadingSkeleton } from './states';
 import { StudentLearningProfileCard } from './profile/StudentLearningProfileCard';
+import { ProfilePictureSection } from './profile/ProfilePictureSection';
 import { NotificationSettingsSection } from './notifications/NotificationSettingsSection';
 
 // ==========================================
@@ -221,6 +222,8 @@ export const UserSettingsView: React.FC<{
               </button>
             )}
           </div>
+
+          <ProfilePictureSection />
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
