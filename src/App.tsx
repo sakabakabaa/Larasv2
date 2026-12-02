@@ -105,6 +105,8 @@ import {
   PrimaryNavId,
 } from './shared/navigation';
 
+import { AppBackdrop } from './components/AppBackdrop';
+
 const MOBILE_ICONS: Record<PrimaryNavId, React.FC<{ className?: string }>> = {
   beranda: Home,
   kelas: BookOpen,
@@ -320,7 +322,8 @@ const AppShell: React.FC = () => {
   return (
     <>
       <ImpersonationBar />
-      <div className="min-h-screen w-full max-w-full bg-[var(--bg-canvas)] text-[var(--text-ink)] flex pt-[var(--impersonation-bar-h)]">
+      <div className="relative isolate min-h-screen w-full max-w-full bg-[var(--bg-canvas)] text-[var(--text-ink)] flex pt-[var(--impersonation-bar-h)]">
+        {(route.view === 'beranda' || route.view === 'kelas') && <AppBackdrop />}
         <Sidebar
           mobileOpen={mobileMenuOpen}
           onCloseMobile={() => setMobileMenuOpen(false)}

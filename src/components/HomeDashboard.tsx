@@ -55,6 +55,9 @@ import {
 } from './motion';
 import { CourseCoverImage } from './course/CourseCoverImage';
 
+// Animated route art; the SVG carries its own prefers-reduced-motion handling.
+const heroRouteSrc = '/brand/hero-rute-animated.svg';
+
 interface HomeDashboardProps {
   onOpenMobileMenu?: () => void;
 }
@@ -1319,22 +1322,14 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = () => {
           <div className="col-span-12 lg:col-span-4 flex flex-col gap-5 lg:h-[748px]">
             {/* 1. Brand Live Hero Card (static height: 184px) */}
             <section className="relative h-[184px] shrink-0 overflow-hidden rounded-[24px] bg-gradient-to-br from-[var(--brand-900)] via-[var(--brand-700)] to-[var(--brand-action)] text-white p-5 shadow-[0_16px_38px_rgba(127,29,22,0.28)] flex flex-col justify-between">
-              {/* Subtle oversized translucent clock watermark on right */}
-              <svg
+              {/* Hero Rute route art covers the whole card; object-cover rescales it to the card height and crops the left edge so the text side stays calm. */}
+              <img
+                src={heroRouteSrc}
+                alt=""
                 aria-hidden="true"
-                viewBox="0 0 120 120"
-                className="pointer-events-none absolute -right-3 top-3 w-28 h-28 text-white/[0.14]"
-                fill="none"
-              >
-                <circle cx="60" cy="60" r="46" stroke="currentColor" strokeWidth="9" />
-                <path
-                  d="M60 32V60L78 72"
-                  stroke="currentColor"
-                  strokeWidth="9"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
-              </svg>
+                draggable={false}
+                className="pointer-events-none absolute inset-0 h-full w-full select-none object-cover object-right"
+              />
 
               <div className="relative z-10 flex flex-col justify-between h-full">
                 <div>
