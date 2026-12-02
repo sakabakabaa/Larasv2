@@ -7,7 +7,6 @@ import {
   FileScan,
   LayoutGrid,
   Plus,
-  Trash2,
   X,
 } from 'lucide-react';
 import { useLMS } from '../context/LMSContext';
@@ -22,7 +21,7 @@ import { api } from '../data/api';
 import { PaperExtractModal } from './grading/GradingModals';
 import { useT, type TKey } from '../i18n';
 import { AnimatedModal } from './motion';
-import { ConfirmDialog } from './states';
+import { AssignmentActionsMenu } from './assignments/AssignmentActionsMenu';
 import { DESKTOP_ONLY_MIN_WIDTH } from './workspace/DesktopOnlyGate';
 import { useWorkspaceMinWidth } from './workspace/tokens';
 
@@ -44,7 +43,6 @@ export const CourseAssignmentsTab: React.FC<{ course: Course }> = ({ course }) =
     getStudentSubmission,
     getNeedsGradingQueue,
     addAssignment,
-    deleteAssignment,
     submitAssignment,
     navigate,
     pushToast,
@@ -52,7 +50,6 @@ export const CourseAssignmentsTab: React.FC<{ course: Course }> = ({ course }) =
   const t = useT();
   const builderFits = useWorkspaceMinWidth(DESKTOP_ONLY_MIN_WIDTH);
   const [creating, setCreating] = useState(false);
-  const [pendingDeleteDraft, setPendingDeleteDraft] = useState<Assignment | null>(null);
 
   // Defense-in-depth: students never see unpublished drafts
   const courseAssignments = assignments.filter(
@@ -238,17 +235,7 @@ export const CourseAssignmentsTab: React.FC<{ course: Course }> = ({ course }) =
                       <LayoutGrid className="w-3.5 h-3.5" />
                       {t('courseAsg.continueInBuilder')}
                     </button>
-                    {asgSubs.length === 0 && (
-                      <button
-                        type="button"
-                        onClick={() => setPendingDeleteDraft(asg)}
-                        title={t('courseAsg.deleteDraft')}
-                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md text-xs font-medium border border-[var(--semantic-danger)]/30 bg-[var(--semantic-danger-tint)] text-[var(--semantic-danger)] hover:opacity-90 whitespace-nowrap transition-opacity"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                        {t('courseAsg.deleteDraft')}
-                      </button>
-                    )}
+                    <AssignmentActionsMenu assignment={asg} submissionCount={asgSubs.length} variant="row" />
                   </div>
                 ) : (
                   <div
@@ -317,6 +304,7 @@ export const CourseAssignmentsTab: React.FC<{ course: Course }> = ({ course }) =
                       <ClipboardCheck className="w-3.5 h-3.5" />
                       {queueCount > 0 ? t('courseAsg.grade', { count: queueCount }) : t('courseAsg.review')}
                     </button>
+                    <AssignmentActionsMenu assignment={asg} submissionCount={asgSubs.length} variant="row" />
                   </div>
                 )}
               </div>
@@ -324,21 +312,6 @@ export const CourseAssignmentsTab: React.FC<{ course: Course }> = ({ course }) =
           })}
         </div>
       )}
-
-      {/* Delete Draft Confirm Dialog */}
-      <ConfirmDialog
-        open={Boolean(pendingDeleteDraft)}
-        title={t('builder.assignment.discardConfirmTitle')}
-        itemName={pendingDeleteDraft?.title ?? ''}
-        description={t('builder.assignment.discardConfirmDesc')}
-        confirmLabel={t('courseAsg.deleteDraft')}
-        onCancel={() => setPendingDeleteDraft(null)}
-        onConfirm={() => {
-          const target = pendingDeleteDraft;
-          setPendingDeleteDraft(null);
-          if (target) void deleteAssignment(target.id);
-        }}
-      />
 
       {/* Real Paper Extraction & Enrolled Student Match Modal */}
       {role === 'dosen' && (

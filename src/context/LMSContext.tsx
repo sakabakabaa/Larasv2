@@ -3707,11 +3707,12 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     async (assignmentId: string): Promise<boolean> => {
       const prevAssignments = assignments;
       const prevSubmissions = submissions;
+      const targetTitle = prevAssignments.find((a) => a.id === assignmentId)?.title ?? '';
       try {
         unwrapResult(await api.assignments.delete(assignmentId, generateRequestId()));
         setAssignments((prev) => prev.filter((a) => a.id !== assignmentId));
         setSubmissions((prev) => prev.filter((s) => s.assignmentId !== assignmentId));
-        pushToast(t('lms.toast.assignmentDeleted'), 'success');
+        pushToast(t('lms.toast.assignmentDeleted', { title: targetTitle }), 'success');
         return true;
       } catch (e) {
         setAssignments(prevAssignments);

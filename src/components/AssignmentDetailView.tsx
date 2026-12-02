@@ -60,6 +60,7 @@ import {
   deriveAssignmentBriefFromElements,
 } from '../shared/assignmentBuilder';
 import { VisualBlocksRenderer, type QuestionBlockMeta } from './VisualBlocksRenderer';
+import { AssignmentActionsMenu } from './assignments/AssignmentActionsMenu';
 import {
   ConfirmDialog,
   ForbiddenState,
@@ -1336,6 +1337,12 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
               <ClipboardCheck className="w-4 h-4" />
               {t('assignmentDetail.openGradingQueue')}
             </button>
+            <AssignmentActionsMenu
+              assignment={assignment}
+              submissionCount={submissions.filter((s) => s.assignmentId === assignment.id).length}
+              variant="header"
+              onDeleted={() => navigate({ view: 'course', courseId: course.id, tab: 'tugas' })}
+            />
           </div>
         )}
       </header>

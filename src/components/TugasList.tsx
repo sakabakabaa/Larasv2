@@ -47,6 +47,7 @@ interface TugasListProps {
   onOpen: (item: TugasListItem) => void;
   onCreate?: () => void;
   onPreGrade?: (item: TugasListItem) => void;
+  renderRowActions?: (item: TugasListItem) => React.ReactNode;
 }
 
 const INITIAL_VISIBLE = 15;
@@ -96,6 +97,7 @@ export const TugasList: React.FC<TugasListProps> = ({
   onOpen,
   onCreate,
   onPreGrade,
+  renderRowActions,
 }) => {
   const t = useT();
   const [query, setQuery] = useState('');
@@ -134,13 +136,21 @@ export const TugasList: React.FC<TugasListProps> = ({
     onCourseFilterChange(DEFAULT_TUGAS_FILTERS.courseId);
   };
 
-  const hasActionCol = useMemo(
+  const hasPreGradeCol = useMemo(
     () =>
       role === 'dosen' &&
       Boolean(onPreGrade) &&
       filtered.some((item) => item.needsGrading > 0 && (item.canPreGrade ?? !item.isInteractive)),
     [role, onPreGrade, filtered]
   );
+  const hasTrailingMenu = role === 'dosen' && Boolean(renderRowActions);
+  const actionColWidth = hasPreGradeCol
+    ? hasTrailingMenu
+      ? 'w-[92px] sm:w-[168px]'
+      : 'w-[52px] sm:w-[132px]'
+    : hasTrailingMenu
+    ? 'w-11'
+    : '';
 
   const renderRow = (item: TugasListItem) => {
     const overdue = !item.done && item.dueDate < todayIso;
@@ -261,8 +271,8 @@ export const TugasList: React.FC<TugasListProps> = ({
           </span>
         </button>
 
-        {hasActionCol && (
-          <div className="w-[52px] sm:w-[132px] flex items-center justify-end pr-3 pl-1 shrink-0">
+        {actionColWidth && (
+          <div className={`${actionColWidth} flex items-center justify-end gap-1.5 pr-3 pl-1 shrink-0`}>
             {canQuickPreGrade && onPreGrade && (
               <button
                 type="button"
@@ -274,6 +284,7 @@ export const TugasList: React.FC<TugasListProps> = ({
                 <span className="hidden sm:inline">{t('batchPreGrade.actionShort')}</span>
               </button>
             )}
+            {renderRowActions?.(item)}
           </div>
         )}
       </li>
@@ -418,7 +429,7 @@ export const TugasList: React.FC<TugasListProps> = ({
               <span>{role === 'dosen' ? t('tugas.colSubmitted') : t('tugas.colScore')}</span>
               <span className="justify-self-end">{t('tugas.colStatus')}</span>
             </div>
-            {hasActionCol && <div className="w-[52px] sm:w-[132px] pr-3 pl-1 shrink-0" />}
+            {actionColWidth && <div className={`${actionColWidth} pr-3 pl-1 shrink-0`} />}
           </div>
 
           {sort === 'tenggat' ? (

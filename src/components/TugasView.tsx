@@ -21,6 +21,7 @@ import { supportsBatchPreGrade } from '../shared/batchPreGrading';
 import { GradingQueueView } from './GradingQueueView';
 import { BatchPreGradeModal } from './grading/BatchPreGradeModal';
 import { TugasList, type TugasListItem } from './TugasList';
+import { AssignmentActionsMenu } from './assignments/AssignmentActionsMenu';
 import { daysUntil } from '../shared/tugasList';
 import { GlobalGradesView } from './GlobalGradesView';
 import {
@@ -498,6 +499,22 @@ export const TugasView: React.FC<TugasViewProps> = ({
                     assignmentId: item.id,
                     title: item.title,
                   })
+              : undefined
+          }
+          renderRowActions={
+            role === 'dosen'
+              ? (item) => {
+                  const asg = assignments.find((a) => a.id === item.id);
+                  if (!asg) return null;
+                  const subCount = submissions.filter((s) => s.assignmentId === asg.id).length;
+                  return (
+                    <AssignmentActionsMenu
+                      assignment={asg}
+                      submissionCount={subCount}
+                      variant="row"
+                    />
+                  );
+                }
               : undefined
           }
         />
