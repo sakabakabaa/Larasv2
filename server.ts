@@ -7095,12 +7095,14 @@ app.post('/api/submissions/:submissionId/ai-draft', requireAuth, requireDosen, a
     if (!asg) return res.status(404).json({ error: 'Assignment not found.' });
 
     const capturedRevision = Array.isArray(existing.revisions) ? existing.revisions.length : 0;
+    const existingElementAnswers =
+      (existing.elementAnswers as Record<string, unknown> | null) ?? undefined;
     const capturedContentHash = computeSubmissionContentHash({
       textResponse: existing.textResponse,
       attachmentText: existing.attachmentText,
       attachmentName: existing.attachmentName,
       linkUrl: existing.linkUrl,
-      elementAnswers: existing.elementAnswers,
+      elementAnswers: existingElementAnswers,
     });
     const capturedRubricHash = computeRubricHash(asg.rubric ?? []);
 
@@ -7110,7 +7112,7 @@ app.post('/api/submissions/:submissionId/ai-draft', requireAuth, requireDosen, a
       rubric: asg.rubric ?? [],
       textResponse: existing.textResponse,
       attachmentText: existing.attachmentText,
-      elementAnswers: existing.elementAnswers,
+      elementAnswers: existingElementAnswers,
       preserveStatuses: true,
       capturedRevision,
       contentHash: capturedContentHash,

@@ -150,6 +150,7 @@ describe('elementAnswers quote validation across gradingRules', () => {
     const merged = mergeDraftPreservingLecturerDecisions(
       {
         generatedAt: '2026-12-01T10:00:00Z',
+        generatedForRevision: 1,
         summaryFeedback: 'Old',
         strengths: [],
         improvements: [],
@@ -169,6 +170,7 @@ describe('elementAnswers quote validation across gradingRules', () => {
       },
       {
         generatedAt: '2026-12-01T11:00:00Z',
+        generatedForRevision: 1,
         summaryFeedback: 'New',
         strengths: [],
         improvements: [],
@@ -195,7 +197,7 @@ describe('External AI Export/Import & Revision History with elementAnswers', () 
     textResponse: undefined,
     elementAnswers: {
       'el-title': 'Digitale Medien',
-      'el-tp': 'Ich lese jeden Tag Nachrichten online.',
+      'el-tp': 'Ich lese jeden Tag aktuelle Nachrichten online.',
     },
     revisions: [
       {
@@ -263,13 +265,15 @@ describe('External AI Export/Import & Revision History with elementAnswers', () 
             severity: 'positive',
           },
         ],
+        confidence: null,
+        flags: [],
       },
       legacyInteractiveSub,
       sampleAssignment.rubric,
       { maxPoints: 100, skipExistingGraded: true, assignment: sampleAssignment }
     );
     assert.equal(validated.errors.length, 0);
-    assert.equal(validated.counts.ok, 1);
+    assert.equal(validated.annotationCounts.ok, 1);
     assert.equal(validated.annotations[0]?.sourceField, 'elementAnswers');
   });
 

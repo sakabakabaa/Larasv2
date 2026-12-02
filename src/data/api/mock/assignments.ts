@@ -266,34 +266,35 @@ export function createMockAssignmentsApi(store: MockStore): AssignmentsApi {
             ) || undefined
           : payload.textResponse;
         if (sub) {
+          const existingSub = sub;
           const hadPreviousGrade =
-            sub.status === 'graded' ||
-            sub.score !== undefined ||
-            sub.overrideScore !== undefined ||
-            Boolean(sub.feedback?.trim()) ||
-            sub.released;
-          const hadReleasedGrade = Boolean(sub.released);
-          const archivedRevisions = sub.revisions.map((rev, idx) => {
-            if (idx !== sub.revisions.length - 1) return rev;
+            existingSub.status === 'graded' ||
+            existingSub.score !== undefined ||
+            existingSub.overrideScore !== undefined ||
+            Boolean(existingSub.feedback?.trim()) ||
+            existingSub.released;
+          const hadReleasedGrade = Boolean(existingSub.released);
+          const archivedRevisions = existingSub.revisions.map((rev, idx) => {
+            if (idx !== existingSub.revisions.length - 1) return rev;
             const archived = { ...rev };
-            if (archived.attachmentText === undefined && sub.attachmentText) {
-              archived.attachmentText = sub.attachmentText;
+            if (archived.attachmentText === undefined && existingSub.attachmentText) {
+              archived.attachmentText = existingSub.attachmentText;
             }
-            if (archived.linkUrl === undefined && sub.linkUrl) {
-              archived.linkUrl = sub.linkUrl;
+            if (archived.linkUrl === undefined && existingSub.linkUrl) {
+              archived.linkUrl = existingSub.linkUrl;
             }
             if (hadPreviousGrade && !archived.grade) {
               const grade: RevisionGrade = {
-                score: sub.score,
-                overrideScore: sub.overrideScore,
-                overrideReason: sub.overrideReason,
-                rubricScores: sub.rubricScores,
-                feedback: sub.feedback,
-                annotations: sub.annotations ?? [],
-                gradedAt: sub.gradedAt,
-                ...(sub.gradedByAi ? { gradedByAi: true } : {}),
-                released: Boolean(sub.released),
-                releasedAt: sub.releasedAt,
+                score: existingSub.score,
+                overrideScore: existingSub.overrideScore,
+                overrideReason: existingSub.overrideReason,
+                rubricScores: existingSub.rubricScores,
+                feedback: existingSub.feedback,
+                annotations: existingSub.annotations ?? [],
+                gradedAt: existingSub.gradedAt,
+                ...(existingSub.gradedByAi ? { gradedByAi: true } : {}),
+                released: Boolean(existingSub.released),
+                releasedAt: existingSub.releasedAt,
               };
               archived.grade = grade;
             }
