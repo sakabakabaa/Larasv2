@@ -397,6 +397,7 @@ export const BUILDER_TEMPLATES: BuilderTemplate[] = [
     hasTwoCol: true,
     defaultCategory: 'Quizzes',
     defaultPoints: 30,
+    defaultRubric: [],
     groups: [
       { title: 'Part 1: Core Concepts', titleDe: 'Teil 1: Grundkonzepte', count: 2 },
       { title: 'Part 2: Matching Check', titleDe: 'Teil 2: Zuordnung', count: 1 },
@@ -427,6 +428,15 @@ export const BUILDER_TEMPLATES: BuilderTemplate[] = [
     hasTwoCol: false,
     defaultCategory: 'Assignments',
     defaultPoints: 100,
+    defaultRubric: [
+      {
+        title: 'Overall Quality & Accuracy',
+        maxPoints: 100,
+        exemplary: 'Thorough, accurate, and clearly structured response.',
+        proficient: 'Meets core requirements with minor gaps.',
+        developing: 'Incomplete or needs further revision.',
+      },
+    ],
     groups: [{ title: 'Part 1: Assignment Task', titleDe: 'Teil 1: Aufgabe', count: 2 }],
     build: () => [
       {
@@ -661,10 +671,14 @@ export function hydrateAssignmentToElements(assignment: Assignment): ActivityEle
     return assignment.elements;
   }
   // Newly created unpublished draft with no brief/elements starts cleanly on the empty builder canvas.
+  const hasOnlyEmptyOrPlaceholderInstructions =
+    assignment.instructions.length === 0 ||
+    (assignment.instructions.length === 1 &&
+      assignment.instructions[0]?.trim() === 'Hand in your response before the deadline.');
   if (
     !assignment.published &&
     !assignment.brief.trim() &&
-    assignment.instructions.length === 0
+    hasOnlyEmptyOrPlaceholderInstructions
   ) {
     return [];
   }

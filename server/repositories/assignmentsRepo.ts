@@ -176,6 +176,8 @@ export async function createAssignmentRecord(params: {
           },
         ];
 
+  const isPublished = params.published ?? true;
+
   const [row] = await db
     .insert(assignments)
     .values({
@@ -188,12 +190,14 @@ export async function createAssignmentRecord(params: {
       points: params.points,
       allowedAttempts: params.allowedAttempts ?? 2,
       publicToken,
-      published: params.published ?? true,
+      published: isPublished,
       brief: params.brief.trim(),
       instructions:
         params.instructions && params.instructions.length > 0
           ? params.instructions
-          : ['Hand in your response before the deadline.'],
+          : isPublished
+            ? ['Hand in your response before the deadline.']
+            : [],
       rubric,
       attachments: [],
       commonErrors: [],

@@ -5,7 +5,11 @@ import type {
   RubricLevel,
 } from '../types/lms';
 import { getRequiredInteractiveElements } from './interactiveAssignment';
-import { checkPublishIssues, type PublishIssue } from './publishIssues';
+import {
+  checkPublishIssues,
+  type BuilderElementLike,
+  type PublishIssue,
+} from './publishIssues';
 
 export const ALLOWED_ASSIGNMENT_CATEGORIES_LIST = [
   'Assignments',
@@ -136,7 +140,7 @@ export function checkAssignmentPublishIssues(params: {
   rubric?: RubricCriterion[] | null;
 }): AssignmentPublishValidationResult {
   const { title, points, elements, activities, rubric } = params;
-  const base = checkPublishIssues(elements, activities);
+  const base = checkPublishIssues(elements as unknown as BuilderElementLike[], activities);
   const mustFix: PublishIssue[] = [...base.mustFix];
   const warnings: PublishIssue[] = [...base.warnings];
 

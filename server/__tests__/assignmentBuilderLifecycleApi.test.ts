@@ -117,10 +117,12 @@ test('assignment Draft -> Publish lifecycle, multi-part activities, student visi
         published: boolean;
         publicToken: string;
         points: number;
+        instructions: string[];
       };
     };
     assert.equal(created.published, false);
     assert.equal(created.points, 100);
+    assert.deepEqual(created.instructions, []);
 
     // 2. Lecturer sees draft in /api/workspace; student does NOT
     const lecturerBoot = (await (

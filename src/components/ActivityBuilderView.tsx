@@ -618,6 +618,15 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
   const currentTitle =
     liveSession?.title ?? lesson?.title ?? assignment?.title ?? t('builder.untitledActivity');
 
+  const [assignmentTitleDraft, setAssignmentTitleDraft] = useState(assignment?.title ?? '');
+  useEffect(() => {
+    if (targetType === 'assignment' && assignment) {
+      setAssignmentTitleDraft(assignment.title);
+    }
+  }, [targetType, assignment?.id, assignment?.title]);
+
+  const displayTitle = targetType === 'assignment' ? assignmentTitleDraft : currentTitle;
+
   const { reducedMotion } = useMotionPreference();
 
   // Unified collapsible panels & studio UI state
@@ -953,7 +962,36 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
     } else if (targetType === 'lesson' && lesson) {
       updateLessonElements(lesson.id, currentElements, { title: nextTitle });
     } else if (targetType === 'assignment' && assignment) {
-      updateAssignmentElements(assignment.id, currentElements, { title: nextTitle });
+      const trimmed = nextTitle.trim();
+      if (!trimmed || trimmed === assignment.title) return;
+      updateAssignmentElements(assignment.id, currentElements, {
+        title: trimmed,
+        activities: currentActivities,
+      });
+    }
+  };
+
+  const handleTitleInputChange = (nextTitle: string) => {
+    if (targetType === 'assignment') {
+      setAssignmentTitleDraft(nextTitle);
+    } else {
+      handleUpdateTitle(nextTitle);
+    }
+  };
+
+  const commitAssignmentTitle = () => {
+    if (targetType !== 'assignment' || !assignment) return;
+    const trimmed = assignmentTitleDraft.trim();
+    if (!trimmed) {
+      setAssignmentTitleDraft(assignment.title);
+      return;
+    }
+    if (trimmed !== assignment.title) {
+      setAssignmentTitleDraft(trimmed);
+      updateAssignmentElements(assignment.id, currentElements, {
+        title: trimmed,
+        activities: currentActivities,
+      });
     }
   };
 
@@ -1419,7 +1457,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
         };
         if (tpl.defaultCategory) metaPatch.category = tpl.defaultCategory;
         if (tpl.defaultPoints) metaPatch.points = tpl.defaultPoints;
-        if (tpl.defaultRubric && tpl.defaultRubric.length > 0) {
+        if (tpl.defaultRubric !== undefined) {
           metaPatch.rubric = tpl.defaultRubric.map((r) => buildRubricCriterion(r));
         }
         void updateAssignmentElements(assignment.id, nextDoc.elements, metaPatch);
@@ -1948,7 +1986,8 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
 
   // Preview must be exactly what students see: the real student components, not a lookalike.
   const studentPreviewActive =
-    previewMode && supportsActivities && (targetType === 'lesson' ? Boolean(lesson) : true);
+    previewMode &&
+    ((targetType === 'lesson' && Boolean(lesson)) || targetType === 'live_class');
   const previewClassMinutes = (() => {
     if (targetType !== 'live_class' || !liveSession) return undefined;
     const win = computeLiveSessionWindow(liveSession, new Date(), 'en');
@@ -1976,7 +2015,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
 
   const hasPublishAction =
     (targetType === 'live_class' && Boolean(liveSession)) ||
-    (targetType === 'assignment' && Boolean(assignment) && !assignment.published);
+    (targetType === 'assignment' && Boolean(assignment && !assignment.published));
 
   const sortedTemplates = useMemo(() => {
     const score = (rec: string) =>
@@ -2052,8 +2091,15 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
 
                 <input
                   type="text"
-                  value={currentTitle}
-                  onChange={(e) => handleUpdateTitle(e.target.value)}
+                  value={displayTitle}
+                  onChange={(e) => handleTitleInputChange(e.target.value)}
+                  onBlur={commitAssignmentTitle}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && targetType === 'assignment') {
+                      commitAssignmentTitle();
+                      e.currentTarget.blur();
+                    }
+                  }}
                   aria-label={t('builder.toolbar.titleAria')}
                   className={`hidden sm:block w-32 sm:w-40 2xl:w-56 ${WS_CONTROL_H} px-2 ${WS_CONTROL_RADIUS} bg-transparent hover:bg-[var(--bg-surface-2)] focus:bg-[var(--bg-surface)] border border-transparent focus:border-[var(--border-strong)] text-[13.5px] font-semibold text-[var(--text-ink)] tracking-tight truncate focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]/35`}
                 />
@@ -2723,7 +2769,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                       : ''}
                   </p>
                   <h2 className="text-lg sm:text-xl font-bold text-[var(--text-ink)] tracking-tight truncate mt-0.5">
-                    {currentTitle}
+                    {displayTitle || currentTitle}
                   </h2>
                 </div>
                 <div className="flex items-center gap-3 text-xs font-mono-tabular text-[var(--text-ink-3)] shrink-0">
@@ -4334,8 +4380,15 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                       {t('builder.field.title')}
                     </label>
                     <input
-                      value={currentTitle}
-                      onChange={(e) => handleUpdateTitle(e.target.value)}
+                      value={displayTitle}
+                      onChange={(e) => handleTitleInputChange(e.target.value)}
+                      onBlur={commitAssignmentTitle}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' && targetType === 'assignment') {
+                          commitAssignmentTitle();
+                          e.currentTarget.blur();
+                        }
+                      }}
                       className="w-full px-3 py-2 rounded-xl border border-[var(--border-subtle)] text-xs"
                     />
                   </div>

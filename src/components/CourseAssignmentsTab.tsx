@@ -329,7 +329,7 @@ export const CourseAssignmentsTab: React.FC<{ course: Course }> = ({ course }) =
       <ConfirmDialog
         open={Boolean(pendingDeleteDraft)}
         title={t('builder.assignment.discardConfirmTitle')}
-        itemName={pendingDeleteDraft?.title}
+        itemName={pendingDeleteDraft?.title ?? ''}
         description={t('builder.assignment.discardConfirmDesc')}
         confirmLabel={t('courseAsg.deleteDraft')}
         onCancel={() => setPendingDeleteDraft(null)}

@@ -41,12 +41,27 @@ export const AssignmentPageSettingsPanel: React.FC<AssignmentPageSettingsPanelPr
 }) => {
   const t = useT();
 
+  const [attemptsDraft, setAttemptsDraft] = useState(String(assignment.allowedAttempts));
+  const [dueTimeDraft, setDueTimeDraft] = useState(assignment.dueTime);
+  const [pointsDraft, setPointsDraft] = useState(String(assignment.points));
   const [briefDraft, setBriefDraft] = useState(assignment.brief);
   const [instructionsDraft, setInstructionsDraft] = useState(
     assignment.instructions.join('\n')
   );
   const [rubricDraft, setRubricDraft] = useState<RubricCriterion[]>(assignment.rubric);
   const [expandedCriterionId, setExpandedCriterionId] = useState<string | null>(null);
+
+  useEffect(() => {
+    setAttemptsDraft(String(assignment.allowedAttempts));
+  }, [assignment.id, assignment.allowedAttempts]);
+
+  useEffect(() => {
+    setDueTimeDraft(assignment.dueTime);
+  }, [assignment.id, assignment.dueTime]);
+
+  useEffect(() => {
+    setPointsDraft(String(assignment.points));
+  }, [assignment.id, assignment.points]);
 
   useEffect(() => {
     setBriefDraft(assignment.brief);
@@ -63,6 +78,50 @@ export const AssignmentPageSettingsPanel: React.FC<AssignmentPageSettingsPanelPr
   const rubricTotal = computeRubricTotalPoints(rubricDraft);
   const hasRubric = rubricDraft.length > 0;
   const rubricMismatch = hasRubric && rubricTotal !== assignment.points;
+
+  const commitAttempts = () => {
+    const trimmed = attemptsDraft.trim();
+    if (!trimmed) {
+      setAttemptsDraft(String(assignment.allowedAttempts));
+      return;
+    }
+    const parsed = Number(trimmed);
+    if (!Number.isFinite(parsed)) {
+      setAttemptsDraft(String(assignment.allowedAttempts));
+      return;
+    }
+    const clamped = Math.max(1, Math.min(100, Math.round(parsed)));
+    setAttemptsDraft(String(clamped));
+    if (clamped !== assignment.allowedAttempts) {
+      onPatchMeta({ allowedAttempts: clamped });
+    }
+  };
+
+  const commitDueTime = () => {
+    const trimmed = dueTimeDraft.trim();
+    if (trimmed !== assignment.dueTime) {
+      setDueTimeDraft(trimmed);
+      onPatchMeta({ dueTime: trimmed });
+    }
+  };
+
+  const commitPoints = () => {
+    const trimmed = pointsDraft.trim();
+    if (!trimmed) {
+      setPointsDraft(String(assignment.points));
+      return;
+    }
+    const parsed = Number(trimmed);
+    if (!Number.isFinite(parsed)) {
+      setPointsDraft(String(assignment.points));
+      return;
+    }
+    const clamped = Math.max(0, Math.min(10000, Math.round(parsed)));
+    setPointsDraft(String(clamped));
+    if (clamped !== assignment.points) {
+      onPatchMeta({ points: clamped });
+    }
+  };
 
   const commitBrief = (value: string) => {
     if (value !== assignment.brief) {
@@ -193,12 +252,15 @@ export const AssignmentPageSettingsPanel: React.FC<AssignmentPageSettingsPanelPr
             type="number"
             min={1}
             max={100}
-            value={assignment.allowedAttempts}
-            onChange={(e) =>
-              onPatchMeta({
-                allowedAttempts: Math.max(1, Math.min(100, Math.round(Number(e.target.value) || 1))),
-              })
-            }
+            value={attemptsDraft}
+            onChange={(e) => setAttemptsDraft(e.target.value)}
+            onBlur={commitAttempts}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                commitAttempts();
+                e.currentTarget.blur();
+              }
+            }}
             className="w-full px-2.5 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-mono-tabular"
           />
         </div>
@@ -221,8 +283,15 @@ export const AssignmentPageSettingsPanel: React.FC<AssignmentPageSettingsPanelPr
             {t('builder.pageSettings.dueTime')}
           </label>
           <input
-            value={assignment.dueTime}
-            onChange={(e) => onPatchMeta({ dueTime: e.target.value })}
+            value={dueTimeDraft}
+            onChange={(e) => setDueTimeDraft(e.target.value)}
+            onBlur={commitDueTime}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                commitDueTime();
+                e.currentTarget.blur();
+              }
+            }}
             placeholder="23:59"
             className="w-full px-2.5 py-2 rounded-xl border border-[var(--border-subtle)] text-xs font-mono-tabular"
           />
@@ -239,12 +308,15 @@ export const AssignmentPageSettingsPanel: React.FC<AssignmentPageSettingsPanelPr
             type="number"
             min={1}
             max={10000}
-            value={assignment.points}
-            onChange={(e) =>
-              onPatchMeta({
-                points: Math.max(0, Math.min(10000, Math.round(Number(e.target.value) || 0))),
-              })
-            }
+            value={pointsDraft}
+            onChange={(e) => setPointsDraft(e.target.value)}
+            onBlur={commitPoints}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                commitPoints();
+                e.currentTarget.blur();
+              }
+            }}
             className="w-24 px-2.5 py-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-mono-tabular text-right font-semibold"
           />
         </div>
@@ -263,7 +335,10 @@ export const AssignmentPageSettingsPanel: React.FC<AssignmentPageSettingsPanelPr
           {hasRubric && rubricTotal > 0 && rubricTotal !== assignment.points && (
             <button
               type="button"
-              onClick={() => onPatchMeta({ points: rubricTotal })}
+              onClick={() => {
+                setPointsDraft(String(rubricTotal));
+                onPatchMeta({ points: rubricTotal });
+              }}
               className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] hover:border-[var(--brand-action)]/50 text-[11px] font-semibold text-[var(--brand-text)] transition-colors"
             >
               <RefreshCw className="w-3 h-3" aria-hidden="true" />
@@ -273,7 +348,10 @@ export const AssignmentPageSettingsPanel: React.FC<AssignmentPageSettingsPanelPr
           {blocksTotalPoints > 0 && blocksTotalPoints !== assignment.points && (
             <button
               type="button"
-              onClick={() => onPatchMeta({ points: blocksTotalPoints })}
+              onClick={() => {
+                setPointsDraft(String(blocksTotalPoints));
+                onPatchMeta({ points: blocksTotalPoints });
+              }}
               className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] hover:border-[var(--brand-action)]/50 text-[11px] font-semibold text-[var(--text-ink-2)] hover:text-[var(--brand-text)] transition-colors"
             >
               <RefreshCw className="w-3 h-3" aria-hidden="true" />

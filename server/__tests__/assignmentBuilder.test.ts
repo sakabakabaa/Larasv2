@@ -11,7 +11,11 @@ import {
 } from '../../src/shared/assignmentBuilder.ts';
 import { groupIntoActivities } from '../../src/shared/activities.ts';
 import { scoreInteractiveAssignment } from '../../src/shared/interactiveAssignment.ts';
-import type { ActivityElement, ActivityMeta } from '../../src/types/lms.ts';
+import {
+  BUILDER_TEMPLATES,
+  hydrateAssignmentToElements,
+} from '../../src/data/builderCatalog.ts';
+import type { ActivityElement, ActivityMeta, Assignment } from '../../src/types/lms.ts';
 
 test('defaultAssignmentDueDate returns +7 days in YYYY-MM-DD format', () => {
   const base = new Date(2026, 4, 10, 12, 0, 0); // May 10, 2026
@@ -202,4 +206,65 @@ test('validateRubricPayload accepts valid criteria and rejects invalid shapes', 
   assert.equal(validateRubricPayload('not-array').ok, false);
   assert.equal(validateRubricPayload([{ title: '', maxPoints: 10 }]).ok, false);
   assert.equal(validateRubricPayload([{ title: 'Zero', maxPoints: 0 }]).ok, false);
+});
+
+test('hydrateAssignmentToElements returns empty canvas for blank unpublished drafts', () => {
+  const baseDraft: Assignment = {
+    id: 'asg-draft-1',
+    courseId: 'c1',
+    title: 'Untitled Assignment',
+    category: 'Assignments',
+    dueDate: '2026-12-20',
+    dueTime: '23:59',
+    points: 100,
+    allowedAttempts: 2,
+    publicToken: 'tk-1',
+    published: false,
+    brief: '',
+    instructions: [],
+    rubric: [buildRubricCriterion({ title: 'Overall Quality & Accuracy', maxPoints: 100 })],
+    attachments: [],
+    elements: [],
+  };
+
+  assert.deepEqual(hydrateAssignmentToElements(baseDraft), []);
+  assert.deepEqual(
+    hydrateAssignmentToElements({
+      ...baseDraft,
+      instructions: ['Hand in your response before the deadline.'],
+    }),
+    []
+  );
+  // Published assignment without elements still hydrates legacy brief + writing blocks
+  assert.equal(
+    hydrateAssignmentToElements({ ...baseDraft, published: true }).length,
+    2
+  );
+});
+
+test('tpl-auto-quiz clears default rubric and tpl-blank-assignment syncs rubric to defaultPoints', () => {
+  const autoQuiz = BUILDER_TEMPLATES.find((t) => t.id === 'tpl-auto-quiz');
+  assert.ok(autoQuiz);
+  assert.deepEqual(autoQuiz.defaultRubric, []);
+  const quizElements = autoQuiz.build();
+  const quizReport = checkAssignmentPublishIssues({
+    title: 'Quick Quiz',
+    points: autoQuiz.defaultPoints ?? 30,
+    elements: quizElements,
+    rubric: autoQuiz.defaultRubric.map((r) => buildRubricCriterion(r)),
+  });
+  assert.deepEqual(quizReport.mustFix, []);
+
+  const blankTpl = BUILDER_TEMPLATES.find((t) => t.id === 'tpl-blank-assignment');
+  assert.ok(blankTpl);
+  assert.ok(Array.isArray(blankTpl.defaultRubric) && blankTpl.defaultRubric.length > 0);
+  const blankRubric = blankTpl.defaultRubric.map((r) => buildRubricCriterion(r));
+  assert.equal(computeRubricTotalPoints(blankRubric), blankTpl.defaultPoints);
+  const blankReport = checkAssignmentPublishIssues({
+    title: 'Blank Task',
+    points: blankTpl.defaultPoints ?? 100,
+    elements: blankTpl.build(),
+    rubric: blankRubric,
+  });
+  assert.deepEqual(blankReport.mustFix, []);
 });

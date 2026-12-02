@@ -111,6 +111,7 @@ import type {
   GradebookColumnSourceType,
   GradebookCsvScope,
   GradebookEntryStatus,
+  RubricCriterion,
 } from './src/types/lms.ts';
 import { computeOutcomeCoverage, diffRpsSections, validateRpsSections } from './server/rpsDiff.ts';
 import { normalizeRpsPlanPayload } from './server/rpsPlanPayload.ts';
@@ -4872,7 +4873,7 @@ app.patch('/api/assignments/:assignmentId/elements', requireAuth, requireDosen, 
         mInstructions = meta.instructions.map((item) => item.trim()).filter(Boolean);
       }
 
-      let mRubric: ReturnType<typeof validateRubricPayload> extends { ok: true; rubric: infer R } ? R | undefined : never;
+      let mRubric: RubricCriterion[] | undefined;
       if (meta.rubric !== undefined) {
         const rubricCheck = validateRubricPayload(meta.rubric);
         if (!rubricCheck.ok) {
