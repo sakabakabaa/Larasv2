@@ -18,6 +18,7 @@ import {
   subscribeGlobalApiError,
   subscribeGlobalApiSuccess,
   subscribeImpersonationSync,
+  subscribeTokenRotationSync,
 } from './http';
 import {
   clientErrorReporter,
@@ -69,6 +70,7 @@ export {
   subscribeGlobalApiError,
   subscribeGlobalApiSuccess,
   subscribeImpersonationSync,
+  subscribeTokenRotationSync,
   swrCache,
 };
 export type {

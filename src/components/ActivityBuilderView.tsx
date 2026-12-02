@@ -1882,6 +1882,12 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
     setShowVersions(false);
   };
 
+  const sortedTemplates = useMemo(() => {
+    const score = (rec: string) =>
+      rec === targetType ? 0 : rec === 'any' ? 1 : 2;
+    return [...BUILDER_TEMPLATES].sort((a, b) => score(a.recommendedFor) - score(b.recommendedFor));
+  }, [targetType]);
+
   const backFallback: LegacyRoute =
     targetType === 'lesson'
       ? { view: 'course', courseId, tab: 'materi' }
@@ -2036,12 +2042,6 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
   const hasPublishAction =
     (targetType === 'live_class' && Boolean(liveSession)) ||
     (targetType === 'assignment' && Boolean(assignment && !assignment.published));
-
-  const sortedTemplates = useMemo(() => {
-    const score = (rec: string) =>
-      rec === targetType ? 0 : rec === 'any' ? 1 : 2;
-    return [...BUILDER_TEMPLATES].sort((a, b) => score(a.recommendedFor) - score(b.recommendedFor));
-  }, [targetType]);
 
   return (
     <div className="w-full max-w-[1640px] mx-auto px-4 sm:px-6 pb-5 pt-1">

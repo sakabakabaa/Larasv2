@@ -6,7 +6,12 @@ import {
   parseMockQueryParam,
   setMockConfigOverride,
 } from '../../src/data/api/config';
-import { getMemoryToken, rawTextRequest, setMemoryToken } from '../../src/data/api/http';
+import {
+  getMemoryToken,
+  rawTextRequest,
+  setMemoryToken,
+  subscribeTokenRotationSync,
+} from '../../src/data/api/http';
 import { createMockApi } from '../../src/data/api/mock';
 import {
   ApiError,
@@ -307,6 +312,25 @@ test('rawTextRequest shares token rotation, offline error mapping, and API error
     const csv = await rawTextRequest('/api/courses/c1/research-export.csv');
     assert.equal(csv, 'col1,col2\na,b\n');
     assert.equal(getMemoryToken(), 'rotated-token');
+
+    // Rotated token broadcasts across tabs via in-memory BroadcastChannel
+    const receivedTokens: string[] = [];
+    const unsubToken = subscribeTokenRotationSync((tok) => receivedTokens.push(tok));
+    try {
+      globalThis.fetch = (async () =>
+        new Response('ok', {
+          status: 200,
+          headers: { 'X-Session-Token': 'rotated-token-2' },
+        })) as typeof fetch;
+      await rawTextRequest('/api/courses/c1/research-export.csv');
+      await new Promise((r) => setTimeout(r, 25));
+      assert.equal(getMemoryToken(), 'rotated-token-2');
+      if (typeof BroadcastChannel !== 'undefined') {
+        assert.deepEqual(receivedTokens, ['rotated-token-2']);
+      }
+    } finally {
+      unsubToken();
+    }
 
     globalThis.fetch = (async () => {
       throw new TypeError('Failed to fetch');

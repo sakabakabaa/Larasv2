@@ -167,7 +167,11 @@ async function performHttpRequest(
 
   const rotatedToken = res.headers.get('X-Session-Token');
   if (rotatedToken) {
+    const changed = rotatedToken !== memoryBearerToken;
     setMemoryToken(rotatedToken);
+    if (changed) {
+      broadcastTokenRotation(rotatedToken);
+    }
   }
 
   if (!res.ok) {
@@ -265,6 +269,7 @@ export async function safeApiCall<T>(fn: () => Promise<T>): Promise<Result<T>> {
 // ==========================================
 const AUTH_CHANNEL_NAME = 'larasv2-auth-sync';
 const AUTH_STORAGE_KEY = 'larasv2:auth-sync-event';
+const TOKEN_SYNC_CHANNEL_NAME = 'larasv2-session-token-sync';
 const IMPERSONATION_CHANNEL_NAME = 'larasv2-impersonation';
 const IMPERSONATION_STORAGE_KEY = 'larasv2:impersonation-sync-event';
 
@@ -288,6 +293,51 @@ export interface ImpersonationSyncPayload {
 
 function makeNonce(): string {
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+// In-memory-only cross-tab sync for rotated Bearer tokens (never written to localStorage).
+export function broadcastTokenRotation(token: string): void {
+  if (!token || typeof BroadcastChannel === 'undefined') return;
+  try {
+    const ch = new BroadcastChannel(TOKEN_SYNC_CHANNEL_NAME);
+    ch.postMessage({ token, at: Date.now(), nonce: makeNonce() });
+    ch.close();
+  } catch {
+    // ignore in restricted environments
+  }
+}
+
+export function subscribeTokenRotationSync(onToken: (token: string) => void): () => void {
+  if (typeof BroadcastChannel === 'undefined') return () => {};
+  const seenNonces = new Set<string>();
+  let ch: BroadcastChannel | null = null;
+  try {
+    ch = new BroadcastChannel(TOKEN_SYNC_CHANNEL_NAME);
+    ch.onmessage = (ev) => {
+      const raw = ev.data as { token?: unknown; nonce?: unknown } | null;
+      if (!raw || typeof raw.token !== 'string' || !raw.token || typeof raw.nonce !== 'string') {
+        return;
+      }
+      if (seenNonces.has(raw.nonce)) return;
+      seenNonces.add(raw.nonce);
+      if (seenNonces.size > 50) {
+        const first = seenNonces.values().next().value;
+        if (first) seenNonces.delete(first);
+      }
+      onToken(raw.token);
+    };
+  } catch {
+    ch = null;
+  }
+  return () => {
+    if (ch) {
+      try {
+        ch.close();
+      } catch {
+        // ignore
+      }
+    }
+  };
 }
 
 export function broadcastAuthChange(

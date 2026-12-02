@@ -111,6 +111,7 @@ import {
   setImpersonationHeaderActive,
   setMemoryToken,
   subscribeAuthSync,
+  subscribeTokenRotationSync,
   subscribeGlobalApiError,
   subscribeGlobalApiSuccess,
   subscribeImpersonationSync,
@@ -1534,8 +1535,19 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setChatOpen(false);
         setOpenChatThreadId(null);
         clearDomainState();
+      } else {
+        // Same-user login/refresh in another tab updated the shared HttpOnly cookie; drop any
+        // stale in-memory Bearer token so /api/auth/session authenticates with the fresh cookie.
+        setMemoryToken(null);
       }
       void refreshSession();
+    });
+
+    const unsubTokenRotation = subscribeTokenRotationSync((nextToken) => {
+      if (authUserIdRef.current) {
+        setMemoryToken(nextToken);
+        setSessionExpired(false);
+      }
     });
 
     const unsubImp = subscribeImpersonationSync((ev) => {
@@ -1563,6 +1575,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return () => {
       uninstallTelemetry();
       unsubAuth();
+      unsubTokenRotation();
       unsubImp();
     };
   }, [clearDomainState, pushToast, refreshSession, resetRouteHistory]);
@@ -1596,6 +1609,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setMemoryToken(data.token);
       setAuthUser(data.user);
       setSessionExpiresAt(data.sessionExpiresAt);
+      setSessionExpired(false);
       setWorkspaceClaimed(true);
       broadcastAuthChange(
         prevUserId && prevUserId !== data.user.id ? 'switch' : 'login',
@@ -1606,28 +1620,34 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       } else {
         await refreshWorkspace();
         if (shouldAutoOpenWelcomeTour({ user: data.user, impersonation: null })) setTourOpen(true);
-        navigationGuardRef.current = null;
+        const isSameUserReauth = Boolean(prevUserId && prevUserId === data.user.id);
+        const currentEntry = getCurrentEntry(historyStackRef.current);
+        const keepCurrentRoute =
+          isSameUserReauth && Boolean(currentEntry && currentEntry.route.view !== 'login');
         didInitHistoryRef.current = true;
-        const next = new URLSearchParams(window.location.search).get('next');
-        const liveMatch = next?.match(/^\/app\/kelas-terjadwal\/([^/?#]+)\/([^/?#]+)/);
-        if (liveMatch) {
-          resetRouteHistory({
-            view: 'live_class',
-            courseId: decodeURIComponent(liveMatch[1]),
-            sessionId: decodeURIComponent(liveMatch[2]),
-          });
-        } else {
-          const deep = resolvePathDeepLink(
-            window.location.pathname,
-            window.location.search,
-            data.user.role,
-            window.location.hash
-          );
-          if (deep && deep.route.view !== 'login') {
-            resetRouteHistory(deep.route);
-            if (deep.openAssistantPanel) setAssistantOpen(true);
+        if (!keepCurrentRoute) {
+          navigationGuardRef.current = null;
+          const next = new URLSearchParams(window.location.search).get('next');
+          const liveMatch = next?.match(/^\/app\/kelas-terjadwal\/([^/?#]+)\/([^/?#]+)/);
+          if (liveMatch) {
+            resetRouteHistory({
+              view: 'live_class',
+              courseId: decodeURIComponent(liveMatch[1]),
+              sessionId: decodeURIComponent(liveMatch[2]),
+            });
           } else {
-            resetRouteHistory({ view: 'beranda' });
+            const deep = resolvePathDeepLink(
+              window.location.pathname,
+              window.location.search,
+              data.user.role,
+              window.location.hash
+            );
+            if (deep && deep.route.view !== 'login') {
+              resetRouteHistory(deep.route);
+              if (deep.openAssistantPanel) setAssistantOpen(true);
+            } else {
+              resetRouteHistory({ view: 'beranda' });
+            }
           }
         }
       }

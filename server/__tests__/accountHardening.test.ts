@@ -295,8 +295,17 @@ test('reset token claim race, expiry, release-on-failure, session rotation, and 
     assert.ok(immediate);
     assert.equal(immediate.rotated, false);
 
-    // Past 15 minutes: rotates token and extends sliding expiry
+    // Past 15 minutes with rotate: false (used by WebSocket auth): valid, does NOT rotate token
     const tRotate = new Date(t0.getTime() + sessionsRepo.SESSION_RENEW_INTERVAL_MS + 5_000);
+    const wsCheck = await sessionsRepo.getAndRenewSession(oldToken, {
+      now: tRotate,
+      rotate: false,
+    });
+    assert.ok(wsCheck);
+    assert.equal(wsCheck.rotated, false);
+    assert.equal(wsCheck.session.token, oldToken);
+
+    // Past 15 minutes with default rotate: true: rotates token and extends sliding expiry
     const renewed = await sessionsRepo.getAndRenewSession(oldToken, { now: tRotate });
     assert.ok(renewed);
     assert.equal(renewed.rotated, true);

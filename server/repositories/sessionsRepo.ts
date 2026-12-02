@@ -207,7 +207,7 @@ export async function clearImpersonationsForTarget(
 
 export async function getAndRenewSession(
   rawToken: string | undefined,
-  options?: { now?: Date; renewIntervalMs?: number; onDeactivated?: () => void }
+  options?: { now?: Date; renewIntervalMs?: number; rotate?: boolean; onDeactivated?: () => void }
 ): Promise<GetAndRenewSessionResult | null> {
   if (!rawToken) return null;
   const db = getDb();
@@ -254,6 +254,7 @@ export async function getAndRenewSession(
     (match.session.tokenHash === null && match.session.id === rawToken);
 
   const needsRenewal =
+    options?.rotate !== false &&
     matchedCurrentToken &&
     (match.session.tokenHash === null ||
       now.getTime() - match.session.lastRenewedAt.getTime() >= renewIntervalMs);

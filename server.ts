@@ -346,13 +346,20 @@ function clearSessionCookie(res: Response) {
   );
 }
 
-function extractToken(req: Request): string | undefined {
+function extractCandidateTokens(req: Request): { bearer?: string; cookie?: string } {
   const authHeader = req.headers.authorization;
-  if (authHeader && authHeader.startsWith('Bearer ')) {
-    return authHeader.slice(7).trim();
-  }
+  const bearer =
+    authHeader && authHeader.startsWith('Bearer ')
+      ? authHeader.slice(7).trim() || undefined
+      : undefined;
   const cookies = parseCookies(req.headers.cookie);
-  return cookies[SESSION_COOKIE];
+  const cookie = cookies[SESSION_COOKIE] || undefined;
+  return { bearer, cookie };
+}
+
+function extractToken(req: Request): string | undefined {
+  const { bearer, cookie } = extractCandidateTokens(req);
+  return bearer ?? cookie;
 }
 
 // CSRF guard for mutating cookie-authenticated endpoints
@@ -375,14 +382,28 @@ function verifyCsrfIfCookieAuth(req: Request, res: Response, next: NextFunction)
 // Attach authenticated user if present + silently rotate token on sliding renewal
 async function attachSessionIfPresent(req: AuthedRequest, res: Response, next: NextFunction) {
   try {
-    const token = extractToken(req);
-    if (token) {
+    const { bearer, cookie } = extractCandidateTokens(req);
+    const primaryToken = bearer ?? cookie;
+    if (primaryToken) {
       let deactivated = false;
-      const found = await sessionsRepo.getAndRenewSession(token, {
+      let usedCookieFallback = false;
+      let found = await sessionsRepo.getAndRenewSession(primaryToken, {
         onDeactivated: () => {
           deactivated = true;
         },
       });
+      // If a background tab sent a stale in-memory Bearer token after another tab rotated
+      // or renewed the shared HttpOnly cookie, fall back to the valid cookie and heal the header.
+      if (!found && !deactivated && bearer && cookie && cookie !== bearer) {
+        found = await sessionsRepo.getAndRenewSession(cookie, {
+          onDeactivated: () => {
+            deactivated = true;
+          },
+        });
+        if (found) {
+          usedCookieFallback = true;
+        }
+      }
       if (deactivated) {
         req.authDeactivated = true;
         clearSessionCookie(res);
@@ -408,6 +429,8 @@ async function attachSessionIfPresent(req: AuthedRequest, res: Response, next: N
         }
         if (found.rotated) {
           setSessionCookie(res, found.session);
+          res.setHeader('X-Session-Token', found.session.token);
+        } else if (usedCookieFallback) {
           res.setHeader('X-Session-Token', found.session.token);
         }
         return runWithRequestActorContext(
@@ -844,8 +867,9 @@ app.post('/api/auth/login', async (req, res, next) => {
 
 app.post('/api/auth/logout', async (req: AuthedRequest, res, next) => {
   try {
-    const token = extractToken(req);
-    if (token) await sessionsRepo.deleteSession(token);
+    const { bearer, cookie } = extractCandidateTokens(req);
+    if (bearer) await sessionsRepo.deleteSession(bearer);
+    if (cookie && cookie !== bearer) await sessionsRepo.deleteSession(cookie);
     clearSessionCookie(res);
     res.json({ ok: true });
   } catch (err) {
@@ -8396,7 +8420,9 @@ export type ChatWsAuthResult =
 
 export async function resolveChatWsAuth(token: string | undefined): Promise<ChatWsAuthResult> {
   if (!token) return { ok: false, code: 'UNAUTHORIZED' };
-  const found = await sessionsRepo.getAndRenewSession(token).catch(() => null);
+  // Never rotate tokens over WebSocket: WS frames cannot set HttpOnly cookies or X-Session-Token headers,
+  // so rotating here would silently invalidate the browser's active HTTP session after the 30s grace window.
+  const found = await sessionsRepo.getAndRenewSession(token, { rotate: false }).catch(() => null);
   if (!found) {
     return { ok: false, code: 'UNAUTHORIZED' };
   }
