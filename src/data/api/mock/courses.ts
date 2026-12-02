@@ -1,4 +1,9 @@
 import { Course, CourseSection, Lesson, QAPost, QAReply, SelfEnrollMode } from '../../../types/lms';
+import {
+  formatCourseNextClassLabel,
+  formatCourseScheduleLabel,
+  validateCourseMeetingInput,
+} from '../../../shared/calendarLayout';
 import { ApiError, CoursesApi, RpsCoverageRow, paginateArray } from '../types';
 import { MockStore } from './state';
 
@@ -232,6 +237,35 @@ export function createMockCoursesApi(store: MockStore): CoursesApi {
         const course: Course = {
           ...store.workspace.courses[idx],
           archivedAt: archived ? new Date().toISOString() : null,
+        };
+        store.workspace.courses[idx] = course;
+        return { course };
+      });
+    },
+    setCourseMeeting(courseId, input, requestId) {
+      return store.runMutation('courses.setCourseMeeting', requestId, () => {
+        store.assertDosen();
+        const idx = store.workspace.courses.findIndex((c) => c.id === courseId);
+        if (idx < 0) throw new ApiError({ code: 'NOT_FOUND', status: 404, message: 'Course not found.' });
+        const validated = validateCourseMeetingInput(input);
+        if (!validated.ok) {
+          throw new ApiError({ code: 'VALIDATION_ERROR', status: 400, message: validated.error });
+        }
+        const current = store.workspace.courses[idx];
+        const nextDetails = { ...(current.courseDetails ?? {}) };
+        if (validated.data.creditsProvided) {
+          if (validated.data.credits === null) {
+            delete nextDetails.credits;
+          } else {
+            nextDetails.credits = validated.data.credits;
+          }
+        }
+        const course: Course = {
+          ...current,
+          meeting: validated.data.meeting,
+          scheduleLabel: formatCourseScheduleLabel(validated.data.meeting),
+          nextClassLabel: formatCourseNextClassLabel(validated.data.meeting.room),
+          courseDetails: nextDetails,
         };
         store.workspace.courses[idx] = course;
         return { course };

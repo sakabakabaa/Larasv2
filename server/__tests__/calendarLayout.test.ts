@@ -4,6 +4,8 @@ import {
   addDaysIso,
   addMonthsIso,
   buildCalendarEvents,
+  formatCourseNextClassLabel,
+  formatCourseScheduleLabel,
   formatMinutesToHHMM,
   getMonthGridIso,
   getWeekDatesIso,
@@ -11,6 +13,7 @@ import {
   layoutOverlappingEvents,
   parseTimeToMinutes,
   startOfWeekIso,
+  validateCourseMeetingInput,
   validateExamInput,
   validatePersonalEventInput,
   type CalendarDisplayEvent,
@@ -335,3 +338,142 @@ test('layoutOverlappingEvents packs disjoint and overlapping clusters into side-
   assert.equal(byId.get('d')?.colCount, 1);
   assert.equal(byId.get('d')?.colIndex, 0);
 });
+
+test('buildCalendarEvents projects recurring meetings for canonical 24h, legacy AM/PM, Sunday=7, and skips empty meetings', () => {
+  // Range: Mon 2026-11-23 .. Sun 2026-11-29
+  const courses = [
+    {
+      id: 'c-canonical',
+      code: 'CLS-101',
+      title: 'Canonical 24h',
+      accentColor: '#3730A3',
+      meeting: {
+        daysOfWeek: [1, 3, 7], // Mon, Wed, Sun (ISO 1..7)
+        startTime: '09:00',
+        endTime: '10:20',
+        room: 'Ruang 204',
+      },
+    },
+    {
+      id: 'c-legacy',
+      code: 'CLS-102',
+      title: 'Legacy AM/PM',
+      accentColor: '#059669',
+      meeting: {
+        daysOfWeek: [1, 3], // Mon, Wed
+        startTime: '09:00 AM',
+        endTime: '10:20 AM',
+        room: 'Hall 101',
+      },
+    },
+    {
+      id: 'c-legacy-sun',
+      code: 'CLS-103',
+      title: 'Legacy JS Sunday',
+      accentColor: '#D97706',
+      meeting: {
+        daysOfWeek: [0], // Legacy JS Sunday
+        startTime: '1:30 PM',
+        endTime: '3:00 PM',
+        room: 'Online',
+      },
+    },
+    {
+      id: 'c-empty-arr',
+      code: 'CLS-104',
+      title: 'Empty Meeting Arrays',
+      accentColor: '#6366F1',
+      meeting: {
+        daysOfWeek: [],
+        startTime: '',
+        endTime: '',
+        room: '',
+      },
+    },
+    {
+      id: 'c-empty-obj',
+      code: 'CLS-105',
+      title: 'Empty Meeting Object',
+      accentColor: '#6366F1',
+      meeting: {},
+    },
+  ] as unknown as Course[];
+
+  const events = buildCalendarEvents({
+    courses,
+    liveSessions: [],
+    assignments: [],
+    exams: [],
+    personalEvents: [],
+    rangeStartIso: '2026-11-23',
+    rangeEndIso: '2026-11-29',
+  });
+
+  // Canonical 24h: Mon 2026-11-23, Wed 2026-11-25, Sun 2026-11-29
+  const canonical = events.filter((e) => e.courseId === 'c-canonical');
+  assert.deepEqual(
+    canonical.map((e) => e.date),
+    ['2026-11-23', '2026-11-25', '2026-11-29']
+  );
+  assert.equal(canonical[0].startMinutes, 540);
+  assert.equal(canonical[0].endMinutes, 620);
+  assert.equal(canonical[0].startTimeLabel, '09:00');
+  assert.equal(canonical[0].endTimeLabel, '10:20');
+  assert.equal(canonical[0].location, 'Ruang 204');
+
+  // Legacy '09:00 AM' - '10:20 AM': Mon 2026-11-23, Wed 2026-11-25 with identical canonical minutes/labels
+  const legacy = events.filter((e) => e.courseId === 'c-legacy');
+  assert.deepEqual(
+    legacy.map((e) => e.date),
+    ['2026-11-23', '2026-11-25']
+  );
+  assert.equal(legacy[0].startMinutes, 540);
+  assert.equal(legacy[0].endMinutes, 620);
+  assert.equal(legacy[0].startTimeLabel, '09:00');
+  assert.equal(legacy[0].endTimeLabel, '10:20');
+
+  // Legacy JS Sunday (0) also lands on Sun 2026-11-29
+  const legacySun = events.filter((e) => e.courseId === 'c-legacy-sun');
+  assert.deepEqual(
+    legacySun.map((e) => e.date),
+    ['2026-11-29']
+  );
+  assert.equal(legacySun[0].startTimeLabel, '13:30');
+  assert.equal(legacySun[0].endTimeLabel, '15:00');
+
+  // Empty meetings produce zero events and do not crash
+  assert.equal(events.filter((e) => e.courseId === 'c-empty-arr').length, 0);
+  assert.equal(events.filter((e) => e.courseId === 'c-empty-obj').length, 0);
+});
+
+test('validateCourseMeetingInput and course schedule label formatters handle valid, legacy, and empty values', () => {
+  const ok = validateCourseMeetingInput({
+    daysOfWeek: [3, 1],
+    startTime: '09:00 AM',
+    endTime: '10:20 AM',
+    room: '  Hall 101 ',
+    credits: '4',
+  });
+  assert.equal(ok.ok, true);
+  if (ok.ok) {
+    assert.deepEqual(ok.data.meeting, {
+      daysOfWeek: [1, 3],
+      startTime: '09:00',
+      endTime: '10:20',
+      room: 'Hall 101',
+    });
+    assert.equal(ok.data.creditsProvided, true);
+    assert.equal(ok.data.credits, 4);
+    assert.equal(formatCourseScheduleLabel(ok.data.meeting), 'Mon, Wed · 09:00-10:20');
+    assert.equal(formatCourseNextClassLabel(ok.data.meeting.room), 'Next class · Hall 101');
+  }
+
+  assert.equal(formatCourseNextClassLabel('  '), 'Next class');
+  assert.equal(formatCourseScheduleLabel({ daysOfWeek: [], startTime: '', endTime: '', room: '' }), '');
+  assert.equal(formatCourseScheduleLabel(null), '');
+  assert.equal(
+    formatCourseScheduleLabel({ daysOfWeek: [1, 3], startTime: '09:00 AM', endTime: '10:20 AM', room: '' }),
+    'Mon, Wed · 09:00-10:20'
+  );
+});
+

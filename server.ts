@@ -121,6 +121,7 @@ import * as academicCalendarRepo from './server/repositories/academicCalendarRep
 import {
   isValidIsoDate,
   parseTimeToMinutes,
+  validateCourseMeetingInput,
   validateExamInput,
   validatePersonalEventInput,
 } from './src/shared/calendarLayout.ts';
@@ -2617,6 +2618,38 @@ app.patch('/api/courses/:courseId/archive', requireAuth, requireDosen, async (re
       name: req.authUser!.name,
       role: 'dosen',
     });
+    if (!updated) return res.status(404).json({ error: 'Course not found.' });
+    return res.json({ course: updated });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+app.patch('/api/courses/:courseId/meeting', requireAuth, requireDosen, async (req: AuthedRequest, res, next) => {
+  try {
+    const courseId = String(req.params.courseId);
+    const check = await assertLecturerOwnsCourse(req.authUser!, courseId);
+    if (!check.ok) return res.status(check.status).json({ error: check.error });
+
+    if (!isPlainObject(req.body)) {
+      return res.status(400).json({ error: 'Request body must be a JSON object.' });
+    }
+    const validated = validateCourseMeetingInput(req.body);
+    if (!validated.ok) {
+      return res.status(400).json({ error: validated.error });
+    }
+    const updated = await coursesRepo.setCourseMeeting(
+      courseId,
+      {
+        meeting: validated.data.meeting,
+        ...(validated.data.creditsProvided ? { credits: validated.data.credits } : {}),
+      },
+      {
+        id: req.authUser!.id,
+        name: req.authUser!.name,
+        role: 'dosen',
+      }
+    );
     if (!updated) return res.status(404).json({ error: 'Course not found.' });
     return res.json({ course: updated });
   } catch (err) {

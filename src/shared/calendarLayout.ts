@@ -1,6 +1,7 @@
 import type {
   AcademicCalendarEvent,
   Assignment,
+  ClassMeeting,
   Course,
   CourseExam,
   LiveClassSession,
@@ -178,6 +179,7 @@ export function isValidTime24(value: string): boolean {
  * into minutes since midnight (0..1439). Returns null if invalid.
  */
 export function parseTimeToMinutes(raw: string): number | null {
+  if (typeof raw !== 'string') return null;
   const text = raw.trim();
   const twelve = TIME_12_RE.exec(text);
   if (twelve) {
@@ -333,6 +335,177 @@ export function validateExamInput(input: {
   };
 }
 
+export const COURSE_MEETING_ROOM_MAX = 80;
+export const COURSE_CREDITS_MIN = 0;
+export const COURSE_CREDITS_MAX = 24;
+
+export const ISO_WEEKDAY_SHORT_EN: Readonly<Record<number, string>> = {
+  1: 'Mon',
+  2: 'Tue',
+  3: 'Wed',
+  4: 'Thu',
+  5: 'Fri',
+  6: 'Sat',
+  7: 'Sun',
+};
+
+export interface CourseMeetingValidationInput {
+  daysOfWeek?: unknown;
+  startTime?: unknown;
+  endTime?: unknown;
+  room?: unknown;
+  credits?: unknown;
+}
+
+export interface ValidatedCourseMeetingInput {
+  meeting: ClassMeeting;
+  creditsProvided: boolean;
+  credits: number | null;
+}
+
+/**
+ * Normalizes a course's stored daysOfWeek array to sorted distinct ISO weekdays (1=Mon..7=Sun).
+ * Tolerates legacy JS Sunday (0) by mapping it to 7 so existing data keeps working.
+ */
+export function normalizeMeetingDaysOfWeek(rawDays: unknown): number[] {
+  if (!Array.isArray(rawDays)) return [];
+  const unique = new Set<number>();
+  for (const item of rawDays) {
+    const n = Number(item);
+    if (!Number.isInteger(n)) continue;
+    if (n >= 1 && n <= 7) unique.add(n);
+    else if (n === 0) unique.add(7);
+  }
+  return Array.from(unique).sort((a, b) => a - b);
+}
+
+/**
+ * Shared client + server validation for course weekly class schedule and optional SKS credits.
+ * Weekday convention: ISO 8601 (1 = Monday .. 7 = Sunday).
+ * Stores canonical 24h HH:MM times while accepting both HH:MM and legacy 12h AM/PM inputs.
+ */
+export function validateCourseMeetingInput(
+  input: CourseMeetingValidationInput
+): { ok: true; data: ValidatedCourseMeetingInput } | { ok: false; error: string } {
+  if (!Array.isArray(input.daysOfWeek) || input.daysOfWeek.length === 0) {
+    return { ok: false, error: 'daysOfWeek must be a non-empty array of integers from 1 (Mon) to 7 (Sun).' };
+  }
+  const seenDays = new Set<number>();
+  for (const rawDay of input.daysOfWeek) {
+    if (typeof rawDay !== 'number' || !Number.isInteger(rawDay) || rawDay < 1 || rawDay > 7) {
+      return { ok: false, error: 'Each day in daysOfWeek must be an integer from 1 (Mon) to 7 (Sun).' };
+    }
+    if (seenDays.has(rawDay)) {
+      return { ok: false, error: 'daysOfWeek must not contain duplicate weekdays.' };
+    }
+    seenDays.add(rawDay);
+  }
+  const daysOfWeek = Array.from(seenDays).sort((a, b) => a - b);
+
+  const rawStart = typeof input.startTime === 'string' ? input.startTime.trim() : '';
+  const rawEnd = typeof input.endTime === 'string' ? input.endTime.trim() : '';
+  const startMin = parseTimeToMinutes(rawStart);
+  if (startMin === null) {
+    return { ok: false, error: 'Start time must be a valid time (HH:MM).' };
+  }
+  const endMin = parseTimeToMinutes(rawEnd);
+  if (endMin === null) {
+    return { ok: false, error: 'End time must be a valid time (HH:MM).' };
+  }
+  if (endMin <= startMin) {
+    return { ok: false, error: 'End time must be after start time.' };
+  }
+
+  let room = '';
+  if (input.room !== undefined && input.room !== null) {
+    if (typeof input.room !== 'string') {
+      return { ok: false, error: 'Room must be a string.' };
+    }
+    room = input.room.trim();
+    if (room.length > COURSE_MEETING_ROOM_MAX) {
+      return { ok: false, error: `Room must be ${COURSE_MEETING_ROOM_MAX} characters or fewer.` };
+    }
+  }
+
+  let creditsProvided = false;
+  let credits: number | null = null;
+  if ('credits' in input && input.credits !== undefined) {
+    creditsProvided = true;
+    const rawCredits = input.credits;
+    if (rawCredits === null || (typeof rawCredits === 'string' && rawCredits.trim() === '')) {
+      credits = null;
+    } else if (typeof rawCredits === 'number') {
+      if (!Number.isInteger(rawCredits) || rawCredits < COURSE_CREDITS_MIN || rawCredits > COURSE_CREDITS_MAX) {
+        return {
+          ok: false,
+          error: `Credits (SKS) must be an integer between ${COURSE_CREDITS_MIN} and ${COURSE_CREDITS_MAX}.`,
+        };
+      }
+      credits = rawCredits;
+    } else if (typeof rawCredits === 'string') {
+      const trimmed = rawCredits.trim();
+      if (!/^\d+$/.test(trimmed)) {
+        return {
+          ok: false,
+          error: `Credits (SKS) must be an integer between ${COURSE_CREDITS_MIN} and ${COURSE_CREDITS_MAX}.`,
+        };
+      }
+      const parsed = Number(trimmed);
+      if (!Number.isInteger(parsed) || parsed < COURSE_CREDITS_MIN || parsed > COURSE_CREDITS_MAX) {
+        return {
+          ok: false,
+          error: `Credits (SKS) must be an integer between ${COURSE_CREDITS_MIN} and ${COURSE_CREDITS_MAX}.`,
+        };
+      }
+      credits = parsed;
+    } else {
+      return {
+        ok: false,
+        error: `Credits (SKS) must be an integer between ${COURSE_CREDITS_MIN} and ${COURSE_CREDITS_MAX}.`,
+      };
+    }
+  }
+
+  return {
+    ok: true,
+    data: {
+      meeting: {
+        daysOfWeek,
+        startTime: formatMinutesToHHMM(startMin),
+        endTime: formatMinutesToHHMM(endMin),
+        room,
+      },
+      creditsProvided,
+      credits,
+    },
+  };
+}
+
+/**
+ * Formats a ClassMeeting into a display schedule label such as "Mon, Wed · 09:00-10:20".
+ * Handles both canonical 24h HH:MM and legacy 12h AM/PM time strings, and empty meetings.
+ */
+export function formatCourseScheduleLabel(
+  meeting: Partial<ClassMeeting> | null | undefined,
+  dayNames: Readonly<Record<number, string>> = ISO_WEEKDAY_SHORT_EN
+): string {
+  const days = normalizeMeetingDaysOfWeek(meeting?.daysOfWeek);
+  if (days.length === 0) return '';
+  const startMin = typeof meeting?.startTime === 'string' ? parseTimeToMinutes(meeting.startTime) : null;
+  if (startMin === null) return '';
+  const endMin = typeof meeting?.endTime === 'string' ? parseTimeToMinutes(meeting.endTime) : null;
+  const dayText = days.map((d) => dayNames[d] ?? ISO_WEEKDAY_SHORT_EN[d]).join(', ');
+  const startText = formatMinutesToHHMM(startMin);
+  const timeText =
+    endMin !== null && endMin > startMin ? `${startText}-${formatMinutesToHHMM(endMin)}` : startText;
+  return `${dayText} · ${timeText}`;
+}
+
+export function formatCourseNextClassLabel(room: string | null | undefined): string {
+  const trimmed = typeof room === 'string' ? room.trim() : '';
+  return trimmed ? `Next class · ${trimmed}` : 'Next class';
+}
+
 export interface BuildCalendarEventsParams {
   courses: Course[];
   liveSessions: LiveClassSession[];
@@ -386,17 +559,21 @@ export function buildCalendarEvents(params: BuildCalendarEventsParams): Calendar
 
   for (const course of courses) {
     if (filterCourseId && course.id !== filterCourseId) continue;
-    const days = course.meeting?.daysOfWeek ?? [];
+    const days = normalizeMeetingDaysOfWeek(course.meeting?.daysOfWeek);
     if (days.length === 0) continue;
-    const startMin = parseTimeToMinutes(course.meeting.startTime) ?? 9 * 60;
-    const parsedEnd = parseTimeToMinutes(course.meeting.endTime);
+    const startRaw = typeof course.meeting?.startTime === 'string' ? course.meeting.startTime : '';
+    const endRaw = typeof course.meeting?.endTime === 'string' ? course.meeting.endTime : '';
+    const startMin = parseTimeToMinutes(startRaw) ?? 9 * 60;
+    const parsedEnd = parseTimeToMinutes(endRaw);
     const endMin =
       parsedEnd !== null && parsedEnd > startMin ? parsedEnd : Math.min(23 * 60 + 59, startMin + 80);
+    const room = typeof course.meeting?.room === 'string' ? course.meeting.room : '';
 
     for (let offset = 0; offset <= totalDays; offset++) {
       const dateIso = addDaysIso(rangeStartIso, offset);
-      const dow = getIsoDayOfWeek(dateIso);
-      if (!days.includes(dow)) continue;
+      const jsDow = getIsoDayOfWeek(dateIso); // 0 Sun .. 6 Sat
+      const isoDow = jsDow === 0 ? 7 : jsDow; // 1 Mon .. 7 Sun
+      if (!days.includes(isoDow)) continue;
       events.push({
         id: `meeting:${course.id}:${dateIso}`,
         sourceId: course.id,
@@ -411,7 +588,7 @@ export function buildCalendarEvents(params: BuildCalendarEventsParams): Calendar
         startTimeLabel: formatMinutesToHHMM(startMin),
         endTimeLabel: formatMinutesToHHMM(endMin),
         allDay: false,
-        location: course.meeting.room,
+        location: room,
         accentColor: course.accentColor || '#3730A3',
       });
     }
@@ -499,7 +676,7 @@ export function buildCalendarEvents(params: BuildCalendarEventsParams): Calendar
       startTimeLabel: formatMinutesToHHMM(startMin),
       endTimeLabel: formatMinutesToHHMM(endMin),
       allDay: false,
-      location: course?.meeting?.room,
+      location: typeof course?.meeting?.room === 'string' ? course.meeting.room : undefined,
       accentColor: '#DC2626',
       status: session.status,
       liveSession: session,

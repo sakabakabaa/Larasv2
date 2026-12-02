@@ -19,6 +19,7 @@ import type {
   AgentTask,
   AIRecommendation,
   Announcement,
+  ClassMeeting,
   Course,
   CourseExam,
   CourseSection,
@@ -27,11 +28,50 @@ import type {
   QAPost,
   StudentAILimits,
 } from '../../src/types/lms.ts';
+import {
+  formatCourseNextClassLabel,
+  formatCourseScheduleLabel,
+  normalizeMeetingDaysOfWeek,
+} from '../../src/shared/calendarLayout.ts';
 import { countActiveEnrollmentsByCourse } from './enrollmentsRepo.ts';
 import { appendAudit } from './auditRepo.ts';
 import { applyRpsDecisions, type RpsChange } from '../rpsDiff.ts';
 import type { RpsPlanPayload } from '../rpsPlanPayload.ts';
 import type { ServerUserRole } from './usersRepo.ts';
+
+function normalizeMeetingRow(raw: unknown): ClassMeeting {
+  if (!raw || typeof raw !== 'object') {
+    return { daysOfWeek: [], startTime: '', endTime: '', room: '' };
+  }
+  const rec = raw as Record<string, unknown>;
+  return {
+    daysOfWeek: normalizeMeetingDaysOfWeek(rec.daysOfWeek),
+    startTime: typeof rec.startTime === 'string' ? rec.startTime : '',
+    endTime: typeof rec.endTime === 'string' ? rec.endTime : '',
+    room: typeof rec.room === 'string' ? rec.room : '',
+  };
+}
+
+function mergeCourseDetails(
+  existing: unknown,
+  patch: { academicYear?: string; credits?: number | null }
+): Course['courseDetails'] {
+  const current: Course['courseDetails'] =
+    existing && typeof existing === 'object'
+      ? { ...(existing as Course['courseDetails']) }
+      : {};
+  if (patch.academicYear !== undefined) {
+    current.academicYear = patch.academicYear;
+  }
+  if (patch.credits !== undefined) {
+    if (patch.credits === null) {
+      delete current.credits;
+    } else {
+      current.credits = patch.credits;
+    }
+  }
+  return current;
+}
 
 export async function findCourseRowById(courseId: string) {
   const db = getDb();
@@ -75,7 +115,7 @@ export function mapCourseRow(row: typeof courses.$inferSelect, enrolledCount: nu
     coverImage: row.coverImage,
     scheduleLabel: row.scheduleLabel,
     nextClassLabel: row.nextClassLabel,
-    meeting: row.meeting as Course['meeting'],
+    meeting: normalizeMeetingRow(row.meeting),
     enrolledCount,
     weights: row.weights as Course['weights'],
     cplOutcomes: row.cplOutcomes as Course['cplOutcomes'],
@@ -216,11 +256,10 @@ export async function updateCourseTerm(
   const db = getDb();
   const existing = await findCourseRowById(courseId);
   if (!existing) return null;
-  const currentDetails = (existing.courseDetails ?? {}) as NonNullable<Course['courseDetails']>;
   const nextDetails =
     academicYear !== undefined
-      ? { ...currentDetails, academicYear }
-      : currentDetails;
+      ? mergeCourseDetails(existing.courseDetails, { academicYear })
+      : existing.courseDetails;
   const [row] = await db
     .update(courses)
     .set({
@@ -347,6 +386,73 @@ export async function setCourseArchived(
         details: archived
           ? `Archived course ${updated.code} (${updated.title}).`
           : `Restored course ${updated.code} (${updated.title}) from archive.`,
+      },
+      tx
+    );
+    return updated;
+  });
+  if (!row) return null;
+  const counts = await countActiveEnrollmentsByCourse([row.id]);
+  return mapCourseRow(row, counts[row.id] ?? 0);
+}
+
+export async function setCourseMeeting(
+  courseId: string,
+  input: {
+    meeting: ClassMeeting;
+    credits?: number | null;
+  },
+  actor: { id: string; name: string; role: string }
+): Promise<Course | null> {
+  const db = getDb();
+  const scheduleLabel = formatCourseScheduleLabel(input.meeting);
+  const nextClassLabel = formatCourseNextClassLabel(input.meeting.room);
+  const now = new Date();
+  // Read active enrollment counts after the transaction commits so PGlite's single connection never deadlocks.
+  const row = await db.transaction(async (tx) => {
+    const [existing] = await tx
+      .select()
+      .from(courses)
+      .where(eq(courses.id, courseId))
+      .limit(1);
+    if (!existing) return null;
+
+    const nextDetails =
+      input.credits !== undefined
+        ? mergeCourseDetails(existing.courseDetails, { credits: input.credits })
+        : undefined;
+
+    const [updated] = await tx
+      .update(courses)
+      .set({
+        meeting: input.meeting,
+        scheduleLabel,
+        nextClassLabel,
+        ...(nextDetails !== undefined ? { courseDetails: nextDetails } : {}),
+        updatedAt: now,
+      })
+      .where(eq(courses.id, courseId))
+      .returning();
+    if (!updated) return null;
+
+    const roomPart = input.meeting.room ? ` (${input.meeting.room})` : '';
+    const creditsPart =
+      input.credits !== undefined
+        ? input.credits === null
+          ? ', SKS cleared'
+          : `, ${input.credits} SKS`
+        : '';
+    await appendAudit(
+      {
+        category: 'roster',
+        actorId: actor.id,
+        actorName: actor.name,
+        actorRole: actor.role,
+        action: 'Updated Course Weekly Schedule',
+        target: updated.code || courseId,
+        targetId: courseId,
+        courseId,
+        details: `Weekly schedule set to ${scheduleLabel}${roomPart}${creditsPart}.`,
       },
       tx
     );

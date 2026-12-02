@@ -1304,6 +1304,17 @@ export interface CoursesApi {
   setCourseTerm(courseId: string, termId: string | null, requestId: string): Promise<Result<{ course: Course }>>;
   setEmptyCellMode(courseId: string, mode: 'skip' | 'zero', requestId: string): Promise<Result<{ course: Course }>>;
   setCourseArchived(courseId: string, archived: boolean, requestId: string): Promise<Result<{ course: Course }>>;
+  setCourseMeeting(
+    courseId: string,
+    input: {
+      daysOfWeek: number[];
+      startTime: string;
+      endTime: string;
+      room: string;
+      credits?: number | string | null;
+    },
+    requestId: string
+  ): Promise<Result<{ course: Course }>>;
   uploadThumbnail(
     courseId: string,
     payload: { contentBase64: string; mimeType: string },

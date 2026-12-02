@@ -786,7 +786,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = () => {
     ? {
         title: nextLiveClass.title,
         courseCode: heroCourse?.code ?? '',
-        room: heroCourse?.meeting.room ?? '',
+        room: heroCourse?.meeting?.room ?? '',
         subtitle: t(HERO_PHASE_KEY[countdown.phase] ?? 'homeDash.classEnded', {
           time: heroTimeText,
           course: heroCourse?.title ?? t('homeDash.liveClassFallback'),

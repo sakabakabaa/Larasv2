@@ -12,7 +12,7 @@ import type {
   Submission,
 } from '../types/lms.ts';
 import type { GradeNotification } from './notifications.ts';
-import { addDaysIso, isValidIsoDate } from './calendarLayout.ts';
+import { addDaysIso, formatMinutesToHHMM, isValidIsoDate, parseTimeToMinutes } from './calendarLayout.ts';
 import { diffDaysIso, isoWeekday1To7 } from './academicSchedule.ts';
 import { computeAttendancePercentage } from './gradebook.ts';
 
@@ -245,9 +245,16 @@ export function nextClass(
 
   if (upcoming.length === 0) return null;
 
+  const normalizeMeetingTime = (raw: unknown): string | null => {
+    if (typeof raw !== 'string') return null;
+    const trimmed = raw.trim();
+    if (!trimmed) return null;
+    const parsed = parseTimeToMinutes(trimmed);
+    return parsed !== null ? formatMinutesToHHMM(parsed) : trimmed;
+  };
   const next = upcoming[0];
-  const startTime = typeof meeting?.startTime === 'string' && meeting.startTime.trim() ? meeting.startTime.trim() : null;
-  const endTime = typeof meeting?.endTime === 'string' && meeting.endTime.trim() ? meeting.endTime.trim() : null;
+  const startTime = normalizeMeetingTime(meeting?.startTime);
+  const endTime = normalizeMeetingTime(meeting?.endTime);
   const room = typeof meeting?.room === 'string' && meeting.room.trim() ? meeting.room.trim() : null;
 
   return {

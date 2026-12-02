@@ -347,6 +347,17 @@ interface LMSContextValue {
   setCourseTerm: (courseId: string, termId: string | null) => Promise<Course | null>;
   setEmptyCellMode: (courseId: string, mode: 'skip' | 'zero', requestId?: string) => Promise<Result<void>>;
   setCourseArchived: (courseId: string, archived: boolean, requestId?: string) => Promise<Result<Course>>;
+  setCourseMeeting: (
+    courseId: string,
+    input: {
+      daysOfWeek: number[];
+      startTime: string;
+      endTime: string;
+      room: string;
+      credits?: number | string | null;
+    },
+    requestId?: string
+  ) => Promise<Result<Course>>;
   resolveCourseRpsDiff: (courseId: string, proposed: CourseSection[], decisions: Record<string, 'accept' | 'reject'>) => Promise<CourseSection[] | null>;
   updateCourseAILimits: (courseId: string, limits: StudentAILimits) => Promise<void>;
   incrementStudentAIUsage: (courseId: string, usedToday?: number) => void;
@@ -2512,6 +2523,31 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       try {
         const data = unwrapResult(
           await api.courses.setCourseArchived(courseId, archived, requestId ?? generateRequestId())
+        );
+        setCourses((prev) => prev.map((c) => (c.id === courseId ? data.course : c)));
+        return { ok: true, data: data.course };
+      } catch (err) {
+        return { ok: false, error: reportApiError(err) };
+      }
+    },
+    [reportApiError]
+  );
+
+  const setCourseMeeting = useCallback(
+    async (
+      courseId: string,
+      input: {
+        daysOfWeek: number[];
+        startTime: string;
+        endTime: string;
+        room: string;
+        credits?: number | string | null;
+      },
+      requestId?: string
+    ): Promise<Result<Course>> => {
+      try {
+        const data = unwrapResult(
+          await api.courses.setCourseMeeting(courseId, input, requestId ?? generateRequestId())
         );
         setCourses((prev) => prev.map((c) => (c.id === courseId ? data.course : c)));
         return { ok: true, data: data.course };
@@ -4960,6 +4996,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setCourseTerm,
     setEmptyCellMode,
     setCourseArchived,
+    setCourseMeeting,
     resolveCourseRpsDiff,
     updateCourseAILimits,
     incrementStudentAIUsage,

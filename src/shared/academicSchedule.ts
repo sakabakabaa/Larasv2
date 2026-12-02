@@ -12,6 +12,7 @@ import {
   addDaysIso,
   getIsoDayOfWeek,
   isValidIsoDate,
+  normalizeMeetingDaysOfWeek,
   parseIsoDate,
   startOfWeekIso,
 } from './calendarLayout.ts';
@@ -152,12 +153,8 @@ export interface GeneratedRpsWeekDate {
 }
 
 function normalizedMeetingDays(meeting?: Pick<ClassMeeting, 'daysOfWeek'> | null): number[] {
-  const raw = Array.isArray(meeting?.daysOfWeek) ? meeting.daysOfWeek : [];
-  const valid = raw
-    .map((d) => Number(d))
-    .filter((d) => Number.isInteger(d) && d >= 1 && d <= 7);
-  if (valid.length === 0) return [1];
-  return Array.from(new Set(valid)).sort((a, b) => a - b);
+  const valid = normalizeMeetingDaysOfWeek(meeting?.daysOfWeek);
+  return valid.length > 0 ? valid : [1];
 }
 
 /**

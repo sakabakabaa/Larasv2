@@ -30,10 +30,12 @@ import {
   groupLiveSessionsByWeek,
 } from '../shared/courseWorkspaceHelpers';
 import { formatJakartaDateShort, formatJakartaTime24 } from '../shared/liveClassHelpers';
+import { formatCourseScheduleLabel } from '../shared/calendarLayout';
 import { CourseAnnouncementsModal } from './course/CourseAnnouncementsModal';
 import { LessonPlanModal } from './course/LessonPlanModal';
 import { ScheduleLiveClassForm } from './course/ScheduleLiveClassForm';
 import { LiveSessionRow } from './course/LiveSessionRow';
+import { WeeklyScheduleModal } from './course/WeeklyScheduleModal';
 import { useCourseSections } from './course/useCourseSections';
 import { useStudentClasses } from './course/useStudentClasses';
 
@@ -65,6 +67,7 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
   const { sections: classSections } = useCourseSections(course.id, role === 'dosen');
   const studentClasses = useStudentClasses(course.id, role === 'dosen');
   const [scheduleLiveOpen, setScheduleLiveOpen] = useState(false);
+  const [weeklyScheduleOpen, setWeeklyScheduleOpen] = useState(false);
   const [now, setNow] = useState(() => new Date());
 
   useEffect(() => {
@@ -147,7 +150,30 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
   useEffect(() => {
     setExpandedWeeks(new Set(getDefaultExpandedWeeks(weeklyGroups)));
     setScheduleLiveOpen(false);
+    setWeeklyScheduleOpen(false);
   }, [course.id]);
+
+  const weeklyScheduleSummary = useMemo(() => {
+    const dayNames: Record<number, string> = {
+      1: t('weeklySchedule.day.1'),
+      2: t('weeklySchedule.day.2'),
+      3: t('weeklySchedule.day.3'),
+      4: t('weeklySchedule.day.4'),
+      5: t('weeklySchedule.day.5'),
+      6: t('weeklySchedule.day.6'),
+      7: t('weeklySchedule.day.7'),
+    };
+    const base = formatCourseScheduleLabel(course.meeting, dayNames);
+    if (!base) return null;
+    const parts = [base];
+    const trimmedRoom = typeof course.meeting?.room === 'string' ? course.meeting.room.trim() : '';
+    if (trimmedRoom) parts.push(trimmedRoom);
+    const credits = course.courseDetails?.credits;
+    if (typeof credits === 'number' && Number.isFinite(credits)) {
+      parts.push(t('weeklySchedule.creditsUnit', { count: credits }));
+    }
+    return parts.join(' · ');
+  }, [course.meeting, course.courseDetails?.credits, t]);
 
   const nextDefaultWeek = useMemo(() => {
     const maxWeek = weeklyGroups.reduce((max, g) => Math.max(max, g.week), 0);
@@ -459,6 +485,14 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
               <>
                 <button
                   type="button"
+                  onClick={() => setWeeklyScheduleOpen(true)}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-ink-2)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] transition-colors whitespace-nowrap"
+                >
+                  <CalendarClock className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>{t('weeklySchedule.button')}</span>
+                </button>
+                <button
+                  type="button"
                   onClick={() => {
                     setAnnouncementsCompose(true);
                     setAnnouncementsOpen(true);
@@ -499,6 +533,19 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
             )}
           </div>
         </div>
+
+        {role === 'dosen' && (
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[var(--text-ink-3)]">
+            <CalendarClock className="w-3.5 h-3.5 shrink-0 text-[var(--text-ink-3)]" aria-hidden="true" />
+            {weeklyScheduleSummary ? (
+              <span className="font-mono-tabular text-[var(--text-ink-2)]">
+                {weeklyScheduleSummary}
+              </span>
+            ) : (
+              <span>{t('weeklySchedule.notSetHint')}</span>
+            )}
+          </div>
+        )}
 
         <ScheduleLiveClassForm
           course={course}
@@ -849,6 +896,14 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
         fallbackWeek={lessonPlanTarget?.week ?? 1}
         fallbackTitle={lessonPlanTarget?.title ?? ''}
       />
+
+      {role === 'dosen' && (
+        <WeeklyScheduleModal
+          course={course}
+          open={weeklyScheduleOpen}
+          onClose={() => setWeeklyScheduleOpen(false)}
+        />
+      )}
     </div>
   );
 };
