@@ -1,4 +1,5 @@
 import { SECTIONS_PER_COURSE_MAX, normalizeSectionName } from '../../../shared/courseSections';
+import { formatCourseScheduleLabel, validateCourseMeetingInput } from '../../../shared/calendarLayout';
 import { ApiError, ClassSection, CourseSectionsApi, CourseSectionsListing } from '../types';
 import { MockStore } from './state';
 
@@ -34,7 +35,11 @@ export function createMockCourseSectionsApi(store: MockStore): CourseSectionsApi
       else unassigned += 1;
     }
     const sections: ClassSection[] = list.map((x) => ({
-      ...x,
+      id: x.id,
+      name: x.name,
+      sortOrder: x.sortOrder,
+      scheduleNote: x.scheduleNote ?? null,
+      meeting: x.meeting ?? null,
       studentCount: counts.get(x.id) ?? 0,
     }));
     return { sections, unassignedCount: unassigned };
@@ -76,6 +81,8 @@ export function createMockCourseSectionsApi(store: MockStore): CourseSectionsApi
           id: `sec-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
           name: clean,
           sortOrder: list.reduce((m, x) => Math.max(m, x.sortOrder), 0) + 1,
+          meeting: null,
+          scheduleNote: null,
         };
         list.push(sec);
         return withSection(courseId, sec.id);
@@ -87,6 +94,23 @@ export function createMockCourseSectionsApi(store: MockStore): CourseSectionsApi
         const sec = sectionsOf(courseId).find((x) => x.id === sectionId);
         if (!sec) return fail(404, 'NOT_FOUND', 'Class not found.');
         sec.name = validName(courseId, name, sectionId);
+        return withSection(courseId, sectionId);
+      });
+    },
+    setMeeting(courseId, sectionId, input, requestId) {
+      return store.runMutation('courseSections.setMeeting', requestId, () => {
+        assertCourse(courseId);
+        const sec = sectionsOf(courseId).find((x) => x.id === sectionId);
+        if (!sec) return fail(404, 'NOT_FOUND', 'Class not found.');
+        if ('meeting' in input) {
+          sec.meeting = null;
+          sec.scheduleNote = null;
+        } else {
+          const validated = validateCourseMeetingInput(input);
+          if (!validated.ok) return fail(400, 'VALIDATION_ERROR', validated.error);
+          sec.meeting = validated.data.meeting;
+          sec.scheduleNote = formatCourseScheduleLabel(validated.data.meeting) || null;
+        }
         return withSection(courseId, sectionId);
       });
     },

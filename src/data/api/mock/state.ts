@@ -17,7 +17,7 @@ import {
   STUDENTS,
   TODAY_ISO,
 } from '../../seedData';
-import { AuthUser } from '../../../types/lms';
+import { AuthUser, ClassMeeting } from '../../../types/lms';
 import { MockFailureMode, getActiveMockMode } from '../config';
 import { notifyGlobalApiError } from '../http';
 import {
@@ -229,7 +229,10 @@ export class MockStore {
   readonly adminAccessHistory = new Map<string, AdminAccessEntry[]>();
   readonly revertTokens = new Map<string, MockRevertTokenRecord>();
   /** Class (A/B) sections per course id. */
-  readonly courseSections = new Map<string, { id: string; name: string; sortOrder: number }[]>();
+  readonly courseSections = new Map<
+    string,
+    { id: string; name: string; sortOrder: number; meeting?: ClassMeeting | null; scheduleNote?: string | null }[]
+  >();
   /** `${courseId}:${studentId}` -> section id. Missing = Unassigned. */
   readonly studentSectionByCourse = new Map<string, string>();
   /** `${courseId}:${studentId}` for students dropped from a course. */

@@ -734,6 +734,20 @@ export interface ClassMeeting {
   room: string;
 }
 
+export interface WorkspaceCourseSection {
+  id: string;
+  name: string;
+  sortOrder: number;
+  scheduleNote?: string | null;
+  meeting?: ClassMeeting | null;
+}
+
+export interface StudentSectionAssignment {
+  sectionId: string;
+  sectionName: string;
+  meeting?: ClassMeeting | null;
+}
+
 export interface CourseExam {
   id: string;
   courseId: string;
@@ -1006,6 +1020,7 @@ export interface CourseCatalogSection {
   enrolledCount: number;
   capacity: number | null;
   scheduleNote: string | null;
+  meeting?: ClassMeeting | null;
   isFull: boolean;
 }
 
@@ -1030,6 +1045,7 @@ export interface CourseEnrollmentSettingsSection {
   name: string;
   capacity: number | null;
   scheduleNote: string | null;
+  meeting?: ClassMeeting | null;
 }
 
 export interface CourseEnrollmentSettings {

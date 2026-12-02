@@ -5641,6 +5641,16 @@ export const id: Record<TranslationKey, string> = {
   'weeklySchedule.error.creditsInvalid': 'SKS harus berupa bilangan bulat dari 0 sampai 24.',
   'weeklySchedule.toast.saved': 'Jadwal mingguan diperbarui.',
   'weeklySchedule.toast.failed': 'Gagal menyimpan jadwal mingguan. Silakan coba lagi.',
+  'weeklySchedule.classLabel': 'Kelas',
+  'weeklySchedule.scopeDefault': 'Semua kelas (default)',
+  'weeklySchedule.customBadge': 'Jadwal khusus',
+  'weeklySchedule.inheritingBadge': 'Mengikuti default mata kuliah',
+  'weeklySchedule.inheritingHint': 'Kelas ini sedang mengikuti jadwal default mata kuliah. Simpan untuk mengatur jadwal terpisah bagi kelas ini.',
+  'weeklySchedule.inheritingEmptyHint': 'Belum ada jadwal terpisah untuk kelas ini. Pilih hari dan waktu di bawah, atau atur jadwal default untuk semua kelas.',
+  'weeklySchedule.useCourseDefault': 'Gunakan default mata kuliah',
+  'weeklySchedule.clearing': 'Mengatur ulang...',
+  'weeklySchedule.toast.sectionSaved': 'Jadwal mingguan untuk {name} diperbarui.',
+  'weeklySchedule.toast.sectionCleared': '{name} sekarang mengikuti jadwal default mata kuliah.',
 
 };
 

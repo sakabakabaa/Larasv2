@@ -39,7 +39,7 @@ import { applyRpsDecisions, type RpsChange } from '../rpsDiff.ts';
 import type { RpsPlanPayload } from '../rpsPlanPayload.ts';
 import type { ServerUserRole } from './usersRepo.ts';
 
-function normalizeMeetingRow(raw: unknown): ClassMeeting {
+export function normalizeMeetingRow(raw: unknown): ClassMeeting {
   if (!raw || typeof raw !== 'object') {
     return { daysOfWeek: [], startTime: '', endTime: '', room: '' };
   }
@@ -50,6 +50,13 @@ function normalizeMeetingRow(raw: unknown): ClassMeeting {
     endTime: typeof rec.endTime === 'string' ? rec.endTime : '',
     room: typeof rec.room === 'string' ? rec.room : '',
   };
+}
+
+export function normalizeOptionalMeetingRow(raw: unknown): ClassMeeting | null {
+  if (raw === null || raw === undefined) return null;
+  const normalized = normalizeMeetingRow(raw);
+  if (normalized.daysOfWeek.length === 0) return null;
+  return normalized;
 }
 
 function mergeCourseDetails(

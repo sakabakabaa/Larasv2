@@ -22,7 +22,10 @@ import {
   BatchAiJob,
   BatchAiLimitsConfig,
   BatchAiPreview,
+  ClassMeeting,
   Course,
+  StudentSectionAssignment,
+  WorkspaceCourseSection,
   CourseCatalogItem,
   CourseEnrollmentSettings,
   EntryCefrLevel,
@@ -295,8 +298,8 @@ export interface WorkspacePayload {
   gradebookEntries?: GradebookEntry[];
   students: StudentProfile[];
   remindedKeys: Record<string, boolean>;
-  courseSections?: Record<string, Array<{ id: string; name: string; sortOrder: number }>>;
-  studentSections?: Record<string, Record<string, { sectionId: string; sectionName: string }>>;
+  courseSections?: Record<string, WorkspaceCourseSection[]>;
+  studentSections?: Record<string, Record<string, StudentSectionAssignment>>;
 }
 
 export interface NewCourseInput {
@@ -2580,7 +2583,18 @@ export interface ClassSection {
   name: string;
   sortOrder: number;
   studentCount: number;
+  scheduleNote?: string | null;
+  meeting?: ClassMeeting | null;
 }
+
+export type SectionMeetingUpdateInput =
+  | { meeting: null }
+  | {
+      daysOfWeek: number[];
+      startTime: string;
+      endTime: string;
+      room: string;
+    };
 
 export interface CourseSectionsListing {
   sections: ClassSection[];
@@ -2603,6 +2617,12 @@ export interface CourseSectionsApi {
     courseId: string,
     sectionId: string,
     name: string,
+    requestId: string
+  ): Promise<Result<CourseSectionsMutation>>;
+  setMeeting(
+    courseId: string,
+    sectionId: string,
+    input: SectionMeetingUpdateInput,
     requestId: string
   ): Promise<Result<CourseSectionsMutation>>;
   remove(

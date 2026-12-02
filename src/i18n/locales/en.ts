@@ -5639,6 +5639,16 @@ export const en = {
   'weeklySchedule.error.creditsInvalid': 'SKS must be a whole number from 0 to 24.',
   'weeklySchedule.toast.saved': 'Weekly schedule updated.',
   'weeklySchedule.toast.failed': 'Could not save weekly schedule. Please try again.',
+  'weeklySchedule.classLabel': 'Class',
+  'weeklySchedule.scopeDefault': 'All classes (default)',
+  'weeklySchedule.customBadge': 'Custom schedule',
+  'weeklySchedule.inheritingBadge': 'Using course default',
+  'weeklySchedule.inheritingHint': 'This class currently follows the course default schedule. Save to set a separate schedule for this class.',
+  'weeklySchedule.inheritingEmptyHint': 'No separate schedule set for this class yet. Choose days and times below, or configure the default schedule for all classes.',
+  'weeklySchedule.useCourseDefault': 'Use course default',
+  'weeklySchedule.clearing': 'Resetting...',
+  'weeklySchedule.toast.sectionSaved': 'Weekly schedule updated for {name}.',
+  'weeklySchedule.toast.sectionCleared': '{name} now uses the course default schedule.',
 
 } as const;
 

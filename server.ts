@@ -1706,7 +1706,7 @@ app.get('/api/workspace', requireAuth, async (req: AuthedRequest, res, next) => 
       remindedKeys,
       ...(courseSectionsByCourse && studentSectionsByCourse
         ? {
-            // courseId -> [{ id, name, sortOrder }]; courseId -> studentId -> { sectionId, sectionName }
+            // courseId -> [{ id, name, sortOrder, meeting }]; courseId -> studentId -> { sectionId, sectionName, meeting }
             courseSections: courseSectionsByCourse,
             studentSections: studentSectionsByCourse,
           }
@@ -2015,6 +2015,8 @@ app.post('/api/courses/:courseId/sections', requireAuth, async (req: AuthedReque
         name: result.section.name,
         sortOrder: result.section.sortOrder,
         studentCount: 0,
+        scheduleNote: result.section.scheduleNote,
+        meeting: result.section.meeting,
       },
       ...listing,
     });
@@ -2062,6 +2064,60 @@ app.patch('/api/courses/:courseId/sections/:sectionId', requireAuth, async (req:
     });
   } catch (err) {
     next(err);
+  }
+});
+
+app.patch('/api/courses/:courseId/sections/:sectionId/meeting', requireAuth, requireDosen, async (req: AuthedRequest, res, next) => {
+  try {
+    const courseId = String(req.params.courseId);
+    const sectionId = String(req.params.sectionId);
+    const check = await assertLecturerOwnsCourse(req.authUser!, courseId);
+    if (!check.ok) return res.status(check.status).json({ error: check.error });
+
+    if (!isPlainObject(req.body)) {
+      return res.status(400).json({ error: 'Request body must be a JSON object.' });
+    }
+    if ('credits' in req.body && req.body.credits !== undefined) {
+      return res.status(400).json({ error: 'Credits (SKS) can only be updated on the course schedule.' });
+    }
+
+    let nextMeeting: Parameters<typeof courseSectionsRepo.setSectionMeeting>[2];
+    if ('meeting' in req.body && req.body.meeting === null) {
+      nextMeeting = null;
+    } else {
+      const rawMeeting =
+        'meeting' in req.body && isPlainObject(req.body.meeting)
+          ? req.body.meeting
+          : req.body;
+      if ('credits' in rawMeeting && rawMeeting.credits !== undefined) {
+        return res.status(400).json({ error: 'Credits (SKS) can only be updated on the course schedule.' });
+      }
+      const validated = validateCourseMeetingInput(rawMeeting);
+      if (!validated.ok) {
+        return res.status(400).json({ error: validated.error });
+      }
+      nextMeeting = validated.data.meeting;
+    }
+
+    const result = await courseSectionsRepo.setSectionMeeting(courseId, sectionId, nextMeeting, {
+      id: req.authUser!.id,
+      name: req.authUser!.name,
+      role: 'dosen',
+    });
+    if (!result.ok) {
+      return res.status(404).json({ error: 'Class not found.' });
+    }
+
+    const listing = await courseSectionsRepo.listSectionsWithCounts(courseId);
+    return res.json({
+      section: listing.sections.find((x) => x.id === result.section.id) ?? {
+        ...result.section,
+        studentCount: 0,
+      },
+      ...listing,
+    });
+  } catch (err) {
+    return next(err);
   }
 });
 

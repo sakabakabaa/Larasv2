@@ -14,6 +14,7 @@ import type {
   CourseEnrollmentSettings,
   SelfEnrollMode,
 } from '../../src/types/lms';
+import { normalizeOptionalMeetingRow } from './coursesRepo.ts';
 
 const VALID_MODES = new Set<SelfEnrollMode>(['closed', 'open', 'code_required']);
 
@@ -72,12 +73,14 @@ export async function listCourseCatalogForStudent(
       .map((s) => {
         const enrolledCount = countBySection.get(s.id) ?? 0;
         const capacity = s.capacity ?? null;
+        const meeting = normalizeOptionalMeetingRow(s.meeting);
         return {
           id: s.id,
           name: s.name,
           enrolledCount,
           capacity,
           scheduleNote: s.scheduleNote ?? null,
+          ...(meeting ? { meeting } : {}),
           isFull: capacity !== null && enrolledCount >= capacity,
         };
       });
@@ -337,18 +340,23 @@ export async function getCourseEnrollmentSettings(
       sortOrder: courseSections.sortOrder,
       capacity: courseSections.capacity,
       scheduleNote: courseSections.scheduleNote,
+      meeting: courseSections.meeting,
     })
     .from(courseSections)
     .where(eq(courseSections.courseId, courseId));
 
   const sections = sectionRows
     .sort((a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name))
-    .map((s) => ({
-      id: s.id,
-      name: s.name,
-      capacity: s.capacity ?? null,
-      scheduleNote: s.scheduleNote ?? null,
-    }));
+    .map((s) => {
+      const meeting = normalizeOptionalMeetingRow(s.meeting);
+      return {
+        id: s.id,
+        name: s.name,
+        capacity: s.capacity ?? null,
+        scheduleNote: s.scheduleNote ?? null,
+        ...(meeting ? { meeting } : {}),
+      };
+    });
 
   return {
     selfEnrollMode: VALID_MODES.has(course.selfEnrollMode as SelfEnrollMode)

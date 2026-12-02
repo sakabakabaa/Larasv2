@@ -30,7 +30,11 @@ import {
   groupLiveSessionsByWeek,
 } from '../shared/courseWorkspaceHelpers';
 import { formatJakartaDateShort, formatJakartaTime24 } from '../shared/liveClassHelpers';
-import { formatCourseScheduleLabel } from '../shared/calendarLayout';
+import {
+  formatCompactScheduleLabel,
+  formatCourseScheduleLabel,
+  hasConfiguredMeeting,
+} from '../shared/calendarLayout';
 import { CourseAnnouncementsModal } from './course/CourseAnnouncementsModal';
 import { LessonPlanModal } from './course/LessonPlanModal';
 import { ScheduleLiveClassForm } from './course/ScheduleLiveClassForm';
@@ -64,7 +68,10 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
   } = useLMS();
   const { t, locale } = useI18n();
   const displayLocale: 'id' | 'en' = locale === 'en' ? 'en' : 'id';
-  const { sections: classSections } = useCourseSections(course.id, role === 'dosen');
+  const { sections: classSections, setListing: setClassSectionsListing } = useCourseSections(
+    course.id,
+    role === 'dosen'
+  );
   const studentClasses = useStudentClasses(course.id, role === 'dosen');
   const [scheduleLiveOpen, setScheduleLiveOpen] = useState(false);
   const [weeklyScheduleOpen, setWeeklyScheduleOpen] = useState(false);
@@ -163,17 +170,41 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
       6: t('weeklySchedule.day.6'),
       7: t('weeklySchedule.day.7'),
     };
+    const credits = course.courseDetails?.credits;
+    const creditsLabel =
+      typeof credits === 'number' && Number.isFinite(credits)
+        ? t('weeklySchedule.creditsUnit', { count: credits })
+        : '';
+
+    const hasAnyClassSchedule = classSections.some((sec) => hasConfiguredMeeting(sec.meeting));
+    if (hasAnyClassSchedule) {
+      const classParts: string[] = [];
+      for (const sec of classSections) {
+        const effective = hasConfiguredMeeting(sec.meeting)
+          ? sec.meeting
+          : hasConfiguredMeeting(course.meeting)
+          ? course.meeting
+          : null;
+        if (!effective) continue;
+        const compact = formatCompactScheduleLabel(effective, dayNames);
+        if (!compact) continue;
+        const room = typeof effective.room === 'string' ? effective.room.trim() : '';
+        classParts.push(room ? `${sec.name}: ${compact} (${room})` : `${sec.name}: ${compact}`);
+      }
+      if (classParts.length > 0) {
+        if (creditsLabel) classParts.push(creditsLabel);
+        return classParts.join(' · ');
+      }
+    }
+
     const base = formatCourseScheduleLabel(course.meeting, dayNames);
     if (!base) return null;
     const parts = [base];
     const trimmedRoom = typeof course.meeting?.room === 'string' ? course.meeting.room.trim() : '';
     if (trimmedRoom) parts.push(trimmedRoom);
-    const credits = course.courseDetails?.credits;
-    if (typeof credits === 'number' && Number.isFinite(credits)) {
-      parts.push(t('weeklySchedule.creditsUnit', { count: credits }));
-    }
+    if (creditsLabel) parts.push(creditsLabel);
     return parts.join(' · ');
-  }, [course.meeting, course.courseDetails?.credits, t]);
+  }, [classSections, course.meeting, course.courseDetails?.credits, t]);
 
   const nextDefaultWeek = useMemo(() => {
     const maxWeek = weeklyGroups.reduce((max, g) => Math.max(max, g.week), 0);
@@ -535,10 +566,10 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
         </div>
 
         {role === 'dosen' && (
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[var(--text-ink-3)]">
-            <CalendarClock className="w-3.5 h-3.5 shrink-0 text-[var(--text-ink-3)]" aria-hidden="true" />
+          <div className="flex items-start gap-2 text-xs text-[var(--text-ink-3)] min-w-0">
+            <CalendarClock className="w-3.5 h-3.5 mt-0.5 shrink-0 text-[var(--text-ink-3)]" aria-hidden="true" />
             {weeklyScheduleSummary ? (
-              <span className="font-mono-tabular text-[var(--text-ink-2)]">
+              <span className="font-mono-tabular text-[var(--text-ink-2)] break-words min-w-0">
                 {weeklyScheduleSummary}
               </span>
             ) : (
@@ -902,6 +933,8 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
           course={course}
           open={weeklyScheduleOpen}
           onClose={() => setWeeklyScheduleOpen(false)}
+          classSections={classSections}
+          onSectionsUpdated={setClassSectionsListing}
         />
       )}
     </div>

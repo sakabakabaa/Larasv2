@@ -48,6 +48,8 @@ export interface CalendarDisplayEvent {
   isMultiDay?: boolean;
   daySpanIndex?: number;
   daySpanTotal?: number;
+  sectionId?: string;
+  sectionName?: string;
 }
 
 export interface PositionedCalendarEvent {
@@ -501,9 +503,46 @@ export function formatCourseScheduleLabel(
   return `${dayText} · ${timeText}`;
 }
 
+export function hasConfiguredMeeting(meeting: Partial<ClassMeeting> | null | undefined): meeting is ClassMeeting {
+  return normalizeMeetingDaysOfWeek(meeting?.daysOfWeek).length > 0;
+}
+
+/**
+ * Formats a ClassMeeting compactly without an inner middle-dot, e.g. "Tue 13:00-16:30".
+ * Suitable for listing multiple classes separated by " · ".
+ */
+export function formatCompactScheduleLabel(
+  meeting: Partial<ClassMeeting> | null | undefined,
+  dayNames: Readonly<Record<number, string>> = ISO_WEEKDAY_SHORT_EN
+): string {
+  const days = normalizeMeetingDaysOfWeek(meeting?.daysOfWeek);
+  if (days.length === 0) return '';
+  const startMin = typeof meeting?.startTime === 'string' ? parseTimeToMinutes(meeting.startTime) : null;
+  if (startMin === null) return '';
+  const endMin = typeof meeting?.endTime === 'string' ? parseTimeToMinutes(meeting.endTime) : null;
+  const dayText = days.map((d) => dayNames[d] ?? ISO_WEEKDAY_SHORT_EN[d]).join(', ');
+  const startText = formatMinutesToHHMM(startMin);
+  const timeText =
+    endMin !== null && endMin > startMin ? `${startText}-${formatMinutesToHHMM(endMin)}` : startText;
+  return `${dayText} ${timeText}`;
+}
+
 export function formatCourseNextClassLabel(room: string | null | undefined): string {
   const trimmed = typeof room === 'string' ? room.trim() : '';
   return trimmed ? `Next class · ${trimmed}` : 'Next class';
+}
+
+export interface CalendarCourseSection {
+  id: string;
+  name: string;
+  sortOrder?: number;
+  meeting?: ClassMeeting | null;
+}
+
+export interface CalendarStudentSection {
+  sectionId: string;
+  sectionName: string;
+  meeting?: ClassMeeting | null;
 }
 
 export interface BuildCalendarEventsParams {
@@ -516,6 +555,10 @@ export interface BuildCalendarEventsParams {
   rangeStartIso: string;
   rangeEndIso: string;
   filterCourseId?: string;
+  /** Lecturer view: class sections per courseId (from workspace `courseSections`). */
+  courseSectionsByCourse?: Record<string, ReadonlyArray<CalendarCourseSection>>;
+  /** Student view: the logged-in student's own class per courseId (from workspace `studentSections`). */
+  studentSectionByCourse?: Record<string, CalendarStudentSection | null | undefined>;
 }
 
 const PERSONAL_ACCENT: Record<PersonalEventCategory, string> = {
@@ -540,6 +583,8 @@ export function buildCalendarEvents(params: BuildCalendarEventsParams): Calendar
     rangeStartIso,
     rangeEndIso,
     filterCourseId,
+    courseSectionsByCourse,
+    studentSectionByCourse,
   } = params;
 
   const courseById = new Map<string, Course>();
@@ -557,17 +602,23 @@ export function buildCalendarEvents(params: BuildCalendarEventsParams): Calendar
     Math.max(0, Math.round((endDt.getTime() - startDt.getTime()) / 86_400_000))
   );
 
-  for (const course of courses) {
-    if (filterCourseId && course.id !== filterCourseId) continue;
-    const days = normalizeMeetingDaysOfWeek(course.meeting?.daysOfWeek);
-    if (days.length === 0) continue;
-    const startRaw = typeof course.meeting?.startTime === 'string' ? course.meeting.startTime : '';
-    const endRaw = typeof course.meeting?.endTime === 'string' ? course.meeting.endTime : '';
+  const projectMeeting = (
+    course: Course,
+    meeting: Partial<ClassMeeting> | null | undefined,
+    section?: { id: string; name: string; suffixTitle: boolean }
+  ) => {
+    const days = normalizeMeetingDaysOfWeek(meeting?.daysOfWeek);
+    if (days.length === 0) return;
+    const startRaw = typeof meeting?.startTime === 'string' ? meeting.startTime : '';
+    const endRaw = typeof meeting?.endTime === 'string' ? meeting.endTime : '';
     const startMin = parseTimeToMinutes(startRaw) ?? 9 * 60;
     const parsedEnd = parseTimeToMinutes(endRaw);
     const endMin =
       parsedEnd !== null && parsedEnd > startMin ? parsedEnd : Math.min(23 * 60 + 59, startMin + 80);
-    const room = typeof course.meeting?.room === 'string' ? course.meeting.room : '';
+    const room = typeof meeting?.room === 'string' ? meeting.room : '';
+    const title = section?.suffixTitle
+      ? `${course.code} ${section.name} · ${course.title}`
+      : `${course.code} · ${course.title}`;
 
     for (let offset = 0; offset <= totalDays; offset++) {
       const dateIso = addDaysIso(rangeStartIso, offset);
@@ -575,13 +626,15 @@ export function buildCalendarEvents(params: BuildCalendarEventsParams): Calendar
       const isoDow = jsDow === 0 ? 7 : jsDow; // 1 Mon .. 7 Sun
       if (!days.includes(isoDow)) continue;
       events.push({
-        id: `meeting:${course.id}:${dateIso}`,
+        id: section?.suffixTitle
+          ? `meeting:${course.id}:${section.id}:${dateIso}`
+          : `meeting:${course.id}:${dateIso}`,
         sourceId: course.id,
         kind: 'class_meeting',
         courseId: course.id,
         courseCode: course.code,
         courseTitle: course.title,
-        title: `${course.code} · ${course.title}`,
+        title,
         date: dateIso,
         startMinutes: startMin,
         endMinutes: endMin,
@@ -590,8 +643,47 @@ export function buildCalendarEvents(params: BuildCalendarEventsParams): Calendar
         allDay: false,
         location: room,
         accentColor: course.accentColor || '#3730A3',
+        ...(section ? { sectionId: section.id, sectionName: section.name } : {}),
       });
     }
+  };
+
+  for (const course of courses) {
+    if (filterCourseId && course.id !== filterCourseId) continue;
+
+    if (studentSectionByCourse !== undefined) {
+      // Student view: use their own class meeting when set, otherwise fall back to course meeting.
+      const ownSection = studentSectionByCourse[course.id];
+      if (ownSection && hasConfiguredMeeting(ownSection.meeting)) {
+        projectMeeting(course, ownSection.meeting, {
+          id: ownSection.sectionId,
+          name: ownSection.sectionName,
+          suffixTitle: false,
+        });
+      } else {
+        projectMeeting(course, course.meeting);
+      }
+      continue;
+    }
+
+    if (courseSectionsByCourse !== undefined) {
+      // Lecturer view: project each class with its own schedule; fall back to course meeting only when none override.
+      const sectionsWithMeeting = (courseSectionsByCourse[course.id] ?? []).filter((s) =>
+        hasConfiguredMeeting(s.meeting)
+      );
+      if (sectionsWithMeeting.length > 0) {
+        for (const sec of sectionsWithMeeting) {
+          projectMeeting(course, sec.meeting, {
+            id: sec.id,
+            name: sec.name,
+            suffixTitle: true,
+          });
+        }
+        continue;
+      }
+    }
+
+    projectMeeting(course, course.meeting);
   }
 
   // 1b. Dated weekly-plan (RPS) meetings, shown as read-only all-day markers. They are skipped
@@ -662,6 +754,15 @@ export function buildCalendarEvents(params: BuildCalendarEventsParams): Calendar
       }
     }
     const endMin = Math.min(23 * 60 + 59, startMin + durationMin);
+    const sectionRoom = session.sectionId
+      ? courseSectionsByCourse?.[session.courseId]?.find((s) => s.id === session.sectionId)?.meeting?.room
+      : studentSectionByCourse?.[session.courseId]?.meeting?.room;
+    const liveLocation =
+      typeof sectionRoom === 'string' && sectionRoom.trim()
+        ? sectionRoom.trim()
+        : typeof course?.meeting?.room === 'string'
+        ? course.meeting.room
+        : undefined;
     events.push({
       id: `live:${session.id}`,
       sourceId: session.id,
@@ -676,7 +777,7 @@ export function buildCalendarEvents(params: BuildCalendarEventsParams): Calendar
       startTimeLabel: formatMinutesToHHMM(startMin),
       endTimeLabel: formatMinutesToHHMM(endMin),
       allDay: false,
-      location: typeof course?.meeting?.room === 'string' ? course.meeting.room : undefined,
+      location: liveLocation,
       accentColor: '#DC2626',
       status: session.status,
       liveSession: session,

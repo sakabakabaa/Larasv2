@@ -335,6 +335,7 @@ export const courseSections = pgTable(
     sortOrder: integer('sort_order').notNull().default(0),
     capacity: integer('capacity'),
     scheduleNote: text('schedule_note'),
+    meeting: jsonb('meeting'),
     ...timestamps,
   },
   (table) => [

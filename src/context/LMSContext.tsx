@@ -40,9 +40,11 @@ import {
   QAReply,
   StudentAILimits,
   StudentProfile,
+  StudentSectionAssignment,
   Submission,
   ToastMessage,
   UserRole,
+  WorkspaceCourseSection,
 } from '../types/lms';
 import { applyAttendanceChangesLocally } from '../shared/attendanceMatrix';
 import { resolvePathDeepLink, resolveRouteRedirect, type NavUserRole } from '../shared/navigation';
@@ -84,6 +86,7 @@ import {
   AuditCategory,
   BatchReleaseItemResult,
   CourseExamInput,
+  CourseSectionsMutation,
   GradebookColumnPatchInput,
   GradebookColumnUpsertInput,
   GradebookEntryUpsertInput,
@@ -92,6 +95,7 @@ import {
   ImpersonationStopResponse,
   PersonalEventInput,
   Result,
+  SectionMeetingUpdateInput,
   StartImpersonationInput,
   StepUpResponse,
   UpgradeImpersonationInput,
@@ -189,8 +193,8 @@ interface WorkspacePayload {
   gradebookEntries?: GradebookEntry[];
   students: StudentProfile[];
   remindedKeys: Record<string, boolean>;
-  courseSections?: Record<string, Array<{ id: string; name: string; sortOrder: number }>>;
-  studentSections?: Record<string, Record<string, { sectionId: string; sectionName: string }>>;
+  courseSections?: Record<string, WorkspaceCourseSection[]>;
+  studentSections?: Record<string, Record<string, StudentSectionAssignment>>;
 }
 
 export interface NavigationGuard {
@@ -312,11 +316,8 @@ interface LMSContextValue {
   students: StudentProfile[];
   currentStudent: StudentProfile;
   remindedKeys: Record<string, boolean>;
-  courseSectionsByCourse: Record<string, Array<{ id: string; name: string; sortOrder: number }>>;
-  studentSectionsByCourse: Record<
-    string,
-    Record<string, { sectionId: string; sectionName: string }>
-  >;
+  courseSectionsByCourse: Record<string, WorkspaceCourseSection[]>;
+  studentSectionsByCourse: Record<string, Record<string, StudentSectionAssignment>>;
   supportUnreadCount: number;
   errors24hCount: number;
   setErrors24hCount: (count: number) => void;
@@ -358,6 +359,12 @@ interface LMSContextValue {
     },
     requestId?: string
   ) => Promise<Result<Course>>;
+  setSectionMeeting: (
+    courseId: string,
+    sectionId: string,
+    input: SectionMeetingUpdateInput,
+    requestId?: string
+  ) => Promise<Result<CourseSectionsMutation>>;
   resolveCourseRpsDiff: (courseId: string, proposed: CourseSection[], decisions: Record<string, 'accept' | 'reject'>) => Promise<CourseSection[] | null>;
   updateCourseAILimits: (courseId: string, limits: StudentAILimits) => Promise<void>;
   incrementStudentAIUsage: (courseId: string, usedToday?: number) => void;
@@ -970,10 +977,10 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [students, setStudents] = useState<StudentProfile[]>([]);
   const [remindedKeys, setRemindedKeys] = useState<Record<string, boolean>>({});
   const [courseSectionsByCourse, setCourseSectionsByCourse] = useState<
-    Record<string, Array<{ id: string; name: string; sortOrder: number }>>
+    Record<string, WorkspaceCourseSection[]>
   >({});
   const [studentSectionsByCourse, setStudentSectionsByCourse] = useState<
-    Record<string, Record<string, { sectionId: string; sectionName: string }>>
+    Record<string, Record<string, StudentSectionAssignment>>
   >({});
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const [notifications, setNotifications] = useState<GradeNotification[]>([]);
@@ -2551,6 +2558,54 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         );
         setCourses((prev) => prev.map((c) => (c.id === courseId ? data.course : c)));
         return { ok: true, data: data.course };
+      } catch (err) {
+        return { ok: false, error: reportApiError(err) };
+      }
+    },
+    [reportApiError]
+  );
+
+  const setSectionMeeting = useCallback(
+    async (
+      courseId: string,
+      sectionId: string,
+      input: SectionMeetingUpdateInput,
+      requestId?: string
+    ): Promise<Result<CourseSectionsMutation>> => {
+      try {
+        const data = unwrapResult(
+          await api.courseSections.setMeeting(
+            courseId,
+            sectionId,
+            input,
+            requestId ?? generateRequestId()
+          )
+        );
+        setCourseSectionsByCourse((prev) => ({
+          ...prev,
+          [courseId]: data.sections.map((s) => ({
+            id: s.id,
+            name: s.name,
+            sortOrder: s.sortOrder,
+            meeting: s.meeting ?? null,
+          })),
+        }));
+        setStudentSectionsByCourse((prev) => {
+          const forCourse = prev[courseId];
+          if (!forCourse) return prev;
+          let changed = false;
+          const nextForCourse: Record<string, StudentSectionAssignment> = {};
+          for (const [stuId, assign] of Object.entries(forCourse)) {
+            if (assign.sectionId === sectionId) {
+              changed = true;
+              nextForCourse[stuId] = { ...assign, meeting: data.section.meeting ?? null };
+            } else {
+              nextForCourse[stuId] = assign;
+            }
+          }
+          return changed ? { ...prev, [courseId]: nextForCourse } : prev;
+        });
+        return { ok: true, data };
       } catch (err) {
         return { ok: false, error: reportApiError(err) };
       }
@@ -4997,6 +5052,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setEmptyCellMode,
     setCourseArchived,
     setCourseMeeting,
+    setSectionMeeting,
     resolveCourseRpsDiff,
     updateCourseAILimits,
     incrementStudentAIUsage,

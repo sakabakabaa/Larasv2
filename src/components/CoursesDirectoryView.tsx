@@ -35,6 +35,7 @@ import {
   todayIsoLocal,
 } from '../shared/courseOverview';
 import { getCourseStatus } from '../shared/courseStatus';
+import { hasConfiguredMeeting } from '../shared/calendarLayout';
 import { findActiveTermForDate } from '../shared/academicSchedule';
 import type { Course } from '../types/lms';
 import {
@@ -216,7 +217,10 @@ export const CoursesDirectoryView: React.FC<{ initialShowCalendar?: boolean }> =
       const isArchived = status === 'archived';
       const isPast = status === 'past';
       const progress = planProgress(course.sections ?? [], today);
-      const upcoming = nextClass(course.sections ?? [], course.meeting, today);
+      const effectiveLecturerMeeting = hasConfiguredMeeting(course.meeting)
+        ? course.meeting
+        : sections.find((s) => hasConfiguredMeeting(s.meeting))?.meeting ?? course.meeting;
+      const upcoming = nextClass(course.sections ?? [], effectiveLecturerMeeting, today);
       const grading = gradingSummary({
         courseId: course.id,
         assignments,
@@ -391,8 +395,8 @@ export const CoursesDirectoryView: React.FC<{ initialShowCalendar?: boolean }> =
       // Student Past tab shows both schedule-ended ('past') and lecturer-archived ('archived') courses.
       const isPast = status === 'past' || status === 'archived';
       // Student workspace never exposes other students' classes; reads own class only if present
-      const ownClass =
-        studentSectionsByCourse[course.id]?.[currentStudent.id]?.sectionName ?? null;
+      const ownSection = studentSectionsByCourse[course.id]?.[currentStudent.id] ?? null;
+      const ownClass = ownSection?.sectionName ?? null;
       const summary = studentCardSummary({
         course,
         studentId: currentStudent.id,
@@ -403,6 +407,7 @@ export const CoursesDirectoryView: React.FC<{ initialShowCalendar?: boolean }> =
         announcements,
         notifications,
         enrolledClassName: ownClass,
+        enrolledClassMeeting: ownSection?.meeting ?? null,
         today,
       });
       const liveNow =

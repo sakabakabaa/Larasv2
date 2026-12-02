@@ -507,3 +507,56 @@ test('studentCardSummary strictly hides unreleased grades and unpublished attend
   assert.equal(visible.enrolledClassName, 'Class A');
   assert.equal(visible.newItemsCount, 1);
 });
+
+test('studentCardSummary uses enrolledClassMeeting for nextClass and falls back to course meeting when empty', () => {
+  const course = {
+    id: 'c-cls',
+    sections: [makePlanRow(1, '2026-09-14', 'Week 1')],
+    meeting: {
+      daysOfWeek: [1],
+      startTime: '08:00',
+      endTime: '09:40',
+      room: 'Ruang Umum',
+    },
+  };
+
+  const withOverride = studentCardSummary({
+    course,
+    studentId: 'stu-1',
+    assignments: [],
+    submissions: [],
+    attendance: [],
+    gradebookColumns: [],
+    announcements: [],
+    notifications: [],
+    enrolledClassName: 'Kelas B',
+    enrolledClassMeeting: {
+      daysOfWeek: [4],
+      startTime: '13:00',
+      endTime: '16:30',
+      room: 'Lab B',
+    },
+    today: '2026-09-10',
+  });
+  assert.equal(withOverride.nextClass?.startTime, '13:00');
+  assert.equal(withOverride.nextClass?.endTime, '16:30');
+  assert.equal(withOverride.nextClass?.room, 'Lab B');
+
+  const withFallback = studentCardSummary({
+    course,
+    studentId: 'stu-1',
+    assignments: [],
+    submissions: [],
+    attendance: [],
+    gradebookColumns: [],
+    announcements: [],
+    notifications: [],
+    enrolledClassName: 'Kelas B',
+    enrolledClassMeeting: null,
+    today: '2026-09-10',
+  });
+  assert.equal(withFallback.nextClass?.startTime, '08:00');
+  assert.equal(withFallback.nextClass?.endTime, '09:40');
+  assert.equal(withFallback.nextClass?.room, 'Ruang Umum');
+});
+

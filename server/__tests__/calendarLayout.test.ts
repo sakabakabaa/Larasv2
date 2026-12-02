@@ -477,3 +477,133 @@ test('validateCourseMeetingInput and course schedule label formatters handle val
   );
 });
 
+test('buildCalendarEvents projects per-class schedules for students and lecturers with course-level fallback', () => {
+  // Week of Mon 2026-11-23 .. Sun 2026-11-29
+  // Tue = 2026-11-24, Thu = 2026-11-26, Mon = 2026-11-23
+  const courses = [
+    {
+      id: 'c-jr',
+      code: 'JR242',
+      title: 'Sprechen B1',
+      accentColor: '#3730A3',
+      meeting: {
+        daysOfWeek: [1], // Course default: Mon
+        startTime: '08:00',
+        endTime: '09:40',
+        room: 'Ruang Umum',
+      },
+    },
+    {
+      id: 'c-empty',
+      code: 'JR249',
+      title: 'Unscheduled Course',
+      accentColor: '#059669',
+      meeting: { daysOfWeek: [], startTime: '', endTime: '', room: '' },
+    },
+  ] as unknown as Course[];
+
+  const meetingA = {
+    daysOfWeek: [2], // Tue
+    startTime: '13:00',
+    endTime: '16:30',
+    room: 'Ruang A',
+  };
+  const meetingB = {
+    daysOfWeek: [4], // Thu
+    startTime: '13:00',
+    endTime: '16:30',
+    room: 'Ruang B',
+  };
+
+  // 1. Student in Kelas A sees ONLY Kelas A's Tuesday meeting (not Kelas B Thursday, not Monday default)
+  const stuAEvents = buildCalendarEvents({
+    courses,
+    liveSessions: [],
+    assignments: [],
+    exams: [],
+    personalEvents: [],
+    rangeStartIso: '2026-11-23',
+    rangeEndIso: '2026-11-29',
+    studentSectionByCourse: {
+      'c-jr': { sectionId: 'sec-a', sectionName: 'Kelas A', meeting: meetingA },
+    },
+  });
+  assert.equal(stuAEvents.length, 1);
+  assert.equal(stuAEvents[0].date, '2026-11-24'); // Tue
+  assert.equal(stuAEvents[0].startTimeLabel, '13:00');
+  assert.equal(stuAEvents[0].endTimeLabel, '16:30');
+  assert.equal(stuAEvents[0].location, 'Ruang A');
+  assert.equal(stuAEvents[0].sectionId, 'sec-a');
+  assert.equal(stuAEvents[0].sectionName, 'Kelas A');
+
+  // 2. Student in Kelas B when Kelas B has no override (meeting: null) falls back to course default (Mon)
+  const stuBFallback = buildCalendarEvents({
+    courses,
+    liveSessions: [],
+    assignments: [],
+    exams: [],
+    personalEvents: [],
+    rangeStartIso: '2026-11-23',
+    rangeEndIso: '2026-11-29',
+    studentSectionByCourse: {
+      'c-jr': { sectionId: 'sec-b', sectionName: 'Kelas B', meeting: null },
+    },
+  });
+  assert.equal(stuBFallback.length, 1);
+  assert.equal(stuBFallback[0].date, '2026-11-23'); // Mon course default
+  assert.equal(stuBFallback[0].startTimeLabel, '08:00');
+  assert.equal(stuBFallback[0].location, 'Ruang Umum');
+
+  // 3. Lecturer with both Kelas A and Kelas B overrides sees both with class names in titles,
+  //    and does NOT also project the course-level default meeting.
+  const lecturerEvents = buildCalendarEvents({
+    courses,
+    liveSessions: [],
+    assignments: [],
+    exams: [],
+    personalEvents: [],
+    rangeStartIso: '2026-11-23',
+    rangeEndIso: '2026-11-29',
+    courseSectionsByCourse: {
+      'c-jr': [
+        { id: 'sec-a', name: 'Kelas A', sortOrder: 0, meeting: meetingA },
+        { id: 'sec-b', name: 'Kelas B', sortOrder: 1, meeting: meetingB },
+      ],
+      'c-empty': [{ id: 'sec-e', name: 'Kelas A', sortOrder: 0, meeting: null }],
+    },
+  });
+  assert.equal(lecturerEvents.length, 2);
+  const lecA = lecturerEvents.find((e) => e.sectionId === 'sec-a');
+  const lecB = lecturerEvents.find((e) => e.sectionId === 'sec-b');
+  assert.ok(lecA);
+  assert.ok(lecB);
+  assert.equal(lecA.date, '2026-11-24'); // Tue
+  assert.equal(lecA.title, 'JR242 Kelas A · Sprechen B1');
+  assert.equal(lecA.location, 'Ruang A');
+  assert.equal(lecB.date, '2026-11-26'); // Thu
+  assert.equal(lecB.title, 'JR242 Kelas B · Sprechen B1');
+  assert.equal(lecB.location, 'Ruang B');
+
+  // 4. Lecturer when NO class has an override falls back to the course-level meeting (without class suffix)
+  const lecturerFallback = buildCalendarEvents({
+    courses,
+    liveSessions: [],
+    assignments: [],
+    exams: [],
+    personalEvents: [],
+    rangeStartIso: '2026-11-23',
+    rangeEndIso: '2026-11-29',
+    courseSectionsByCourse: {
+      'c-jr': [
+        { id: 'sec-a', name: 'Kelas A', sortOrder: 0, meeting: null },
+        { id: 'sec-b', name: 'Kelas B', sortOrder: 1, meeting: null },
+      ],
+    },
+  });
+  assert.equal(lecturerFallback.length, 1);
+  assert.equal(lecturerFallback[0].date, '2026-11-23'); // Mon course default
+  assert.equal(lecturerFallback[0].title, 'JR242 · Sprechen B1');
+  assert.equal(lecturerFallback[0].sectionId, undefined);
+});
+
+

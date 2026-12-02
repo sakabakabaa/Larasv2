@@ -12,7 +12,13 @@ import type {
   Submission,
 } from '../types/lms.ts';
 import type { GradeNotification } from './notifications.ts';
-import { addDaysIso, formatMinutesToHHMM, isValidIsoDate, parseTimeToMinutes } from './calendarLayout.ts';
+import {
+  addDaysIso,
+  formatMinutesToHHMM,
+  hasConfiguredMeeting,
+  isValidIsoDate,
+  parseTimeToMinutes,
+} from './calendarLayout.ts';
 import { diffDaysIso, isoWeekday1To7 } from './academicSchedule.ts';
 import { computeAttendancePercentage } from './gradebook.ts';
 
@@ -742,6 +748,7 @@ export function studentCardSummary(input: {
     Pick<GradeNotification, 'id' | 'kind' | 'courseId' | 'targetId' | 'seenAt' | 'unavailable'>
   >;
   enrolledClassName?: string | null;
+  enrolledClassMeeting?: Partial<ClassMeeting> | null;
   today: string;
 }): StudentCardSummaryResult {
   const {
@@ -754,12 +761,16 @@ export function studentCardSummary(input: {
     announcements,
     notifications = [],
     enrolledClassName = null,
+    enrolledClassMeeting = null,
     today,
   } = input;
 
   const planRows = course.sections ?? [];
   const progress = planProgress(planRows, today);
-  const upcomingClass = nextClass(planRows, course.meeting, today);
+  const effectiveMeeting = hasConfiguredMeeting(enrolledClassMeeting)
+    ? enrolledClassMeeting
+    : course.meeting;
+  const upcomingClass = nextClass(planRows, effectiveMeeting, today);
 
   const courseAsgs = assignments.filter((a) => a.courseId === course.id && a.published !== false);
   const asgById = new Map(courseAsgs.map((a) => [a.id, a]));

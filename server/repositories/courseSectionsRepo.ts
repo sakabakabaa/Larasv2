@@ -11,6 +11,10 @@ import {
   SECTIONS_PER_COURSE_MAX,
   normalizeSectionName,
 } from '../../src/shared/courseSections.ts';
+import { formatCourseScheduleLabel } from '../../src/shared/calendarLayout.ts';
+import type { ClassMeeting } from '../../src/types/lms.ts';
+import { normalizeOptionalMeetingRow } from './coursesRepo.ts';
+import { appendAudit } from './auditRepo.ts';
 
 /** Any drizzle executor that can select/insert/update (the db itself or a transaction). */
 type Executor = Pick<ReturnType<typeof getDb>, 'select' | 'insert' | 'update' | 'delete' | 'execute'>;
@@ -20,6 +24,8 @@ export interface CourseSectionSummary {
   name: string;
   sortOrder: number;
   studentCount: number;
+  scheduleNote: string | null;
+  meeting: ClassMeeting | null;
 }
 
 export interface CourseSectionRecord {
@@ -27,6 +33,8 @@ export interface CourseSectionRecord {
   courseId: string;
   name: string;
   sortOrder: number;
+  scheduleNote: string | null;
+  meeting: ClassMeeting | null;
 }
 
 export type SectionWriteFailure =
@@ -36,7 +44,14 @@ export type SectionWriteFailure =
   | { ok: false; code: 'not_found' };
 
 function mapSection(row: typeof courseSections.$inferSelect): CourseSectionRecord {
-  return { id: row.id, courseId: row.courseId, name: row.name, sortOrder: row.sortOrder };
+  return {
+    id: row.id,
+    courseId: row.courseId,
+    name: row.name,
+    sortOrder: row.sortOrder,
+    scheduleNote: row.scheduleNote ?? null,
+    meeting: normalizeOptionalMeetingRow(row.meeting),
+  };
 }
 
 function isUniqueViolation(err: unknown): boolean {
@@ -77,6 +92,8 @@ export async function listSectionsWithCounts(
       name: s.name,
       sortOrder: s.sortOrder,
       studentCount: counts.get(s.id) ?? 0,
+      scheduleNote: s.scheduleNote ?? null,
+      meeting: normalizeOptionalMeetingRow(s.meeting),
     })),
     unassignedCount: counts.get(null) ?? 0,
   };
@@ -470,26 +487,84 @@ export async function dropStudentFromCourse(
 }
 
 /**
- * Lecturer/admin only: studentId -> { sectionId, sectionName } for active enrollments of one course.
+ * Sets or clears (when meeting is null) the weekly schedule override for one class section.
+ * Updates scheduleNote to the formatted label (or null when cleared) and writes an audit entry.
+ */
+export async function setSectionMeeting(
+  courseId: string,
+  sectionId: string,
+  meeting: ClassMeeting | null,
+  actor: { id: string; name: string; role: string }
+): Promise<{ ok: true; section: CourseSectionRecord } | { ok: false; code: 'not_found' }> {
+  const db = getDb();
+  const scheduleNote = meeting ? formatCourseScheduleLabel(meeting) || null : null;
+  const now = new Date();
+  return await db.transaction(async (tx) => {
+    const [existing] = await tx
+      .select()
+      .from(courseSections)
+      .where(and(eq(courseSections.id, sectionId), eq(courseSections.courseId, courseId)))
+      .for('update');
+    if (!existing) return { ok: false as const, code: 'not_found' as const };
+
+    const [updated] = await tx
+      .update(courseSections)
+      .set({
+        meeting,
+        scheduleNote,
+        updatedAt: now,
+      })
+      .where(eq(courseSections.id, sectionId))
+      .returning();
+    if (!updated) return { ok: false as const, code: 'not_found' as const };
+
+    const roomPart = meeting?.room ? ` (${meeting.room})` : '';
+    await appendAudit(
+      {
+        category: 'roster',
+        actorId: actor.id,
+        actorName: actor.name,
+        actorRole: actor.role,
+        action: 'Updated Class Weekly Schedule',
+        target: updated.name,
+        targetId: updated.id,
+        courseId,
+        details: meeting
+          ? `Class "${updated.name}" weekly schedule set to ${scheduleNote}${roomPart}.`
+          : `Class "${updated.name}" weekly schedule cleared (inherits course default).`,
+      },
+      tx
+    );
+    return { ok: true as const, section: mapSection(updated) };
+  });
+}
+
+/**
+ * Lecturer/admin only: studentId -> { sectionId, sectionName, meeting } for active enrollments of one course.
  * Students without a class are absent from the map (callers default to null).
  * NEVER expose this to student-facing responses.
  */
 export async function listSectionAssignmentsForCourse(
   courseId: string
-): Promise<Map<string, { sectionId: string; sectionName: string }>> {
+): Promise<Map<string, { sectionId: string; sectionName: string; meeting: ClassMeeting | null }>> {
   const db = getDb();
   const rows = await db
     .select({
       studentId: enrollments.studentId,
       sectionId: courseSections.id,
       sectionName: courseSections.name,
+      meeting: courseSections.meeting,
     })
     .from(enrollments)
     .innerJoin(courseSections, eq(enrollments.sectionId, courseSections.id))
     .where(and(eq(enrollments.courseId, courseId), eq(enrollments.status, 'active')));
-  const map = new Map<string, { sectionId: string; sectionName: string }>();
+  const map = new Map<string, { sectionId: string; sectionName: string; meeting: ClassMeeting | null }>();
   for (const r of rows) {
-    map.set(r.studentId, { sectionId: r.sectionId, sectionName: r.sectionName });
+    map.set(r.studentId, {
+      sectionId: r.sectionId,
+      sectionName: r.sectionName,
+      meeting: normalizeOptionalMeetingRow(r.meeting),
+    });
   }
   return map;
 }
@@ -497,7 +572,9 @@ export async function listSectionAssignmentsForCourse(
 /** Lecturer/admin only: every course's studentId -> class map, keyed by courseId. */
 export async function listSectionAssignmentsForCourses(
   courseIds: string[]
-): Promise<Record<string, Record<string, { sectionId: string; sectionName: string }>>> {
+): Promise<
+  Record<string, Record<string, { sectionId: string; sectionName: string; meeting: ClassMeeting | null }>>
+> {
   if (courseIds.length === 0) return {};
   const db = getDb();
   const rows = await db
@@ -506,13 +583,21 @@ export async function listSectionAssignmentsForCourses(
       studentId: enrollments.studentId,
       sectionId: courseSections.id,
       sectionName: courseSections.name,
+      meeting: courseSections.meeting,
     })
     .from(enrollments)
     .innerJoin(courseSections, eq(enrollments.sectionId, courseSections.id))
     .where(and(inArray(enrollments.courseId, courseIds), eq(enrollments.status, 'active')));
-  const out: Record<string, Record<string, { sectionId: string; sectionName: string }>> = {};
+  const out: Record<
+    string,
+    Record<string, { sectionId: string; sectionName: string; meeting: ClassMeeting | null }>
+  > = {};
   for (const r of rows) {
-    (out[r.courseId] ??= {})[r.studentId] = { sectionId: r.sectionId, sectionName: r.sectionName };
+    (out[r.courseId] ??= {})[r.studentId] = {
+      sectionId: r.sectionId,
+      sectionName: r.sectionName,
+      meeting: normalizeOptionalMeetingRow(r.meeting),
+    };
   }
   return out;
 }
@@ -554,7 +639,12 @@ export async function listStudentSectionIdsByCourse(
 /** Lecturer/admin only: sections per course (no counts), keyed by courseId. */
 export async function listSectionsForCourses(
   courseIds: string[]
-): Promise<Record<string, { id: string; name: string; sortOrder: number }[]>> {
+): Promise<
+  Record<
+    string,
+    { id: string; name: string; sortOrder: number; scheduleNote: string | null; meeting: ClassMeeting | null }[]
+  >
+> {
   if (courseIds.length === 0) return {};
   const db = getDb();
   const rows = await db
@@ -562,8 +652,19 @@ export async function listSectionsForCourses(
     .from(courseSections)
     .where(inArray(courseSections.courseId, courseIds))
     .orderBy(asc(courseSections.sortOrder), asc(courseSections.createdAt), asc(courseSections.id));
-  const out: Record<string, { id: string; name: string; sortOrder: number }[]> = {};
-  for (const r of rows) (out[r.courseId] ??= []).push({ id: r.id, name: r.name, sortOrder: r.sortOrder });
+  const out: Record<
+    string,
+    { id: string; name: string; sortOrder: number; scheduleNote: string | null; meeting: ClassMeeting | null }[]
+  > = {};
+  for (const r of rows) {
+    (out[r.courseId] ??= []).push({
+      id: r.id,
+      name: r.name,
+      sortOrder: r.sortOrder,
+      scheduleNote: r.scheduleNote ?? null,
+      meeting: normalizeOptionalMeetingRow(r.meeting),
+    });
+  }
   return out;
 }
 

@@ -130,6 +130,8 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = () => {
     students,
     recommendations,
     currentStudent,
+    courseSectionsByCourse,
+    studentSectionsByCourse,
     navigate,
     openChat,
     setAssistantOpen,
@@ -782,11 +784,24 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = () => {
     classPhase: mobileClassPhase,
     gradingCount: gradingQueue.length,
   }).kind;
+  const heroMeetingRoom = (() => {
+    if (!heroCourse) return '';
+    if (role === 'mahasiswa') {
+      const ownRoom = studentSectionsByCourse[heroCourse.id]?.[currentStudent.id]?.meeting?.room;
+      if (typeof ownRoom === 'string' && ownRoom.trim()) return ownRoom.trim();
+    } else if (nextLiveClass?.sectionId) {
+      const secRoom = courseSectionsByCourse[heroCourse.id]?.find(
+        (s) => s.id === nextLiveClass.sectionId
+      )?.meeting?.room;
+      if (typeof secRoom === 'string' && secRoom.trim()) return secRoom.trim();
+    }
+    return heroCourse.meeting?.room ?? '';
+  })();
   const mobileClassCard = nextLiveClass
     ? {
         title: nextLiveClass.title,
         courseCode: heroCourse?.code ?? '',
-        room: heroCourse?.meeting?.room ?? '',
+        room: heroMeetingRoom,
         subtitle: t(HERO_PHASE_KEY[countdown.phase] ?? 'homeDash.classEnded', {
           time: heroTimeText,
           course: heroCourse?.title ?? t('homeDash.liveClassFallback'),

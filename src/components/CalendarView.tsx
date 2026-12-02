@@ -83,6 +83,9 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
     personalEvents,
     academicTerms,
     academicCalendarEvents,
+    currentStudent,
+    courseSectionsByCourse,
+    studentSectionsByCourse,
     navigate,
     updatePersonalEvent,
     deletePersonalEvent,
@@ -196,6 +199,16 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
     return academicCalendarEvents;
   }, [academicCalendarEvents, courses, filterCourseId]);
 
+  const ownSectionByCourse = useMemo(() => {
+    if (role !== 'mahasiswa') return undefined;
+    const out: Record<string, (typeof studentSectionsByCourse)[string][string]> = {};
+    for (const [cid, byStudent] of Object.entries(studentSectionsByCourse)) {
+      const own = byStudent?.[currentStudent.id];
+      if (own) out[cid] = own;
+    }
+    return out;
+  }, [role, studentSectionsByCourse, currentStudent.id]);
+
   const rawEvents = useMemo(
     () =>
       buildCalendarEvents({
@@ -208,6 +221,8 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
         rangeStartIso,
         rangeEndIso,
         filterCourseId: embedded ? filterCourseId : undefined,
+        courseSectionsByCourse: role === 'dosen' ? courseSectionsByCourse : undefined,
+        studentSectionByCourse: role === 'mahasiswa' ? ownSectionByCourse : undefined,
       }),
     [
       courses,
@@ -220,6 +235,9 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
       rangeEndIso,
       embedded,
       filterCourseId,
+      role,
+      courseSectionsByCourse,
+      ownSectionByCourse,
     ]
   );
 
