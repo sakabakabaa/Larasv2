@@ -1150,51 +1150,105 @@
     transition: none;
   }
 
-  @keyframes laras-skeleton-shimmer {
-    0% {
-      transform: translate3d(-100%, 0, 0);
-    }
-    100% {
-      transform: translate3d(100%, 0, 0);
-    }
+  /* LARAS Branded 4-Petal Logo Loader */
+  .laras-logo-loader {
+    --loader-size: 76px;
+    --loader-duration: 2s;
+    display: inline-flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 14px;
+    padding: 12px;
   }
 
-  .skeleton-shimmer {
-    position: relative;
-    overflow: hidden;
-    background-color: var(--bg-surface-2);
+  .laras-logo-loader svg {
+    width: var(--loader-size);
+    height: var(--loader-size);
+    overflow: visible;
+    filter: drop-shadow(0 8px 18px rgba(210, 24, 30, 0.18));
   }
 
-  .skeleton-shimmer-subtle {
-    background-color: var(--bg-surface-3);
+  .laras-loader-petal {
+    transform-box: view-box;
+    will-change: transform, opacity;
   }
 
-  .skeleton-shimmer::after {
-    content: '';
-    position: absolute;
-    inset: 0;
-    transform: translate3d(-100%, 0, 0);
-    background: linear-gradient(
-      100deg,
-      transparent 18%,
-      var(--skeleton-sheen) 50%,
-      transparent 82%
-    );
-    animation: laras-skeleton-shimmer 1.75s cubic-bezier(0.4, 0, 0.2, 1) infinite;
-    pointer-events: none;
-    will-change: transform;
+  .laras-loader-petal-1 { transform-origin: 36px 240px; }
+  .laras-loader-petal-2 { transform-origin: 98px 178px; }
+  .laras-loader-petal-3 { transform-origin: 94px 202px; }
+  .laras-loader-petal-4 { transform-origin: 38px 240px; }
+
+  .laras-loader-mode-bloom .laras-loader-petal {
+    animation: laras-petal-bloom var(--loader-duration) cubic-bezier(0.34, 1.35, 0.64, 1) infinite;
+  }
+  .laras-loader-mode-bloom .laras-loader-petal-1 { animation-delay: 0s; }
+  .laras-loader-mode-bloom .laras-loader-petal-2 { animation-delay: calc(var(--loader-duration) * 0.07); }
+  .laras-loader-mode-bloom .laras-loader-petal-3 { animation-delay: calc(var(--loader-duration) * 0.14); }
+  .laras-loader-mode-bloom .laras-loader-petal-4 { animation-delay: calc(var(--loader-duration) * 0.21); }
+
+  @keyframes laras-petal-bloom {
+    0%, 100% { opacity: 0.22; transform: scale(0.84) rotate(-6deg); }
+    35%, 55% { opacity: 1; transform: scale(1) rotate(0deg); }
+    80% { opacity: 0.35; transform: scale(0.92) rotate(2deg); }
+  }
+
+  .laras-loader-mode-wave .laras-loader-petal {
+    animation: laras-petal-wave var(--loader-duration) ease-in-out infinite;
+  }
+  .laras-loader-mode-wave .laras-loader-petal-1 { animation-delay: 0s; }
+  .laras-loader-mode-wave .laras-loader-petal-2 { animation-delay: calc(var(--loader-duration) * 0.12); }
+  .laras-loader-mode-wave .laras-loader-petal-3 { animation-delay: calc(var(--loader-duration) * 0.24); }
+  .laras-loader-mode-wave .laras-loader-petal-4 { animation-delay: calc(var(--loader-duration) * 0.36); }
+
+  @keyframes laras-petal-wave {
+    0%, 100% { opacity: 0.4; transform: scale(0.94); }
+    45% { opacity: 1; transform: scale(1.03); }
+  }
+
+  .laras-loader-mode-breathe svg {
+    animation: laras-whole-breathe var(--loader-duration) ease-in-out infinite;
+  }
+
+  @keyframes laras-whole-breathe {
+    0%, 100% { opacity: 0.65; transform: scale(0.92); }
+    50% { opacity: 1; transform: scale(1.04); }
+  }
+
+  .laras-loader-label {
+    font-weight: 600;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    text-align: center;
+    color: #c4232a;
+    animation: laras-label-pulse var(--loader-duration) ease-in-out infinite;
+  }
+
+  .dark .laras-loader-label,
+  [data-theme="dark"] .laras-loader-label {
+    color: #ff7a5c;
+  }
+
+  @keyframes laras-label-pulse {
+    0%, 100% { opacity: 0.45; }
+    50% { opacity: 1; }
   }
 
   @media (prefers-reduced-motion: reduce) {
-    .skeleton-shimmer::after {
-      animation: none;
-      opacity: 0;
+    .laras-logo-loader svg,
+    .laras-loader-petal,
+    .laras-loader-label {
+      animation: none !important;
+      opacity: 1 !important;
+      transform: none !important;
     }
   }
 
-  :root[data-reduced-motion="true"] .skeleton-shimmer::after {
-    animation: none;
-    opacity: 0;
+  :root[data-reduced-motion="true"] .laras-logo-loader svg,
+  :root[data-reduced-motion="true"] .laras-loader-petal,
+  :root[data-reduced-motion="true"] .laras-loader-label {
+    animation: none !important;
+    opacity: 1 !important;
+    transform: none !important;
   }
 
   /* LARAS Dot-Matrix Course Cards (Light & Dark theme consistent) */

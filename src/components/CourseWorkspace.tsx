@@ -18,9 +18,9 @@ import { CourseQATab } from './CourseQATab';
 import { CourseAuditTab } from './CourseAuditTab';
 import { CourseAiLimitsModal } from './course/CourseAiLimitsModal';
 import {
-  CourseWorkspaceSkeleton,
   ErrorState,
   ForbiddenState,
+  LogoLoader,
   NotFoundState,
 } from './states';
 import { useI18n } from '../i18n';
@@ -108,13 +108,7 @@ export const CourseWorkspace: React.FC<CourseWorkspaceProps> = ({
   }
 
   if (workspaceLoading && !course) {
-    return (
-      <CourseWorkspaceSkeleton
-        tab={activeTab}
-        role={role}
-        label={t('courseWs.loading')}
-      />
-    );
+    return <LogoLoader label={t('courseWs.loading')} />;
   }
 
   if (workspaceError && !course) {

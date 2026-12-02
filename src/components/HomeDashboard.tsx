@@ -44,7 +44,7 @@ import {
   EmptyState,
   ErrorState,
   ForbiddenState,
-  HomeDashboardSkeleton,
+  LogoLoader,
   NotFoundState,
 } from './states';
 import {
@@ -985,12 +985,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = () => {
   }
 
   if (workspaceLoading && courses.length === 0) {
-    return (
-      <HomeDashboardSkeleton
-        variant={role === 'dosen' ? 'lecturer' : 'student'}
-        label={t('homeDash.loading')}
-      />
-    );
+    return <LogoLoader label={t('homeDash.loading')} />;
   }
 
   if (workspaceError && courses.length === 0) {

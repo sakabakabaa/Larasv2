@@ -49,11 +49,11 @@ import {
 } from '../../shared/adminCrm';
 import { useI18n, type TranslationKey } from '../../i18n';
 import {
-  AdminSupportSkeleton,
   EmptyState,
   ErrorState,
   ForbiddenState,
   LoadingSkeleton,
+  LogoLoader,
 } from '../states';
 import { AnimatedDrawer, ErrorShake } from '../motion';
 import { Select } from '../ui/controls';
@@ -548,7 +548,7 @@ export const AdminSupportBoardView: React.FC<AdminSupportBoardViewProps> = ({
 
       {/* Board Area */}
       {loading && tickets.length === 0 ? (
-        <AdminSupportSkeleton embedded label={t('adminSupport.loading')} />
+        <LogoLoader embedded label={t('adminSupport.loading')} />
       ) : error && tickets.length === 0 ? (
         <ErrorState error={error} contextLabel={t('adminSupport.contextLabel')} onRetry={() => void loadBoard()} />
       ) : (

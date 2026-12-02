@@ -18,11 +18,6 @@ import {
   formatGradingSummaryText,
   formatNextClassLine,
 } from './courseFormatting';
-import {
-  SkeletonBentoCard,
-  SkeletonBlock,
-  SkeletonRegion,
-} from '../states';
 
 export interface LecturerCourseItem {
   course: Course;
@@ -872,55 +867,3 @@ export const LecturerCourseList: React.FC<LecturerCoursesProps> = ({
     </div>
   );
 };
-
-export const CoursesDirectorySkeleton: React.FC<{ tiles?: 3 | 4; label: string }> = ({
-  tiles = 4,
-  label,
-}) => (
-  <SkeletonRegion label={label} minHeightClass="min-h-[420px]" className="space-y-5">
-    <div
-      className={`grid grid-cols-2 gap-3 ${
-        tiles === 4 ? 'lg:grid-cols-4' : 'sm:grid-cols-3'
-      }`}
-    >
-      {Array.from({ length: tiles }).map((_, idx) => (
-        <SkeletonBentoCard key={idx} className="h-20 p-4 space-y-2.5">
-          <SkeletonBlock className="h-3 w-24" tone="subtle" rounded="md" />
-          <SkeletonBlock className="h-5 w-16" rounded="md" />
-        </SkeletonBentoCard>
-      ))}
-    </div>
-    <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-      {Array.from({ length: 4 }).map((_, idx) => (
-        <SkeletonBentoCard key={idx} className="p-5 sm:p-6 space-y-4">
-          <div className="space-y-2">
-            <div className="flex items-center justify-between gap-2">
-              <SkeletonBlock className="h-3.5 w-36" tone="subtle" rounded="md" />
-              <SkeletonBlock className="h-5 w-24" rounded="lg" />
-            </div>
-            <SkeletonBlock className="h-5 w-3/4" rounded="md" />
-            <div className="flex items-center justify-between gap-3">
-              <SkeletonBlock className="h-3 w-28" tone="subtle" rounded="md" />
-              <SkeletonBlock className="h-3 w-20" tone="subtle" rounded="md" />
-            </div>
-          </div>
-          <div className="pt-2 space-y-2">
-            <SkeletonBlock className="h-[68px] w-4/5" rounded="xl" />
-            <div className="flex justify-end">
-              <SkeletonBlock className="h-3 w-36" tone="subtle" rounded="md" />
-            </div>
-          </div>
-          <SkeletonBlock className="h-[3px] w-full" rounded="full" />
-          <div className="flex items-center justify-between gap-2 pt-1">
-            <div className="flex gap-2">
-              <SkeletonBlock className="h-8 w-16" rounded="xl" />
-              <SkeletonBlock className="h-8 w-20" rounded="xl" />
-              <SkeletonBlock className="h-8 w-24" rounded="xl" />
-            </div>
-            <SkeletonBlock className="h-8 w-16" rounded="xl" />
-          </div>
-        </SkeletonBentoCard>
-      ))}
-    </div>
-  </SkeletonRegion>
-);

@@ -7,7 +7,7 @@ import {
   type GradeNotification,
   type NotificationDayGroupKey,
 } from '../../shared/notifications';
-import { ForbiddenState, NotificationsPageSkeleton } from '../states';
+import { ForbiddenState, LogoLoader } from '../states';
 import { NotificationRow } from './NotificationRow';
 
 const PAGE_SIZE = 20;
@@ -158,11 +158,7 @@ export const NotificationsPage: React.FC = () => {
       {/* Main content */}
       {notificationsLoading && notifications.length === 0 ? (
         <div className="bento-card overflow-hidden">
-          <NotificationsPageSkeleton
-            embedded
-            count={4}
-            label={t('states.loading.notifications')}
-          />
+          <LogoLoader embedded label={t('states.loading.notifications')} />
         </div>
       ) : notificationsError ? (
         <div className="bento-card p-8 text-center space-y-3">

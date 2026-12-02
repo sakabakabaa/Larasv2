@@ -4,7 +4,7 @@ import { generateRequestId, getApi } from '../data/api';
 import { useLMS } from '../context/LMSContext';
 import { useI18n } from '../i18n';
 import { LessonReader } from './activities/LessonReader';
-import { LessonPageSkeleton, NotFoundState } from './states';
+import { LogoLoader, NotFoundState } from './states';
 import { BackButton } from './ui/BackButton';
 
 interface LessonViewProps {
@@ -35,7 +35,7 @@ export const LessonView: React.FC<LessonViewProps> = ({ courseId, lessonId }) =>
   const lesson = lessons.find((l) => l.id === lessonId && l.courseId === courseId);
 
   if (workspaceLoading && (!course || !lesson)) {
-    return <LessonPageSkeleton label={t('states.loading.lesson')} />;
+    return <LogoLoader label={t('states.loading.lesson')} />;
   }
 
   if (!course || !lesson) {

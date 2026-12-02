@@ -45,7 +45,7 @@ import {
   ConflictDialog,
   ConflictField,
   ForbiddenState,
-  LiveClassPageSkeleton,
+  LogoLoader,
   SessionExpiredBanner,
 } from './states';
 import { useI18n } from '../i18n';
@@ -446,12 +446,7 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({
 
   // 1a. Memuat (skeleton)
   if (workspaceLoading && (!course || !session)) {
-    return (
-      <LiveClassPageSkeleton
-        isLecturer={role === 'dosen'}
-        label={t('liveClass.loading')}
-      />
-    );
+    return <LogoLoader label={t('liveClass.loading')} />;
   }
 
   // 1b. Galat ("Kelas tidak bisa dimuat", Coba lagi, saved answers are safe)

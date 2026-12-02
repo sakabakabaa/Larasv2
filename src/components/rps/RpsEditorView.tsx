@@ -5,7 +5,7 @@ import { useLMS } from '../../context/LMSContext';
 import { useI18n } from '../../i18n';
 import { computePlanCoverage, validateRpsPlan, type RpsIssue } from '../../shared/rpsPlan';
 import { applyOutlineRows, type OutlineRow } from '../../shared/rpsPlanEdit';
-import { NotFoundState, RpsEditorSkeleton } from '../states';
+import { LogoLoader, NotFoundState } from '../states';
 import { BackButton } from '../ui/BackButton';
 import {
   InspectorTabs,
@@ -50,7 +50,7 @@ export const RpsEditorView: React.FC<RpsEditorViewProps> = ({ courseId }) => {
   const course = getCourseById(courseId);
 
   if (workspaceLoading && !course) {
-    return <RpsEditorSkeleton label={t('states.loading.rps')} />;
+    return <LogoLoader label={t('states.loading.rps')} />;
   }
 
   if (!course) {

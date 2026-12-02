@@ -14,7 +14,7 @@ import {
 import { useLMS } from '../context/LMSContext';
 import { useMotionPreference } from '../context/MotionContext';
 import { api, generateRequestId, unwrapResult } from '../data/api';
-import { EmptyState, ForbiddenState, PracticePageSkeleton } from './states';
+import { EmptyState, ForbiddenState, LogoLoader } from './states';
 import { useT } from '../i18n';
 import {
   AnimatedAccordion,
@@ -136,7 +136,7 @@ export const StudentPracticeView: React.FC<{
 
   const course = courses.find((c) => c.id === courseId) ?? courses[0];
   if (workspaceLoading && !course) {
-    return <PracticePageSkeleton label={t('states.loading.practice')} />;
+    return <LogoLoader label={t('states.loading.practice')} />;
   }
   if (!course) {
     return (

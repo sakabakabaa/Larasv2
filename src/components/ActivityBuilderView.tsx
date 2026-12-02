@@ -122,7 +122,7 @@ import {
 } from './workspace';
 import { ApiError, Result, api, generateRequestId, getActiveMockMode, unwrapResult } from '../data/api';
 import {
-  BuilderPageSkeleton,
+  LogoLoader,
   ConfirmDialog,
   ConflictDialog,
   ConflictField,
@@ -1640,7 +1640,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
   }
 
   if (workspaceLoading) {
-    return <BuilderPageSkeleton label={t('builder.loading')} />;
+    return <LogoLoader label={t('builder.loading')} />;
   }
 
   if (workspaceError && !course) {

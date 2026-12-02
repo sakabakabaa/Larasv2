@@ -91,12 +91,11 @@ import {
   GlobalUpgradeImpersonationDialog,
 } from './components/admin/ImpersonationDialogs';
 import {
-  AppShellSkeleton,
   ForbiddenState,
+  LogoLoader,
   OfflineBanner,
   SessionExpiredBanner,
 } from './components/states';
-import { resolveBootSkeletonSpec } from './shared/skeletonRouting';
 import {
   extractRevertTokenFromSearch,
   stripQueryParamFromUrl,
@@ -261,18 +260,7 @@ const AppShell: React.FC = () => {
   }
 
   if (authLoading) {
-    const bootSpec = resolveBootSkeletonSpec(
-      typeof window !== 'undefined' ? window.location.pathname : '/',
-      typeof window !== 'undefined' ? window.location.search : '',
-      route,
-      null
-    );
-    return (
-      <AppShellSkeleton
-        spec={bootSpec}
-        desktopCollapsed={desktopSidebarCollapsed}
-      />
-    );
+    return <LogoLoader fullScreen label={t('states.loading.appShell')} />;
   }
 
   // Unauthenticated (Guest) routing

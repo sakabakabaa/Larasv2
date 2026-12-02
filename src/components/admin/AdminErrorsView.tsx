@@ -34,11 +34,11 @@ import {
   unwrapResult,
 } from '../../data/api';
 import {
-  AdminErrorsSkeleton,
   EmptyState,
   ErrorState,
   ForbiddenState,
   LoadingSkeleton,
+  LogoLoader,
 } from '../states';
 import { AnimatedDrawer, ErrorShake } from '../motion';
 import { DateTimeField, Select } from '../ui/controls';
@@ -803,7 +803,7 @@ export const AdminErrorsView: React.FC<AdminErrorsViewProps> = ({
 
       {/* Main List / Table */}
       {loading && errors.length === 0 ? (
-        <AdminErrorsSkeleton embedded label={t('adminErrors.loading')} />
+        <LogoLoader embedded label={t('adminErrors.loading')} />
       ) : error && errors.length === 0 ? (
         <ErrorState error={error} contextLabel={t('adminErrors.contextLabel')} onRetry={() => void loadErrors()} />
       ) : errors.length === 0 ? (

@@ -28,7 +28,7 @@ import { useLMS } from '../../context/LMSContext';
 import { getApi } from '../../data/api';
 import { getActiveMockMode } from '../../data/api/config';
 import { useI18n, useT } from '../../i18n';
-import { PenilaianSpreadsheetSkeleton } from '../states';
+import { LogoLoader } from '../states';
 import {
   buildCourseGradebook,
   type ResolvedGradebookColumn,
@@ -1585,7 +1585,7 @@ export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
 
       {/* TAB BODY */}
       {showSkeleton ? (
-        <PenilaianSpreadsheetSkeleton label={t('states.loading.penilaian')} />
+        <LogoLoader embedded label={t('states.loading.penilaian')} minHeightClass="min-h-[320px]" />
       ) : !scopedLedger ? null : activeTab === 'nilai' ? (
         scopedLedger.rows.length === 0 ? (
           <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-10 text-center space-y-2.5">

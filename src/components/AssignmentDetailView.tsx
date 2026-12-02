@@ -45,8 +45,8 @@ import {
 } from '../utils/assignmentDraft';
 import { VisualBlocksRenderer, type QuestionBlockMeta } from './VisualBlocksRenderer';
 import {
-  AssignmentDetailSkeleton,
   ForbiddenState,
+  LogoLoader,
   SaveStatus,
   type SaveStatusKind,
 } from './states';
@@ -339,12 +339,7 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
   }
 
   if (workspaceLoading && (!course || !assignment)) {
-    return (
-      <AssignmentDetailSkeleton
-        tab={activeTab}
-        label={t('states.loading.assignment')}
-      />
-    );
+    return <LogoLoader label={t('states.loading.assignment')} />;
   }
 
   if (!course || !assignment) {

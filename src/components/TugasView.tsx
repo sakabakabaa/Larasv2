@@ -24,11 +24,7 @@ import {
   ErrorState,
   ForbiddenState,
   LoadingSkeleton,
-  SkeletonAvatar,
-  SkeletonBentoCard,
-  SkeletonBlock,
-  SkeletonRegion,
-  SkeletonText,
+  LogoLoader,
 } from './states';
 import { AnimatedModal, CountBadgePop, SlidingTabIndicator } from './motion';
 import { DateField, Select, TimeField } from './ui/controls';
@@ -353,32 +349,7 @@ export const TugasView: React.FC<TugasViewProps> = ({
 
       {isGradingStudio ? (
         workspaceLoading && assignments.length === 0 ? (
-          <SkeletonRegion label={t('tugas.loadingQueue')} minHeightClass="min-h-[420px]">
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-              <SkeletonBentoCard className="lg:col-span-4 p-4 space-y-2.5">
-                {Array.from({ length: 5 }).map((_, idx) => (
-                  <div
-                    key={idx}
-                    className="rounded-xl border border-[var(--border-subtle)] p-3 flex items-center gap-3"
-                  >
-                    <SkeletonAvatar size="sm" />
-                    <div className="space-y-1.5 flex-1 min-w-0">
-                      <SkeletonBlock className="h-3.5 w-32" rounded="md" />
-                      <SkeletonBlock className="h-3 w-24" tone="subtle" rounded="md" />
-                    </div>
-                  </div>
-                ))}
-              </SkeletonBentoCard>
-              <SkeletonBentoCard className="lg:col-span-8 p-5 space-y-4">
-                <div className="flex items-center justify-between">
-                  <SkeletonBlock className="h-5 w-52" rounded="md" />
-                  <SkeletonBlock className="h-8 w-24" rounded="xl" />
-                </div>
-                <SkeletonBlock className="h-44 w-full" rounded="xl" />
-                <SkeletonText lines={3} />
-              </SkeletonBentoCard>
-            </div>
-          </SkeletonRegion>
+          <LogoLoader embedded label={t('tugas.loadingQueue')} minHeightClass="min-h-[360px]" />
         ) : workspaceError && assignments.length === 0 ? (
           workspaceError.code === 'FORBIDDEN' ? (
             <ForbiddenState onBack={() => navigate({ view: 'beranda' })} />

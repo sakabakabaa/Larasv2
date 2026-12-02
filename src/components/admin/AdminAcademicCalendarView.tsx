@@ -30,7 +30,7 @@ import {
   defaultBlocksTeachingForCategory,
   type V1CalendarJsonPayload,
 } from '../../shared/academicSchedule';
-import { AdminCalendarSkeleton, EmptyState, ForbiddenState } from '../states';
+import { EmptyState, ForbiddenState, LogoLoader } from '../states';
 import { AnimatedModal, SlidingTabIndicator } from '../motion';
 import { DateField, Select } from '../ui/controls';
 
@@ -199,7 +199,7 @@ export const AdminAcademicCalendarView: React.FC = () => {
     academicTerms.length === 0 &&
     academicCalendarEvents.length === 0
   ) {
-    return <AdminCalendarSkeleton label={t('states.loading.adminCalendar')} />;
+    return <LogoLoader label={t('states.loading.adminCalendar')} />;
   }
 
   const openCreateTerm = () => {

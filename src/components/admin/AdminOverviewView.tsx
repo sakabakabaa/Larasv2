@@ -15,7 +15,7 @@ import { useLMS } from '../../context/LMSContext';
 import { useI18n, type TranslationKey } from '../../i18n';
 import { AdminOverviewDTO, ApiError, api, toApiError, unwrapResult } from '../../data/api';
 import { formatAgeMinutes } from '../../shared/adminCrm';
-import { AdminOverviewSkeleton, EmptyState, ErrorState, ForbiddenState } from '../states';
+import { EmptyState, ErrorState, ForbiddenState, LogoLoader } from '../states';
 
 const AUDIT_CATEGORY_KEYS: Record<string, TranslationKey> = {
   auth: 'audit.category.auth',
@@ -89,7 +89,7 @@ export const AdminOverviewView: React.FC = () => {
       </header>
 
       {loading && !overview ? (
-        <AdminOverviewSkeleton embedded label={t('adminOverview.loading')} />
+        <LogoLoader embedded label={t('adminOverview.loading')} />
       ) : error && !overview ? (
         <ErrorState error={error} contextLabel={t('adminOverview.contextLabel')} onRetry={() => void loadSummary()} />
       ) : !overview ? (

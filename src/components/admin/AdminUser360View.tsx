@@ -27,7 +27,7 @@ import {
   getSlaBadgeMeta,
 } from '../../shared/adminCrm';
 import { useI18n, type TranslationKey } from '../../i18n';
-import { AdminUser360Skeleton, EmptyState, ErrorState, ForbiddenState } from '../states';
+import { EmptyState, ErrorState, ForbiddenState, LogoLoader } from '../states';
 import { AnimatedPopover } from '../motion';
 import { BackButton } from '../ui/BackButton';
 import {
@@ -175,7 +175,7 @@ export const AdminUser360View: React.FC<AdminUser360ViewProps> = ({ userId }) =>
       </div>
 
       {loading && !data ? (
-        <AdminUser360Skeleton embedded label={t('adminUser360.loading')} />
+        <LogoLoader embedded label={t('adminUser360.loading')} />
       ) : error && !data ? (
         <ErrorState
           error={error}

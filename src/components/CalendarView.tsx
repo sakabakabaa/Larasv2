@@ -9,7 +9,7 @@ import {
 import { useLMS } from '../context/LMSContext';
 import { useMotionPreference } from '../context/MotionContext';
 import { useI18n } from '../i18n';
-import { CalendarPageSkeleton } from './states';
+import { LogoLoader } from './states';
 import { api } from '../data/api';
 import {
   addDaysIso,
@@ -683,7 +683,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
     : 'min-h-[calc(100vh-4rem-var(--impersonation-bar-h))] lg:h-[calc(100vh-4rem-var(--impersonation-bar-h))]';
 
   if (workspaceLoading && courses.length === 0) {
-    return <CalendarPageSkeleton label={t('states.loading.calendar')} />;
+    return <LogoLoader label={t('states.loading.calendar')} />;
   }
 
   return (

@@ -3,7 +3,7 @@ import { BarChart3, Download, FlaskConical, TrendingUp } from 'lucide-react';
 import { useLMS } from '../context/LMSContext';
 import { api, unwrapResult } from '../data/api';
 import { downloadTextFile, getEffectiveScore } from '../utils/formatters';
-import { AnalyticsPageSkeleton, ForbiddenState } from './states';
+import { ForbiddenState, LogoLoader } from './states';
 import { useT } from '../i18n';
 import { Select } from './ui/controls';
 
@@ -204,7 +204,7 @@ export const AnalyticsResearchView: React.FC<AnalyticsResearchViewProps> = ({ in
   }
 
   if (workspaceLoading && courses.length === 0) {
-    return <AnalyticsPageSkeleton label={t('states.loading.analytics')} />;
+    return <LogoLoader label={t('states.loading.analytics')} />;
   }
 
   return (

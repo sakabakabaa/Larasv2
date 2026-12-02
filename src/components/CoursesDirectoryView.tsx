@@ -17,6 +17,7 @@ import {
   EmptyState,
   ErrorState,
   ForbiddenState,
+  LogoLoader,
   NotFoundState,
 } from './states';
 import { useI18n } from '../i18n';
@@ -39,7 +40,6 @@ import { hasConfiguredMeeting } from '../shared/calendarLayout';
 import { findActiveTermForDate } from '../shared/academicSchedule';
 import type { Course } from '../types/lms';
 import {
-  CoursesDirectorySkeleton,
   LecturerCourseCards,
   LecturerCourseList,
   LecturerSummaryStrip,
@@ -682,10 +682,7 @@ export const CoursesDirectoryView: React.FC<{ initialShowCalendar?: boolean }> =
       {role === 'mahasiswa' && !showCalendar && studentTab === 'browse' ? (
         <CourseCatalogPanel />
       ) : workspaceLoading && courses.length === 0 ? (
-        <CoursesDirectorySkeleton
-          tiles={role === 'dosen' ? 4 : 3}
-          label={t('coursesDir.loading')}
-        />
+        <LogoLoader label={t('coursesDir.loading')} />
       ) : workspaceError && courses.length === 0 ? (
         workspaceError.code === 'FORBIDDEN' ? (
           <ForbiddenState onBack={() => navigate({ view: 'beranda' })} />
