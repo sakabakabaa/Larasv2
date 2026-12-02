@@ -2881,6 +2881,8 @@ export const id: Record<TranslationKey, string> = {
   'builder.field.showSubtitlesAll': 'Tampilkan subjudul untuk aktivitas ini',
   'builder.field.bodyContent': 'Isi Teks',
   'builder.field.readingPassage': 'Teks Bacaan',
+  'builder.field.readingPassageReadOnlyHint': '0 poin = teks referensi baca-saja (atur Poin > 0 di Penilaian untuk menambah kotak analisis siswa).',
+  'builder.field.readingPassageGradedHint': 'Siswa akan melihat kotak analisis tertulis di bawah bacaan ini.',
   'builder.field.buttonLabel': 'Label Tombol',
   'builder.field.url': 'URL (http:// atau https://)',
   'builder.media.assetHeading': 'Aset {type}',

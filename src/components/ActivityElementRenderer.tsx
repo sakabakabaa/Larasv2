@@ -22,6 +22,7 @@ import {
   splitBilingualOption,
 } from '../shared/liveClassHelpers';
 import { getPairMatchLayoutMode } from '../shared/responsiveElementLayout';
+import { isElementRequired } from '../utils/answerCompleteness';
 import { downloadTextFile } from '../utils/formatters';
 import { useFilePreview } from '../context/FilePreviewContext';
 import { useI18n, type TranslationKey } from '../i18n';
@@ -1185,24 +1186,26 @@ export const ActivityElementRenderer: React.FC<ActivityElementRendererProps> = (
       {element.type === 'passage' && (
         <div className="space-y-3 min-w-0">
           {!focusMode && element.passageText && (
-            <blockquote className="p-3.5 @[480px]:p-4 bg-[var(--bg-canvas)] border border-[var(--border-subtle)] rounded-xl text-sm text-[var(--text-ink-2)] leading-relaxed break-words">
+            <blockquote className="p-3.5 @[480px]:p-4 bg-[var(--bg-canvas)] border border-[var(--border-subtle)] rounded-xl text-sm text-[var(--text-ink-2)] leading-relaxed break-words whitespace-pre-line">
               {element.passageText}
             </blockquote>
           )}
-          <div className="space-y-1.5">
-            <textarea
-              rows={3}
-              disabled={disabled}
-              value={textVal}
-              onClick={(e) => e.stopPropagation()}
-              onChange={(e) => onChange?.(e.target.value)}
-              placeholder={t('activity.passage.placeholder')}
-              className="w-full min-w-0 px-3.5 py-2.5 text-sm text-[var(--text-ink)] bg-[var(--bg-surface)] disabled:bg-[var(--bg-canvas)] border border-[var(--border-subtle)] rounded-xl focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]/40 resize-y"
-            />
-            <div className="flex justify-end text-xs text-[var(--text-ink-3)] font-mono-tabular">
-              <span>{t('liveClass.elements.charCount', { count: formatNumber(charCount) })}</span>
+          {isElementRequired(element) && (
+            <div className="space-y-1.5">
+              <textarea
+                rows={3}
+                disabled={disabled}
+                value={textVal}
+                onClick={(e) => e.stopPropagation()}
+                onChange={(e) => onChange?.(e.target.value)}
+                placeholder={t('activity.passage.placeholder')}
+                className="w-full min-w-0 px-3.5 py-2.5 text-sm text-[var(--text-ink)] bg-[var(--bg-surface)] disabled:bg-[var(--bg-canvas)] border border-[var(--border-subtle)] rounded-xl focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]/40 resize-y"
+              />
+              <div className="flex justify-end text-xs text-[var(--text-ink-3)] font-mono-tabular">
+                <span>{t('liveClass.elements.charCount', { count: formatNumber(charCount) })}</span>
+              </div>
             </div>
-          </div>
+          )}
         </div>
       )}
 

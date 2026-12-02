@@ -2879,6 +2879,8 @@ export const en = {
   'builder.field.showSubtitlesAll': 'Show subtitles for this activity',
   'builder.field.bodyContent': 'Body Content',
   'builder.field.readingPassage': 'Reading Passage',
+  'builder.field.readingPassageReadOnlyHint': '0 pts = read-only reference text (set Points > 0 in Grading to collect a written analysis).',
+  'builder.field.readingPassageGradedHint': 'Students will see a written analysis box below this passage.',
   'builder.field.buttonLabel': 'Button Label',
   'builder.field.url': 'URL (http:// or https://)',
   'builder.media.assetHeading': '{type} Asset',

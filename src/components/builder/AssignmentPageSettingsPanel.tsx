@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ChevronDown,
@@ -18,6 +18,9 @@ import type { AssignmentBuilderMetaUpdate } from '../../data/api';
 import {
   buildRubricCriterion,
   computeRubricTotalPoints,
+  normalizeRubricSignature,
+  resolveRubricMaxPointsCommit,
+  shouldSyncRubricDraft,
 } from '../../shared/assignmentBuilder';
 import { useT } from '../../i18n';
 import { DateField, Select } from '../ui/controls';
@@ -26,7 +29,7 @@ interface AssignmentPageSettingsPanelProps {
   assignment: Assignment;
   blocksTotalPoints: number;
   submissionCount: number;
-  onPatchMeta: (meta: AssignmentBuilderMetaUpdate) => void;
+  onPatchMeta: (meta: AssignmentBuilderMetaUpdate) => Promise<void> | void;
   onRequestUnpublish: () => void;
   onRequestDiscardDraft: () => void;
 }
@@ -45,34 +48,123 @@ export const AssignmentPageSettingsPanel: React.FC<AssignmentPageSettingsPanelPr
   const [dueTimeDraft, setDueTimeDraft] = useState(assignment.dueTime);
   const [pointsDraft, setPointsDraft] = useState(String(assignment.points));
   const [briefDraft, setBriefDraft] = useState(assignment.brief);
-  const [instructionsDraft, setInstructionsDraft] = useState(
-    assignment.instructions.join('\n')
-  );
+  const assignmentInstructionsJoined = assignment.instructions.join('\n');
+  const [instructionsDraft, setInstructionsDraft] = useState(assignmentInstructionsJoined);
   const [rubricDraft, setRubricDraft] = useState<RubricCriterion[]>(assignment.rubric);
+  const [maxPointsDrafts, setMaxPointsDrafts] = useState<Record<string, string>>({});
   const [expandedCriterionId, setExpandedCriterionId] = useState<string | null>(null);
 
+  const attemptsInputRef = useRef<HTMLInputElement | null>(null);
+  const dueTimeInputRef = useRef<HTMLInputElement | null>(null);
+  const pointsInputRef = useRef<HTMLInputElement | null>(null);
+  const briefInputRef = useRef<HTMLTextAreaElement | null>(null);
+  const instructionsInputRef = useRef<HTMLTextAreaElement | null>(null);
+  const rubricContainerRef = useRef<HTMLDivElement | null>(null);
+
+  const rubricDraftRef = useRef<RubricCriterion[]>(assignment.rubric);
+  const maxPointsDraftsRef = useRef<Record<string, string>>({});
+  const rubricDirtyRef = useRef(false);
+  const pendingRubricCommitsRef = useRef(0);
+  const prevAssignmentIdRef = useRef(assignment.id);
+  const prevPropRubricSigRef = useRef(normalizeRubricSignature(assignment.rubric));
+
+  const updateRubricDraft = (next: RubricCriterion[], dirty: boolean) => {
+    rubricDraftRef.current = next;
+    rubricDirtyRef.current = dirty;
+    setRubricDraft(next);
+  };
+
+  const updateMaxPointsDrafts = (
+    updater: (prev: Record<string, string>) => Record<string, string>
+  ) => {
+    const next = updater(maxPointsDraftsRef.current);
+    maxPointsDraftsRef.current = next;
+    setMaxPointsDrafts(next);
+  };
+
   useEffect(() => {
+    if (
+      assignment.id === prevAssignmentIdRef.current &&
+      typeof document !== 'undefined' &&
+      document.activeElement === attemptsInputRef.current
+    ) {
+      return;
+    }
     setAttemptsDraft(String(assignment.allowedAttempts));
   }, [assignment.id, assignment.allowedAttempts]);
 
   useEffect(() => {
+    if (
+      assignment.id === prevAssignmentIdRef.current &&
+      typeof document !== 'undefined' &&
+      document.activeElement === dueTimeInputRef.current
+    ) {
+      return;
+    }
     setDueTimeDraft(assignment.dueTime);
   }, [assignment.id, assignment.dueTime]);
 
   useEffect(() => {
+    if (
+      assignment.id === prevAssignmentIdRef.current &&
+      typeof document !== 'undefined' &&
+      document.activeElement === pointsInputRef.current
+    ) {
+      return;
+    }
     setPointsDraft(String(assignment.points));
   }, [assignment.id, assignment.points]);
 
   useEffect(() => {
+    if (
+      assignment.id === prevAssignmentIdRef.current &&
+      typeof document !== 'undefined' &&
+      document.activeElement === briefInputRef.current
+    ) {
+      return;
+    }
     setBriefDraft(assignment.brief);
   }, [assignment.id, assignment.brief]);
 
   useEffect(() => {
-    setInstructionsDraft(assignment.instructions.join('\n'));
-  }, [assignment.id, assignment.instructions]);
+    if (
+      assignment.id === prevAssignmentIdRef.current &&
+      typeof document !== 'undefined' &&
+      document.activeElement === instructionsInputRef.current
+    ) {
+      return;
+    }
+    setInstructionsDraft(assignmentInstructionsJoined);
+  }, [assignment.id, assignmentInstructionsJoined]);
 
   useEffect(() => {
-    setRubricDraft(assignment.rubric);
+    const assignmentChanged = assignment.id !== prevAssignmentIdRef.current;
+    const incomingSig = normalizeRubricSignature(assignment.rubric);
+    const draftSig = normalizeRubricSignature(rubricDraftRef.current);
+    const isRubricFocused = Boolean(
+      rubricContainerRef.current &&
+        typeof document !== 'undefined' &&
+        document.activeElement &&
+        rubricContainerRef.current.contains(document.activeElement)
+    );
+
+    const shouldSync = shouldSyncRubricDraft({
+      assignmentChanged,
+      isRubricFocused,
+      pendingCommits: pendingRubricCommitsRef.current,
+      isDirty: rubricDirtyRef.current,
+      incomingSignature: incomingSig,
+      draftSignature: draftSig,
+      prevPropSignature: prevPropRubricSigRef.current,
+    });
+
+    prevAssignmentIdRef.current = assignment.id;
+    prevPropRubricSigRef.current = incomingSig;
+
+    if (shouldSync) {
+      updateRubricDraft(assignment.rubric, false);
+      updateMaxPointsDrafts(() => ({}));
+    }
   }, [assignment.id, assignment.rubric]);
 
   const rubricTotal = computeRubricTotalPoints(rubricDraft);
@@ -93,7 +185,7 @@ export const AssignmentPageSettingsPanel: React.FC<AssignmentPageSettingsPanelPr
     const clamped = Math.max(1, Math.min(100, Math.round(parsed)));
     setAttemptsDraft(String(clamped));
     if (clamped !== assignment.allowedAttempts) {
-      onPatchMeta({ allowedAttempts: clamped });
+      void onPatchMeta({ allowedAttempts: clamped });
     }
   };
 
@@ -101,7 +193,7 @@ export const AssignmentPageSettingsPanel: React.FC<AssignmentPageSettingsPanelPr
     const trimmed = dueTimeDraft.trim();
     if (trimmed !== assignment.dueTime) {
       setDueTimeDraft(trimmed);
-      onPatchMeta({ dueTime: trimmed });
+      void onPatchMeta({ dueTime: trimmed });
     }
   };
 
@@ -119,13 +211,13 @@ export const AssignmentPageSettingsPanel: React.FC<AssignmentPageSettingsPanelPr
     const clamped = Math.max(0, Math.min(10000, Math.round(parsed)));
     setPointsDraft(String(clamped));
     if (clamped !== assignment.points) {
-      onPatchMeta({ points: clamped });
+      void onPatchMeta({ points: clamped });
     }
   };
 
   const commitBrief = (value: string) => {
     if (value !== assignment.brief) {
-      onPatchMeta({ brief: value });
+      void onPatchMeta({ brief: value });
     }
   };
 
@@ -137,61 +229,125 @@ export const AssignmentPageSettingsPanel: React.FC<AssignmentPageSettingsPanelPr
     const prevJoined = assignment.instructions.join('\n');
     const nextJoined = parsed.join('\n');
     if (prevJoined !== nextJoined) {
-      onPatchMeta({ instructions: parsed });
+      void onPatchMeta({ instructions: parsed });
     }
   };
 
   const commitRubric = (next: RubricCriterion[]) => {
-    setRubricDraft(next);
     const valid = next.every((c) => c.title.trim().length > 0 && c.maxPoints > 0);
-    if (valid || next.length === 0) {
-      onPatchMeta({ rubric: next });
+    if (!(valid || next.length === 0)) {
+      updateRubricDraft(next, true);
+      return;
     }
+    const nextSig = normalizeRubricSignature(next);
+    if (nextSig === prevPropRubricSigRef.current && pendingRubricCommitsRef.current === 0) {
+      updateRubricDraft(next, false);
+      return;
+    }
+    updateRubricDraft(next, true);
+    pendingRubricCommitsRef.current += 1;
+    void Promise.resolve(onPatchMeta({ rubric: next })).finally(() => {
+      pendingRubricCommitsRef.current = Math.max(0, pendingRubricCommitsRef.current - 1);
+      if (
+        pendingRubricCommitsRef.current === 0 &&
+        normalizeRubricSignature(rubricDraftRef.current) === prevPropRubricSigRef.current
+      ) {
+        rubricDirtyRef.current = false;
+      }
+    });
   };
 
   const handleAddCriterion = () => {
-    const remaining = Math.max(5, assignment.points - rubricTotal);
+    const current = rubricDraftRef.current;
+    const currentTotal = computeRubricTotalPoints(current);
+    const remaining = Math.max(5, assignment.points - currentTotal);
     const created = buildRubricCriterion({
-      title: t('builder.assignment.newCriterionTitle', { n: rubricDraft.length + 1 }),
+      title: t('builder.assignment.newCriterionTitle', { n: current.length + 1 }),
       maxPoints: remaining,
     });
-    const next = [...rubricDraft, created];
+    const next = [...current, created];
     commitRubric(next);
   };
 
   const handleRemoveCriterion = (id: string) => {
-    const next = rubricDraft.filter((c) => c.id !== id);
+    const next = rubricDraftRef.current.filter((c) => c.id !== id);
     if (expandedCriterionId === id) setExpandedCriterionId(null);
+    updateMaxPointsDrafts((prev) => {
+      if (!(id in prev)) return prev;
+      const copy = { ...prev };
+      delete copy[id];
+      return copy;
+    });
     commitRubric(next);
   };
 
-  const handleCriterionField = (
-    id: string,
-    patch: { title?: string; maxPoints?: number }
-  ) => {
-    const next = rubricDraft.map((c) => {
-      if (c.id !== id) return c;
-      const nextMax = patch.maxPoints !== undefined ? Math.max(0, Math.round(patch.maxPoints)) : c.maxPoints;
-      const nextLevels =
-        patch.maxPoints !== undefined && c.levels.length === 3
-          ? [
-              { ...c.levels[0], points: nextMax },
-              { ...c.levels[1], points: Math.round(nextMax * 0.8) },
-              { ...c.levels[2], points: Math.round(nextMax * 0.55) },
-            ]
-          : c.levels;
-      return {
-        ...c,
-        ...(patch.title !== undefined ? { title: patch.title } : {}),
-        maxPoints: nextMax,
-        levels: nextLevels,
-      };
+  const withUpdatedMaxPoints = (
+    criterion: RubricCriterion,
+    nextMax: number
+  ): RubricCriterion => {
+    const nextLevels =
+      criterion.levels.length === 3
+        ? [
+            { ...criterion.levels[0], points: nextMax },
+            { ...criterion.levels[1], points: Math.round(nextMax * 0.8) },
+            { ...criterion.levels[2], points: Math.round(nextMax * 0.55) },
+          ]
+        : criterion.levels;
+    return {
+      ...criterion,
+      maxPoints: nextMax,
+      levels: nextLevels,
+    };
+  };
+
+  const handleCriterionTitleChange = (id: string, title: string) => {
+    const next = rubricDraftRef.current.map((c) =>
+      c.id === id ? { ...c, title } : c
+    );
+    updateRubricDraft(next, true);
+  };
+
+  const handleCriterionMaxPointsChange = (id: string, rawValue: string) => {
+    updateMaxPointsDrafts((prev) => ({ ...prev, [id]: rawValue }));
+    const trimmed = rawValue.trim();
+    if (!trimmed) {
+      rubricDirtyRef.current = true;
+      return;
+    }
+    const parsed = Number(trimmed);
+    if (!Number.isFinite(parsed) || parsed < 1) {
+      rubricDirtyRef.current = true;
+      return;
+    }
+    const clamped = Math.min(10000, Math.round(parsed));
+    const next = rubricDraftRef.current.map((c) =>
+      c.id === id ? withUpdatedMaxPoints(c, clamped) : c
+    );
+    updateRubricDraft(next, true);
+  };
+
+  const commitCriterionMaxPoints = (id: string) => {
+    const current = rubricDraftRef.current.find((c) => c.id === id);
+    if (!current) return;
+    const raw = maxPointsDraftsRef.current[id] ?? String(current.maxPoints);
+    const { maxPoints: resolved } = resolveRubricMaxPointsCommit(raw, current.maxPoints);
+    updateMaxPointsDrafts((prev) => {
+      if (!(id in prev)) return prev;
+      const copy = { ...prev };
+      delete copy[id];
+      return copy;
     });
-    setRubricDraft(next);
+    const next =
+      resolved !== current.maxPoints
+        ? rubricDraftRef.current.map((c) =>
+            c.id === id ? withUpdatedMaxPoints(c, resolved) : c
+          )
+        : rubricDraftRef.current;
+    commitRubric(next);
   };
 
   const handleCriterionLevelDesc = (id: string, levelIndex: number, description: string) => {
-    const next = rubricDraft.map((c) => {
+    const next = rubricDraftRef.current.map((c) => {
       if (c.id !== id) return c;
       return {
         ...c,
@@ -200,7 +356,7 @@ export const AssignmentPageSettingsPanel: React.FC<AssignmentPageSettingsPanelPr
         ),
       };
     });
-    setRubricDraft(next);
+    updateRubricDraft(next, true);
   };
 
   return (
@@ -249,6 +405,7 @@ export const AssignmentPageSettingsPanel: React.FC<AssignmentPageSettingsPanelPr
             {t('courseAsg.fieldAttempts')}
           </label>
           <input
+            ref={attemptsInputRef}
             type="number"
             min={1}
             max={100}
@@ -283,6 +440,7 @@ export const AssignmentPageSettingsPanel: React.FC<AssignmentPageSettingsPanelPr
             {t('builder.pageSettings.dueTime')}
           </label>
           <input
+            ref={dueTimeInputRef}
             value={dueTimeDraft}
             onChange={(e) => setDueTimeDraft(e.target.value)}
             onBlur={commitDueTime}
@@ -305,6 +463,7 @@ export const AssignmentPageSettingsPanel: React.FC<AssignmentPageSettingsPanelPr
             {t('builder.pageSettings.totalPoints')}
           </label>
           <input
+            ref={pointsInputRef}
             type="number"
             min={1}
             max={10000}
@@ -367,6 +526,7 @@ export const AssignmentPageSettingsPanel: React.FC<AssignmentPageSettingsPanelPr
           {t('courseAsg.fieldBrief')}
         </label>
         <textarea
+          ref={briefInputRef}
           rows={3}
           value={briefDraft}
           onChange={(e) => setBriefDraft(e.target.value)}
@@ -382,6 +542,7 @@ export const AssignmentPageSettingsPanel: React.FC<AssignmentPageSettingsPanelPr
           {t('courseAsg.fieldInstructions')}
         </label>
         <textarea
+          ref={instructionsInputRef}
           rows={3}
           value={instructionsDraft}
           onChange={(e) => setInstructionsDraft(e.target.value)}
@@ -392,7 +553,10 @@ export const AssignmentPageSettingsPanel: React.FC<AssignmentPageSettingsPanelPr
       </div>
 
       {/* Rubric Criteria Editor */}
-      <div className="space-y-2 pt-2 border-t border-[var(--border-subtle)]">
+      <div
+        ref={rubricContainerRef}
+        className="space-y-2 pt-2 border-t border-[var(--border-subtle)]"
+      >
         <div className="flex items-center justify-between gap-2">
           <span className="font-semibold text-[var(--text-ink-2)]">
             {t('courseAsg.rubric')}
@@ -451,23 +615,41 @@ export const AssignmentPageSettingsPanel: React.FC<AssignmentPageSettingsPanelPr
                     <input
                       value={criterion.title}
                       onChange={(e) =>
-                        handleCriterionField(criterion.id, { title: e.target.value })
+                        handleCriterionTitleChange(criterion.id, e.target.value)
                       }
-                      onBlur={() => commitRubric(rubricDraft)}
+                      onBlur={() => commitRubric(rubricDraftRef.current)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          commitRubric(rubricDraftRef.current);
+                          e.currentTarget.blur();
+                        }
+                      }}
                       placeholder={t('builder.assignment.criterionPlaceholder')}
-                      className="flex-1 min-w-0 px-2 py-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs"
+                      className={`flex-1 min-w-0 px-2 py-1 rounded-lg border bg-[var(--bg-surface)] text-xs ${
+                        criterion.title.trim()
+                          ? 'border-[var(--border-subtle)]'
+                          : 'border-[var(--semantic-danger)]'
+                      }`}
                     />
                     <input
                       type="number"
                       min={1}
                       max={10000}
-                      value={criterion.maxPoints}
-                      onChange={(e) =>
-                        handleCriterionField(criterion.id, {
-                          maxPoints: Number(e.target.value) || 0,
-                        })
+                      value={
+                        criterion.id in maxPointsDrafts
+                          ? maxPointsDrafts[criterion.id]
+                          : String(criterion.maxPoints)
                       }
-                      onBlur={() => commitRubric(rubricDraft)}
+                      onChange={(e) =>
+                        handleCriterionMaxPointsChange(criterion.id, e.target.value)
+                      }
+                      onBlur={() => commitCriterionMaxPoints(criterion.id)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          commitCriterionMaxPoints(criterion.id);
+                          e.currentTarget.blur();
+                        }
+                      }}
                       className="w-16 px-2 py-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-mono-tabular text-right"
                     />
                     <button
@@ -496,7 +678,13 @@ export const AssignmentPageSettingsPanel: React.FC<AssignmentPageSettingsPanelPr
                                 e.target.value
                               )
                             }
-                            onBlur={() => commitRubric(rubricDraft)}
+                            onBlur={() => commitRubric(rubricDraftRef.current)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                commitRubric(rubricDraftRef.current);
+                                e.currentTarget.blur();
+                              }
+                            }}
                             className="w-full px-2 py-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[11px]"
                           />
                         </div>

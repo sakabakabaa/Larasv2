@@ -9,9 +9,19 @@ export const NON_REQUIRED_ELEMENT_TYPES: ReadonlySet<ActivityElementType> = new 
   'explainer',
 ]);
 
-/** Whether an activity element is required to submit / complete an activity. */
-export function isElementRequired(element: Pick<ActivityElement, 'type'>): boolean {
-  return !NON_REQUIRED_ELEMENT_TYPES.has(element.type);
+/**
+ * Whether an activity element is required to submit / complete an activity.
+ * Reading passages (`passage`) with 0 points act as read-only source material;
+ * passages with positive points require a written comprehension/analysis response.
+ */
+export function isElementRequired(
+  element: Pick<ActivityElement, 'type'> & { points?: number }
+): boolean {
+  if (NON_REQUIRED_ELEMENT_TYPES.has(element.type)) return false;
+  if (element.type === 'passage') {
+    return typeof element.points === 'number' && Number.isFinite(element.points) && element.points > 0;
+  }
+  return true;
 }
 
 /** Whether a required activity element has a valid, complete answer. */

@@ -446,7 +446,7 @@ export function scoreInteractiveAssignment(
       element.type === 'short_answer' ||
       element.type === 'writing' ||
       element.type === 'reflection' ||
-      element.type === 'passage'
+      (element.type === 'passage' && isElementRequired(element))
     ) {
       if (max > 0 || isElementRequired(element)) {
         hasOpenEnded = true;

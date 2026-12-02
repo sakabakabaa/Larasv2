@@ -1460,7 +1460,12 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
         if (tpl.defaultRubric !== undefined) {
           metaPatch.rubric = tpl.defaultRubric.map((r) => buildRubricCriterion(r));
         }
-        void updateAssignmentElements(assignment.id, nextDoc.elements, metaPatch);
+        const targetAssignmentId = assignment.id;
+        metaPatchQueueRef.current = metaPatchQueueRef.current
+          .then(async () => {
+            await updateAssignmentElements(targetAssignmentId, nextDoc.elements, metaPatch);
+          })
+          .catch(() => undefined);
       } else {
         commitDoc(nextDoc, true);
       }
@@ -1728,15 +1733,28 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
     );
   };
 
+  const latestElementsRef = useRef(currentElements);
+  latestElementsRef.current = currentElements;
+  const latestActivitiesRef = useRef(currentActivities);
+  latestActivitiesRef.current = currentActivities;
+  const metaPatchQueueRef = useRef<Promise<void>>(Promise.resolve());
+
   const handlePatchAssignmentMeta = useCallback(
-    (meta: AssignmentBuilderMetaUpdate) => {
-      if (targetType !== 'assignment' || !assignment) return;
-      void updateAssignmentElements(assignment.id, currentElements, {
-        ...meta,
-        ...(currentActivities !== undefined ? { activities: currentActivities } : {}),
+    (meta: AssignmentBuilderMetaUpdate): Promise<void> => {
+      if (targetType !== 'assignment' || !assignment) return Promise.resolve();
+      const targetAssignmentId = assignment.id;
+      const run = metaPatchQueueRef.current.then(async () => {
+        await updateAssignmentElements(targetAssignmentId, latestElementsRef.current, {
+          ...meta,
+          ...(latestActivitiesRef.current !== undefined
+            ? { activities: latestActivitiesRef.current }
+            : {}),
+        });
       });
+      metaPatchQueueRef.current = run.catch(() => undefined);
+      return run;
     },
-    [targetType, assignment, currentElements, currentActivities, updateAssignmentElements]
+    [targetType, assignment?.id, updateAssignmentElements]
   );
 
   const handleApplyAiDraft = useCallback(
@@ -3603,8 +3621,8 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                         )}
 
                         {selectedElement.type === 'passage' && (
-                          <div>
-                            <label className="block font-semibold text-[var(--text-ink-2)] mb-1">
+                          <div className="space-y-1.5">
+                            <label className="block font-semibold text-[var(--text-ink-2)]">
                               {t('builder.field.readingPassage')}
                             </label>
                             <textarea
@@ -3615,6 +3633,11 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                               }
                               className="w-full px-3 py-2 rounded-xl border border-[var(--border-subtle)] text-xs leading-relaxed"
                             />
+                            <p className="text-[11px] text-[var(--text-ink-3)] leading-relaxed">
+                              {selectedElement.points > 0
+                                ? t('builder.field.readingPassageGradedHint')
+                                : t('builder.field.readingPassageReadOnlyHint')}
+                            </p>
                           </div>
                         )}
 

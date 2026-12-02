@@ -347,3 +347,68 @@ export function validateRubricPayload(
 
   return { ok: true, rubric: clean };
 }
+
+export function normalizeRubricSignature(
+  rubric: ReadonlyArray<RubricCriterion> | undefined | null
+): string {
+  if (!Array.isArray(rubric)) return '[]';
+  return JSON.stringify(
+    rubric.map((criterion) => ({
+      id: String(criterion.id ?? '').trim(),
+      title: String(criterion.title ?? '').trim(),
+      maxPoints:
+        typeof criterion.maxPoints === 'number' && Number.isFinite(criterion.maxPoints)
+          ? Math.max(0, Math.round(criterion.maxPoints))
+          : 0,
+      levels: Array.isArray(criterion.levels)
+        ? criterion.levels.map((lvl: RubricLevel) => ({
+            label: String(lvl.label ?? '').trim(),
+            points:
+              typeof lvl.points === 'number' && Number.isFinite(lvl.points)
+                ? Math.max(0, Math.round(lvl.points))
+                : 0,
+            description: String(lvl.description ?? '').trim(),
+          }))
+        : [],
+    }))
+  );
+}
+
+export function shouldSyncRubricDraft(params: {
+  assignmentChanged: boolean;
+  isRubricFocused: boolean;
+  pendingCommits: number;
+  isDirty: boolean;
+  incomingSignature: string;
+  draftSignature: string;
+  prevPropSignature: string;
+}): boolean {
+  if (params.assignmentChanged) return true;
+  if (params.isRubricFocused) return false;
+  if (params.pendingCommits > 0) return false;
+  if (params.isDirty) {
+    if (params.incomingSignature === params.draftSignature) return true;
+    return params.incomingSignature !== params.prevPropSignature;
+  }
+  return params.incomingSignature !== params.draftSignature;
+}
+
+export function resolveRubricMaxPointsCommit(
+  raw: string,
+  fallbackMaxPoints: number
+): { maxPoints: number; display: string } {
+  const safeFallback =
+    typeof fallbackMaxPoints === 'number' && Number.isFinite(fallbackMaxPoints)
+      ? Math.max(1, Math.min(10_000, Math.round(fallbackMaxPoints)))
+      : 1;
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return { maxPoints: safeFallback, display: String(safeFallback) };
+  }
+  const parsed = Number(trimmed);
+  if (!Number.isFinite(parsed)) {
+    return { maxPoints: safeFallback, display: String(safeFallback) };
+  }
+  const clamped = Math.max(1, Math.min(10_000, Math.round(parsed)));
+  return { maxPoints: clamped, display: String(clamped) };
+}
