@@ -23,7 +23,7 @@ export const RevisionPanel: React.FC<{
   const [dialogOpen, setDialogOpen] = useState(false);
   const [busy, setBusy] = useState(false);
 
-  const rounds = listRevisionRounds(submission);
+  const rounds = listRevisionRounds(submission, assignment);
   const final = getFinalGrade(submission);
   const open = getOpenRevisionRequest(submission);
   const check = canRequestRevision(submission);

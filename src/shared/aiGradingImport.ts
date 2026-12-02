@@ -14,6 +14,7 @@ import {
   MAX_FEEDBACK_LENGTH,
   validateRubricAndTotal,
 } from './gradingRules.ts';
+import { buildInteractiveSubmissionPlainText } from './interactiveAssignment.ts';
 
 // ==========================================
 // CONSTANTS & LIMITS
@@ -119,18 +120,54 @@ export function formatExportCombinedFileName(assignmentCode: string): string {
   return `${slug}-all.json`;
 }
 
+function extractFallbackElementAnswersText(
+  elementAnswers: Record<string, unknown> | undefined | null
+): string {
+  if (!elementAnswers || typeof elementAnswers !== 'object') return '';
+  const chunks: string[] = [];
+  for (const val of Object.values(elementAnswers)) {
+    if (typeof val === 'string' && val.trim()) {
+      chunks.push(val.trim());
+    } else if (Array.isArray(val)) {
+      const items = val.map((v) => String(v ?? '').trim()).filter(Boolean);
+      if (items.length > 0) chunks.push(items.join(' | '));
+    } else if (isPlainObject(val)) {
+      const pairs = Object.entries(val)
+        .map(([k, v]) => `${k} -> ${String(v ?? '').trim()}`)
+        .filter((s) => !s.endsWith('-> '));
+      if (pairs.length > 0) chunks.push(pairs.join('; '));
+    }
+  }
+  return chunks.join('\n\n').trim();
+}
+
 /**
  * Extracts the verbatim text string from a submission without trimming,
  * normalising, or re-encoding it so inline comments can quote it byte-for-byte.
  */
 export function getVerbatimSubmissionText(
-  submission: Pick<Submission, 'textResponse' | 'attachmentText'>
+  submission: Pick<Submission, 'textResponse' | 'attachmentText'> &
+    Partial<Pick<Submission, 'elementAnswers'>>,
+  assignment?: (Pick<Assignment, 'elements'> & Partial<Pick<Assignment, 'activities'>>) | null
 ): string | null {
   if (typeof submission.textResponse === 'string' && submission.textResponse.trim().length > 0) {
     return submission.textResponse;
   }
   if (typeof submission.attachmentText === 'string' && submission.attachmentText.trim().length > 0) {
     return submission.attachmentText;
+  }
+  if (submission.elementAnswers && typeof submission.elementAnswers === 'object') {
+    const fromElements =
+      Array.isArray(assignment?.elements) && assignment.elements.length > 0
+        ? buildInteractiveSubmissionPlainText(
+            assignment.elements,
+            submission.elementAnswers,
+            assignment.activities
+          )
+        : extractFallbackElementAnswersText(submission.elementAnswers);
+    if (fromElements.trim().length > 0) {
+      return fromElements;
+    }
   }
   return null;
 }
@@ -206,7 +243,7 @@ export function buildAiGradingExport(params: {
       continue;
     }
 
-    const verbatimText = getVerbatimSubmissionText(sub);
+    const verbatimText = getVerbatimSubmissionText(sub, params.assignment);
     if (verbatimText === null) {
       const hasAttachmentOnly =
         Boolean(sub.attachmentName) ||
@@ -857,7 +894,7 @@ export interface ValidatedImportAnnotation {
   matchCount?: number;
   start: number;
   end: number;
-  sourceField: 'textResponse' | 'attachmentText' | 'none';
+  sourceField: 'textResponse' | 'attachmentText' | 'elementAnswers' | 'none';
   commentTruncated: boolean;
   isDuplicate: boolean;
 }
@@ -935,6 +972,7 @@ export function validateResult(
   options?: {
     maxPoints?: number;
     skipExistingGraded?: boolean;
+    assignment?: (Pick<Assignment, 'elements'> & Partial<Pick<Assignment, 'activities'>>) | null;
   }
 ): ValidatedImportResult {
   const skipExistingGraded = options?.skipExistingGraded ?? true;
@@ -1069,6 +1107,16 @@ export function validateResult(
   const seenInBatch: Array<{ quote: string; comment: string }> = [];
   const primaryText = submission?.textResponse ?? '';
   const secondaryText = submission?.attachmentText ?? '';
+  const interactiveFallbackText =
+    submission?.elementAnswers && typeof submission.elementAnswers === 'object'
+      ? Array.isArray(options?.assignment?.elements) && options.assignment.elements.length > 0
+        ? buildInteractiveSubmissionPlainText(
+            options.assignment.elements,
+            submission.elementAnswers,
+            options.assignment.activities
+          )
+        : extractFallbackElementAnswersText(submission.elementAnswers)
+      : '';
 
   for (const rawAnn of result.annotations ?? []) {
     const rawComment = typeof rawAnn.comment === 'string' ? rawAnn.comment.trim() : '';
@@ -1087,10 +1135,10 @@ export function validateResult(
       : 'minor';
 
     let repair: QuoteRepairResult;
-    let sourceField: 'textResponse' | 'attachmentText' | 'none' = 'none';
+    let sourceField: 'textResponse' | 'attachmentText' | 'elementAnswers' | 'none' = 'none';
 
     if (submission) {
-      // Check exact substring against either field first (matches server rule)
+      // Check exact substring against textResponse, attachmentText, or elementAnswers (matches server rule)
       const trimmedQ = (rawAnn.quote ?? '').trim();
       if (
         trimmedQ &&
@@ -1108,7 +1156,7 @@ export function validateResult(
             matchCount: 1,
           };
           sourceField = 'textResponse';
-        } else {
+        } else if (secondaryText.includes(trimmedQ)) {
           const idx = secondaryText.indexOf(trimmedQ);
           repair = {
             status: 'ok',
@@ -1119,20 +1167,62 @@ export function validateResult(
             matchCount: 1,
           };
           sourceField = 'attachmentText';
+        } else {
+          const idx = interactiveFallbackText.indexOf(trimmedQ);
+          repair = {
+            status: 'ok',
+            originalQuote: rawAnn.quote,
+            repairedQuote: trimmedQ,
+            start: idx >= 0 ? idx : 0,
+            end: (idx >= 0 ? idx : 0) + trimmedQ.length,
+            matchCount: 1,
+          };
+          sourceField = 'elementAnswers';
         }
       } else {
-        // Attempt deterministic repair on primaryText, then secondaryText if needed
-        const firstTry = repairQuote(rawAnn.quote, primaryText);
-        if (firstTry.status !== 'unmatched') {
+        // Attempt deterministic repair on primaryText, then secondaryText, then interactive elementAnswers
+        const firstTry = primaryText ? repairQuote(rawAnn.quote, primaryText) : null;
+        if (firstTry && firstTry.status !== 'unmatched') {
           repair = firstTry;
           sourceField = 'textResponse';
-        } else if (secondaryText) {
-          const secondTry = repairQuote(rawAnn.quote, secondaryText);
-          repair = secondTry;
-          sourceField = secondTry.status !== 'unmatched' ? 'attachmentText' : 'none';
         } else {
-          repair = firstTry;
-          sourceField = 'none';
+          const secondTry = secondaryText ? repairQuote(rawAnn.quote, secondaryText) : null;
+          if (secondTry && secondTry.status !== 'unmatched') {
+            repair = secondTry;
+            sourceField = 'attachmentText';
+          } else {
+            let thirdTry: QuoteRepairResult | null = null;
+            if (interactiveFallbackText) {
+              const candidate = repairQuote(rawAnn.quote, interactiveFallbackText);
+              if (
+                candidate.status !== 'unmatched' &&
+                candidate.repairedQuote &&
+                isAnnotationQuoteInSubmission(candidate.repairedQuote, submission)
+              ) {
+                thirdTry = candidate;
+              }
+            }
+            if (!thirdTry && isPlainObject(submission.elementAnswers)) {
+              for (const val of Object.values(submission.elementAnswers)) {
+                if (typeof val !== 'string' || !val.trim()) continue;
+                const candidate = repairQuote(rawAnn.quote, val);
+                if (candidate.status !== 'unmatched') {
+                  thirdTry = candidate;
+                  break;
+                }
+              }
+            }
+            if (thirdTry) {
+              repair = thirdTry;
+              sourceField = 'elementAnswers';
+            } else {
+              repair =
+                firstTry ??
+                secondTry ??
+                repairQuote(rawAnn.quote, interactiveFallbackText || '');
+              sourceField = 'none';
+            }
+          }
         }
       }
     } else {

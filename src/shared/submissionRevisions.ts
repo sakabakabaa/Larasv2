@@ -1,4 +1,5 @@
-import type { RevisionRequest, Submission, SubmissionRevision } from '../types/lms';
+import type { Assignment, RevisionRequest, Submission, SubmissionRevision } from '../types/lms';
+import { buildInteractiveSubmissionPlainText } from './interactiveAssignment';
 
 /**
  * Revision rounds. A submission has numbered revisions; the latest round keeps its live grade on
@@ -129,6 +130,54 @@ export interface RoundView {
   source?: SubmissionRevision['source'];
 }
 
+function extractPlainStringsFromAnswers(
+  answers: Record<string, unknown> | undefined | null
+): string {
+  if (!answers || typeof answers !== 'object') return '';
+  const chunks: string[] = [];
+  for (const val of Object.values(answers)) {
+    if (typeof val === 'string' && val.trim()) {
+      chunks.push(val.trim());
+    } else if (Array.isArray(val)) {
+      const items = val.map((v) => String(v ?? '').trim()).filter(Boolean);
+      if (items.length > 0) chunks.push(items.join(' | '));
+    } else if (val && typeof val === 'object') {
+      const pairs = Object.entries(val as Record<string, unknown>)
+        .map(([k, v]) => `${k} -> ${String(v ?? '').trim()}`)
+        .filter((s) => !s.endsWith('-> '));
+      if (pairs.length > 0) chunks.push(pairs.join('; '));
+    }
+  }
+  return chunks.join('\n\n').trim();
+}
+
+function resolveRoundText(
+  textResponse: string | undefined | null,
+  attachmentText: string | undefined | null,
+  elementAnswers: Record<string, unknown> | undefined | null,
+  assignment?: (Pick<Assignment, 'elements'> & Partial<Pick<Assignment, 'activities'>>) | null
+): string {
+  if (typeof textResponse === 'string' && textResponse.trim().length > 0) {
+    return textResponse;
+  }
+  if (typeof attachmentText === 'string' && attachmentText.trim().length > 0) {
+    return attachmentText;
+  }
+  if (elementAnswers && typeof elementAnswers === 'object') {
+    if (Array.isArray(assignment?.elements) && assignment.elements.length > 0) {
+      const built = buildInteractiveSubmissionPlainText(
+        assignment.elements,
+        elementAnswers,
+        assignment.activities
+      );
+      if (built.trim().length > 0) return built;
+    }
+    const fallback = extractPlainStringsFromAnswers(elementAnswers);
+    if (fallback.length > 0) return fallback;
+  }
+  return textResponse ?? attachmentText ?? '';
+}
+
 /**
  * One entry per revision round. The latest round reads its live grade from the submission itself,
  * earlier rounds from their archived grade.
@@ -147,7 +196,9 @@ export function listRevisionRounds(
     | 'released'
     | 'gradedByAi'
     | 'submittedAt'
-  >
+  > &
+    Partial<Pick<Submission, 'elementAnswers'>>,
+  assignment?: (Pick<Assignment, 'elements'> & Partial<Pick<Assignment, 'activities'>>) | null
 ): RoundView[] {
   const revisions = sub.revisions ?? [];
   return revisions.map((rev, idx) => {
@@ -157,7 +208,12 @@ export function listRevisionRounds(
       return {
         version: rev.version,
         submittedAt: rev.submittedAt,
-        text: sub.textResponse ?? sub.attachmentText ?? rev.textResponse ?? '',
+        text: resolveRoundText(
+          sub.textResponse ?? rev.textResponse,
+          sub.attachmentText ?? rev.attachmentText,
+          sub.elementAnswers ?? rev.elementAnswers,
+          assignment
+        ),
         score: graded ? (sub.overrideScore ?? sub.score) : undefined,
         feedback: sub.feedback,
         annotations: sub.annotations ?? [],
@@ -172,7 +228,12 @@ export function listRevisionRounds(
     return {
       version: rev.version,
       submittedAt: rev.submittedAt,
-      text: rev.textResponse ?? rev.attachmentText ?? '',
+      text: resolveRoundText(
+        rev.textResponse,
+        rev.attachmentText,
+        rev.elementAnswers,
+        assignment
+      ),
       score: g ? (g.overrideScore ?? g.score) : undefined,
       feedback: g?.feedback,
       annotations: g?.annotations ?? [],

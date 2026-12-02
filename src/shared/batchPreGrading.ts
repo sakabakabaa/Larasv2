@@ -9,7 +9,10 @@ import type {
   RubricCriterion,
   Submission,
 } from '../types/lms';
-import { isInteractiveAssignment } from './interactiveAssignment';
+import {
+  buildInteractiveSubmissionPlainText,
+  isInteractiveAssignment,
+} from './interactiveAssignment';
 
 export const DEFAULT_BATCH_MODEL = 'gemini-4-hydrogen';
 export const DEFAULT_COURSE_DAILY_LIMIT = 200;
@@ -53,28 +56,25 @@ export function estimateTokensFromText(text: string): number {
 }
 
 const TEXT_WRITING_ELEMENT_TYPES = new Set(['writing', 'short_answer', 'reflection']);
-const AUTO_GRADED_ELEMENT_TYPES = new Set(['mcq', 'sort_list', 'pair_match', 'gap_fill']);
 
 /**
  * Returns true when an assignment can use Batch AI Pre-Grading:
  * - Classic (non-interactive) assignments always qualify.
- * - Builder-created assignments qualify if they contain at least one writing/text
- *   prompt element (`writing`, `short_answer`, `reflection`) and no auto-graded
- *   quiz elements (`mcq`, `sort_list`, `pair_match`, `gap_fill`).
+ * - Builder-created assignments qualify if they contain at least one open-ended
+ *   text prompt element (`writing`, `short_answer`, `reflection`), including
+ *   multi-part assignments that combine objective Part 1 blocks with Part 2 writing.
  */
 export function supportsBatchPreGrade(
   assignment?: Pick<Assignment, 'elements'> | null
 ): boolean {
   if (!isInteractiveAssignment(assignment)) return true;
   const elements = assignment?.elements ?? [];
-  const hasWritingElement = elements.some((el) => TEXT_WRITING_ELEMENT_TYPES.has(el.type));
-  const hasAutoGradedQuiz = elements.some((el) => AUTO_GRADED_ELEMENT_TYPES.has(el.type));
-  return hasWritingElement && !hasAutoGradedQuiz;
+  return elements.some((el) => TEXT_WRITING_ELEMENT_TYPES.has(el.type));
 }
 
 export function extractSubmissionTextForPreGrade(
   submission: Submission,
-  assignment?: Pick<Assignment, 'elements'> | null
+  assignment?: (Pick<Assignment, 'elements'> & Partial<Pick<Assignment, 'activities'>>) | null
 ): string {
   const parts: string[] = [];
   const seen = new Set<string>();
@@ -86,22 +86,29 @@ export function extractSubmissionTextForPreGrade(
     parts.push(trimmed);
   };
 
+  const answers = submission.elementAnswers;
+  if (
+    isInteractiveAssignment(assignment) &&
+    answers &&
+    typeof answers === 'object'
+  ) {
+    const interactiveText = buildInteractiveSubmissionPlainText(
+      assignment!.elements,
+      answers,
+      assignment!.activities
+    );
+    pushUnique(interactiveText);
+    pushUnique(submission.textResponse);
+    pushUnique(submission.attachmentText);
+    return parts.join('\n\n').trim();
+  }
+
   pushUnique(submission.textResponse);
   pushUnique(submission.attachmentText);
 
-  const answers = submission.elementAnswers;
   if (answers && typeof answers === 'object') {
-    const elements = assignment?.elements;
-    if (Array.isArray(elements) && elements.length > 0) {
-      for (const el of elements) {
-        if (!TEXT_WRITING_ELEMENT_TYPES.has(el.type)) continue;
-        const ans = answers[el.id];
-        if (typeof ans === 'string') pushUnique(ans);
-      }
-    } else {
-      for (const val of Object.values(answers)) {
-        if (typeof val === 'string') pushUnique(val);
-      }
+    for (const val of Object.values(answers)) {
+      if (typeof val === 'string') pushUnique(val);
     }
   }
 
@@ -130,7 +137,7 @@ export type SubmissionEligibilityResult =
  * - Skips non-writing interactive assignments, audio, scanned paper, already graded, already suggested, or empty text.
  */
 export function classifySubmissionEligibility(
-  assignment: Pick<Assignment, 'elements' | 'rubric'>,
+  assignment: Pick<Assignment, 'elements' | 'rubric'> & Partial<Pick<Assignment, 'activities'>>,
   submission: Submission,
   options?: { allowExistingAiSuggestion?: boolean }
 ): SubmissionEligibilityResult {

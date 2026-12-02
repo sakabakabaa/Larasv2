@@ -309,15 +309,19 @@ export function mergeDraftPreservingLecturerDecisions(
   incoming: AIDraftEvaluation,
   currentSubmissionText?:
     | string
-    | { textResponse?: string | null; attachmentText?: string | null }
+    | {
+        textResponse?: string | null;
+        attachmentText?: string | null;
+        elementAnswers?: Record<string, unknown> | null;
+      }
 ): AIDraftEvaluation {
   if (!previous) return incoming;
 
   const hasTextContext = currentSubmissionText !== undefined;
   const textSubmission =
     typeof currentSubmissionText === 'string'
-      ? { textResponse: currentSubmissionText, attachmentText: null }
-      : currentSubmissionText ?? { textResponse: null, attachmentText: null };
+      ? { textResponse: currentSubmissionText, attachmentText: null, elementAnswers: null }
+      : currentSubmissionText ?? { textResponse: null, attachmentText: null, elementAnswers: null };
   const isQuoteInCurrentText = (quote?: string): boolean => {
     if (!hasTextContext) return true;
     const trimmed = (quote ?? '').trim();
@@ -1012,14 +1016,41 @@ export function isAllowedAnnotationSeverity(value: unknown): value is Annotation
   return value === 'minor' || value === 'major' || value === 'positive';
 }
 
+function doesElementAnswerContainQuote(quote: string, value: unknown): boolean {
+  if (typeof value === 'string') return value.includes(quote);
+  if (Array.isArray(value)) {
+    if (value.some((item) => typeof item === 'string' && item.includes(quote))) return true;
+    const joined = value.map((v, i) => `[${i + 1}] ${String(v ?? '').trim()}`).join(' | ');
+    return joined.includes(quote);
+  }
+  if (isPlainObject(value)) {
+    for (const [k, v] of Object.entries(value)) {
+      if (typeof v === 'string' && (v.includes(quote) || `${k} -> ${v}`.includes(quote))) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 export function isAnnotationQuoteInSubmission(
   quote: string,
-  submission: { textResponse?: string | null; attachmentText?: string | null }
+  submission: {
+    textResponse?: string | null;
+    attachmentText?: string | null;
+    elementAnswers?: Record<string, unknown> | null;
+  }
 ): boolean {
   if (!quote) return false;
   const textResponse = submission.textResponse ?? '';
   const attachmentText = submission.attachmentText ?? '';
-  return textResponse.includes(quote) || attachmentText.includes(quote);
+  if (textResponse.includes(quote) || attachmentText.includes(quote)) return true;
+  if (isPlainObject(submission.elementAnswers)) {
+    for (const val of Object.values(submission.elementAnswers)) {
+      if (doesElementAnswerContainQuote(quote, val)) return true;
+    }
+  }
+  return false;
 }
 
 export function validateAnnotationInput(params: {
@@ -1029,6 +1060,7 @@ export function validateAnnotationInput(params: {
   requireQuoteAndComment: boolean;
   textResponse?: string | null;
   attachmentText?: string | null;
+  elementAnswers?: Record<string, unknown> | null;
 }):
   | { ok: true; quote?: string; comment?: string; severity?: AnnotationSeverity }
   | { ok: false; error: string } {
@@ -1054,6 +1086,7 @@ export function validateAnnotationInput(params: {
       !isAnnotationQuoteInSubmission(trimmed, {
         textResponse: params.textResponse,
         attachmentText: params.attachmentText,
+        elementAnswers: params.elementAnswers,
       })
     ) {
       return {
@@ -1143,6 +1176,7 @@ export function validateAndSanitizeAiDraft(params: {
   rubric: RubricCriterion[];
   textResponse?: string | null;
   attachmentText?: string | null;
+  elementAnswers?: Record<string, unknown> | null;
   preserveStatuses?: boolean;
   capturedRevision?: number;
   contentHash?: string;
@@ -1183,6 +1217,7 @@ export function validateAndSanitizeAiDraft(params: {
     isAnnotationQuoteInSubmission(quote, {
       textResponse: params.textResponse,
       attachmentText: params.attachmentText,
+      elementAnswers: params.elementAnswers,
     });
 
   const sourceFindings =

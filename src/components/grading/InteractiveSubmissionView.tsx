@@ -13,17 +13,27 @@ import type {
   AnnotationSeverity,
   Assignment,
   Submission,
+  TextAnnotation,
 } from '../../types/lms';
-import type { ScriptMarkItem } from '../../shared/markedScript';
+import { isAiAnnotationAuthor, type ScriptMarkItem } from '../../shared/markedScript';
 import {
   getRequiredInteractiveElements,
   scoreInteractiveAssignment,
 } from '../../shared/interactiveAssignment';
+import { groupIntoActivities } from '../../shared/activities';
+import { segmentTextWithAnnotations } from '../../shared/submissionRevisions';
 import { formatIsoTimestamp } from '../../utils/formatters';
 import { VisualBlocksRenderer } from '../VisualBlocksRenderer';
 import { MarkedAnswerScript } from './MarkedAnswerScript';
 import { useT } from '../../i18n';
 import { Select } from '../ui/controls';
+
+const ARCHIVED_MARK_CLASS: Record<AnnotationSeverity | 'none', string> = {
+  major: 'bg-[var(--semantic-danger-tint)] border-b-2 border-[var(--semantic-danger)]',
+  minor: 'bg-[var(--semantic-warning-tint)] border-b-2 border-[var(--semantic-warning)]',
+  positive: 'bg-[var(--semantic-success-tint)] border-b-2 border-[var(--semantic-success)]',
+  none: '',
+};
 
 interface InteractiveSubmissionViewProps {
   assignment: Assignment;
@@ -97,6 +107,65 @@ export const InteractiveSubmissionView: React.FC<InteractiveSubmissionViewProps>
     () => scoreInteractiveAssignment(elements, activeAnswers, assignment.points),
     [activeAnswers, assignment.points, elements]
   );
+
+  const openEndedTextsById = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const { element } of requiredEntries) {
+      if (!scoring.perElement[element.id]?.needsLecturerGrading) continue;
+      const ans = activeAnswers[element.id];
+      map.set(element.id, typeof ans === 'string' ? ans.trim() : '');
+    }
+    return map;
+  }, [activeAnswers, requiredEntries, scoring.perElement]);
+
+  const primaryWritingElementId = useMemo(() => {
+    const openEntries = requiredEntries.filter(
+      ({ element }) => scoring.perElement[element.id]?.needsLecturerGrading
+    );
+    const writingEntry = openEntries.find(({ element }) => element.type === 'writing');
+    if (writingEntry) return writingEntry.element.id;
+    return openEntries[openEntries.length - 1]?.element.id ?? null;
+  }, [requiredEntries, scoring.perElement]);
+
+  const scopeMarksToElement = <T extends { quote: string }>(
+    items: T[],
+    elementId: string,
+    openText: string
+  ): T[] => {
+    if (!items.length || !openText) return [];
+    return items.filter((item) => {
+      if (!item.quote) return false;
+      if (openText.includes(item.quote)) return true;
+      if (elementId !== primaryWritingElementId) return false;
+      for (const [otherId, otherText] of openEndedTextsById.entries()) {
+        if (otherId !== elementId && otherText && otherText.includes(item.quote)) {
+          return false;
+        }
+      }
+      return true;
+    });
+  };
+
+  const archivedGrade = !isLatestRevision ? activeRevision?.grade : undefined;
+  const archivedAnnotations: TextAnnotation[] = archivedGrade?.annotations ?? [];
+  const archivedScore = archivedGrade
+    ? (archivedGrade.overrideScore ?? archivedGrade.score)
+    : undefined;
+
+  const hasMultiPart =
+    Array.isArray(assignment.activities) && assignment.activities.length > 0;
+  const structuredSections = useMemo(() => {
+    if (!hasMultiPart) return [];
+    const entryById = new Map(requiredEntries.map((entry) => [entry.element.id, entry]));
+    return groupIntoActivities(elements, assignment.activities, { legacy: 'single' })
+      .map((group) => ({
+        ...group,
+        entries: group.elements
+          .map((el) => entryById.get(el.id))
+          .filter((e): e is NonNullable<typeof e> => Boolean(e)),
+      }))
+      .filter((group) => group.entries.length > 0);
+  }, [assignment.activities, elements, hasMultiPart, requiredEntries]);
 
   const renderObjectiveAnswer = (element: ActivityElement, answer: unknown) => {
     switch (element.type) {
@@ -399,6 +468,39 @@ export const InteractiveSubmissionView: React.FC<InteractiveSubmissionViewProps>
         </div>
       </div>
 
+      {/* Archived Round Summary Strip (read-only) */}
+      {!isLatestRevision && (
+        <div className="px-5 py-3 bg-[var(--bg-surface-2)]/80 border-b border-[var(--border-subtle)]/70 space-y-1.5">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span className="font-semibold text-[var(--text-ink)]">
+              {t('gradingQueue.interactive.archivedRoundTitle', { version: effectiveVersion })}
+            </span>
+            <div className="flex flex-wrap items-center gap-2 tabular-nums">
+              <span className="px-2 py-0.5 rounded-md bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[11px] font-semibold text-[var(--text-ink)]">
+                {archivedScore !== undefined
+                  ? t('gradingQueue.interactive.archivedScore', {
+                      score: archivedScore,
+                      max: assignment.points,
+                    })
+                  : t('gradingQueue.interactive.archivedNotGraded')}
+              </span>
+              {archivedAnnotations.length > 0 && (
+                <span className="px-2 py-0.5 rounded-md bg-[var(--brand-tint)] text-[var(--brand-text)] text-[11px] font-semibold">
+                  {t('gradingQueue.interactive.archivedInlineNotes', {
+                    count: archivedAnnotations.length,
+                  })}
+                </span>
+              )}
+            </div>
+          </div>
+          {archivedGrade?.feedback?.trim() && (
+            <p className="text-xs text-[var(--text-ink-2)] whitespace-pre-wrap leading-relaxed">
+              {archivedGrade.feedback}
+            </p>
+          )}
+        </div>
+      )}
+
       {/* Body */}
       {viewMode === 'mirror' ? (
         <div className="p-5 space-y-4">
@@ -414,117 +516,195 @@ export const InteractiveSubmissionView: React.FC<InteractiveSubmissionViewProps>
           />
         </div>
       ) : (
-        <div className="p-5 space-y-4">
-          {requiredEntries.map(({ element, questionNumber }) => {
-            const breakdown = scoring.perElement[element.id];
-            const answer = activeAnswers[element.id];
-            const isOpenEnded = Boolean(breakdown?.needsLecturerGrading);
-            const isAuto = Boolean(breakdown?.autoGradable);
-            const openText = typeof answer === 'string' ? answer.trim() : '';
+        <div className="p-5 space-y-5">
+          {(() => {
+            const renderQuestionCard = ({
+              element,
+              questionNumber,
+            }: (typeof requiredEntries)[number]) => {
+              const breakdown = scoring.perElement[element.id];
+              const answer = activeAnswers[element.id];
+              const isOpenEnded = Boolean(breakdown?.needsLecturerGrading);
+              const isAuto = Boolean(breakdown?.autoGradable);
+              const openText = typeof answer === 'string' ? answer.trim() : '';
+              const scopedMarks = isLatestRevision
+                ? scopeMarksToElement(scriptMarks, element.id, openText)
+                : [];
+              const scopedArchivedAnnotations = !isLatestRevision
+                ? scopeMarksToElement(archivedAnnotations, element.id, openText)
+                : [];
 
-            return (
-              <div
-                key={element.id}
-                className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] overflow-hidden"
-              >
-                {/* Question Header */}
-                <div className="px-4 py-3 bg-[var(--bg-surface-2)]/55 border-b border-[var(--border-subtle)]/70 flex flex-wrap items-start justify-between gap-2">
-                  <div className="min-w-0 space-y-0.5">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="text-[11px] font-mono font-bold text-[var(--brand-text)]">
-                        Q{questionNumber}
-                      </span>
-                      <h3 className="text-xs font-semibold text-[var(--text-ink)]">
-                        {element.title}
-                      </h3>
-                    </div>
-                    {element.showGerman && element.instructionDe && (
-                      <p className="text-xs text-[var(--text-ink-2)] leading-relaxed">
-                        {element.instructionDe}
-                      </p>
-                    )}
-                    {element.instruction && (
-                      <p className="text-[11px] text-[var(--text-ink-3)]">
-                        {element.instruction}
-                      </p>
-                    )}
-                  </div>
-
-                  <div className="shrink-0 flex items-center gap-1.5">
-                    {isAuto && breakdown && breakdown.max > 0 ? (
-                      <span
-                        className={`px-2 py-0.5 rounded-md text-[11px] font-mono font-semibold tabular-nums border ${
-                          breakdown.earned === breakdown.max
-                            ? 'bg-[var(--semantic-success-tint)] text-[var(--semantic-success)] border-[var(--semantic-success)]/35'
-                            : (breakdown.earned ?? 0) > 0
-                            ? 'bg-[var(--semantic-warning-tint)] text-[var(--semantic-warning)] border-[var(--semantic-warning)]/35'
-                            : 'bg-[var(--semantic-danger-tint)] text-[var(--semantic-danger)] border-[var(--semantic-danger)]/35'
-                        }`}
-                      >
-                        {t('gradingQueue.interactive.autoPoints', {
-                          earned: breakdown.earned ?? 0,
-                          max: breakdown.max,
-                        })}
-                      </span>
-                    ) : isOpenEnded ? (
-                      <span className="px-2 py-0.5 rounded-md text-[11px] font-semibold bg-[var(--semantic-warning-tint)] text-[var(--semantic-warning)] border border-[var(--semantic-warning)]/30">
-                        {t('gradingQueue.interactive.needsGradingBadge', {
-                          max: breakdown?.max ?? element.points ?? 0,
-                        })}
-                      </span>
-                    ) : null}
-                  </div>
-                </div>
-
-                {/* Question Answer Body */}
-                <div className="p-4">
-                  {isOpenEnded ? (
-                    <div className="space-y-3">
-                      {openText ? (
-                        isLatestRevision ? (
-                          <div className="-mx-4 -my-4">
-                            <MarkedAnswerScript
-                              embedded
-                              text={openText}
-                              marks={scriptMarks}
-                              activeMarkId={activeMarkId}
-                              onSelectMark={onSelectMark}
-                              onAddAnnotation={onAddAnnotation}
-                              onUpdateAnnotation={onUpdateAnnotation}
-                              onDeleteAnnotation={onDeleteAnnotation}
-                              onReviewAiFinding={onReviewAiFinding}
-                              onFocusFeedback={onFocusFeedback}
-                              onOpenManualNote={onOpenManualNote}
-                              reviewBusy={reviewBusy}
-                            />
-                          </div>
-                        ) : (
-                          <p className="text-sm text-[var(--text-ink)] whitespace-pre-wrap leading-relaxed">
-                            {openText}
-                          </p>
-                        )
-                      ) : (
-                        <p className="text-xs italic text-[var(--text-ink-3)]">
-                          {t('gradingQueue.interactive.emptyAnswer')}
+              return (
+                <div
+                  key={element.id}
+                  className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] overflow-hidden"
+                >
+                  {/* Question Header */}
+                  <div className="px-4 py-3 bg-[var(--bg-surface-2)]/55 border-b border-[var(--border-subtle)]/70 flex flex-wrap items-start justify-between gap-2">
+                    <div className="min-w-0 space-y-0.5">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-[11px] font-mono font-bold text-[var(--brand-text)]">
+                          Q{questionNumber}
+                        </span>
+                        <h3 className="text-xs font-semibold text-[var(--text-ink)]">
+                          {element.title}
+                        </h3>
+                      </div>
+                      {element.showGerman && element.instructionDe && (
+                        <p className="text-xs text-[var(--text-ink-2)] leading-relaxed">
+                          {element.instructionDe}
                         </p>
                       )}
-
-                      {element.answerKeyText && (
-                        <div className="mt-2 p-2.5 rounded-lg bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] text-xs text-[var(--text-ink-2)]">
-                          <span className="font-semibold text-[var(--text-ink)] mr-1.5">
-                            {t('gradingQueue.interactive.referenceKey')}:
-                          </span>
-                          <span>{element.answerKeyText}</span>
-                        </div>
+                      {element.instruction && (
+                        <p className="text-[11px] text-[var(--text-ink-3)]">
+                          {element.instruction}
+                        </p>
                       )}
                     </div>
-                  ) : (
-                    renderObjectiveAnswer(element, answer)
-                  )}
+
+                    <div className="shrink-0 flex items-center gap-1.5">
+                      {isAuto && breakdown && breakdown.max > 0 ? (
+                        <span
+                          className={`px-2 py-0.5 rounded-md text-[11px] font-mono font-semibold tabular-nums border ${
+                            breakdown.earned === breakdown.max
+                              ? 'bg-[var(--semantic-success-tint)] text-[var(--semantic-success)] border-[var(--semantic-success)]/35'
+                              : (breakdown.earned ?? 0) > 0
+                              ? 'bg-[var(--semantic-warning-tint)] text-[var(--semantic-warning)] border-[var(--semantic-warning)]/35'
+                              : 'bg-[var(--semantic-danger-tint)] text-[var(--semantic-danger)] border-[var(--semantic-danger)]/35'
+                          }`}
+                        >
+                          {t('gradingQueue.interactive.autoPoints', {
+                            earned: breakdown.earned ?? 0,
+                            max: breakdown.max,
+                          })}
+                        </span>
+                      ) : isOpenEnded ? (
+                        <span className="px-2 py-0.5 rounded-md text-[11px] font-semibold bg-[var(--semantic-warning-tint)] text-[var(--semantic-warning)] border border-[var(--semantic-warning)]/30">
+                          {t('gradingQueue.interactive.needsGradingBadge', {
+                            max: breakdown?.max ?? element.points ?? 0,
+                          })}
+                        </span>
+                      ) : null}
+                    </div>
+                  </div>
+
+                  {/* Question Answer Body */}
+                  <div className="p-4">
+                    {isOpenEnded ? (
+                      <div className="space-y-3">
+                        {openText ? (
+                          isLatestRevision ? (
+                            <div className="-mx-4 -my-4">
+                              <MarkedAnswerScript
+                                embedded
+                                text={openText}
+                                marks={scopedMarks}
+                                activeMarkId={activeMarkId}
+                                onSelectMark={onSelectMark}
+                                onAddAnnotation={onAddAnnotation}
+                                onUpdateAnnotation={onUpdateAnnotation}
+                                onDeleteAnnotation={onDeleteAnnotation}
+                                onReviewAiFinding={onReviewAiFinding}
+                                onFocusFeedback={onFocusFeedback}
+                                onOpenManualNote={onOpenManualNote}
+                                reviewBusy={reviewBusy}
+                              />
+                            </div>
+                          ) : scopedArchivedAnnotations.length > 0 ? (
+                            <div className="space-y-3">
+                              <p className="text-sm text-[var(--text-ink)] whitespace-pre-wrap leading-relaxed break-words">
+                                {segmentTextWithAnnotations(openText, scopedArchivedAnnotations).map(
+                                  (seg, idx) =>
+                                    seg.annotation ? (
+                                      <mark
+                                        key={idx}
+                                        title={seg.annotation.comment}
+                                        className={`rounded-sm px-0.5 text-[var(--text-ink)] ${
+                                          ARCHIVED_MARK_CLASS[seg.annotation.severity ?? 'minor']
+                                        }`}
+                                      >
+                                        {seg.text}
+                                      </mark>
+                                    ) : (
+                                      <React.Fragment key={idx}>{seg.text}</React.Fragment>
+                                    )
+                                )}
+                              </p>
+                              <ul className="space-y-1.5 pt-2 border-t border-[var(--border-subtle)]/70">
+                                {scopedArchivedAnnotations.map((ann) => (
+                                  <li
+                                    key={ann.id}
+                                    className="text-xs text-[var(--text-ink-2)] bg-[var(--bg-surface-2)]/60 rounded-lg px-3 py-2 border border-[var(--border-subtle)]"
+                                  >
+                                    <span className="font-mono text-[11px] text-[var(--text-ink-3)]">
+                                      &ldquo;{ann.quote}&rdquo;
+                                    </span>
+                                    {ann.author && (
+                                      <span className="ml-1.5 text-[10.5px] text-[var(--text-ink-3)]">
+                                        ·{' '}
+                                        {isAiAnnotationAuthor(ann.author)
+                                          ? t('markedScript.source.ai')
+                                          : ann.author}
+                                      </span>
+                                    )}
+                                    <p className="mt-0.5 text-[var(--text-ink)]">{ann.comment}</p>
+                                  </li>
+                                ))}
+                              </ul>
+                            </div>
+                          ) : (
+                            <p className="text-sm text-[var(--text-ink)] whitespace-pre-wrap leading-relaxed">
+                              {openText}
+                            </p>
+                          )
+                        ) : (
+                          <p className="text-xs italic text-[var(--text-ink-3)]">
+                            {t('gradingQueue.interactive.emptyAnswer')}
+                          </p>
+                        )}
+
+                        {element.answerKeyText && (
+                          <div className="mt-2 p-2.5 rounded-lg bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] text-xs text-[var(--text-ink-2)]">
+                            <span className="font-semibold text-[var(--text-ink)] mr-1.5">
+                              {t('gradingQueue.interactive.referenceKey')}:
+                            </span>
+                            <span>{element.answerKeyText}</span>
+                          </div>
+                        )}
+                      </div>
+                    ) : (
+                      renderObjectiveAnswer(element, answer)
+                    )}
+                  </div>
                 </div>
-              </div>
-            );
-          })}
+              );
+            };
+
+            if (hasMultiPart && structuredSections.length > 0) {
+              return structuredSections.map((section, secIdx) => (
+                <div key={section.id} className="space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[var(--border-subtle)]">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="w-5 h-5 rounded-md bg-[var(--brand-tint)] text-[var(--brand-text)] text-[11px] font-bold font-mono-tabular flex items-center justify-center shrink-0">
+                        {secIdx + 1}
+                      </span>
+                      <h2 className="text-xs font-semibold text-[var(--text-ink)] truncate">
+                        {section.title || t('builder.activity.label', { n: secIdx + 1 })}
+                      </h2>
+                    </div>
+                    {section.points > 0 && (
+                      <span className="text-[11px] font-mono-tabular font-semibold text-[var(--brand-text)] shrink-0">
+                        {t('activity.pointsShort', { count: section.points })}
+                      </span>
+                    )}
+                  </div>
+                  <div className="space-y-3.5">{section.entries.map(renderQuestionCard)}</div>
+                </div>
+              ));
+            }
+
+            return <div className="space-y-4">{requiredEntries.map(renderQuestionCard)}</div>;
+          })()}
         </div>
       )}
     </div>

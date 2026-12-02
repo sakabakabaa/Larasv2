@@ -361,6 +361,7 @@ export const ImportGradedJsonModal: React.FC<ImportGradedJsonModalProps> = ({
       const validated = validateResult(rawRes, sub, assignment.rubric ?? [], {
         maxPoints: assignment.points,
         skipExistingGraded,
+        assignment,
       });
       const student = sub ? studentById.get(sub.studentId) : undefined;
       return {
@@ -374,7 +375,7 @@ export const ImportGradedJsonModal: React.FC<ImportGradedJsonModalProps> = ({
         result: validated,
       };
     });
-  }, [parsedAggregate.results, submissionById, studentById, assignment.rubric, assignment.points, skipExistingGraded, t]);
+  }, [parsedAggregate.results, submissionById, studentById, assignment, skipExistingGraded, t]);
 
   // Aggregate counts across preview rows
   const previewCounts = useMemo(() => {

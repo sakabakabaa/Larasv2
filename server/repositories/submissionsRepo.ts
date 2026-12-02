@@ -676,6 +676,7 @@ export async function addAnnotationToSubmission(
       requireQuoteAndComment: true,
       textResponse: existing.textResponse,
       attachmentText: existing.attachmentText,
+      elementAnswers: (existing.elementAnswers as Record<string, unknown> | null) ?? undefined,
     });
     if (!validated.ok) {
       throw Object.assign(new Error(validated.error), { status: 400 });
@@ -726,6 +727,7 @@ export async function updateAnnotationOnSubmission(
       requireQuoteAndComment: false,
       textResponse: existing.textResponse,
       attachmentText: existing.attachmentText,
+      elementAnswers: (existing.elementAnswers as Record<string, unknown> | null) ?? undefined,
     });
     if (!validated.ok) {
       throw Object.assign(new Error(validated.error), { status: 400 });
@@ -868,6 +870,7 @@ export async function setAiDraftOnSubmission(
         ? mergeDraftPreservingLecturerDecisions(existingDraft, stampedDraft, {
             textResponse: existing.textResponse,
             attachmentText: existing.attachmentText,
+            elementAnswers: (existing.elementAnswers as Record<string, unknown> | null) ?? undefined,
           })
         : stampedDraft;
 

@@ -5414,12 +5414,22 @@ app.post('/api/assignments/:assignmentId/submit', requireAuth, async (req: Authe
       }
     }
 
+    const resolvedTextResponse = textCheck.value?.trim()
+      ? textCheck.value
+      : interactive && !isPaperScanOnBehalf && validatedElementAnswers
+      ? buildInteractiveSubmissionPlainText(
+          asg.elements,
+          validatedElementAnswers,
+          asg.activities
+        ) || undefined
+      : textCheck.value;
+
     const submission = await submissionsRepo.upsertStudentSubmission({
       assignmentId,
       courseId: asg.courseId,
       studentId: targetStudentId,
       mode: cleanMode,
-      textResponse: textCheck.value,
+      textResponse: resolvedTextResponse,
       attachmentName: cleanAttName,
       attachmentStoragePath,
       attachmentText: resolvedAttachmentText,
@@ -7090,6 +7100,7 @@ app.post('/api/submissions/:submissionId/ai-draft', requireAuth, requireDosen, a
       attachmentText: existing.attachmentText,
       attachmentName: existing.attachmentName,
       linkUrl: existing.linkUrl,
+      elementAnswers: existing.elementAnswers,
     });
     const capturedRubricHash = computeRubricHash(asg.rubric ?? []);
 
@@ -7099,6 +7110,7 @@ app.post('/api/submissions/:submissionId/ai-draft', requireAuth, requireDosen, a
       rubric: asg.rubric ?? [],
       textResponse: existing.textResponse,
       attachmentText: existing.attachmentText,
+      elementAnswers: existing.elementAnswers,
       preserveStatuses: true,
       capturedRevision,
       contentHash: capturedContentHash,

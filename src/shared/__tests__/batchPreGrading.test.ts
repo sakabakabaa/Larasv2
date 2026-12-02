@@ -42,29 +42,45 @@ describe('supportsBatchPreGrade', () => {
     assert.equal(supportsBatchPreGrade({ elements }), true);
   });
 
-  it('excludes interactive quiz assignments containing auto-graded blocks', () => {
+  it('allows mixed interactive assignments with Part 1 objective + Part 2 writing, and excludes quiz-only', () => {
     const quizOnly = [makeElement('q1', 'mcq')];
     const mixed = [makeElement('q1', 'mcq'), makeElement('write', 'writing')];
     assert.equal(supportsBatchPreGrade({ elements: quizOnly }), false);
-    assert.equal(supportsBatchPreGrade({ elements: mixed }), false);
+    assert.equal(supportsBatchPreGrade({ elements: mixed }), true);
   });
 });
 
 describe('extractSubmissionTextForPreGrade & classifySubmissionEligibility', () => {
-  it('extracts textResponse and writing elementAnswers without duplicates', () => {
-    const elements = [makeElement('brief', 'text'), makeElement('w1', 'writing')];
+  it('extracts full Part 1 + Part 2 context with part headers and avoids duplicating textResponse', () => {
+    const activities = [
+      { id: 'part-1', title: 'Part 1: Information Gathering', plannedMinutes: 10 },
+      { id: 'part-2', title: 'Part 2: Textproduktion', plannedMinutes: 25 },
+    ];
+    const elements: ActivityElement[] = [
+      {
+        ...makeElement('q1', 'mcq'),
+        title: 'Paper Title Choice',
+        activityId: 'part-1',
+        options: ['A', 'B'],
+        correctOptionIndex: 0,
+      },
+      {
+        ...makeElement('w1', 'writing'),
+        title: 'Essay Draft',
+        activityId: 'part-2',
+      },
+    ];
+    const expectedText =
+      '=== Part 1: Information Gathering ===\n\nQ1. Paper Title Choice\nA. A\n\n=== Part 2: Textproduktion ===\n\nQ2. Essay Draft\nIch wohne in einer kleinen Wohnung.';
     const sub = baseSub({
-      textResponse: '',
-      elementAnswers: { w1: 'Ich wohne in einer kleinen Wohnung.' },
+      textResponse: expectedText,
+      elementAnswers: { q1: 0, w1: 'Ich wohne in einer kleinen Wohnung.' },
     });
-    assert.equal(
-      extractSubmissionTextForPreGrade(sub, { elements }),
-      'Ich wohne in einer kleinen Wohnung.'
-    );
-    const verdict = classifySubmissionEligibility({ elements, rubric: [] }, sub);
+    assert.equal(extractSubmissionTextForPreGrade(sub, { elements, activities }), expectedText);
+    const verdict = classifySubmissionEligibility({ elements, activities, rubric: [] }, sub);
     assert.deepEqual(verdict, {
       eligible: true,
-      text: 'Ich wohne in einer kleinen Wohnung.',
+      text: expectedText,
     });
   });
 

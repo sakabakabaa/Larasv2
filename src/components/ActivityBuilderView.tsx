@@ -1482,7 +1482,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
     const shared =
       targetType === 'assignment' && assignment
         ? checkAssignmentPublishIssues({
-            title: assignment.title,
+            title: assignmentTitleDraft.trim() || assignment.title,
             points: assignment.points,
             elements: currentElements,
             activities: viewDoc ? viewDoc.activities : null,
@@ -1545,7 +1545,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
       }
     }
     return { mustFix, suggestions };
-  }, [targetType, assignment, currentElements, viewDoc, t]);
+  }, [targetType, assignment, assignmentTitleDraft, currentElements, viewDoc, t]);
 
   // Document import parser
   const applyImportedElements = (imported: Array<Record<string, unknown>>) => {
@@ -1787,11 +1787,13 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
     }
     setPublishingAssignment(true);
     try {
+      const effectiveTitle = assignmentTitleDraft.trim() || assignment.title;
       const effectiveBrief = deriveAssignmentBriefFromElements(
         assignment.brief,
         currentElements
       );
       const res = await updateAssignmentElements(assignment.id, currentElements, {
+        title: effectiveTitle,
         brief: effectiveBrief,
         activities: viewDoc ? viewDoc.activities : currentActivities,
         published: true,

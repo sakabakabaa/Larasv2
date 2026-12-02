@@ -453,6 +453,7 @@ export function createMockGradingApi(store: MockStore): GradingApi {
           requireQuoteAndComment: true,
           textResponse: sub.textResponse,
           attachmentText: sub.attachmentText,
+          elementAnswers: sub.elementAnswers,
         });
         if (!validated.ok) {
           throw new ApiError({
@@ -490,6 +491,7 @@ export function createMockGradingApi(store: MockStore): GradingApi {
           requireQuoteAndComment: false,
           textResponse: sub.textResponse,
           attachmentText: sub.attachmentText,
+          elementAnswers: sub.elementAnswers,
         });
         if (!validated.ok) {
           throw new ApiError({
@@ -536,6 +538,7 @@ export function createMockGradingApi(store: MockStore): GradingApi {
         sub.aiDraft = mergeDraftPreservingLecturerDecisions(sub.aiDraft, stamped, {
           textResponse: sub.textResponse,
           attachmentText: sub.attachmentText,
+          elementAnswers: sub.elementAnswers,
         });
         return { submission: sub };
       });

@@ -1,12 +1,14 @@
-import { Assignment, Submission } from '../../../types/lms';
+import { Assignment, RevisionGrade, Submission } from '../../../types/lms';
 import { ApiError, AssignmentsApi, paginateArray } from '../types';
 import { MockStore } from './state';
 import { computeRubricHash, computeSubmissionIsLate } from '../../../shared/gradingRules';
 import {
+  buildInteractiveSubmissionPlainText,
   isInteractiveAssignment,
   scoreInteractiveAssignment,
   validateElementAnswersPayload,
 } from '../../../shared/interactiveAssignment';
+import { effectiveAttemptLimit } from '../../../shared/submissionRevisions';
 
 export function createMockAssignmentsApi(store: MockStore): AssignmentsApi {
   return {
@@ -222,14 +224,15 @@ export function createMockAssignmentsApi(store: MockStore): AssignmentsApi {
         const now = new Date().toISOString();
         const isLate = computeSubmissionIsLate(asg.dueDate, asg.dueTime);
         const attemptsUsed = sub ? sub.revisions.length : 0;
-        if (attemptsUsed >= asg.allowedAttempts) {
+        const attemptLimit = effectiveAttemptLimit(asg.allowedAttempts, sub?.extraAttempts);
+        if (attemptsUsed >= attemptLimit) {
           throw new ApiError({
             code: 'CONFLICT',
             status: 409,
             message:
               asg.allowedAttempts <= 0
                 ? 'Submissions are closed (0 attempts allowed).'
-                : `Maximum allowed attempts (${asg.allowedAttempts}) reached.`,
+                : `Maximum allowed attempts (${attemptLimit}) reached.`,
           });
         }
         let validatedElementAnswers: Record<string, unknown> | undefined;
@@ -253,6 +256,15 @@ export function createMockAssignmentsApi(store: MockStore): AssignmentsApi {
             nextScore = scoring.autoScore;
           }
         }
+        const resolvedTextResponse = payload.textResponse?.trim()
+          ? payload.textResponse
+          : isInteractiveAssignment(asg) && payload.mode !== 'paper_scan' && validatedElementAnswers
+          ? buildInteractiveSubmissionPlainText(
+              asg.elements,
+              validatedElementAnswers,
+              asg.activities
+            ) || undefined
+          : payload.textResponse;
         if (sub) {
           const hadPreviousGrade =
             sub.status === 'graded' ||
@@ -261,6 +273,40 @@ export function createMockAssignmentsApi(store: MockStore): AssignmentsApi {
             Boolean(sub.feedback?.trim()) ||
             sub.released;
           const hadReleasedGrade = Boolean(sub.released);
+          const archivedRevisions = sub.revisions.map((rev, idx) => {
+            if (idx !== sub.revisions.length - 1) return rev;
+            const archived = { ...rev };
+            if (archived.attachmentText === undefined && sub.attachmentText) {
+              archived.attachmentText = sub.attachmentText;
+            }
+            if (archived.linkUrl === undefined && sub.linkUrl) {
+              archived.linkUrl = sub.linkUrl;
+            }
+            if (hadPreviousGrade && !archived.grade) {
+              const grade: RevisionGrade = {
+                score: sub.score,
+                overrideScore: sub.overrideScore,
+                overrideReason: sub.overrideReason,
+                rubricScores: sub.rubricScores,
+                feedback: sub.feedback,
+                annotations: sub.annotations ?? [],
+                gradedAt: sub.gradedAt,
+                ...(sub.gradedByAi ? { gradedByAi: true } : {}),
+                released: Boolean(sub.released),
+                releasedAt: sub.releasedAt,
+              };
+              archived.grade = grade;
+            }
+            return archived;
+          });
+          const nextVersion = archivedRevisions.length + 1;
+          if (sub.revisionRequests?.length) {
+            sub.revisionRequests = sub.revisionRequests.map((r) =>
+              r.status === 'open'
+                ? { ...r, status: 'fulfilled' as const, fulfilledByRevision: nextVersion }
+                : r
+            );
+          }
           if (hadPreviousGrade) {
             sub.previousGradeSnapshot = {
               score: sub.score,
@@ -298,7 +344,7 @@ export function createMockAssignmentsApi(store: MockStore): AssignmentsApi {
           sub.status = nextStatus;
           sub.submittedAt = now;
           sub.submissionMode = payload.mode;
-          sub.textResponse = payload.textResponse;
+          sub.textResponse = resolvedTextResponse;
           sub.attachmentName = payload.attachmentName;
           sub.attachmentText = payload.attachmentText;
           sub.linkUrl = payload.linkUrl;
@@ -314,12 +360,12 @@ export function createMockAssignmentsApi(store: MockStore): AssignmentsApi {
           sub.feedbackActedOn = false;
           sub.isLate = isLate;
           sub.revisions = [
-            ...sub.revisions,
+            ...archivedRevisions,
             {
-              version: sub.revisions.length + 1,
+              version: nextVersion,
               submittedAt: now,
               mode: payload.mode,
-              textResponse: payload.textResponse,
+              textResponse: resolvedTextResponse,
               attachmentName: payload.attachmentName,
               audioDurationSec: payload.audioDurationSec,
               ...(validatedElementAnswers ? { elementAnswers: validatedElementAnswers } : {}),
@@ -334,7 +380,7 @@ export function createMockAssignmentsApi(store: MockStore): AssignmentsApi {
             status: nextStatus,
             submittedAt: now,
             submissionMode: payload.mode,
-            textResponse: payload.textResponse,
+            textResponse: resolvedTextResponse,
             attachmentName: payload.attachmentName,
             attachmentText: payload.attachmentText,
             linkUrl: payload.linkUrl,
@@ -348,7 +394,7 @@ export function createMockAssignmentsApi(store: MockStore): AssignmentsApi {
                 version: 1,
                 submittedAt: now,
                 mode: payload.mode,
-                textResponse: payload.textResponse,
+                textResponse: resolvedTextResponse,
                 attachmentName: payload.attachmentName,
                 audioDurationSec: payload.audioDurationSec,
                 ...(validatedElementAnswers ? { elementAnswers: validatedElementAnswers } : {}),

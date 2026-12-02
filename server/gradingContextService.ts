@@ -482,11 +482,15 @@ export async function gradeSubmissionWithContextMatrix(params: {
 
   const interactiveText = buildInteractiveSubmissionPlainText(
     params.assignment.elements,
-    params.submission.elementAnswers
+    params.submission.elementAnswers,
+    params.assignment.activities
   );
+  const rawTextResponse = (params.submission.textResponse ?? '').trim();
+  const distinctTextResponse =
+    rawTextResponse && rawTextResponse !== interactiveText.trim() ? rawTextResponse : '';
   const textBody = [
     interactiveText,
-    (params.submission.textResponse ?? '').trim(),
+    distinctTextResponse,
     (params.submission.attachmentText ?? '').trim(),
   ]
     .filter(Boolean)

@@ -11,6 +11,7 @@ import {
   History,
   LayoutGrid,
   Link2,
+  Lock,
   MessageSquareText,
   Mic,
   Paperclip,
@@ -19,6 +20,7 @@ import {
   Sparkles,
   Square,
   Trash2,
+  Unlock,
   Upload,
   X,
 } from 'lucide-react';
@@ -32,11 +34,14 @@ import {
   getStatusPillClasses,
   getStudentAssignmentStatus,
 } from '../utils/formatters';
+import type { AnnotationSeverity } from '../types/lms';
 import {
+  buildInteractiveSubmissionPlainText,
   countInteractiveProgress,
   getRequiredInteractiveElements,
   isInteractiveAssignment,
 } from '../shared/interactiveAssignment';
+import { isAiAnnotationAuthor } from '../shared/markedScript';
 import { supportsBatchPreGrade } from '../shared/batchPreGrading';
 import { isElementAnswered } from '../utils/answerCompleteness';
 import { createAutosaver } from '../utils/autosave';
@@ -71,7 +76,21 @@ import {
   getFinalGrade,
   getOpenRevisionRequest,
   listRevisionRounds,
+  segmentTextWithAnnotations,
 } from '../shared/submissionRevisions';
+
+const SEVERITY_MARK_CLASS: Record<AnnotationSeverity | 'none', string> = {
+  major: 'bg-[var(--semantic-danger-tint)] border-b-2 border-[var(--semantic-danger)]',
+  minor: 'bg-[var(--semantic-warning-tint)] border-b-2 border-[var(--semantic-warning)]',
+  positive: 'bg-[var(--semantic-success-tint)] border-b-2 border-[var(--semantic-success)]',
+  none: '',
+};
+
+const SEVERITY_PILL_CLASS: Record<AnnotationSeverity, string> = {
+  major: 'bg-[var(--semantic-danger-tint)] text-[var(--semantic-danger)]',
+  minor: 'bg-[var(--semantic-warning-tint)] text-[var(--semantic-warning)]',
+  positive: 'bg-[var(--semantic-success-tint)] text-[var(--semantic-success)]',
+};
 
 /** Revision modes are stored enum values; the UI shows translated labels for them. */
 const SUBMISSION_MODE_KEY: Record<string, TKey> = {
@@ -142,6 +161,8 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [isEditingRevision, setIsEditingRevision] = useState(false);
+  const [part1Unlocked, setPart1Unlocked] = useState(false);
+  const [round1RefOpen, setRound1RefOpen] = useState(true);
   const [saveState, setSaveState] = useState<SaveStatusKind>('saved');
   const [draftSavedAt, setDraftSavedAt] = useState<string | null>(submission?.draftSavedAt ?? null);
   const [batchPreGradeOpen, setBatchPreGradeOpen] = useState(false);
@@ -293,6 +314,7 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
     setMissingElementIds({});
     setSubmitError(null);
     setIsEditingRevision(false);
+    setPart1Unlocked(false);
 
     const onOnline = () => {
       if (saver.getPending()) {
@@ -571,8 +593,52 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
       setDraftSavedAt(result.submittedAt ?? null);
       setSaveState('saved');
       setIsEditingRevision(false);
+      setPart1Unlocked(false);
       setSubmitError(null);
     }
+  };
+
+  const startInteractiveRevision = () => {
+    setIsEditingRevision(true);
+    setPart1Unlocked(false);
+    setRound1RefOpen(true);
+    const allElements = assignment.elements ?? [];
+    const hasParts = Array.isArray(assignment.activities) && assignment.activities.length > 0;
+    let targetElId: string | null = null;
+    if (hasParts) {
+      const grouped = groupIntoActivities(allElements, assignment.activities, {
+        legacy: 'single',
+      });
+      const laterWriting = grouped
+        .slice(1)
+        .flatMap((sec) => sec.elements)
+        .find((el) => el.type === 'writing' || el.type === 'short_answer' || el.type === 'reflection');
+      if (laterWriting) targetElId = laterWriting.id;
+    }
+    if (!targetElId) {
+      const anyWriting =
+        allElements.find((el) => el.type === 'writing') ??
+        allElements.find((el) => el.type === 'short_answer' || el.type === 'reflection');
+      if (anyWriting) targetElId = anyWriting.id;
+    }
+    if (targetElId) {
+      const id = targetElId;
+      window.setTimeout(() => scrollToElement(id), 80);
+    }
+  };
+
+  const resolveSubmissionMarkedText = () => {
+    if (!submission) return '';
+    if (submission.textResponse?.trim()) return submission.textResponse;
+    if (submission.attachmentText?.trim()) return submission.attachmentText;
+    if (isInteractive && submission.elementAnswers) {
+      return buildInteractiveSubmissionPlainText(
+        assignment.elements,
+        submission.elementAnswers,
+        assignment.activities
+      );
+    }
+    return '';
   };
 
   const renderReleasedFeedbackCard = () => {
@@ -618,7 +684,14 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
             {isInteractive && role === 'mahasiswa' && attemptsLeft > 0 && (
               <button
                 type="button"
-                onClick={() => setIsEditingRevision((prev) => !prev)}
+                onClick={() => {
+                  if (isEditingRevision) {
+                    setIsEditingRevision(false);
+                    setPart1Unlocked(false);
+                  } else {
+                    startInteractiveRevision();
+                  }
+                }}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-[var(--text-ink)] hover:bg-[var(--bg-surface-3)] transition-colors"
               >
                 <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
@@ -642,29 +715,63 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
           </div>
         )}
 
-        {/* Inline Text Annotations */}
-        {submission.annotations.length > 0 && (
-          <div className="space-y-2">
-            <p className="text-xs font-semibold text-[var(--text-ink-2)] flex items-center gap-1.5">
-              <MessageSquareText className="w-3.5 h-3.5 text-[var(--brand-text)]" />
-              {t('assignmentDetail.annotations', { count: submission.annotations.length })}
-            </p>
-            {submission.annotations.map((ann) => (
-              <div
-                key={ann.id}
-                className="p-3 rounded-lg bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] text-xs space-y-1"
-              >
-                <p className="font-mono text-[11px] text-[var(--brand-text)] bg-[var(--brand-tint)] px-2 py-0.5 rounded inline-block">
-                  &ldquo;{ann.quote}&rdquo;
-                </p>
-                <p className="text-[var(--text-ink-2)]">{ann.comment}</p>
-                <p className="text-[11px] text-[var(--text-ink-3)]">
-                  {ann.author} · {ann.createdAt}
-                </p>
-              </div>
-            ))}
-          </div>
-        )}
+        {/* Inline Text Annotations + Marked Script Preview */}
+        {submission.annotations.length > 0 && (() => {
+          const markedText = resolveSubmissionMarkedText();
+          const segments = markedText
+            ? segmentTextWithAnnotations(markedText, submission.annotations)
+            : [];
+          return (
+            <div className="space-y-2.5">
+              <p className="text-xs font-semibold text-[var(--text-ink-2)] flex items-center gap-1.5">
+                <MessageSquareText className="w-3.5 h-3.5 text-[var(--brand-text)]" />
+                {t('assignmentDetail.annotations', { count: submission.annotations.length })}
+              </p>
+              {markedText && (
+                <div className="p-3.5 rounded-lg bg-[var(--bg-surface-2)]/70 border border-[var(--border-subtle)]">
+                  <p className="text-sm leading-6 text-[var(--text-ink)] whitespace-pre-wrap break-words">
+                    {segments.map((seg, idx) =>
+                      seg.annotation ? (
+                        <mark
+                          key={idx}
+                          title={seg.annotation.comment}
+                          className={`rounded-sm px-0.5 text-[var(--text-ink)] ${
+                            SEVERITY_MARK_CLASS[seg.annotation.severity ?? 'minor']
+                          }`}
+                        >
+                          {seg.text}
+                        </mark>
+                      ) : (
+                        <React.Fragment key={idx}>{seg.text}</React.Fragment>
+                      )
+                    )}
+                  </p>
+                </div>
+              )}
+              {submission.annotations.map((ann) => (
+                <div
+                  key={ann.id}
+                  className="p-3 rounded-lg bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] text-xs space-y-1"
+                >
+                  <p
+                    className={`font-mono text-[11px] px-2 py-0.5 rounded inline-block ${
+                      SEVERITY_PILL_CLASS[ann.severity ?? 'minor']
+                    }`}
+                  >
+                    &ldquo;{ann.quote}&rdquo;
+                  </p>
+                  <p className="text-[var(--text-ink-2)]">{ann.comment}</p>
+                  <p className="text-[11px] text-[var(--text-ink-3)]">
+                    {ann.author && isAiAnnotationAuthor(ann.author)
+                      ? t('markedScript.source.ai')
+                      : ann.author}{' '}
+                    · {ann.createdAt}
+                  </p>
+                </div>
+              ))}
+            </div>
+          );
+        })()}
 
         {/* Feedback Uptake Tracking */}
         {role === 'mahasiswa' && (
@@ -818,20 +925,32 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
       return (
         <section
           role="status"
-          className="mb-6 rounded-xl border border-[var(--semantic-warning)] bg-[var(--semantic-warning-tint)] p-4 space-y-1.5"
+          className="mb-6 rounded-xl border border-[var(--semantic-warning)] bg-[var(--semantic-warning-tint)] p-4 flex flex-wrap items-start justify-between gap-3"
         >
-          <p className="text-sm font-semibold text-[var(--text-ink)]">{t('revision.student.banner.title')}</p>
-          <p className="text-sm text-[var(--text-ink-2)] whitespace-pre-wrap">{openRevisionRequest.note}</p>
-          <p className="text-xs text-[var(--text-ink-3)]">
-            {t('revision.student.banner.attempt')}
-            {openRevisionRequest.dueAt
-              ? ` · ${t('revision.open.due', { date: new Date(openRevisionRequest.dueAt).toLocaleDateString() })}`
-              : ''}
-          </p>
+          <div className="space-y-1.5 min-w-0 flex-1">
+            <p className="text-sm font-semibold text-[var(--text-ink)]">{t('revision.student.banner.title')}</p>
+            <p className="text-sm text-[var(--text-ink-2)] whitespace-pre-wrap">{openRevisionRequest.note}</p>
+            <p className="text-xs text-[var(--text-ink-3)]">
+              {t('revision.student.banner.attempt')}
+              {openRevisionRequest.dueAt
+                ? ` · ${t('revision.open.due', { date: new Date(openRevisionRequest.dueAt).toLocaleDateString() })}`
+                : ''}
+            </p>
+          </div>
+          {isInteractive && attemptsLeft > 0 && !isEditingRevision && (
+            <button
+              type="button"
+              onClick={startInteractiveRevision}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold bg-[var(--brand-action)] text-white hover:bg-[var(--brand-action-hover)] transition-colors shrink-0"
+            >
+              <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+              {t('revision.student.banner.startBtn')}
+            </button>
+          )}
         </section>
       );
     }
-    const rounds = listRevisionRounds(submission);
+    const rounds = listRevisionRounds(submission, assignment);
     const latest = rounds[rounds.length - 1];
     if (rounds.length > 1 && latest && !latest.graded) {
       return (
@@ -845,7 +964,7 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
 
   const renderEarlierRounds = () => {
     if (!submission || submission.revisions.length < 2) return null;
-    const rounds = listRevisionRounds(submission).filter((r) => !r.isLatest && r.released);
+    const rounds = listRevisionRounds(submission, assignment).filter((r) => !r.isLatest && r.released);
     if (rounds.length === 0) return null;
     const final = getFinalGrade(submission);
     return (
@@ -1166,6 +1285,8 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
         <GradingContextMatrixEditor course={course} assignment={assignment} />
       ) : isInteractive ? (
         <div className="space-y-6">
+          {renderRevisionBanner()}
+
           {/* Top Progress & Draft Save-Status Strip */}
           {authUser && role === 'mahasiswa' && progress.total > 0 && (
             <section
@@ -1235,6 +1356,92 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
           {/* Brief, instructions, reference attachments */}
           {renderBriefSection()}
 
+          {/* Collapsible Round 1 Marked Text Reference while Revising */}
+          {role === 'mahasiswa' && isEditingRevision && submission && (() => {
+            const markedText = resolveSubmissionMarkedText();
+            const refAnnotations = submission.annotations ?? [];
+            const hasMarkedContent =
+              Boolean(markedText) && (refAnnotations.length > 0 || Boolean(submission.feedback?.trim()));
+            if (!hasMarkedContent) return null;
+            const roundNumber = Math.max(1, revisionsUsed);
+            const segments = segmentTextWithAnnotations(markedText, refAnnotations);
+            return (
+              <section className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl overflow-hidden">
+                <button
+                  type="button"
+                  aria-expanded={round1RefOpen}
+                  onClick={() => setRound1RefOpen((prev) => !prev)}
+                  className="w-full px-5 py-3.5 flex items-center justify-between gap-3 text-left hover:bg-[var(--bg-surface-2)]/60 transition-colors"
+                >
+                  <div className="flex items-center gap-2 min-w-0">
+                    <MessageSquareText
+                      className="w-4 h-4 text-[var(--brand-text)] shrink-0"
+                      aria-hidden="true"
+                    />
+                    <h2 className="text-sm font-semibold text-[var(--text-ink)] truncate">
+                      {t('revision.student.markedText.title', { n: roundNumber })}
+                    </h2>
+                    {refAnnotations.length > 0 && (
+                      <span className="px-2 py-0.5 rounded-full text-[11px] font-medium bg-[var(--brand-tint)] text-[var(--brand-text)] tabular-nums shrink-0">
+                        {t('revision.student.markedText.inlineCount', {
+                          count: refAnnotations.length,
+                        })}
+                      </span>
+                    )}
+                  </div>
+                  <ChevronDown
+                    className={`w-4 h-4 text-[var(--text-ink-3)] shrink-0 transition-transform ${
+                      round1RefOpen ? 'rotate-180' : ''
+                    }`}
+                    aria-hidden="true"
+                  />
+                </button>
+                <AnimatedAccordion open={round1RefOpen}>
+                  <div className="px-5 pb-4 pt-3 border-t border-[var(--border-subtle)]/70 space-y-3">
+                    <div className="p-3.5 rounded-lg bg-[var(--bg-surface-2)]/70 border border-[var(--border-subtle)]">
+                      <p className="text-sm leading-6 text-[var(--text-ink)] whitespace-pre-wrap break-words">
+                        {segments.map((seg, idx) =>
+                          seg.annotation ? (
+                            <mark
+                              key={idx}
+                              title={seg.annotation.comment}
+                              className={`rounded-sm px-0.5 text-[var(--text-ink)] ${
+                                SEVERITY_MARK_CLASS[seg.annotation.severity ?? 'minor']
+                              }`}
+                            >
+                              {seg.text}
+                            </mark>
+                          ) : (
+                            <React.Fragment key={idx}>{seg.text}</React.Fragment>
+                          )
+                        )}
+                      </p>
+                    </div>
+                    {refAnnotations.length > 0 && (
+                      <ul className="space-y-1.5">
+                        {refAnnotations.map((ann) => (
+                          <li
+                            key={ann.id}
+                            className="p-2.5 rounded-lg bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] text-xs space-y-0.5"
+                          >
+                            <span
+                              className={`font-mono text-[11px] px-1.5 py-0.5 rounded inline-block ${
+                                SEVERITY_PILL_CLASS[ann.severity ?? 'minor']
+                              }`}
+                            >
+                              &ldquo;{ann.quote}&rdquo;
+                            </span>
+                            <p className="text-[var(--text-ink-2)]">{ann.comment}</p>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                </AnimatedAccordion>
+              </section>
+            );
+          })()}
+
           {/* Activity Blocks (Single or Multi-Part Sections) */}
           {(() => {
             const hasMultiPart =
@@ -1246,43 +1453,107 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
               : [];
 
             if (hasMultiPart && sections.length > 0) {
+              const hasWritingInLaterPart =
+                sections.length >= 2 &&
+                sections.slice(1).some((sec) =>
+                  sec.elements.some(
+                    (el) =>
+                      el.type === 'writing' ||
+                      el.type === 'short_answer' ||
+                      el.type === 'reflection'
+                  )
+                );
+              const part1HasWriting = sections[0].elements.some((el) => el.type === 'writing');
+              const lockPart1Eligible = Boolean(
+                isEditingRevision &&
+                  isInteractiveEditable &&
+                  hasWritingInLaterPart &&
+                  !part1HasWriting
+              );
+
               return (
                 <section className="space-y-5">
-                  {sections.map((section, secIdx) => (
-                    <div key={section.id} className="space-y-3">
-                      <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[var(--border-subtle)]">
-                        <div className="flex items-center gap-2.5 min-w-0">
-                          <span className="w-6 h-6 rounded-lg bg-[var(--brand-tint)] text-[var(--brand-text)] text-xs font-bold font-mono-tabular flex items-center justify-center shrink-0">
-                            {secIdx + 1}
-                          </span>
-                          <h2 className="text-sm font-semibold text-[var(--text-ink)] truncate">
-                            {section.title || t('builder.activity.label', { n: secIdx + 1 })}
-                          </h2>
-                        </div>
-                        <div className="flex items-center gap-2 text-xs font-mono-tabular text-[var(--text-ink-3)] shrink-0">
-                          <span>
-                            {t('assignmentDetail.blocks', { count: section.elements.length })}
-                          </span>
-                          {section.points > 0 && (
-                            <>
-                              <span aria-hidden="true">·</span>
-                              <span className="text-[var(--brand-text)] font-semibold">
-                                {t('activity.pointsShort', { count: section.points })}
+                  {sections.map((section, secIdx) => {
+                    const isPart1LockedRef = lockPart1Eligible && secIdx === 0;
+                    const isPart1ReadOnly = isPart1LockedRef && !part1Unlocked;
+                    const isRevisionTargetPart =
+                      lockPart1Eligible &&
+                      secIdx > 0 &&
+                      section.elements.some(
+                        (el) =>
+                          el.type === 'writing' ||
+                          el.type === 'short_answer' ||
+                          el.type === 'reflection'
+                      );
+
+                    return (
+                      <div
+                        key={section.id}
+                        className={`space-y-3 ${isPart1ReadOnly ? 'opacity-90' : ''}`}
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[var(--border-subtle)]">
+                          <div className="flex flex-wrap items-center gap-2 min-w-0">
+                            <span className="w-6 h-6 rounded-lg bg-[var(--brand-tint)] text-[var(--brand-text)] text-xs font-bold font-mono-tabular flex items-center justify-center shrink-0">
+                              {secIdx + 1}
+                            </span>
+                            <h2 className="text-sm font-semibold text-[var(--text-ink)] truncate">
+                              {section.title || t('builder.activity.label', { n: secIdx + 1 })}
+                            </h2>
+                            {isPart1LockedRef && (
+                              <span className="px-2 py-0.5 rounded-full text-[11px] font-medium bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] text-[var(--text-ink-3)] shrink-0">
+                                {t('revision.student.part.referenceBadge')}
                               </span>
-                            </>
-                          )}
+                            )}
+                            {isRevisionTargetPart && (
+                              <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-[var(--brand-tint)] text-[var(--brand-text)] shrink-0">
+                                {t('revision.student.part.targetBadge')}
+                              </span>
+                            )}
+                          </div>
+                          <div className="flex items-center gap-2 text-xs font-mono-tabular text-[var(--text-ink-3)] shrink-0">
+                            {isPart1LockedRef && (
+                              <button
+                                type="button"
+                                onClick={() => setPart1Unlocked((prev) => !prev)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg font-sans text-[11px] font-medium border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)] transition-colors"
+                              >
+                                {part1Unlocked ? (
+                                  <>
+                                    <Lock className="w-3 h-3" aria-hidden="true" />
+                                    {t('revision.student.part.lockBtn')}
+                                  </>
+                                ) : (
+                                  <>
+                                    <Unlock className="w-3 h-3" aria-hidden="true" />
+                                    {t('revision.student.part.editBtn')}
+                                  </>
+                                )}
+                              </button>
+                            )}
+                            <span>
+                              {t('assignmentDetail.blocks', { count: section.elements.length })}
+                            </span>
+                            {section.points > 0 && (
+                              <>
+                                <span aria-hidden="true">·</span>
+                                <span className="text-[var(--brand-text)] font-semibold">
+                                  {t('activity.pointsShort', { count: section.points })}
+                                </span>
+                              </>
+                            )}
+                          </div>
                         </div>
+                        <VisualBlocksRenderer
+                          elements={section.elements}
+                          answers={elementAnswers}
+                          onAnswerChange={handleInteractiveAnswerChange}
+                          readOnly={!isInteractiveEditable || isPart1ReadOnly}
+                          showResults={isReleased && !isEditingRevision}
+                          questionMetaById={questionMetaById}
+                        />
                       </div>
-                      <VisualBlocksRenderer
-                        elements={section.elements}
-                        answers={elementAnswers}
-                        onAnswerChange={handleInteractiveAnswerChange}
-                        readOnly={!isInteractiveEditable}
-                        showResults={isReleased && !isEditingRevision}
-                        questionMetaById={questionMetaById}
-                      />
-                    </div>
-                  ))}
+                    );
+                  })}
                 </section>
               );
             }

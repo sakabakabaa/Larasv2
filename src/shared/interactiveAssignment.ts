@@ -1,5 +1,6 @@
-import type { ActivityElement, Assignment } from '../types/lms';
+import type { ActivityElement, ActivityMeta, Assignment } from '../types/lms';
 import { isElementAnswered, isElementRequired } from '../utils/answerCompleteness';
+import { groupIntoActivities } from './activities';
 import { isAutoGradableElement, scoreAutoGradableElement } from './liveScoring';
 
 export const MAX_SINGLE_ELEMENT_ANSWER_CHARS = 20_000;
@@ -536,13 +537,38 @@ export function formatElementAnswerText(element: ActivityElement, answer: unknow
   }
 }
 
-/** Build a readable plain-text summary across all answerable elements (for AI draft / content hashing). */
+/** Build a readable plain-text summary across all answerable elements (for AI draft / content hashing / export). */
 export function buildInteractiveSubmissionPlainText(
   elements: ActivityElement[] | undefined | null,
-  answers: Record<string, unknown> | undefined | null
+  answers: Record<string, unknown> | undefined | null,
+  activities?: ActivityMeta[] | null
 ): string {
   if (!Array.isArray(elements) || !answers) return '';
   const required = getRequiredInteractiveElements(elements);
+
+  if (Array.isArray(activities) && activities.length > 0) {
+    const questionNumberById = new Map<string, number>();
+    for (const entry of required) {
+      questionNumberById.set(entry.element.id, entry.questionNumber);
+    }
+    const grouped = groupIntoActivities(elements, activities, { legacy: 'single' });
+    const partBlocks: string[] = [];
+    for (const group of grouped) {
+      const entries: string[] = [];
+      for (const el of group.elements) {
+        const questionNumber = questionNumberById.get(el.id);
+        if (questionNumber === undefined) continue;
+        const formatted = formatElementAnswerText(el, answers[el.id]);
+        if (!formatted) continue;
+        entries.push(`Q${questionNumber}. ${el.title || el.type}\n${formatted}`);
+      }
+      if (entries.length === 0) continue;
+      const heading = group.title || `Part ${group.index + 1}`;
+      partBlocks.push(`=== ${heading} ===\n\n${entries.join('\n\n')}`);
+    }
+    return partBlocks.join('\n\n');
+  }
+
   const sections: string[] = [];
   for (const { element, questionNumber } of required) {
     const formatted = formatElementAnswerText(element, answers[element.id]);
