@@ -9,6 +9,7 @@ const ROLE_KEY: Record<string, TKey> = {
   dosen: 'gradeHistory.role.dosen',
   mahasiswa: 'gradeHistory.role.mahasiswa',
   admin: 'gradeHistory.role.admin',
+  ai: 'gradeHistory.role.ai',
 };
 
 interface GradeHistoryPanelProps {

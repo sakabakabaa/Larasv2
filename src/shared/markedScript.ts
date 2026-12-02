@@ -8,9 +8,18 @@ import type {
 import type { AssignmentParticipantRow } from './gradingRules';
 import { MAX_FEEDBACK_LENGTH } from './gradingRules';
 
+const AI_ANNOTATION_AUTHORS = new Set(['laras ai', 'ai', 'ai grader', 'ai assistant']);
+
+export function isAiAnnotationAuthor(author?: string | null): boolean {
+  const normalized = (author ?? '').trim().toLowerCase();
+  return normalized.length > 0 && AI_ANNOTATION_AUTHORS.has(normalized);
+}
+
 export interface ScriptMarkItem {
   id: string;
   source: 'ai' | 'lecturer';
+  /** True when the mark came from AI (either an aiDraft finding or an AI-authored persisted annotation). */
+  authoredByAi?: boolean;
   quote: string;
   comment: string;
   severity: AnnotationSeverity;
@@ -70,6 +79,7 @@ export function buildScriptMarks(
         items.push({
           id: f.id,
           source: 'ai',
+          authoredByAi: true,
           quote: (f.quote ?? '').trim(),
           comment: (f.status === 'edited' && f.editedComment ? f.editedComment : f.comment).trim(),
           severity: f.severity ?? 'minor',
@@ -85,6 +95,7 @@ export function buildScriptMarks(
         items.push({
           id: `ai-ann-${idx}`,
           source: 'ai',
+          authoredByAi: true,
           quote,
           comment,
           severity: 'minor',
@@ -98,6 +109,7 @@ export function buildScriptMarks(
     items.push({
       id: ann.id,
       source: 'lecturer',
+      authoredByAi: isAiAnnotationAuthor(ann.author),
       quote: (ann.quote ?? '').trim(),
       comment: (ann.comment ?? '').trim(),
       severity: ann.severity ?? 'minor',

@@ -1,5 +1,5 @@
 import React from 'react';
-import { ArrowRight, CheckCircle2, ClipboardCheck, GraduationCap } from 'lucide-react';
+import { ArrowRight, GraduationCap } from 'lucide-react';
 import { useLMS } from '../context/LMSContext';
 import { useT } from '../i18n';
 import { percentToIndonesianGrade } from '../shared/gradebook';
@@ -12,12 +12,11 @@ export const GlobalGradesView: React.FC = () => {
     submissions,
     currentStudent,
     getCourseStudentAverage,
-    getNeedsGradingQueue,
     navigate,
   } = useLMS();
   const t = useT();
 
-  if (role === 'admin') {
+  if (role !== 'mahasiswa') {
     return (
       <div className="max-w-3xl mx-auto px-5 sm:px-8 pt-6">
         <ForbiddenState onBack={() => navigate({ view: 'beranda' })} />
@@ -42,10 +41,10 @@ export const GlobalGradesView: React.FC = () => {
             {t('grades.term')}
           </p>
           <h1 className="text-2xl font-semibold tracking-tight text-[var(--text-ink)] mt-1">
-            {role === 'dosen' ? t('grades.titleAll') : t('grades.titleMine')}
+            {t('grades.titleMine')}
           </h1>
         </div>
-        {role === 'mahasiswa' && overallAvg !== null && overallGrade && (
+        {overallAvg !== null && overallGrade && (
           <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl px-4 py-2.5 text-right">
             <p className="text-[11px] uppercase tracking-wider text-[var(--text-ink-3)]">{t('grades.officialAvg')}</p>
             <p className="text-xl font-mono font-semibold text-[var(--text-ink)] tabular-nums">
@@ -70,7 +69,6 @@ export const GlobalGradesView: React.FC = () => {
           {courses.map((course) => {
             const avg = getCourseStudentAverage(course.id);
             const courseGrade = avg !== null ? percentToIndonesianGrade(avg) : null;
-            const queueCount = getNeedsGradingQueue(course.id).length;
             const myReleased = submissions.filter(
               (s) => s.courseId === course.id && s.studentId === currentStudent.id && s.released
             );
@@ -99,12 +97,12 @@ export const GlobalGradesView: React.FC = () => {
                       {course.code} · {course.semester}
                     </p>
                     <h2 className="text-base font-semibold text-[var(--text-ink)] truncate">{course.title}</h2>
-                    {role === 'mahasiswa' && unreadFeedback > 0 && (
+                    {unreadFeedback > 0 && (
                       <p className="text-xs text-[var(--brand-text)] font-medium mt-0.5">
                         {t('grades.unreadFeedback', { count: unreadFeedback })}
                       </p>
                     )}
-                    {role === 'mahasiswa' && myHiddenGraded && (
+                    {myHiddenGraded && (
                       <p className="text-xs text-[var(--text-ink-3)] mt-0.5">
                         {t('grades.awaitingRelease')}
                       </p>
@@ -112,43 +110,19 @@ export const GlobalGradesView: React.FC = () => {
                   </div>
                 </div>
 
-                {role === 'mahasiswa' ? (
-                  <div className="flex items-center gap-4 shrink-0">
-                    <div className="text-right">
-                      <p className="text-lg font-mono font-semibold text-[var(--text-ink)] tabular-nums">
-                        {avg !== null ? `${avg}%` : '-'}
-                      </p>
-                      <p className="text-xs font-mono tabular-nums text-[var(--text-ink-3)]">
-                        {courseGrade
-                          ? `${courseGrade.letter} · ${courseGrade.mutu.toFixed(2)}`
-                          : t('courseGrades.hiddenUntilReleased')}
-                      </p>
-                    </div>
-                    <ArrowRight className="w-4 h-4 text-[var(--text-ink-3)]" />
+                <div className="flex items-center gap-4 shrink-0">
+                  <div className="text-right">
+                    <p className="text-lg font-mono font-semibold text-[var(--text-ink)] tabular-nums">
+                      {avg !== null ? `${avg}%` : '-'}
+                    </p>
+                    <p className="text-xs font-mono tabular-nums text-[var(--text-ink-3)]">
+                      {courseGrade
+                        ? `${courseGrade.letter} · ${courseGrade.mutu.toFixed(2)}`
+                        : t('courseGrades.hiddenUntilReleased')}
+                    </p>
                   </div>
-                ) : (
-                  <div className="flex items-center gap-3 shrink-0">
-                    {queueCount > 0 ? (
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          navigate({ view: 'tugas', tab: 'perlu_dinilai', courseId: course.id });
-                        }}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-[var(--semantic-warning-tint)] text-[var(--semantic-warning)] border border-[var(--semantic-warning)]/30/80 hover:bg-[var(--semantic-warning-tint)] whitespace-nowrap"
-                      >
-                        <ClipboardCheck className="w-3.5 h-3.5" />
-                        {t('grades.gradeCount', { count: queueCount })}
-                      </button>
-                    ) : (
-                      <span className="inline-flex items-center gap-1 text-xs font-medium text-[var(--semantic-success)]">
-                        <CheckCircle2 className="w-4 h-4" />
-                        {t('tugas.graded')}
-                      </span>
-                    )}
-                    <ArrowRight className="w-4 h-4 text-[var(--text-ink-3)]" />
-                  </div>
-                )}
+                  <ArrowRight className="w-4 h-4 text-[var(--text-ink-3)]" />
+                </div>
               </div>
             );
           })}

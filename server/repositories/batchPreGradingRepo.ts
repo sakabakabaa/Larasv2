@@ -841,6 +841,7 @@ export async function acceptSubmissionAiSuggestion(params: {
         gradedAt: nowIso,
         // CRITICAL: Never auto-release when accepting an AI suggestion!
         released: existing.released,
+        gradedByAi: true,
         aiDraft: updatedDraft,
         ...getSubmissionAdminStampFields(),
         updatedAt: now,
@@ -1016,6 +1017,7 @@ export async function acceptAllHighConfidenceForAssignment(params: {
           gradedAt: nowIso,
           // CRITICAL: Always keep unreleased until lecturer explicitly releases!
           released: false,
+          gradedByAi: true,
           aiDraft: updatedDraft,
           ...getSubmissionAdminStampFields(),
           updatedAt: now,

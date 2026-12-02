@@ -74,6 +74,7 @@ function sanitizeRevisionsForStudent(raw: unknown): SubmissionRevision[] {
         feedback: grade.feedback,
         annotations: mapStudentAnnotations(grade.annotations),
         gradedAt: grade.gradedAt,
+        ...(grade.gradedByAi ? { gradedByAi: true } : {}),
         released: true,
         releasedAt: grade.releasedAt,
       },
@@ -467,6 +468,7 @@ export async function upsertStudentSubmission(params: {
             feedback: existing.feedback ?? undefined,
             annotations: (existing.annotations as TextAnnotation[]) ?? [],
             gradedAt: existing.gradedAt ?? undefined,
+            ...(existing.gradedByAi ? { gradedByAi: true } : {}),
             released: Boolean(existing.released),
             releasedAt: existing.releasedAt
               ? existing.releasedAt.toISOString()
@@ -511,6 +513,7 @@ export async function upsertStudentSubmission(params: {
           rubricScores: hadPreviousGrade ? null : existing.rubricScores,
           feedback: hadPreviousGrade ? null : existing.feedback,
           gradedAt: resolvedGradedAt,
+          gradedByAi: false,
           annotations: [],
           aiDraft: null,
           feedbackReadAt: null,
@@ -701,7 +704,7 @@ export async function addAnnotationToSubmission(
 export async function updateAnnotationOnSubmission(
   submissionId: string,
   annotationId: string,
-  patch: { quote?: unknown; comment?: unknown; severity?: unknown }
+  patch: { quote?: unknown; comment?: unknown; severity?: unknown; author?: string }
 ): Promise<Submission | null | 'not_found'> {
   const db = getDb();
   return await db.transaction(async (tx) => {
@@ -735,6 +738,7 @@ export async function updateAnnotationOnSubmission(
       ...(validated.quote !== undefined ? { quote: validated.quote } : {}),
       ...(validated.comment !== undefined ? { comment: validated.comment } : {}),
       ...(validated.severity !== undefined ? { severity: validated.severity } : {}),
+      ...(patch.author ? { author: patch.author } : {}),
       updatedAt: now.toISOString(),
     };
 

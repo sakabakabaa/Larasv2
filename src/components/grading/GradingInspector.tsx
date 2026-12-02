@@ -183,12 +183,23 @@ export const GradingInspector: React.FC<GradingInspectorProps> = ({
   const letter = percentToLetter(scorePct);
   const canPublish = Boolean(readiness?.ready && publishScoreValidation.ok && !publishing);
 
+  const isAiGraded = Boolean(submission.gradedByAi && !isDirty);
   const statusDot = submission.released
-    ? { color: 'bg-[var(--semantic-success)]', label: t('gradingInspector.status.published') }
+    ? {
+        color: 'bg-[var(--semantic-success)]',
+        label: isAiGraded
+          ? `${t('gradingInspector.status.published')} · ${t('markedScript.source.ai')}`
+          : t('gradingInspector.status.published'),
+      }
     : isDirty
     ? { color: 'bg-[var(--semantic-warning)]', label: t('gradingInspector.status.unsaved') }
     : submission.status === 'graded'
-    ? { color: 'bg-[var(--brand-action)]', label: t('gradingInspector.status.draft') }
+    ? {
+        color: 'bg-[var(--brand-action)]',
+        label: isAiGraded
+          ? t('gradingInspector.status.aiDraft')
+          : t('gradingInspector.status.draft'),
+      }
     : { color: 'bg-[var(--text-ink-3)]', label: t('gradingInspector.status.new') };
 
   return (
@@ -463,7 +474,7 @@ export const GradingInspector: React.FC<GradingInspectorProps> = ({
                   htmlFor="grading-feedback-textarea"
                   className="text-[11px] font-semibold text-[var(--text-ink-3)] uppercase tracking-wider"
                 >
-                  {t('gradingInspector.feedback')}
+                  {isAiGraded ? t('assignmentDetail.aiFeedback') : t('gradingInspector.feedback')}
                 </label>
                 {aiFeedbackText && (
                   <button

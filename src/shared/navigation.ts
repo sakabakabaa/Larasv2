@@ -32,7 +32,7 @@ export type PenilaianRouteTab = 'nilai' | 'komponen' | 'analitik';
 export type ActiveRoute =
   | { view: 'login'; resetToken?: string }
   | { view: 'beranda' }
-  | { view: 'kelas'; showCalendar?: boolean }
+  | { view: 'kelas' }
   | { view: 'jadwal'; courseId?: string }
   | {
       view: 'course';
@@ -47,6 +47,7 @@ export type ActiveRoute =
       courseId?: string;
       assignmentId?: string;
       submissionId?: string;
+      action?: 'create';
     }
   | {
       view: 'penilaian';
@@ -74,11 +75,11 @@ export type ActiveRoute =
       targetType?: BuilderTargetType;
       targetId?: string;
     }
-  | { view: 'wawasan'; tab?: 'analitik' | 'riset' }
+  | { view: 'wawasan'; tab?: 'analitik' | 'latihan' | 'riset' }
   | { view: 'dukungan'; ticketRef?: string }
-  | { view: 'pengguna' }
+  | { view: 'pengguna'; tab?: 'directory' | 'roster' }
   | { view: 'admin_user'; userId: string }
-  | { view: 'academic_calendar' }
+  | { view: 'academic_calendar'; tab?: 'terms' | 'events' }
   | { view: 'ai_providers' }
   | { view: 'admin_courses' }
   | { view: 'galat'; errorId?: string; preset?: '24h' | 'ai' }
@@ -89,6 +90,7 @@ export type ActiveRoute =
 
 export type LegacyRoute =
   | ActiveRoute
+  | { view: 'kelas'; showCalendar?: boolean }
   | { view: 'home' }
   | { view: 'courses' }
   | { view: 'calendar'; courseId?: string }
@@ -125,12 +127,10 @@ export type SidebarItemId =
   | 'penilaian'
   | 'asisten'
   | 'analitik'
-  | 'riset'
   | 'academic_calendar'
   | 'ai_providers'
   | 'admin_courses'
-  | 'galat'
-  | 'settings';
+  | 'galat';
 
 export type UserMenuItemId = 'notifications' | 'settings' | 'help' | 'audit';
 
@@ -267,7 +267,6 @@ export function getSidebarSections(
           { id: 'ai_providers', label: 'AI & Penyedia', labelKey: 'nav.item.aiProviders', route: { view: 'ai_providers' } },
           { id: 'audit', label: 'Audit', labelKey: 'nav.item.audit', route: { view: 'audit' } },
           { id: 'galat', label: 'Galat', labelKey: 'nav.item.galat', route: { view: 'galat' }, badgeKey: 'galat' },
-          { id: 'settings', label: 'Pengaturan', labelKey: 'nav.item.settings', route: { view: 'settings' } },
         ],
       },
     ];
@@ -285,7 +284,7 @@ export function getSidebarSections(
         labelKey: 'nav.lecturer.teaching',
         collapsible: true,
         items: [
-          { id: 'kelas', label: 'Kelas', labelKey: 'nav.item.kelas', route: { view: 'kelas', showCalendar: false } },
+          { id: 'kelas', label: 'Kelas', labelKey: 'nav.item.kelas', route: { view: 'kelas' } },
           { id: 'jadwal', label: 'Jadwal', labelKey: 'nav.item.jadwal', route: { view: 'jadwal' } },
           { id: 'tugas', label: 'Tugas', labelKey: 'nav.item.tugas', route: { view: 'tugas', tab: 'semua' }, badgeKey: 'tugas' },
           { id: 'penilaian', label: 'Penilaian', labelKey: 'nav.item.penilaian', route: { view: 'penilaian' } },
@@ -308,7 +307,6 @@ export function getSidebarSections(
         collapsible: true,
         items: [
           { id: 'analitik', label: 'Analitik', labelKey: 'nav.item.analitik', route: { view: 'wawasan', tab: 'analitik' } },
-          { id: 'riset', label: 'Research', labelKey: 'nav.item.riset', route: { view: 'wawasan', tab: 'riset' } },
         ],
       },
     ];
@@ -325,7 +323,7 @@ export function getSidebarSections(
       labelKey: 'nav.student.learning',
       collapsible: true,
       items: [
-        { id: 'kelas', label: 'Kelas', labelKey: 'nav.item.kelas', route: { view: 'kelas', showCalendar: false }, badgeKey: 'kelas' },
+        { id: 'kelas', label: 'Kelas', labelKey: 'nav.item.kelas', route: { view: 'kelas' }, badgeKey: 'kelas' },
         { id: 'jadwal', label: 'Jadwal', labelKey: 'nav.item.jadwal', route: { view: 'jadwal' } },
         { id: 'tugas', label: 'Tugas', labelKey: 'nav.item.tugas', route: { view: 'tugas', tab: 'semua' }, badgeKey: 'tugas' },
         { id: 'latihan', label: 'Latihan', labelKey: 'nav.item.latihan', route: { view: 'latihan' } },
@@ -392,22 +390,6 @@ export function getUserMenuItems(role: NavUserRole): UserMenuItemSpec[] {
         description: 'Profil, bahasa, dan keamanan akun',
         descriptionKey: 'nav.userMenu.settingsDescription',
         route: { view: 'settings' },
-      },
-      {
-        id: 'audit',
-        label: 'Log Audit Global',
-        labelKey: 'nav.userMenu.audit',
-        description: 'Riwayat seluruh aktivitas platform',
-        descriptionKey: 'nav.userMenu.auditDescription',
-        route: { view: 'audit' },
-      },
-      {
-        id: 'help',
-        label: 'Bantuan',
-        labelKey: 'nav.userMenu.help',
-        description: 'Panduan singkat dan laporan kendala',
-        descriptionKey: 'nav.userMenu.helpDescription',
-        route: { view: 'help' },
       },
     ];
   }
@@ -733,14 +715,14 @@ export function resolveRouteRedirect(
           redirectedFrom: input.view,
         };
       }
-      if (input.showCalendar) {
+      if ('showCalendar' in input && input.showCalendar) {
         return {
           route: { view: 'jadwal' },
           openAssistantPanel: false,
           redirectedFrom: 'kelas:calendar',
         };
       }
-      return { route: input, openAssistantPanel: false };
+      return { route: { view: 'kelas' }, openAssistantPanel: false };
 
     case 'jadwal':
     case 'assignment':
@@ -844,9 +826,11 @@ export function resolvePathDeepLink(
       return resolveRouteRedirect({ view: 'beranda' }, role);
     }
     if (sub === 'pengguna') {
+      const rawTab = params.get('tab');
+      const tab = rawTab === 'roster' ? 'roster' : rawTab === 'directory' ? 'directory' : undefined;
       return third
         ? resolveRouteRedirect({ view: 'admin_user', userId: third }, role)
-        : resolveRouteRedirect({ view: 'pengguna' }, role);
+        : resolveRouteRedirect(tab ? { view: 'pengguna', tab } : { view: 'pengguna' }, role);
     }
     if (sub === 'dukungan') {
       return third
@@ -854,7 +838,12 @@ export function resolvePathDeepLink(
         : resolveRouteRedirect({ view: 'dukungan' }, role);
     }
     if (sub === 'academic-calendar' || sub === 'academic_calendar' || sub === 'kalender-akademik') {
-      return resolveRouteRedirect({ view: 'academic_calendar' }, role);
+      const rawTab = params.get('tab');
+      const tab = rawTab === 'events' ? 'events' : rawTab === 'terms' ? 'terms' : undefined;
+      return resolveRouteRedirect(
+        tab ? { view: 'academic_calendar', tab } : { view: 'academic_calendar' },
+        role
+      );
     }
     if (sub === 'courses' || sub === 'mata-kuliah') {
       return resolveRouteRedirect({ view: 'admin_courses' }, role);
@@ -895,11 +884,17 @@ export function resolvePathDeepLink(
           role
         );
       }
+      const rawSub = params.get('sub');
+      const rosterSubTab =
+        rawSub === 'attendance' || rawSub === 'enrollment' || rawSub === 'roster'
+          ? rawSub
+          : undefined;
       return resolveRouteRedirect(
         {
           view: 'course',
           courseId: second,
           tab: (third as LegacyCourseTab) || 'materi',
+          ...(rosterSubTab ? { rosterSubTab } : {}),
         },
         role
       );
@@ -916,19 +911,25 @@ export function resolvePathDeepLink(
           role
         );
       }
+      const rawSub = params.get('sub');
+      const rosterSubTab =
+        rawSub === 'attendance' || rawSub === 'enrollment' || rawSub === 'roster'
+          ? rawSub
+          : undefined;
       return resolveRouteRedirect(
         {
           view: 'course',
           courseId: second,
           tab: (third as LegacyCourseTab) || 'materi',
+          ...(rosterSubTab ? { rosterSubTab } : {}),
         },
         role
       );
     }
-    return resolveRouteRedirect(
-      { view: 'kelas', showCalendar: params.get('calendar') === '1' || params.get('tab') === 'calendar' },
-      role
-    );
+    if (params.get('calendar') === '1' || params.get('tab') === 'calendar') {
+      return resolveRouteRedirect({ view: 'kelas', showCalendar: true }, role);
+    }
+    return resolveRouteRedirect({ view: 'kelas' }, role);
   }
   if (head === 'jadwal') {
     if (second) {
@@ -978,6 +979,7 @@ export function resolvePathDeepLink(
       rawTab === 'perlu_dinilai' ? 'perlu_dinilai' : rawTab === 'nilai' ? 'nilai' : 'semua';
     const assignmentId = params.get('assignmentId') ?? undefined;
     const submissionId = params.get('submissionId') ?? undefined;
+    const action = params.get('action') === 'create' ? 'create' : undefined;
     return resolveRouteRedirect(
       {
         view: 'tugas',
@@ -985,6 +987,7 @@ export function resolvePathDeepLink(
         ...(second ? { courseId: second } : {}),
         ...(assignmentId ? { assignmentId } : {}),
         ...(submissionId ? { submissionId } : {}),
+        ...(action ? { action } : {}),
       },
       role
     );
@@ -1047,12 +1050,19 @@ export function resolvePathDeepLink(
       : resolveRouteRedirect({ view: 'dukungan' }, role);
   }
   if (head === 'pengguna') {
+    const rawTab = params.get('tab');
+    const tab = rawTab === 'roster' ? 'roster' : rawTab === 'directory' ? 'directory' : undefined;
     return second
       ? resolveRouteRedirect({ view: 'admin_user', userId: second }, role)
-      : resolveRouteRedirect({ view: 'pengguna' }, role);
+      : resolveRouteRedirect(tab ? { view: 'pengguna', tab } : { view: 'pengguna' }, role);
   }
   if (head === 'academic-calendar' || head === 'academic_calendar' || head === 'kalender-akademik') {
-    return resolveRouteRedirect({ view: 'academic_calendar' }, role);
+    const rawTab = params.get('tab');
+    const tab = rawTab === 'events' ? 'events' : rawTab === 'terms' ? 'terms' : undefined;
+    return resolveRouteRedirect(
+      tab ? { view: 'academic_calendar', tab } : { view: 'academic_calendar' },
+      role
+    );
   }
   if (head === 'ai-providers' || head === 'ai_providers') {
     return resolveRouteRedirect({ view: 'ai_providers' }, role);
@@ -1079,7 +1089,8 @@ export function resolvePathDeepLink(
     return resolveRouteRedirect({ view: 'research' }, role);
   }
   if (head === 'wawasan') {
-    const tab = params.get('tab') === 'riset' ? 'riset' : 'analitik';
+    const rawTab = params.get('tab');
+    const tab = rawTab === 'riset' ? 'riset' : rawTab === 'latihan' ? 'latihan' : 'analitik';
     return resolveRouteRedirect({ view: 'wawasan', tab }, role);
   }
   if (head === 'ai' || head === 'ai_hub' || head === 'assistant' || head === 'asisten') {

@@ -26,7 +26,7 @@ test('dosen sidebar sections, mobile nav, header utilities, and user menu match 
       { label: null, items: ['Beranda'] },
       { label: 'Mengajar', items: ['Kelas', 'Jadwal', 'Tugas', 'Penilaian'] },
       { label: 'Sumber', items: ['Berkas', 'Asisten'] },
-      { label: 'Wawasan', items: ['Analitik', 'Research'] },
+      { label: 'Wawasan', items: ['Analitik'] },
     ]
   );
 
@@ -313,6 +313,44 @@ test('deep link path parser redirects legacy URLs and respects roles', () => {
   const aiLink = resolvePathDeepLink('/assistant', '', 'dosen');
   assert.equal(aiLink?.openAssistantPanel, true);
   assert.deepEqual(aiLink?.route, { view: 'beranda' });
+
+  // New tab/sub-tab/action deep links
+  assert.deepEqual(resolvePathDeepLink('/wawasan', '?tab=latihan', 'dosen')?.route, {
+    view: 'wawasan',
+    tab: 'latihan',
+  });
+  assert.deepEqual(
+    resolvePathDeepLink('/kelas/data-101/mahasiswa', '?sub=attendance', 'dosen')?.route,
+    {
+      view: 'course',
+      courseId: 'data-101',
+      tab: 'mahasiswa',
+      qaFocus: undefined,
+      rosterSubTab: 'attendance',
+    }
+  );
+  assert.deepEqual(
+    resolvePathDeepLink('/kelas/data-101/mahasiswa', '?sub=attendance', 'mahasiswa')?.route,
+    {
+      view: 'course',
+      courseId: 'data-101',
+      tab: 'materi',
+      qaFocus: undefined,
+    }
+  );
+  assert.deepEqual(resolvePathDeepLink('/tugas', '?action=create', 'dosen')?.route, {
+    view: 'tugas',
+    tab: 'semua',
+    action: 'create',
+  });
+  assert.deepEqual(resolvePathDeepLink('/admin/pengguna', '?tab=roster', 'admin')?.route, {
+    view: 'pengguna',
+    tab: 'roster',
+  });
+  assert.deepEqual(resolvePathDeepLink('/admin/academic-calendar', '?tab=events', 'admin')?.route, {
+    view: 'academic_calendar',
+    tab: 'events',
+  });
 });
 
 test('unavoidable academic terms have plain-Indonesian explanations without em dashes', () => {

@@ -474,7 +474,7 @@ const AppShell: React.FC = () => {
                 <ForbiddenState onBack={() => navigate({ view: 'beranda' })} />
               </div>
             ) : (
-              <CoursesDirectoryView initialShowCalendar={route.showCalendar} />
+              <CoursesDirectoryView />
             ))}
           {route.view === 'jadwal' &&
             (role === 'admin' ? (
@@ -508,6 +508,7 @@ const AppShell: React.FC = () => {
                 initialCourseId={route.courseId}
                 initialAssignmentId={route.assignmentId}
                 initialSubmissionId={route.submissionId}
+                initialAction={route.action}
               />
             ))}
           {route.view === 'penilaian' &&
@@ -567,7 +568,7 @@ const AppShell: React.FC = () => {
             ))}
           {route.view === 'pengguna' &&
             (role === 'admin' ? (
-              <AdminUsersView />
+              <AdminUsersView initialTab={route.tab} />
             ) : (
               <div className="max-w-3xl mx-auto px-5 sm:px-8 pt-6">
                 <ForbiddenState onBack={() => navigate({ view: 'beranda' })} />
@@ -583,7 +584,7 @@ const AppShell: React.FC = () => {
             ))}
           {route.view === 'academic_calendar' &&
             (role === 'admin' ? (
-              <AdminAcademicCalendarView />
+              <AdminAcademicCalendarView initialTab={route.tab} />
             ) : (
               <div className="max-w-3xl mx-auto px-5 sm:px-8 pt-6">
                 <ForbiddenState onBack={() => navigate({ view: 'beranda' })} />

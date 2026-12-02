@@ -72,4 +72,24 @@ test('graded_by_ai: survives a plain release, clears when the lecturer edits, st
   const [releasedRow] = rows.filter((r) => r.id === 'gba-sub-1');
   assert.equal(submissionsRepo.mapSubmissionRow(releasedRow!, true).gradedByAi, true);
   assert.equal(submissionsRepo.mapSubmissionRow({ ...unreleased!, gradedByAi: true }, true).gradedByAi, undefined);
+
+  // Future AI JSON imports set gradedByAi = true and record LARAS AI in grade history.
+  await gradesRepo.gradeSubmissionRecord({
+    submissionId: 'gba-sub-2',
+    score: 84,
+    feedback: 'Re-imported AI draft',
+    releaseNow: false,
+    releasedById: 'gba-lec',
+    releasedByName: 'GBA Lec',
+    gradedByAi: true,
+  });
+  assert.equal(await flag('gba-sub-2'), true, 'AI import sets gradedByAi = true');
+  const audits = await db
+    .select()
+    .from(schema.auditLogs)
+    .where(eq(schema.auditLogs.targetId, 'gba-sub-2'));
+  const latestImportAudit = audits.find((a) => a.action === 'Imported AI Draft Grade');
+  assert.ok(latestImportAudit, 'AI import writes Imported AI Draft Grade audit row');
+  assert.equal(latestImportAudit.actorName, 'LARAS AI');
+  assert.equal(latestImportAudit.actorRole, 'ai');
 });

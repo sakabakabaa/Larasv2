@@ -63,10 +63,23 @@ function directoryRowToAuthUser(row: AdminUserDirectoryRowDTO): AuthUser {
   };
 }
 
-export const AdminUsersView: React.FC = () => {
+interface AdminUsersViewProps {
+  initialTab?: 'directory' | 'roster';
+}
+
+export const AdminUsersView: React.FC<AdminUsersViewProps> = ({ initialTab = 'directory' }) => {
   const { role, navigate } = useLMS();
   const { t, formatDateTime, formatNumber } = useI18n();
-  const [tab, setTab] = useState<'directory' | 'roster'>('directory');
+  const [tab, setTab] = useState<'directory' | 'roster'>(initialTab);
+
+  useEffect(() => {
+    setTab(initialTab);
+  }, [initialTab]);
+
+  const handleTabChange = (next: 'directory' | 'roster') => {
+    setTab(next);
+    navigate({ view: 'pengguna', tab: next }, { replace: true });
+  };
   const [filters, dispatch] = useReducer(adminUsersFilterReducer, INITIAL_ADMIN_USERS_FILTERS);
   const [searchInput, setSearchInput] = useState('');
   const [courseInput, setCourseInput] = useState('');
@@ -198,7 +211,7 @@ export const AdminUsersView: React.FC = () => {
             type="button"
             role="tab"
             aria-selected={tab === 'directory'}
-            onClick={() => setTab('directory')}
+            onClick={() => handleTabChange('directory')}
             className={`relative px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
               tab === 'directory'
                 ? 'text-[var(--on-brand)]'
@@ -217,7 +230,7 @@ export const AdminUsersView: React.FC = () => {
             type="button"
             role="tab"
             aria-selected={tab === 'roster'}
-            onClick={() => setTab('roster')}
+            onClick={() => handleTabChange('roster')}
             className={`relative px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
               tab === 'roster'
                 ? 'text-[var(--on-brand)]'

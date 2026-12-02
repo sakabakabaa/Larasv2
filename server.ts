@@ -5294,11 +5294,12 @@ app.post('/api/submissions/:submissionId/grade', requireAuth, requireDosen, asyn
       return res.status(400).json({ error: 'Request body must be a JSON object.' });
     }
 
-    const { score, rubricScores, feedback, releaseNow } = req.body as {
+    const { score, rubricScores, feedback, releaseNow, gradedByAi } = req.body as {
       score?: unknown;
       rubricScores?: unknown;
       feedback?: unknown;
       releaseNow?: unknown;
+      gradedByAi?: unknown;
     };
     if (typeof score !== 'number' || !Number.isFinite(score)) {
       return res.status(400).json({ error: 'Numeric score is required.' });
@@ -5317,6 +5318,9 @@ app.post('/api/submissions/:submissionId/grade', requireAuth, requireDosen, asyn
     if (releaseNow !== undefined && typeof releaseNow !== 'boolean') {
       return res.status(400).json({ error: 'releaseNow must be a boolean.' });
     }
+    if (gradedByAi !== undefined && typeof gradedByAi !== 'boolean') {
+      return res.status(400).json({ error: 'gradedByAi must be a boolean.' });
+    }
 
     const result = await gradesRepo.gradeSubmissionRecord({
       submissionId,
@@ -5326,6 +5330,7 @@ app.post('/api/submissions/:submissionId/grade', requireAuth, requireDosen, asyn
       releaseNow: Boolean(releaseNow),
       releasedById: lecturer.id,
       releasedByName: lecturer.name,
+      gradedByAi: Boolean(gradedByAi),
     });
     if (!result) return res.status(404).json({ error: 'Submission not found.' });
 
@@ -6758,11 +6763,15 @@ app.post('/api/submissions/:submissionId/annotations', requireAuth, requireDosen
       return res.status(400).json({ error: 'Request body must be a JSON object.' });
     }
 
-    const { quote, comment, severity } = req.body as {
+    const { quote, comment, severity, fromAi } = req.body as {
       quote?: unknown;
       comment?: unknown;
       severity?: unknown;
+      fromAi?: unknown;
     };
+    if (fromAi !== undefined && typeof fromAi !== 'boolean') {
+      return res.status(400).json({ error: 'fromAi must be a boolean.' });
+    }
     const validated = validateAnnotationInput({
       quote,
       comment,
@@ -6778,7 +6787,7 @@ app.post('/api/submissions/:submissionId/annotations', requireAuth, requireDosen
       quote: validated.quote!,
       comment: validated.comment!,
       severity: validated.severity,
-      author: lecturer.name,
+      author: fromAi ? 'LARAS AI' : lecturer.name,
     });
     res.json({ submission });
   } catch (err) {
@@ -6822,6 +6831,7 @@ app.patch('/api/submissions/:submissionId/annotations/:annotationId', requireAut
       ...(validated.quote !== undefined ? { quote: validated.quote } : {}),
       ...(validated.comment !== undefined ? { comment: validated.comment } : {}),
       ...(validated.severity !== undefined ? { severity: validated.severity } : {}),
+      author: lecturer.name,
     });
     if (result === 'not_found') return res.status(404).json({ error: 'Annotation not found.' });
     if (!result) return res.status(404).json({ error: 'Submission not found.' });

@@ -123,6 +123,7 @@ export interface RoundView {
   feedback?: string;
   annotations: import('../types/lms').TextAnnotation[];
   graded: boolean;
+  gradedByAi?: boolean;
   released: boolean;
   isLatest: boolean;
   source?: SubmissionRevision['source'];
@@ -135,7 +136,17 @@ export interface RoundView {
 export function listRevisionRounds(
   sub: Pick<
     Submission,
-    'revisions' | 'textResponse' | 'attachmentText' | 'status' | 'score' | 'overrideScore' | 'feedback' | 'annotations' | 'released' | 'submittedAt'
+    | 'revisions'
+    | 'textResponse'
+    | 'attachmentText'
+    | 'status'
+    | 'score'
+    | 'overrideScore'
+    | 'feedback'
+    | 'annotations'
+    | 'released'
+    | 'gradedByAi'
+    | 'submittedAt'
   >
 ): RoundView[] {
   const revisions = sub.revisions ?? [];
@@ -151,6 +162,7 @@ export function listRevisionRounds(
         feedback: sub.feedback,
         annotations: sub.annotations ?? [],
         graded,
+        gradedByAi: Boolean(sub.gradedByAi),
         released: Boolean(sub.released),
         isLatest,
         source: rev.source,
@@ -165,6 +177,7 @@ export function listRevisionRounds(
       feedback: g?.feedback,
       annotations: g?.annotations ?? [],
       graded: Boolean(g) && (g?.overrideScore ?? g?.score) !== undefined,
+      gradedByAi: Boolean(g?.gradedByAi),
       released: Boolean(g?.released),
       isLatest,
       source: rev.source,

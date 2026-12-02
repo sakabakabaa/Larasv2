@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowLeft,
   BookOpen,
   Check,
   CheckCheck,
@@ -64,9 +65,9 @@ import {
 } from './motion';
 import {
   PanelToggle,
-  SegmentedControl,
   StatusPill,
   ToolbarPrimaryButton,
+  ToolbarSecondaryButton,
   ToolbarSelect,
   ToolbarTitle,
   useWorkspaceMinWidth,
@@ -150,7 +151,6 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
   initialAssignmentId,
   initialSubmissionId,
   allAssignmentsCount,
-  needsGradingCount,
   onSelectAllAssignments,
 }) => {
   const {
@@ -1720,7 +1720,11 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
                   row={row}
                   selected={selectedRow?.student.id === row.student.id}
                   showClass={showClassLabels}
-                  isAiImported={Boolean(row.submission && aiImportedIds.has(row.submission.id))}
+                  isAiImported={Boolean(
+                    row.submission &&
+                      row.submission.gradedByAi !== false &&
+                      aiImportedIds.has(row.submission.id)
+                  )}
                   onSelect={() =>
                     guardUnsaved(() => {
                       setSelectedStudentId(row.student.id);
@@ -1968,37 +1972,19 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
             }
             center={
               onSelectAllAssignments && !compactStudio ? (
-                <SegmentedControl<'semua' | 'perlu_dinilai'>
-                  ariaLabel={t('tugas.viewAria')}
-                  value="perlu_dinilai"
-                  onChange={(next) => {
-                    if (next === 'semua') {
-                      guardUnsaved(() => onSelectAllAssignments());
-                    }
-                  }}
-                  options={[
-                    {
-                      id: 'semua',
-                      label: t('tugas.tabAllShort'),
-                      badge:
-                        typeof allAssignmentsCount === 'number' ? (
-                          <span className="font-mono-tabular text-[10px] text-[var(--text-ink-3)]">
-                            {allAssignmentsCount}
-                          </span>
-                        ) : undefined,
-                    },
-                    {
-                      id: 'perlu_dinilai',
-                      label: t('tugas.group.needsGrading'),
-                      badge:
-                        typeof needsGradingCount === 'number' && needsGradingCount > 0 ? (
-                          <span className="px-1.5 py-0.2 rounded-full text-[10px] font-mono-tabular font-bold bg-[var(--brand-tint)] text-[var(--brand-text)]">
-                            {needsGradingCount}
-                          </span>
-                        ) : undefined,
-                    },
-                  ]}
-                />
+                <ToolbarSecondaryButton
+                  onClick={() => guardUnsaved(() => onSelectAllAssignments())}
+                  icon={<ArrowLeft className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />}
+                  badge={
+                    typeof allAssignmentsCount === 'number' ? (
+                      <span className="font-mono-tabular text-[10px] text-[var(--text-ink-3)]">
+                        {allAssignmentsCount}
+                      </span>
+                    ) : undefined
+                  }
+                >
+                  {t('tugas.backToAssignments')}
+                </ToolbarSecondaryButton>
               ) : undefined
             }
             trailing={
@@ -2679,7 +2665,9 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
                                                 {t(SEVERITY_LABEL_KEY[mark.severity])}
                                               </span>
                                               <span className="text-[10.5px] font-medium text-[var(--text-ink-3)]">
-                                                {mark.source === 'ai' ? t('markedScript.source.ai') : t('markedScript.source.lecturer')}
+                                                {mark.source === 'ai' || mark.authoredByAi
+                                                  ? t('markedScript.source.ai')
+                                                  : t('markedScript.source.lecturer')}
                                               </span>
                                               {mark.quote && (
                                                 <span className="font-mono text-[11px] text-[var(--brand-text)] truncate">

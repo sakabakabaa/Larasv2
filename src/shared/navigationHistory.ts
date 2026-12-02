@@ -67,13 +67,19 @@ export function routeToPath(route: ActiveRoute): string {
       return '/beranda';
 
     case 'kelas':
-      return route.showCalendar ? '/kelas?calendar=1' : '/kelas';
+      return '/kelas';
 
     case 'jadwal':
       return appendQuery('/jadwal', { courseId: route.courseId });
 
     case 'course': {
-      return `/kelas/${encodeURIComponent(route.courseId)}/${encodeURIComponent(route.tab)}`;
+      const base = `/kelas/${encodeURIComponent(route.courseId)}/${encodeURIComponent(route.tab)}`;
+      return appendQuery(base, {
+        sub:
+          route.tab === 'mahasiswa' && route.rosterSubTab && route.rosterSubTab !== 'roster'
+            ? route.rosterSubTab
+            : undefined,
+      });
     }
 
     case 'tugas': {
@@ -84,6 +90,7 @@ export function routeToPath(route: ActiveRoute): string {
         tab: route.tab && route.tab !== 'semua' ? route.tab : undefined,
         assignmentId: route.assignmentId,
         submissionId: route.submissionId,
+        action: route.action,
       });
     }
 
@@ -129,7 +136,9 @@ export function routeToPath(route: ActiveRoute): string {
     }
 
     case 'wawasan':
-      return route.tab === 'riset' ? '/wawasan?tab=riset' : '/wawasan';
+      return appendQuery('/wawasan', {
+        tab: route.tab && route.tab !== 'analitik' ? route.tab : undefined,
+      });
 
     case 'dukungan':
       return route.ticketRef
@@ -137,13 +146,17 @@ export function routeToPath(route: ActiveRoute): string {
         : '/admin/dukungan';
 
     case 'pengguna':
-      return '/admin/pengguna';
+      return appendQuery('/admin/pengguna', {
+        tab: route.tab && route.tab !== 'directory' ? route.tab : undefined,
+      });
 
     case 'admin_user':
       return `/admin/pengguna/${encodeURIComponent(route.userId)}`;
 
     case 'academic_calendar':
-      return '/admin/academic-calendar';
+      return appendQuery('/admin/academic-calendar', {
+        tab: route.tab && route.tab !== 'terms' ? route.tab : undefined,
+      });
 
     case 'ai_providers':
       return '/admin/ai-providers';
@@ -190,16 +203,17 @@ export function isSameRoute(a: ActiveRoute, b: ActiveRoute): boolean {
     case 'login':
       return (a.resetToken ?? undefined) === ((b as typeof a).resetToken ?? undefined);
     case 'beranda':
+    case 'kelas':
     case 'pemberitahuan':
-    case 'pengguna':
-    case 'academic_calendar':
     case 'ai_providers':
     case 'admin_courses':
     case 'help':
     case 'audit':
       return true;
-    case 'kelas':
-      return Boolean(a.showCalendar) === Boolean((b as typeof a).showCalendar);
+    case 'pengguna':
+      return (a.tab ?? 'directory') === ((b as typeof a).tab ?? 'directory');
+    case 'academic_calendar':
+      return (a.tab ?? 'terms') === ((b as typeof a).tab ?? 'terms');
     case 'jadwal':
       return (a.courseId ?? undefined) === ((b as typeof a).courseId ?? undefined);
     case 'course': {
@@ -207,7 +221,9 @@ export function isSameRoute(a: ActiveRoute, b: ActiveRoute): boolean {
       return (
         a.courseId === other.courseId &&
         a.tab === other.tab &&
-        Boolean(a.qaFocus) === Boolean(other.qaFocus)
+        Boolean(a.qaFocus) === Boolean(other.qaFocus) &&
+        (a.tab !== 'mahasiswa' ||
+          (a.rosterSubTab ?? 'roster') === (other.rosterSubTab ?? 'roster'))
       );
     }
     case 'tugas': {
@@ -216,7 +232,8 @@ export function isSameRoute(a: ActiveRoute, b: ActiveRoute): boolean {
         (a.tab ?? 'semua') === (other.tab ?? 'semua') &&
         (a.courseId ?? undefined) === (other.courseId ?? undefined) &&
         (a.assignmentId ?? undefined) === (other.assignmentId ?? undefined) &&
-        (a.submissionId ?? undefined) === (other.submissionId ?? undefined)
+        (a.submissionId ?? undefined) === (other.submissionId ?? undefined) &&
+        (a.action ?? undefined) === (other.action ?? undefined)
       );
     }
     case 'penilaian': {
@@ -282,7 +299,7 @@ export function isSameRoute(a: ActiveRoute, b: ActiveRoute): boolean {
  * Returns true when navigating from `prev` to `next` should replace the current
  * history entry instead of pushing a new one:
  * - Same route identity
- * - Tab switches within the SAME course (so one Back leaves the course)
+ * - Tab or sub-tab switches within the SAME course/workspace (so one Back leaves the view)
  */
 export function shouldReplace(
   prev: ActiveRoute | null | undefined,
@@ -293,12 +310,20 @@ export function shouldReplace(
   if (
     prev.view === 'course' &&
     next.view === 'course' &&
-    prev.courseId === next.courseId &&
-    prev.tab !== next.tab
+    prev.courseId === next.courseId
   ) {
     return true;
   }
   if (prev.view === 'penilaian' && next.view === 'penilaian') {
+    return true;
+  }
+  if (prev.view === 'wawasan' && next.view === 'wawasan') {
+    return true;
+  }
+  if (prev.view === 'pengguna' && next.view === 'pengguna') {
+    return true;
+  }
+  if (prev.view === 'academic_calendar' && next.view === 'academic_calendar') {
     return true;
   }
   return false;

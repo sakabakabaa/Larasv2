@@ -2,7 +2,6 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   Archive,
   BookOpen,
-  Calendar as CalendarIcon,
   CheckCircle2,
   Compass,
   LayoutGrid,
@@ -12,7 +11,6 @@ import {
   X,
 } from 'lucide-react';
 import { useLMS } from '../context/LMSContext';
-import { CalendarView } from './CalendarView';
 import {
   EmptyState,
   ErrorState,
@@ -65,9 +63,7 @@ type LecturerSortKey = 'next_class' | 'most_to_grade' | 'az';
 type LecturerLayoutMode = 'cards' | 'list';
 type StudentStatusTab = 'current' | 'past';
 
-export const CoursesDirectoryView: React.FC<{ initialShowCalendar?: boolean }> = ({
-  initialShowCalendar = false,
-}) => {
+export const CoursesDirectoryView: React.FC = () => {
   const {
     role,
     courses,
@@ -94,7 +90,6 @@ export const CoursesDirectoryView: React.FC<{ initialShowCalendar?: boolean }> =
   const { t, locale } = useI18n();
   const displayLocale: 'id' | 'en' = locale === 'en' ? 'en' : 'id';
 
-  const [showCalendar, setShowCalendar] = useState(initialShowCalendar);
   const [studentTab, setStudentTab] = useState<'mine' | 'browse'>('mine');
 
   // Component-state-only filters (never persisted)
@@ -120,10 +115,6 @@ export const CoursesDirectoryView: React.FC<{ initialShowCalendar?: boolean }> =
   const [scheduleLabel, setScheduleLabel] = useState('Mon, Wed · 09:00');
   const [room, setRoom] = useState('Hall 204');
   const [accentIdx, setAccentIdx] = useState(0);
-
-  useEffect(() => {
-    setShowCalendar(Boolean(initialShowCalendar));
-  }, [initialShowCalendar]);
 
   useEffect(() => {
     if (!archiveTarget) return;
@@ -551,43 +542,9 @@ export const CoursesDirectoryView: React.FC<{ initialShowCalendar?: boolean }> =
             </h1>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            {/* Existing Directory / Calendar switch */}
-            <div
-              role="group"
-              aria-label={t('coursesDir.viewMode')}
-              className="inline-flex items-center gap-1 p-1 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)]"
-            >
-              <button
-                type="button"
-                onClick={() => setShowCalendar(false)}
-                aria-pressed={!showCalendar}
-                className={`inline-flex items-center gap-1.5 min-h-[36px] sm:min-h-[30px] px-3 py-1 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
-                  !showCalendar
-                    ? 'bg-[var(--brand-action)] text-white'
-                    : 'text-[var(--text-ink-2)] hover:text-[var(--text-ink)]'
-                }`}
-              >
-                <LayoutGrid className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>{t('coursesDir.list')}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => navigate({ view: 'jadwal' })}
-                aria-pressed={showCalendar}
-                className={`inline-flex items-center gap-1.5 min-h-[36px] sm:min-h-[30px] px-3 py-1 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
-                  showCalendar
-                    ? 'bg-[var(--brand-action)] text-white'
-                    : 'text-[var(--text-ink-2)] hover:text-[var(--text-ink)]'
-                }`}
-              >
-                <CalendarIcon className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>{t('coursesDir.calendar')}</span>
-              </button>
-            </div>
-
-            {/* Lecturer Cards | List toggle (when not in Calendar view) */}
-            {role === 'dosen' && !showCalendar && (
+          {role === 'dosen' && (
+            <div className="flex flex-wrap items-center gap-2">
+              {/* Lecturer Cards | List toggle */}
               <div
                 role="group"
                 aria-label={t('coursesDir.layoutGroup')}
@@ -620,10 +577,8 @@ export const CoursesDirectoryView: React.FC<{ initialShowCalendar?: boolean }> =
                   <span>{t('coursesDir.layoutList')}</span>
                 </button>
               </div>
-            )}
 
-            {/* Existing Lecturer New course CTA */}
-            {role === 'dosen' && (
+              {/* Existing Lecturer New course CTA */}
               <button
                 type="button"
                 onClick={() => setCreateOpen(true)}
@@ -632,12 +587,12 @@ export const CoursesDirectoryView: React.FC<{ initialShowCalendar?: boolean }> =
                 <Plus className="w-4 h-4 shrink-0" aria-hidden="true" />
                 <span>{t('coursesDir.newCourse')}</span>
               </button>
-            )}
-          </div>
+            </div>
+          )}
         </div>
 
         {/* Student My courses | Browse courses switch */}
-        {role === 'mahasiswa' && !showCalendar && (
+        {role === 'mahasiswa' && (
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div
               role="group"
@@ -679,7 +634,7 @@ export const CoursesDirectoryView: React.FC<{ initialShowCalendar?: boolean }> =
       </header>
 
       {/* Main Content */}
-      {role === 'mahasiswa' && !showCalendar && studentTab === 'browse' ? (
+      {role === 'mahasiswa' && studentTab === 'browse' ? (
         <CourseCatalogPanel />
       ) : workspaceLoading && courses.length === 0 ? (
         <LogoLoader label={t('coursesDir.loading')} />
@@ -698,8 +653,6 @@ export const CoursesDirectoryView: React.FC<{ initialShowCalendar?: boolean }> =
             onRetry={refreshWorkspace}
           />
         )
-      ) : showCalendar ? (
-        <CalendarView embedded />
       ) : courses.length === 0 ? (
         <EmptyState
           title={t('coursesDir.emptyTitle')}

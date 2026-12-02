@@ -107,8 +107,16 @@ export const CourseRosterTab: React.FC<{
     initialSubTab ?? 'roster'
   );
   useEffect(() => {
-    if (initialSubTab) setSubTab(initialSubTab);
+    setSubTab(initialSubTab ?? 'roster');
   }, [initialSubTab]);
+
+  const handleSubTabChange = (next: 'roster' | 'attendance' | 'enrollment') => {
+    setSubTab(next);
+    navigate(
+      { view: 'course', courseId: course.id, tab: 'mahasiswa', rosterSubTab: next },
+      { replace: true }
+    );
+  };
   // Desktop (768px+) gets the attendance matrix; phones keep the per-student list below.
   const isDesktop = useIsDesktop();
   const {
@@ -433,7 +441,7 @@ export const CourseRosterTab: React.FC<{
         >
           <button
             type="button"
-            onClick={() => setSubTab('roster')}
+            onClick={() => handleSubTabChange('roster')}
             aria-pressed={subTab === 'roster'}
             className={`relative shrink-0 px-3 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-action)]/40 ${
               subTab === 'roster'
@@ -453,7 +461,7 @@ export const CourseRosterTab: React.FC<{
           </button>
           <button
             type="button"
-            onClick={() => setSubTab('attendance')}
+            onClick={() => handleSubTabChange('attendance')}
             aria-pressed={subTab === 'attendance'}
             className={`relative shrink-0 px-3 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-action)]/40 ${
               subTab === 'attendance'
@@ -473,7 +481,7 @@ export const CourseRosterTab: React.FC<{
           </button>
           <button
             type="button"
-            onClick={() => setSubTab('enrollment')}
+            onClick={() => handleSubTabChange('enrollment')}
             aria-pressed={subTab === 'enrollment'}
             className={`relative shrink-0 px-3 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-action)]/40 ${
               subTab === 'enrollment'

@@ -42,42 +42,45 @@ export const PenilaianAnalitikTab: React.FC<PenilaianAnalitikTabProps> = ({
   const maxGradeCount = Math.max(1, ...analytics.gradeDistribution.map((b) => b.count));
   const maxHistCount = Math.max(1, ...analytics.histogram.map((b) => b.count));
 
-  const formatMetric = (val: number | null) => (val !== null ? val.toFixed(1) : '-');
-
   return (
     <div className="space-y-5">
-      {/* 4 Summary Cards */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
-        <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4">
-          <span className="text-xs text-[var(--text-ink-3)] block">
-            {t('penilaian.analitik.avgClass')}
-          </span>
-          <p className="text-2xl font-bold font-mono tabular-nums text-[var(--text-ink)] mt-1">
-            {formatMetric(analytics.kpis.averagePct)}
-          </p>
-        </div>
-        <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4">
-          <span className="text-xs text-[var(--text-ink-3)] block">
-            {t('penilaian.analitik.highest')}
-          </span>
-          <p className="text-2xl font-bold font-mono tabular-nums text-[var(--semantic-success)] mt-1">
-            {formatMetric(analytics.kpis.highestPct)}
-          </p>
-        </div>
-        <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4">
-          <span className="text-xs text-[var(--text-ink-3)] block">
-            {t('penilaian.analitik.lowest')}
-          </span>
-          <p className="text-2xl font-bold font-mono tabular-nums text-[var(--semantic-warning)] mt-1">
-            {formatMetric(analytics.kpis.lowestPct)}
-          </p>
-        </div>
+      {/* 3 Analytics-Only Summary Cards (non-duplicate of workspace KPI strip) */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
         <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4">
           <span className="text-xs text-[var(--text-ink-3)] block">
             {t('penilaian.analitik.completionRate')}
           </span>
           <p className="text-2xl font-bold font-mono tabular-nums text-[var(--brand-text)] mt-1">
             {analytics.kpis.completionRatePct}%
+          </p>
+        </div>
+        <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4">
+          <span className="text-xs text-[var(--text-ink-3)] block">
+            {t('penilaian.analitik.passRate', { threshold: PASS_LINE_PCT })}
+          </span>
+          <div className="flex items-baseline gap-2 mt-1">
+            <p className="text-2xl font-bold font-mono tabular-nums text-[var(--semantic-success)]">
+              {analytics.scoredCount > 0
+                ? `${Math.round((analytics.passCount / analytics.scoredCount) * 100)}%`
+                : '-'}
+            </p>
+            <span className="text-xs font-mono tabular-nums text-[var(--text-ink-3)]">
+              {analytics.passCount}/{analytics.scoredCount}
+            </span>
+          </div>
+        </div>
+        <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4">
+          <span className="text-xs text-[var(--text-ink-3)] block">
+            {t('penilaian.analitik.needsAttentionTitle')}
+          </span>
+          <p
+            className={`text-2xl font-bold font-mono tabular-nums mt-1 ${
+              analytics.needsAttention.length > 0
+                ? 'text-[var(--semantic-warning)]'
+                : 'text-[var(--text-ink)]'
+            }`}
+          >
+            {analytics.needsAttention.length}
           </p>
         </div>
       </div>

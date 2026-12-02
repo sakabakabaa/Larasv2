@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   Calendar,
@@ -107,7 +107,13 @@ const EMPTY_EVENT_FORM: EventFormState = {
   note: '',
 };
 
-export const AdminAcademicCalendarView: React.FC = () => {
+interface AdminAcademicCalendarViewProps {
+  initialTab?: 'terms' | 'events';
+}
+
+export const AdminAcademicCalendarView: React.FC<AdminAcademicCalendarViewProps> = ({
+  initialTab = 'terms',
+}) => {
   const {
     role,
     navigate,
@@ -126,7 +132,16 @@ export const AdminAcademicCalendarView: React.FC = () => {
   } = useLMS();
   const { t } = useI18n();
 
-  const [tab, setTab] = useState<'terms' | 'events'>('terms');
+  const [tab, setTab] = useState<'terms' | 'events'>(initialTab);
+
+  useEffect(() => {
+    setTab(initialTab);
+  }, [initialTab]);
+
+  const handleTabChange = (next: 'terms' | 'events') => {
+    setTab(next);
+    navigate({ view: 'academic_calendar', tab: next }, { replace: true });
+  };
 
   // Event filters
   const [filterTermId, setFilterTermId] = useState<string>('all');
@@ -423,7 +438,7 @@ export const AdminAcademicCalendarView: React.FC = () => {
         setImportPreview(res.data);
       } else {
         setImportModalOpen(false);
-        setTab('events');
+        handleTabChange('events');
       }
     } finally {
       setImportBusy(false);
@@ -528,7 +543,7 @@ export const AdminAcademicCalendarView: React.FC = () => {
             <button
               key={item.id}
               type="button"
-              onClick={() => setTab(item.id)}
+              onClick={() => handleTabChange(item.id)}
               className={`relative px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-colors inline-flex items-center gap-2 ${
                 active ? 'text-[var(--brand-text)]' : 'text-[var(--text-ink-2)] hover:text-[var(--text-ink)]'
               }`}

@@ -53,15 +53,7 @@ export const BreadcrumbBar: React.FC = () => {
 
     switch (route.view) {
       case 'kelas':
-        if (route.showCalendar) {
-          list.push({
-            label: t('nav.item.kelas'),
-            onClick: () => navigate({ view: 'kelas' }),
-          });
-          list.push({ label: t('breadcrumb.calendar') });
-        } else {
-          list.push({ label: t('nav.item.kelas') });
-        }
+        list.push({ label: t('nav.item.kelas') });
         break;
 
       case 'tugas': {

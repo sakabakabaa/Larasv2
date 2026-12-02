@@ -554,7 +554,9 @@ export const MarkedAnswerScript: React.FC<MarkedAnswerScriptProps> = ({
                   {t(SEVERITY_LABEL_KEY[activeMark.severity])}
                 </span>
                 <span className="text-[11px] font-medium text-[var(--text-ink-3)]">
-                  {activeMark.source === 'ai' ? t('markedScript.source.ai') : t('markedScript.source.lecturer')}
+                  {activeMark.source === 'ai' || activeMark.authoredByAi
+                    ? t('markedScript.source.ai')
+                    : t('markedScript.source.lecturer')}
                 </span>
                 {activeMark.source === 'ai' && (
                   <span

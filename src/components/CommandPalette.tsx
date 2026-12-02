@@ -122,7 +122,7 @@ export const CommandPalette: React.FC = () => {
             label: `${c.code} · ${c.title}`,
             meta: `${c.semester} · ${c.scheduleLabel}`,
             kind: 'course',
-            onSelect: () => navigate({ view: 'course', courseId: c.id, tab: 'ringkasan' }),
+            onSelect: () => navigate({ view: 'course', courseId: c.id, tab: 'materi' }),
           });
         }
       }

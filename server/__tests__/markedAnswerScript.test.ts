@@ -6,6 +6,7 @@ import {
   computeScoreStats,
   countWords,
   formatCorrectionComment,
+  isAiAnnotationAuthor,
   mergeAiFeedback,
   parseCorrectionComment,
   sliceSegmentsByLines,
@@ -218,4 +219,38 @@ test('buildScriptMarks falls back to legacy aiDraft.annotations and parseCorrect
   const parsed = parseCorrectionComment(formatted);
   assert.equal(parsed.correction, 'einen Kaffee');
   assert.equal(parsed.explanation, 'Akkusativ maskulin.');
+});
+
+test('buildScriptMarks marks persisted LARAS AI annotations as authoredByAi while keeping edit routing intact', () => {
+  assert.equal(isAiAnnotationAuthor('LARAS AI'), true);
+  assert.equal(isAiAnnotationAuthor('  laras ai  '), true);
+  assert.equal(isAiAnnotationAuthor('AI'), true);
+  assert.equal(isAiAnnotationAuthor('Aisyah Putri'), false);
+  assert.equal(isAiAnnotationAuthor('Novia Anjani Dewi'), false);
+
+  const marks = buildScriptMarks({
+    annotations: [
+      {
+        id: 'ann-ai',
+        quote: 'Ich wohne in Bandung.',
+        comment: 'Struktur tepat.',
+        severity: 'positive',
+        author: 'LARAS AI',
+        createdAt: '2026-11-25T09:18:00Z',
+      },
+      {
+        id: 'ann-lec',
+        quote: 'Bandung',
+        comment: 'Catatan dosen.',
+        severity: 'minor',
+        author: 'Aisyah Putri',
+        createdAt: '2026-11-25T09:20:00Z',
+      },
+    ],
+  });
+
+  assert.equal(marks[0].source, 'lecturer');
+  assert.equal(marks[0].authoredByAi, true);
+  assert.equal(marks[1].source, 'lecturer');
+  assert.equal(marks[1].authoredByAi, false);
 });

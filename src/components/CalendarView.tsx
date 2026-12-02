@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
-  ArrowUpRight,
   ChevronLeft,
   ChevronRight,
   Plus,
@@ -67,12 +66,10 @@ import { CalendarInspector } from './calendar/CalendarInspector';
 import { CalendarEventModal } from './calendar/CalendarEventModal';
 
 interface CalendarViewProps {
-  embedded?: boolean;
   filterCourseId?: string;
 }
 
 export const CalendarView: React.FC<CalendarViewProps> = ({
-  embedded = false,
   filterCourseId,
 }) => {
   const {
@@ -98,9 +95,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
   const { t, locale: lang } = useI18n();
 
   const todayIso = useMemo(() => api.schedule.getTodayIso(), []);
-  const layoutScope = embedded
-    ? `cal-emb-${filterCourseId || 'all'}`
-    : 'cal-full';
+  const layoutScope = 'cal-full';
 
   // Responsive initial view: iOS split Month on narrow mobile, Week on desktop
   const [viewMode, setViewMode] = useState<CalendarViewMode>(() => {
@@ -122,11 +117,11 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
 
   // Unified collapsible panels (desktop inline persisted + mobile drawer/sheet)
   const leftPanel = useWorkspacePanelState({
-    storageKey: embedded ? undefined : 'larasv2:ws:calendar:left',
-    defaultOpen: !embedded,
+    storageKey: 'larasv2:ws:calendar:left',
+    defaultOpen: true,
   });
   const rightPanel = useWorkspacePanelState({
-    storageKey: embedded ? undefined : 'larasv2:ws:calendar:right',
+    storageKey: 'larasv2:ws:calendar:right',
     defaultOpen: false,
   });
 
@@ -141,7 +136,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
     filterCourseId ? new Set([filterCourseId]) : new Set()
   );
 
-  // Sync locked course filter when embedded prop changes
+  // Sync locked course filter when filterCourseId prop changes
   useEffect(() => {
     if (filterCourseId) {
       setSelectedCourseIds(new Set([filterCourseId]));
@@ -222,7 +217,6 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
         academicEvents: scopedAcademicEvents,
         rangeStartIso,
         rangeEndIso,
-        filterCourseId: embedded ? filterCourseId : undefined,
         courseSectionsByCourse: role === 'dosen' ? courseSectionsByCourse : undefined,
         studentSectionByCourse: role === 'mahasiswa' ? ownSectionByCourse : undefined,
       }),
@@ -235,8 +229,6 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
       scopedAcademicEvents,
       rangeStartIso,
       rangeEndIso,
-      embedded,
-      filterCourseId,
       role,
       courseSectionsByCourse,
       ownSectionByCourse,
@@ -493,7 +485,6 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
 
   // Keyboard shortcuts (T, ArrowLeft, ArrowRight, N, Escape)
   useEffect(() => {
-    if (embedded) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (modalOpen) return;
       const target = e.target as HTMLElement | null;
@@ -524,7 +515,6 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
-    embedded,
     modalOpen,
     handleJumpToday,
     handleShiftRange,
@@ -678,9 +668,8 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
     </WorkspacePanel>
   );
 
-  const shellHeightClass = embedded
-    ? 'min-h-[580px] lg:h-[680px]'
-    : 'min-h-[calc(100vh-4rem-var(--impersonation-bar-h))] lg:h-[calc(100vh-4rem-var(--impersonation-bar-h))]';
+  const shellHeightClass =
+    'min-h-[calc(100vh-4rem-var(--impersonation-bar-h))] lg:h-[calc(100vh-4rem-var(--impersonation-bar-h))]';
 
   if (workspaceLoading && courses.length === 0) {
     return <LogoLoader label={t('states.loading.calendar')} />;
@@ -689,8 +678,8 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
   return (
     <>
       <WorkspaceShell
-        workspaceId={embedded ? 'calendar-embedded' : 'calendar'}
-        variant={embedded ? 'framed' : 'flush'}
+        workspaceId="calendar"
+        variant="flush"
         className={shellHeightClass}
         closePanelLabel={t('workspace.closePanel')}
         toolbar={
@@ -785,30 +774,13 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
             }
             trailing={
               <>
-                {!embedded && (
-                  <ToolbarSearchInput
-                    value={searchQuery}
-                    onChange={setSearchQuery}
-                    placeholder={t('calendar.searchPlaceholder')}
-                    clearLabel={t('calendar.clearSearch')}
-                    className="hidden md:block w-[144px] xl:w-[196px]"
-                  />
-                )}
-
-                {embedded && (
-                  <ToolbarSecondaryButton
-                    onClick={() =>
-                      navigate({
-                        view: 'jadwal',
-                        courseId: filterCourseId,
-                      })
-                    }
-                    className="hidden sm:inline-flex"
-                  >
-                    <span>{t('calendar.openFullPage')}</span>
-                    <ArrowUpRight className="w-3.5 h-3.5 shrink-0" />
-                  </ToolbarSecondaryButton>
-                )}
+                <ToolbarSearchInput
+                  value={searchQuery}
+                  onChange={setSearchQuery}
+                  placeholder={t('calendar.searchPlaceholder')}
+                  clearLabel={t('calendar.clearSearch')}
+                  className="hidden md:block w-[144px] xl:w-[196px]"
+                />
 
                 <ToolbarPrimaryButton
                   onClick={() => handleOpenCreateModal(selectedDateIso)}

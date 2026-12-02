@@ -4,13 +4,14 @@ import type { AssignmentParticipantRow } from '../../shared/gradingRules';
 import { hasPendingAiSuggestion } from '../../shared/batchPreGrading';
 import { getOpenRevisionRequest } from '../../shared/submissionRevisions';
 
-type RowState = 'notSubmitted' | 'published' | 'draft' | 'aiSuggested' | 'needsReview' | 'needsGrading';
+type RowState = 'notSubmitted' | 'published' | 'draft' | 'aiDraft' | 'aiSuggested' | 'needsReview' | 'needsGrading';
 
 /** One dot color per state; the text beside it always names the state. */
 const DOT_CLASS: Record<RowState, string> = {
   notSubmitted: '',
   published: 'bg-[var(--semantic-success)]',
   draft: 'bg-[var(--text-ink-3)]',
+  aiDraft: 'bg-[var(--brand-action)]',
   aiSuggested: 'bg-[var(--brand-action)]',
   needsReview: 'bg-[var(--semantic-warning)]',
   needsGrading: 'bg-[var(--semantic-warning)]',
@@ -48,7 +49,7 @@ export const ParticipantRailRow: React.FC<ParticipantRailRowProps> = ({
   let state: RowState;
   if (isMissing) state = 'notSubmitted';
   else if (sub.released) state = 'published';
-  else if (sub.status === 'graded') state = 'draft';
+  else if (sub.status === 'graded') state = sub.gradedByAi ? 'aiDraft' : 'draft';
   else if (hasBatchSuggestion) state = hasBatchFlags ? 'needsReview' : 'aiSuggested';
   else state = 'needsGrading';
 
@@ -56,6 +57,7 @@ export const ParticipantRailRow: React.FC<ParticipantRailRowProps> = ({
     notSubmitted: t('gradingQueue.filter.notSubmitted'),
     published: t('gradingInspector.status.published'),
     draft: t('gradingInspector.status.draft'),
+    aiDraft: t('gradingInspector.status.aiDraft'),
     aiSuggested: t('batchPreGrade.badgeAiSuggested'),
     needsReview: t('batchPreGrade.badgeNeedsReview'),
     needsGrading: t('tugas.group.needsGrading'),
@@ -63,6 +65,7 @@ export const ParticipantRailRow: React.FC<ParticipantRailRowProps> = ({
 
   // Rare extras are folded into the status line as plain text, not extra badges.
   const extras: string[] = [];
+  if (state === 'published' && sub?.gradedByAi) extras.push(t('markedScript.source.ai'));
   if (row.isLate) extras.push(t('gradingQueue.filter.late'));
   if (sub && getOpenRevisionRequest(sub)) extras.push(t('revision.queue.requested'));
   else if (sub && sub.revisions.length > 1 && state === 'needsGrading') {
@@ -88,7 +91,7 @@ export const ParticipantRailRow: React.FC<ParticipantRailRowProps> = ({
   let scoreNode: React.ReactNode = null;
   if (isMissing) {
     scoreNode = <span className="text-[var(--text-ink-3)]/60">{'–'}</span>;
-  } else if (state === 'published' || state === 'draft') {
+  } else if (state === 'published' || state === 'draft' || state === 'aiDraft') {
     scoreNode = <span className="text-[var(--text-ink)]">{row.effectiveScore}</span>;
   } else if (typeof aiScore === 'number') {
     scoreNode = (

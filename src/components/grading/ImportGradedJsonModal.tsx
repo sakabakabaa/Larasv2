@@ -574,6 +574,7 @@ export const ImportGradedJsonModal: React.FC<ImportGradedJsonModalProps> = ({
                   Object.keys(res.rubricScores).length > 0 ? res.rubricScores : undefined,
                 feedback: finalFeedback,
                 releaseNow: false,
+                gradedByAi: true,
               },
               generateRequestId()
             );
@@ -601,6 +602,7 @@ export const ImportGradedJsonModal: React.FC<ImportGradedJsonModalProps> = ({
                   quote: ann.quote!,
                   comment: ann.comment,
                   severity: ann.severity,
+                  fromAi: true,
                 },
                 generateRequestId()
               );

@@ -23,11 +23,13 @@ import type {
   Assignment,
   Course,
   GradebookColumnKind,
+  GradeReleaseAction,
 } from '../../types/lms';
 import { useLMS } from '../../context/LMSContext';
 import { getApi } from '../../data/api';
 import { getActiveMockMode } from '../../data/api/config';
-import { useI18n, useT } from '../../i18n';
+import { useI18n, useT, type TKey } from '../../i18n';
+import { formatIsoTimestamp } from '../../utils/formatters';
 import { LogoLoader } from '../states';
 import {
   buildCourseGradebook,
@@ -85,6 +87,13 @@ import {
 import { StudentDetailDrawer } from './StudentDetailDrawer';
 import { Select } from '../ui/controls';
 
+const RELEASE_ACTION_KEY: Record<GradeReleaseAction, TKey> = {
+  publish: 'courseGrades.release.publish',
+  republish: 'courseGrades.release.republish',
+  unrelease: 'courseGrades.release.unrelease',
+  post_release_edit: 'courseGrades.release.postReleaseEdit',
+};
+
 export interface PenilaianWorkspaceProps {
   /** When set (Course > Nilai tab), locks to this course without the standalone course picker. */
   embeddedCourseId?: string;
@@ -127,6 +136,7 @@ export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
     attendance,
     gradebookColumns,
     gradebookEntries,
+    releaseHistory,
     isOffline,
     navigate,
     pushToast,
@@ -179,6 +189,11 @@ export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
     if (mockMode === 'empty') return null;
     return courses.find((c) => c.id === selectedCourseId) ?? courses[0] ?? null;
   }, [courses, selectedCourseId, mockMode]);
+
+  const courseHistory = useMemo(
+    () => (activeCourse ? releaseHistory.filter((h) => h.courseId === activeCourse.id) : []),
+    [releaseHistory, activeCourse]
+  );
 
   const lecturerId = authUser?.id ?? 'lecturer';
   const [activeTab, setActiveTab] = useState<PenilaianTab>(initialTab);
@@ -1904,6 +1919,57 @@ export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
           overridesByStudentId={overridesByStudentId}
           onSelectStudent={(row) => setDrawerStudentId(row.student.id)}
         />
+      )}
+
+      {/* Release History */}
+      {!effectiveExpanded && (
+        <section className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl p-5 space-y-3">
+          <h3 className="text-sm font-semibold text-[var(--text-ink)] flex items-center gap-2">
+            <History className="w-4 h-4 text-[var(--text-ink-3)]" />
+            {t('courseGrades.historyTitle')}
+          </h3>
+          {courseHistory.length === 0 ? (
+            <p className="text-xs text-[var(--text-ink-3)]">{t('courseGrades.historyEmpty')}</p>
+          ) : (
+            <div className="divide-y divide-[var(--border-subtle)]">
+              {courseHistory.map((h) => {
+                const actionCls =
+                  h.action === 'unrelease'
+                    ? 'text-[var(--semantic-danger)]'
+                    : h.action === 'post_release_edit'
+                    ? 'text-[var(--semantic-warning)]'
+                    : h.action === 'republish'
+                    ? 'text-[var(--brand-text)]'
+                    : 'text-[var(--semantic-success)]';
+                return (
+                  <div
+                    key={h.id}
+                    className="py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className={`font-semibold uppercase text-[10px] tracking-wider ${actionCls}`}>
+                          {t(RELEASE_ACTION_KEY[h.action ?? 'publish'])}
+                        </span>
+                        <span className="text-[var(--border-strong)]" aria-hidden="true">·</span>
+                        <p className="text-[var(--text-ink-2)]">
+                          <strong>{h.assignmentTitle}</strong> ·{' '}
+                          {t('courseGrades.releasedBy', { count: h.count, by: h.releasedBy })}
+                        </p>
+                      </div>
+                      {h.details && (
+                        <p className="text-[11px] text-[var(--text-ink-3)] mt-0.5">{h.details}</p>
+                      )}
+                    </div>
+                    <span className="text-[var(--text-ink-3)] font-mono tabular-nums whitespace-nowrap">
+                      {formatIsoTimestamp(h.releasedAt)}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </section>
       )}
 
       {/* ========================================== */}

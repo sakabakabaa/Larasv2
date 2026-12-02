@@ -1051,7 +1051,7 @@ export const FloatingChatWidget: React.FC = () => {
           void handleToggleReaction(threadId, messageId, emoji)
         }
         onOpenLightbox={(att) => setLightboxImage(att)}
-        onOpenCourse={(courseId) => navigate({ view: 'course', courseId, tab: 'ringkasan' })}
+        onOpenCourse={(courseId) => navigate({ view: 'course', courseId, tab: 'materi' })}
         onToastError={(msg) => pushToast(msg, 'error')}
       />
 
@@ -1169,7 +1169,7 @@ export const FloatingChatWidget: React.FC = () => {
                     onOpenCourse={(courseId) => {
                       setMobileThreadId(null);
                       setChatOpen(false);
-                      navigate({ view: 'course', courseId, tab: 'ringkasan' });
+                      navigate({ view: 'course', courseId, tab: 'materi' });
                     }}
                     onToastError={(msg) => pushToast(msg, 'error')}
                   />

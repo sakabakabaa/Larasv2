@@ -52,8 +52,12 @@ test('routeToPath round-trips every ActiveRoute view for matching roles', () => 
   assertRoundTrip({ view: 'beranda' }, 'admin', 'beranda admin');
   assertRoundTrip({ view: 'help' }, 'dosen', 'help');
   assertRoundTrip({ view: 'kelas' }, 'dosen', 'kelas');
-  assertRoundTrip({ view: 'kelas', showCalendar: false }, 'mahasiswa', 'kelas showCalendar=false');
-  assertRoundTrip({ view: 'kelas', showCalendar: true }, 'dosen', 'kelas showCalendar=true -> jadwal');
+  assertRoundTrip({ view: 'kelas' }, 'mahasiswa', 'kelas mahasiswa');
+  assert.deepEqual(
+    resolveRouteRedirect({ view: 'kelas', showCalendar: true }, 'dosen').route,
+    { view: 'jadwal' }
+  );
+  assert.deepEqual(parseRoutePath('/kelas?calendar=1', 'dosen')?.route, { view: 'jadwal' });
 
   // Jadwal
   assertRoundTrip({ view: 'jadwal' }, 'dosen', 'jadwal');
@@ -73,6 +77,16 @@ test('routeToPath round-trips every ActiveRoute view for matching roles', () => 
     assertRoundTrip({ view: 'course', courseId: 'crs-german-1', tab }, 'dosen', `course tab=${tab}`);
   }
   assertRoundTrip(
+    { view: 'course', courseId: 'crs-german-1', tab: 'mahasiswa', rosterSubTab: 'attendance' },
+    'dosen',
+    'course mahasiswa rosterSubTab=attendance'
+  );
+  assertRoundTrip(
+    { view: 'course', courseId: 'crs-german-1', tab: 'mahasiswa', rosterSubTab: 'enrollment' },
+    'dosen',
+    'course mahasiswa rosterSubTab=enrollment'
+  );
+  assertRoundTrip(
     { view: 'lesson', courseId: 'crs-german-1', lessonId: 'les-42' },
     'mahasiswa',
     'dedicated lesson page'
@@ -90,6 +104,7 @@ test('routeToPath round-trips every ActiveRoute view for matching roles', () => 
 
   // Tugas view with tabs and filters
   assertRoundTrip({ view: 'tugas' }, 'dosen', 'tugas default');
+  assertRoundTrip({ view: 'tugas', action: 'create' }, 'dosen', 'tugas action=create');
   assertRoundTrip({ view: 'tugas', tab: 'semua' }, 'mahasiswa', 'tugas semua');
   assertRoundTrip({ view: 'tugas', tab: 'perlu_dinilai' }, 'dosen', 'tugas perlu_dinilai');
   assertRoundTrip({ view: 'tugas', tab: 'nilai', courseId: 'crs-1' }, 'mahasiswa', 'tugas nilai + courseId');
@@ -171,6 +186,7 @@ test('routeToPath round-trips every ActiveRoute view for matching roles', () => 
   // Wawasan
   assertRoundTrip({ view: 'wawasan' }, 'dosen', 'wawasan default');
   assertRoundTrip({ view: 'wawasan', tab: 'analitik' }, 'dosen', 'wawasan analitik');
+  assertRoundTrip({ view: 'wawasan', tab: 'latihan' }, 'dosen', 'wawasan latihan');
   assertRoundTrip({ view: 'wawasan', tab: 'riset' }, 'dosen', 'wawasan riset');
 
   // Settings sections
@@ -184,7 +200,10 @@ test('routeToPath round-trips every ActiveRoute view for matching roles', () => 
   assertRoundTrip({ view: 'dukungan' }, 'admin', 'dukungan');
   assertRoundTrip({ view: 'dukungan', ticketRef: 'TIK-204' }, 'admin', 'dukungan ticketRef');
   assertRoundTrip({ view: 'pengguna' }, 'admin', 'pengguna');
+  assertRoundTrip({ view: 'pengguna', tab: 'roster' }, 'admin', 'pengguna roster');
   assertRoundTrip({ view: 'admin_user', userId: 'usr-maya' }, 'admin', 'admin_user');
+  assertRoundTrip({ view: 'academic_calendar' }, 'admin', 'academic_calendar default');
+  assertRoundTrip({ view: 'academic_calendar', tab: 'events' }, 'admin', 'academic_calendar events');
   assertRoundTrip({ view: 'ai_providers' }, 'admin', 'ai_providers');
   assertRoundTrip({ view: 'galat' }, 'admin', 'galat');
   assertRoundTrip({ view: 'galat', errorId: 'err-42' }, 'admin', 'galat errorId');
@@ -214,7 +233,7 @@ test('admin hash deep links remain supported alongside path URLs', () => {
 });
 
 test('shouldReplace distinguishes same-course tab switches and identical routes from forward pushes', () => {
-  // Tab switch within the SAME course -> replace
+  // Tab and sub-tab switches within the SAME course/workspace -> replace
   assert.equal(
     shouldReplace(
       { view: 'course', courseId: 'crs-1', tab: 'materi' },
@@ -226,6 +245,32 @@ test('shouldReplace distinguishes same-course tab switches and identical routes 
     shouldReplace(
       { view: 'course', courseId: 'crs-1', tab: 'tugas' },
       { view: 'course', courseId: 'crs-1', tab: 'nilai' }
+    ),
+    true
+  );
+  assert.equal(
+    shouldReplace(
+      { view: 'course', courseId: 'crs-1', tab: 'mahasiswa', rosterSubTab: 'roster' },
+      { view: 'course', courseId: 'crs-1', tab: 'mahasiswa', rosterSubTab: 'attendance' }
+    ),
+    true
+  );
+  assert.equal(
+    shouldReplace({ view: 'wawasan', tab: 'analitik' }, { view: 'wawasan', tab: 'riset' }),
+    true
+  );
+  assert.equal(
+    shouldReplace({ view: 'wawasan', tab: 'analitik' }, { view: 'wawasan', tab: 'latihan' }),
+    true
+  );
+  assert.equal(
+    shouldReplace({ view: 'pengguna', tab: 'directory' }, { view: 'pengguna', tab: 'roster' }),
+    true
+  );
+  assert.equal(
+    shouldReplace(
+      { view: 'academic_calendar', tab: 'terms' },
+      { view: 'academic_calendar', tab: 'events' }
     ),
     true
   );
@@ -241,7 +286,6 @@ test('shouldReplace distinguishes same-course tab switches and identical routes 
 
   // Same route identity (including default-equivalent optional fields) -> replace
   assert.equal(shouldReplace({ view: 'kelas' }, { view: 'kelas' }), true);
-  assert.equal(shouldReplace({ view: 'kelas' }, { view: 'kelas', showCalendar: false }), true);
   assert.equal(shouldReplace({ view: 'tugas' }, { view: 'tugas', tab: 'semua' }), true);
   assert.equal(shouldReplace({ view: 'wawasan' }, { view: 'wawasan', tab: 'analitik' }), true);
   assert.equal(shouldReplace({ view: 'settings' }, { view: 'settings', section: 'profile' }), true);
@@ -256,10 +300,6 @@ test('shouldReplace distinguishes same-course tab switches and identical routes 
   );
   assert.equal(
     shouldReplace({ view: 'kelas' }, { view: 'course', courseId: 'crs-1', tab: 'materi' }),
-    false
-  );
-  assert.equal(
-    shouldReplace({ view: 'wawasan', tab: 'analitik' }, { view: 'wawasan', tab: 'riset' }),
     false
   );
 });

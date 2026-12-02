@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import type { AnnotationSeverity } from '../../types/lms';
 import { segmentTextWithAnnotations, type RoundView } from '../../shared/submissionRevisions';
+import { isAiAnnotationAuthor } from '../../shared/markedScript';
 import { useT } from '../../i18n';
 
 const SEVERITY_CLASS: Record<AnnotationSeverity | 'none', string> = {
@@ -24,6 +25,10 @@ export const RevisionRoundCard: React.FC<{
   const [open, setOpen] = useState(defaultOpen);
   const segments = segmentTextWithAnnotations(round.text, round.annotations);
   const date = round.submittedAt ? new Date(round.submittedAt).toLocaleDateString() : '';
+  const isAiRound = Boolean(
+    round.gradedByAi ||
+      (round.annotations.length > 0 && round.annotations.every((a) => isAiAnnotationAuthor(a.author)))
+  );
 
   return (
     <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]">
@@ -45,6 +50,11 @@ export const RevisionRoundCard: React.FC<{
         {isFinal && (
           <span className="px-1.5 py-0.5 rounded-md bg-[var(--semantic-success-tint)] text-[var(--semantic-success)] text-[10px] font-semibold">
             {provisional ? t('revision.round.provisional') : t('revision.round.final')}
+          </span>
+        )}
+        {showScore && round.graded && isAiRound && (
+          <span className="px-1.5 py-0.5 rounded-md bg-[var(--brand-tint)] text-[var(--brand-text)] text-[10px] font-semibold">
+            {t('markedScript.source.ai')}
           </span>
         )}
         <span className="ml-auto text-sm font-bold tabular-nums text-[var(--text-ink)]">
@@ -79,13 +89,23 @@ export const RevisionRoundCard: React.FC<{
             )}
           </p>
           {round.feedback ? (
-            <p className="text-xs text-[var(--text-ink-2)] whitespace-pre-wrap">{round.feedback}</p>
+            <div className="space-y-1">
+              <p className="text-[11px] font-semibold text-[var(--text-ink-3)]">
+                {t(isAiRound ? 'assignmentDetail.aiFeedback' : 'assignmentDetail.lecturerFeedback')}
+              </p>
+              <p className="text-xs text-[var(--text-ink-2)] whitespace-pre-wrap">{round.feedback}</p>
+            </div>
           ) : null}
           {round.annotations.length > 0 && (
             <ul className="space-y-1.5">
               {round.annotations.map((a) => (
                 <li key={a.id} className="text-xs text-[var(--text-ink-2)]">
                   <span className="font-mono text-[11px] text-[var(--text-ink-3)]">“{a.quote}”</span>
+                  {a.author && (
+                    <span className="ml-1.5 text-[10.5px] text-[var(--text-ink-3)]">
+                      · {isAiAnnotationAuthor(a.author) ? t('markedScript.source.ai') : a.author}
+                    </span>
+                  )}
                   <br />
                   {a.comment}
                 </li>

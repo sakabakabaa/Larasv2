@@ -391,6 +391,7 @@ export interface RevisionGrade {
   feedback?: string;
   annotations: TextAnnotation[];
   gradedAt?: string;
+  gradedByAi?: boolean;
   released: boolean;
   releasedAt?: string;
 }

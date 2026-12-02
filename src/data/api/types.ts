@@ -1790,6 +1790,7 @@ export interface GradingApi {
       rubricScores?: Record<string, number>;
       feedback: string;
       releaseNow: boolean;
+      gradedByAi?: boolean;
     },
     requestId: string
   ): Promise<Result<{ submission: Submission; releaseRecord?: GradeReleaseRecord }>>;
@@ -1849,7 +1850,7 @@ export interface GradingApi {
   ): Promise<Result<{ signedUrl?: string; expiresAt?: string; inlineContent?: string; fileName: string }>>;
   addAnnotation(
     submissionId: string,
-    payload: { quote: string; comment: string; severity?: AnnotationSeverity },
+    payload: { quote: string; comment: string; severity?: AnnotationSeverity; fromAi?: boolean },
     requestId: string
   ): Promise<Result<{ submission: Submission }>>;
   updateAnnotation(

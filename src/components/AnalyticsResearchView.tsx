@@ -7,8 +7,23 @@ import { ForbiddenState, LogoLoader } from './states';
 import { useT } from '../i18n';
 import { Select } from './ui/controls';
 
+type WawasanRouteTab = 'analitik' | 'latihan' | 'riset';
+type AnalyticsInternalTab = 'course' | 'personalization' | 'research';
+
+const mapInitialTab = (initialTab?: WawasanRouteTab): AnalyticsInternalTab => {
+  if (initialTab === 'riset') return 'research';
+  if (initialTab === 'latihan') return 'personalization';
+  return 'course';
+};
+
+const ROUTE_TAB_BY_INTERNAL: Record<AnalyticsInternalTab, WawasanRouteTab> = {
+  course: 'analitik',
+  personalization: 'latihan',
+  research: 'riset',
+};
+
 interface AnalyticsResearchViewProps {
-  initialTab?: 'analitik' | 'riset';
+  initialTab?: WawasanRouteTab;
 }
 
 export const AnalyticsResearchView: React.FC<AnalyticsResearchViewProps> = ({ initialTab }) => {
@@ -24,18 +39,12 @@ export const AnalyticsResearchView: React.FC<AnalyticsResearchViewProps> = ({ in
     pushToast,
   } = useLMS();
   const t = useT();
-  const [tab, setTab] = useState<'course' | 'personalization' | 'research'>(
-    initialTab === 'riset' ? 'research' : 'course'
-  );
+  const [tab, setTab] = useState<AnalyticsInternalTab>(() => mapInitialTab(initialTab));
   const [selectedCourseId, setSelectedCourseId] = useState<string>('all');
   const [exporting, setExporting] = useState(false);
 
   useEffect(() => {
-    if (initialTab === 'riset') {
-      setTab('research');
-    } else if (initialTab === 'analitik') {
-      setTab((prev) => (prev === 'research' ? 'course' : prev));
-    }
+    setTab(mapInitialTab(initialTab));
   }, [initialTab]);
 
   const filteredSubs = useMemo(
@@ -246,7 +255,13 @@ export const AnalyticsResearchView: React.FC<AnalyticsResearchViewProps> = ({ in
                 <button
                   key={def.id}
                   type="button"
-                  onClick={() => setTab(def.id)}
+                  onClick={() => {
+                    setTab(def.id);
+                    navigate(
+                      { view: 'wawasan', tab: ROUTE_TAB_BY_INTERNAL[def.id] },
+                      { replace: true }
+                    );
+                  }}
                   className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-md font-medium whitespace-nowrap ${
                     tab === def.id ? 'bg-[var(--brand-action)] text-white' : 'text-[var(--text-ink-2)] hover:text-[var(--text-ink)]'
                   }`}

@@ -126,6 +126,7 @@ export async function gradeSubmissionRecord(params: {
   releaseNow: boolean;
   releasedById: string;
   releasedByName: string;
+  gradedByAi?: boolean;
 }): Promise<{ submission: Submission; releaseRecord?: GradeReleaseRecord } | null> {
   const db = getDb();
   const now = new Date();
@@ -236,6 +237,7 @@ export async function gradeSubmissionRecord(params: {
       feedbackChanged ||
       rubricChanged
     );
+    const isAiImport = Boolean(params.gradedByAi && !params.releaseNow && !existing.released);
 
     const [updated] = await tx
       .update(submissions)
@@ -249,8 +251,12 @@ export async function gradeSubmissionRecord(params: {
         releasedAt: newlyReleased || (params.releaseNow && existing.released) ? now : existing.releasedAt,
         releasedAtLabel: newlyReleased || (params.releaseNow && existing.released) ? nowIso : existing.releasedAtLabel,
         aiDraft: nextDraft,
-        // A lecturer who changes the score, rubric or feedback takes over the grade from the AI.
-        ...(scoreChanged || feedbackChanged || rubricChanged ? { gradedByAi: false } : {}),
+        // Preserve AI attribution on AI imports; clear it once a lecturer changes score, rubric, or feedback.
+        ...(isAiImport
+          ? { gradedByAi: true }
+          : scoreChanged || feedbackChanged || rubricChanged
+          ? { gradedByAi: false }
+          : {}),
         ...getSubmissionAdminStampFields(),
         updatedAt: now,
       })
@@ -283,7 +289,9 @@ export async function gradeSubmissionRecord(params: {
       });
     }
 
-    const auditAction = params.releaseNow
+    const auditAction = isAiImport
+      ? 'Imported AI Draft Grade'
+      : params.releaseNow
       ? existing.released
         ? 'Republished Edited Submission Grade'
         : 'Graded & Released Submission'
@@ -297,8 +305,8 @@ export async function gradeSubmissionRecord(params: {
       {
         category: 'grades',
         actorId: params.releasedById,
-        actorName: params.releasedByName,
-        actorRole: 'dosen',
+        actorName: isAiImport ? 'LARAS AI' : params.releasedByName,
+        actorRole: isAiImport ? 'ai' : 'dosen',
         action: auditAction,
         target: `${existing.studentId} · ${existing.assignmentId}`,
         targetId: existing.id,
@@ -317,7 +325,11 @@ export async function gradeSubmissionRecord(params: {
           ...(auditAction === 'Edited Released Grade'
             ? { feedback: truncateFeedback(params.feedback) }
             : {}),
-        })}. feedbackChanged: ${feedbackChanged}, rubricChanged: ${rubricChanged}. Reason: lecturer grading.`,
+        })}. feedbackChanged: ${feedbackChanged}, rubricChanged: ${rubricChanged}. Reason: ${
+          isAiImport
+            ? `AI grading import (imported by ${params.releasedByName}).`
+            : 'lecturer grading.'
+        }`,
       },
       tx
     );

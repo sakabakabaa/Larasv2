@@ -110,11 +110,17 @@ export function createMockGradingApi(store: MockStore): GradingApi {
         }
 
         const nowIso = new Date().toISOString();
+        const feedbackChanged = (sub.feedback ?? '') !== payload.feedback;
         sub.status = 'graded';
         sub.score = payload.score;
         if (effectiveRubricScores !== null) sub.rubricScores = effectiveRubricScores;
         sub.feedback = payload.feedback;
         sub.gradedAt = nowIso;
+        if (payload.gradedByAi && !payload.releaseNow && !sub.released) {
+          sub.gradedByAi = true;
+        } else if (scoreChanged || feedbackChanged || rubricChanged) {
+          sub.gradedByAi = false;
+        }
         let releaseRecord: GradeReleaseRecord | undefined;
         if (payload.releaseNow) {
           sub.released = true;
@@ -462,7 +468,7 @@ export function createMockGradingApi(store: MockStore): GradingApi {
             quote: validated.quote!,
             comment: validated.comment!,
             severity: validated.severity ?? 'minor',
-            author: store.currentUser?.name ?? 'Lecturer',
+            author: payload.fromAi ? 'LARAS AI' : (store.currentUser?.name ?? 'Lecturer'),
             createdAt: new Date().toISOString(),
           },
         ];
@@ -499,6 +505,7 @@ export function createMockGradingApi(store: MockStore): GradingApi {
                 ...(validated.quote !== undefined ? { quote: validated.quote } : {}),
                 ...(validated.comment !== undefined ? { comment: validated.comment } : {}),
                 ...(validated.severity !== undefined ? { severity: validated.severity } : {}),
+                author: store.currentUser?.name ?? a.author,
                 updatedAt: new Date().toISOString(),
               }
             : a

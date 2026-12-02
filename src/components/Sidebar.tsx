@@ -8,14 +8,12 @@ import {
   ClipboardCheck,
   Cpu,
   FileText,
-  FlaskConical,
   FolderOpen,
   GraduationCap,
   Inbox,
   LayoutDashboard,
   PanelLeftClose,
   PanelLeftOpen,
-  Settings,
   Shield,
   Sparkles,
   Users,
@@ -63,9 +61,7 @@ const SIDEBAR_ICONS: Record<SidebarItemId, React.FC<{ className?: string }>> = {
   admin_courses: BookOpen,
   audit: Shield,
   galat: AlertTriangle,
-  settings: Settings,
   analitik: BarChart3,
-  riset: FlaskConical,
   latihan: GraduationCap,
 };
 
@@ -142,7 +138,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     if (id === 'jadwal') return route.view === 'jadwal';
     if (id === 'kelas') {
       return (
-        (route.view === 'kelas' && !route.showCalendar) ||
+        route.view === 'kelas' ||
         route.view === 'course' ||
         route.view === 'lesson' ||
         route.view === 'rps' ||
@@ -166,9 +162,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     if (id === 'admin_courses') return route.view === 'admin_courses';
     if (id === 'audit') return route.view === 'audit';
     if (id === 'galat') return route.view === 'galat';
-    if (id === 'settings') return route.view === 'settings';
-    if (id === 'analitik') return route.view === 'wawasan' && route.tab !== 'riset';
-    if (id === 'riset') return route.view === 'wawasan' && route.tab === 'riset';
+    if (id === 'analitik') return route.view === 'wawasan';
     if (id === 'latihan') return route.view === 'latihan';
     return false;
   };

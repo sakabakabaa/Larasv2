@@ -346,7 +346,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = () => {
           title: ex.title,
           meta: `${c?.code ?? ''} · ${ex.time}`,
           kind: 'exam',
-          onClick: () => navigate({ view: 'course', courseId: ex.courseId, tab: 'ringkasan' }),
+          onClick: () => navigate({ view: 'course', courseId: ex.courseId, tab: 'materi' }),
         });
       }
     }
@@ -491,7 +491,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = () => {
             id: 'create_task',
             label: t('homeDash.tile.createTask'),
             icon: FileText,
-            onClick: () => navigate({ view: 'tugas' }),
+            onClick: () => navigate({ view: 'tugas', action: 'create' }),
           },
           {
             id: 'grade',
@@ -614,8 +614,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = () => {
               navigate({
                 view: 'course',
                 courseId: primaryCourse?.id ?? 'data-101',
-                tab: 'ringkasan',
-                qaFocus: true,
+                tab: 'diskusi',
               }),
           },
         ];
@@ -1069,7 +1068,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = () => {
             todaysClasses={mobileTodaysClasses}
             onOpenClass={openLiveSessionById}
             courses={mobileCourseCards}
-            onOpenCourse={(courseId) => navigate({ view: 'course', courseId, tab: 'ringkasan' })}
+            onOpenCourse={(courseId) => navigate({ view: 'course', courseId, tab: 'materi' })}
             onAllCourses={() => navigate({ view: 'kelas' })}
           />
         ) : (
@@ -1098,7 +1097,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = () => {
                 }
               }}
               courses={mobileCourseCards}
-              onOpenCourse={(courseId) => navigate({ view: 'course', courseId, tab: 'ringkasan' })}
+              onOpenCourse={(courseId) => navigate({ view: 'course', courseId, tab: 'materi' })}
               onAllCourses={() => navigate({ view: 'kelas' })}
             />
 
@@ -1798,7 +1797,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = () => {
                                       navigate({
                                         view: 'course',
                                         courseId: ann.courseId,
-                                        tab: 'ringkasan',
+                                        tab: 'materi',
                                       })
                                     }
                                     className="w-full py-2.5 text-left group"
@@ -1859,8 +1858,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = () => {
                                       navigate({
                                         view: 'course',
                                         courseId: post.courseId,
-                                        tab: 'ringkasan',
-                                        qaFocus: true,
+                                        tab: 'diskusi',
                                       })
                                     }
                                     className="w-full py-2.5 text-left group"
@@ -1895,11 +1893,20 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = () => {
                 <button
                   type="button"
                   onClick={() =>
-                    navigate({
-                      view: 'course',
-                      courseId: primaryCourse?.id ?? 'data-101',
-                      tab: role === 'dosen' ? 'mahasiswa' : 'ringkasan',
-                    })
+                    navigate(
+                      role === 'dosen'
+                        ? {
+                            view: 'course',
+                            courseId: primaryCourse?.id ?? 'data-101',
+                            tab: 'mahasiswa',
+                            rosterSubTab: 'attendance',
+                          }
+                        : {
+                            view: 'course',
+                            courseId: primaryCourse?.id ?? 'data-101',
+                            tab: 'nilai',
+                          }
+                    )
                   }
                   className="text-[11px] font-semibold text-[var(--text-ink-3)] hover:text-[var(--brand-text)]"
                 >
@@ -2172,7 +2179,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = () => {
                   key={course.id}
                   type="button"
                   onClick={() =>
-                    navigate({ view: 'course', courseId: course.id, tab: 'ringkasan' })
+                    navigate({ view: 'course', courseId: course.id, tab: 'materi' })
                   }
                   className="group bg-[var(--bg-surface)] rounded-[24px] p-3.5 h-[244px] shadow-[0_12px_32px_rgba(15,23,42,0.06)] hover:shadow-[0_16px_38px_rgba(15,23,42,0.1)] hover:-translate-y-0.5 transition-all text-left flex flex-col justify-between"
                 >
