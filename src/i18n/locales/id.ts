@@ -1595,7 +1595,7 @@ export const id: Record<TranslationKey, string> = {
   'attendanceMatrix.legend.excused': 'Sakit / izin (tidak dihitung)',
   'attendanceMatrix.legend.absent': 'Alpa',
   'attendanceMatrix.legend.none': 'Belum diisi (tidak dihitung)',
-  'attendanceMatrix.keyHint': 'Ketik H/V (✓), T (Terlambat), S (Sakit/Izin), atau A/X (×). Enter untuk pilihan · Shift+klik pilih rentang · Backspace mengosongkan.',
+  'attendanceMatrix.keyHint': 'Klik untuk menggulir ✓ → × → S · Klik kanan atau Enter untuk Terlambat, catatan & hapus · Shift+klik pilih rentang.',
   'attendanceMatrix.colStudent': 'Mahasiswa',
   'attendanceMatrix.colHTotal': 'H/Total',
   'attendanceMatrix.colHTotalHint': 'Hadir atau terlambat dibagi pertemuan yang dihitung. Persentase menghitung terlambat sebagai 75%.',

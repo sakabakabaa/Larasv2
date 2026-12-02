@@ -1,0 +1,250 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Logo Loading Animation Preview</title>
+  <style>
+    :root {
+      --loader-size: 112px;
+      --loader-duration: 2s;
+      --bg: #f8f9fa;
+      --card: #ffffff;
+      --text: #1f2328;
+      --muted: #656d76;
+      --border: #e5e7eb;
+    }
+
+    body.dark {
+      --bg: #0f1115;
+      --card: #181b21;
+      --text: #f0f2f5;
+      --muted: #9aa0a6;
+      --border: #2a2f3a;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: grid;
+      place-items: center;
+      background: var(--bg);
+      color: var(--text);
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      transition: background 0.25s ease, color 0.25s ease;
+    }
+
+    .stage {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 28px;
+      padding: 40px 44px;
+      border-radius: 24px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      box-shadow: 0 12px 36px rgba(0, 0, 0, 0.06);
+      min-width: 340px;
+    }
+
+    .logo-loader {
+      display: inline-flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 16px;
+      padding: 20px;
+    }
+
+    .logo-loader svg {
+      width: var(--loader-size);
+      height: var(--loader-size);
+      overflow: visible;
+      filter: drop-shadow(0 8px 18px rgba(210, 24, 30, 0.18));
+    }
+
+    .petal {
+      transform-box: view-box;
+      will-change: transform, opacity;
+    }
+
+    .petal-1 { transform-origin: 36px 240px; }
+    .petal-2 { transform-origin: 98px 178px; }
+    .petal-3 { transform-origin: 94px 202px; }
+    .petal-4 { transform-origin: 38px 240px; }
+
+    /* Mode 1: Bloom */
+    .mode-bloom .petal {
+      animation: petal-bloom var(--loader-duration) cubic-bezier(0.34, 1.35, 0.64, 1) infinite;
+    }
+    .mode-bloom .petal-1 { animation-delay: 0s; }
+    .mode-bloom .petal-2 { animation-delay: calc(var(--loader-duration) * 0.07); }
+    .mode-bloom .petal-3 { animation-delay: calc(var(--loader-duration) * 0.14); }
+    .mode-bloom .petal-4 { animation-delay: calc(var(--loader-duration) * 0.21); }
+
+    @keyframes petal-bloom {
+      0%, 100% { opacity: 0.22; transform: scale(0.84) rotate(-6deg); }
+      35%, 55% { opacity: 1; transform: scale(1) rotate(0deg); }
+      80% { opacity: 0.35; transform: scale(0.92) rotate(2deg); }
+    }
+
+    /* Mode 2: Subtle Wave */
+    .mode-wave .petal {
+      animation: petal-wave var(--loader-duration) ease-in-out infinite;
+    }
+    .mode-wave .petal-1 { animation-delay: 0s; }
+    .mode-wave .petal-2 { animation-delay: calc(var(--loader-duration) * 0.12); }
+    .mode-wave .petal-3 { animation-delay: calc(var(--loader-duration) * 0.24); }
+    .mode-wave .petal-4 { animation-delay: calc(var(--loader-duration) * 0.36); }
+
+    @keyframes petal-wave {
+      0%, 100% { opacity: 0.4; transform: scale(0.94); }
+      45% { opacity: 1; transform: scale(1.03); }
+    }
+
+    /* Mode 3: Breathing */
+    .mode-breathe svg {
+      animation: whole-breathe var(--loader-duration) ease-in-out infinite;
+    }
+    @keyframes whole-breathe {
+      0%, 100% { opacity: 0.65; transform: scale(0.92); }
+      50% { opacity: 1; transform: scale(1.04); }
+    }
+
+    .loader-label {
+      font-size: 13px;
+      letter-spacing: 0.16em;
+      text-transform: uppercase;
+      color: #c4232a;
+      animation: label-pulse var(--loader-duration) ease-in-out infinite;
+    }
+    body.dark .loader-label { color: #ff7a5c; }
+
+    @keyframes label-pulse {
+      0%, 100% { opacity: 0.45; }
+      50% { opacity: 1; }
+    }
+
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      justify-content: center;
+      padding-top: 12px;
+      border-top: 1px solid var(--border);
+      width: 100%;
+    }
+
+    button {
+      padding: 6px 14px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: transparent;
+      color: var(--text);
+      font-size: 13px;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+
+    button.active {
+      background: #d6121b;
+      border-color: #d6121b;
+      color: #ffffff;
+    }
+
+    .speed-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-size: 13px;
+      color: var(--muted);
+    }
+
+    input[type="range"] {
+      accent-color: #d6121b;
+      width: 120px;
+    }
+  </style>
+</head>
+<body>
+  <div class="stage">
+    <div id="loader" class="logo-loader mode-bloom" role="status" aria-label="Loading">
+      <svg viewBox="0 0 256 256" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+        <defs>
+          <linearGradient id="grad-p1" x1="15%" y1="95%" x2="85%" y2="10%">
+            <stop offset="0%" stop-color="#5c060d" />
+            <stop offset="55%" stop-color="#b80c16" />
+            <stop offset="100%" stop-color="#f21e24" />
+          </linearGradient>
+          <linearGradient id="grad-p2" x1="10%" y1="90%" x2="90%" y2="10%">
+            <stop offset="0%" stop-color="#d6121b" />
+            <stop offset="60%" stop-color="#fa3d2b" />
+            <stop offset="100%" stop-color="#ff7a52" />
+          </linearGradient>
+          <linearGradient id="grad-p3" x1="0%" y1="80%" x2="100%" y2="20%">
+            <stop offset="0%" stop-color="#9e0a16" />
+            <stop offset="55%" stop-color="#e82321" />
+            <stop offset="100%" stop-color="#ff714a" />
+          </linearGradient>
+          <linearGradient id="grad-p4" x1="0%" y1="60%" x2="100%" y2="40%">
+            <stop offset="0%" stop-color="#960915" />
+            <stop offset="55%" stop-color="#ec2522" />
+            <stop offset="100%" stop-color="#ff764e" />
+          </linearGradient>
+          <linearGradient id="gloss" x1="0%" y1="0%" x2="100%" y2="100%">
+            <stop offset="0%" stop-color="#ffffff" stop-opacity="0.28" />
+            <stop offset="100%" stop-color="#ffffff" stop-opacity="0" />
+          </linearGradient>
+        </defs>
+
+        <g class="petal petal-1">
+          <path d="M 36 240 C 12 224, 2 204, 2 180 L 2 116 C 2 96, 12 84, 28 74 L 86 40 L 86 178 C 86 206, 68 224, 36 240 Z" fill="url(#grad-p1)" />
+          <path d="M 2 132 C 2 98, 14 84, 30 74 L 86 40 L 86 92 C 52 108, 22 128, 2 162 Z" fill="url(#gloss)" />
+        </g>
+
+        <g class="petal petal-2">
+          <path d="M 98 2 C 154 18, 174 62, 166 98 C 158 134, 134 158, 98 178 Z" fill="url(#grad-p2)" />
+          <path d="M 98 2 C 154 18, 174 62, 166 98 C 156 124, 140 140, 122 154 C 142 118, 146 64, 98 2 Z" fill="url(#gloss)" />
+        </g>
+
+        <g class="petal petal-3">
+          <path d="M 94 202 C 122 148, 186 128, 252 152 C 218 192, 162 184, 94 202 Z" fill="url(#grad-p3)" />
+        </g>
+
+        <g class="petal petal-4">
+          <path d="M 38 240 C 110 192, 200 182, 256 254 C 190 246, 114 252, 38 240 Z" fill="url(#grad-p4)" />
+        </g>
+      </svg>
+      <span class="loader-label">Loading</span>
+    </div>
+
+    <div class="controls">
+      <button class="active" onclick="setMode('bloom', this)">Bloom</button>
+      <button onclick="setMode('wave', this)">Wave</button>
+      <button onclick="setMode('breathe', this)">Breathe</button>
+      <button onclick="document.body.classList.toggle('dark')">Dark / Light</button>
+    </div>
+
+    <div class="speed-row">
+      <span>Speed</span>
+      <input type="range" min="0.8" max="3.2" step="0.1" value="2" oninput="setSpeed(this.value)" />
+      <span id="speed-val">2.0s</span>
+    </div>
+  </div>
+
+  <script>
+    function setMode(mode, btn) {
+      const el = document.getElementById('loader');
+      el.className = 'logo-loader mode-' + mode;
+      document.querySelectorAll('.controls button').forEach((b, i) => {
+        if (i < 3) b.classList.toggle('active', b === btn);
+      });
+    }
+    function setSpeed(val) {
+      document.documentElement.style.setProperty('--loader-duration', val + 's');
+      document.getElementById('speed-val').textContent = Number(val).toFixed(1) + 's';
+    }
+  </script>
+</body>
+</html>

@@ -85,6 +85,25 @@ export function resolveAttendanceVisualKind(
   return ATTENDANCE_VISUAL_SPEC[status].kind;
 }
 
+export const ATTENDANCE_ROLL_SEQUENCE: readonly AttendanceStatus[] = [
+  'present',
+  'absent',
+  'excused',
+] as const;
+
+/**
+ * Click-to-roll cycle for Presensi cells:
+ * Blank (or Late) -> Present (✓) -> Absent (×) -> Sick/Excused (S) -> Present (✓) ...
+ */
+export function nextRollAttendanceStatus(
+  current: AttendanceStatus | null | undefined
+): AttendanceStatus {
+  if (!current) return ATTENDANCE_ROLL_SEQUENCE[0];
+  const idx = ATTENDANCE_ROLL_SEQUENCE.indexOf(current);
+  if (idx === -1) return ATTENDANCE_ROLL_SEQUENCE[0];
+  return ATTENDANCE_ROLL_SEQUENCE[(idx + 1) % ATTENDANCE_ROLL_SEQUENCE.length];
+}
+
 /**
  * Returns true only when a live attendance value actually changed between renders
  * (so initial table mount and scrolling never trigger noisy animations).

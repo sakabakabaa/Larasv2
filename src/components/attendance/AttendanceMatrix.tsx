@@ -21,6 +21,7 @@ import {
   clampGridPos,
   columnActionChanges,
   isGridNavKey,
+  isInRect,
   moveGridPos,
   planAttendancePaste,
   rectCellCount,
@@ -42,6 +43,7 @@ import {
 import { AttendanceStatusTile } from './AttendanceStatusMark';
 import {
   ATTENDANCE_VISUAL_SPEC,
+  nextRollAttendanceStatus,
   shouldAnimateAttendanceChange,
 } from '../../shared/attendanceVisualSpec';
 
@@ -118,7 +120,7 @@ interface CellViewProps {
   focused: boolean;
   label: string;
   onCellClick: (row: number, col: number, shift: boolean) => void;
-  onCellOpen: (el: HTMLElement) => void;
+  onCellContextMenu: (row: number, col: number, el: HTMLElement) => void;
 }
 
 /** One matrix cell. Memoised on primitive props so a state change re-renders only the cells it touches. */
@@ -131,17 +133,17 @@ const CellView = memo(function CellView({
   focused,
   label,
   onCellClick,
-  onCellOpen,
+  onCellContextMenu,
 }: CellViewProps) {
-  const prevStatusRef = useRef<AttendanceStatus | null>(status);
-  const [animTick, setAnimTick] = useState(0);
+  const [roll, setRoll] = useState<{
+    previous: AttendanceStatus | null;
+    current: AttendanceStatus | null;
+    tick: number;
+  }>(() => ({ previous: status, current: status, tick: 0 }));
 
-  useEffect(() => {
-    if (shouldAnimateAttendanceChange(prevStatusRef.current, status)) {
-      prevStatusRef.current = status;
-      setAnimTick((tick) => tick + 1);
-    }
-  }, [status]);
+  if (shouldAnimateAttendanceChange(roll.current, status)) {
+    setRoll({ previous: roll.current, current: status, tick: roll.tick + 1 });
+  }
 
   return (
     <td
@@ -152,18 +154,22 @@ const CellView = memo(function CellView({
       tabIndex={focused ? 0 : -1}
       data-cell={`${row}-${col}`}
       onClick={(e) => onCellClick(row, col, e.shiftKey)}
-      onDoubleClick={(e) => onCellOpen(e.currentTarget)}
-      className={`cursor-pointer border-b border-[var(--border-subtle)]/70 p-1.5 text-center align-middle outline-none transition-colors ${
+      onContextMenu={(e) => {
+        e.preventDefault();
+        onCellContextMenu(row, col, e.currentTarget);
+      }}
+      className={`cursor-pointer select-none border-b border-[var(--border-subtle)]/70 p-1.5 text-center align-middle outline-none transition-colors ${
         selected ? 'bg-[var(--brand-tint-soft)]' : ''
       }`}
     >
       <AttendanceStatusTile
         status={status}
+        previousStatus={roll.tick > 0 ? roll.previous : undefined}
         size="md"
         hasNote={Boolean(note)}
         focused={focused}
         interactive
-        animKey={animTick}
+        animKey={roll.tick}
         className="mx-auto"
       />
     </td>
@@ -517,15 +523,56 @@ export const AttendanceMatrix: React.FC<AttendanceMatrixProps> = ({
     gridRef.current?.querySelector<HTMLElement>(`[data-cell="${row}-${col}"]`)?.focus();
   }, []);
 
+  // Every user change goes through here so Undo can restore the state before it.
+  const applyChanges = useCallback(
+    (changes: AttendanceCellChange[]) => {
+      if (changes.length === 0) return;
+      const inverse = buildInverseChanges(sessions, changes);
+      setUndoStack((prev) => [...prev, inverse].slice(-UNDO_LIMIT));
+      setPasteError(null);
+      onApplyChanges(changes);
+    },
+    [sessions, onApplyChanges]
+  );
+
+  // Keep latest matrix state in refs so click/contextMenu callbacks stay referentially stable for memoised cells.
+  const gridStateRef = useRef({
+    visibleRows,
+    columns: matrix.columns,
+    rect,
+    applyChanges,
+  });
+  gridStateRef.current = {
+    visibleRows,
+    columns: matrix.columns,
+    rect,
+    applyChanges,
+  };
+
   const handleCellClick = useCallback((row: number, col: number, shift: boolean) => {
-    setSelection((prev) =>
-      shift
-        ? { anchor: prev.anchor, focus: { row, col } }
-        : { anchor: { row, col }, focus: { row, col } }
-    );
+    setPanel(null);
+    if (shift) {
+      setSelection((prev) => ({ anchor: prev.anchor, focus: { row, col } }));
+      return;
+    }
+    setSelection({ anchor: { row, col }, focus: { row, col } });
+    const { visibleRows: rowsNow, columns: colsNow, applyChanges: commit } = gridStateRef.current;
+    const cell = rowsNow[row]?.cells[col];
+    if (!cell) return;
+    const nextStatus = nextRollAttendanceStatus(cell.status);
+    const singleRect = { top: row, bottom: row, left: col, right: col };
+    commit(cellEditChanges(rowsNow, colsNow, singleRect, { status: nextStatus }));
   }, []);
 
   const handleCellOpen = useCallback((el: HTMLElement) => {
+    setPanel({ kind: 'cell', anchor: el.getBoundingClientRect(), returnTo: el });
+  }, []);
+
+  const handleCellContextMenu = useCallback((row: number, col: number, el: HTMLElement) => {
+    const { rect: currentRect } = gridStateRef.current;
+    if (!isInRect(currentRect, row, col)) {
+      setSelection({ anchor: { row, col }, focus: { row, col } });
+    }
     setPanel({ kind: 'cell', anchor: el.getBoundingClientRect(), returnTo: el });
   }, []);
 
@@ -543,15 +590,6 @@ export const AttendanceMatrix: React.FC<AttendanceMatrixProps> = ({
   const applyColumnAction = (col: number, action: ColumnAction) => {
     applyChanges(columnActionChanges(matrix.rows, matrix.columns, col, action));
     closePanel(true);
-  };
-
-  // Every user change goes through here so Undo can restore the state before it.
-  const applyChanges = (changes: AttendanceCellChange[]) => {
-    if (changes.length === 0) return;
-    const inverse = buildInverseChanges(sessions, changes);
-    setUndoStack((prev) => [...prev, inverse].slice(-UNDO_LIMIT));
-    setPasteError(null);
-    onApplyChanges(changes);
   };
 
   const undoLast = () => {
@@ -648,6 +686,12 @@ export const AttendanceMatrix: React.FC<AttendanceMatrixProps> = ({
     if (e.key === 'Enter') {
       e.preventDefault();
       handleCellOpen(target);
+      return;
+    }
+    if (e.key === ' ') {
+      e.preventDefault();
+      const nextStatus = nextRollAttendanceStatus(focusedCell?.status ?? null);
+      applyChanges(cellEditChanges(visibleRows, matrix.columns, rect, { status: nextStatus }));
       return;
     }
     const edit = cellKeyEdit(e.key);
@@ -945,7 +989,7 @@ export const AttendanceMatrix: React.FC<AttendanceMatrixProps> = ({
                           focused={focus.row === r && focus.col === c}
                           label={label}
                           onCellClick={handleCellClick}
-                          onCellOpen={handleCellOpen}
+                          onCellContextMenu={handleCellContextMenu}
                         />
                       );
                     })}

@@ -1593,7 +1593,7 @@ export const en = {
   'attendanceMatrix.legend.excused': 'Sick / Excused (not counted)',
   'attendanceMatrix.legend.absent': 'Absent',
   'attendanceMatrix.legend.none': 'Not entered (not counted)',
-  'attendanceMatrix.keyHint': 'Type H/V (✓), T (Late), S (Sick/Excused), or A/X (×). Enter opens options · Shift+click selects a range · Backspace clears.',
+  'attendanceMatrix.keyHint': 'Click to roll ✓ → × → S · Right-click or Enter for Late, notes & clear · Shift+click selects a range.',
   'attendanceMatrix.colStudent': 'Student',
   'attendanceMatrix.colHTotal': 'H/Total',
   'attendanceMatrix.colHTotalHint': 'Attended (present or late) over counted meetings. The percentage counts late as 75%.',

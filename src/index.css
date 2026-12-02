@@ -1396,6 +1396,38 @@
     animation: laras-att-clear 150ms cubic-bezier(0.16, 1, 0.3, 1) both;
   }
 
+  @keyframes laras-att-roll-out {
+    0% {
+      transform: translateY(0) scale(1);
+      opacity: 1;
+    }
+    100% {
+      transform: translateY(-115%) scale(0.82);
+      opacity: 0;
+    }
+  }
+
+  @keyframes laras-att-roll-in {
+    0% {
+      transform: translateY(115%) scale(0.82);
+      opacity: 0;
+    }
+    100% {
+      transform: translateY(0) scale(1);
+      opacity: 1;
+    }
+  }
+
+  .att-roll-out {
+    animation: laras-att-roll-out 185ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+    will-change: transform, opacity;
+  }
+
+  .att-roll-in {
+    animation: laras-att-roll-in 195ms cubic-bezier(0.16, 1, 0.3, 1) both;
+    will-change: transform, opacity;
+  }
+
   .att-popover-enter {
     animation: laras-att-popover-in 150ms cubic-bezier(0.16, 1, 0.3, 1) both;
     transform-origin: top left;
@@ -1407,10 +1439,14 @@
     .att-mark-stroke,
     .att-mark-stroke-delayed,
     .att-mark-clear,
+    .att-roll-in,
     .att-popover-enter {
       animation: none !important;
       transition: none !important;
       transform: none !important;
+    }
+    .att-roll-out {
+      display: none !important;
     }
   }
 
@@ -1419,9 +1455,14 @@
   :root[data-reduced-motion="true"] .att-mark-stroke,
   :root[data-reduced-motion="true"] .att-mark-stroke-delayed,
   :root[data-reduced-motion="true"] .att-mark-clear,
+  :root[data-reduced-motion="true"] .att-roll-in,
   :root[data-reduced-motion="true"] .att-popover-enter {
     animation: none !important;
     transition: none !important;
     transform: none !important;
+  }
+
+  :root[data-reduced-motion="true"] .att-roll-out {
+    display: none !important;
   }
 }

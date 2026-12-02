@@ -2754,24 +2754,47 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [attendance, pushToast]
   );
 
+  const attendanceWriteQueueRef = useRef<Map<string, Promise<void>>>(new Map());
+  const attendanceWriteSeqRef = useRef<Map<string, number>>(new Map());
+
   const setAttendanceCells = useCallback(
     async (courseId: string, changes: AttendanceCellChange[]) => {
       if (changes.length === 0) return;
-      const prevSnapshot = attendance;
-      // Optimistic: show the edit now; the server response replaces the affected sessions.
-      setAttendance((prev) => applyAttendanceChangesLocally(prev, changes));
-      try {
-        const data = unwrapResult(
-          await api.roster.bulkSetAttendance(courseId, changes, generateRequestId())
-        );
-        const updated = new Map(data.sessions.map((s) => [s.id, s]));
-        setAttendance((prev) => prev.map((sess) => updated.get(sess.id) ?? sess));
-      } catch (err) {
-        setAttendance(prevSnapshot);
-        pushToast(formatApiErrorForToast(err, t('lms.toast.attendanceUpdateFailed')), 'error');
-      }
+      const nextSeq = (attendanceWriteSeqRef.current.get(courseId) ?? 0) + 1;
+      attendanceWriteSeqRef.current.set(courseId, nextSeq);
+
+      let rollbackSnapshot: AttendanceSession[] = [];
+      // Optimistic: apply immediately on click; capture prior state via functional updater so rapid clicks never lose edits.
+      setAttendance((prev) => {
+        rollbackSnapshot = prev;
+        return applyAttendanceChangesLocally(prev, changes);
+      });
+
+      const previousTask = attendanceWriteQueueRef.current.get(courseId) ?? Promise.resolve();
+      const currentTask = previousTask
+        .catch(() => undefined)
+        .then(async () => {
+          try {
+            const data = unwrapResult(
+              await api.roster.bulkSetAttendance(courseId, changes, generateRequestId())
+            );
+            // Only reconcile server state when no newer local roll is still in flight for this course.
+            if (attendanceWriteSeqRef.current.get(courseId) === nextSeq) {
+              const updated = new Map(data.sessions.map((s) => [s.id, s]));
+              setAttendance((prev) => prev.map((sess) => updated.get(sess.id) ?? sess));
+            }
+          } catch (err) {
+            if (attendanceWriteSeqRef.current.get(courseId) === nextSeq) {
+              setAttendance(rollbackSnapshot);
+            }
+            pushToast(formatApiErrorForToast(err, t('lms.toast.attendanceUpdateFailed')), 'error');
+          }
+        });
+
+      attendanceWriteQueueRef.current.set(courseId, currentTask);
+      await currentTask;
     },
-    [attendance, pushToast]
+    [pushToast]
   );
 
   const createAttendanceBatch = useCallback(

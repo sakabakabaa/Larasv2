@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   ATTENDANCE_STATUS_ORDER,
   ATTENDANCE_VISUAL_SPEC,
+  nextRollAttendanceStatus,
   resolveAttendanceVisualKind,
   shouldAnimateAttendanceChange,
 } from '../attendanceVisualSpec';
@@ -25,6 +26,15 @@ describe('attendanceVisualSpec', () => {
       ATTENDANCE_STATUS_ORDER.map((s) => ATTENDANCE_VISUAL_SPEC[s].exportCode),
       ['H', 'T', 'S', 'A']
     );
+  });
+
+  it('rolls click-to-cycle attendance cleanly through Blank -> Checkmark -> Cross -> S -> Checkmark', () => {
+    assert.equal(nextRollAttendanceStatus(null), 'present');
+    assert.equal(nextRollAttendanceStatus(undefined), 'present');
+    assert.equal(nextRollAttendanceStatus('present'), 'absent');
+    assert.equal(nextRollAttendanceStatus('absent'), 'excused');
+    assert.equal(nextRollAttendanceStatus('excused'), 'present');
+    assert.equal(nextRollAttendanceStatus('late'), 'present');
   });
 
   it('triggers change animation only when status genuinely changes', () => {

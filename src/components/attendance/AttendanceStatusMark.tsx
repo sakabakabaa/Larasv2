@@ -142,11 +142,13 @@ export const AttendanceStatusGlyph: React.FC<AttendanceStatusGlyphProps> = ({
 
 export interface AttendanceStatusTileProps {
   status: AttendanceStatus | null | undefined;
+  /** Outgoing status used during a vertical drum-roll transition */
+  previousStatus?: AttendanceStatus | null;
   size?: 'xs' | 'sm' | 'md';
   hasNote?: boolean;
   focused?: boolean;
   interactive?: boolean;
-  /** Incrementing transition token; > 0 plays a single-shot status change animation */
+  /** Incrementing transition token; > 0 plays a single-shot vertical drum-roll animation */
   animKey?: number;
   className?: string;
 }
@@ -159,9 +161,12 @@ const TILE_SIZE_CLASS: Record<'xs' | 'sm' | 'md', string> = {
 
 /**
  * Square visual indicator tile used in the desktop Presensi matrix, legend bar, and cell popover.
+ * When `animKey > 0` and `previousStatus` is provided, plays a crisp vertical drum-roll transition
+ * (outgoing glyph rolls up and out while incoming glyph rolls in from below).
  */
 export const AttendanceStatusTile: React.FC<AttendanceStatusTileProps> = ({
   status,
+  previousStatus,
   size = 'md',
   hasNote = false,
   focused = false,
@@ -172,12 +177,7 @@ export const AttendanceStatusTile: React.FC<AttendanceStatusTileProps> = ({
   const toneClass = status
     ? ATTENDANCE_VISUAL_SPEC[status].surfaceClass
     : ATTENDANCE_EMPTY_SURFACE_CLASS;
-  const shouldAnimate = animKey > 0;
-  const containerAnimClass = shouldAnimate
-    ? status
-      ? 'att-mark-pop'
-      : 'att-mark-clear'
-    : '';
+  const shouldRoll = animKey > 0 && previousStatus !== undefined;
 
   return (
     <span
@@ -190,11 +190,21 @@ export const AttendanceStatusTile: React.FC<AttendanceStatusTileProps> = ({
           : ''
       } ${className}`}
     >
-      <span
-        key={shouldAnimate ? `${status ?? 'empty'}-${animKey}` : 'static'}
-        className={`inline-flex items-center justify-center ${containerAnimClass}`}
-      >
-        <AttendanceStatusGlyph status={status} size={size} animate={shouldAnimate} />
+      <span className="relative flex h-full w-full items-center justify-center overflow-hidden rounded-[inherit]">
+        {shouldRoll ? (
+          <span
+            key={`out-${animKey}`}
+            className="att-roll-out pointer-events-none absolute inset-0 flex items-center justify-center"
+          >
+            <AttendanceStatusGlyph status={previousStatus} size={size} />
+          </span>
+        ) : null}
+        <span
+          key={shouldRoll ? `in-${animKey}` : 'static'}
+          className={`flex items-center justify-center ${shouldRoll ? 'att-roll-in' : ''}`}
+        >
+          <AttendanceStatusGlyph status={status} size={size} />
+        </span>
       </span>
       {hasNote ? (
         <span
