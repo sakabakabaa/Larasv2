@@ -586,6 +586,7 @@ export const assignments = pgTable(
     attachments: jsonb('attachments').notNull(),
     commonErrors: jsonb('common_errors').notNull(),
     elements: jsonb('elements'),
+    activities: jsonb('activities'),
     versions: jsonb('versions'),
     // Set when an assignment was folded into another (for example a Textkorrektur merged into its Textproduktion as a revision). Archived assignments and their submissions are hidden everywhere.
     archivedAt: timestamp('archived_at', { withTimezone: true }),

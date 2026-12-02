@@ -2,6 +2,7 @@ import {
   ActivityElement,
   ActivityElementType,
   Assignment,
+  AssignmentCategory,
   Lesson,
 } from '../types/lms';
 
@@ -318,10 +319,132 @@ export interface BuilderTemplate {
   hasTwoCol: boolean;
   /** How the built elements split into activities (sizes must sum to the element count). */
   groups?: { title: string; titleDe?: string; count: number }[];
+  defaultCategory?: AssignmentCategory;
+  defaultPoints?: number;
+  defaultRubric?: {
+    title: string;
+    maxPoints: number;
+    exemplary?: string;
+    proficient?: string;
+    developing?: string;
+  }[];
   build: () => ActivityElement[];
 }
 
 export const BUILDER_TEMPLATES: BuilderTemplate[] = [
+  {
+    id: 'tpl-two-part-writing',
+    name: 'Two-Part Writing Task (TP)',
+    tagline: 'Part 1: Information gathering passage & questions + Part 2: Extended writing (Textproduktion)',
+    recommendedFor: 'assignment',
+    hasTwoCol: false,
+    defaultCategory: 'Essays',
+    defaultPoints: 100,
+    defaultRubric: [
+      {
+        title: 'Task Fulfillment & Content',
+        maxPoints: 40,
+        exemplary: 'Addresses all prompts thoroughly using accurate details from Part 1.',
+        proficient: 'Addresses main prompts clearly with minor omissions.',
+        developing: 'Partially addresses prompts or misses key source facts.',
+      },
+      {
+        title: 'Structure & Coherence',
+        maxPoints: 30,
+        exemplary: 'Clear paragraphing, logical progression, and natural transitions.',
+        proficient: 'Mostly well-organized with occasional abrupt shifts.',
+        developing: 'Disorganized structure or weak paragraph links.',
+      },
+      {
+        title: 'Language Accuracy & Vocabulary',
+        maxPoints: 30,
+        exemplary: 'Varied vocabulary and strong grammatical control throughout.',
+        proficient: 'Appropriate vocabulary with minor grammatical slips.',
+        developing: 'Frequent errors that impede clarity.',
+      },
+    ],
+    groups: [
+      { title: 'Part 1: Information Gathering', titleDe: 'Teil 1: Informationsbeschaffung', count: 2 },
+      { title: 'Part 2: Textproduktion', titleDe: 'Teil 2: Textproduktion', count: 1 },
+    ],
+    build: () => [
+      {
+        ...createDefaultElement('passage', 'full'),
+        title: 'Source Text & Context',
+        instruction: 'Read the source text carefully and extract the key facts needed for your response.',
+        points: 0,
+      },
+      {
+        ...createDefaultElement('short_answer', 'full'),
+        title: 'Key Facts Extraction',
+        instruction: 'Summarize the three main points from the source text in your own words.',
+        points: 30,
+      },
+      {
+        ...createDefaultElement('writing', 'full'),
+        title: 'Textproduktion',
+        instruction: 'Using the facts from Part 1, compose a structured written response addressing all guiding questions.',
+        minWords: 120,
+        points: 70,
+      },
+    ],
+  },
+  {
+    id: 'tpl-auto-quiz',
+    name: 'Auto-Graded Quiz',
+    tagline: 'Multiple choice, gap-fill blanks, and pairing match with instant objective scoring',
+    recommendedFor: 'assignment',
+    hasTwoCol: true,
+    defaultCategory: 'Quizzes',
+    defaultPoints: 30,
+    groups: [
+      { title: 'Part 1: Core Concepts', titleDe: 'Teil 1: Grundkonzepte', count: 2 },
+      { title: 'Part 2: Matching Check', titleDe: 'Teil 2: Zuordnung', count: 1 },
+    ],
+    build: () => [
+      {
+        ...createDefaultElement('mcq', 'half'),
+        title: 'Question 1: Concept Check',
+        points: 10,
+      },
+      {
+        ...createDefaultElement('gap_fill', 'half'),
+        title: 'Question 2: Complete the Sentence',
+        points: 10,
+      },
+      {
+        ...createDefaultElement('pair_match', 'full'),
+        title: 'Question 3: Match Key Terms',
+        points: 10,
+      },
+    ],
+  },
+  {
+    id: 'tpl-blank-assignment',
+    name: 'Blank Assignment',
+    tagline: 'Minimal single-section overview and response block ready to customize',
+    recommendedFor: 'assignment',
+    hasTwoCol: false,
+    defaultCategory: 'Assignments',
+    defaultPoints: 100,
+    groups: [{ title: 'Part 1: Assignment Task', titleDe: 'Teil 1: Aufgabe', count: 2 }],
+    build: () => [
+      {
+        ...createDefaultElement('text', 'full'),
+        title: 'Task Instructions',
+        instruction: 'Read the prompt and requirements before drafting your answer.',
+        bodyText: 'Outline the core objective, scope, and deliverables for this assignment.',
+        points: 0,
+      },
+      {
+        ...createDefaultElement('writing', 'full'),
+        title: 'Your Response',
+        instruction: 'Write your complete answer below.',
+        minWords: 60,
+        points: 100,
+      },
+    ],
+  },
   {
     id: 'tpl-interactive-lesson',
     name: 'Interactive Lesson',
@@ -536,6 +659,14 @@ export function hydrateLessonToElements(lesson: Lesson): ActivityElement[] {
 export function hydrateAssignmentToElements(assignment: Assignment): ActivityElement[] {
   if (assignment.elements && assignment.elements.length > 0) {
     return assignment.elements;
+  }
+  // Newly created unpublished draft with no brief/elements starts cleanly on the empty builder canvas.
+  if (
+    !assignment.published &&
+    !assignment.brief.trim() &&
+    assignment.instructions.length === 0
+  ) {
+    return [];
   }
   const blocks: ActivityElement[] = [
     {

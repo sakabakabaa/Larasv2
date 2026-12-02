@@ -88,3 +88,18 @@ test('sortRows orders by title or course code without mutating input', () => {
   assert.deepEqual(sortRows(rows, 'kelas').map((r) => r.id), ['1', '2']);
   assert.deepEqual(rows.map((r) => r.id), ['1', '2']);
 });
+
+test('draft status filter matches unpublished rows only and drafts stay in perhatian', () => {
+  const rows = [
+    row({ id: 'pub-1', published: true, done: true }),
+    row({ id: 'draft-1', published: false, done: false }),
+    row({ id: 'pub-2', published: true }),
+  ];
+  assert.equal(groupOfRow(rows[1], TODAY), 'perhatian');
+  assert.deepEqual(
+    rows
+      .filter((r) => matchesFilters(r, { ...DEFAULT_TUGAS_FILTERS, status: 'draft' }, TODAY))
+      .map((r) => r.id),
+    ['draft-1']
+  );
+});

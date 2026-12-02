@@ -38,6 +38,7 @@ import {
   PersonalCalendarEvent,
   QAPost,
   QAReply,
+  RubricCriterion,
   StudentAILimits,
   StudentProfile,
   StudentSectionAssignment,
@@ -150,6 +151,7 @@ interface NewAssignmentInput {
   dueTime: string;
   points: number;
   allowedAttempts?: number;
+  published?: boolean;
   brief: string;
   instructions: string[];
   criteria: {
@@ -159,6 +161,8 @@ interface NewAssignmentInput {
     proficient?: string;
     developing?: string;
   }[];
+  elements?: ActivityElement[];
+  activities?: ActivityMeta[] | null;
 }
 
 interface NewCourseInput {
@@ -493,14 +497,22 @@ interface LMSContextValue {
   ) => Promise<Result<void>>;
   restoreLessonVersion: (lessonId: string, versionId: string) => Promise<void>;
   addAssignment: (courseId: string, input: NewAssignmentInput) => Promise<Assignment | null>;
+  deleteAssignment: (assignmentId: string) => Promise<boolean>;
   updateAssignmentElements: (
     assignmentId: string,
     elements: ActivityElement[],
     meta?: {
       title?: string;
+      category?: AssignmentCategory;
       dueDate?: string;
       dueTime?: string;
       points?: number;
+      allowedAttempts?: number;
+      brief?: string;
+      instructions?: string[];
+      rubric?: RubricCriterion[];
+      activities?: ActivityMeta[] | null;
+      published?: boolean;
       saveVersionLabel?: string;
     },
     requestId?: string
@@ -3675,7 +3687,12 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           data.assignment,
           ...prev.filter((a) => a.id !== data.assignment.id),
         ]);
-        pushToast(t('lms.toast.assignmentPublished', { title: data.assignment.title }), 'success');
+        pushToast(
+          data.assignment.published
+            ? t('lms.toast.assignmentPublished', { title: data.assignment.title })
+            : t('lms.toast.assignmentDraftCreated', { title: data.assignment.title }),
+          'success'
+        );
         return data.assignment;
       } catch (err) {
         setAssignments(prevSnapshot);
@@ -3686,15 +3703,42 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [assignments, pushToast]
   );
 
+  const deleteAssignment = useCallback(
+    async (assignmentId: string): Promise<boolean> => {
+      const prevAssignments = assignments;
+      const prevSubmissions = submissions;
+      try {
+        unwrapResult(await api.assignments.delete(assignmentId, generateRequestId()));
+        setAssignments((prev) => prev.filter((a) => a.id !== assignmentId));
+        setSubmissions((prev) => prev.filter((s) => s.assignmentId !== assignmentId));
+        pushToast(t('lms.toast.assignmentDeleted'), 'success');
+        return true;
+      } catch (e) {
+        setAssignments(prevAssignments);
+        setSubmissions(prevSubmissions);
+        pushToast(formatApiErrorForToast(e, t('lms.toast.assignmentDeleteFailed')), 'error');
+        return false;
+      }
+    },
+    [assignments, submissions, pushToast]
+  );
+
   const updateAssignmentElements = useCallback(
     async (
       assignmentId: string,
       elements: ActivityElement[],
       meta?: {
         title?: string;
+        category?: AssignmentCategory;
         dueDate?: string;
         dueTime?: string;
         points?: number;
+        allowedAttempts?: number;
+        brief?: string;
+        instructions?: string[];
+        rubric?: RubricCriterion[];
+        activities?: ActivityMeta[] | null;
+        published?: boolean;
         saveVersionLabel?: string;
       },
       requestId?: string
@@ -3704,7 +3748,11 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         const data = unwrapResult(
           await api.builder.updateAssignmentElements(
             assignmentId,
-            { elements, meta },
+            {
+              elements,
+              ...(meta?.activities !== undefined ? { activities: meta.activities } : {}),
+              meta,
+            },
             requestId ?? generateRequestId()
           )
         );
@@ -5128,6 +5176,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     updateLessonElements,
     restoreLessonVersion,
     addAssignment,
+    deleteAssignment,
     updateAssignmentElements,
     restoreAssignmentVersion,
     saveAssignmentDraft,

@@ -4,6 +4,7 @@ import {
   normalizeElementActivityIds,
   validateActivities,
 } from '../../../shared/activities';
+import { computeRubricHash } from '../../../shared/gradingRules';
 import { ActivityElement, ActivityMeta, ActivityVersion } from '../../../types/lms';
 import { ApiError, BuilderApi } from '../types';
 import { MockStore } from './state';
@@ -175,17 +176,50 @@ export function createMockBuilderApi(store: MockStore): BuilderApi {
       return store.runMutation('builder.updateAssignmentElements', requestId, () => {
         const asg = store.workspace.assignments.find((a) => a.id === assignmentId);
         if (!asg) throw new ApiError({ code: 'NOT_FOUND', status: 404, message: 'Assignment not found.' });
-        asg.elements = payload.elements;
+        const textError = validateBuilderText(payload.elements);
+        if (textError) throw new ApiError({ code: 'VALIDATION_ERROR', status: 400, message: textError });
+        const incomingActivities =
+          payload.activities !== undefined ? payload.activities : payload.meta?.activities;
+        const effectiveActivities =
+          incomingActivities !== undefined ? incomingActivities : (asg.activities ?? undefined);
+        const actCheck = validateActivities(payload.elements, effectiveActivities);
+        if (!actCheck.ok) {
+          throw new ApiError({
+            code: 'VALIDATION_ERROR',
+            status: 400,
+            message: actCheck.error ?? 'Invalid activities.',
+          });
+        }
+        const normalizedElements = normalizeElementActivityIds(payload.elements);
+        const nextActivities: ActivityMeta[] | undefined =
+          incomingActivities === undefined
+            ? asg.activities
+            : incomingActivities === null
+              ? undefined
+              : normalizeActivitiesMeta(incomingActivities);
+        asg.elements = normalizedElements;
+        asg.activities = nextActivities;
         if (payload.meta?.title !== undefined) asg.title = payload.meta.title;
+        if (payload.meta?.category !== undefined) asg.category = payload.meta.category;
         if (payload.meta?.dueDate !== undefined) asg.dueDate = payload.meta.dueDate;
         if (payload.meta?.dueTime !== undefined) asg.dueTime = payload.meta.dueTime;
         if (payload.meta?.points !== undefined) asg.points = payload.meta.points;
+        if (payload.meta?.allowedAttempts !== undefined) asg.allowedAttempts = payload.meta.allowedAttempts;
+        if (payload.meta?.brief !== undefined) asg.brief = payload.meta.brief;
+        if (payload.meta?.instructions !== undefined) asg.instructions = payload.meta.instructions;
+        if (payload.meta?.rubric !== undefined) {
+          asg.rubric = payload.meta.rubric;
+          asg.rubricHash = computeRubricHash(payload.meta.rubric);
+        }
+        if (payload.meta?.published !== undefined) asg.published = payload.meta.published;
+        asg.updatedAt = new Date().toISOString();
         if (payload.meta?.saveVersionLabel) {
           const ver: ActivityVersion = {
             id: `ver-${Date.now().toString(36)}`,
             savedAt: 'Just now',
             label: payload.meta.saveVersionLabel,
-            elements: JSON.parse(JSON.stringify(payload.elements)),
+            elements: JSON.parse(JSON.stringify(normalizedElements)),
+            ...(nextActivities ? { activities: JSON.parse(JSON.stringify(nextActivities)) } : {}),
           };
           asg.versions = [ver, ...(asg.versions ?? [])];
         }
@@ -198,6 +232,9 @@ export function createMockBuilderApi(store: MockStore): BuilderApi {
         const ver = asg?.versions?.find((v) => v.id === versionId);
         if (!asg || !ver) throw new ApiError({ code: 'NOT_FOUND', status: 404, message: 'Assignment version not found.' });
         asg.elements = JSON.parse(JSON.stringify(ver.elements));
+        asg.activities = Array.isArray(ver.activities)
+          ? (JSON.parse(JSON.stringify(ver.activities)) as ActivityMeta[])
+          : undefined;
         return { assignment: asg };
       });
     },

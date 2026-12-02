@@ -22,7 +22,7 @@ export function createMockAssignmentsApi(store: MockStore): AssignmentsApi {
       return store.runQuery(
         () => {
           const assignment = store.workspace.assignments.find((a) => a.publicToken === token);
-          if (!assignment) {
+          if (!assignment || !assignment.published) {
             throw new ApiError({
               code: 'NOT_FOUND',
               status: 404,
@@ -129,14 +129,16 @@ export function createMockAssignmentsApi(store: MockStore): AssignmentsApi {
           dueDate: input.dueDate,
           dueTime: input.dueTime,
           points: input.points,
-          allowedAttempts: input.allowedAttempts ?? 1,
+          allowedAttempts: input.allowedAttempts ?? 2,
           publicToken: `tok-${Date.now().toString(36)}`,
-          published: true,
+          published: input.published ?? true,
           brief: input.brief,
           instructions: input.instructions,
           rubric,
           attachments: [],
           commonErrors: [],
+          ...(input.elements ? { elements: input.elements } : {}),
+          ...(input.activities ? { activities: input.activities } : {}),
           updatedAt: new Date().toISOString(),
           rubricHash: computeRubricHash(rubric),
         };
@@ -144,10 +146,33 @@ export function createMockAssignmentsApi(store: MockStore): AssignmentsApi {
         return { assignment };
       });
     },
+    delete(assignmentId, requestId) {
+      return store.runMutation('assignments.delete', requestId, () => {
+        const idx = store.workspace.assignments.findIndex((a) => a.id === assignmentId);
+        if (idx < 0) {
+          throw new ApiError({ code: 'NOT_FOUND', status: 404, message: 'Assignment not found.' });
+        }
+        const hasSubmissions = store.workspace.submissions.some(
+          (s) => s.assignmentId === assignmentId
+        );
+        if (hasSubmissions) {
+          throw new ApiError({
+            code: 'CONFLICT',
+            status: 409,
+            message: 'Cannot delete an assignment that already has student submissions.',
+          });
+        }
+        store.workspace.assignments = store.workspace.assignments.filter((a) => a.id !== assignmentId);
+        return { deleted: true, assignmentId };
+      });
+    },
     saveDraft(assignmentId, payload, requestId) {
       return store.runMutation('assignments.saveDraft', requestId, () => {
         const asg = store.workspace.assignments.find((a) => a.id === assignmentId);
         if (!asg) throw new ApiError({ code: 'NOT_FOUND', status: 404, message: 'Assignment not found.' });
+        if (!asg.published) {
+          throw new ApiError({ code: 'FORBIDDEN', status: 403, message: 'This assignment is not published yet.' });
+        }
         if (!isInteractiveAssignment(asg)) {
           throw new ApiError({ code: 'VALIDATION_ERROR', status: 400, message: 'This assignment does not have interactive blocks.' });
         }
@@ -187,6 +212,9 @@ export function createMockAssignmentsApi(store: MockStore): AssignmentsApi {
       return store.runMutation('assignments.submit', requestId, () => {
         const asg = store.workspace.assignments.find((a) => a.id === assignmentId);
         if (!asg) throw new ApiError({ code: 'NOT_FOUND', status: 404, message: 'Assignment not found.' });
+        if (!asg.published && store.currentUser?.role === 'mahasiswa') {
+          throw new ApiError({ code: 'FORBIDDEN', status: 403, message: 'This assignment is not published yet.' });
+        }
         const studentId = payload.onBehalfOfStudentId ?? store.currentUser?.id ?? 'stu-maya';
         let sub = store.workspace.submissions.find(
           (s) => s.assignmentId === assignmentId && s.studentId === studentId

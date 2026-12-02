@@ -373,6 +373,7 @@ export interface Assignment {
   attachments: Attachment[];
   commonErrors?: string[];
   elements?: ActivityElement[];
+  activities?: ActivityMeta[];
   versions?: ActivityVersion[];
   updatedAt?: string;
   rubricHash?: string;

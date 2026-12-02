@@ -1,19 +1,21 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ClipboardCheck,
   FileText,
   GraduationCap,
+  LayoutGrid,
   Plus,
   X,
 } from 'lucide-react';
 import { useLMS } from '../context/LMSContext';
 import { useT } from '../i18n';
-import { AssignmentCategory, type BatchAiJob } from '../types/lms';
+import type { BatchAiJob } from '../types/lms';
 import { api } from '../data/api';
 import {
   getEffectiveScore,
   getStudentAssignmentStatus,
 } from '../utils/formatters';
+import { defaultAssignmentDueDate } from '../shared/assignmentBuilder';
 import { isInteractiveAssignment } from '../shared/interactiveAssignment';
 import { supportsBatchPreGrade } from '../shared/batchPreGrading';
 import { GradingQueueView } from './GradingQueueView';
@@ -28,7 +30,9 @@ import {
   LogoLoader,
 } from './states';
 import { AnimatedModal, CountBadgePop, SlidingTabIndicator } from './motion';
-import { DateField, Select, TimeField } from './ui/controls';
+import { Select } from './ui/controls';
+import { DESKTOP_ONLY_MIN_WIDTH } from './workspace/DesktopOnlyGate';
+import { useWorkspaceMinWidth } from './workspace/tokens';
 
 interface TugasViewProps {
   initialTab?: 'semua' | 'perlu_dinilai' | 'nilai';
@@ -56,12 +60,14 @@ export const TugasView: React.FC<TugasViewProps> = ({
     addAssignment,
     navigate,
     route,
+    pushToast,
     workspaceLoading,
     workspaceError,
     refreshWorkspace,
     unseenAssignmentNotificationIds,
   } = useLMS();
   const t = useT();
+  const builderFits = useWorkspaceMinWidth(DESKTOP_ONLY_MIN_WIDTH);
 
   const [activeTab, setActiveTab] = useState<'semua' | 'perlu_dinilai' | 'nilai'>(
     role === 'dosen' && initialTab === 'perlu_dinilai'
@@ -72,17 +78,12 @@ export const TugasView: React.FC<TugasViewProps> = ({
   );
   const [courseFilter, setCourseFilter] = useState<string>(initialCourseId ?? 'all');
 
-  // Quick Create Assignment modal for dosen
-  const [createOpen, setCreateOpen] = useState(false);
+  // 1-step Select Course modal when creating a new assignment from "All Courses"
+  const [coursePickerOpen, setCoursePickerOpen] = useState(false);
   const [targetCourseId, setTargetCourseId] = useState<string>(
-    initialCourseId ?? courses[0]?.id ?? 'data-101'
+    initialCourseId ?? courses[0]?.id ?? ''
   );
-  const [title, setTitle] = useState('');
-  const [category, setCategory] = useState<AssignmentCategory>('Assignments');
-  const [dueDate, setDueDate] = useState(() => api.schedule.getTodayIso());
-  const [dueTime, setDueTime] = useState('23:59');
-  const [points, setPoints] = useState(100);
-  const [brief, setBrief] = useState('');
+  const [creatingDraft, setCreatingDraft] = useState(false);
 
   // Batch AI pre-grading state for Needs Grading overview
   const [activeBatchesByAssignment, setActiveBatchesByAssignment] = useState<
@@ -112,10 +113,68 @@ export const TugasView: React.FC<TugasViewProps> = ({
     };
   }, [role, activeTab]);
 
+  const createDraftAndOpenBuilder = useCallback(
+    async (selectedCourseId: string) => {
+      if (creatingDraft || !selectedCourseId) return;
+      if (!builderFits) {
+        pushToast(t('courseAsg.createDesktopOnly'), 'info');
+        return;
+      }
+      setCreatingDraft(true);
+      try {
+        const courseCount = assignments.filter((a) => a.courseId === selectedCourseId).length;
+        const created = await addAssignment(selectedCourseId, {
+          title: t('courseAsg.untitledDraftTitle', { n: courseCount + 1 }),
+          category: 'Assignments',
+          dueDate: defaultAssignmentDueDate(),
+          dueTime: '23:59',
+          points: 100,
+          allowedAttempts: 2,
+          published: false,
+          brief: '',
+          instructions: [],
+          criteria: [],
+          elements: [],
+        });
+        if (!created) return;
+        setCoursePickerOpen(false);
+        navigate({
+          view: 'builder',
+          courseId: created.courseId,
+          targetType: 'assignment',
+          targetId: created.id,
+        });
+      } finally {
+        setCreatingDraft(false);
+      }
+    },
+    [creatingDraft, builderFits, pushToast, t, assignments, addAssignment, navigate]
+  );
+
+  const handleStartNewAssignment = useCallback(
+    (explicitCourseId?: string) => {
+      if (!builderFits) {
+        pushToast(t('courseAsg.createDesktopOnly'), 'info');
+        return;
+      }
+      const preferred =
+        explicitCourseId ??
+        (courseFilter !== 'all' ? courseFilter : courses.length === 1 ? courses[0].id : undefined);
+      if (preferred) {
+        void createDraftAndOpenBuilder(preferred);
+        return;
+      }
+      if (courses.length === 0) return;
+      setTargetCourseId((prev) =>
+        courses.some((c) => c.id === prev) ? prev : courses[0].id
+      );
+      setCoursePickerOpen(true);
+    },
+    [builderFits, pushToast, t, courseFilter, courses, createDraftAndOpenBuilder]
+  );
+
   // Re-sync the tab and class filter on every navigation to this view, including
-  // clicking "Tugas" in the sidebar while a different tab is open. Depending on
-  // `route` (a new object per navigation) instead of the initial* props means the
-  // sidebar always lands on the default list, not the last tab the user left open.
+  // clicking "Tugas" in the sidebar while a different tab is open.
   useEffect(() => {
     setActiveTab(
       role === 'dosen' && initialTab === 'perlu_dinilai'
@@ -127,7 +186,6 @@ export const TugasView: React.FC<TugasViewProps> = ({
     setCourseFilter(initialCourseId ?? 'all');
     if (initialCourseId) setTargetCourseId(initialCourseId);
     if (role === 'dosen' && initialAction === 'create') {
-      setCreateOpen(true);
       navigate(
         {
           view: 'tugas',
@@ -136,6 +194,7 @@ export const TugasView: React.FC<TugasViewProps> = ({
         },
         { replace: true }
       );
+      handleStartNewAssignment(initialCourseId);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [route, role]);
@@ -146,8 +205,13 @@ export const TugasView: React.FC<TugasViewProps> = ({
 
   const todayIso = api.schedule.getTodayIso();
 
+  const visibleAssignments = useMemo(
+    () => (role === 'mahasiswa' ? assignments.filter((a) => a.published) : assignments),
+    [assignments, role]
+  );
+
   const listItems = useMemo<TugasListItem[]>(() => {
-    return assignments.map((asg) => {
+    return visibleAssignments.map((asg) => {
       const course = getCourseById(asg.courseId);
       const base = {
         id: asg.id,
@@ -159,10 +223,11 @@ export const TugasView: React.FC<TugasViewProps> = ({
         dueDate: asg.dueDate,
         dueTime: asg.dueTime,
         points: asg.points,
+        published: asg.published,
       };
 
       if (role === 'dosen') {
-        const needsGrading = getNeedsGradingQueue(asg.courseId, asg.id).length;
+        const needsGrading = asg.published ? getNeedsGradingQueue(asg.courseId, asg.id).length : 0;
         const submitted = submissions.filter(
           (s) =>
             s.assignmentId === asg.id && (s.status === 'submitted' || s.status === 'graded')
@@ -173,10 +238,10 @@ export const TugasView: React.FC<TugasViewProps> = ({
           submitted,
           enrolled: Math.max(course?.enrolledCount ?? 0, submitted),
           isInteractive: isInteractiveAssignment(asg),
-          canPreGrade: supportsBatchPreGrade(asg),
+          canPreGrade: asg.published && supportsBatchPreGrade(asg),
           activeBatchStatus: activeBatchesByAssignment[asg.id]?.status ?? null,
-          attention: needsGrading > 0,
-          done: needsGrading === 0 && asg.dueDate < todayIso,
+          attention: !asg.published || needsGrading > 0,
+          done: asg.published && needsGrading === 0 && asg.dueDate < todayIso,
         };
       }
 
@@ -203,30 +268,23 @@ export const TugasView: React.FC<TugasViewProps> = ({
             : t('tugas.points', { points: asg.points }),
       };
     });
-  }, [assignments, role, submissions, todayIso, getCourseById, getStudentSubmission, getNeedsGradingQueue, activeBatchesByAssignment, unseenAssignmentNotificationIds, t]);
+  }, [
+    visibleAssignments,
+    role,
+    submissions,
+    todayIso,
+    getCourseById,
+    getStudentSubmission,
+    getNeedsGradingQueue,
+    activeBatchesByAssignment,
+    unseenAssignmentNotificationIds,
+    t,
+  ]);
 
-  const handleCreateAssignment = async (e: React.FormEvent) => {
+  const handleConfirmCoursePicker = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!title.trim() || !targetCourseId) return;
-    const created = await addAssignment(targetCourseId, {
-      title: title.trim(),
-      category,
-      dueDate,
-      dueTime,
-      points,
-      allowedAttempts: 2,
-      brief: brief.trim() || 'Selesaikan tugas sesuai panduan di kelas.',
-      instructions: [],
-      criteria: [
-        { title: 'Ketepatan Konsep', maxPoints: Math.round(points * 0.5) },
-        { title: 'Analisis & Kejelasan', maxPoints: points - Math.round(points * 0.5) },
-      ],
-    });
-    if (!created) return;
-    setCreateOpen(false);
-    setTitle('');
-    setBrief('');
-    navigate({ view: 'assignment', courseId: created.courseId, assignmentId: created.id });
+    if (!targetCourseId) return;
+    void createDraftAndOpenBuilder(targetCourseId);
   };
 
   if (role === 'admin') {
@@ -285,8 +343,9 @@ export const TugasView: React.FC<TugasViewProps> = ({
                 </button>
                 <button
                   type="button"
-                  onClick={() => setCreateOpen(true)}
-                  className="inline-flex items-center gap-2 px-4 py-2 rounded-full text-xs sm:text-sm font-semibold bg-[var(--brand-action)] hover:bg-[var(--brand-action-hover)] text-white shadow-[0_8px_20px_rgba(179,38,30,0.24)] transition-all whitespace-nowrap"
+                  disabled={creatingDraft || courses.length === 0}
+                  onClick={() => handleStartNewAssignment()}
+                  className="inline-flex items-center gap-2 px-4 py-2 rounded-full text-xs sm:text-sm font-semibold bg-[var(--brand-action)] hover:bg-[var(--brand-action-hover)] text-white shadow-[0_8px_20px_rgba(179,38,30,0.24)] transition-all disabled:opacity-50 whitespace-nowrap"
                 >
                   <Plus className="w-4 h-4 shrink-0" />
                   <span>{t('tugas.newButton')}</span>
@@ -421,9 +480,16 @@ export const TugasView: React.FC<TugasViewProps> = ({
           onCourseFilterChange={setCourseFilter}
           todayIso={todayIso}
           onOpen={(item) =>
-            navigate({ view: 'assignment', courseId: item.courseId, assignmentId: item.id })
+            role === 'dosen' && item.published === false
+              ? navigate({
+                  view: 'builder',
+                  courseId: item.courseId,
+                  targetType: 'assignment',
+                  targetId: item.id,
+                })
+              : navigate({ view: 'assignment', courseId: item.courseId, assignmentId: item.id })
           }
-          onCreate={role === 'dosen' ? () => setCreateOpen(true) : undefined}
+          onCreate={role === 'dosen' && courses.length > 0 ? () => handleStartNewAssignment() : undefined}
           onPreGrade={
             role === 'dosen'
               ? (item) =>
@@ -437,138 +503,65 @@ export const TugasView: React.FC<TugasViewProps> = ({
         />
       )}
 
-      {/* Quick Create Assignment Modal (Dosen) */}
+      {/* 1-Step Select Course Modal -> Create Draft -> Visual Builder */}
       <AnimatedModal
-        open={createOpen && role === 'dosen'}
-        onBackdropClick={() => setCreateOpen(false)}
-        panelClassName="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl max-w-lg w-full p-6 shadow-2xl"
-        ariaLabel={t('tugas.createNew')}
+        open={coursePickerOpen && role === 'dosen'}
+        onBackdropClick={() => !creatingDraft && setCoursePickerOpen(false)}
+        panelClassName="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl max-w-md w-full p-6 shadow-2xl"
+        ariaLabel={t('tugas.selectCourseTitle')}
       >
-          <form onSubmit={handleCreateAssignment} className="space-y-4">
-            <div className="flex items-center justify-between">
-              <h2 className="text-base font-bold text-[var(--text-ink)]">{t('tugas.createNew')}</h2>
-              <button
-                type="button"
-                onClick={() => setCreateOpen(false)}
-                aria-label={t('tugas.closeDialogAria')}
-                className="p-1.5 rounded-lg text-[var(--text-ink-3)] hover:text-[var(--text-ink)]"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
+        <form onSubmit={handleConfirmCoursePicker} className="space-y-4">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-base font-bold text-[var(--text-ink)]">
+              {t('tugas.selectCourseTitle')}
+            </h2>
+            <button
+              type="button"
+              disabled={creatingDraft}
+              onClick={() => setCoursePickerOpen(false)}
+              aria-label={t('tugas.closeDialogAria')}
+              className="p-1.5 rounded-lg text-[var(--text-ink-3)] hover:text-[var(--text-ink)]"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs font-semibold text-[var(--text-ink-2)] mb-1">
-                  {t('tugas.form.course')}
-                </label>
-                <Select
-                  value={targetCourseId}
-                  onChange={(e) => setTargetCourseId(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-sm text-[var(--text-ink)]"
-                >
-                  {courses.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.code} · {c.title}
-                    </option>
-                  ))}
-                </Select>
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-[var(--text-ink-2)] mb-1">
-                  {t('tugas.form.category')}
-                </label>
-                <Select
-                  value={category}
-                  onChange={(e) => setCategory(e.target.value as AssignmentCategory)}
-                  className="w-full px-3 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-sm text-[var(--text-ink)]"
-                >
-                  <option value="Assignments">{t('courseAsg.category.assignments')}</option>
-                  <option value="Labs">{t('courseAsg.category.labs')}</option>
-                  <option value="Quizzes">{t('courseAsg.category.quizzes')}</option>
-                  <option value="Exams">{t('tugas.form.categoryExams')}</option>
-                </Select>
-              </div>
-            </div>
+          <div>
+            <label className="block text-xs font-semibold text-[var(--text-ink-2)] mb-1.5">
+              {t('tugas.form.course')}
+            </label>
+            <Select
+              value={targetCourseId}
+              onChange={(e) => setTargetCourseId(e.target.value)}
+              className="w-full px-3 py-2.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-sm text-[var(--text-ink)]"
+            >
+              {courses.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.code} · {c.title}
+                </option>
+              ))}
+            </Select>
+          </div>
 
-            <div>
-              <label className="block text-xs font-semibold text-[var(--text-ink-2)] mb-1">
-                {t('tugas.form.titleLabel')}
-              </label>
-              <input
-                required
-                value={title}
-                onChange={(e) => setTitle(e.target.value)}
-                placeholder={t('tugas.form.titlePlaceholder')}
-                className="w-full px-3 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-sm text-[var(--text-ink)]"
-              />
-            </div>
-
-            <div className="grid grid-cols-3 gap-3">
-              <div>
-                <label className="block text-xs font-semibold text-[var(--text-ink-2)] mb-1">
-                  {t('tugas.form.dueDate')}
-                </label>
-                <DateField
-                  value={dueDate}
-                  onChange={(e) => setDueDate(e.target.value)}
-                  className="w-full px-2.5 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-xs font-mono-tabular text-[var(--text-ink)]"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-[var(--text-ink-2)] mb-1">
-                  {t('tugas.form.time')}
-                </label>
-                <TimeField
-                  value={dueTime}
-                  onChange={(e) => setDueTime(e.target.value)}
-                  className="w-full px-2.5 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-xs font-mono-tabular text-[var(--text-ink)]"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-[var(--text-ink-2)] mb-1">
-                  {t('tugas.form.points')}
-                </label>
-                <input
-                  type="number"
-                  min={1}
-                  max={1000}
-                  value={points}
-                  onChange={(e) => setPoints(Number(e.target.value) || 100)}
-                  className="w-full px-2.5 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-xs font-mono-tabular text-[var(--text-ink)]"
-                />
-              </div>
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-[var(--text-ink-2)] mb-1">
-                {t('tugas.form.brief')}
-              </label>
-              <textarea
-                rows={3}
-                value={brief}
-                onChange={(e) => setBrief(e.target.value)}
-                placeholder={t('tugas.form.briefPlaceholder')}
-                className="w-full px-3 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-sm text-[var(--text-ink)]"
-              />
-            </div>
-
-            <div className="flex justify-end gap-2 pt-2">
-              <button
-                type="button"
-                onClick={() => setCreateOpen(false)}
-                className="px-4 py-2 rounded-full text-xs font-semibold text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)]"
-              >
-                {t('common.cancel')}
-              </button>
-              <button
-                type="submit"
-                className="px-5 py-2 rounded-full text-xs font-semibold bg-[var(--brand-action)] hover:bg-[var(--brand-action-hover)] text-white"
-              >
-                {t('tugas.form.save')}
-              </button>
-            </div>
-          </form>
+          <div className="flex justify-end gap-2 pt-2">
+            <button
+              type="button"
+              disabled={creatingDraft}
+              onClick={() => setCoursePickerOpen(false)}
+              className="px-4 py-2 rounded-full text-xs font-semibold text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)]"
+            >
+              {t('common.cancel')}
+            </button>
+            <button
+              type="submit"
+              disabled={creatingDraft || !targetCourseId}
+              className="inline-flex items-center gap-1.5 px-5 py-2 rounded-full text-xs font-semibold bg-[var(--brand-action)] hover:bg-[var(--brand-action-hover)] text-white disabled:opacity-50"
+            >
+              <LayoutGrid className="w-3.5 h-3.5" />
+              {t('tugas.openBuilderBtn')}
+            </button>
+          </div>
+        </form>
       </AnimatedModal>
 
       {/* Batch AI Pre-Grading Modal from Needs Grading overview */}

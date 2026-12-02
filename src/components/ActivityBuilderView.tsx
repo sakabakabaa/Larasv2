@@ -97,6 +97,11 @@ import {
   type PlaceLocation,
 } from '../shared/activityBuilder';
 import type { LegacyActivityMode } from '../shared/activities';
+import {
+  checkAssignmentPublishIssues,
+  buildRubricCriterion,
+  deriveAssignmentBriefFromElements,
+} from '../shared/assignmentBuilder';
 import { ActivityElementRenderer, ELEMENT_TYPE_LABEL_KEYS } from './ActivityElementRenderer';
 import { LessonReader } from './activities/LessonReader';
 import { LiveStudentPreview } from './live/LiveStudentPreview';
@@ -104,6 +109,11 @@ import { computeLiveSessionWindow } from '../shared/liveClassHelpers';
 import { isSafeHttpUrl } from '../utils/formatters';
 import { AnimatedModal, PANE_SPRING } from './motion';
 import { BackButton } from './ui/BackButton';
+import { AssignmentPageSettingsPanel } from './builder/AssignmentPageSettingsPanel';
+import {
+  AssignmentAiDraftModal,
+  type GeneratedAssignmentDraft,
+} from './builder/AssignmentAiDraftModal';
 import {
   InspectorTabs,
   PanelHeader,
@@ -120,7 +130,15 @@ import {
   WS_CONTROL_H,
   WS_CONTROL_RADIUS,
 } from './workspace';
-import { ApiError, Result, api, generateRequestId, getActiveMockMode, unwrapResult } from '../data/api';
+import {
+  ApiError,
+  type AssignmentBuilderMetaUpdate,
+  Result,
+  api,
+  generateRequestId,
+  getActiveMockMode,
+  unwrapResult,
+} from '../data/api';
 import {
   LogoLoader,
   ConfirmDialog,
@@ -134,7 +152,7 @@ import {
   SaveStatusKind,
 } from './states';
 import { useI18n, type TranslateFn, type TranslationKey } from '../i18n';
-import { DateField, Select } from './ui/controls';
+import { Select } from './ui/controls';
 
 const ISO_TIMESTAMP_RE = /^\d{4}-\d{2}-\d{2}T/;
 
@@ -181,6 +199,18 @@ const WIDGET_CATEGORY_LABEL_KEYS: Record<'content' | 'questions' | 'writing', Tr
 };
 
 const TEMPLATE_KEYS: Record<string, { name: TranslationKey; tagline: TranslationKey }> = {
+  'tpl-two-part-writing': {
+    name: 'builder.template.twoPartWriting.name',
+    tagline: 'builder.template.twoPartWriting.tagline',
+  },
+  'tpl-auto-quiz': {
+    name: 'builder.template.autoQuiz.name',
+    tagline: 'builder.template.autoQuiz.tagline',
+  },
+  'tpl-blank-assignment': {
+    name: 'builder.template.blankAssignment.name',
+    tagline: 'builder.template.blankAssignment.tagline',
+  },
   'tpl-interactive-lesson': {
     name: 'builder.template.interactiveLesson.name',
     tagline: 'builder.template.interactiveLesson.tagline',
@@ -246,6 +276,24 @@ function formatPublishIssue(
       return t('builder.issue.activityEmpty');
     case 'activityTitleMissing':
       return t('builder.issue.activityTitleMissing');
+    case 'assignmentTitleMissing':
+      return t('builder.issue.assignmentTitleMissing');
+    case 'assignmentPointsInvalid':
+      return t('builder.issue.assignmentPointsInvalid');
+    case 'assignmentNoAnswerableBlock':
+      return t('builder.issue.assignmentNoAnswerableBlock');
+    case 'gapFillKeyMissing':
+      return t('builder.issue.gapFillKeyMissing');
+    case 'pairMatchKeyMissing':
+      return t('builder.issue.pairMatchKeyMissing');
+    case 'sortListItemsMissing':
+      return t('builder.issue.sortListItemsMissing');
+    case 'rubricCriterionTitleMissing':
+      return t('builder.issue.rubricCriterionTitleMissing');
+    case 'rubricCriterionPointsInvalid':
+      return t('builder.issue.rubricCriterionPointsInvalid');
+    case 'rubricSumMismatch':
+      return issue.issue;
     default:
       return issue.issue;
   }
@@ -330,6 +378,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
     liveSessions,
     lessons,
     assignments,
+    submissions,
     getCourseById,
     updateLiveSessionMeta,
     updateLiveSessionElements,
@@ -340,6 +389,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
     restoreLessonVersion,
     updateAssignmentElements,
     restoreAssignmentVersion,
+    deleteAssignment,
     navigate,
     goBack,
     registerNavigationGuard,
@@ -500,7 +550,9 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
       (!assignment.elements || assignment.elements.length === 0)
     ) {
       didHydrateRef.current = key;
-      void updateAssignmentElements(assignment.id, hydratedInitial);
+      if (hydratedInitial.length > 0) {
+        void updateAssignmentElements(assignment.id, hydratedInitial);
+      }
     } else {
       didHydrateRef.current = key;
     }
@@ -524,11 +576,14 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
     return [];
   }, [localElements, targetType, liveSession, lesson, assignment, hydratedInitial]);
 
-  const supportsActivities = targetType === 'live_class' || targetType === 'lesson';
-  const legacyMode: LegacyActivityMode = targetType === 'lesson' ? 'single' : 'per-element';
+  const supportsActivities =
+    targetType === 'live_class' || targetType === 'lesson' || targetType === 'assignment';
+  const legacyMode: LegacyActivityMode =
+    targetType === 'live_class' ? 'per-element' : 'single';
   const serverActivities: ActivityMeta[] | null =
     (targetType === 'live_class' ? liveSession?.activities : undefined) ??
     (targetType === 'lesson' ? lesson?.activities : undefined) ??
+    (targetType === 'assignment' ? assignment?.activities : undefined) ??
     null;
   const currentActivities: ActivityMeta[] | null =
     localActivities !== undefined ? localActivities : serverActivities;
@@ -593,6 +648,10 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
   const [showVersions, setShowVersions] = useState(false);
   const [showImport, setShowImport] = useState(false);
   const [showPrePublish, setShowPrePublish] = useState(false);
+  const [showAiDraft, setShowAiDraft] = useState(false);
+  const [confirmDiscardDraftOpen, setConfirmDiscardDraftOpen] = useState(false);
+  const [confirmUnpublishOpen, setConfirmUnpublishOpen] = useState(false);
+  const [publishingAssignment, setPublishingAssignment] = useState(false);
   const [importDocText, setImportDocText] = useState('');
   const [importAsActivities, setImportAsActivities] = useState(true);
   const mediaInputRef = useRef<HTMLInputElement>(null);
@@ -691,7 +750,15 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
           reqId
         );
       } else if (targetType === 'assignment' && assignment) {
-        result = await updateAssignmentElements(assignment.id, next, { saveVersionLabel }, reqId);
+        result = await updateAssignmentElements(
+          assignment.id,
+          next,
+          {
+            saveVersionLabel,
+            ...(nextActivities !== undefined ? { activities: nextActivities } : {}),
+          },
+          reqId
+        );
       }
 
       if (result.ok) {
@@ -1341,7 +1408,24 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
     if (supportsActivities) {
       // Templates arrive pre-grouped into activities (steps), not as loose elements.
       const tplDoc = buildDocFromGroups(generated, tpl.groups);
-      commitDoc(mode === 'replace' ? tplDoc : appendDocs(workingDoc, tplDoc), true);
+      const nextDoc = mode === 'replace' ? tplDoc : appendDocs(workingDoc, tplDoc);
+      if (targetType === 'assignment' && assignment && mode === 'replace') {
+        setUndoStack((prev) => [...prev.slice(-39), snapshotCurrent()]);
+        setRedoStack([]);
+        setLocalElements(nextDoc.elements);
+        setLocalActivities(nextDoc.activities);
+        const metaPatch: AssignmentBuilderMetaUpdate = {
+          activities: nextDoc.activities,
+        };
+        if (tpl.defaultCategory) metaPatch.category = tpl.defaultCategory;
+        if (tpl.defaultPoints) metaPatch.points = tpl.defaultPoints;
+        if (tpl.defaultRubric && tpl.defaultRubric.length > 0) {
+          metaPatch.rubric = tpl.defaultRubric.map((r) => buildRubricCriterion(r));
+        }
+        void updateAssignmentElements(assignment.id, nextDoc.elements, metaPatch);
+      } else {
+        commitDoc(nextDoc, true);
+      }
     } else {
       commitElements(mode === 'replace' ? generated : [...currentElements, ...generated], true);
     }
@@ -1357,10 +1441,19 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
 
   // Pre-Publish Checks
   const prePublishReport = useMemo(() => {
-    const shared = checkPublishIssues(
-      currentElements as unknown as BuilderElementLike[],
-      viewDoc ? viewDoc.activities : null
-    );
+    const shared =
+      targetType === 'assignment' && assignment
+        ? checkAssignmentPublishIssues({
+            title: assignment.title,
+            points: assignment.points,
+            elements: currentElements,
+            activities: viewDoc ? viewDoc.activities : null,
+            rubric: assignment.rubric,
+          })
+        : checkPublishIssues(
+            currentElements as unknown as BuilderElementLike[],
+            viewDoc ? viewDoc.activities : null
+          );
     const mustFix: { elementId: string; title: string; issue: string }[] = shared.mustFix.map(
       (item) => ({
         elementId: item.elementId,
@@ -1389,7 +1482,8 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
       }
       if (
         el.type === 'mcq' &&
-        (el.correctOptionIndex === undefined || !el.options?.length)
+        (el.correctOptionIndex === undefined || !el.options?.length) &&
+        !mustFix.some((m) => m.elementId === el.id)
       ) {
         mustFix.push({
           elementId: el.id,
@@ -1413,7 +1507,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
       }
     }
     return { mustFix, suggestions };
-  }, [currentElements, viewDoc, t]);
+  }, [targetType, assignment, currentElements, viewDoc, t]);
 
   // Document import parser
   const applyImportedElements = (imported: Array<Record<string, unknown>>) => {
@@ -1589,9 +1683,49 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
   const handleSaveSnapshot = () => {
     void saveElements(
       currentElements,
-      `Saved ${currentElements.length} block${currentElements.length === 1 ? '' : 's'}`
+      `Saved ${currentElements.length} block${currentElements.length === 1 ? '' : 's'}`,
+      undefined,
+      undefined,
+      currentActivities
     );
   };
+
+  const handlePatchAssignmentMeta = useCallback(
+    (meta: AssignmentBuilderMetaUpdate) => {
+      if (targetType !== 'assignment' || !assignment) return;
+      void updateAssignmentElements(assignment.id, currentElements, {
+        ...meta,
+        ...(currentActivities !== undefined ? { activities: currentActivities } : {}),
+      });
+    },
+    [targetType, assignment, currentElements, currentActivities, updateAssignmentElements]
+  );
+
+  const handleApplyAiDraft = useCallback(
+    async (draft: GeneratedAssignmentDraft) => {
+      if (targetType !== 'assignment' || !assignment) return;
+      setUndoStack((prev) => [...prev.slice(-39), snapshotCurrent()]);
+      setRedoStack([]);
+      setLocalElements(draft.doc.elements);
+      setLocalActivities(draft.doc.activities);
+      const res = await updateAssignmentElements(assignment.id, draft.doc.elements, {
+        ...(draft.title ? { title: draft.title } : {}),
+        ...(draft.brief ? { brief: draft.brief } : {}),
+        ...(draft.instructions ? { instructions: draft.instructions } : {}),
+        ...(draft.rubric ? { rubric: draft.rubric } : {}),
+        ...(draft.points ? { points: draft.points } : {}),
+        activities: draft.doc.activities,
+        saveVersionLabel: 'AI Draft',
+      });
+      if (res.ok) {
+        setSelectedId(draft.doc.elements[0]?.id ?? null);
+        pushToast(t('courseAsg.toastAiPopulated'), 'success');
+      } else {
+        pushToast(res.error.message || t('courseAsg.toastAiFailed'), 'error');
+      }
+    },
+    [targetType, assignment, snapshotCurrent, updateAssignmentElements, pushToast, t]
+  );
 
   const handlePublishLive = async () => {
     if (prePublishReport.mustFix.length > 0) {
@@ -1600,10 +1734,76 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
       return;
     }
     if (liveSession) {
-      await saveElements(currentElements, 'Published Live');
+      await saveElements(currentElements, 'Published Live', undefined, undefined, currentActivities);
       await publishLiveSession(liveSession.id, 'live');
       navigate({ view: 'live_class', courseId: course!.id, sessionId: liveSession.id });
     }
+  };
+
+  const handlePublishAssignment = async () => {
+    if (!assignment || !course || publishingAssignment) return;
+    if (prePublishReport.mustFix.length > 0) {
+      setShowPrePublish(true);
+      pushToast(t('builder.toast.mustFixBeforePublish'), 'error');
+      return;
+    }
+    setPublishingAssignment(true);
+    try {
+      const effectiveBrief = deriveAssignmentBriefFromElements(
+        assignment.brief,
+        currentElements
+      );
+      const res = await updateAssignmentElements(assignment.id, currentElements, {
+        brief: effectiveBrief,
+        activities: viewDoc ? viewDoc.activities : currentActivities,
+        published: true,
+        saveVersionLabel: 'Published',
+      });
+      if (!res.ok) {
+        pushToast(res.error.message || t('builder.toast.mustFixBeforePublish'), 'error');
+        return;
+      }
+      dirtyRef.current = false;
+      setQueuedChanges(0);
+      setSaveStatus('saved');
+      clearLocalDraft();
+      setShowPrePublish(false);
+      pushToast(t('builder.assignment.toastPublished'), 'success');
+      navigate({ view: 'assignment', courseId: course.id, assignmentId: assignment.id });
+    } finally {
+      setPublishingAssignment(false);
+    }
+  };
+
+  const handlePublishPrimary = async () => {
+    if (targetType === 'assignment') {
+      await handlePublishAssignment();
+    } else {
+      await handlePublishLive();
+    }
+  };
+
+  const handleUnpublishAssignment = async () => {
+    if (!assignment) return;
+    const res = await updateAssignmentElements(assignment.id, currentElements, {
+      published: false,
+      activities: viewDoc ? viewDoc.activities : currentActivities,
+    });
+    if (res.ok) {
+      pushToast(t('builder.assignment.toastUnpublished'), 'info');
+    } else {
+      pushToast(res.error.message || t('common.error'), 'error');
+    }
+  };
+
+  const handleDiscardDraft = async () => {
+    if (!assignment || !course) return;
+    const ok = await deleteAssignment(assignment.id);
+    if (!ok) return;
+    dirtyRef.current = false;
+    setQueuedChanges(0);
+    clearLocalDraft();
+    navigate({ view: 'course', courseId: course.id, tab: 'tugas' });
   };
 
   const handleRestoreVersion = (versionId: string) => {
@@ -1718,7 +1918,11 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
   };
 
   const jumpToIssueTarget = (targetId: string, tab: InspectorTab = 'content') => {
-    if (supportsActivities && canvasSections.some((sec) => sec.meta.id === targetId)) {
+    if (targetId === '__assignment__' || targetId === '__rubric__') {
+      setSelectedId(null);
+      setSelectedActivityId(null);
+      openRightPanel();
+    } else if (supportsActivities && canvasSections.some((sec) => sec.meta.id === targetId)) {
       selectActivity(targetId);
     } else {
       setSelectedId(targetId);
@@ -1765,7 +1969,20 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
     ? prePublishReport.mustFix.filter((m) => m.elementId === selectedElement.id)
     : [];
 
-  const hasPublishAction = targetType === 'live_class' && Boolean(liveSession);
+  const assignmentSubmissionCount =
+    targetType === 'assignment' && assignment
+      ? submissions.filter((s) => s.assignmentId === assignment.id).length
+      : 0;
+
+  const hasPublishAction =
+    (targetType === 'live_class' && Boolean(liveSession)) ||
+    (targetType === 'assignment' && Boolean(assignment) && !assignment.published);
+
+  const sortedTemplates = useMemo(() => {
+    const score = (rec: string) =>
+      rec === targetType ? 0 : rec === 'any' ? 1 : 2;
+    return [...BUILDER_TEMPLATES].sort((a, b) => score(a.recommendedFor) - score(b.recommendedFor));
+  }, [targetType]);
 
   return (
     <div className="w-full max-w-[1640px] mx-auto px-4 sm:px-6 pb-5 pt-1">
@@ -1810,6 +2027,28 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                 <span className="hidden 2xl:inline-flex items-center px-2 py-0.5 rounded-lg bg-[var(--brand-tint)] text-[var(--brand-text)] text-[11px] font-semibold whitespace-nowrap shrink-0">
                   {targetBadgeLabel}
                 </span>
+
+                {targetType === 'assignment' && assignment && (
+                  <span
+                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-semibold whitespace-nowrap shrink-0 ${
+                      assignment.published
+                        ? 'bg-[var(--semantic-success-tint)] text-[var(--semantic-success)]'
+                        : 'bg-[var(--semantic-warning-tint)] text-[var(--semantic-warning)]'
+                    }`}
+                  >
+                    <span
+                      className={`w-1.5 h-1.5 rounded-full ${
+                        assignment.published
+                          ? 'bg-[var(--semantic-success)]'
+                          : 'bg-[var(--semantic-warning)]'
+                      }`}
+                      aria-hidden="true"
+                    />
+                    {assignment.published
+                      ? t('builder.assignment.statusPublished')
+                      : t('builder.assignment.statusDraft')}
+                  </span>
+                )}
 
                 <input
                   type="text"
@@ -1904,6 +2143,18 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                   className="hidden sm:inline-flex"
                 />
 
+                {targetType === 'assignment' && assignment && (
+                  <ToolbarSecondaryButton
+                    onClick={() => setShowAiDraft(true)}
+                    icon={<Sparkles className="w-3.5 h-3.5 shrink-0 text-[var(--brand-text)]" aria-hidden="true" />}
+                    label={t('builder.aiDraft.toolbarBtn')}
+                    title={t('builder.aiDraft.title')}
+                    collapseLabelBelow="xl"
+                  >
+                    {t('builder.aiDraft.toolbarBtn')}
+                  </ToolbarSecondaryButton>
+                )}
+
                 <ToolbarSecondaryButton
                   onClick={() => setShowPrePublish(true)}
                   tone={prePublishReport.mustFix.length > 0 ? 'danger' : 'neutral'}
@@ -1943,11 +2194,15 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                       {t('common.save')}
                     </ToolbarSecondaryButton>
                     <ToolbarPrimaryButton
-                      onClick={handlePublishLive}
-                      disabled={prePublishReport.mustFix.length > 0}
-                      aria-disabled={prePublishReport.mustFix.length > 0}
+                      onClick={handlePublishPrimary}
+                      disabled={prePublishReport.mustFix.length > 0 || publishingAssignment}
+                      aria-disabled={prePublishReport.mustFix.length > 0 || publishingAssignment}
                       icon={<Play className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />}
-                      label={t('builder.toolbar.publish')}
+                      label={
+                        targetType === 'assignment'
+                          ? t('builder.assignment.publishBtn')
+                          : t('builder.toolbar.publish')
+                      }
                       title={
                         prePublishReport.mustFix.length > 0
                           ? t('builder.toolbar.publishBlockedTitle', {
@@ -1957,7 +2212,9 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                       }
                       collapseLabelBelow="sm"
                     >
-                      {t('builder.toolbar.publish')}
+                      {targetType === 'assignment'
+                        ? t('builder.assignment.publishBtn')
+                        : t('builder.toolbar.publish')}
                     </ToolbarPrimaryButton>
                   </>
                 ) : (
@@ -2173,7 +2430,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
               {/* TAB 2: STARTER TEMPLATES */}
               {leftTab === 'templates' && (
                 <div className="flex-1 overflow-y-auto p-2.5 space-y-2.5">
-                  {BUILDER_TEMPLATES.map((tpl) => {
+                  {sortedTemplates.map((tpl) => {
                     const previewBlocks = tpl.build();
                     const tplKeys = TEMPLATE_KEYS[tpl.id];
                     const tplPoints = previewBlocks.reduce((s, b) => s + (b.points || 0), 0);
@@ -2524,30 +2781,61 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                       </p>
                     </div>
                     <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
-                      <button
-                        type="button"
-                        onClick={() => insertNewElement('text')}
-                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-[var(--brand-action)] text-white text-xs font-semibold hover:bg-[var(--brand-action-hover)] transition-colors"
-                      >
-                        <Plus className="w-3.5 h-3.5" />
-                        {t('builder.canvas.addTextBlock')}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => applyTemplate('tpl-interactive-lesson', 'replace')}
-                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-ink-2)] text-xs font-semibold hover:bg-[var(--bg-surface-2)] transition-colors"
-                      >
-                        <LayoutTemplate className="w-3.5 h-3.5 text-[var(--brand-text)]" />
-                        {t('builder.template.interactiveLesson.name')}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => applyTemplate('tpl-quick-quiz', 'replace')}
-                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-ink-2)] text-xs font-semibold hover:bg-[var(--bg-surface-2)] transition-colors"
-                      >
-                        <ListChecks className="w-3.5 h-3.5 text-[var(--brand-text)]" />
-                        {t('builder.canvas.quickQuiz')}
-                      </button>
+                      {targetType === 'assignment' ? (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => applyTemplate('tpl-two-part-writing', 'replace')}
+                            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-[var(--brand-action)] text-white text-xs font-semibold hover:bg-[var(--brand-action-hover)] transition-colors"
+                          >
+                            <LayoutTemplate className="w-3.5 h-3.5" />
+                            {t('builder.template.twoPartWriting.name')}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => applyTemplate('tpl-auto-quiz', 'replace')}
+                            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-ink-2)] text-xs font-semibold hover:bg-[var(--bg-surface-2)] transition-colors"
+                          >
+                            <ListChecks className="w-3.5 h-3.5 text-[var(--brand-text)]" />
+                            {t('builder.template.autoQuiz.name')}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setShowAiDraft(true)}
+                            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-ink-2)] text-xs font-semibold hover:bg-[var(--bg-surface-2)] transition-colors"
+                          >
+                            <Sparkles className="w-3.5 h-3.5 text-[var(--brand-text)]" />
+                            {t('builder.aiDraft.toolbarBtn')}
+                          </button>
+                        </>
+                      ) : (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => insertNewElement('text')}
+                            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-[var(--brand-action)] text-white text-xs font-semibold hover:bg-[var(--brand-action-hover)] transition-colors"
+                          >
+                            <Plus className="w-3.5 h-3.5" />
+                            {t('builder.canvas.addTextBlock')}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => applyTemplate('tpl-interactive-lesson', 'replace')}
+                            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-ink-2)] text-xs font-semibold hover:bg-[var(--bg-surface-2)] transition-colors"
+                          >
+                            <LayoutTemplate className="w-3.5 h-3.5 text-[var(--brand-text)]" />
+                            {t('builder.template.interactiveLesson.name')}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => applyTemplate('tpl-quick-quiz', 'replace')}
+                            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-ink-2)] text-xs font-semibold hover:bg-[var(--bg-surface-2)] transition-colors"
+                          >
+                            <ListChecks className="w-3.5 h-3.5 text-[var(--brand-text)]" />
+                            {t('builder.canvas.quickQuiz')}
+                          </button>
+                        </>
+                      )}
                     </div>
                   </div>
                 ) : (
@@ -4104,54 +4392,14 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                   )}
 
                   {targetType === 'assignment' && assignment && (
-                    <div className="space-y-3">
-                      <div className="grid grid-cols-2 gap-2">
-                        <div>
-                          <label className="block font-semibold text-[var(--text-ink-2)] mb-1">
-                            {t('builder.pageSettings.dueDate')}
-                          </label>
-                          <DateField
-                            value={assignment.dueDate}
-                            onChange={(e) =>
-                              updateAssignmentElements(assignment.id, currentElements, {
-                                dueDate: e.target.value,
-                              })
-                            }
-                            className="w-full px-2.5 py-2 rounded-xl border border-[var(--border-subtle)] text-xs font-mono-tabular"
-                          />
-                        </div>
-                        <div>
-                          <label className="block font-semibold text-[var(--text-ink-2)] mb-1">
-                            {t('builder.pageSettings.dueTime')}
-                          </label>
-                          <input
-                            value={assignment.dueTime}
-                            onChange={(e) =>
-                              updateAssignmentElements(assignment.id, currentElements, {
-                                dueTime: e.target.value,
-                              })
-                            }
-                            className="w-full px-2.5 py-2 rounded-xl border border-[var(--border-subtle)] text-xs"
-                          />
-                        </div>
-                      </div>
-                      <div>
-                        <label className="block font-semibold text-[var(--text-ink-2)] mb-1">
-                          {t('builder.pageSettings.totalPoints')}
-                        </label>
-                        <input
-                          type="number"
-                          min={0}
-                          value={assignment.points}
-                          onChange={(e) =>
-                            updateAssignmentElements(assignment.id, currentElements, {
-                              points: Math.max(0, Number(e.target.value) || 0),
-                            })
-                          }
-                          className="w-28 px-3 py-2 rounded-xl border border-[var(--border-subtle)] text-xs font-mono-tabular"
-                        />
-                      </div>
-                    </div>
+                    <AssignmentPageSettingsPanel
+                      assignment={assignment}
+                      blocksTotalPoints={totalPoints}
+                      submissionCount={assignmentSubmissionCount}
+                      onPatchMeta={handlePatchAssignmentMeta}
+                      onRequestUnpublish={() => setConfirmUnpublishOpen(true)}
+                      onRequestDiscardDraft={() => setConfirmDiscardDraftOpen(true)}
+                    />
                   )}
 
                   <div className="pt-3 border-t border-[var(--border-subtle)] space-y-2">
@@ -4226,7 +4474,9 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
                         onClick={() => jumpToIssueTarget(m.elementId, 'content')}
                         className="shrink-0 px-2.5 py-1 rounded-full bg-[var(--bg-surface)] border border-[var(--semantic-danger)]/40 text-[11px] font-semibold text-[var(--semantic-danger)] hover:bg-[var(--bg-surface-2)]"
                       >
-                        {canvasSections.some((sec) => sec.meta.id === m.elementId)
+                        {m.elementId === '__assignment__' || m.elementId === '__rubric__'
+                          ? t('builder.prePublish.jumpToSettings')
+                          : canvasSections.some((sec) => sec.meta.id === m.elementId)
                           ? t('builder.prePublish.jumpToActivity')
                           : t('builder.prePublish.jumpToBlock')}
                       </button>
@@ -4273,12 +4523,18 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
               </p>
               <button
                 type="button"
-                onClick={handlePublishLive}
-                disabled={prePublishReport.mustFix.length > 0 || targetType !== 'live_class' || !liveSession}
+                onClick={handlePublishPrimary}
+                disabled={
+                  prePublishReport.mustFix.length > 0 ||
+                  !hasPublishAction ||
+                  publishingAssignment
+                }
                 className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full bg-[var(--brand-action)] hover:bg-[var(--brand-action-hover)] text-[var(--on-brand)] text-xs font-semibold transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 <Play className="w-3.5 h-3.5" aria-hidden="true" />
-                {t('builder.toolbar.publish')}
+                {targetType === 'assignment'
+                  ? t('builder.assignment.publishBtn')
+                  : t('builder.toolbar.publish')}
               </button>
             </div>
       </AnimatedModal>
@@ -4703,6 +4959,48 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
           if (id) handleRemoveActivity(id, 'delete');
         }}
       />
+
+      {targetType === 'assignment' && assignment && (
+        <>
+          <AssignmentAiDraftModal
+            open={showAiDraft}
+            courseId={course.id}
+            courseTitle={course.title}
+            currentTitle={assignment.title}
+            currentPoints={assignment.points}
+            onClose={() => setShowAiDraft(false)}
+            onApplyDraft={(draft) => void handleApplyAiDraft(draft)}
+            onError={(msg) => pushToast(msg, 'error')}
+          />
+
+          <ConfirmDialog
+            open={confirmDiscardDraftOpen}
+            title={t('builder.assignment.discardConfirmTitle')}
+            itemName={assignment.title}
+            description={t('builder.assignment.discardConfirmDesc')}
+            confirmLabel={t('builder.assignment.discardDraftBtn')}
+            onCancel={() => setConfirmDiscardDraftOpen(false)}
+            onConfirm={() => {
+              setConfirmDiscardDraftOpen(false);
+              void handleDiscardDraft();
+            }}
+          />
+
+          <ConfirmDialog
+            open={confirmUnpublishOpen}
+            title={t('builder.assignment.unpublishConfirmTitle')}
+            itemName={assignment.title}
+            description={t('builder.assignment.unpublishConfirmDesc')}
+            confirmLabel={t('builder.assignment.unpublishBtn')}
+            destructive={false}
+            onCancel={() => setConfirmUnpublishOpen(false)}
+            onConfirm={() => {
+              setConfirmUnpublishOpen(false);
+              void handleUnpublishAssignment();
+            }}
+          />
+        </>
+      )}
     </div>
   );
 };

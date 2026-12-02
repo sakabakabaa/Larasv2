@@ -71,6 +71,7 @@ import {
   PersonalEventCategory,
   QAPost,
   QAReply,
+  RubricCriterion,
   StudentAILimits,
   StudentLearningProfile,
   StudentProfile,
@@ -330,6 +331,7 @@ export interface NewAssignmentInput {
   dueTime: string;
   points: number;
   allowedAttempts?: number;
+  published?: boolean;
   brief: string;
   instructions: string[];
   criteria: {
@@ -339,6 +341,23 @@ export interface NewAssignmentInput {
     proficient?: string;
     developing?: string;
   }[];
+  elements?: ActivityElement[];
+  activities?: ActivityMeta[] | null;
+}
+
+export interface AssignmentBuilderMetaUpdate {
+  title?: string;
+  category?: AssignmentCategory;
+  dueDate?: string;
+  dueTime?: string;
+  points?: number;
+  allowedAttempts?: number;
+  brief?: string;
+  instructions?: string[];
+  rubric?: RubricCriterion[];
+  activities?: ActivityMeta[] | null;
+  published?: boolean;
+  saveVersionLabel?: string;
 }
 
 export type RosterRowStatus = 'created' | 'already_active' | 'invalid' | 'failed';
@@ -1686,13 +1705,8 @@ export interface BuilderApi {
     assignmentId: string,
     payload: {
       elements: ActivityElement[];
-      meta?: {
-        title?: string;
-        dueDate?: string;
-        dueTime?: string;
-        points?: number;
-        saveVersionLabel?: string;
-      };
+      activities?: ActivityMeta[] | null;
+      meta?: AssignmentBuilderMetaUpdate;
     },
     requestId: string
   ): Promise<Result<{ assignment: Assignment }>>;
@@ -1749,6 +1763,10 @@ export interface AssignmentsApi {
     input: NewAssignmentInput,
     requestId: string
   ): Promise<Result<{ assignment: Assignment }>>;
+  delete(
+    assignmentId: string,
+    requestId: string
+  ): Promise<Result<{ deleted: boolean; assignmentId: string }>>;
   saveDraft(
     assignmentId: string,
     payload: { elementAnswers: Record<string, unknown> },

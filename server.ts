@@ -240,6 +240,10 @@ import {
   normalizeElementActivityIds,
   validateActivities,
 } from './src/shared/activities.ts';
+import {
+  computeRubricTotalPoints,
+  validateRubricPayload,
+} from './src/shared/assignmentBuilder.ts';
 
 const guestLimiter = new MemoryLimiter();
 
@@ -1573,6 +1577,7 @@ app.get('/api/workspace', requireAuth, async (req: AuthedRequest, res, next) => 
       coursesRepo.listLessonsForCourses(courseIds, user.id, user.role === 'dosen'),
       assignmentsRepo.listAssignmentsForCourses(courseIds, {
         includeLecturerInsights: user.role === 'dosen',
+        publishedOnly: user.role === 'mahasiswa',
       }),
       submissionsRepo.listSubmissionsForCourses(
         courseIds,
@@ -4579,9 +4584,12 @@ app.post('/api/courses/:courseId/assignments', requireAuth, requireDosen, async 
       dueTime,
       points,
       allowedAttempts,
+      published,
       brief,
       instructions,
       criteria,
+      elements,
+      activities,
     } = req.body as {
       title?: unknown;
       category?: unknown;
@@ -4589,9 +4597,12 @@ app.post('/api/courses/:courseId/assignments', requireAuth, requireDosen, async 
       dueTime?: unknown;
       points?: unknown;
       allowedAttempts?: unknown;
+      published?: unknown;
       brief?: unknown;
       instructions?: unknown;
       criteria?: unknown;
+      elements?: unknown;
+      activities?: unknown;
     };
 
     const titleCheck = validateStringField(title, 'title', {
@@ -4718,6 +4729,39 @@ app.post('/api/courses/:courseId/assignments', requireAuth, requireDosen, async 
       }
     }
 
+    let cleanPublished: boolean | undefined;
+    if (published !== undefined) {
+      if (typeof published !== 'boolean') {
+        return res.status(400).json({ error: 'published must be a boolean.' });
+      }
+      cleanPublished = published;
+    }
+
+    let cleanElements: ActivityElement[] | undefined;
+    if (elements !== undefined) {
+      if (!Array.isArray(elements)) {
+        return res.status(400).json({ error: 'elements must be an array.' });
+      }
+      const textErr = validateBuilderText(elements);
+      if (textErr) return res.status(400).json({ error: textErr });
+      cleanElements = normalizeElementActivityIds(elements as ActivityElement[]);
+    }
+
+    let cleanActivities: ActivityMeta[] | null | undefined;
+    if (activities !== undefined) {
+      const actCheck = validateActivities(cleanElements ?? [], activities);
+      if (!actCheck.ok) {
+        return res.status(400).json({ error: actCheck.error ?? 'Invalid activities.' });
+      }
+      cleanActivities =
+        activities === null ? null : (normalizeActivitiesMeta(activities as ActivityMeta[]) ?? null);
+    } else if (cleanElements) {
+      const actCheck = validateActivities(cleanElements, undefined);
+      if (!actCheck.ok) {
+        return res.status(400).json({ error: actCheck.error ?? 'Invalid activities.' });
+      }
+    }
+
     const assignment = await assignmentsRepo.createAssignmentRecord({
       courseId,
       title: titleCheck.value!,
@@ -4726,9 +4770,12 @@ app.post('/api/courses/:courseId/assignments', requireAuth, requireDosen, async 
       dueTime: dueTimeCheck.value || '11:59 PM',
       points: cleanPoints,
       allowedAttempts: cleanAllowedAttempts,
+      published: cleanPublished,
       brief: briefCheck.value || '',
       instructions: cleanInstructions,
       criteria: cleanCriteria,
+      elements: cleanElements,
+      activities: cleanActivities,
     });
     res.status(201).json({ assignment });
   } catch (err) {
@@ -4748,19 +4795,27 @@ app.patch('/api/assignments/:assignmentId/elements', requireAuth, requireDosen, 
     if (!isPlainObject(req.body)) {
       return res.status(400).json({ error: 'Request body must be a JSON object.' });
     }
-    const { elements, meta } = req.body as {
+    const { elements, activities, meta } = req.body as {
       elements?: ActivityElement[];
+      activities?: ActivityMeta[] | null;
       meta?: unknown;
     };
     if (!Array.isArray(elements)) {
       return res.status(400).json({ error: 'Elements array is required.' });
     }
-    let cleanMeta:
-      | { title?: string; dueDate?: string; dueTime?: string; points?: number; saveVersionLabel?: string }
-      | undefined;
+
+    const textError = validateBuilderText(elements);
+    if (textError) return res.status(400).json({ error: textError });
+
+    let incomingActivities: ActivityMeta[] | null | undefined = activities;
+    let cleanMeta: Parameters<typeof assignmentsRepo.updateAssignmentBuilderElements>[2] | undefined;
+
     if (meta !== undefined) {
       if (!isPlainObject(meta)) {
         return res.status(400).json({ error: 'meta must be a JSON object.' });
+      }
+      if (incomingActivities === undefined && meta.activities !== undefined) {
+        incomingActivities = meta.activities as ActivityMeta[] | null;
       }
       const mTitle = validateStringField(meta.title, 'meta.title', { required: false, minLen: 1, maxLen: 200 });
       if (!mTitle.ok) return res.status(400).json({ error: mTitle.error });
@@ -4770,30 +4825,166 @@ app.patch('/api/assignments/:assignmentId/elements', requireAuth, requireDosen, 
       if (!mTime.ok) return res.status(400).json({ error: mTime.error });
       const mLabel = validateStringField(meta.saveVersionLabel, 'meta.saveVersionLabel', { required: false, maxLen: 120 });
       if (!mLabel.ok) return res.status(400).json({ error: mLabel.error });
+      const mBrief = validateStringField(meta.brief, 'meta.brief', { required: false, maxLen: 10_000 });
+      if (!mBrief.ok) return res.status(400).json({ error: mBrief.error });
+
+      let mCategory: AssignmentCategory | undefined;
+      if (meta.category !== undefined) {
+        if (
+          typeof meta.category !== 'string' ||
+          !ALLOWED_ASSIGNMENT_CATEGORIES.has(meta.category as AssignmentCategory)
+        ) {
+          return res.status(400).json({ error: 'Invalid assignment category.' });
+        }
+        mCategory = meta.category as AssignmentCategory;
+      }
+
       let mPoints: number | undefined;
       if (meta.points !== undefined) {
         if (typeof meta.points !== 'number' || !Number.isFinite(meta.points) || meta.points < 0 || meta.points > 10_000) {
           return res.status(400).json({ error: 'meta.points must be a finite non-negative number.' });
         }
-        mPoints = meta.points;
+        mPoints = Math.round(meta.points);
       }
+
+      let mAllowedAttempts: number | undefined;
+      if (meta.allowedAttempts !== undefined) {
+        if (
+          typeof meta.allowedAttempts !== 'number' ||
+          !Number.isInteger(meta.allowedAttempts) ||
+          meta.allowedAttempts < 1 ||
+          meta.allowedAttempts > 100
+        ) {
+          return res.status(400).json({ error: 'meta.allowedAttempts must be an integer between 1 and 100.' });
+        }
+        mAllowedAttempts = meta.allowedAttempts;
+      }
+
+      let mInstructions: string[] | undefined;
+      if (meta.instructions !== undefined) {
+        if (
+          !Array.isArray(meta.instructions) ||
+          meta.instructions.length > 50 ||
+          meta.instructions.some((item) => typeof item !== 'string' || item.trim().length > 1000)
+        ) {
+          return res.status(400).json({ error: 'meta.instructions must be an array of strings.' });
+        }
+        mInstructions = meta.instructions.map((item) => item.trim()).filter(Boolean);
+      }
+
+      let mRubric: ReturnType<typeof validateRubricPayload> extends { ok: true; rubric: infer R } ? R | undefined : never;
+      if (meta.rubric !== undefined) {
+        const rubricCheck = validateRubricPayload(meta.rubric);
+        if (!rubricCheck.ok) {
+          return res.status(400).json({ error: rubricCheck.error });
+        }
+        mRubric = rubricCheck.rubric;
+      }
+
+      let mPublished: boolean | undefined;
+      if (meta.published !== undefined) {
+        if (typeof meta.published !== 'boolean') {
+          return res.status(400).json({ error: 'meta.published must be a boolean.' });
+        }
+        mPublished = meta.published;
+      }
+
       cleanMeta = {
         ...(mTitle.value !== undefined ? { title: mTitle.value } : {}),
+        ...(mCategory !== undefined ? { category: mCategory } : {}),
         ...(mDate.value !== undefined ? { dueDate: mDate.value } : {}),
         ...(mTime.value !== undefined ? { dueTime: mTime.value } : {}),
         ...(mPoints !== undefined ? { points: mPoints } : {}),
+        ...(mAllowedAttempts !== undefined ? { allowedAttempts: mAllowedAttempts } : {}),
+        ...(mBrief.value !== undefined ? { brief: mBrief.value } : {}),
+        ...(mInstructions !== undefined ? { instructions: mInstructions } : {}),
+        ...(mRubric !== undefined ? { rubric: mRubric } : {}),
+        ...(mPublished !== undefined ? { published: mPublished } : {}),
         ...(mLabel.value !== undefined ? { saveVersionLabel: mLabel.value } : {}),
       };
     }
 
-    const textError = validateBuilderText(elements);
-    if (textError) return res.status(400).json({ error: textError });
+    const activitiesToValidate =
+      incomingActivities !== undefined
+        ? incomingActivities
+        : ((asg.activities as ActivityMeta[] | null | undefined) ?? undefined);
+    const actCheck = validateActivities(elements, activitiesToValidate);
+    if (!actCheck.ok) {
+      return res.status(400).json({ error: actCheck.error ?? 'Invalid activities.' });
+    }
+
+    const normalizedElements = normalizeElementActivityIds(elements);
+    const normalizedActivities: ActivityMeta[] | null | undefined =
+      incomingActivities === undefined
+        ? undefined
+        : incomingActivities === null
+          ? null
+          : (normalizeActivitiesMeta(incomingActivities) ?? null);
+
+    if (normalizedActivities !== undefined) {
+      cleanMeta = { ...(cleanMeta ?? {}), activities: normalizedActivities };
+    }
+
+    // Pre-publish server validation
+    if (cleanMeta?.published === true) {
+      const effectiveTitle = (cleanMeta.title ?? asg.title ?? '').trim();
+      const effectivePoints = cleanMeta.points ?? asg.points;
+      const effectiveRubric = cleanMeta.rubric ?? asg.rubric ?? [];
+      if (!effectiveTitle) {
+        return res.status(400).json({ error: 'Assignment title is required before publishing.' });
+      }
+      if (!Number.isFinite(effectivePoints) || effectivePoints <= 0) {
+        return res.status(400).json({ error: 'Assignment points must be greater than 0 before publishing.' });
+      }
+      if (effectiveRubric.length > 0) {
+        const rubricSum = computeRubricTotalPoints(effectiveRubric);
+        if (rubricSum !== effectivePoints) {
+          return res.status(400).json({
+            error: `Rubric criteria total (${rubricSum}) must equal assignment points (${effectivePoints}) before publishing.`,
+          });
+        }
+      }
+    }
+
+    // Guard against unpublishing an assignment with existing student submissions
+    if (cleanMeta?.published === false && asg.published === true) {
+      const subCount = await assignmentsRepo.countSubmissionsForAssignment(assignmentId);
+      if (subCount > 0) {
+        return res.status(409).json({
+          error: 'Cannot unpublish an assignment that already has student submissions.',
+        });
+      }
+    }
+
     const updated = await assignmentsRepo.updateAssignmentBuilderElements(
       assignmentId,
-      elements,
+      normalizedElements,
       cleanMeta
     );
     res.json({ assignment: updated });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.delete('/api/assignments/:assignmentId', requireAuth, requireDosen, async (req: AuthedRequest, res, next) => {
+  try {
+    const assignmentId = String(req.params.assignmentId);
+    const asg = await assignmentsRepo.findAssignmentById(assignmentId);
+    if (!asg) return res.status(404).json({ error: 'Assignment not found.' });
+
+    const check = await assertLecturerOwnsCourse(req.authUser!, asg.courseId);
+    if (!check.ok) return res.status(check.status).json({ error: check.error });
+
+    const subCount = await assignmentsRepo.countSubmissionsForAssignment(assignmentId);
+    if (subCount > 0) {
+      return res.status(409).json({
+        error: 'Cannot delete an assignment that already has student submissions.',
+      });
+    }
+
+    await assignmentsRepo.deleteAssignmentRecord(assignmentId);
+    res.json({ deleted: true, assignmentId });
   } catch (err) {
     next(err);
   }
@@ -4972,6 +5163,10 @@ app.put('/api/assignments/:assignmentId/draft', requireAuth, async (req: AuthedR
 
     const accessCheck = await assertUserCanAccessCourse(user, asg.courseId);
     if (!accessCheck.ok) return res.status(accessCheck.status).json({ error: accessCheck.error });
+
+    if (!asg.published) {
+      return res.status(403).json({ error: 'This assignment is not published yet.' });
+    }
 
     if (!isInteractiveAssignment(asg)) {
       return res.status(400).json({ error: 'This assignment does not have interactive blocks.' });
@@ -5153,6 +5348,9 @@ app.post('/api/assignments/:assignmentId/submit', requireAuth, async (req: Authe
     } else if (user.role === 'mahasiswa') {
       const accessCheck = await assertUserCanAccessCourse(user, asg.courseId);
       if (!accessCheck.ok) return res.status(accessCheck.status).json({ error: accessCheck.error });
+      if (!asg.published) {
+        return res.status(403).json({ error: 'This assignment is not published yet.' });
+      }
       // Students can ONLY submit for themselves
       targetStudentId = user.id;
     } else {
@@ -5658,7 +5856,10 @@ async function buildAuthoritativeCourseGradebook(
     persistedColumns,
     enrolledUsers,
   ] = await Promise.all([
-    assignmentsRepo.listAssignmentsForCourses([courseId], { includeLecturerInsights: !isStudent }),
+    assignmentsRepo.listAssignmentsForCourses([courseId], {
+      includeLecturerInsights: !isStudent,
+      publishedOnly: isStudent,
+    }),
     submissionsRepo.listSubmissionsForCourses(
       [courseId],
       isStudent ? { studentId: viewer.id } : undefined

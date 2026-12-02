@@ -59,7 +59,15 @@ const GROUP_LABEL: Record<TugasGroupKey, { dosen: TKey; mahasiswa: TKey }> = {
   selesai: { dosen: 'tugas.group.done', mahasiswa: 'tugas.group.submitted' },
 };
 
-const STATUS_OPTIONS: { value: TugasStatusFilter; labelKey: TKey }[] = [
+const STATUS_OPTIONS_DOSEN: { value: TugasStatusFilter; labelKey: TKey }[] = [
+  { value: 'all', labelKey: 'tugas.status.all' },
+  { value: 'draft', labelKey: 'tugas.status.draft' },
+  { value: 'perhatian', labelKey: 'tugas.status.attention' },
+  { value: 'akan_datang', labelKey: 'tugas.status.upcoming' },
+  { value: 'selesai', labelKey: 'tugas.status.done' },
+];
+
+const STATUS_OPTIONS_MAHASISWA: { value: TugasStatusFilter; labelKey: TKey }[] = [
   { value: 'all', labelKey: 'tugas.status.all' },
   { value: 'perhatian', labelKey: 'tugas.status.attention' },
   { value: 'akan_datang', labelKey: 'tugas.status.upcoming' },
@@ -188,16 +196,22 @@ export const TugasList: React.FC<TugasListProps> = ({
           </span>
 
           {role === 'dosen' ? (
-            <span className="flex items-center gap-2 w-28 col-start-2 row-start-2 md:w-auto md:col-start-auto md:row-start-auto" title={t('tugas.submittedOf', { submitted: item.submitted, enrolled: item.enrolled })}>
-              <AnimatedProgressBar
-                percent={pct}
-                className="h-1.5 flex-1 rounded-full bg-[var(--bg-surface-3)] overflow-hidden"
-                barClassName="bg-[var(--brand-action)]"
-              />
-              <span className="font-mono-tabular text-[11px] font-semibold text-[var(--text-ink-2)] whitespace-nowrap">
-                {item.submitted}/{item.enrolled}
+            item.published === false ? (
+              <span className="font-mono-tabular text-[11px] font-medium text-[var(--text-ink-3)] col-start-2 row-start-2 md:col-start-auto md:row-start-auto">
+                —
               </span>
-            </span>
+            ) : (
+              <span className="flex items-center gap-2 w-28 col-start-2 row-start-2 md:w-auto md:col-start-auto md:row-start-auto" title={t('tugas.submittedOf', { submitted: item.submitted, enrolled: item.enrolled })}>
+                <AnimatedProgressBar
+                  percent={pct}
+                  className="h-1.5 flex-1 rounded-full bg-[var(--bg-surface-3)] overflow-hidden"
+                  barClassName="bg-[var(--brand-action)]"
+                />
+                <span className="font-mono-tabular text-[11px] font-semibold text-[var(--text-ink-2)] whitespace-nowrap">
+                  {item.submitted}/{item.enrolled}
+                </span>
+              </span>
+            )
           ) : (
             <span className="font-mono-tabular text-xs font-semibold text-[var(--text-ink)] col-start-2 row-start-2 justify-self-end md:col-start-auto md:row-start-auto md:justify-self-auto">
               {item.scoreLabel ?? t('tugas.points', { points: item.points })}
@@ -207,7 +221,12 @@ export const TugasList: React.FC<TugasListProps> = ({
           <span className="col-start-2 row-start-1 justify-self-end md:col-start-auto md:row-start-auto flex flex-col items-end gap-1">
             {role === 'dosen' ? (
               <>
-                {item.needsGrading > 0 ? (
+                {item.published === false ? (
+                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-[var(--semantic-warning-tint)] text-[var(--semantic-warning)] whitespace-nowrap">
+                    <span className="w-1.5 h-1.5 rounded-full bg-[var(--semantic-warning)]" aria-hidden="true" />
+                    {t('courseAsg.draftBadge')}
+                  </span>
+                ) : item.needsGrading > 0 ? (
                   <span className="inline-flex px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-[var(--semantic-warning-tint)] text-[var(--semantic-warning)] whitespace-nowrap">
                     {t('tugas.needsGrading', { count: item.needsGrading })}
                   </span>
@@ -334,7 +353,7 @@ export const TugasList: React.FC<TugasListProps> = ({
           onChange={(e) => setStatus(e.target.value as TugasStatusFilter)}
           className={selectClass}
         >
-          {STATUS_OPTIONS.map((o) => (
+          {(role === 'dosen' ? STATUS_OPTIONS_DOSEN : STATUS_OPTIONS_MAHASISWA).map((o) => (
             <option key={o.value} value={o.value}>
               {t(o.labelKey)}
             </option>

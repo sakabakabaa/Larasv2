@@ -43,6 +43,16 @@ export function createRealAssignmentsApi(): AssignmentsApi {
         return res;
       });
     },
+    delete(assignmentId, requestId) {
+      return safeApiCall(async () => {
+        const res = await rawApiRequest<{ deleted: boolean; assignmentId: string }>(
+          `/api/assignments/${encodeURIComponent(assignmentId)}`,
+          { method: 'DELETE', requestId }
+        );
+        swrCache.invalidate('workspace');
+        return res;
+      });
+    },
     saveDraft(assignmentId, payload, requestId) {
       return safeApiCall(async () => {
         const res = await rawApiRequest<any>(

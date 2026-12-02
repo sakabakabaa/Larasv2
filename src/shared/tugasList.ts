@@ -4,7 +4,7 @@
  */
 
 export type TugasGroupKey = 'perhatian' | 'minggu_ini' | 'nanti' | 'selesai';
-export type TugasStatusFilter = 'all' | 'perhatian' | 'akan_datang' | 'selesai';
+export type TugasStatusFilter = 'all' | 'draft' | 'perhatian' | 'akan_datang' | 'selesai';
 export type TugasSort = 'tenggat' | 'judul' | 'kelas';
 
 export interface TugasRow {
@@ -16,6 +16,8 @@ export interface TugasRow {
   dueDate: string; // YYYY-MM-DD
   dueTime?: string;
   points: number;
+  /** False for unpublished lecturer drafts. Defaults to true when omitted. */
+  published?: boolean;
   /** Needs the viewer's attention now (lecturer: ungraded submissions; student: overdue or due very soon). */
   attention: boolean;
   /** Nothing left to do (lecturer: past due and fully graded; student: submitted or graded). */
@@ -48,6 +50,7 @@ export function daysUntil(todayIso: string, dueIso: string): number {
 }
 
 export function groupOfRow(row: TugasRow, todayIso: string): TugasGroupKey {
+  if (row.published === false) return 'perhatian';
   if (row.done) return 'selesai';
   if (row.attention) return 'perhatian';
   return daysUntil(todayIso, row.dueDate) <= 7 ? 'minggu_ini' : 'nanti';
@@ -62,10 +65,14 @@ export function matchesFilters(row: TugasRow, filters: TugasFilters, todayIso: s
   if (filters.category !== 'all' && row.category !== filters.category) return false;
 
   if (filters.status !== 'all') {
-    const group = groupOfRow(row, todayIso);
-    if (filters.status === 'perhatian' && group !== 'perhatian') return false;
-    if (filters.status === 'selesai' && group !== 'selesai') return false;
-    if (filters.status === 'akan_datang' && group !== 'minggu_ini' && group !== 'nanti') return false;
+    if (filters.status === 'draft') {
+      if (row.published !== false) return false;
+    } else {
+      const group = groupOfRow(row, todayIso);
+      if (filters.status === 'perhatian' && group !== 'perhatian') return false;
+      if (filters.status === 'selesai' && group !== 'selesai') return false;
+      if (filters.status === 'akan_datang' && group !== 'minggu_ini' && group !== 'nanti') return false;
+    }
   }
 
   const q = filters.query.trim().toLowerCase();

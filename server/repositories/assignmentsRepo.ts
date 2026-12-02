@@ -1,8 +1,9 @@
-import { and, desc, eq, inArray, isNull } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { getDb } from '../db/client.ts';
-import { assignmentReminders, assignments } from '../db/schema.ts';
+import { assignmentReminders, assignments, submissions } from '../db/schema.ts';
 import type {
   ActivityElement,
+  ActivityMeta,
   ActivityVersion,
   Assignment,
   AssignmentCategory,
@@ -21,6 +22,7 @@ function mapAssignmentRow(
 ): Assignment {
   const includeInsights = options?.includeLecturerInsights !== false;
   const rawElements = (row.elements as ActivityElement[] | null) ?? undefined;
+  const rawActivities = (row.activities as ActivityMeta[] | null) ?? undefined;
   const shouldMaskElements =
     Boolean(options?.sanitizeElementsForStudent) &&
     !options?.releasedAssignmentIds?.has(row.id);
@@ -47,6 +49,7 @@ function mapAssignmentRow(
     attachments: row.attachments as Assignment['attachments'],
     ...(includeInsights ? { commonErrors: row.commonErrors as string[] } : {}),
     elements,
+    ...(rawActivities ? { activities: rawActivities } : {}),
     versions: shouldMaskElements
       ? undefined
       : ((row.versions as ActivityVersion[] | null) ?? undefined),
@@ -61,14 +64,19 @@ export async function listAssignmentsForCourses(
     includeLecturerInsights?: boolean;
     sanitizeElementsForStudent?: boolean;
     releasedAssignmentIds?: ReadonlySet<string>;
+    publishedOnly?: boolean;
   }
 ): Promise<Assignment[]> {
   if (courseIds.length === 0) return [];
   const db = getDb();
+  const conditions = [inArray(assignments.courseId, courseIds), isNull(assignments.archivedAt)];
+  if (options?.publishedOnly) {
+    conditions.push(eq(assignments.published, true));
+  }
   const rows = await db
     .select()
     .from(assignments)
-    .where(and(inArray(assignments.courseId, courseIds), isNull(assignments.archivedAt)))
+    .where(and(...conditions))
     .orderBy(desc(assignments.createdAt));
   return rows.map((row) => mapAssignmentRow(row, options));
 }
@@ -104,6 +112,7 @@ export async function createAssignmentRecord(params: {
   dueTime?: string;
   points: number;
   allowedAttempts?: number;
+  published?: boolean;
   brief: string;
   instructions?: string[];
   criteria?: {
@@ -113,6 +122,8 @@ export async function createAssignmentRecord(params: {
     proficient?: string;
     developing?: string;
   }[];
+  elements?: ActivityElement[];
+  activities?: ActivityMeta[] | null;
 }): Promise<Assignment> {
   const db = getDb();
   const now = new Date();
@@ -177,7 +188,7 @@ export async function createAssignmentRecord(params: {
       points: params.points,
       allowedAttempts: params.allowedAttempts ?? 2,
       publicToken,
-      published: true,
+      published: params.published ?? true,
       brief: params.brief.trim(),
       instructions:
         params.instructions && params.instructions.length > 0
@@ -186,6 +197,8 @@ export async function createAssignmentRecord(params: {
       rubric,
       attachments: [],
       commonErrors: [],
+      elements: params.elements ?? null,
+      activities: params.activities ?? null,
       createdAt: now,
       updatedAt: now,
     })
@@ -197,7 +210,20 @@ export async function createAssignmentRecord(params: {
 export async function updateAssignmentBuilderElements(
   assignmentId: string,
   elements: ActivityElement[],
-  meta?: { title?: string; dueDate?: string; dueTime?: string; points?: number; saveVersionLabel?: string }
+  meta?: {
+    title?: string;
+    category?: AssignmentCategory;
+    dueDate?: string;
+    dueTime?: string;
+    points?: number;
+    allowedAttempts?: number;
+    brief?: string;
+    instructions?: string[];
+    rubric?: RubricCriterion[];
+    activities?: ActivityMeta[] | null;
+    published?: boolean;
+    saveVersionLabel?: string;
+  }
 ): Promise<Assignment | null> {
   const db = getDb();
   const [existing] = await db
@@ -206,6 +232,11 @@ export async function updateAssignmentBuilderElements(
     .where(eq(assignments.id, assignmentId))
     .limit(1);
   if (!existing) return null;
+
+  const existingActivities =
+    (existing.activities as ActivityMeta[] | null | undefined) ?? undefined;
+  const nextActivities: ActivityMeta[] | null =
+    meta?.activities === undefined ? (existingActivities ?? null) : meta.activities;
 
   const prevVersions = (existing.versions as ActivityVersion[] | null) ?? [];
   const nowLabel = new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
@@ -216,21 +247,29 @@ export async function updateAssignmentBuilderElements(
           savedAt: `Today, ${nowLabel}`,
           label: meta.saveVersionLabel,
           elements: JSON.parse(JSON.stringify(elements)),
+          ...(nextActivities ? { activities: JSON.parse(JSON.stringify(nextActivities)) } : {}),
         },
         ...prevVersions,
       ]
     : prevVersions;
 
-  const computedPts = elements.reduce((acc, el) => acc + (el.points || 0), 0);
   const [row] = await db
     .update(assignments)
     .set({
       title: meta?.title !== undefined ? meta.title : existing.title,
+      category: meta?.category !== undefined ? meta.category : existing.category,
       dueDate: meta?.dueDate !== undefined ? meta.dueDate : existing.dueDate,
       dueTime: meta?.dueTime !== undefined ? meta.dueTime : existing.dueTime,
-      points:
-        meta?.points !== undefined ? meta.points : computedPts > 0 ? computedPts : existing.points,
+      points: meta?.points !== undefined ? meta.points : existing.points,
+      allowedAttempts:
+        meta?.allowedAttempts !== undefined ? meta.allowedAttempts : existing.allowedAttempts,
+      brief: meta?.brief !== undefined ? meta.brief : existing.brief,
+      instructions:
+        meta?.instructions !== undefined ? meta.instructions : existing.instructions,
+      rubric: meta?.rubric !== undefined ? meta.rubric : existing.rubric,
+      published: meta?.published !== undefined ? meta.published : existing.published,
       elements,
+      activities: nextActivities,
       versions: nextVersions,
       updatedAt: new Date(),
     })
@@ -255,16 +294,39 @@ export async function restoreAssignmentBuilderVersion(
   const ver = versions.find((v) => v.id === versionId);
   if (!ver) return null;
 
+  const restoredActivities: ActivityMeta[] | null = Array.isArray(ver.activities)
+    ? JSON.parse(JSON.stringify(ver.activities))
+    : null;
+
   const [row] = await db
     .update(assignments)
     .set({
       elements: JSON.parse(JSON.stringify(ver.elements)),
+      activities: restoredActivities,
       updatedAt: new Date(),
     })
     .where(eq(assignments.id, assignmentId))
     .returning();
 
   return row ? mapAssignmentRow(row) : null;
+}
+
+export async function countSubmissionsForAssignment(assignmentId: string): Promise<number> {
+  const db = getDb();
+  const [row] = await db
+    .select({ count: sql<number>`count(*)::int` })
+    .from(submissions)
+    .where(eq(submissions.assignmentId, assignmentId));
+  return row?.count ?? 0;
+}
+
+export async function deleteAssignmentRecord(assignmentId: string): Promise<boolean> {
+  const db = getDb();
+  const deleted = await db
+    .delete(assignments)
+    .where(eq(assignments.id, assignmentId))
+    .returning({ id: assignments.id });
+  return deleted.length > 0;
 }
 
 export async function recordAssignmentReminder(

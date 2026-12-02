@@ -14,9 +14,11 @@ import {
   MessageSquareText,
   Mic,
   Paperclip,
+  Play,
   RotateCcw,
   Sparkles,
   Square,
+  Trash2,
   Upload,
   X,
 } from 'lucide-react';
@@ -44,8 +46,14 @@ import {
   readAssignmentDraft,
   writeAssignmentDraft,
 } from '../utils/assignmentDraft';
+import { groupIntoActivities } from '../shared/activities';
+import {
+  checkAssignmentPublishIssues,
+  deriveAssignmentBriefFromElements,
+} from '../shared/assignmentBuilder';
 import { VisualBlocksRenderer, type QuestionBlockMeta } from './VisualBlocksRenderer';
 import {
+  ConfirmDialog,
   ForbiddenState,
   LogoLoader,
   SaveStatus,
@@ -91,15 +99,19 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
     authUser,
     isOffline,
     assignments,
+    submissions,
     getCourseById,
     getStudentSubmission,
     saveAssignmentDraft,
     submitAssignment,
+    updateAssignmentElements,
+    deleteAssignment,
     markFeedbackRead,
     unseenAssignmentNotificationIds,
     markNotificationTargetSeen,
     navigate,
     goBack,
+    pushToast,
     workspaceLoading,
   } = useLMS();
   const t = useT();
@@ -116,6 +128,8 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
     Boolean(submission?.attachmentName || submission?.audioDurationSec)
   );
   const [rubricOpen, setRubricOpen] = useState<boolean>(false);
+  const [confirmDeleteDraftOpen, setConfirmDeleteDraftOpen] = useState(false);
+  const [publishingDraft, setPublishingDraft] = useState(false);
   const [textResponse, setTextResponse] = useState(submission?.textResponse ?? '');
   const [attachmentName, setAttachmentName] = useState(submission?.attachmentName ?? '');
   const [recording, setRecording] = useState(false);
@@ -343,7 +357,7 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
     return <LogoLoader label={t('states.loading.assignment')} />;
   }
 
-  if (!course || !assignment) {
+  if (!course || !assignment || (role === 'mahasiswa' && !assignment.published)) {
     return (
       <div className="max-w-4xl mx-auto px-6 py-12 text-center">
         <p className="text-sm text-[var(--text-ink-2)]">{t('assignmentDetail.notFound')}</p>
@@ -928,6 +942,101 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
         )}
       </div>
 
+      {/* Lecturer Draft Banner */}
+      {role === 'dosen' && authUser && !assignment.published && (
+        <section
+          role="status"
+          className="bg-[var(--semantic-warning-tint)] border border-[var(--semantic-warning)]/35 rounded-xl px-5 py-3.5 flex flex-wrap items-center justify-between gap-3"
+        >
+          <div className="flex items-center gap-2.5 min-w-0">
+            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-[var(--bg-surface)] text-[var(--semantic-warning)] border border-[var(--semantic-warning)]/35 shrink-0">
+              <span className="w-1.5 h-1.5 rounded-full bg-[var(--semantic-warning)]" aria-hidden="true" />
+              {t('courseAsg.draftBadge')}
+            </span>
+            <p className="text-xs font-medium text-[var(--text-ink)]">
+              {t('assignmentDetail.draftBannerText')}
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() =>
+                navigate({
+                  view: 'builder',
+                  courseId: course.id,
+                  targetType: 'assignment',
+                  targetId: assignment.id,
+                })
+              }
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] transition-colors"
+            >
+              <LayoutGrid className="w-3.5 h-3.5 text-[var(--brand-text)]" />
+              {t('assignmentDetail.visualBuilder')}
+            </button>
+            <button
+              type="button"
+              disabled={publishingDraft}
+              onClick={async () => {
+                const report = checkAssignmentPublishIssues({
+                  title: assignment.title,
+                  points: assignment.points,
+                  elements: assignment.elements ?? [],
+                  activities: assignment.activities ?? null,
+                  rubric: assignment.rubric,
+                });
+                if (report.mustFix.length > 0) {
+                  pushToast(t('builder.toast.mustFixBeforePublish'), 'error');
+                  navigate({
+                    view: 'builder',
+                    courseId: course.id,
+                    targetType: 'assignment',
+                    targetId: assignment.id,
+                  });
+                  return;
+                }
+                setPublishingDraft(true);
+                try {
+                  const res = await updateAssignmentElements(
+                    assignment.id,
+                    assignment.elements ?? [],
+                    {
+                      brief: deriveAssignmentBriefFromElements(
+                        assignment.brief,
+                        assignment.elements ?? []
+                      ),
+                      activities: assignment.activities ?? null,
+                      published: true,
+                      saveVersionLabel: 'Published',
+                    }
+                  );
+                  if (res.ok) {
+                    pushToast(t('builder.assignment.toastPublished'), 'success');
+                  } else {
+                    pushToast(res.error.message || t('common.error'), 'error');
+                  }
+                } finally {
+                  setPublishingDraft(false);
+                }
+              }}
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-[var(--brand-action)] text-white hover:bg-[var(--brand-action-hover)] disabled:opacity-50 transition-colors"
+            >
+              <Play className="w-3.5 h-3.5" aria-hidden="true" />
+              {t('builder.assignment.publishBtn')}
+            </button>
+            {submissions.filter((s) => s.assignmentId === assignment.id).length === 0 && (
+              <button
+                type="button"
+                onClick={() => setConfirmDeleteDraftOpen(true)}
+                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-semibold border border-[var(--semantic-danger)]/35 bg-[var(--bg-surface)] text-[var(--semantic-danger)] hover:bg-[var(--semantic-danger-tint)] transition-colors"
+              >
+                <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                {t('courseAsg.deleteDraft')}
+              </button>
+            )}
+          </div>
+        </section>
+      )}
+
       {/* Header Card */}
       <header className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl p-5 sm:p-6 flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div className="space-y-1.5 min-w-0">
@@ -935,13 +1044,20 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
             <span className="text-xs font-mono text-[var(--text-ink-3)] uppercase">
               {course.code} · {assignment.category}
             </span>
-            <span
-              className={`px-2.5 py-0.5 rounded-full text-xs font-medium ${getStatusPillClasses(
-                status.tone
-              )}`}
-            >
-              {status.label}
-            </span>
+            {role === 'dosen' && !assignment.published ? (
+              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-[var(--semantic-warning-tint)] text-[var(--semantic-warning)]">
+                <span className="w-1.5 h-1.5 rounded-full bg-[var(--semantic-warning)]" aria-hidden="true" />
+                {t('courseAsg.draftBadge')}
+              </span>
+            ) : (
+              <span
+                className={`px-2.5 py-0.5 rounded-full text-xs font-medium ${getStatusPillClasses(
+                  status.tone
+                )}`}
+              >
+                {status.label}
+              </span>
+            )}
           </div>
           <h1 className="text-xl sm:text-2xl font-semibold text-[var(--text-ink)] tracking-tight">
             {assignment.title}
@@ -1119,25 +1235,79 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
           {/* Brief, instructions, reference attachments */}
           {renderBriefSection()}
 
-          {/* Activity Blocks */}
-          <section className="space-y-3">
-            <div className="flex items-center justify-between gap-2">
-              <h2 className="text-sm font-semibold text-[var(--text-ink)]">
-                {t('assignmentDetail.blocksTitle')}
-              </h2>
-              <span className="text-xs font-mono-tabular text-[var(--text-ink-3)]">
-                {t('assignmentDetail.blocks', { count: assignment.elements?.length ?? 0 })}
-              </span>
-            </div>
-            <VisualBlocksRenderer
-              elements={assignment.elements ?? []}
-              answers={elementAnswers}
-              onAnswerChange={handleInteractiveAnswerChange}
-              readOnly={!isInteractiveEditable}
-              showResults={isReleased && !isEditingRevision}
-              questionMetaById={questionMetaById}
-            />
-          </section>
+          {/* Activity Blocks (Single or Multi-Part Sections) */}
+          {(() => {
+            const hasMultiPart =
+              Array.isArray(assignment.activities) && assignment.activities.length > 0;
+            const sections = hasMultiPart
+              ? groupIntoActivities(assignment.elements ?? [], assignment.activities, {
+                  legacy: 'single',
+                })
+              : [];
+
+            if (hasMultiPart && sections.length > 0) {
+              return (
+                <section className="space-y-5">
+                  {sections.map((section, secIdx) => (
+                    <div key={section.id} className="space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[var(--border-subtle)]">
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <span className="w-6 h-6 rounded-lg bg-[var(--brand-tint)] text-[var(--brand-text)] text-xs font-bold font-mono-tabular flex items-center justify-center shrink-0">
+                            {secIdx + 1}
+                          </span>
+                          <h2 className="text-sm font-semibold text-[var(--text-ink)] truncate">
+                            {section.title || t('builder.activity.label', { n: secIdx + 1 })}
+                          </h2>
+                        </div>
+                        <div className="flex items-center gap-2 text-xs font-mono-tabular text-[var(--text-ink-3)] shrink-0">
+                          <span>
+                            {t('assignmentDetail.blocks', { count: section.elements.length })}
+                          </span>
+                          {section.points > 0 && (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span className="text-[var(--brand-text)] font-semibold">
+                                {t('activity.pointsShort', { count: section.points })}
+                              </span>
+                            </>
+                          )}
+                        </div>
+                      </div>
+                      <VisualBlocksRenderer
+                        elements={section.elements}
+                        answers={elementAnswers}
+                        onAnswerChange={handleInteractiveAnswerChange}
+                        readOnly={!isInteractiveEditable}
+                        showResults={isReleased && !isEditingRevision}
+                        questionMetaById={questionMetaById}
+                      />
+                    </div>
+                  ))}
+                </section>
+              );
+            }
+
+            return (
+              <section className="space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <h2 className="text-sm font-semibold text-[var(--text-ink)]">
+                    {t('assignmentDetail.blocksTitle')}
+                  </h2>
+                  <span className="text-xs font-mono-tabular text-[var(--text-ink-3)]">
+                    {t('assignmentDetail.blocks', { count: assignment.elements?.length ?? 0 })}
+                  </span>
+                </div>
+                <VisualBlocksRenderer
+                  elements={assignment.elements ?? []}
+                  answers={elementAnswers}
+                  onAnswerChange={handleInteractiveAnswerChange}
+                  readOnly={!isInteractiveEditable}
+                  showResults={isReleased && !isEditingRevision}
+                  questionMetaById={questionMetaById}
+                />
+              </section>
+            );
+          })()}
 
           {/* Secondary Collapsible Rubric */}
           {assignment.rubric.length > 0 && (
@@ -1616,6 +1786,24 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
               courseId: course.id,
               assignmentId: assignment.id,
             });
+          }}
+        />
+      )}
+
+      {role === 'dosen' && authUser && !assignment.published && (
+        <ConfirmDialog
+          open={confirmDeleteDraftOpen}
+          title={t('builder.assignment.discardConfirmTitle')}
+          itemName={assignment.title}
+          description={t('builder.assignment.discardConfirmDesc')}
+          confirmLabel={t('courseAsg.deleteDraft')}
+          onCancel={() => setConfirmDeleteDraftOpen(false)}
+          onConfirm={async () => {
+            setConfirmDeleteDraftOpen(false);
+            const ok = await deleteAssignment(assignment.id);
+            if (ok) {
+              navigate({ view: 'course', courseId: course.id, tab: 'tugas' });
+            }
           }}
         />
       )}

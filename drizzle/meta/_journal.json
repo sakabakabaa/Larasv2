@@ -274,6 +274,13 @@
       "when": 1796119000000,
       "tag": "0038_course_section_meeting",
       "breakpoints": true
+    },
+    {
+      "idx": 39,
+      "version": "7",
+      "when": 1796120000000,
+      "tag": "0039_assignment_activities",
+      "breakpoints": true
     }
   ]
 }
