@@ -22,6 +22,15 @@ export interface DotMatrixOptions {
   charGapCols?: number;
   spaceCols?: number;
   maxChars?: number;
+  /** Dots per bitmap stroke cell (1 = classic 5x7, 2 = bold 10x14 2-wide strokes). Default: 2. */
+  strokeScale?: 1 | 2;
+}
+
+export interface DotBlinkTiming {
+  /** Total CSS animation cycle duration in seconds (long window so blinks feel rare). */
+  durationSec: number;
+  /** Negative CSS animation delay in seconds so dots start staggered and never sync. */
+  delaySec: number;
 }
 
 const GLYPH_HEIGHT = 7;
@@ -440,10 +449,16 @@ export function buildDotMatrixLayout(
   options: DotMatrixOptions = {}
 ): DotMatrixLayout {
   const dotStep = options.dotStep ?? 10;
-  const dotRadius = options.dotRadius ?? 3.1;
+  const baseDotRadius = options.dotRadius ?? 3.1;
   const charGapCols = options.charGapCols ?? 1.4;
   const spaceCols = options.spaceCols ?? 3;
   const maxChars = options.maxChars ?? 12;
+  const strokeScale: 1 | 2 = options.strokeScale ?? 2;
+
+  const subStep = strokeScale === 2 ? dotStep / 2 : dotStep;
+  const dotRadius = Number(
+    (strokeScale === 2 ? baseDotRadius * 0.54 : baseDotRadius).toFixed(2)
+  );
 
   const text = normalizeDotMatrixCode(rawCode, maxChars);
   const dots: DotPoint[] = [];
@@ -465,10 +480,16 @@ export function buildDotMatrixLayout(
       const line = glyph[row] ?? '';
       for (let col = 0; col < glyphCols; col++) {
         if (line[col] === '#') {
-          dots.push({
-            cx: Number(((cursorCol + col) * dotStep + dotRadius).toFixed(2)),
-            cy: Number((row * dotStep + dotRadius).toFixed(2)),
-          });
+          for (let dy = 0; dy < strokeScale; dy++) {
+            for (let dx = 0; dx < strokeScale; dx++) {
+              const subCol = (cursorCol + col) * strokeScale + dx;
+              const subRow = row * strokeScale + dy;
+              dots.push({
+                cx: Number((subCol * subStep + dotRadius).toFixed(2)),
+                cy: Number((subRow * subStep + dotRadius).toFixed(2)),
+              });
+            }
+          }
         }
       }
     }
@@ -479,9 +500,10 @@ export function buildDotMatrixLayout(
     }
   }
 
-  const totalCols = Math.max(cursorCol, 1);
-  const width = Number(((totalCols - 1) * dotStep + dotRadius * 2).toFixed(2));
-  const height = Number(((GLYPH_HEIGHT - 1) * dotStep + dotRadius * 2).toFixed(2));
+  const totalSubCols = Math.max(cursorCol * strokeScale, 1);
+  const totalSubRows = GLYPH_HEIGHT * strokeScale;
+  const width = Number(((totalSubCols - 1) * subStep + dotRadius * 2).toFixed(2));
+  const height = Number(((totalSubRows - 1) * subStep + dotRadius * 2).toFixed(2));
 
   return {
     text,
@@ -490,4 +512,34 @@ export function buildDotMatrixLayout(
     dotRadius,
     dots,
   };
+}
+
+/**
+ * Deterministic per-dot rare blink schedule for the LED dot-matrix graphic.
+ * Only ~28% of dots blink, each with a long varied cycle (9.5s–23.5s) and
+ * staggered negative delay so the board sparkles subtly instead of strobing.
+ */
+export function computeDotBlinkTiming(
+  seed: string,
+  dotIndex: number
+): DotBlinkTiming | null {
+  let h = 2166136261 ^ dotIndex;
+  for (let i = 0; i < seed.length; i++) {
+    h ^= seed.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  h ^= h >>> 15;
+  h = Math.imul(h, 2246822519);
+  h ^= h >>> 13;
+  const unsigned = h >>> 0;
+
+  if (unsigned % 100 >= 28) {
+    return null;
+  }
+
+  const durationSec = Number((9.5 + ((unsigned >>> 8) % 29) * 0.5).toFixed(1));
+  const maxTenths = Math.max(1, Math.floor(durationSec * 10));
+  const delaySec = Number((-(((unsigned >>> 16) % maxTenths) / 10)).toFixed(1));
+
+  return { durationSec, delaySec };
 }

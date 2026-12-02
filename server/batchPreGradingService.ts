@@ -872,7 +872,7 @@ export async function syncBatchJob(batchId: string): Promise<BatchAiJob | null> 
       }
 
       const sub = subById.get(item.submissionId);
-      const subText = sub ? extractSubmissionTextForPreGrade(sub) : '';
+      const subText = sub ? extractSubmissionTextForPreGrade(sub, assignment) : '';
       const heuristics = detectSubmissionHeuristics(subText);
 
       const normalized = normalizeBatchAiModelOutput({

@@ -35,6 +35,7 @@ import {
   getRequiredInteractiveElements,
   isInteractiveAssignment,
 } from '../shared/interactiveAssignment';
+import { supportsBatchPreGrade } from '../shared/batchPreGrading';
 import { isElementAnswered } from '../utils/answerCompleteness';
 import { createAutosaver } from '../utils/autosave';
 import {
@@ -964,7 +965,7 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
 
         {role === 'dosen' && authUser && (
           <div className="flex flex-wrap items-center gap-2 shrink-0">
-            {!isInteractive && (
+            {supportsBatchPreGrade(assignment) && (
               <button
                 type="button"
                 onClick={() => setBatchPreGradeOpen(true)}
@@ -1601,7 +1602,7 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
         </div>
       )}
 
-      {role === 'dosen' && authUser && !isInteractive && (
+      {role === 'dosen' && authUser && supportsBatchPreGrade(assignment) && (
         <BatchPreGradeModal
           open={batchPreGradeOpen}
           courseId={course.id}

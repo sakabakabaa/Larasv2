@@ -88,6 +88,7 @@ import { MarkedAnswerScript } from './grading/MarkedAnswerScript';
 import { InteractiveSubmissionView } from './grading/InteractiveSubmissionView';
 import { GradingInspector, GradingInspectorTab, useGradingMessage } from './grading/GradingInspector';
 import { isInteractiveAssignment } from '../shared/interactiveAssignment';
+import { supportsBatchPreGrade } from '../shared/batchPreGrading';
 import { useT, type TKey } from '../i18n';
 import {
   BulkPublishModal,
@@ -1434,7 +1435,7 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
               id: 'batch-pre-grade',
               label: t('gradingStudio.menu.batchPreGrade'),
               icon: <Sparkles aria-hidden="true" />,
-              hidden: isInteractiveAssignment(activeAssignment),
+              hidden: !supportsBatchPreGrade(activeAssignment),
               onSelect: () => setBatchModalOpen(true),
             },
             {

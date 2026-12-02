@@ -52,14 +52,59 @@ export function estimateTokensFromText(text: string): number {
   return Math.max(1, Math.ceil(trimmed.length / 4));
 }
 
-export function extractSubmissionTextForPreGrade(submission: Submission): string {
+const TEXT_WRITING_ELEMENT_TYPES = new Set(['writing', 'short_answer', 'reflection']);
+const AUTO_GRADED_ELEMENT_TYPES = new Set(['mcq', 'sort_list', 'pair_match', 'gap_fill']);
+
+/**
+ * Returns true when an assignment can use Batch AI Pre-Grading:
+ * - Classic (non-interactive) assignments always qualify.
+ * - Builder-created assignments qualify if they contain at least one writing/text
+ *   prompt element (`writing`, `short_answer`, `reflection`) and no auto-graded
+ *   quiz elements (`mcq`, `sort_list`, `pair_match`, `gap_fill`).
+ */
+export function supportsBatchPreGrade(
+  assignment?: Pick<Assignment, 'elements'> | null
+): boolean {
+  if (!isInteractiveAssignment(assignment)) return true;
+  const elements = assignment?.elements ?? [];
+  const hasWritingElement = elements.some((el) => TEXT_WRITING_ELEMENT_TYPES.has(el.type));
+  const hasAutoGradedQuiz = elements.some((el) => AUTO_GRADED_ELEMENT_TYPES.has(el.type));
+  return hasWritingElement && !hasAutoGradedQuiz;
+}
+
+export function extractSubmissionTextForPreGrade(
+  submission: Submission,
+  assignment?: Pick<Assignment, 'elements'> | null
+): string {
   const parts: string[] = [];
-  if (typeof submission.textResponse === 'string' && submission.textResponse.trim()) {
-    parts.push(submission.textResponse.trim());
+  const seen = new Set<string>();
+  const pushUnique = (value: unknown) => {
+    if (typeof value !== 'string') return;
+    const trimmed = value.trim();
+    if (!trimmed || seen.has(trimmed)) return;
+    seen.add(trimmed);
+    parts.push(trimmed);
+  };
+
+  pushUnique(submission.textResponse);
+  pushUnique(submission.attachmentText);
+
+  const answers = submission.elementAnswers;
+  if (answers && typeof answers === 'object') {
+    const elements = assignment?.elements;
+    if (Array.isArray(elements) && elements.length > 0) {
+      for (const el of elements) {
+        if (!TEXT_WRITING_ELEMENT_TYPES.has(el.type)) continue;
+        const ans = answers[el.id];
+        if (typeof ans === 'string') pushUnique(ans);
+      }
+    } else {
+      for (const val of Object.values(answers)) {
+        if (typeof val === 'string') pushUnique(val);
+      }
+    }
   }
-  if (typeof submission.attachmentText === 'string' && submission.attachmentText.trim()) {
-    parts.push(submission.attachmentText.trim());
-  }
+
   return parts.join('\n\n').trim();
 }
 
@@ -82,14 +127,14 @@ export type SubmissionEligibilityResult =
 /**
  * Deterministic eligibility filter for Batch AI Pre-Grading:
  * - Includes ONLY submitted, ungraded, text-based submissions without an existing AI suggestion.
- * - Skips interactive assignments, audio, scanned paper, already graded, already suggested, or empty text.
+ * - Skips non-writing interactive assignments, audio, scanned paper, already graded, already suggested, or empty text.
  */
 export function classifySubmissionEligibility(
   assignment: Pick<Assignment, 'elements' | 'rubric'>,
   submission: Submission,
   options?: { allowExistingAiSuggestion?: boolean }
 ): SubmissionEligibilityResult {
-  if (isInteractiveAssignment(assignment)) {
+  if (!supportsBatchPreGrade(assignment)) {
     return { eligible: false, reason: 'interactive_assignment' };
   }
   if (submission.status === 'graded' || typeof submission.score === 'number' || submission.released) {
@@ -107,7 +152,7 @@ export function classifySubmissionEligibility(
   if (!options?.allowExistingAiSuggestion && hasActiveAiSuggestion(submission)) {
     return { eligible: false, reason: 'already_has_ai_suggestion' };
   }
-  const text = extractSubmissionTextForPreGrade(submission);
+  const text = extractSubmissionTextForPreGrade(submission, assignment);
   if (!text) {
     return { eligible: false, reason: 'no_text_content' };
   }

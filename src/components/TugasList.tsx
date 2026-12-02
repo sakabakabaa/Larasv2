@@ -28,6 +28,7 @@ export interface TugasListItem extends TugasRow {
   submitted: number;
   enrolled: number;
   isInteractive?: boolean;
+  canPreGrade?: boolean;
   activeBatchStatus?: BatchAiJobStatus | null;
   /** Student view */
   statusLabel?: string;
@@ -125,6 +126,14 @@ export const TugasList: React.FC<TugasListProps> = ({
     onCourseFilterChange(DEFAULT_TUGAS_FILTERS.courseId);
   };
 
+  const hasActionCol = useMemo(
+    () =>
+      role === 'dosen' &&
+      Boolean(onPreGrade) &&
+      filtered.some((item) => item.needsGrading > 0 && (item.canPreGrade ?? !item.isInteractive)),
+    [role, onPreGrade, filtered]
+  );
+
   const renderRow = (item: TugasListItem) => {
     const overdue = !item.done && item.dueDate < todayIso;
     const dueClass = overdue
@@ -136,7 +145,10 @@ export const TugasList: React.FC<TugasListProps> = ({
       item.enrolled > 0 ? Math.min(100, Math.round((item.submitted / item.enrolled) * 100)) : 0;
 
     const canQuickPreGrade =
-      role === 'dosen' && Boolean(onPreGrade) && item.needsGrading > 0 && !item.isInteractive;
+      role === 'dosen' &&
+      Boolean(onPreGrade) &&
+      item.needsGrading > 0 &&
+      (item.canPreGrade ?? !item.isInteractive);
     const isBatchRunning =
       item.activeBatchStatus === 'queued' || item.activeBatchStatus === 'running';
 
@@ -230,17 +242,19 @@ export const TugasList: React.FC<TugasListProps> = ({
           </span>
         </button>
 
-        {canQuickPreGrade && onPreGrade && (
-          <div className="flex items-center pr-3 pl-1 shrink-0">
-            <button
-              type="button"
-              onClick={() => onPreGrade(item)}
-              title={t('batchPreGrade.action')}
-              className="min-h-[36px] sm:min-h-[30px] px-2.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[11.5px] font-semibold text-[var(--text-ink-2)] hover:text-[var(--brand-action)] hover:border-[var(--brand-action)]/40 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap"
-            >
-              <Sparkles className="w-3.5 h-3.5 text-[var(--brand-action)] shrink-0" aria-hidden="true" />
-              <span className="hidden sm:inline">{t('batchPreGrade.actionShort')}</span>
-            </button>
+        {hasActionCol && (
+          <div className="w-[52px] sm:w-[132px] flex items-center justify-end pr-3 pl-1 shrink-0">
+            {canQuickPreGrade && onPreGrade && (
+              <button
+                type="button"
+                onClick={() => onPreGrade(item)}
+                title={t('batchPreGrade.action')}
+                className="min-h-[36px] sm:min-h-[30px] px-2.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[11.5px] font-semibold text-[var(--text-ink-2)] hover:text-[var(--brand-action)] hover:border-[var(--brand-action)]/40 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap"
+              >
+                <Sparkles className="w-3.5 h-3.5 text-[var(--brand-action)] shrink-0" aria-hidden="true" />
+                <span className="hidden sm:inline">{t('batchPreGrade.actionShort')}</span>
+              </button>
+            )}
           </div>
         )}
       </li>
@@ -376,13 +390,16 @@ export const TugasList: React.FC<TugasListProps> = ({
       ) : (
         <div className="bento-card overflow-hidden p-0">
           <div
-            className={`hidden md:grid md:grid-cols-[minmax(0,1fr)_132px_150px_148px] gap-4 px-4 py-2 text-[10px] font-bold uppercase tracking-wide text-[var(--text-ink-3)] border-b border-[var(--border-subtle)] bg-[var(--bg-surface-2)]`}
+            className="hidden md:flex items-center border-b border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-[10px] font-bold uppercase tracking-wide text-[var(--text-ink-3)]"
             aria-hidden="true"
           >
-            <span>{t('tugas.colAssignment')}</span>
-            <span>{t('tugas.colDue')}</span>
-            <span>{role === 'dosen' ? t('tugas.colSubmitted') : t('tugas.colScore')}</span>
-            <span className="justify-self-end">{t('tugas.colStatus')}</span>
+            <div className="flex-1 min-w-0 grid grid-cols-[minmax(0,1fr)_132px_150px_148px] gap-4 px-4 py-2">
+              <span>{t('tugas.colAssignment')}</span>
+              <span>{t('tugas.colDue')}</span>
+              <span>{role === 'dosen' ? t('tugas.colSubmitted') : t('tugas.colScore')}</span>
+              <span className="justify-self-end">{t('tugas.colStatus')}</span>
+            </div>
+            {hasActionCol && <div className="w-[52px] sm:w-[132px] pr-3 pl-1 shrink-0" />}
           </div>
 
           {sort === 'tenggat' ? (

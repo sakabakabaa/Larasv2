@@ -1,5 +1,8 @@
 import React, { useMemo } from 'react';
-import { buildDotMatrixLayout } from '../../shared/dotMatrixFont';
+import {
+  buildDotMatrixLayout,
+  computeDotBlinkTiming,
+} from '../../shared/dotMatrixFont';
 
 export interface DotMatrixCodeGraphicProps {
   code: string | null | undefined;
@@ -7,6 +10,8 @@ export interface DotMatrixCodeGraphicProps {
   tone?: 'brand' | 'muted';
   /** 'card' for the main course directory centerpiece; 'compact' for small home dashboard tiles */
   variant?: 'card' | 'compact';
+  /** Enable subtle rare LED blinking on individual dots (defaults to true for brand tone). */
+  animated?: boolean;
   className?: string;
 }
 
@@ -18,6 +23,7 @@ export const DotMatrixCodeGraphic: React.FC<DotMatrixCodeGraphicProps> = ({
   code,
   tone = 'brand',
   variant = 'card',
+  animated,
   className = '',
 }) => {
   const layout = useMemo(
@@ -28,8 +34,19 @@ export const DotMatrixCodeGraphic: React.FC<DotMatrixCodeGraphicProps> = ({
         charGapCols: 1.5,
         spaceCols: 3.2,
         maxChars: variant === 'compact' ? 9 : 12,
+        strokeScale: 2,
       }),
     [code, variant]
+  );
+
+  const shouldAnimate = animated ?? tone !== 'muted';
+
+  const blinkTimings = useMemo(
+    () =>
+      shouldAnimate
+        ? layout.dots.map((_, idx) => computeDotBlinkTiming(layout.text, idx))
+        : null,
+    [shouldAnimate, layout.text, layout.dots]
   );
 
   const toneClass =
@@ -45,15 +62,27 @@ export const DotMatrixCodeGraphic: React.FC<DotMatrixCodeGraphicProps> = ({
       preserveAspectRatio="xMidYMid meet"
       className={`block select-none pointer-events-none ${toneClass} ${className}`}
     >
-      {layout.dots.map((dot, idx) => (
-        <circle
-          key={idx}
-          cx={dot.cx}
-          cy={dot.cy}
-          r={layout.dotRadius}
-          fill="currentColor"
-        />
-      ))}
+      {layout.dots.map((dot, idx) => {
+        const blink = blinkTimings?.[idx] ?? null;
+        return (
+          <circle
+            key={idx}
+            cx={dot.cx}
+            cy={dot.cy}
+            r={layout.dotRadius}
+            fill="currentColor"
+            className={blink ? 'course-dot-blink' : undefined}
+            style={
+              blink
+                ? ({
+                    '--dm-dur': `${blink.durationSec}s`,
+                    '--dm-delay': `${blink.delaySec}s`,
+                  } as React.CSSProperties)
+                : undefined
+            }
+          />
+        );
+      })}
     </svg>
   );
 };

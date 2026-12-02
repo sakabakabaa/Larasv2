@@ -15,6 +15,7 @@ import {
   getStudentAssignmentStatus,
 } from '../utils/formatters';
 import { isInteractiveAssignment } from '../shared/interactiveAssignment';
+import { supportsBatchPreGrade } from '../shared/batchPreGrading';
 import { GradingQueueView } from './GradingQueueView';
 import { BatchPreGradeModal } from './grading/BatchPreGradeModal';
 import { TugasList, type TugasListItem } from './TugasList';
@@ -159,6 +160,7 @@ export const TugasView: React.FC<TugasViewProps> = ({
           submitted,
           enrolled: Math.max(course?.enrolledCount ?? 0, submitted),
           isInteractive: isInteractiveAssignment(asg),
+          canPreGrade: supportsBatchPreGrade(asg),
           activeBatchStatus: activeBatchesByAssignment[asg.id]?.status ?? null,
           attention: needsGrading > 0,
           done: needsGrading === 0 && asg.dueDate < todayIso,

@@ -1351,11 +1351,32 @@
     opacity: 0.25;
   }
 
+  @keyframes course-dot-blink {
+    0%, 91%, 100% {
+      opacity: 1;
+    }
+    94.5% {
+      opacity: 0.16;
+    }
+    97.5% {
+      opacity: 0.92;
+    }
+  }
+
+  .course-dot-blink {
+    animation: course-dot-blink var(--dm-dur, 14s) ease-in-out var(--dm-delay, 0s) infinite;
+    will-change: opacity;
+  }
+
   @media (prefers-reduced-motion: reduce) {
     .course-dot-card,
     .course-dot-card-muted,
     .course-dot-matrix {
       transition: none;
+    }
+    .course-dot-blink {
+      animation: none;
+      opacity: 1;
     }
   }
 
@@ -1363,6 +1384,11 @@
   :root[data-reduced-motion="true"] .course-dot-card-muted,
   :root[data-reduced-motion="true"] .course-dot-matrix {
     transition: none;
+  }
+
+  :root[data-reduced-motion="true"] .course-dot-blink {
+    animation: none;
+    opacity: 1;
   }
 
   /* Presensi (Attendance) visual & compositor-only micro-animations */
