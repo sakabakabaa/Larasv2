@@ -33,6 +33,7 @@ import { ConfettiCongratulation } from '../notifications/ConfettiCongratulation'
 import { isPerfectScoreAchievement } from '../../shared/notifications';
 import { useLMS } from '../../context/LMSContext';
 import { useI18n, type TranslationKey } from '../../i18n';
+import { AttendanceStatusBadge } from '../attendance/AttendanceStatusMark';
 
 interface StudentResultsViewProps {
   course: Course;
@@ -46,30 +47,11 @@ interface StudentResultsViewProps {
   onGoToMaterials: () => void;
 }
 
-const ATTENDANCE_BADGE_CONFIG: Record<
-  AttendanceStatus,
-  { labelKey: TranslationKey; className: string }
-> = {
-  present: {
-    labelKey: 'liveClass.lecturer.attendancePresent',
-    className:
-      'bg-[var(--semantic-success-tint)] text-[var(--semantic-success)] border-[var(--semantic-success)]/30',
-  },
-  late: {
-    labelKey: 'liveClass.lecturer.attendanceLate',
-    className:
-      'bg-[var(--semantic-warning-tint)] text-[var(--semantic-warning)] border-[var(--semantic-warning)]/30',
-  },
-  excused: {
-    labelKey: 'liveClass.lecturer.attendanceExcused',
-    className:
-      'bg-[var(--semantic-info-tint)] text-[var(--semantic-info)] border-[var(--semantic-info)]/30',
-  },
-  absent: {
-    labelKey: 'liveClass.lecturer.attendanceAbsent',
-    className:
-      'bg-[var(--semantic-danger-tint)] text-[var(--semantic-danger)] border-[var(--semantic-danger)]/30',
-  },
+const ATTENDANCE_LABEL_KEY: Record<AttendanceStatus, TranslationKey> = {
+  present: 'liveClass.lecturer.attendancePresent',
+  late: 'liveClass.lecturer.attendanceLate',
+  excused: 'liveClass.lecturer.attendanceExcused',
+  absent: 'liveClass.lecturer.attendanceAbsent',
 };
 
 export const StudentResultsView: React.FC<StudentResultsViewProps> = ({
@@ -142,8 +124,7 @@ export const StudentResultsView: React.FC<StudentResultsViewProps> = ({
     };
   });
 
-  const attendanceBadge = attendanceStatus ? ATTENDANCE_BADGE_CONFIG[attendanceStatus] : null;
-  const attendanceLabel = attendanceBadge ? t(attendanceBadge.labelKey) : '';
+  const attendanceLabel = attendanceStatus ? t(ATTENDANCE_LABEL_KEY[attendanceStatus]) : '';
 
   return (
     <div className="max-w-4xl mx-auto px-4 sm:px-6 py-6 space-y-6 overflow-x-hidden">
@@ -169,13 +150,12 @@ export const StudentResultsView: React.FC<StudentResultsViewProps> = ({
               <CheckCircle2 className="w-3 h-3 text-[var(--semantic-success)] shrink-0" aria-hidden="true" />
               {t('liveClass.results.submittedReleasedBadge')}
             </span>
-            {attendanceBadge && (
-              <span
-                aria-label={t('liveClass.results.attendanceAria', { status: attendanceLabel })}
-                className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${attendanceBadge.className}`}
-              >
-                {attendanceLabel}
-              </span>
+            {attendanceStatus && (
+              <AttendanceStatusBadge
+                status={attendanceStatus}
+                label={attendanceLabel}
+                ariaLabel={t('liveClass.results.attendanceAria', { status: attendanceLabel })}
+              />
             )}
           </div>
           <h1 className="text-xl sm:text-2xl font-bold text-[var(--text-ink)]">{session.title}</h1>

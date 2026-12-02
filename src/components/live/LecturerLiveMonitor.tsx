@@ -41,6 +41,7 @@ import { ConfirmDialog } from '../states';
 import { BackButton } from '../ui/BackButton';
 import { useI18n } from '../../i18n';
 import { Select } from '../ui/controls';
+import { AttendanceStatusBadge } from '../attendance/AttendanceStatusMark';
 
 interface LecturerLiveMonitorProps {
   course: Course;
@@ -249,21 +250,6 @@ export const LecturerLiveMonitor: React.FC<LecturerLiveMonitorProps> = ({
     late: t('liveClass.lecturer.attendanceLate'),
     excused: t('liveClass.lecturer.attendanceExcused'),
     absent: t('liveClass.lecturer.attendanceAbsent'),
-  };
-
-  const attendanceChipClass = (badge: RosterAttendanceBadge) => {
-    switch (badge) {
-      case 'present':
-        return 'bg-[var(--semantic-success-tint)] text-[var(--semantic-success)] border-[var(--semantic-success)]/30';
-      case 'late':
-        return 'bg-[var(--semantic-warning-tint)] text-[var(--semantic-warning)] border-[var(--semantic-warning)]/30';
-      case 'excused':
-        return 'bg-[var(--brand-tint)] text-[var(--brand-text)] border-[var(--brand-action)]/25';
-      case 'absent':
-        return 'bg-[var(--semantic-danger-tint)] text-[var(--semantic-danger)] border-[var(--semantic-danger)]/30';
-      default:
-        return 'bg-[var(--bg-surface-2)] text-[var(--text-ink-3)] border-[var(--border-subtle)]';
-    }
   };
 
   const handleMarkAllPresent = async () => {
@@ -813,11 +799,10 @@ export const LecturerLiveMonitor: React.FC<LecturerLiveMonitorProps> = ({
                       </td>
 
                       <td className="py-3 px-2.5">
-                        <span
-                          className={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium border whitespace-nowrap ${attendanceChipClass(badge)}`}
-                        >
-                          {attendanceBadgeLabel[badge]}
-                        </span>
+                        <AttendanceStatusBadge
+                          status={badge === 'not_checked_in' ? null : badge}
+                          label={attendanceBadgeLabel[badge]}
+                        />
                       </td>
 
                       <td className="py-3 px-2.5 font-mono-tabular text-[var(--text-ink-2)] whitespace-nowrap">

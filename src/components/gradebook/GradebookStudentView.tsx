@@ -38,6 +38,7 @@ import { scoreLiveAnswers } from '../../shared/liveScoring';
 import { useMotionPreference } from '../../context/MotionContext';
 import { useI18n, type TranslationKey } from '../../i18n';
 import { EmptyState } from '../states';
+import { AttendanceStatusBadge } from '../attendance/AttendanceStatusMark';
 
 interface GradebookStudentViewProps {
   course: Course;
@@ -51,30 +52,11 @@ interface GradebookStudentViewProps {
   onOpenLiveSession?: (sessionId: string) => void;
 }
 
-const ATTENDANCE_PILL_STYLE: Record<
-  AttendanceStatus,
-  { labelKey: TranslationKey; className: string }
-> = {
-  present: {
-    labelKey: 'liveClass.lecturer.attendancePresent',
-    className:
-      'bg-[var(--semantic-success-tint)] text-[var(--semantic-success)] border-[var(--semantic-success)]/30',
-  },
-  late: {
-    labelKey: 'liveClass.lecturer.attendanceLate',
-    className:
-      'bg-[var(--semantic-warning-tint)] text-[var(--semantic-warning)] border-[var(--semantic-warning)]/30',
-  },
-  excused: {
-    labelKey: 'liveClass.lecturer.attendanceExcused',
-    className:
-      'bg-[var(--semantic-info-tint)] text-[var(--semantic-info)] border-[var(--semantic-info)]/30',
-  },
-  absent: {
-    labelKey: 'liveClass.lecturer.attendanceAbsent',
-    className:
-      'bg-[var(--semantic-danger-tint)] text-[var(--semantic-danger)] border-[var(--semantic-danger)]/30',
-  },
+const ATTENDANCE_LABEL_KEY: Record<AttendanceStatus, TranslationKey> = {
+  present: 'liveClass.lecturer.attendancePresent',
+  late: 'liveClass.lecturer.attendanceLate',
+  excused: 'liveClass.lecturer.attendanceExcused',
+  absent: 'liveClass.lecturer.attendanceAbsent',
 };
 
 export const GradebookStudentView: React.FC<GradebookStudentViewProps> = ({
@@ -664,8 +646,7 @@ export const GradebookStudentView: React.FC<GradebookStudentViewProps> = ({
         ) : (
           <div className="divide-y divide-[var(--border-subtle)]">
             {releasedLiveResults.map(({ session, score, maxPoints, attendanceStatus }) => {
-              const badge = attendanceStatus ? ATTENDANCE_PILL_STYLE[attendanceStatus] : null;
-              const badgeLabel = badge ? t(badge.labelKey) : '';
+              const badgeLabel = attendanceStatus ? t(ATTENDANCE_LABEL_KEY[attendanceStatus]) : '';
               return (
                 <button
                   key={session.id}
@@ -685,12 +666,11 @@ export const GradebookStudentView: React.FC<GradebookStudentViewProps> = ({
                   </div>
 
                   <div className="flex items-center gap-2.5 shrink-0">
-                    {badge && (
-                      <span
-                        className={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold border ${badge.className}`}
-                      >
-                        {badgeLabel}
-                      </span>
+                    {attendanceStatus && (
+                      <AttendanceStatusBadge
+                        status={attendanceStatus}
+                        label={badgeLabel}
+                      />
                     )}
                     <span className="text-xs sm:text-sm font-mono tabular-nums font-semibold text-[var(--text-ink)] whitespace-nowrap">
                       {formatNumber(score)}{' '}

@@ -74,9 +74,10 @@ test('cellKeyEdit maps typed letters case-insensitively and ignores other keys',
   assert.deepEqual(cellKeyEdit('T'), { status: 'late' });
   assert.deepEqual(cellKeyEdit('s'), { status: 'excused' });
   assert.deepEqual(cellKeyEdit('A'), { status: 'absent' });
+  assert.deepEqual(cellKeyEdit('x'), { status: 'absent' });
   assert.deepEqual(cellKeyEdit('Backspace'), { status: null });
   assert.deepEqual(cellKeyEdit('Delete'), { status: null });
-  assert.equal(cellKeyEdit('x'), null);
+  assert.equal(cellKeyEdit('z'), null);
   assert.equal(cellKeyEdit('Enter'), null);
   assert.equal(cellKeyEdit('Escape'), null);
 });
@@ -207,12 +208,12 @@ function pasteGrid() {
 test('planAttendancePaste anchors at the given cell and reports changes, unchanged and unrecognised', () => {
   const { rows, columns } = pasteGrid();
   const plan = planAttendancePaste({
-    text: 'v\tv\nsakit\tx',
+    text: 'v\tv\nsakit\tz',
     anchor: { row: 0, col: 0 },
     rows,
     columns,
   });
-  assert.deepEqual(plan.unrecognised, ['x']);
+  assert.deepEqual(plan.unrecognised, ['z']);
   assert.equal(plan.unchanged, 1);
   // stu-a s1 present -> present (unchanged); stu-a s2 blank -> present; stu-b s1 excused -> sakit (note change)
   assert.deepEqual(plan.changes, [

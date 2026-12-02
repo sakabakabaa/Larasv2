@@ -39,6 +39,11 @@ import {
   type CreateMeetingsInput,
   type CreateMeetingsResult,
 } from './AttendanceDialogs';
+import { AttendanceStatusTile } from './AttendanceStatusMark';
+import {
+  ATTENDANCE_VISUAL_SPEC,
+  shouldAnimateAttendanceChange,
+} from '../../shared/attendanceVisualSpec';
 
 export interface AttendanceMatrixStudent {
   id: string;
@@ -67,21 +72,14 @@ export interface AttendanceMatrixProps {
 
 const UNDO_LIMIT = 20;
 const BTN_TOOL =
-  'inline-flex items-center rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3 py-1.5 text-xs font-medium text-[var(--text-ink)] whitespace-nowrap hover:bg-[var(--bg-surface-3)] disabled:cursor-not-allowed disabled:opacity-50';
+  'tactile-press inline-flex items-center rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-1.5 text-xs font-medium text-[var(--text-ink)] whitespace-nowrap hover:border-[var(--border-strong)] hover:bg-[var(--bg-surface-2)] disabled:cursor-not-allowed disabled:opacity-45';
 const BTN_TOOL_PRIMARY =
-  'inline-flex items-center rounded-lg bg-[var(--brand-action)] px-3.5 py-1.5 text-xs font-medium text-white whitespace-nowrap hover:bg-[var(--brand-action-hover)]';
+  'btn-brand inline-flex items-center rounded-xl px-3.5 py-1.5 text-xs font-semibold text-white whitespace-nowrap';
 
-const MEETING_COL_PX = 64;
-const NAME_COL_PX = 208;
+const MEETING_COL_PX = 68;
+const NAME_COL_PX = 216;
 const HTOTAL_COL_PX = 84;
-const PERCENT_COL_PX = 64;
-
-const STATUS_LETTER: Record<AttendanceStatus, string> = {
-  present: 'H',
-  late: 'T',
-  excused: 'S',
-  absent: 'A',
-};
+const PERCENT_COL_PX = 68;
 
 const STATUS_KEY: Record<AttendanceStatus, TKey> = {
   present: 'attendanceMatrix.status.present',
@@ -89,16 +87,6 @@ const STATUS_KEY: Record<AttendanceStatus, TKey> = {
   excused: 'attendanceMatrix.status.excused',
   absent: 'attendanceMatrix.status.absent',
 };
-
-const CELL_TONE: Record<AttendanceStatus, string> = {
-  present: 'bg-[var(--semantic-success-tint)] text-[var(--semantic-success)] border-[var(--semantic-success)]/30',
-  late: 'bg-[var(--semantic-warning-tint)] text-[var(--semantic-warning)] border-[var(--semantic-warning)]/30',
-  excused: 'bg-[var(--semantic-info-tint)] text-[var(--semantic-info)] border-[var(--semantic-info)]/30',
-  absent: 'bg-[var(--semantic-danger-tint)] text-[var(--semantic-danger)] border-[var(--semantic-danger)]/30',
-};
-
-const EMPTY_CELL_TONE =
-  'border-dashed border-[var(--border-strong)] bg-transparent text-[var(--text-ink-3)]';
 
 const STATUS_OPTIONS: { status: AttendanceStatus; labelKey: TKey }[] = [
   { status: 'present', labelKey: 'attendanceMatrix.status.present' },
@@ -145,6 +133,16 @@ const CellView = memo(function CellView({
   onCellClick,
   onCellOpen,
 }: CellViewProps) {
+  const prevStatusRef = useRef<AttendanceStatus | null>(status);
+  const [animTick, setAnimTick] = useState(0);
+
+  useEffect(() => {
+    if (shouldAnimateAttendanceChange(prevStatusRef.current, status)) {
+      prevStatusRef.current = status;
+      setAnimTick((tick) => tick + 1);
+    }
+  }, [status]);
+
   return (
     <td
       role="gridcell"
@@ -155,17 +153,19 @@ const CellView = memo(function CellView({
       data-cell={`${row}-${col}`}
       onClick={(e) => onCellClick(row, col, e.shiftKey)}
       onDoubleClick={(e) => onCellOpen(e.currentTarget)}
-      className={`p-1 text-center align-middle outline-none ${selected ? 'bg-[var(--brand-tint-soft)]' : ''}`}
+      className={`cursor-pointer border-b border-[var(--border-subtle)]/70 p-1.5 text-center align-middle outline-none transition-colors ${
+        selected ? 'bg-[var(--brand-tint-soft)]' : ''
+      }`}
     >
-      <span
-        aria-hidden="true"
-        className={`relative mx-auto flex h-8 w-8 items-center justify-center rounded-md border text-xs font-semibold tabular-nums ${
-          status ? CELL_TONE[status] : EMPTY_CELL_TONE
-        } ${focused ? 'ring-2 ring-[var(--brand-action)] ring-offset-1 ring-offset-[var(--bg-surface)]' : ''}`}
-      >
-        {status ? STATUS_LETTER[status] : '•'}
-        {note ? <span className="absolute right-0 top-0 h-1.5 w-1.5 rounded-bl-sm bg-current" /> : null}
-      </span>
+      <AttendanceStatusTile
+        status={status}
+        size="md"
+        hasNote={Boolean(note)}
+        focused={focused}
+        interactive
+        animKey={animTick}
+        className="mx-auto"
+      />
     </td>
   );
 });
@@ -239,7 +239,9 @@ function FloatingPanel({ anchor, label, role, onClose, children }: FloatingPanel
         }
       }}
       style={pos ? { top: pos.top, left: pos.left } : { top: 0, left: 0, visibility: 'hidden' }}
-      className="fixed z-50 min-w-52 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-lg"
+      className={`fixed z-50 min-w-56 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-[0_14px_36px_-10px_rgba(20,24,31,0.18)] ${
+        pos ? 'att-popover-enter' : ''
+      }`}
     >
       {children}
     </div>
@@ -248,12 +250,19 @@ function FloatingPanel({ anchor, label, role, onClose, children }: FloatingPanel
 
 interface CellPopoverProps {
   selectionCount: number;
+  currentStatus: AttendanceStatus | null;
   initialNote: string;
   onPick: (edit: CellEdit) => void;
   onClear: () => void;
 }
 
-function CellPopover({ selectionCount, initialNote, onPick, onClear }: CellPopoverProps) {
+function CellPopover({
+  selectionCount,
+  currentStatus,
+  initialNote,
+  onPick,
+  onClear,
+}: CellPopoverProps) {
   const t = useT();
   const noteId = useId();
   const noteRef = useRef<HTMLInputElement>(null);
@@ -269,36 +278,56 @@ function CellPopover({ selectionCount, initialNote, onPick, onClear }: CellPopov
   return (
     <div className="p-1.5">
       {selectionCount > 1 ? (
-        <p className="px-2 pb-1 pt-1 text-[11px] text-[var(--text-ink-3)]">
+        <p className="px-2.5 pb-1.5 pt-1 text-[11px] font-medium text-[var(--text-ink-3)]">
           {t('attendanceMatrix.popover.selection', { count: selectionCount })}
         </p>
       ) : null}
-      {STATUS_OPTIONS.map((opt) => (
+      <div className="space-y-0.5">
+        {STATUS_OPTIONS.map((opt) => {
+          const spec = ATTENDANCE_VISUAL_SPEC[opt.status];
+          const isActive = selectionCount === 1 && currentStatus === opt.status;
+          const shortcutText = spec.alternateShortcutKey
+            ? `${spec.shortcutKey}/${spec.alternateShortcutKey}`
+            : spec.shortcutKey;
+          return (
+            <button
+              key={opt.status}
+              type="button"
+              onClick={() =>
+                opt.status === 'excused' ? setNoteOpen(true) : onPick({ status: opt.status })
+              }
+              className={`tactile-press flex w-full items-center gap-2.5 rounded-xl px-2 py-1.5 text-left text-xs font-medium transition-colors ${
+                isActive
+                  ? 'bg-[var(--bg-surface-2)] text-[var(--text-ink)]'
+                  : 'text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)]'
+              }`}
+            >
+              <AttendanceStatusTile status={opt.status} size="sm" />
+              <span className="flex-1 truncate">{t(opt.labelKey)}</span>
+              <kbd className="rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] px-1.5 py-0.5 font-mono text-[10px] font-medium text-[var(--text-ink-3)]">
+                {shortcutText}
+              </kbd>
+            </button>
+          );
+        })}
+      </div>
+
+      <div className="mt-1 border-t border-[var(--border-subtle)] pt-1">
         <button
-          key={opt.status}
           type="button"
-          onClick={() => (opt.status === 'excused' ? setNoteOpen(true) : onPick({ status: opt.status }))}
-          className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm text-[var(--text-ink)] hover:bg-[var(--bg-surface-3)]"
+          onClick={onClear}
+          className="tactile-press flex w-full items-center gap-2.5 rounded-xl px-2 py-1.5 text-left text-xs font-medium text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)] hover:text-[var(--text-ink)]"
         >
-          <span
-            aria-hidden="true"
-            className={`flex h-6 w-6 items-center justify-center rounded border text-xs font-semibold ${CELL_TONE[opt.status]}`}
-          >
-            {STATUS_LETTER[opt.status]}
-          </span>
-          {t(opt.labelKey)}
+          <AttendanceStatusTile status={null} size="sm" />
+          <span className="flex-1">{t('attendanceMatrix.popover.clear')}</span>
+          <kbd className="rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] px-1.5 py-0.5 font-mono text-[10px] font-medium text-[var(--text-ink-3)]">
+            ⌫
+          </kbd>
         </button>
-      ))}
-      <button
-        type="button"
-        onClick={onClear}
-        className="mt-0.5 flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-3)]"
-      >
-        {t('attendanceMatrix.popover.clear')}
-      </button>
+      </div>
 
       {noteOpen ? (
-        <div className="mt-1 space-y-2 border-t border-[var(--border-subtle)] p-2">
+        <div className="mt-1.5 space-y-2 border-t border-[var(--border-subtle)] p-2">
           <label htmlFor={noteId} className="block text-xs font-medium text-[var(--text-ink-2)]">
             {t('attendanceMatrix.note.label')}
           </label>
@@ -315,7 +344,7 @@ function CellPopover({ selectionCount, initialNote, onPick, onClear }: CellPopov
                 saveExcused();
               }
             }}
-            className="w-full rounded-md border border-[var(--border-strong)] bg-[var(--bg-surface)] px-2 py-1.5 text-sm text-[var(--text-ink)] focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]/40"
+            className="w-full rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-xs text-[var(--text-ink)] focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]/40"
           />
           <div className="flex flex-wrap gap-1.5">
             {NOTE_CHIPS.map((chip) => (
@@ -323,7 +352,7 @@ function CellPopover({ selectionCount, initialNote, onPick, onClear }: CellPopov
                 key={chip.labelKey}
                 type="button"
                 onClick={() => setNote(t(chip.labelKey))}
-                className="rounded-full border border-[var(--border-strong)] px-2 py-0.5 text-xs text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-3)]"
+                className="tactile-press rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] px-2.5 py-1 text-[11px] font-medium text-[var(--text-ink-2)] hover:border-[var(--border-strong)] hover:text-[var(--text-ink)]"
               >
                 {t(chip.labelKey)}
               </button>
@@ -332,7 +361,7 @@ function CellPopover({ selectionCount, initialNote, onPick, onClear }: CellPopov
           <button
             type="button"
             onClick={saveExcused}
-            className="w-full rounded-md bg-[var(--brand-action)] px-3 py-1.5 text-xs font-medium text-white hover:bg-[var(--brand-action-hover)]"
+            className="btn-brand w-full rounded-xl px-3 py-1.5 text-xs font-semibold text-white"
           >
             {t('attendanceMatrix.note.save')}
           </button>
@@ -628,12 +657,12 @@ export const AttendanceMatrix: React.FC<AttendanceMatrixProps> = ({
     }
   };
 
-  const legend: { key: string; letter: string | null; tone: string; label: string }[] = [
-    { key: 'present', letter: 'H', tone: CELL_TONE.present, label: t('attendanceMatrix.legend.present') },
-    { key: 'late', letter: 'T', tone: CELL_TONE.late, label: t('attendanceMatrix.legend.late') },
-    { key: 'excused', letter: 'S', tone: CELL_TONE.excused, label: t('attendanceMatrix.legend.excused') },
-    { key: 'absent', letter: 'A', tone: CELL_TONE.absent, label: t('attendanceMatrix.legend.absent') },
-    { key: 'none', letter: null, tone: EMPTY_CELL_TONE, label: t('attendanceMatrix.legend.none') },
+  const legend: { key: string; status: AttendanceStatus | null; label: string }[] = [
+    { key: 'present', status: 'present', label: t('attendanceMatrix.legend.present') },
+    { key: 'late', status: 'late', label: t('attendanceMatrix.legend.late') },
+    { key: 'excused', status: 'excused', label: t('attendanceMatrix.legend.excused') },
+    { key: 'absent', status: 'absent', label: t('attendanceMatrix.legend.absent') },
+    { key: 'none', status: null, label: t('attendanceMatrix.legend.none') },
   ];
 
   const fmtPercent = (value: number) => `${formatNumber(value, { maximumFractionDigits: 1 })}%`;
@@ -642,17 +671,18 @@ export const AttendanceMatrix: React.FC<AttendanceMatrixProps> = ({
   const panelColumn = panel?.kind === 'column' ? panel : null;
 
   return (
-    <div className="space-y-3">
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
+    <div className="bento-card overflow-hidden">
+      {/* Top command bar */}
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2.5 border-b border-[var(--border-subtle)] px-4 py-3.5">
         {hasClasses ? (
           <div className="flex items-center gap-2">
-            <span id={classLabelId} className="text-xs font-medium text-[var(--text-ink-2)]">
+            <span id={classLabelId} className="text-xs font-medium text-[var(--text-ink-3)]">
               {t('attendanceMatrix.classLabel')}
             </span>
             <div
               role="group"
               aria-labelledby={classLabelId}
-              className="inline-flex rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-0.5"
+              className="inline-flex rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] p-0.5"
             >
               {sections.map((sec) => {
                 const on = sec.id === activeClassId;
@@ -662,9 +692,9 @@ export const AttendanceMatrix: React.FC<AttendanceMatrixProps> = ({
                     type="button"
                     aria-pressed={on}
                     onClick={() => selectClass(sec.id)}
-                    className={`rounded-md px-3 py-1 text-xs font-medium transition-colors ${
+                    className={`tactile-press rounded-[9px] px-3 py-1 text-xs font-medium whitespace-nowrap transition-colors ${
                       on
-                        ? 'bg-[var(--brand-action)] text-white'
+                        ? 'bg-[var(--brand-action)] text-white shadow-sm'
                         : 'text-[var(--text-ink-2)] hover:text-[var(--text-ink)]'
                     }`}
                   >
@@ -679,7 +709,7 @@ export const AttendanceMatrix: React.FC<AttendanceMatrixProps> = ({
         <div className="relative">
           <Search
             aria-hidden="true"
-            className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--text-ink-3)]"
+            className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--text-ink-3)]"
           />
           <input
             type="search"
@@ -687,26 +717,9 @@ export const AttendanceMatrix: React.FC<AttendanceMatrixProps> = ({
             onChange={(e) => setQuery(e.target.value)}
             aria-label={t('attendanceMatrix.searchLabel')}
             placeholder={t('attendanceMatrix.searchPlaceholder')}
-            className="w-56 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] py-1.5 pl-8 pr-3 text-xs text-[var(--text-ink)] focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]/40"
+            className="w-56 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-2)]/70 py-1.5 pl-8 pr-3 text-xs text-[var(--text-ink)] placeholder:text-[var(--text-ink-3)] focus:border-[var(--brand-action)]/45 focus:bg-[var(--bg-surface)] focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]/25"
           />
         </div>
-
-        <ul
-          aria-label={t('attendanceMatrix.legendLabel')}
-          className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[var(--text-ink-2)]"
-        >
-          {legend.map((item) => (
-            <li key={item.key} className="flex items-center gap-1.5">
-              <span
-                aria-hidden="true"
-                className={`flex h-5 w-5 items-center justify-center rounded border text-[10px] font-semibold ${item.tone}`}
-              >
-                {item.letter ?? '•'}
-              </span>
-              {item.label}
-            </li>
-          ))}
-        </ul>
 
         <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-2">
           {toolbarExtra}
@@ -748,22 +761,44 @@ export const AttendanceMatrix: React.FC<AttendanceMatrixProps> = ({
         </div>
       </div>
 
-      <p className="text-xs text-[var(--text-ink-3)]">{t('attendanceMatrix.keyHint')}</p>
+      {/* Unified visual legend + keyboard hint strip */}
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-[var(--border-subtle)] bg-[var(--bg-surface-2)]/50 px-4 py-2.5">
+        <ul
+          aria-label={t('attendanceMatrix.legendLabel')}
+          className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-[var(--text-ink-2)]"
+        >
+          {legend.map((item) => (
+            <li key={item.key} className="flex items-center gap-1.5 whitespace-nowrap">
+              <AttendanceStatusTile status={item.status} size="xs" />
+              <span>{item.label}</span>
+            </li>
+          ))}
+        </ul>
+        <p className="text-[11px] text-[var(--text-ink-3)]">{t('attendanceMatrix.keyHint')}</p>
+      </div>
+
       {pasteError ? (
-        <p role="alert" className="text-xs text-[var(--semantic-danger)]">
+        <p
+          role="alert"
+          className="border-b border-[var(--semantic-danger)]/20 bg-[var(--semantic-danger-tint)] px-4 py-2 text-xs font-medium text-[var(--semantic-danger)]"
+        >
           {pasteError}
         </p>
       ) : null}
 
       {matrix.columns.length === 0 ? (
-        <div className="rounded-xl border border-dashed border-[var(--border-subtle)] bg-[var(--bg-surface)] p-8 text-center">
-          <CalendarCheck className="mx-auto h-6 w-6 text-[var(--text-ink-3)]" aria-hidden="true" />
-          <p className="mt-2 text-sm font-medium text-[var(--text-ink)]">{t('attendanceMatrix.emptyMeetings.title')}</p>
-          <p className="mt-1 text-xs text-[var(--text-ink-3)]">{t('attendanceMatrix.emptyMeetings.hint')}</p>
+        <div className="px-6 py-12 text-center">
+          <CalendarCheck className="mx-auto h-7 w-7 text-[var(--text-ink-3)]" aria-hidden="true" />
+          <p className="mt-2.5 text-sm font-semibold text-[var(--text-ink)]">
+            {t('attendanceMatrix.emptyMeetings.title')}
+          </p>
+          <p className="mt-1 text-xs text-[var(--text-ink-3)]">
+            {t('attendanceMatrix.emptyMeetings.hint')}
+          </p>
         </div>
       ) : (
         <div
-          className="relative max-h-[70vh] overflow-auto rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]"
+          className="relative max-h-[70vh] overflow-auto bg-[var(--bg-surface)]"
           style={{
             // Keeps a focused cell clear of the sticky student column, summary columns and header.
             scrollPaddingLeft: NAME_COL_PX,
@@ -877,15 +912,19 @@ export const AttendanceMatrix: React.FC<AttendanceMatrixProps> = ({
                 </tr>
               ) : (
                 visibleRows.map((row: AttendanceMatrixRow, r) => (
-                  <tr key={row.studentId} role="row">
+                  <tr
+                    key={row.studentId}
+                    role="row"
+                    className="group transition-colors hover:bg-[var(--bg-surface-2)]/45"
+                  >
                     <th
                       role="rowheader"
                       scope="row"
                       style={{ width: NAME_COL_PX, minWidth: NAME_COL_PX }}
-                      className="sticky left-0 z-10 border-b border-r border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-1.5 text-left font-normal"
+                      className="sticky left-0 z-10 border-b border-r border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3.5 py-2 text-left font-normal transition-colors group-hover:bg-[var(--bg-surface-2)]/70"
                     >
                       <div className="truncate text-sm font-medium text-[var(--text-ink)]">{row.name}</div>
-                      <div className="font-mono text-[11px] text-[var(--text-ink-3)]">
+                      <div className="font-mono-tabular text-[11px] text-[var(--text-ink-3)]">
                         {nimById.get(row.studentId) ?? '-'}
                       </div>
                     </th>
@@ -914,7 +953,7 @@ export const AttendanceMatrix: React.FC<AttendanceMatrixProps> = ({
                       role="gridcell"
                       aria-readonly="true"
                       style={{ right: PERCENT_COL_PX, width: HTOTAL_COL_PX, minWidth: HTOTAL_COL_PX }}
-                      className="sticky z-10 border-b border-l border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-1.5 text-center text-xs tabular-nums text-[var(--text-ink-2)]"
+                      className="sticky z-10 border-b border-l border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-2 text-center font-mono-tabular text-xs text-[var(--text-ink-2)] transition-colors group-hover:bg-[var(--bg-surface-2)]/70"
                     >
                       {`${row.summary.attended}/${row.summary.counted}`}
                     </td>
@@ -922,7 +961,7 @@ export const AttendanceMatrix: React.FC<AttendanceMatrixProps> = ({
                       role="gridcell"
                       aria-readonly="true"
                       style={{ right: 0, width: PERCENT_COL_PX, minWidth: PERCENT_COL_PX }}
-                      className="sticky z-10 border-b border-l border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-1.5 text-center text-xs font-semibold tabular-nums"
+                      className="sticky z-10 border-b border-l border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-2 text-center font-mono-tabular text-xs font-semibold transition-colors group-hover:bg-[var(--bg-surface-2)]/70"
                     >
                       <span
                         className={
@@ -944,7 +983,7 @@ export const AttendanceMatrix: React.FC<AttendanceMatrixProps> = ({
                 <th
                   role="rowheader"
                   scope="row"
-                  className="sticky left-0 z-10 border-r border-t border-[var(--border-subtle)] bg-[var(--bg-surface-2)] px-3 py-2 text-left text-xs font-medium text-[var(--text-ink-2)]"
+                  className="sticky left-0 z-10 border-r border-t border-[var(--border-subtle)] bg-[var(--bg-surface-2)] px-3.5 py-2.5 text-left text-xs font-medium text-[var(--text-ink-2)]"
                 >
                   {t('attendanceMatrix.footer.rate')}
                 </th>
@@ -953,7 +992,7 @@ export const AttendanceMatrix: React.FC<AttendanceMatrixProps> = ({
                     key={col.sessionId}
                     role="gridcell"
                     aria-readonly="true"
-                    className="border-t border-[var(--border-subtle)] px-1 py-2 text-center text-xs tabular-nums text-[var(--text-ink-2)]"
+                    className="border-t border-[var(--border-subtle)] px-1 py-2.5 text-center font-mono-tabular text-xs text-[var(--text-ink-2)]"
                   >
                     {col.summary.presentRate === null ? '-' : fmtPercent(col.summary.presentRate)}
                   </td>
@@ -969,7 +1008,7 @@ export const AttendanceMatrix: React.FC<AttendanceMatrixProps> = ({
                   aria-readonly="true"
                   title={t('attendanceMatrix.footer.average')}
                   style={{ right: 0, width: PERCENT_COL_PX, minWidth: PERCENT_COL_PX }}
-                  className="sticky z-10 border-l border-t border-[var(--border-subtle)] bg-[var(--bg-surface-2)] px-2 py-2 text-center text-xs font-semibold tabular-nums text-[var(--text-ink)]"
+                  className="sticky z-10 border-l border-t border-[var(--border-subtle)] bg-[var(--bg-surface-2)] px-2 py-2.5 text-center font-mono-tabular text-xs font-semibold text-[var(--text-ink)]"
                 >
                   {averagePercent === null ? '-' : fmtPercent(averagePercent)}
                 </td>
@@ -989,6 +1028,7 @@ export const AttendanceMatrix: React.FC<AttendanceMatrixProps> = ({
             >
               <CellPopover
                 selectionCount={rectCellCount(rect)}
+                currentStatus={focusedCell?.status ?? null}
                 initialNote={focusedCell?.note ?? ''}
                 onPick={applyFromPanel}
                 onClear={() => applyFromPanel({ status: null })}

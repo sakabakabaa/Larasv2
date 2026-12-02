@@ -34,6 +34,8 @@ const CELL_ALIASES: Record<string, { status: AttendanceStatus; note?: string }> 
   e: { status: 'excused' },
   excused: { status: 'excused' },
   a: { status: 'absent' },
+  x: { status: 'absent' },
+  '×': { status: 'absent' },
   alpa: { status: 'absent' },
   alfa: { status: 'absent' },
   absen: { status: 'absent' },

@@ -1310,4 +1310,118 @@
   :root[data-reduced-motion="true"] .course-dot-matrix {
     transition: none;
   }
+
+  /* Presensi (Attendance) visual & compositor-only micro-animations */
+  @keyframes laras-att-pop {
+    0% {
+      transform: scale(0.8);
+      opacity: 0.4;
+    }
+    62% {
+      transform: scale(1.06);
+      opacity: 1;
+    }
+    100% {
+      transform: scale(1);
+      opacity: 1;
+    }
+  }
+
+  @keyframes laras-att-stroke {
+    0% {
+      stroke-dashoffset: 32;
+      opacity: 0.25;
+    }
+    100% {
+      stroke-dashoffset: 0;
+      opacity: 1;
+    }
+  }
+
+  @keyframes laras-att-clear {
+    0% {
+      opacity: 0.35;
+      transform: scale(0.92);
+    }
+    100% {
+      opacity: 1;
+      transform: scale(1);
+    }
+  }
+
+  @keyframes laras-att-popover-in {
+    0% {
+      opacity: 0;
+      transform: translateY(4px) scale(0.975);
+    }
+    100% {
+      opacity: 1;
+      transform: translateY(0) scale(1);
+    }
+  }
+
+  .att-cell-tile {
+    transition:
+      transform 140ms cubic-bezier(0.16, 1, 0.3, 1),
+      background-color 160ms cubic-bezier(0.16, 1, 0.3, 1),
+      border-color 160ms cubic-bezier(0.16, 1, 0.3, 1),
+      color 160ms cubic-bezier(0.16, 1, 0.3, 1);
+  }
+
+  .att-cell-tile:hover {
+    transform: scale(1.05);
+  }
+
+  .att-cell-tile:active {
+    transform: scale(0.95);
+  }
+
+  .att-mark-pop {
+    animation: laras-att-pop 190ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  }
+
+  .att-mark-stroke {
+    stroke-dasharray: 32;
+    stroke-dashoffset: 0;
+    animation: laras-att-stroke 200ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  }
+
+  .att-mark-stroke-delayed {
+    stroke-dasharray: 32;
+    stroke-dashoffset: 0;
+    animation: laras-att-stroke 190ms cubic-bezier(0.16, 1, 0.3, 1) 45ms both;
+  }
+
+  .att-mark-clear {
+    animation: laras-att-clear 150ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  }
+
+  .att-popover-enter {
+    animation: laras-att-popover-in 150ms cubic-bezier(0.16, 1, 0.3, 1) both;
+    transform-origin: top left;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .att-cell-tile,
+    .att-mark-pop,
+    .att-mark-stroke,
+    .att-mark-stroke-delayed,
+    .att-mark-clear,
+    .att-popover-enter {
+      animation: none !important;
+      transition: none !important;
+      transform: none !important;
+    }
+  }
+
+  :root[data-reduced-motion="true"] .att-cell-tile,
+  :root[data-reduced-motion="true"] .att-mark-pop,
+  :root[data-reduced-motion="true"] .att-mark-stroke,
+  :root[data-reduced-motion="true"] .att-mark-stroke-delayed,
+  :root[data-reduced-motion="true"] .att-mark-clear,
+  :root[data-reduced-motion="true"] .att-popover-enter {
+    animation: none !important;
+    transition: none !important;
+    transform: none !important;
+  }
 }

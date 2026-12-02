@@ -36,7 +36,9 @@ import { ManageClassesModal } from './course/ManageClassesModal';
 import { AddStudentModal } from './course/AddStudentModal';
 import { sectionErrorMessage, sectionNameOf, useCourseSections } from './course/useCourseSections';
 import { AttendanceMatrix } from './attendance/AttendanceMatrix';
+import { AttendanceStatusGlyph } from './attendance/AttendanceStatusMark';
 import { useIsDesktop } from './attendance/useIsDesktop';
+import { ATTENDANCE_STATUS_ORDER, ATTENDANCE_VISUAL_SPEC } from '../shared/attendanceVisualSpec';
 import { DateField, Select } from './ui/controls';
 import { SelfEnrollmentSettingsCard } from './courses/SelfEnrollmentSettingsCard';
 
@@ -882,18 +884,18 @@ export const CourseRosterTab: React.FC<{
               </p>
             </div>
           ) : (
-            <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl overflow-hidden w-full min-w-0 max-w-full">
+            <div className="bento-card overflow-hidden w-full min-w-0 max-w-full">
               <div className="px-4 sm:px-5 py-3.5 border-b border-[var(--border-subtle)] flex flex-wrap items-center justify-between gap-3 min-w-0">
-                <div className="flex items-center gap-2 overflow-x-auto max-w-full min-w-0">
+                <div className="flex items-center gap-2 overflow-x-auto no-scrollbar max-w-full min-w-0">
                   {courseAttendance.map((sess) => (
                     <button
                       key={sess.id}
                       type="button"
                       onClick={() => setSelectedAttId(sess.id)}
-                      className={`px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap ${
+                      className={`tactile-press px-3 py-1.5 rounded-xl text-xs font-medium whitespace-nowrap ${
                         activeAtt?.id === sess.id
                           ? 'bg-[var(--brand-tint)] text-[var(--brand-text)] border border-[var(--brand-action)]/25'
-                          : 'text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-3)]'
+                          : 'text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)]'
                       }`}
                     >
                       {sess.title} ({sess.date})
@@ -922,16 +924,15 @@ export const CourseRosterTab: React.FC<{
                   )}
                   {attendanceShown.map((stu) => {
                     const currentStatus: AttendanceStatus = activeAtt.records[stu.id] ?? 'present';
-                    const statuses: AttendanceStatus[] = ['present', 'late', 'absent', 'excused'];
                     return (
                       <div
                         key={stu.id}
-                        className="px-4 sm:px-5 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 min-w-0"
+                        className="px-4 sm:px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 min-w-0"
                       >
                         <div className="min-w-0">
                           <p className="text-sm font-medium text-[var(--text-ink)] break-words">
                             {stu.name}{' '}
-                            <span className="font-mono text-xs text-[var(--text-ink-3)]">({stu.nim})</span>
+                            <span className="font-mono-tabular text-xs text-[var(--text-ink-3)]">({stu.nim})</span>
                           </p>
                           <p className="text-xs text-[var(--text-ink-3)] break-words">
                             {stu.major}
@@ -940,27 +941,27 @@ export const CourseRosterTab: React.FC<{
                               : ''}
                           </p>
                         </div>
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          {statuses.map((st) => (
-                            <button
-                              key={st}
-                              type="button"
-                              onClick={() => updateAttendanceStatus(activeAtt.id, stu.id, st)}
-                              className={`px-2.5 py-1 rounded-md text-xs font-medium capitalize transition-colors ${
-                                currentStatus === st
-                                  ? st === 'present'
-                                    ? 'bg-[var(--semantic-success-solid)] text-[var(--on-success-solid)]'
-                                    : st === 'late'
-                                    ? 'bg-[var(--semantic-warning-solid)] text-[var(--on-warning-solid)]'
-                                    : st === 'absent'
-                                    ? 'bg-[var(--semantic-danger-solid)] text-[var(--on-danger-solid)]'
-                                    : 'bg-[var(--brand-action)] text-[var(--on-brand)]'
-                                  : 'bg-[var(--bg-surface-3)] text-[var(--text-ink-2)] hover:bg-[var(--border-strong)]'
-                              }`}
-                            >
-                              {t(ATTENDANCE_LABEL_KEY[st])}
-                            </button>
-                          ))}
+                        <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-1.5">
+                          {ATTENDANCE_STATUS_ORDER.map((st) => {
+                            const active = currentStatus === st;
+                            const spec = ATTENDANCE_VISUAL_SPEC[st];
+                            return (
+                              <button
+                                key={st}
+                                type="button"
+                                aria-pressed={active}
+                                onClick={() => updateAttendanceStatus(activeAtt.id, stu.id, st)}
+                                className={`tactile-press inline-flex min-h-[38px] items-center justify-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-semibold whitespace-nowrap transition-colors ${
+                                  active
+                                    ? spec.solidClass
+                                    : 'border-[var(--border-subtle)] bg-[var(--bg-surface-2)]/70 text-[var(--text-ink-2)] hover:border-[var(--border-strong)] hover:text-[var(--text-ink)]'
+                                }`}
+                              >
+                                <AttendanceStatusGlyph status={st} size="sm" animate={active} />
+                                <span>{t(ATTENDANCE_LABEL_KEY[st])}</span>
+                              </button>
+                            );
+                          })}
                         </div>
                       </div>
                     );

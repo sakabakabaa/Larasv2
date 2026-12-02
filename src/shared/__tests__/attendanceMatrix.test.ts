@@ -63,7 +63,7 @@ test('parseAttendanceCell accepts the documented codes, case-insensitively and t
   assert.deepEqual(parseAttendanceCell('e'), { status: 'excused' });
   assert.deepEqual(parseAttendanceCell('excused'), { status: 'excused' });
 
-  const absent = ['a', 'alpa', 'Alfa', 'absen', 'ABSENT'];
+  const absent = ['a', 'x', 'X', '×', 'alpa', 'Alfa', 'absen', 'ABSENT'];
   for (const raw of absent) assert.deepEqual(parseAttendanceCell(raw), { status: 'absent' }, raw);
 });
 
@@ -71,7 +71,7 @@ test('parseAttendanceCell treats empty or whitespace-only text as a clear, and r
   assert.deepEqual(parseAttendanceCell(''), { status: null });
   assert.deepEqual(parseAttendanceCell('   '), { status: null });
 
-  for (const raw of ['x', 'hadirr', 'present pls', '1', 'v t']) {
+  for (const raw of ['z', 'hadirr', 'present pls', '1', 'v t']) {
     const result = parseAttendanceCell(raw);
     assert.ok('error' in result, `expected error for "${raw}"`);
     assert.match(result.error, /Unrecognized attendance code/);
@@ -79,11 +79,11 @@ test('parseAttendanceCell treats empty or whitespace-only text as a clear, and r
 });
 
 test('parseAttendancePaste splits tab columns and newline rows', () => {
-  const grid = parseAttendancePaste('H\tT\tA\nv\ti\tx', 5, 5);
+  const grid = parseAttendancePaste('H\tT\tA\nv\ti\tz', 5, 5);
   assert.equal(grid.length, 2);
   assert.deepEqual(grid[0], [{ status: 'present' }, { status: 'late' }, { status: 'absent' }]);
   assert.deepEqual(grid[1][1], { status: 'excused', note: 'izin' });
-  assert.deepEqual(grid[1][2], { error: 'Unrecognized attendance code "x".' });
+  assert.deepEqual(grid[1][2], { error: 'Unrecognized attendance code "z".' });
 });
 
 test('parseAttendancePaste tolerates CRLF line endings and one trailing newline', () => {

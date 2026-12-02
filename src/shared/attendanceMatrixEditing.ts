@@ -100,10 +100,11 @@ const TYPED_STATUS: Record<string, AttendanceStatus> = {
   t: 'late',
   s: 'excused',
   a: 'absent',
+  x: 'absent',
 };
 
 /**
- * Maps a pressed key to a cell edit: h/v present, t late, s excused, a absent (case-insensitive),
+ * Maps a pressed key to a cell edit: h/v present, t late, s excused, a/x absent (case-insensitive),
  * Backspace/Delete clear. Any other key returns null. Typed s keeps the stored note.
  */
 export function cellKeyEdit(key: string): CellEdit | null {
