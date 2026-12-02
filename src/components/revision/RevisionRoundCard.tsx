@@ -1,8 +1,9 @@
 import React, { useState } from 'react';
-import { ChevronDown, ChevronRight } from 'lucide-react';
+import { ChevronDown, ChevronRight, Eye, FileText } from 'lucide-react';
 import type { AnnotationSeverity } from '../../types/lms';
 import { segmentTextWithAnnotations, type RoundView } from '../../shared/submissionRevisions';
 import { isAiAnnotationAuthor } from '../../shared/markedScript';
+import { useFilePreview } from '../../context/FilePreviewContext';
 import { useT } from '../../i18n';
 
 const SEVERITY_CLASS: Record<AnnotationSeverity | 'none', string> = {
@@ -15,13 +16,15 @@ const SEVERITY_CLASS: Record<AnnotationSeverity | 'none', string> = {
 /** One revision round: its grade, feedback and its text with the inline comments in place. */
 export const RevisionRoundCard: React.FC<{
   round: RoundView;
+  submissionId?: string;
   isFinal: boolean;
   provisional: boolean;
   defaultOpen?: boolean;
   /** Student view: hide the score until that round was released (the server already filters). */
   showScore?: boolean;
-}> = ({ round, isFinal, provisional, defaultOpen = false, showScore = true }) => {
+}> = ({ round, submissionId, isFinal, provisional, defaultOpen = false, showScore = true }) => {
   const t = useT();
+  const { openPreview } = useFilePreview();
   const [open, setOpen] = useState(defaultOpen);
   const segments = segmentTextWithAnnotations(round.text, round.annotations);
   const date = round.submittedAt ? new Date(round.submittedAt).toLocaleDateString() : '';
@@ -73,6 +76,31 @@ export const RevisionRoundCard: React.FC<{
           {round.source === 'migrated_tk' || round.source === 'migrated_tk_only' ? (
             <p className="text-[11px] text-[var(--text-ink-3)]">{t('revision.history.migratedTk')}</p>
           ) : null}
+          {round.attachmentName && submissionId && (
+            <button
+              type="button"
+              onClick={() =>
+                openPreview({
+                  kind: 'submission',
+                  submissionId,
+                  version: round.isLatest ? undefined : round.version,
+                  fileName: round.attachmentName!,
+                  subtitle: `${t('revision.round.label', { n: round.version })}${date ? ` · ${date}` : ''}`,
+                  fallbackText: round.text,
+                })
+              }
+              className="w-full px-3 py-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] hover:bg-[var(--bg-surface-3)] flex items-center justify-between gap-2 text-xs text-[var(--text-ink)] transition-colors"
+            >
+              <span className="inline-flex items-center gap-2 min-w-0">
+                <FileText className="w-3.5 h-3.5 text-[var(--text-ink-3)] shrink-0" aria-hidden="true" />
+                <span className="truncate font-medium">{round.attachmentName}</span>
+              </span>
+              <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[var(--brand-text)] shrink-0">
+                <Eye className="w-3.5 h-3.5" aria-hidden="true" />
+                {t('preview.action.preview')}
+              </span>
+            </button>
+          )}
           <p className="text-sm leading-6 text-[var(--text-ink)] whitespace-pre-wrap break-words">
             {segments.map((seg, i) =>
               seg.annotation ? (

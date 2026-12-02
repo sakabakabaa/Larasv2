@@ -1,5 +1,11 @@
 import { CourseFile, CourseFolder, CourseFolderSnapshot, FileTagColor } from '../../../types/lms';
+import {
+  buildMinimalPdfBytes,
+  classifyPreviewFile,
+  resolveSafeInlineMimeType,
+} from '../../../shared/filePreview';
 import { ApiError, FilesApi, paginateArray } from '../types';
+import { decodeBase64ToBytes, getMockBinary, storeMockBinary } from './binaryStore';
 import { MockStore } from './state';
 
 export function createMockFilesApi(store: MockStore): FilesApi {
@@ -18,8 +24,19 @@ export function createMockFilesApi(store: MockStore): FilesApi {
     },
     upload(courseId, payload, requestId) {
       return store.runMutation('files.upload', requestId, () => {
+        const fileId = `file-${Date.now().toString(36)}`;
+        if (payload.contentBase64) {
+          const decoded = decodeBase64ToBytes(payload.contentBase64);
+          if (decoded) {
+            storeMockBinary(`file:${fileId}`, {
+              bytes: decoded,
+              mimeType: payload.mimeType || 'application/octet-stream',
+              fileName: payload.name,
+            });
+          }
+        }
         const file: CourseFile = {
-          id: `file-${Date.now().toString(36)}`,
+          id: fileId,
           courseId,
           folderId: payload.folderId,
           name: payload.name,
@@ -46,12 +63,74 @@ export function createMockFilesApi(store: MockStore): FilesApi {
       return store.runQuery(() => {
         const file = store.workspace.files.find((f) => f.id === fileId);
         if (!file) throw new ApiError({ code: 'NOT_FOUND', status: 404, message: 'File not found.' });
+        const stored = getMockBinary(`file:${fileId}`);
+        if (stored) {
+          const blob = new Blob([new Uint8Array(stored.bytes)], { type: stored.mimeType });
+          return {
+            signedUrl: URL.createObjectURL(blob),
+            expiresAt: new Date(Date.now() + 300_000).toISOString(),
+            fileName: file.name,
+          };
+        }
         const blobUrl = `data:text/plain;charset=utf-8,${encodeURIComponent(file.extractedText || file.name)}`;
         return {
           signedUrl: blobUrl,
           expiresAt: new Date(Date.now() + 300_000).toISOString(),
           fileName: file.name,
         };
+      });
+    },
+    getPreviewContent(fileId) {
+      return store.runQuery(() => {
+        const file = store.workspace.files.find((f) => f.id === fileId);
+        if (!file || file.trashed) {
+          throw new ApiError({ code: 'NOT_FOUND', status: 404, message: 'File not found.' });
+        }
+        const stored = getMockBinary(`file:${fileId}`);
+        if (stored) {
+          const safeMime = resolveSafeInlineMimeType({
+            fileName: stored.fileName,
+            declaredMimeType: stored.mimeType,
+            headerBytes: stored.bytes.subarray(0, 512),
+          });
+          if (!safeMime) {
+            throw new ApiError({
+              code: 'PREVIEW_UNSUPPORTED',
+              status: 415,
+              message: 'This file format cannot be previewed inline. Please download it instead.',
+            });
+          }
+          return {
+            blob: new Blob([new Uint8Array(stored.bytes)], { type: safeMime }),
+            contentType: safeMime,
+            previewSource: 'binary' as const,
+          };
+        }
+
+        const kind = classifyPreviewFile(file.name);
+        if (kind === 'pdf') {
+          const pdfBytes = buildMinimalPdfBytes(
+            file.name,
+            (file.extractedText || file.name).split(/\r?\n/)
+          );
+          return {
+            blob: new Blob([new Uint8Array(pdfBytes)], { type: 'application/pdf' }),
+            contentType: 'application/pdf',
+            previewSource: 'binary' as const,
+          };
+        }
+        if (file.extractedText) {
+          return {
+            blob: new Blob([file.extractedText], { type: 'text/plain; charset=utf-8' }),
+            contentType: 'text/plain; charset=utf-8',
+            previewSource: 'extracted-text' as const,
+          };
+        }
+        throw new ApiError({
+          code: 'PREVIEW_UNSUPPORTED',
+          status: 415,
+          message: 'This file format cannot be previewed inline. Please download it instead.',
+        });
       });
     },
     createFolder(courseId, payload, requestId) {

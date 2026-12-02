@@ -14,6 +14,7 @@ import {
   HardDrive,
   History,
   Info,
+  Maximize2,
   MoreHorizontal,
   Pencil,
   RotateCcw,
@@ -28,6 +29,7 @@ import {
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { useLMS } from '../context/LMSContext';
+import { useFilePreview } from '../context/FilePreviewContext';
 import { useMotionPreference } from '../context/MotionContext';
 import {
   CourseFile,
@@ -40,6 +42,7 @@ import { useT, type TKey } from '../i18n';
 import { EmptyState, ErrorState, LogoLoader } from './states';
 import { DRAWER_SPRING, FAST_TRANSITION } from './motion';
 import { Select } from './ui/controls';
+import { FilePreviewBody } from './preview/FilePreviewBody';
 
 export type MobileFinderSortKey = 'name' | 'date' | 'size' | 'kind';
 
@@ -198,6 +201,7 @@ export const CourseFilesMobile: React.FC<CourseFilesMobileProps> = ({
   } = useLMS();
 
   const t = useT();
+  const { openPreview } = useFilePreview();
 
   const isLecturer = role === 'dosen';
 
@@ -1656,6 +1660,23 @@ export const CourseFilesMobile: React.FC<CourseFilesMobileProps> = ({
               <div className="flex items-center gap-1 shrink-0">
                 <button
                   type="button"
+                  onClick={() =>
+                    openPreview({
+                      kind: 'courseFile',
+                      fileId: previewFile.id,
+                      fileName: previewFile.name,
+                      subtitle: `${course?.code ?? ''} · ${previewFile.size}`,
+                      extractedText: previewFile.extractedText,
+                      onDownload: () => void downloadCourseFile(previewFile.id),
+                    })
+                  }
+                  aria-label={t('preview.action.openFullscreen')}
+                  className={`min-w-[44px] min-h-[44px] rounded-xl inline-flex items-center justify-center text-[var(--text-ink-2)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] ${FOCUS_RING}`}
+                >
+                  <Maximize2 className="w-4 h-4" aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
                   onClick={() => void toggleFileStar(previewFile.id)}
                   aria-label={previewFile.starred ? t('files.action.unstar') : t('files.action.addStar')}
                   className={`min-w-[44px] min-h-[44px] rounded-xl inline-flex items-center justify-center hover:bg-[var(--bg-surface-2)] ${FOCUS_RING}`}
@@ -1719,6 +1740,21 @@ export const CourseFilesMobile: React.FC<CourseFilesMobileProps> = ({
             <div className="flex-1 overflow-y-auto p-4 space-y-4">
               {previewTab === 'pratinjau' && (
                 <>
+                  <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl overflow-hidden flex flex-col min-h-[320px]">
+                    <FilePreviewBody
+                      compact
+                      keyboardEnabled={false}
+                      target={{
+                        kind: 'courseFile',
+                        fileId: previewFile.id,
+                        fileName: previewFile.name,
+                        subtitle: `${course?.code ?? ''} · ${previewFile.size}`,
+                        extractedText: previewFile.extractedText,
+                      }}
+                      onDownload={() => void downloadCourseFile(previewFile.id)}
+                    />
+                  </div>
+
                   <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl p-4 space-y-3">
                     <div className="flex items-center justify-between gap-2">
                       <p className="text-xs font-semibold text-[var(--text-ink-3)]">

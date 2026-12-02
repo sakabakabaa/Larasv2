@@ -5,7 +5,13 @@ import {
   cancelRevisionRequest as cancelRevisionRequestPure,
 } from '../../../shared/submissionRevisions';
 import { GradeReleaseRecord } from '../../../types/lms';
+import {
+  buildMinimalPdfBytes,
+  classifyPreviewFile,
+  resolveSafeInlineMimeType,
+} from '../../../shared/filePreview';
 import { ApiError, GradingApi, paginateArray } from '../types';
+import { getMockBinary } from './binaryStore';
 import { MockStore } from './state';
 import {
   checkSubmissionPublishReadiness,
@@ -430,16 +436,113 @@ export function createMockGradingApi(store: MockStore): GradingApi {
         history: store.auditLogs.filter((l) => l.target.includes(submissionId)),
       }));
     },
-    getAttachmentDownload(submissionId) {
+    getAttachmentDownload(submissionId, version) {
       return store.runQuery(() => {
         const sub = store.workspace.submissions.find((s) => s.id === submissionId);
-        if (!sub || !sub.attachmentName) {
+        if (!sub) {
+          throw new ApiError({ code: 'NOT_FOUND', status: 404, message: 'Submission not found.' });
+        }
+        const rev =
+          typeof version === 'number' && Number.isInteger(version) && version > 0
+            ? sub.revisions.find((r) => r.version === version)
+            : undefined;
+        if (version !== undefined && !rev) {
+          throw new ApiError({ code: 'NOT_FOUND', status: 404, message: 'Revision not found.' });
+        }
+        const fileName = rev ? rev.attachmentName : sub.attachmentName;
+        if (!fileName) {
           throw new ApiError({ code: 'NOT_FOUND', status: 404, message: 'No attachment found.' });
         }
+        const storageKey = rev
+          ? `sub:${submissionId}:v${rev.version}`
+          : `sub:${submissionId}:latest`;
+        const stored = getMockBinary(storageKey);
+        if (stored) {
+          const blob = new Blob([new Uint8Array(stored.bytes)], { type: stored.mimeType });
+          return {
+            signedUrl: URL.createObjectURL(blob),
+            expiresAt: new Date(Date.now() + 300_000).toISOString(),
+            fileName,
+          };
+        }
+        const fallback = rev
+          ? rev.attachmentText || rev.textResponse || `Attachment: ${fileName}`
+          : sub.attachmentText || sub.textResponse || `Attachment: ${fileName}`;
         return {
-          inlineContent: sub.attachmentText || sub.textResponse || `Attachment: ${sub.attachmentName}`,
-          fileName: sub.attachmentName,
+          inlineContent: fallback,
+          fileName,
         };
+      });
+    },
+    getAttachmentContent(submissionId, options) {
+      return store.runQuery(() => {
+        const sub = store.workspace.submissions.find((s) => s.id === submissionId);
+        if (!sub) {
+          throw new ApiError({ code: 'NOT_FOUND', status: 404, message: 'Submission not found.' });
+        }
+        const version = options?.version;
+        const rev =
+          typeof version === 'number' && Number.isInteger(version) && version > 0
+            ? sub.revisions.find((r) => r.version === version)
+            : undefined;
+        if (version !== undefined && !rev) {
+          throw new ApiError({ code: 'NOT_FOUND', status: 404, message: 'Revision not found.' });
+        }
+        const fileName = rev ? rev.attachmentName : sub.attachmentName;
+        if (!fileName) {
+          throw new ApiError({ code: 'NOT_FOUND', status: 404, message: 'No attachment found.' });
+        }
+        const storageKey = rev
+          ? `sub:${submissionId}:v${rev.version}`
+          : `sub:${submissionId}:latest`;
+        const stored = getMockBinary(storageKey);
+        if (stored) {
+          const safeMime = resolveSafeInlineMimeType({
+            fileName: stored.fileName,
+            declaredMimeType: stored.mimeType,
+            headerBytes: stored.bytes.subarray(0, 512),
+          });
+          if (!safeMime) {
+            throw new ApiError({
+              code: 'PREVIEW_UNSUPPORTED',
+              status: 415,
+              message: 'This file format cannot be previewed inline. Please download it instead.',
+            });
+          }
+          return {
+            blob: new Blob([new Uint8Array(stored.bytes)], { type: safeMime }),
+            contentType: safeMime,
+            previewSource: 'binary' as const,
+          };
+        }
+
+        const fallbackText = rev
+          ? rev.attachmentText || rev.textResponse || ''
+          : sub.attachmentText || sub.textResponse || '';
+        const kind = classifyPreviewFile(fileName);
+        if (kind === 'pdf') {
+          const pdfBytes = buildMinimalPdfBytes(
+            fileName,
+            (fallbackText || `Submitted PDF: ${fileName}`).split(/\r?\n/)
+          );
+          return {
+            blob: new Blob([new Uint8Array(pdfBytes)], { type: 'application/pdf' }),
+            contentType: 'application/pdf',
+            previewSource: 'binary' as const,
+          };
+        }
+        if (fallbackText) {
+          return {
+            blob: new Blob([fallbackText], { type: 'text/plain; charset=utf-8' }),
+            contentType: 'text/plain; charset=utf-8',
+            previewSource: 'extracted-text' as const,
+          };
+        }
+        throw new ApiError({
+          code: 'PREVIEW_UNSUPPORTED',
+          status: 415,
+          message: 'This file format cannot be previewed inline. Please download it instead.',
+        });
       });
     },
     addAnnotation(submissionId, payload, requestId) {

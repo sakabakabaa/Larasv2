@@ -120,6 +120,7 @@ export interface RoundView {
   version: number;
   submittedAt: string;
   text: string;
+  attachmentName?: string;
   score?: number;
   feedback?: string;
   annotations: import('../types/lms').TextAnnotation[];
@@ -197,7 +198,7 @@ export function listRevisionRounds(
     | 'gradedByAi'
     | 'submittedAt'
   > &
-    Partial<Pick<Submission, 'elementAnswers'>>,
+    Partial<Pick<Submission, 'elementAnswers' | 'attachmentName'>>,
   assignment?: (Pick<Assignment, 'elements'> & Partial<Pick<Assignment, 'activities'>>) | null
 ): RoundView[] {
   const revisions = sub.revisions ?? [];
@@ -214,6 +215,7 @@ export function listRevisionRounds(
           sub.elementAnswers ?? rev.elementAnswers,
           assignment
         ),
+        attachmentName: sub.attachmentName ?? rev.attachmentName,
         score: graded ? (sub.overrideScore ?? sub.score) : undefined,
         feedback: sub.feedback,
         annotations: sub.annotations ?? [],
@@ -234,6 +236,7 @@ export function listRevisionRounds(
         rev.elementAnswers,
         assignment
       ),
+      attachmentName: rev.attachmentName,
       score: g ? (g.overrideScore ?? g.score) : undefined,
       feedback: g?.feedback,
       annotations: g?.annotations ?? [],

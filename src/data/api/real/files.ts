@@ -1,5 +1,5 @@
 import { swrCache } from '../cache';
-import { rawApiRequest, safeApiCall } from '../http';
+import { rawApiRequest, rawBlobRequest, safeApiCall } from '../http';
 import { FilesApi, paginateArray } from '../types';
 import { fetchWorkspaceCached } from './courses';
 
@@ -30,6 +30,14 @@ export function createRealFilesApi(): FilesApi {
     getDownloadUrl(fileId) {
       return safeApiCall(() =>
         rawApiRequest(`/api/files/${encodeURIComponent(fileId)}/download-url`)
+      );
+    },
+    getPreviewContent(fileId, signal) {
+      return safeApiCall(() =>
+        rawBlobRequest(`/api/files/${encodeURIComponent(fileId)}/content`, {
+          signal,
+          skipTelemetry: true,
+        })
       );
     },
     createFolder(courseId, payload, requestId) {

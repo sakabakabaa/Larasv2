@@ -13,6 +13,8 @@ import {
   History,
   LayoutGrid,
   List,
+  Maximize2,
+  Minimize2,
   MoreHorizontal,
   Pencil,
   RotateCcw,
@@ -31,6 +33,7 @@ import { FILE_KIND_LABEL_KEYS, FINDER_TAGS, getTagMeta, MacFileIcon, MacFolderIc
 import { useT } from '../i18n';
 import { CourseFilesMobile, useIsDesktopLg } from './CourseFilesMobile';
 import { FolderSnapshotsModal } from './files/FolderSnapshotsModal';
+import { FilePreviewBody } from './preview/FilePreviewBody';
 import { ForbiddenState, LogoLoader } from './states';
 import {
   AnimatedAccordion,
@@ -169,6 +172,15 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
   });
   const [selection, setSelection] = useState<FinderSelection | null>(null);
   const [quickLookFileId, setQuickLookFileId] = useState<string | null>(null);
+  const [quickLookTab, setQuickLookTab] = useState<'document' | 'details'>('document');
+  const [quickLookExpanded, setQuickLookExpanded] = useState(false);
+
+  useEffect(() => {
+    setQuickLookTab('document');
+    if (!quickLookFileId) {
+      setQuickLookExpanded(false);
+    }
+  }, [quickLookFileId]);
 
   // Inline rename state
   const [renaming, setRenaming] = useState<{ type: 'file' | 'folder'; id: string; value: string } | null>(null);
@@ -2253,12 +2265,14 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
       <AnimatedModal
         open={Boolean(quickLookFile)}
         onBackdropClick={() => setQuickLookFileId(null)}
-        panelClassName="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl shadow-2xl max-w-2xl w-full max-h-[84vh] flex flex-col overflow-hidden"
+        panelClassName={`bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl shadow-2xl w-full flex flex-col overflow-hidden transition-[max-width,height] duration-200 ${
+          quickLookExpanded ? 'max-w-[96vw] h-[94vh]' : 'max-w-4xl h-[86vh]'
+        }`}
         ariaLabel={quickLookFile?.name ?? t('files.action.quickLook')}
       >
         {quickLookFile && (
           <>
-            <div className="px-5 py-3.5 bg-[var(--bg-surface-2)] border-b border-[var(--border-subtle)] flex items-center justify-between gap-3">
+            <div className="px-5 py-3 bg-[var(--bg-surface-2)] border-b border-[var(--border-subtle)] flex items-center justify-between gap-3 shrink-0">
               <div className="flex items-center gap-2.5 min-w-0">
                 <MacFileIcon kind={quickLookFile.kind} size="sm" />
                 <div className="min-w-0">
@@ -2269,11 +2283,48 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
                   </p>
                 </div>
               </div>
-              <div className="flex items-center gap-2 shrink-0">
+              <div className="flex items-center gap-1.5 shrink-0">
+                <div className="inline-flex items-center p-0.5 rounded-lg bg-[var(--bg-surface-3)] border border-[var(--border-subtle)] mr-1">
+                  <button
+                    type="button"
+                    onClick={() => setQuickLookTab('document')}
+                    className={`px-2.5 py-1 rounded-md text-xs font-medium transition-colors ${
+                      quickLookTab === 'document'
+                        ? 'bg-[var(--bg-surface)] text-[var(--text-ink)] shadow-xs'
+                        : 'text-[var(--text-ink-2)] hover:text-[var(--text-ink)]'
+                    }`}
+                  >
+                    {t('preview.tab.document')}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setQuickLookTab('details')}
+                    className={`px-2.5 py-1 rounded-md text-xs font-medium transition-colors ${
+                      quickLookTab === 'details'
+                        ? 'bg-[var(--bg-surface)] text-[var(--text-ink)] shadow-xs'
+                        : 'text-[var(--text-ink-2)] hover:text-[var(--text-ink)]'
+                    }`}
+                  >
+                    {t('preview.tab.details')}
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setQuickLookExpanded((v) => !v)}
+                  aria-label={quickLookExpanded ? t('preview.action.collapse') : t('preview.action.expand')}
+                  title={quickLookExpanded ? t('preview.action.collapse') : t('preview.action.expand')}
+                  className="w-8 h-8 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-3)] flex items-center justify-center"
+                >
+                  {quickLookExpanded ? (
+                    <Minimize2 className="w-3.5 h-3.5" aria-hidden="true" />
+                  ) : (
+                    <Maximize2 className="w-3.5 h-3.5" aria-hidden="true" />
+                  )}
+                </button>
                 <button
                   type="button"
                   onClick={() => void downloadCourseFile(quickLookFile.id)}
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-medium text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)]"
+                  className="inline-flex items-center gap-1 h-8 px-2.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-medium text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)]"
                 >
                   <Download className="w-3.5 h-3.5" />
                   {t('files.action.download')}
@@ -2281,7 +2332,7 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setQuickLookFileId(null)}
-                  className="p-1.5 rounded-lg text-[var(--text-ink-3)] hover:bg-[var(--border-strong)]/70"
+                  className="w-8 h-8 rounded-lg text-[var(--text-ink-3)] hover:bg-[var(--border-strong)]/70 flex items-center justify-center"
                   aria-label={t('files.action.closeQuickLook')}
                 >
                   <X className="w-4 h-4" />
@@ -2289,49 +2340,63 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
               </div>
             </div>
 
-            <div className="p-6 overflow-y-auto space-y-5">
-              <div className="p-4 rounded-xl bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] text-sm text-[var(--text-ink-2)] whitespace-pre-wrap leading-relaxed">
-                {quickLookFile.extractedText}
-              </div>
-
-              {quickLookFile.aiSuggestions && (
-                <div className="p-4 rounded-xl bg-[var(--brand-tint-soft)] border border-[var(--brand-action)]/25/80 space-y-1.5">
-                  <p className="text-xs font-semibold text-[var(--text-ink)]">{t('files.ai.suggestions')}</p>
-                  <p className="text-xs text-[var(--text-ink-2)] whitespace-pre-wrap leading-relaxed">
-                    {quickLookFile.aiSuggestions}
-                  </p>
+            {quickLookTab === 'document' ? (
+              <FilePreviewBody
+                target={{
+                  kind: 'courseFile',
+                  fileId: quickLookFile.id,
+                  fileName: quickLookFile.name,
+                  subtitle: `${courses.find((c) => c.id === quickLookFile.courseId)?.code ?? ''} · ${quickLookFile.size}`,
+                  extractedText: quickLookFile.extractedText,
+                }}
+                keyboardEnabled
+                onDownload={() => void downloadCourseFile(quickLookFile.id)}
+              />
+            ) : (
+              <div className="p-6 overflow-y-auto space-y-5 flex-1">
+                <div className="p-4 rounded-xl bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] text-sm text-[var(--text-ink-2)] whitespace-pre-wrap leading-relaxed">
+                  {quickLookFile.extractedText}
                 </div>
-              )}
 
-              {quickLookFile.versions.length > 0 && (
-                <div className="space-y-2">
-                  <p className="text-xs font-semibold text-[var(--text-ink-2)]">{t('files.version.saved')}</p>
-                  {quickLookFile.versions.map((ver) => (
-                    <div
-                      key={ver.id}
-                      className="px-3.5 py-2.5 rounded-lg border border-[var(--border-subtle)] flex items-center justify-between text-xs"
-                    >
-                      <div>
-                        <p className="font-medium text-[var(--text-ink)]">{ver.label}</p>
-                        <p className="text-[var(--text-ink-3)] font-mono text-[11px]">
-                          {ver.savedAt} · {ver.size}
-                        </p>
+                {quickLookFile.aiSuggestions && (
+                  <div className="p-4 rounded-xl bg-[var(--brand-tint-soft)] border border-[var(--brand-action)]/25/80 space-y-1.5">
+                    <p className="text-xs font-semibold text-[var(--text-ink)]">{t('files.ai.suggestions')}</p>
+                    <p className="text-xs text-[var(--text-ink-2)] whitespace-pre-wrap leading-relaxed">
+                      {quickLookFile.aiSuggestions}
+                    </p>
+                  </div>
+                )}
+
+                {quickLookFile.versions.length > 0 && (
+                  <div className="space-y-2">
+                    <p className="text-xs font-semibold text-[var(--text-ink-2)]">{t('files.version.saved')}</p>
+                    {quickLookFile.versions.map((ver) => (
+                      <div
+                        key={ver.id}
+                        className="px-3.5 py-2.5 rounded-lg border border-[var(--border-subtle)] flex items-center justify-between text-xs"
+                      >
+                        <div>
+                          <p className="font-medium text-[var(--text-ink)]">{ver.label}</p>
+                          <p className="text-[var(--text-ink-3)] font-mono text-[11px]">
+                            {ver.savedAt} · {ver.size}
+                          </p>
+                        </div>
+                        {role === 'dosen' && !quickLookFile.trashed && (
+                          <button
+                            type="button"
+                            onClick={() => restoreFileVersion(quickLookFile.id, ver.id)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-[var(--border-subtle)] text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)]"
+                          >
+                            <RotateCcw className="w-3 h-3" />
+                            {t('files.action.restore')}
+                          </button>
+                        )}
                       </div>
-                      {role === 'dosen' && !quickLookFile.trashed && (
-                        <button
-                          type="button"
-                          onClick={() => restoreFileVersion(quickLookFile.id, ver.id)}
-                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-[var(--border-subtle)] text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)]"
-                        >
-                          <RotateCcw className="w-3 h-3" />
-                          {t('files.action.restore')}
-                        </button>
-                      )}
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
           </>
         )}
       </AnimatedModal>

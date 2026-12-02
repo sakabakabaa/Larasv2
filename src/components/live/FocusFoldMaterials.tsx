@@ -1,9 +1,14 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Download, ExternalLink, Pause, Play, Volume2 } from 'lucide-react';
+import { Download, ExternalLink, Eye, Pause, Play, Volume2 } from 'lucide-react';
 import type { ActivityElement } from '../../types/lms';
 import { getElementBilingualCopy } from '../../shared/liveClassHelpers';
 import { isSafeBuilderUrl } from '../../shared/publishIssues';
+import {
+  isInternalPreviewableMediaUrl,
+  parseInternalFileIdFromUrl,
+} from '../../shared/filePreview';
 import { downloadTextFile } from '../../utils/formatters';
+import { useFilePreview } from '../../context/FilePreviewContext';
 import { useI18n } from '../../i18n';
 
 /** Inline material block rendered inside the collapsible "Petunjuk & materi" fold. */
@@ -12,6 +17,7 @@ export const FocusFoldMaterials: React.FC<{
   showSubtitles: boolean;
 }> = ({ element, showSubtitles }) => {
   const { t, formatNumber } = useI18n();
+  const { openPreview } = useFilePreview();
   const [explainerStep, setExplainerStep] = useState(0);
   const [playing, setPlaying] = useState(false);
   const [elapsed, setElapsed] = useState(0);
@@ -194,42 +200,91 @@ export const FocusFoldMaterials: React.FC<{
         </div>
       )}
 
-      {/* Links & downloadable files */}
-      {(element.linkUrl || (element.type === 'link_file' && element.mediaName)) && (
-        <div className="flex flex-wrap items-center gap-2 min-w-0">
-          {element.linkUrl && isSafeBuilderUrl(element.linkUrl) && (
-            <a
-              href={element.linkUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-1.5 px-3 py-2 min-h-[44px] @[480px]:min-h-[36px] max-w-full text-xs font-medium text-[var(--brand-text)] bg-[var(--brand-tint)] rounded-lg"
-            >
-              <ExternalLink className="w-3.5 h-3.5 shrink-0" />
-              <span className="break-all min-w-0">{element.linkLabel || element.linkUrl}</span>
-            </a>
-          )}
-          {element.type === 'link_file' && element.mediaName && !(element.linkUrl && isSafeBuilderUrl(element.linkUrl)) && (
-            <button
-              type="button"
-              onClick={() =>
-                downloadTextFile(
-                  element.mediaName!,
-                  `${t('activity.resourceFrom', { title: element.title })}\n${bilingual.german}\n`
-                )
-              }
-              className="inline-flex items-center gap-1.5 px-3 py-2 min-h-[44px] @[480px]:min-h-[36px] max-w-full text-left text-xs font-medium text-[var(--text-ink-2)] bg-[var(--bg-canvas)] hover:bg-[var(--bg-surface-3)] border border-[var(--border-subtle)] rounded-lg"
-            >
-              <Download className="w-3.5 h-3.5 shrink-0" />
-              <span className="break-words min-w-0">{element.mediaName}</span>
-              {element.mediaSizeKb && (
-                <span className="font-mono-tabular text-[var(--text-ink-3)] shrink-0">
-                  {formatNumber(element.mediaSizeKb)} KB
-                </span>
-              )}
-            </button>
-          )}
-        </div>
-      )}
+      {/* Links & previewable files */}
+      {(element.linkUrl || (element.type === 'link_file' && element.mediaName)) && (() => {
+        const hasSafeLink = Boolean(element.linkUrl && isSafeBuilderUrl(element.linkUrl));
+        const internalFileId = hasSafeLink ? parseInternalFileIdFromUrl(element.linkUrl) : null;
+        const isInternalMedia = hasSafeLink && isInternalPreviewableMediaUrl(element.linkUrl);
+        const displayLabel = element.linkLabel || element.mediaName || element.linkUrl || element.title;
+
+        return (
+          <div className="flex flex-wrap items-center gap-2 min-w-0">
+            {hasSafeLink && (internalFileId || isInternalMedia) && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (internalFileId) {
+                      openPreview({
+                        kind: 'courseFile',
+                        fileId: internalFileId,
+                        fileName: displayLabel,
+                      });
+                    } else {
+                      openPreview({
+                        kind: 'mediaUrl',
+                        url: element.linkUrl!,
+                        fileName: displayLabel,
+                      });
+                    }
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 min-h-[44px] @[480px]:min-h-[36px] max-w-full text-left text-xs font-medium text-[var(--brand-text)] bg-[var(--brand-tint)] hover:bg-[var(--brand-tint)]/80 rounded-lg"
+                >
+                  <Eye className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  <span className="break-words min-w-0">{displayLabel}</span>
+                </button>
+                <a
+                  href={element.linkUrl!}
+                  download={displayLabel}
+                  rel="noopener noreferrer"
+                  aria-label={t('preview.action.download')}
+                  title={t('preview.action.download')}
+                  className="inline-flex items-center justify-center w-9 h-9 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] hover:bg-[var(--bg-surface-3)] text-[var(--text-ink-2)]"
+                >
+                  <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                </a>
+              </>
+            )}
+
+            {hasSafeLink && !internalFileId && !isInternalMedia && (
+              <a
+                href={element.linkUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 px-3 py-2 min-h-[44px] @[480px]:min-h-[36px] max-w-full text-xs font-medium text-[var(--brand-text)] bg-[var(--brand-tint)] rounded-lg"
+              >
+                <ExternalLink className="w-3.5 h-3.5 shrink-0" />
+                <span className="break-all min-w-0">{element.linkLabel || element.linkUrl}</span>
+              </a>
+            )}
+
+            {element.type === 'link_file' && element.mediaName && !hasSafeLink && (
+              <button
+                type="button"
+                onClick={() => {
+                  const fallbackContent = `${t('activity.resourceFrom', { title: element.title })}\n${bilingual.german}\n`;
+                  openPreview({
+                    kind: 'inlineText',
+                    fileName: element.mediaName!,
+                    content: fallbackContent,
+                    subtitle: element.mediaSizeKb ? `${formatNumber(element.mediaSizeKb)} KB` : undefined,
+                    onDownload: () => downloadTextFile(element.mediaName!, fallbackContent),
+                  });
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-2 min-h-[44px] @[480px]:min-h-[36px] max-w-full text-left text-xs font-medium text-[var(--text-ink-2)] bg-[var(--bg-canvas)] hover:bg-[var(--bg-surface-3)] border border-[var(--border-subtle)] rounded-lg"
+              >
+                <Eye className="w-3.5 h-3.5 shrink-0 text-[var(--brand-text)]" aria-hidden="true" />
+                <span className="break-words min-w-0">{element.mediaName}</span>
+                {element.mediaSizeKb && (
+                  <span className="font-mono-tabular text-[var(--text-ink-3)] shrink-0">
+                    {formatNumber(element.mediaSizeKb)} KB
+                  </span>
+                )}
+              </button>
+            )}
+          </div>
+        );
+      })()}
     </div>
   );
 };

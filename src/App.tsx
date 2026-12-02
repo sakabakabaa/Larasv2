@@ -18,6 +18,7 @@ import {
   Users,
 } from 'lucide-react';
 import { LMSProvider, useLMS } from './context/LMSContext';
+import { FilePreviewProvider } from './context/FilePreviewContext';
 import { MotionProvider } from './context/MotionContext';
 import { ThemeProvider } from './context/ThemeContext';
 import { I18nProvider, useT } from './i18n';
@@ -847,9 +848,11 @@ export default function App() {
             </Suspense>
           ) : (
             <LMSProvider>
-              <ErrorBoundary>
-                <AppShell />
-              </ErrorBoundary>
+              <FilePreviewProvider>
+                <ErrorBoundary>
+                  <AppShell />
+                </ErrorBoundary>
+              </FilePreviewProvider>
             </LMSProvider>
           )}
         </I18nProvider>

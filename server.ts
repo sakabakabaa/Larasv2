@@ -18,6 +18,7 @@ import {
   scoreInteractiveAssignment,
   validateElementAnswersPayload,
 } from './src/shared/interactiveAssignment.ts';
+import { resolveSafeInlineMimeType } from './src/shared/filePreview.ts';
 import {
   sendAccountReactivatedEmail,
   sendCredentialChangeNoticeEmail,
@@ -112,6 +113,7 @@ import type {
   GradebookCsvScope,
   GradebookEntryStatus,
   RubricCriterion,
+  SubmissionRevision,
 } from './src/types/lms.ts';
 import { computeOutcomeCoverage, diffRpsSections, validateRpsSections } from './server/rpsDiff.ts';
 import { normalizeRpsPlanPayload } from './server/rpsPlanPayload.ts';
@@ -5446,6 +5448,113 @@ app.post('/api/assignments/:assignmentId/submit', requireAuth, async (req: Authe
   }
 });
 
+function sanitizeInlineHeaderFileName(fileName: string): string {
+  const cleaned = path.basename(fileName).replace(/[\r\n"\\]/g, '_').trim();
+  return (cleaned || 'file').slice(0, 180);
+}
+
+function sendInlinePreviewBuffer(
+  req: Request,
+  res: Response,
+  params: {
+    buffer: Buffer;
+    mimeType: string;
+    fileName: string;
+    previewSource?: 'binary' | 'extracted-text';
+  }
+): void {
+  const totalLength = params.buffer.byteLength;
+  const contentType =
+    params.mimeType.startsWith('text/') || params.mimeType === 'application/json'
+      ? `${params.mimeType}; charset=utf-8`
+      : params.mimeType;
+
+  res.setHeader('Content-Type', contentType);
+  res.setHeader(
+    'Content-Disposition',
+    `inline; filename="${sanitizeInlineHeaderFileName(params.fileName)}"`
+  );
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Cache-Control', 'private, no-store');
+  res.setHeader('Accept-Ranges', 'bytes');
+  if (params.previewSource) {
+    res.setHeader('X-Laras-Preview-Source', params.previewSource);
+  }
+
+  const rangeHeader = typeof req.headers.range === 'string' ? req.headers.range.trim() : '';
+  if (rangeHeader && rangeHeader.startsWith('bytes=') && totalLength > 0) {
+    const match = /^bytes=(\d*)-(\d*)$/.exec(rangeHeader);
+    if (match) {
+      const startStr = match[1];
+      const endStr = match[2];
+      let start = startStr ? Number.parseInt(startStr, 10) : 0;
+      let end = endStr ? Number.parseInt(endStr, 10) : totalLength - 1;
+      if (!startStr && endStr) {
+        const suffixLen = Number.parseInt(endStr, 10);
+        start = Math.max(0, totalLength - suffixLen);
+        end = totalLength - 1;
+      }
+      if (
+        !Number.isFinite(start) ||
+        !Number.isFinite(end) ||
+        start < 0 ||
+        start >= totalLength ||
+        end < start
+      ) {
+        res.setHeader('Content-Range', `bytes */${totalLength}`);
+        res.status(416).end();
+        return;
+      }
+      end = Math.min(end, totalLength - 1);
+      const chunk = params.buffer.subarray(start, end + 1);
+      res.status(206);
+      res.setHeader('Content-Range', `bytes ${start}-${end}/${totalLength}`);
+      res.setHeader('Content-Length', String(chunk.byteLength));
+      res.send(chunk);
+      return;
+    }
+  }
+
+  res.setHeader('Content-Length', String(totalLength));
+  res.send(params.buffer);
+}
+
+function parseOptionalVersionQuery(raw: unknown): { ok: true; version?: number } | { ok: false } {
+  if (raw === undefined || raw === null || raw === '') return { ok: true, version: undefined };
+  const str = Array.isArray(raw) ? String(raw[0] ?? '') : String(raw);
+  if (!/^\d+$/.test(str)) return { ok: false };
+  const parsed = Number.parseInt(str, 10);
+  if (!Number.isInteger(parsed) || parsed <= 0 || parsed > 10_000) return { ok: false };
+  return { ok: true, version: parsed };
+}
+
+function resolveSubmissionAttachmentTarget(
+  existing: NonNullable<Awaited<ReturnType<typeof submissionsRepo.findSubmissionById>>>,
+  version?: number
+): {
+  fileName: string | undefined;
+  storagePath: string | undefined;
+  fallbackText: string | undefined;
+} | null {
+  if (version !== undefined) {
+    const revisions = Array.isArray(existing.revisions)
+      ? (existing.revisions as SubmissionRevision[])
+      : [];
+    const rev = revisions.find((r) => r.version === version);
+    if (!rev) return null;
+    return {
+      fileName: rev.attachmentName ?? undefined,
+      storagePath: rev.attachmentStoragePath ?? undefined,
+      fallbackText: rev.attachmentText || rev.textResponse || undefined,
+    };
+  }
+  return {
+    fileName: existing.attachmentName ?? undefined,
+    storagePath: existing.attachmentStoragePath ?? undefined,
+    fallbackText: existing.attachmentText || existing.textResponse || undefined,
+  };
+}
+
 // G3: Download submission attachment file via short-lived signed URL or inline extracted text
 app.get('/api/submissions/:submissionId/attachment-download', requireAuth, async (req: AuthedRequest, res, next) => {
   try {
@@ -5453,6 +5562,11 @@ app.get('/api/submissions/:submissionId/attachment-download', requireAuth, async
     if (user.role !== 'dosen' && user.role !== 'mahasiswa') {
       return res.status(403).json({ error: 'Admin access requires user impersonation.' });
     }
+    const versionParsed = parseOptionalVersionQuery(req.query.version);
+    if (!versionParsed.ok) {
+      return res.status(400).json({ error: 'Invalid revision version parameter.' });
+    }
+
     const submissionId = String(req.params.submissionId);
     const existing = await submissionsRepo.findSubmissionById(submissionId);
     if (!existing) return res.status(404).json({ error: 'Submission not found.' });
@@ -5468,10 +5582,15 @@ app.get('/api/submissions/:submissionId/attachment-download', requireAuth, async
       return res.status(403).json({ error: 'Access denied.' });
     }
 
-    const fileName = existing.attachmentName || `submission-${submissionId}.txt`;
-    if (existing.attachmentStoragePath) {
+    const target = resolveSubmissionAttachmentTarget(existing, versionParsed.version);
+    if (!target) {
+      return res.status(404).json({ error: 'Requested submission revision not found.' });
+    }
+
+    const fileName = target.fileName || `submission-${submissionId}.txt`;
+    if (target.storagePath) {
       const signed = await createSignedDownloadUrl({
-        storagePath: existing.attachmentStoragePath,
+        storagePath: target.storagePath,
         fileName,
         mimeType: 'application/octet-stream',
         expiresInSeconds: 120,
@@ -5479,11 +5598,84 @@ app.get('/api/submissions/:submissionId/attachment-download', requireAuth, async
       return res.json({ signedUrl: signed.signedUrl, expiresAt: signed.expiresAt, fileName });
     }
 
-    const fallbackText = existing.attachmentText || existing.textResponse;
-    if (existing.attachmentName && fallbackText) {
-      return res.json({ inlineContent: fallbackText, fileName });
+    if (target.fileName && target.fallbackText) {
+      return res.json({ inlineContent: target.fallbackText, fileName });
     }
     return res.status(404).json({ error: 'No downloadable attachment found for this submission.' });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Authenticated same-origin inline preview stream for submission attachments (current or archived revision)
+app.get('/api/submissions/:submissionId/attachment-content', requireAuth, async (req: AuthedRequest, res, next) => {
+  try {
+    const user = req.authUser!;
+    if (user.role !== 'dosen' && user.role !== 'mahasiswa') {
+      return res.status(403).json({ error: 'Admin access requires user impersonation.' });
+    }
+    const versionParsed = parseOptionalVersionQuery(req.query.version);
+    if (!versionParsed.ok) {
+      return res.status(400).json({ error: 'Invalid revision version parameter.' });
+    }
+
+    const submissionId = String(req.params.submissionId);
+    const existing = await submissionsRepo.findSubmissionById(submissionId);
+    if (!existing) return res.status(404).json({ error: 'Submission not found.' });
+
+    if (user.role === 'dosen') {
+      const check = await assertLecturerOwnsCourse(user, existing.courseId);
+      if (!check.ok) return res.status(check.status).json({ error: check.error });
+    } else if (user.role === 'mahasiswa') {
+      if (existing.studentId !== user.id) {
+        return res.status(403).json({ error: 'You can only preview your own submission files.' });
+      }
+    } else {
+      return res.status(403).json({ error: 'Access denied.' });
+    }
+
+    const target = resolveSubmissionAttachmentTarget(existing, versionParsed.version);
+    if (!target) {
+      return res.status(404).json({ error: 'Requested submission revision not found.' });
+    }
+
+    const fileName = target.fileName || `submission-${submissionId}.txt`;
+    if (target.storagePath) {
+      const buffer = await readPrivateFileObject(target.storagePath);
+      if (!buffer) {
+        return res.status(404).json({ error: 'Stored attachment file could not be found.' });
+      }
+      const safeMime = resolveSafeInlineMimeType({
+        fileName,
+        headerBytes: buffer.subarray(0, 512),
+      });
+      if (!safeMime) {
+        return res.status(415).json({
+          error: 'This file format cannot be previewed inline. Please download it instead.',
+          code: 'PREVIEW_UNSUPPORTED',
+        });
+      }
+      sendInlinePreviewBuffer(req, res, {
+        buffer,
+        mimeType: safeMime,
+        fileName,
+        previewSource: 'binary',
+      });
+      return;
+    }
+
+    if (target.fileName && target.fallbackText) {
+      const textBuffer = Buffer.from(target.fallbackText, 'utf8');
+      sendInlinePreviewBuffer(req, res, {
+        buffer: textBuffer,
+        mimeType: 'text/plain',
+        fileName,
+        previewSource: 'extracted-text',
+      });
+      return;
+    }
+
+    return res.status(404).json({ error: 'No previewable attachment found for this submission.' });
   } catch (err) {
     next(err);
   }
@@ -7796,6 +7988,53 @@ app.get('/api/files/:fileId/download', requireAuth, async (req: AuthedRequest, r
     const signed = await signFileDownload(found.file);
     res.setHeader('Cache-Control', 'private, no-store');
     res.redirect(302, signed.signedUrl);
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Authenticated same-origin inline preview stream for course library files
+app.get('/api/files/:fileId/content', requireAuth, async (req: AuthedRequest, res, next) => {
+  try {
+    const found = await resolveDownloadableFile(req.authUser!, String(req.params.fileId));
+    if (!found.ok) return res.status(found.status).json({ error: found.error });
+    const file = found.file;
+
+    if (file.storagePath) {
+      const buffer = await readPrivateFileObject(file.storagePath);
+      if (buffer) {
+        const safeMime = resolveSafeInlineMimeType({
+          fileName: file.name,
+          declaredMimeType: file.mimeType,
+          headerBytes: buffer.subarray(0, 512),
+        });
+        if (!safeMime) {
+          return res.status(415).json({
+            error: 'This file format cannot be previewed inline. Please download it instead.',
+            code: 'PREVIEW_UNSUPPORTED',
+          });
+        }
+        sendInlinePreviewBuffer(req, res, {
+          buffer,
+          mimeType: safeMime,
+          fileName: file.name,
+          previewSource: 'binary',
+        });
+        return;
+      }
+    }
+
+    if (file.extractedText) {
+      sendInlinePreviewBuffer(req, res, {
+        buffer: Buffer.from(file.extractedText, 'utf8'),
+        mimeType: 'text/plain',
+        fileName: file.name,
+        previewSource: 'extracted-text',
+      });
+      return;
+    }
+
+    return res.status(404).json({ error: 'No previewable content found for this file.' });
   } catch (err) {
     next(err);
   }

@@ -6,6 +6,7 @@ import {
   ClipboardCheck,
   Clock,
   Download,
+  Eye,
   FileText,
   GitBranch,
   History,
@@ -25,6 +26,8 @@ import {
   X,
 } from 'lucide-react';
 import { useLMS } from '../context/LMSContext';
+import { useFilePreview } from '../context/FilePreviewContext';
+import { validateUploadFileSize } from '../shared/filePreview';
 import { useT, type TKey } from '../i18n';
 import {
   downloadTextFile,
@@ -133,6 +136,7 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
     pushToast,
     workspaceLoading,
   } = useLMS();
+  const { openPreview } = useFilePreview();
   const t = useT();
 
   const course = getCourseById(courseId);
@@ -151,6 +155,9 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
   const [publishingDraft, setPublishingDraft] = useState(false);
   const [textResponse, setTextResponse] = useState(submission?.textResponse ?? '');
   const [attachmentName, setAttachmentName] = useState(submission?.attachmentName ?? '');
+  const [attachmentFile, setAttachmentFile] = useState<File | null>(null);
+  const [attachmentContentBase64, setAttachmentContentBase64] = useState<string | undefined>(undefined);
+  const [attachmentMimeType, setAttachmentMimeType] = useState<string | undefined>(undefined);
   const [recording, setRecording] = useState(false);
   const [audioSec, setAudioSec] = useState(submission?.audioDurationSec ?? 0);
   const timerRef = useRef<number | null>(null);
@@ -160,6 +167,40 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
   const [missingElementIds, setMissingElementIds] = useState<Record<string, number>>({});
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+
+  const handlePickAttachmentFile = useCallback(
+    (file: File | undefined) => {
+      if (!file) return;
+      const sizeCheck = validateUploadFileSize(file.size);
+      if (!sizeCheck.ok) {
+        setSubmitError(t('preview.error.fileTooLarge'));
+        return;
+      }
+      setAttachmentName(file.name);
+      setAttachmentFile(file);
+      setAttachmentMimeType(file.type || 'application/octet-stream');
+      setSubmitError(null);
+
+      const reader = new FileReader();
+      reader.onload = () => {
+        const result = typeof reader.result === 'string' ? reader.result : '';
+        const commaIdx = result.indexOf(',');
+        setAttachmentContentBase64(commaIdx >= 0 ? result.slice(commaIdx + 1) : result || undefined);
+      };
+      reader.onerror = () => {
+        setAttachmentContentBase64(undefined);
+      };
+      reader.readAsDataURL(file);
+    },
+    [t]
+  );
+
+  const clearSelectedAttachment = useCallback(() => {
+    setAttachmentName('');
+    setAttachmentFile(null);
+    setAttachmentContentBase64(undefined);
+    setAttachmentMimeType(undefined);
+  }, []);
   const [isEditingRevision, setIsEditingRevision] = useState(false);
   const [part1Unlocked, setPart1Unlocked] = useState(false);
   const [round1RefOpen, setRound1RefOpen] = useState(true);
@@ -520,6 +561,8 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
             : mode === 'audio'
             ? `oral_recording_${audioSec}s.webm`
             : undefined,
+        attachmentContentBase64: mode === 'file' ? attachmentContentBase64 : undefined,
+        attachmentMimeType: mode === 'file' ? attachmentMimeType : undefined,
         audioDurationSec: mode === 'audio' ? audioSec : undefined,
       },
       {
@@ -575,6 +618,8 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
           : hasAudio
           ? `oral_recording_${audioSec}s.webm`
           : undefined,
+        attachmentContentBase64: hasFile ? attachmentContentBase64 : undefined,
+        attachmentMimeType: hasFile ? attachmentMimeType : undefined,
         audioDurationSec: hasAudio ? audioSec : undefined,
       },
       {
@@ -849,20 +894,55 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
             {t('assignmentDetail.referenceFiles')}
           </p>
           {assignment.attachments.map((att) => (
-            <button
+            <div
               key={att.id}
-              type="button"
-              onClick={() => downloadTextFile(att.name, att.content)}
               className="w-full px-3.5 py-2 rounded-lg border border-[var(--border-subtle)] hover:bg-[var(--bg-surface-2)] flex items-center justify-between gap-2 text-xs"
             >
-              <span className="inline-flex items-center gap-2 font-medium text-[var(--text-ink)] min-w-0 truncate">
-                <FileText className="w-4 h-4 text-[var(--text-ink-3)] shrink-0" />
+              <button
+                type="button"
+                onClick={() =>
+                  openPreview({
+                    kind: 'inlineText',
+                    fileName: att.name,
+                    content: att.content,
+                    subtitle: att.size,
+                    onDownload: () => downloadTextFile(att.name, att.content),
+                  })
+                }
+                className="inline-flex items-center gap-2 font-medium text-[var(--text-ink)] hover:text-[var(--brand-text)] min-w-0 truncate text-left flex-1"
+              >
+                <FileText className="w-4 h-4 text-[var(--brand-text)] shrink-0" />
                 <span className="truncate">{att.name}</span>
-              </span>
-              <span className="inline-flex items-center gap-1.5 text-[var(--brand-text)] shrink-0">
-                {att.size} <Download className="w-3.5 h-3.5" />
-              </span>
-            </button>
+              </button>
+              <div className="inline-flex items-center gap-2 shrink-0">
+                <span className="text-[11px] font-mono text-[var(--text-ink-3)]">{att.size}</span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    openPreview({
+                      kind: 'inlineText',
+                      fileName: att.name,
+                      content: att.content,
+                      subtitle: att.size,
+                      onDownload: () => downloadTextFile(att.name, att.content),
+                    })
+                  }
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-[var(--brand-tint)] text-[var(--brand-text)] text-[11px] font-semibold"
+                >
+                  <Eye className="w-3 h-3" aria-hidden="true" />
+                  {t('preview.action.preview')}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => downloadTextFile(att.name, att.content)}
+                  aria-label={t('preview.action.download')}
+                  title={t('preview.action.download')}
+                  className="p-1 rounded-md text-[var(--text-ink-2)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-3)]"
+                >
+                  <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                </button>
+              </div>
+            </div>
           ))}
         </div>
       )}
@@ -976,6 +1056,7 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
             <RevisionRoundCard
               key={round.version}
               round={round}
+              submissionId={submission.id}
               isFinal={Boolean(final) && final!.revision === round.version}
               provisional={Boolean(final?.provisional)}
               defaultOpen={Boolean(final?.provisional)}
@@ -998,6 +1079,7 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
             const answerCount = rev.elementAnswers
               ? Object.keys(rev.elementAnswers).length
               : 0;
+            const isLatestRev = rev.version === submission.revisions[submission.revisions.length - 1]?.version;
             return (
               <div
                 key={rev.version}
@@ -1018,9 +1100,23 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
                     )}
                   </p>
                   {rev.attachmentName && (
-                    <p className="text-[11px] text-[var(--text-ink-3)] truncate">
-                      {rev.attachmentName}
-                    </p>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        openPreview({
+                          kind: 'submission',
+                          submissionId: submission.id,
+                          version: isLatestRev ? undefined : rev.version,
+                          fileName: rev.attachmentName!,
+                          subtitle: `Rev #${rev.version} · ${formatIsoTimestamp(rev.submittedAt)}`,
+                          fallbackText: rev.attachmentText || rev.textResponse,
+                        })
+                      }
+                      className="mt-0.5 inline-flex items-center gap-1 text-[11px] font-medium text-[var(--brand-text)] hover:underline max-w-full"
+                    >
+                      <Eye className="w-3 h-3 shrink-0" aria-hidden="true" />
+                      <span className="truncate">{rev.attachmentName}</span>
+                    </button>
                   )}
                 </div>
                 <span className="text-[11px] text-[var(--text-ink-3)] shrink-0">
@@ -1685,24 +1781,41 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
                         <input
                           type="file"
                           className="hidden"
-                          onChange={(e) => {
-                            const f = e.target.files?.[0];
-                            if (f) {
-                              setAttachmentName(f.name);
-                              setSubmitError(null);
-                            }
-                          }}
+                          onChange={(e) => handlePickAttachmentFile(e.target.files?.[0])}
                         />
                       </label>
                       {attachmentName && (
-                        <button
-                          type="button"
-                          onClick={() => setAttachmentName('')}
-                          className="inline-flex items-center gap-1 text-xs font-medium text-[var(--text-ink-3)] hover:text-[var(--semantic-danger)]"
-                        >
-                          <X className="w-3.5 h-3.5" aria-hidden="true" />
-                          {t('assignmentDetail.interactive.clearAttachment')}
-                        </button>
+                        <div className="flex items-center justify-between gap-2">
+                          {(attachmentFile || submission?.attachmentName === attachmentName) && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (attachmentFile) {
+                                  openPreview({ kind: 'localFile', file: attachmentFile });
+                                } else if (submission) {
+                                  openPreview({
+                                    kind: 'submission',
+                                    submissionId: submission.id,
+                                    fileName: attachmentName,
+                                    fallbackText: submission.attachmentText || submission.textResponse,
+                                  });
+                                }
+                              }}
+                              className="inline-flex items-center gap-1 text-xs font-semibold text-[var(--brand-text)] hover:underline"
+                            >
+                              <Eye className="w-3.5 h-3.5" aria-hidden="true" />
+                              {t('preview.action.preview')}
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={clearSelectedAttachment}
+                            className="inline-flex items-center gap-1 text-xs font-medium text-[var(--text-ink-3)] hover:text-[var(--semantic-danger)] ml-auto"
+                          >
+                            <X className="w-3.5 h-3.5" aria-hidden="true" />
+                            {t('assignmentDetail.interactive.clearAttachment')}
+                          </button>
+                        </div>
                       )}
                     </div>
                   )}
@@ -1957,19 +2070,48 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
                     <div className="space-y-2.5">
                       <label className="flex flex-col items-center justify-center gap-2 p-6 rounded-xl border border-dashed border-[var(--border-strong)] bg-[var(--bg-surface-2)] hover:bg-[var(--bg-surface-3)] cursor-pointer text-xs text-[var(--text-ink-2)]">
                         <Upload className="w-5 h-5 text-[var(--brand-text)]" />
-                        <span>{attachmentName || t('assignmentDetail.choosePlaceholder')}</span>
+                        <span className="text-center break-all">
+                          {attachmentName || t('assignmentDetail.choosePlaceholder')}
+                        </span>
                         <input
                           type="file"
                           className="hidden"
-                          onChange={(e) => {
-                            const f = e.target.files?.[0];
-                            if (f) {
-                              setAttachmentName(f.name);
-                              setSubmitError(null);
-                            }
-                          }}
+                          onChange={(e) => handlePickAttachmentFile(e.target.files?.[0])}
                         />
                       </label>
+                      {attachmentName && (
+                        <div className="flex items-center justify-between gap-2">
+                          {(attachmentFile || submission?.attachmentName === attachmentName) && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (attachmentFile) {
+                                  openPreview({ kind: 'localFile', file: attachmentFile });
+                                } else if (submission) {
+                                  openPreview({
+                                    kind: 'submission',
+                                    submissionId: submission.id,
+                                    fileName: attachmentName,
+                                    fallbackText: submission.attachmentText || submission.textResponse,
+                                  });
+                                }
+                              }}
+                              className="inline-flex items-center gap-1 text-xs font-semibold text-[var(--brand-text)] hover:underline"
+                            >
+                              <Eye className="w-3.5 h-3.5" aria-hidden="true" />
+                              {t('preview.action.preview')}
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={clearSelectedAttachment}
+                            className="inline-flex items-center gap-1 text-xs font-medium text-[var(--text-ink-3)] hover:text-[var(--semantic-danger)] ml-auto"
+                          >
+                            <X className="w-3.5 h-3.5" aria-hidden="true" />
+                            {t('assignmentDetail.interactive.clearAttachment')}
+                          </button>
+                        </div>
+                      )}
                       <textarea
                         rows={2}
                         value={textResponse}

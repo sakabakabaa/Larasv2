@@ -229,6 +229,25 @@ export async function rawTextRequest(
   return res.text();
 }
 
+export interface RawBlobResponse {
+  blob: Blob;
+  contentType: string;
+  previewSource: 'binary' | 'extracted-text' | null;
+}
+
+export async function rawBlobRequest(
+  path: string,
+  options: HttpRequestOptions = {}
+): Promise<RawBlobResponse> {
+  const res = await performHttpRequest(path, options);
+  const blob = await res.blob();
+  const contentType = res.headers.get('Content-Type') || blob.type || 'application/octet-stream';
+  const rawSource = res.headers.get('X-Laras-Preview-Source');
+  const previewSource =
+    rawSource === 'binary' || rawSource === 'extracted-text' ? rawSource : null;
+  return { blob, contentType, previewSource };
+}
+
 export async function safeApiCall<T>(fn: () => Promise<T>): Promise<Result<T>> {
   try {
     return ok(await fn());

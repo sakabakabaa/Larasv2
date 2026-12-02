@@ -9,6 +9,7 @@ import {
   validateElementAnswersPayload,
 } from '../../../shared/interactiveAssignment';
 import { effectiveAttemptLimit } from '../../../shared/submissionRevisions';
+import { decodeBase64ToBytes, storeMockBinary } from './binaryStore';
 
 export function createMockAssignmentsApi(store: MockStore): AssignmentsApi {
   return {
@@ -405,6 +406,19 @@ export function createMockAssignmentsApi(store: MockStore): AssignmentsApi {
             released: false,
           } satisfies Submission;
           store.workspace.submissions = [sub, ...store.workspace.submissions];
+        }
+        if (payload.attachmentContentBase64 && payload.attachmentName) {
+          const decoded = decodeBase64ToBytes(payload.attachmentContentBase64);
+          if (decoded) {
+            const entry = {
+              bytes: decoded,
+              mimeType: payload.attachmentMimeType || 'application/octet-stream',
+              fileName: payload.attachmentName,
+            };
+            const latestVersion = sub.revisions[sub.revisions.length - 1]?.version ?? 1;
+            storeMockBinary(`sub:${sub.id}:latest`, entry);
+            storeMockBinary(`sub:${sub.id}:v${latestVersion}`, entry);
+          }
         }
         return { submission: sub };
       });

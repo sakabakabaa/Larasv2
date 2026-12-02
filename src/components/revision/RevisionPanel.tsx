@@ -87,6 +87,7 @@ export const RevisionPanel: React.FC<{
             <RevisionRoundCard
               key={round.version}
               round={round}
+              submissionId={submission.id}
               isFinal={Boolean(final) && final!.revision === round.version}
               provisional={Boolean(final?.provisional)}
               defaultOpen={round.isLatest}

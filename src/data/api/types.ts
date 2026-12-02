@@ -1864,8 +1864,19 @@ export interface GradingApi {
   ): Promise<Result<{ submission: Submission; releaseRecord?: GradeReleaseRecord }>>;
   getGradeHistory(submissionId: string): Promise<Result<{ history: AuditEntry[] }>>;
   getAttachmentDownload(
-    submissionId: string
+    submissionId: string,
+    version?: number
   ): Promise<Result<{ signedUrl?: string; expiresAt?: string; inlineContent?: string; fileName: string }>>;
+  getAttachmentContent(
+    submissionId: string,
+    options?: { version?: number; signal?: AbortSignal }
+  ): Promise<
+    Result<{
+      blob: Blob;
+      contentType: string;
+      previewSource: 'binary' | 'extracted-text' | null;
+    }>
+  >;
   addAnnotation(
     submissionId: string,
     payload: { quote: string; comment: string; severity?: AnnotationSeverity; fromAi?: boolean },
@@ -2088,6 +2099,16 @@ export interface FilesApi {
   getDownloadUrl(
     fileId: string
   ): Promise<Result<{ signedUrl: string; expiresAt: string; fileName: string }>>;
+  getPreviewContent(
+    fileId: string,
+    signal?: AbortSignal
+  ): Promise<
+    Result<{
+      blob: Blob;
+      contentType: string;
+      previewSource: 'binary' | 'extracted-text' | null;
+    }>
+  >;
   createFolder(
     courseId: string,
     payload: { parentId: string | null; name: string },

@@ -1,5 +1,5 @@
 import { swrCache } from '../cache';
-import { rawApiRequest, safeApiCall } from '../http';
+import { rawApiRequest, rawBlobRequest, safeApiCall } from '../http';
 import { GradingApi, paginateArray } from '../types';
 import { fetchWorkspaceCached } from './courses';
 
@@ -109,10 +109,30 @@ export function createRealGradingApi(): GradingApi {
         rawApiRequest(`/api/submissions/${encodeURIComponent(submissionId)}/grade-history`)
       );
     },
-    getAttachmentDownload(submissionId) {
-      return safeApiCall(() =>
-        rawApiRequest(`/api/submissions/${encodeURIComponent(submissionId)}/attachment-download`)
-      );
+    getAttachmentDownload(submissionId, version) {
+      return safeApiCall(() => {
+        const qs =
+          typeof version === 'number' && Number.isInteger(version) && version > 0
+            ? `?version=${version}`
+            : '';
+        return rawApiRequest(
+          `/api/submissions/${encodeURIComponent(submissionId)}/attachment-download${qs}`
+        );
+      });
+    },
+    getAttachmentContent(submissionId, options) {
+      return safeApiCall(() => {
+        const qs =
+          typeof options?.version === 'number' &&
+          Number.isInteger(options.version) &&
+          options.version > 0
+            ? `?version=${options.version}`
+            : '';
+        return rawBlobRequest(
+          `/api/submissions/${encodeURIComponent(submissionId)}/attachment-content${qs}`,
+          { signal: options?.signal, skipTelemetry: true }
+        );
+      });
     },
     addAnnotation(submissionId, payload, requestId) {
       return safeApiCall(async () => {

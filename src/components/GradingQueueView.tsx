@@ -12,6 +12,7 @@ import {
   Download,
   Edit3,
   ExternalLink,
+  Eye,
   FileScan,
   FileText,
   GraduationCap,
@@ -28,6 +29,7 @@ import {
   X,
 } from 'lucide-react';
 import { useLMS } from '../context/LMSContext';
+import { useFilePreview } from '../context/FilePreviewContext';
 import type { AnnotationSeverity, BatchAiJob, StudentProfile, Submission } from '../types/lms';
 import {
   ApiError,
@@ -179,6 +181,7 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
     refreshWorkspace,
     exportGradebookCsv,
   } = useLMS();
+  const { openPreview } = useFilePreview();
   const t = useT();
   const localizeMessage = useGradingMessage();
 
@@ -2281,16 +2284,37 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
                             </div>
 
                             {selectedSub.attachmentName && (
-                              <button
-                                type="button"
-                                disabled={downloadBusy}
-                                onClick={() => void handleDownloadAttachment()}
-                                title={t('gradingQueue.downloadNamed', { name: selectedSub.attachmentName })}
-                                aria-label={t('gradingQueue.downloadAttachmentAria')}
-                                className="w-8 h-8 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-[var(--text-ink-2)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-3)] disabled:opacity-45 flex items-center justify-center shrink-0"
-                              >
-                                <Download className="w-3.5 h-3.5" aria-hidden="true" />
-                              </button>
+                              <div className="flex items-center gap-1.5 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    openPreview({
+                                      kind: 'submission',
+                                      submissionId: selectedSub.id,
+                                      fileName: selectedSub.attachmentName!,
+                                      subtitle: `${selectedStudent.name} · Rev #${selectedSub.revisions.length || 1}`,
+                                      fallbackText: selectedSub.attachmentText || selectedSub.textResponse,
+                                      onDownload: () => void handleDownloadAttachment(),
+                                    })
+                                  }
+                                  title={t('preview.action.previewNamed', { name: selectedSub.attachmentName })}
+                                  aria-label={t('preview.action.previewNamed', { name: selectedSub.attachmentName })}
+                                  className="h-8 px-2.5 rounded-xl border border-[var(--brand-action)]/30 bg-[var(--brand-tint)] text-[var(--brand-text)] hover:bg-[var(--brand-tint)]/80 inline-flex items-center gap-1.5 text-[11px] font-semibold shrink-0"
+                                >
+                                  <Eye className="w-3.5 h-3.5" aria-hidden="true" />
+                                  <span className="hidden sm:inline">{t('preview.action.preview')}</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={downloadBusy}
+                                  onClick={() => void handleDownloadAttachment()}
+                                  title={t('gradingQueue.downloadNamed', { name: selectedSub.attachmentName })}
+                                  aria-label={t('gradingQueue.downloadAttachmentAria')}
+                                  className="w-8 h-8 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-[var(--text-ink-2)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-3)] disabled:opacity-45 flex items-center justify-center shrink-0"
+                                >
+                                  <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                                </button>
+                              </div>
                             )}
                           </div>
 
@@ -2377,24 +2401,56 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
                         {selectedSub.attachmentName && (
                           <div className="rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] overflow-hidden">
                             <div className="px-4 py-3 flex items-center justify-between gap-2">
-                              <div className="flex items-center gap-2.5 min-w-0">
-                                <FileText
-                                  className="w-4 h-4 text-[var(--text-ink-3)] shrink-0"
-                                  aria-hidden="true"
-                                />
-                                <span className="text-xs font-medium text-[var(--text-ink)] truncate">
-                                  {selectedSub.attachmentName}
-                                </span>
-                              </div>
                               <button
                                 type="button"
-                                disabled={downloadBusy}
-                                onClick={() => void handleDownloadAttachment()}
-                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)] disabled:opacity-45 whitespace-nowrap"
+                                onClick={() =>
+                                  openPreview({
+                                    kind: 'submission',
+                                    submissionId: selectedSub.id,
+                                    fileName: selectedSub.attachmentName!,
+                                    subtitle: `${selectedStudent.name} · Rev #${selectedSub.revisions.length || 1}`,
+                                    fallbackText: selectedSub.attachmentText || selectedSub.textResponse,
+                                    onDownload: () => void handleDownloadAttachment(),
+                                  })
+                                }
+                                className="flex items-center gap-2.5 min-w-0 text-left hover:text-[var(--brand-text)] transition-colors group"
                               >
-                                <Download className="w-3.5 h-3.5" aria-hidden="true" />
-                                {t('gradingQueue.download')}
+                                <FileText
+                                  className="w-4 h-4 text-[var(--brand-text)] shrink-0"
+                                  aria-hidden="true"
+                                />
+                                <span className="text-xs font-medium text-[var(--text-ink)] group-hover:text-[var(--brand-text)] truncate">
+                                  {selectedSub.attachmentName}
+                                </span>
                               </button>
+                              <div className="flex items-center gap-1.5 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    openPreview({
+                                      kind: 'submission',
+                                      submissionId: selectedSub.id,
+                                      fileName: selectedSub.attachmentName!,
+                                      subtitle: `${selectedStudent.name} · Rev #${selectedSub.revisions.length || 1}`,
+                                      fallbackText: selectedSub.attachmentText || selectedSub.textResponse,
+                                      onDownload: () => void handleDownloadAttachment(),
+                                    })
+                                  }
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-[var(--brand-tint)] text-[var(--brand-text)] hover:bg-[var(--brand-tint)]/80 whitespace-nowrap"
+                                >
+                                  <Eye className="w-3.5 h-3.5" aria-hidden="true" />
+                                  {t('preview.action.preview')}
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={downloadBusy}
+                                  onClick={() => void handleDownloadAttachment()}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)] disabled:opacity-45 whitespace-nowrap"
+                                >
+                                  <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                                  {t('gradingQueue.download')}
+                                </button>
+                              </div>
                             </div>
 
                             {selectedSub.attachmentText &&
