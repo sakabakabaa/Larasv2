@@ -1,9 +1,13 @@
 import type {
   AIDraftEvaluation,
   AIDraftFinding,
+  AIDraftRubricSuggestion,
   ActivityElement,
   AnnotationSeverity,
   Assignment,
+  BatchAiConfidenceLevel,
+  BatchAiReviewFlag,
+  BatchAiSuggestionReviewStatus,
   RubricCriterion,
   StudentProfile,
   Submission,
@@ -1309,6 +1313,90 @@ export function validateAndSanitizeAiDraft(params: {
       ? raw.approved
       : true;
 
+  const rubricById = new Map((params.rubric ?? []).map((c) => [c.id, c]));
+  let rubricSuggestions: AIDraftRubricSuggestion[] | undefined;
+  if (Array.isArray(raw.rubricSuggestions)) {
+    const seenCriteria = new Set<string>();
+    const list: AIDraftRubricSuggestion[] = [];
+    for (const item of raw.rubricSuggestions) {
+      if (!isPlainObject(item)) continue;
+      const cid = typeof item.criterionId === 'string' ? item.criterionId.trim() : '';
+      const crit = rubricById.get(cid);
+      if (!crit || seenCriteria.has(cid)) continue;
+      if (typeof item.suggestedPoints !== 'number' || !Number.isFinite(item.suggestedPoints)) continue;
+      seenCriteria.add(cid);
+      const clampedPts = Math.max(0, Math.min(crit.maxPoints, Math.round(item.suggestedPoints)));
+      const rationale =
+        typeof item.rationale === 'string' ? item.rationale.trim().slice(0, 500) : '';
+      list.push({
+        criterionId: crit.id,
+        title: crit.title,
+        maxPoints: crit.maxPoints,
+        suggestedPoints: clampedPts,
+        rationale,
+      });
+    }
+    if (list.length > 0) rubricSuggestions = list;
+  }
+
+  let confidenceScore: number | undefined;
+  if (typeof raw.confidenceScore === 'number' && Number.isFinite(raw.confidenceScore)) {
+    confidenceScore = Math.max(0, Math.min(1, Math.round(raw.confidenceScore * 100) / 100));
+  }
+
+  let confidenceLevel: BatchAiConfidenceLevel | undefined;
+  if (
+    raw.confidenceLevel === 'high' ||
+    raw.confidenceLevel === 'medium' ||
+    raw.confidenceLevel === 'low'
+  ) {
+    confidenceLevel = raw.confidenceLevel;
+  } else if (confidenceScore !== undefined) {
+    confidenceLevel =
+      confidenceScore >= 0.8 ? 'high' : confidenceScore >= 0.55 ? 'medium' : 'low';
+  }
+
+  const allowedFlags = new Set<BatchAiReviewFlag>([
+    'short_answer',
+    'off_topic',
+    'prompt_injection',
+    'low_confidence',
+  ]);
+  let flags: BatchAiReviewFlag[] | undefined;
+  if (Array.isArray(raw.flags)) {
+    const flagSet = new Set<BatchAiReviewFlag>();
+    for (const f of raw.flags) {
+      if (typeof f === 'string' && allowedFlags.has(f as BatchAiReviewFlag)) {
+        flagSet.add(f as BatchAiReviewFlag);
+      }
+    }
+    flags = Array.from(flagSet);
+  }
+
+  const source =
+    raw.source === 'single_ai' || raw.source === 'batch_ai' ? raw.source : undefined;
+
+  let reviewStatus: BatchAiSuggestionReviewStatus | undefined;
+  if (
+    raw.reviewStatus === 'pending' ||
+    (params.preserveStatuses &&
+      (raw.reviewStatus === 'accepted' ||
+        raw.reviewStatus === 'edited' ||
+        raw.reviewStatus === 'discarded'))
+  ) {
+    reviewStatus = raw.reviewStatus;
+  }
+
+  const courseLanguage =
+    raw.courseLanguage === 'en' || raw.courseLanguage === 'id'
+      ? raw.courseLanguage
+      : undefined;
+
+  const lecturerNote =
+    typeof raw.lecturerNote === 'string' && raw.lecturerNote.trim()
+      ? raw.lecturerNote.trim().slice(0, 1800)
+      : undefined;
+
   const draft: AIDraftEvaluation = {
     generatedAt: now.toISOString(),
     generatedForRevision: params.capturedRevision ?? 0,
@@ -1322,6 +1410,14 @@ export function validateAndSanitizeAiDraft(params: {
     findings,
     approved,
     missedErrors,
+    ...(source ? { source } : {}),
+    ...(rubricSuggestions ? { rubricSuggestions } : {}),
+    ...(confidenceScore !== undefined ? { confidenceScore } : {}),
+    ...(confidenceLevel ? { confidenceLevel } : {}),
+    ...(flags !== undefined ? { flags } : {}),
+    ...(reviewStatus ? { reviewStatus } : {}),
+    ...(courseLanguage ? { courseLanguage } : {}),
+    ...(lecturerNote ? { lecturerNote } : {}),
   };
 
   return { ok: true, draft };

@@ -463,6 +463,56 @@ test('Grading hardening batch 3 (M6, M7, M8, Input validation 400s, Audit atomic
     assert.equal(m7PersistBody.submission.aiDraft.findings[0]?.quote, 'Precision and recall');
     assert.equal(m7PersistBody.submission.aiDraft.findings[0]?.criterionId, null);
 
+    // Optional rich suggestion metadata (rubricSuggestions, confidence, flags, source) also sanitizes cleanly
+    const richPersistRes = await req(sessLec.token, 'POST', `/api/submissions/${subM7Id}/ai-draft`, {
+      draft: {
+        suggestedScore: 82,
+        summaryFeedback: 'Rich suggestion summary',
+        source: 'batch_ai',
+        reviewStatus: 'pending',
+        confidenceScore: 0.914,
+        flags: ['short_answer', 'unknown_flag'],
+        courseLanguage: 'id',
+        rubricSuggestions: [
+          { criterionId: 'rc1', suggestedPoints: 99, rationale: '  Strong analysis  ' },
+          { criterionId: 'rc2', suggestedPoints: 40, rationale: 'Clear structure' },
+          { criterionId: 'bogus', suggestedPoints: 10, rationale: 'Dropped' },
+        ],
+        findings: [
+          { quote: 'Precision and recall', comment: 'Good terminology', severity: 'positive', status: 'pending' },
+        ],
+      },
+    });
+    assert.equal(richPersistRes.status, 200);
+    const richBody = (await richPersistRes.json()) as {
+      submission: {
+        aiDraft: {
+          source?: string;
+          reviewStatus?: string;
+          confidenceScore?: number;
+          confidenceLevel?: string;
+          flags?: string[];
+          courseLanguage?: string;
+          rubricSuggestions?: Array<{
+            criterionId: string;
+            maxPoints: number;
+            suggestedPoints: number;
+            rationale: string;
+          }>;
+        };
+      };
+    };
+    assert.equal(richBody.submission.aiDraft.source, 'batch_ai');
+    assert.equal(richBody.submission.aiDraft.reviewStatus, 'pending');
+    assert.equal(richBody.submission.aiDraft.confidenceScore, 0.91);
+    assert.equal(richBody.submission.aiDraft.confidenceLevel, 'high');
+    assert.deepEqual(richBody.submission.aiDraft.flags, ['short_answer']);
+    assert.equal(richBody.submission.aiDraft.courseLanguage, 'id');
+    assert.equal(richBody.submission.aiDraft.rubricSuggestions?.length, 2);
+    assert.equal(richBody.submission.aiDraft.rubricSuggestions?.[0]?.criterionId, 'rc1');
+    assert.equal(richBody.submission.aiDraft.rubricSuggestions?.[0]?.suggestedPoints, 60); // clamped to rc1 maxPoints=60
+    assert.equal(richBody.submission.aiDraft.rubricSuggestions?.[0]?.rationale, 'Strong analysis');
+
     // A valid criterion-based draft evaluation still works (one trace per criterion).
     nextGeminiRawText = JSON.stringify({
       chosenLevel: 'Good',
