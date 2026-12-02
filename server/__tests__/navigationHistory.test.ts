@@ -63,7 +63,6 @@ test('routeToPath round-trips every ActiveRoute view for matching roles', () => 
   const dosenTabs: CourseTab[] = [
     'materi',
     'tugas',
-    'jadwal',
     'diskusi',
     'mahasiswa',
     'berkas',
@@ -377,7 +376,7 @@ test('tab switch within one course does not add history entries across multiple 
     { key: 'k1' }
   ).state;
 
-  const tabs: CourseTab[] = ['tugas', 'jadwal', 'diskusi', 'berkas', 'nilai', 'materi'];
+  const tabs: CourseTab[] = ['tugas', 'diskusi', 'berkas', 'nilai', 'materi'];
   for (const tab of tabs) {
     const res = pushOrReplaceHistory(stack, { view: 'course', courseId: 'crs-1', tab });
     assert.equal(res.mode, 'replace');

@@ -11,14 +11,12 @@ import {
 import { useLMS } from '../context/LMSContext';
 import { CourseTab, getCourseTabs } from '../shared/navigation';
 import { CourseOverviewTab } from './CourseOverviewTab';
-import { CourseLiveTab } from './CourseLiveTab';
 import { CourseAssignmentsTab } from './CourseAssignmentsTab';
 import { CourseGradesTab } from './CourseGradesTab';
 import { CourseRosterTab } from './CourseRosterTab';
 import { CourseFilesView } from './CourseFilesView';
 import { CourseQATab } from './CourseQATab';
 import { CourseAuditTab } from './CourseAuditTab';
-import { CalendarView } from './CalendarView';
 import { CourseAiLimitsModal } from './course/CourseAiLimitsModal';
 import { CourseThumbnailModal } from './course/CourseThumbnailModal';
 import { ErrorState, ForbiddenState, LoadingSkeleton, NotFoundState } from './states';
@@ -196,7 +194,7 @@ export const CourseWorkspace: React.FC<CourseWorkspaceProps> = ({
 
   const visibleTabs = getCourseTabs(role).map((spec) => ({
     ...spec,
-    liveBadge: spec.id === 'jadwal' && liveCount > 0,
+    liveBadge: spec.id === 'materi' && liveCount > 0,
     countBadge: spec.id === 'tugas' && tugasBadgeCount > 0 ? tugasBadgeCount : undefined,
   }));
 
@@ -403,12 +401,6 @@ export const CourseWorkspace: React.FC<CourseWorkspaceProps> = ({
           />
         )}
         {activeTab === 'tugas' && <CourseAssignmentsTab course={course} />}
-        {activeTab === 'jadwal' && (
-          <div className="space-y-6">
-            <CourseLiveTab course={course} />
-            <CalendarView embedded filterCourseId={course.id} />
-          </div>
-        )}
         {activeTab === 'diskusi' && <CourseQATab course={course} />}
         {activeTab === 'mahasiswa' && role === 'dosen' && (
           <CourseRosterTab course={course} initialSubTab={rosterSubTab} />

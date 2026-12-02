@@ -407,7 +407,7 @@ export const LecturerLiveMonitor: React.FC<LecturerLiveMonitorProps> = ({
       <div className="max-w-5xl mx-auto px-4 sm:px-6 py-6 space-y-5 overflow-x-hidden">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <BackButton
-            fallback={{ view: 'course', courseId: course.id, tab: 'jadwal' }}
+            fallback={{ view: 'course', courseId: course.id, tab: 'materi' }}
             variant="link"
             label={t('liveClass.lecturer.backToRoster')}
             onClick={() => setMirrorStudentId(null)}
@@ -524,7 +524,7 @@ export const LecturerLiveMonitor: React.FC<LecturerLiveMonitorProps> = ({
       {/* Top nav row */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <BackButton
-          fallback={{ view: 'course', courseId: course.id, tab: 'jadwal' }}
+          fallback={{ view: 'course', courseId: course.id, tab: 'materi' }}
           variant="link"
         />
 

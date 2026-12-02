@@ -100,18 +100,26 @@ test('mahasiswa sidebar sections respect student assistant flag and hide lecture
 });
 
 test('course tabs reflect role permissions and flattened single-row tab set', () => {
+  const dosenTabs = getCourseTabs('dosen');
+  const studentTabs = getCourseTabs('mahasiswa');
+  assert.equal(dosenTabs.length, 7);
+  assert.equal(studentTabs.length, 5);
   assert.deepEqual(
-    getCourseTabs('dosen').map((t) => t.label),
-    ['Materi', 'Tugas', 'Jadwal', 'Diskusi', 'Mahasiswa', 'Berkas', 'Nilai', 'Log Aktivitas']
+    dosenTabs.map((t) => t.label),
+    ['Materi', 'Tugas', 'Diskusi', 'Mahasiswa', 'Berkas', 'Nilai', 'Log Aktivitas']
   );
   assert.deepEqual(
-    getCourseTabs('mahasiswa').map((t) => t.label),
-    ['Materi', 'Tugas', 'Jadwal', 'Diskusi', 'Berkas', 'Nilai']
+    studentTabs.map((t) => t.label),
+    ['Materi', 'Tugas', 'Diskusi', 'Berkas', 'Nilai']
   );
   assert.equal(resolveCourseTab('ringkasan', 'dosen'), 'materi');
   assert.equal(resolveCourseTab('overview', 'dosen'), 'materi');
   assert.equal(resolveCourseTab('assignments', 'mahasiswa'), 'tugas');
-  assert.equal(resolveCourseTab('live', 'mahasiswa'), 'jadwal');
+  assert.equal(resolveCourseTab('jadwal', 'dosen'), 'materi');
+  assert.equal(resolveCourseTab('jadwal', 'mahasiswa'), 'materi');
+  assert.equal(resolveCourseTab('live', 'mahasiswa'), 'materi');
+  assert.equal(resolveCourseTab('calendar', 'dosen'), 'materi');
+  assert.equal(resolveCourseTab('calendar', 'mahasiswa'), 'materi');
   assert.equal(resolveCourseTab('qa', 'mahasiswa'), 'diskusi');
   assert.equal(resolveCourseTab('roster', 'dosen'), 'mahasiswa');
   assert.equal(resolveCourseTab('roster', 'mahasiswa'), 'materi');
@@ -122,6 +130,9 @@ test('course tabs reflect role permissions and flattened single-row tab set', ()
   assert.equal(resolveCourseTab('audit', 'mahasiswa'), 'materi');
   assert.equal(COURSE_TAB_REDIRECT_MAP.qa, 'diskusi');
   assert.equal(COURSE_TAB_REDIRECT_MAP.ringkasan, 'materi');
+  assert.equal(COURSE_TAB_REDIRECT_MAP.jadwal, 'materi');
+  assert.equal(COURSE_TAB_REDIRECT_MAP.live, 'materi');
+  assert.equal(COURSE_TAB_REDIRECT_MAP.calendar, 'materi');
 });
 
 test('legacy route redirect map resolves old routes for dosen and mahasiswa', () => {
@@ -137,10 +148,17 @@ test('legacy route redirect map resolves old routes for dosen and mahasiswa', ()
   assert.deepEqual(resolveRouteRedirect({ view: 'calendar' }, 'admin').route, {
     view: 'beranda',
   });
+  assert.deepEqual(resolveRouteRedirect({ view: 'jadwal' }, 'dosen').route, {
+    view: 'jadwal',
+  });
+  assert.deepEqual(resolveRouteRedirect({ view: 'jadwal', courseId: 'data-101' }, 'mahasiswa').route, {
+    view: 'jadwal',
+    courseId: 'data-101',
+  });
   assert.deepEqual(resolveRouteRedirect({ view: 'calendar', courseId: 'data-101' }, 'dosen').route, {
     view: 'course',
     courseId: 'data-101',
-    tab: 'jadwal',
+    tab: 'materi',
   });
   assert.deepEqual(resolveRouteRedirect({ view: 'grading', courseId: 'data-101' }, 'dosen').route, {
     view: 'tugas',
@@ -214,6 +232,33 @@ test('legacy route redirect map resolves old routes for dosen and mahasiswa', ()
       qaFocus: undefined,
     }
   );
+  assert.deepEqual(
+    resolveRouteRedirect({ view: 'course', courseId: 'data-101', tab: 'jadwal' }, 'dosen').route,
+    {
+      view: 'course',
+      courseId: 'data-101',
+      tab: 'materi',
+      qaFocus: undefined,
+    }
+  );
+  assert.deepEqual(
+    resolveRouteRedirect({ view: 'course', courseId: 'data-101', tab: 'live' }, 'mahasiswa').route,
+    {
+      view: 'course',
+      courseId: 'data-101',
+      tab: 'materi',
+      qaFocus: undefined,
+    }
+  );
+  assert.deepEqual(
+    resolveRouteRedirect({ view: 'course', courseId: 'data-101', tab: 'calendar' }, 'dosen').route,
+    {
+      view: 'course',
+      courseId: 'data-101',
+      tab: 'materi',
+      qaFocus: undefined,
+    }
+  );
 });
 
 test('deep link path parser redirects legacy URLs and respects roles', () => {
@@ -223,8 +268,30 @@ test('deep link path parser redirects legacy URLs and respects roles', () => {
   assert.deepEqual(resolvePathDeepLink('/jadwal', '', 'mahasiswa')?.route, {
     view: 'jadwal',
   });
+  assert.deepEqual(resolvePathDeepLink('/jadwal', '?courseId=data-101', 'dosen')?.route, {
+    view: 'jadwal',
+    courseId: 'data-101',
+  });
   assert.deepEqual(resolvePathDeepLink('/jadwal', '', 'admin')?.route, {
     view: 'beranda',
+  });
+  assert.deepEqual(resolvePathDeepLink('/jadwal/data-101', '', 'dosen')?.route, {
+    view: 'course',
+    courseId: 'data-101',
+    tab: 'materi',
+    qaFocus: undefined,
+  });
+  assert.deepEqual(resolvePathDeepLink('/courses/data-101/jadwal', '', 'dosen')?.route, {
+    view: 'course',
+    courseId: 'data-101',
+    tab: 'materi',
+    qaFocus: undefined,
+  });
+  assert.deepEqual(resolvePathDeepLink('/kelas/data-101/jadwal', '', 'mahasiswa')?.route, {
+    view: 'course',
+    courseId: 'data-101',
+    tab: 'materi',
+    qaFocus: undefined,
   });
   assert.deepEqual(resolvePathDeepLink('/grading', '', 'dosen')?.route, {
     view: 'tugas',

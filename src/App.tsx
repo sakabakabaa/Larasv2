@@ -648,7 +648,7 @@ const AppShell: React.FC = () => {
             (role === 'dosen' ? (
               <DesktopOnlyGate
                 name={t('workspace.desktopOnly.nameBuilder')}
-                backFallback={{ view: 'course', courseId: route.courseId, tab: 'jadwal' }}
+                backFallback={{ view: 'course', courseId: route.courseId, tab: 'materi' }}
               >
                 <ActivityBuilderView
                   courseId={route.courseId}

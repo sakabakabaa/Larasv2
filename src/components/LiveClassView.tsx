@@ -498,7 +498,7 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({
         <BackButton
           fallback={
             course
-              ? { view: 'course', courseId: course.id, tab: 'jadwal' }
+              ? { view: 'course', courseId: course.id, tab: 'materi' }
               : { view: 'beranda' }
           }
           variant="link"
@@ -577,7 +577,7 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({
     return (
       <div className="max-w-3xl mx-auto px-4 sm:px-6 py-6 space-y-5 overflow-x-hidden">
         <BackButton
-          fallback={{ view: 'course', courseId: course.id, tab: 'jadwal' }}
+          fallback={{ view: 'course', courseId: course.id, tab: 'materi' }}
           variant="link"
         />
         <section className="bg-[var(--bg-surface)] border border-[var(--semantic-danger)]/35 rounded-2xl p-6 sm:p-8 space-y-4">
@@ -630,7 +630,7 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({
         onOpenLesson={(lessonId) =>
           navigate({ view: 'lesson', courseId: course.id, lessonId })
         }
-        onBackToSchedule={() => goBack({ view: 'course', courseId: course.id, tab: 'jadwal' })}
+        onBackToSchedule={() => goBack({ view: 'course', courseId: course.id, tab: 'materi' })}
         onGoToMaterials={() => navigate({ view: 'course', courseId: course.id, tab: 'materi' })}
       />
     );
@@ -647,7 +647,7 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({
     return (
       <div className="max-w-3xl mx-auto px-4 sm:px-6 py-6 space-y-5 overflow-x-hidden">
         <BackButton
-          fallback={{ view: 'course', courseId: course.id, tab: 'jadwal' }}
+          fallback={{ view: 'course', courseId: course.id, tab: 'materi' }}
           variant="link"
         />
 
@@ -1133,7 +1133,7 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({
       <LiveFocusHeader
         leading={
           <BackButton
-            fallback={{ view: 'course', courseId: course.id, tab: 'jadwal' }}
+            fallback={{ view: 'course', courseId: course.id, tab: 'materi' }}
             variant="icon"
           />
         }

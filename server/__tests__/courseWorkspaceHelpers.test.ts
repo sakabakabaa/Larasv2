@@ -4,6 +4,7 @@ import {
   buildCourseActionStrip,
   getDefaultExpandedWeeks,
   groupLessonsByWeek,
+  groupLiveSessionsByWeek,
   resolveCoursePrimaryAction,
 } from '../../src/shared/courseWorkspaceHelpers.ts';
 import type {
@@ -276,3 +277,66 @@ test('buildCourseActionStrip surfaces live/due/announcement items and hides comp
   assert.equal(dosenStrip.dueHighlight?.assignment.id, 'a-1');
   assert.equal(dosenStrip.dueHighlight?.ungradedCount, 1);
 });
+
+test('groupLiveSessionsByWeek partitions sessions by matching weekly group and sorts chronologically', () => {
+  const groups = groupLessonsByWeek(
+    [makeLesson({ id: 'l-1', week: 1 }), makeLesson({ id: 'l-2', week: 2 })],
+    [makeSection({ id: 's-4', week: 4 })]
+  );
+
+  const sWeek2Late = makeLiveSession({
+    id: 'live-w2-b',
+    rpsWeek: 2,
+    scheduledDate: '2026-11-28',
+    startTime: '14:00',
+  });
+  const sWeek2Early = makeLiveSession({
+    id: 'live-w2-a',
+    rpsWeek: 2,
+    scheduledDate: '2026-11-27',
+    startTime: '09:00',
+  });
+  const sWeek4 = makeLiveSession({
+    id: 'live-w4',
+    rpsWeek: 4,
+    scheduledDate: '2026-12-05',
+    startTime: '10:00',
+  });
+  const sUnlinkedNull = makeLiveSession({
+    id: 'live-unlinked-null',
+    rpsWeek: null,
+    scheduledDate: '2026-11-30',
+    startTime: '11:00',
+  });
+  const sUnlinkedMissingWeek = makeLiveSession({
+    id: 'live-unlinked-w9',
+    rpsWeek: 9,
+    scheduledDate: '2026-11-25',
+    startTime: '08:00',
+  });
+  const sUnlinkedUndef = makeLiveSession({
+    id: 'live-unlinked-undef',
+    scheduledDate: '2026-11-29',
+    startTime: '13:00',
+  });
+
+  const grouped = groupLiveSessionsByWeek(
+    [sWeek2Late, sUnlinkedNull, sWeek4, sWeek2Early, sUnlinkedMissingWeek, sUnlinkedUndef],
+    groups
+  );
+
+  assert.deepEqual(
+    (grouped.byWeek.get(2) ?? []).map((s) => s.id),
+    ['live-w2-a', 'live-w2-b']
+  );
+  assert.deepEqual(
+    (grouped.byWeek.get(4) ?? []).map((s) => s.id),
+    ['live-w4']
+  );
+  assert.equal(grouped.byWeek.has(1), false);
+  assert.deepEqual(
+    grouped.unlinked.map((s) => s.id),
+    ['live-unlinked-w9', 'live-unlinked-undef', 'live-unlinked-null']
+  );
+});
+

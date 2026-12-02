@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   BookOpen,
+  Calendar,
   CalendarClock,
   CheckCircle2,
   ChevronDown,
@@ -15,10 +16,9 @@ import {
   Plus,
   Presentation,
   Radio,
-  X,
 } from 'lucide-react';
 import { useLMS } from '../context/LMSContext';
-import { Course, CourseSection, Lesson, LessonType } from '../types/lms';
+import { Course, CourseSection, LessonType } from '../types/lms';
 import { useI18n } from '../i18n';
 import { AnimatedAccordion } from './motion';
 import { DESKTOP_ONLY_MIN_WIDTH } from './workspace/DesktopOnlyGate';
@@ -27,11 +27,15 @@ import {
   buildCourseActionStrip,
   getDefaultExpandedWeeks,
   groupLessonsByWeek,
+  groupLiveSessionsByWeek,
 } from '../shared/courseWorkspaceHelpers';
 import { formatJakartaDateShort, formatJakartaTime24 } from '../shared/liveClassHelpers';
 import { CourseAnnouncementsModal } from './course/CourseAnnouncementsModal';
 import { LessonPlanModal } from './course/LessonPlanModal';
-import { Select } from './ui/controls';
+import { ScheduleLiveClassForm } from './course/ScheduleLiveClassForm';
+import { LiveSessionRow } from './course/LiveSessionRow';
+import { useCourseSections } from './course/useCourseSections';
+import { useStudentClasses } from './course/useStudentClasses';
 
 interface CourseOverviewTabProps {
   course: Course;
@@ -58,6 +62,15 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
   } = useLMS();
   const { t, locale } = useI18n();
   const displayLocale: 'id' | 'en' = locale === 'en' ? 'en' : 'id';
+  const { sections: classSections } = useCourseSections(course.id, role === 'dosen');
+  const studentClasses = useStudentClasses(course.id, role === 'dosen');
+  const [scheduleLiveOpen, setScheduleLiveOpen] = useState(false);
+  const [now, setNow] = useState(() => new Date());
+
+  useEffect(() => {
+    const id = window.setInterval(() => setNow(new Date()), 30_000);
+    return () => window.clearInterval(id);
+  }, []);
 
   const courseLessons = useMemo(
     () =>
@@ -92,6 +105,11 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
     [courseLessons, course.sections]
   );
 
+  const groupedLiveSessions = useMemo(
+    () => groupLiveSessionsByWeek(courseLiveSessions, weeklyGroups),
+    [courseLiveSessions, weeklyGroups]
+  );
+
   const actionStrip = useMemo(
     () =>
       buildCourseActionStrip({
@@ -101,6 +119,7 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
         submissions: courseSubmissions,
         currentStudentId: currentStudent.id,
         announcements: courseAnnouncements,
+        now,
         locale: displayLocale,
       }),
     [
@@ -110,6 +129,7 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
       courseSubmissions,
       currentStudent.id,
       courseAnnouncements,
+      now,
       displayLocale,
     ]
   );
@@ -123,9 +143,10 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
     title: string;
   } | null>(null);
 
-  // Reset default expanded week when switching courses
+  // Reset default expanded week and inline schedule form when switching courses
   useEffect(() => {
     setExpandedWeeks(new Set(getDefaultExpandedWeeks(weeklyGroups)));
+    setScheduleLiveOpen(false);
   }, [course.id]);
 
   const nextDefaultWeek = useMemo(() => {
@@ -278,15 +299,11 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
                   <button
                     type="button"
                     onClick={() => {
-                      if (actionStrip.liveHighlight?.isLiveNow) {
-                        navigate({
-                          view: 'live_class',
-                          courseId: course.id,
-                          sessionId: actionStrip.liveHighlight.session.id,
-                        });
-                      } else {
-                        navigate({ view: 'course', courseId: course.id, tab: 'jadwal' });
-                      }
+                      navigate({
+                        view: 'live_class',
+                        courseId: course.id,
+                        sessionId: actionStrip.liveHighlight!.session.id,
+                      });
                     }}
                     className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
                       actionStrip.liveHighlight.isLiveNow
@@ -298,7 +315,9 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
                       ? role === 'dosen'
                         ? t('courseWs.stripMonitorLive')
                         : t('courseWs.stripOpenLive')
-                      : t('courseWs.stripViewSchedule')}
+                      : role === 'dosen'
+                      ? t('courseWs.stripMonitorLive')
+                      : t('courseLive.openPreview')}
                   </button>
                 </div>
               )}
@@ -427,7 +446,15 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
             )}
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => navigate({ view: 'jadwal', courseId: course.id })}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-ink-2)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] transition-colors whitespace-nowrap"
+            >
+              <Calendar className="w-3.5 h-3.5" />
+              <span>{t('courseOv.openCalendar')}</span>
+            </button>
             {role === 'dosen' ? (
               <>
                 <button
@@ -440,6 +467,14 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
                 >
                   <Megaphone className="w-3.5 h-3.5" />
                   <span className="hidden sm:inline">{t('courseWs.announcementsBtn')}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setScheduleLiveOpen((v) => !v)}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-ink-2)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] transition-colors whitespace-nowrap"
+                >
+                  <Radio className="w-3.5 h-3.5" />
+                  <span>{t('courseLive.schedule')}</span>
                 </button>
                 <button
                   type="button"
@@ -465,6 +500,13 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
           </div>
         </div>
 
+        <ScheduleLiveClassForm
+          course={course}
+          open={scheduleLiveOpen}
+          onClose={() => setScheduleLiveOpen(false)}
+          classSections={classSections}
+        />
+
         {/* 3. Scannable Weekly Module Rows */}
         {weeklyGroups.length === 0 ? (
           <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-10 text-center space-y-3">
@@ -484,6 +526,7 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
           <div className="space-y-2">
             {weeklyGroups.map((group) => {
               const isOpen = expandedWeeks.has(group.week);
+              const weekLiveSessions = groupedLiveSessions.byWeek.get(group.week) ?? [];
               const progressPct =
                 group.totalCount > 0
                   ? Math.round((group.completedCount / group.totalCount) * 100)
@@ -543,6 +586,12 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
                     </div>
 
                     <div className="flex items-center gap-3 shrink-0">
+                      {weekLiveSessions.length > 0 && (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-mono-tabular font-semibold bg-[var(--brand-tint)] text-[var(--brand-text)]">
+                          <Radio className="w-3 h-3" aria-hidden="true" />
+                          {weekLiveSessions.length}
+                        </span>
+                      )}
                       {role === 'mahasiswa' && group.totalCount > 0 ? (
                         <div className="flex items-center gap-2">
                           <span className="hidden sm:block w-14 h-1.5 rounded-full bg-[var(--bg-surface-3)] overflow-hidden">
@@ -561,7 +610,7 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
                         </div>
                       ) : (
                         <span className="font-mono-tabular text-xs text-[var(--text-ink-3)]">
-                          {t('courseWs.weekLessonsCount', { count: group.totalCount })}
+                          {t('courseWs.weekLessonsCount', { count: group.totalCount + weekLiveSessions.length })}
                         </span>
                       )}
 
@@ -607,10 +656,10 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
                     </div>
                   </div>
 
-                  {/* Week Lessons List */}
+                  {/* Week Lessons & Live Sessions List */}
                   <AnimatedAccordion open={isOpen}>
                     <div className="border-t border-[var(--border-subtle)] divide-y divide-[var(--border-subtle)]">
-                      {group.lessons.length === 0 ? (
+                      {group.lessons.length === 0 && weekLiveSessions.length === 0 ? (
                         <div className="px-4 py-3 flex items-center justify-between gap-3 text-xs text-[var(--text-ink-3)]">
                           <span>{group.section?.learningActivity || t('courseWs.weekEmpty')}</span>
                           {role === 'dosen' && (
@@ -624,7 +673,8 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
                           )}
                         </div>
                       ) : (
-                        group.lessons.map((lesson) => {
+                        <>
+                          {group.lessons.map((lesson) => {
                           const meta = lessonTypeMeta(lesson.type);
                           const isCurrent =
                             role === 'mahasiswa' &&
@@ -729,13 +779,55 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
                               </div>
                             </div>
                           );
-                        })
+                          })}
+                          {weekLiveSessions.map((session) => (
+                            <LiveSessionRow
+                              key={session.id}
+                              course={course}
+                              session={session}
+                              allCourseSessions={courseLiveSessions}
+                              now={now}
+                              classSections={classSections}
+                              studentClasses={studentClasses}
+                            />
+                          ))}
+                        </>
                       )}
                     </div>
                   </AnimatedAccordion>
                 </div>
               );
             })}
+          </div>
+        )}
+
+        {groupedLiveSessions.unlinked.length > 0 && (
+          <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] overflow-hidden">
+            <div className="px-4 py-3 flex items-center justify-between gap-3 bg-[var(--bg-canvas)]/50">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <Radio className="w-4 h-4 text-[var(--brand-text)] shrink-0" aria-hidden="true" />
+                <h3 className="text-sm font-semibold text-[var(--text-ink)] truncate">
+                  {t('courseOv.otherLiveSessions')}
+                </h3>
+              </div>
+              <span className="font-mono-tabular text-xs text-[var(--text-ink-3)] shrink-0">
+                {groupedLiveSessions.unlinked.length}
+              </span>
+            </div>
+            <div className="border-t border-[var(--border-subtle)] divide-y divide-[var(--border-subtle)]">
+              {groupedLiveSessions.unlinked.map((session) => (
+                <LiveSessionRow
+                  key={session.id}
+                  course={course}
+                  session={session}
+                  allCourseSessions={courseLiveSessions}
+                  now={now}
+                  classSections={classSections}
+                  studentClasses={studentClasses}
+                  showRpsWeekBadge
+                />
+              ))}
+            </div>
           </div>
         )}
       </section>

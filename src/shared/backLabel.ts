@@ -24,7 +24,6 @@ export type BackLabelTranslateFn = (
 const COURSE_TAB_LABEL_KEY: Record<CourseTab, TranslationKey> = {
   materi: 'nav.courseTab.materi',
   tugas: 'nav.courseTab.tugas',
-  jadwal: 'nav.courseTab.jadwal',
   diskusi: 'nav.courseTab.diskusi',
   mahasiswa: 'nav.courseTab.mahasiswa',
   berkas: 'nav.courseTab.berkas',

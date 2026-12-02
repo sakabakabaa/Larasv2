@@ -109,6 +109,49 @@ export function groupLessonsByWeek(
   });
 }
 
+export interface GroupedCourseLiveSessions {
+  byWeek: Map<number, LiveClassSession[]>;
+  unlinked: LiveClassSession[];
+}
+
+/**
+ * Partition a course's live sessions into those matching an existing weekly module
+ * (via `session.rpsWeek`) and those not tied to any plan week (`unlinked`).
+ * Sessions within each bucket are ordered chronologically by scheduledDate and startTime.
+ */
+export function groupLiveSessionsByWeek(
+  liveSessions: LiveClassSession[],
+  weeklyGroups: ReadonlyArray<Pick<WeeklyModuleGroup, 'week'>>
+): GroupedCourseLiveSessions {
+  const knownWeeks = new Set(weeklyGroups.map((g) => g.week));
+  const byWeek = new Map<number, LiveClassSession[]>();
+  const unlinked: LiveClassSession[] = [];
+
+  const sorted = [...liveSessions].sort((a, b) => {
+    const aStart = parseScheduledStartJakarta(a.scheduledDate, a.startTime)?.getTime();
+    const bStart = parseScheduledStartJakarta(b.scheduledDate, b.startTime)?.getTime();
+    if (aStart !== undefined && bStart !== undefined && aStart !== bStart) {
+      return aStart - bStart;
+    }
+    return a.scheduledDate.localeCompare(b.scheduledDate) || a.startTime.localeCompare(b.startTime);
+  });
+
+  for (const session of sorted) {
+    if (typeof session.rpsWeek === 'number' && knownWeeks.has(session.rpsWeek)) {
+      const bucket = byWeek.get(session.rpsWeek);
+      if (bucket) {
+        bucket.push(session);
+      } else {
+        byWeek.set(session.rpsWeek, [session]);
+      }
+    } else {
+      unlinked.push(session);
+    }
+  }
+
+  return { byWeek, unlinked };
+}
+
 /**
  * Pick which weeks should start expanded: the week containing an explicitly opened lesson,
  * otherwise the current in-progress week, otherwise the first week with content.

@@ -1629,7 +1629,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
       ? { view: 'course', courseId, tab: 'materi' }
       : targetType === 'assignment'
       ? { view: 'course', courseId, tab: 'tugas' }
-      : { view: 'course', courseId, tab: 'jadwal' };
+      : { view: 'course', courseId, tab: 'materi' };
 
   if (role !== 'dosen') {
     return (

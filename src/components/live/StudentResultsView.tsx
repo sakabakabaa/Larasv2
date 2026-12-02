@@ -150,7 +150,7 @@ export const StudentResultsView: React.FC<StudentResultsViewProps> = ({
       {/* Slim top header (not sticky) */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <BackButton
-          fallback={{ view: 'course', courseId: course.id, tab: 'jadwal' }}
+          fallback={{ view: 'course', courseId: course.id, tab: 'materi' }}
           variant="link"
         />
         <span className="text-xs font-mono-tabular text-[var(--text-ink-3)]">

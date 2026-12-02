@@ -13,7 +13,6 @@ interface Crumb {
 const COURSE_TAB_LABELS: Record<CourseTab, TKey> = {
   materi: 'nav.courseTab.materi',
   tugas: 'nav.courseTab.tugas',
-  jadwal: 'nav.courseTab.jadwal',
   diskusi: 'nav.courseTab.diskusi',
   mahasiswa: 'nav.courseTab.mahasiswa',
   berkas: 'nav.courseTab.berkas',
@@ -292,9 +291,9 @@ export const BreadcrumbBar: React.FC = () => {
           });
         }
         list.push({
-          label: t('nav.item.jadwal'),
+          label: t('nav.courseTab.materi'),
           onClick: () =>
-            navigate({ view: 'course', courseId: route.courseId, tab: 'jadwal' }),
+            navigate({ view: 'course', courseId: route.courseId, tab: 'materi' }),
         });
         list.push({ label: session?.title ?? t('breadcrumb.liveClass') });
         break;
@@ -362,9 +361,9 @@ export const BreadcrumbBar: React.FC = () => {
         } else {
           const session = liveSessions.find((s) => s.id === resolvedId);
           list.push({
-            label: t('nav.item.jadwal'),
+            label: t('nav.courseTab.materi'),
             onClick: () =>
-              navigate({ view: 'course', courseId: route.courseId, tab: 'jadwal' }),
+              navigate({ view: 'course', courseId: route.courseId, tab: 'materi' }),
           });
           if (session) {
             list.push({

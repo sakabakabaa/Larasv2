@@ -5,7 +5,6 @@ export type NavUserRole = 'admin' | 'dosen' | 'mahasiswa';
 export type CourseTab =
   | 'materi'
   | 'tugas'
-  | 'jadwal'
   | 'diskusi'
   | 'mahasiswa'
   | 'berkas'
@@ -14,6 +13,8 @@ export type CourseTab =
 
 export type LegacyCourseTab =
   | CourseTab
+  | 'jadwal'
+  | 'calendar'
   | 'ringkasan'
   | 'overview'
   | 'live'
@@ -188,7 +189,8 @@ export interface RouteResolution {
 export const COURSE_TAB_REDIRECT_MAP: Record<LegacyCourseTab, CourseTab> = {
   materi: 'materi',
   tugas: 'tugas',
-  jadwal: 'jadwal',
+  jadwal: 'materi',
+  calendar: 'materi',
   diskusi: 'diskusi',
   mahasiswa: 'mahasiswa',
   berkas: 'berkas',
@@ -197,7 +199,7 @@ export const COURSE_TAB_REDIRECT_MAP: Record<LegacyCourseTab, CourseTab> = {
   ringkasan: 'materi',
   aktivitas: 'audit',
   overview: 'materi',
-  live: 'jadwal',
+  live: 'materi',
   roster: 'mahasiswa',
   files: 'berkas',
   grades: 'nilai',
@@ -464,7 +466,6 @@ export function getCourseTabs(role: NavUserRole): CourseTabSpec[] {
   const tabs: CourseTabSpec[] = [
     { id: 'materi', label: 'Materi', labelKey: 'nav.courseTab.materi' },
     { id: 'tugas', label: 'Tugas', labelKey: 'nav.courseTab.tugas' },
-    { id: 'jadwal', label: 'Jadwal', labelKey: 'nav.courseTab.jadwal' },
     { id: 'diskusi', label: 'Diskusi', labelKey: 'nav.courseTab.diskusi' },
   ];
   if (role === 'dosen') {
@@ -580,7 +581,7 @@ export function resolveRouteRedirect(
       }
       if (input.courseId) {
         return {
-          route: { view: 'course', courseId: input.courseId, tab: 'jadwal' },
+          route: { view: 'course', courseId: input.courseId, tab: 'materi' },
           openAssistantPanel: false,
           redirectedFrom: 'calendar',
         };
@@ -931,7 +932,7 @@ export function resolvePathDeepLink(
   }
   if (head === 'jadwal') {
     if (second) {
-      return resolveRouteRedirect({ view: 'course', courseId: second, tab: 'jadwal' }, role);
+      return resolveRouteRedirect({ view: 'course', courseId: second, tab: 'materi' }, role);
     }
     const courseId = params.get('courseId') ?? undefined;
     return resolveRouteRedirect(courseId ? { view: 'jadwal', courseId } : { view: 'jadwal' }, role);

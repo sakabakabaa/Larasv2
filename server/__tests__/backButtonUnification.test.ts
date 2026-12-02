@@ -45,7 +45,6 @@ const REQUIRED_BACK_BUTTON_IMPORTERS = [
  */
 const ALLOWED_LEFT_ICON_FILES: Record<string, string> = {
   'src/components/HomeDashboard.tsx': 'Calendar previous-month navigation chevron',
-  'src/components/CourseLiveTab.tsx': 'Weekly schedule stepper previous-week chevron',
   'src/components/CalendarView.tsx': 'Calendar previous-period navigation chevron',
   'src/components/calendar/CalendarMiniMonth.tsx': 'Mini-month calendar previous-month chevron',
   'src/components/CourseFilesView.tsx': 'Finder internal folder history back/forward chevron',
@@ -209,7 +208,7 @@ test('describeRouteForBack and i18n common.back / common.backTo produce accurate
       getCourseById,
       tId
     ),
-    'DAF 101 · Jadwal'
+    'DAF 101 · Materi'
   );
   assert.equal(
     describeRouteForBack(
@@ -217,7 +216,7 @@ test('describeRouteForBack and i18n common.back / common.backTo produce accurate
       getCourseById,
       tEn
     ),
-    'DAF 101 · Schedule'
+    'DAF 101 · Materials'
   );
   assert.equal(
     describeRouteForBack(
