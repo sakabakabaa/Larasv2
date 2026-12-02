@@ -1,7 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import {
   ClipboardCheck,
-  Image as ImageIcon,
   Play,
   Plus,
   Radio,
@@ -18,8 +17,12 @@ import { CourseFilesView } from './CourseFilesView';
 import { CourseQATab } from './CourseQATab';
 import { CourseAuditTab } from './CourseAuditTab';
 import { CourseAiLimitsModal } from './course/CourseAiLimitsModal';
-import { CourseThumbnailModal } from './course/CourseThumbnailModal';
-import { ErrorState, ForbiddenState, LoadingSkeleton, NotFoundState } from './states';
+import {
+  CourseWorkspaceSkeleton,
+  ErrorState,
+  ForbiddenState,
+  NotFoundState,
+} from './states';
 import { useI18n } from '../i18n';
 import { SlidingTabIndicator } from './motion';
 import { BackButton } from './ui/BackButton';
@@ -59,7 +62,6 @@ export const CourseWorkspace: React.FC<CourseWorkspaceProps> = ({
   const displayLocale: 'id' | 'en' = locale === 'en' ? 'en' : 'id';
 
   const [aiLimitsOpen, setAiLimitsOpen] = useState(false);
-  const [thumbnailOpen, setThumbnailOpen] = useState(false);
   const [addLessonSignal, setAddLessonSignal] = useState(0);
 
   const course = getCourseById(courseId);
@@ -107,9 +109,11 @@ export const CourseWorkspace: React.FC<CourseWorkspaceProps> = ({
 
   if (workspaceLoading && !course) {
     return (
-      <div className="max-w-6xl mx-auto px-5 sm:px-8 pt-5 pb-12">
-        <LoadingSkeleton variant="detail" label={t('courseWs.loading')} />
-      </div>
+      <CourseWorkspaceSkeleton
+        tab={activeTab}
+        role={role}
+        label={t('courseWs.loading')}
+      />
     );
   }
 
@@ -285,14 +289,6 @@ export const CourseWorkspace: React.FC<CourseWorkspaceProps> = ({
               </button>
               <button
                 type="button"
-                onClick={() => setThumbnailOpen(true)}
-                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:bg-[var(--bg-surface-2)] text-[var(--text-ink-2)] hover:text-[var(--text-ink)] transition-colors whitespace-nowrap"
-              >
-                <ImageIcon className="w-3.5 h-3.5" />
-                <span>{t('courseThumbnail.button')}</span>
-              </button>
-              <button
-                type="button"
                 onClick={() => setAiLimitsOpen(true)}
                 className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:bg-[var(--bg-surface-2)] text-[var(--text-ink-2)] hover:text-[var(--text-ink)] transition-colors whitespace-nowrap"
               >
@@ -411,18 +407,11 @@ export const CourseWorkspace: React.FC<CourseWorkspaceProps> = ({
       </div>
 
       {role === 'dosen' && (
-        <>
-          <CourseAiLimitsModal
-            course={course}
-            open={aiLimitsOpen}
-            onClose={() => setAiLimitsOpen(false)}
-          />
-          <CourseThumbnailModal
-            course={course}
-            open={thumbnailOpen}
-            onClose={() => setThumbnailOpen(false)}
-          />
-        </>
+        <CourseAiLimitsModal
+          course={course}
+          open={aiLimitsOpen}
+          onClose={() => setAiLimitsOpen(false)}
+        />
       )}
     </div>
   );

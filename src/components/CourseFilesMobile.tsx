@@ -37,7 +37,7 @@ import {
 } from '../types/lms';
 import { FILE_KIND_DETAIL_LABEL_KEYS, FINDER_TAGS, getTagMeta, MacFileIcon, MacFolderIcon } from './FinderIcons';
 import { useT, type TKey } from '../i18n';
-import { EmptyState, ErrorState, LoadingSkeleton } from './states';
+import { EmptyState, ErrorState, FilesWorkspaceSkeleton } from './states';
 import { DRAWER_SPRING, FAST_TRANSITION } from './motion';
 import { Select } from './ui/controls';
 
@@ -556,7 +556,7 @@ export const CourseFilesMobile: React.FC<CourseFilesMobileProps> = ({
         <div className="mb-3">
           <h1 className="text-lg font-bold text-[var(--text-ink)]">{t('files.title')}</h1>
         </div>
-        <LoadingSkeleton variant="list" count={5} label={t('files.loading')} />
+        <FilesWorkspaceSkeleton mobile embedded label={t('files.loading')} />
       </div>
     );
   }

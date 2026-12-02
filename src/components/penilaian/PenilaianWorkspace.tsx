@@ -28,6 +28,7 @@ import { useLMS } from '../../context/LMSContext';
 import { getApi } from '../../data/api';
 import { getActiveMockMode } from '../../data/api/config';
 import { useI18n, useT } from '../../i18n';
+import { PenilaianSpreadsheetSkeleton } from '../states';
 import {
   buildCourseGradebook,
   type ResolvedGradebookColumn,
@@ -327,9 +328,18 @@ export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
   // Build gradebook ledger + class scoping
   const fullLedger = useMemo(() => {
     if (!activeCourse || rosterLoading) return null;
+    const studentsWithSections =
+      studentClasses.size > 0
+        ? courseStudents.map((s) => {
+            const found = studentClasses.get(s.id);
+            return found
+              ? { ...s, sectionId: found.sectionId, sectionName: found.sectionName }
+              : s;
+          })
+        : courseStudents;
     const raw = buildCourseGradebook({
       course: activeCourse,
-      students: courseStudents,
+      students: studentsWithSections,
       assignments,
       submissions,
       liveSessions,
@@ -1575,15 +1585,7 @@ export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
 
       {/* TAB BODY */}
       {showSkeleton ? (
-        <div
-          aria-busy="true"
-          className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 space-y-3 animate-pulse"
-        >
-          <div className="h-9 rounded-lg bg-[var(--bg-surface-2)]" />
-          {[0, 1, 2, 3, 4, 5].map((i) => (
-            <div key={i} className="h-10 rounded-lg bg-[var(--bg-surface-2)]/70" />
-          ))}
-        </div>
+        <PenilaianSpreadsheetSkeleton label={t('states.loading.penilaian')} />
       ) : !scopedLedger ? null : activeTab === 'nilai' ? (
         scopedLedger.rows.length === 0 ? (
           <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-10 text-center space-y-2.5">

@@ -96,7 +96,12 @@ export const GradebookStudentView: React.FC<GradebookStudentViewProps> = ({
 
   const row = ledger.rows[0];
   const resolvedStudentId = studentId ?? row?.student.id ?? '';
-  const publishedGroups = ledger.groups.filter((g) => g.columns.length > 0);
+  const publishedGroups = ledger.groups
+    .map((g) => ({
+      ...g,
+      columns: g.columns.filter((col) => !row?.cellsByColumnId[col.id]?.notApplicable),
+    }))
+    .filter((g) => g.columns.length > 0);
 
   const assignmentById = useMemo(
     () => new Map(assignments.map((a) => [a.id, a])),

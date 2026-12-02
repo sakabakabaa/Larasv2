@@ -44,7 +44,12 @@ import {
   writeAssignmentDraft,
 } from '../utils/assignmentDraft';
 import { VisualBlocksRenderer, type QuestionBlockMeta } from './VisualBlocksRenderer';
-import { ForbiddenState, SaveStatus, type SaveStatusKind } from './states';
+import {
+  AssignmentDetailSkeleton,
+  ForbiddenState,
+  SaveStatus,
+  type SaveStatusKind,
+} from './states';
 import { AnimatedAccordion, AnimatedProgressBar, MilestoneCheckBurst, SlidingTabIndicator } from './motion';
 import { BackButton } from './ui/BackButton';
 import { BatchPreGradeModal } from './grading/BatchPreGradeModal';
@@ -94,6 +99,7 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
     markNotificationTargetSeen,
     navigate,
     goBack,
+    workspaceLoading,
   } = useLMS();
   const t = useT();
 
@@ -329,6 +335,15 @@ export const AssignmentDetailView: React.FC<AssignmentDetailViewProps> = ({
       <div className="max-w-3xl mx-auto px-5 sm:px-8 pt-6">
         <ForbiddenState onBack={() => goBack({ view: 'beranda' })} />
       </div>
+    );
+  }
+
+  if (workspaceLoading && (!course || !assignment)) {
+    return (
+      <AssignmentDetailSkeleton
+        tab={activeTab}
+        label={t('states.loading.assignment')}
+      />
     );
   }
 

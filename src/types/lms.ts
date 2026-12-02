@@ -329,6 +329,8 @@ export interface LiveClassSession {
   resultsReleasedAt?: string | null;
   /** Lecturer/admin payloads only. null/absent = whole course. */
   sectionId?: string | null;
+  /** Distinct non-null class sectionIds that participated in this session (attempt, score, or present/late attendance). */
+  activeSectionIds?: string[];
   elements: ActivityElement[];
   activities?: ActivityMeta[];
   versions: ActivityVersion[];
@@ -374,6 +376,8 @@ export interface Assignment {
   versions?: ActivityVersion[];
   updatedAt?: string;
   rubricHash?: string;
+  /** Optional class scope. null/absent = whole course. */
+  sectionId?: string | null;
 }
 
 export type SubmissionStatus = 'not_started' | 'missing' | 'submitted' | 'graded';

@@ -4,7 +4,7 @@ import { generateRequestId, getApi } from '../data/api';
 import { useLMS } from '../context/LMSContext';
 import { useI18n } from '../i18n';
 import { LessonReader } from './activities/LessonReader';
-import { NotFoundState } from './states';
+import { LessonPageSkeleton, NotFoundState } from './states';
 import { BackButton } from './ui/BackButton';
 
 interface LessonViewProps {
@@ -17,12 +17,26 @@ interface LessonViewProps {
  * `LessonReader`, which the Builder preview shares.
  */
 export const LessonView: React.FC<LessonViewProps> = ({ courseId, lessonId }) => {
-  const { role, authUser, currentStudent, lessons, getCourseById, toggleLessonComplete, refreshWorkspace, pushToast, navigate } =
-    useLMS();
+  const {
+    role,
+    authUser,
+    currentStudent,
+    lessons,
+    workspaceLoading,
+    getCourseById,
+    toggleLessonComplete,
+    refreshWorkspace,
+    pushToast,
+    navigate,
+  } = useLMS();
   const { t } = useI18n();
 
   const course = getCourseById(courseId);
   const lesson = lessons.find((l) => l.id === lessonId && l.courseId === courseId);
+
+  if (workspaceLoading && (!course || !lesson)) {
+    return <LessonPageSkeleton label={t('states.loading.lesson')} />;
+  }
 
   if (!course || !lesson) {
     return (

@@ -619,7 +619,7 @@ export const CourseRosterTab: React.FC<{
 
           {rosterLoading && enrolledStudents.length === 0 ? (
             <div className="p-4">
-              <LoadingSkeleton variant="list" count={4} label={t('courseRoster.loadingList')} />
+              <LoadingSkeleton variant="table" count={5} label={t('courseRoster.loadingList')} />
             </div>
           ) : rosterError && enrolledStudents.length === 0 ? (
             <div className="p-4">

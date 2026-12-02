@@ -44,7 +44,7 @@ import {
   EmptyState,
   ErrorState,
   ForbiddenState,
-  LoadingSkeleton,
+  HomeDashboardSkeleton,
   NotFoundState,
 } from './states';
 import {
@@ -53,7 +53,7 @@ import {
   SlidingTabIndicator,
   StaggerItem,
 } from './motion';
-import { CourseCoverImage } from './course/CourseCoverImage';
+import { DotMatrixCourseTile } from './courses/DotMatrixCodeGraphic';
 
 // Animated route art; the SVG carries its own prefers-reduced-motion handling.
 const heroRouteSrc = '/brand/hero-rute-animated.svg';
@@ -986,9 +986,10 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = () => {
 
   if (workspaceLoading && courses.length === 0) {
     return (
-      <div className="max-w-6xl mx-auto px-5 sm:px-8 pt-5 pb-12">
-        <LoadingSkeleton variant="dashboard" label={t('homeDash.loading')} />
-      </div>
+      <HomeDashboardSkeleton
+        variant={role === 'dosen' ? 'lecturer' : 'student'}
+        label={t('homeDash.loading')}
+      />
     );
   }
 
@@ -2180,15 +2181,10 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = () => {
                   }
                   className="group bg-[var(--bg-surface)] rounded-[24px] p-3.5 h-[244px] shadow-[0_12px_32px_rgba(15,23,42,0.06)] hover:shadow-[0_16px_38px_rgba(15,23,42,0.1)] hover:-translate-y-0.5 transition-all text-left flex flex-col justify-between"
                 >
-                  <div className="relative h-40 w-full rounded-[18px] overflow-hidden bg-[var(--bg-surface-3)]">
-                    <CourseCoverImage
-                      src={course.coverImage}
-                      alt={course.title}
-                      code={course.code}
-                      accentColor={course.accentColor}
-                      className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
-                    />
-                  </div>
+                  <DotMatrixCourseTile
+                    code={course.code}
+                    className="h-40 w-full rounded-[18px]"
+                  />
                   <div className="mt-3.5 px-1.5 pb-1 flex items-center justify-between gap-3">
                     <div className="min-w-0">
                       <h3 className="text-sm font-bold text-[var(--text-ink)] tracking-tight truncate group-hover:text-[var(--brand-text)] transition-colors">

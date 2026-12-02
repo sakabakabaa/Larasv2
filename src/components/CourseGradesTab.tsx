@@ -27,6 +27,7 @@ export const CourseGradesTab: React.FC<{ course: Course }> = ({ course }) => {
     gradebookEntries,
     students,
     currentStudent,
+    studentSectionsByCourse,
     releaseHistory,
     markNotificationTargetSeen,
     navigate,
@@ -45,9 +46,16 @@ export const CourseGradesTab: React.FC<{ course: Course }> = ({ course }) => {
 
   const studentLedger = useMemo(() => {
     if (role !== 'mahasiswa') return null;
-    const studentList = students.some((s) => s.id === currentStudent.id)
+    const sectionMap = studentSectionsByCourse[course.id] ?? {};
+    const baseList = students.some((s) => s.id === currentStudent.id)
       ? students
       : [currentStudent];
+    const studentList = baseList.map((s) => {
+      const assigned = sectionMap[s.id];
+      return assigned
+        ? { ...s, sectionId: assigned.sectionId, sectionName: assigned.sectionName }
+        : s;
+    });
     return buildCourseGradebook({
       course,
       students: studentList,
@@ -65,6 +73,7 @@ export const CourseGradesTab: React.FC<{ course: Course }> = ({ course }) => {
     course,
     students,
     currentStudent,
+    studentSectionsByCourse,
     assignments,
     submissions,
     liveSessions,

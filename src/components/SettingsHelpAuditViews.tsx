@@ -1125,7 +1125,7 @@ export const AuditLogsView: React.FC = () => {
       <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl overflow-hidden">
         {loading ? (
           <div className="p-4">
-            <LoadingSkeleton variant="list" count={5} label={t('audit.loading')} />
+            <LoadingSkeleton variant="table" count={6} label={t('audit.loading')} />
           </div>
         ) : loadError && logs.length === 0 ? (
           <div className="p-4">

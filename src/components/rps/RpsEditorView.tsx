@@ -5,7 +5,7 @@ import { useLMS } from '../../context/LMSContext';
 import { useI18n } from '../../i18n';
 import { computePlanCoverage, validateRpsPlan, type RpsIssue } from '../../shared/rpsPlan';
 import { applyOutlineRows, type OutlineRow } from '../../shared/rpsPlanEdit';
-import { NotFoundState } from '../states';
+import { NotFoundState, RpsEditorSkeleton } from '../states';
 import { BackButton } from '../ui/BackButton';
 import {
   InspectorTabs,
@@ -45,9 +45,13 @@ interface RpsEditorViewProps {
 
 /** Dedicated RPS page for lecturers: outcomes, weekly plan and assessment on one screen. */
 export const RpsEditorView: React.FC<RpsEditorViewProps> = ({ courseId }) => {
-  const { getCourseById, navigate } = useLMS();
+  const { getCourseById, navigate, workspaceLoading } = useLMS();
   const { t } = useI18n();
   const course = getCourseById(courseId);
+
+  if (workspaceLoading && !course) {
+    return <RpsEditorSkeleton label={t('states.loading.rps')} />;
+  }
 
   if (!course) {
     return (

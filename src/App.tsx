@@ -91,10 +91,12 @@ import {
   GlobalUpgradeImpersonationDialog,
 } from './components/admin/ImpersonationDialogs';
 import {
+  AppShellSkeleton,
   ForbiddenState,
   OfflineBanner,
   SessionExpiredBanner,
 } from './components/states';
+import { resolveBootSkeletonSpec } from './shared/skeletonRouting';
 import {
   extractRevertTokenFromSearch,
   stripQueryParamFromUrl,
@@ -259,13 +261,17 @@ const AppShell: React.FC = () => {
   }
 
   if (authLoading) {
+    const bootSpec = resolveBootSkeletonSpec(
+      typeof window !== 'undefined' ? window.location.pathname : '/',
+      typeof window !== 'undefined' ? window.location.search : '',
+      route,
+      null
+    );
     return (
-      <div className="min-h-screen bg-[var(--bg-canvas)] flex items-center justify-center">
-        <div className="flex items-center gap-3 text-sm font-medium text-[var(--text-ink-2)]">
-          <span className="w-4 h-4 rounded-full border-2 border-[var(--brand-action)] border-t-transparent animate-spin" />
-          {t('app.loading')}
-        </div>
-      </div>
+      <AppShellSkeleton
+        spec={bootSpec}
+        desktopCollapsed={desktopSidebarCollapsed}
+      />
     );
   }
 

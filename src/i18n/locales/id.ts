@@ -49,6 +49,21 @@ export const id: Record<TranslationKey, string> = {
 
   // Shared state components (src/components/states/)
   'states.loading.default': 'Memuat konten...',
+  'states.loading.appShell': 'Memuat ruang kerja...',
+  'states.loading.auth': 'Memeriksa sesi Anda...',
+  'states.loading.calendar': 'Memuat jadwal...',
+  'states.loading.penilaian': 'Memuat buku nilai...',
+  'states.loading.assignment': 'Memuat tugas...',
+  'states.loading.lesson': 'Memuat materi...',
+  'states.loading.practice': 'Memuat ruang latihan...',
+  'states.loading.rps': 'Memuat editor RPS...',
+  'states.loading.analytics': 'Memuat analitik...',
+  'states.loading.notifications': 'Memuat pemberitahuan...',
+  'states.loading.settings': 'Memuat pengaturan...',
+  'states.loading.help': 'Memuat pusat bantuan...',
+  'states.loading.adminCalendar': 'Memuat kalender akademik...',
+  'states.loading.adminCourses': 'Memuat daftar mata kuliah...',
+  'states.loading.courseTab': 'Memuat bagian mata kuliah...',
 
   'states.forbidden.title': 'Akses tidak diizinkan',
   'states.forbidden.description':
@@ -4269,6 +4284,7 @@ export const id: Record<TranslationKey, string> = {
   'gradebook.cell.openNote': 'Lihat atau ubah catatan',
   'gradebook.cell.inspect': 'Ubah nilai, status & catatan',
   'gradebook.cell.overridden': 'Diubah manual di buku nilai',
+  'gradebook.cell.notHeldForClass': 'Tidak diadakan untuk kelas ini',
   'gradebook.modal.titleRequired': 'Nama kolom wajib diisi.',
   'gradebook.modal.maxPointsInvalid': 'Nilai maksimal harus berupa angka positif hingga 10.000.',
   'gradebook.modal.addColumnTitle': 'Tambah kolom nilai manual',

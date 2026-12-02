@@ -5,6 +5,7 @@ import { useLMS } from '../../context/LMSContext';
 import { useI18n } from '../../i18n';
 import type { CourseCatalogItem } from '../../types/lms';
 import { Select } from '../ui/controls';
+import { LoadingSkeleton } from '../states';
 
 export const CourseCatalogPanel: React.FC = () => {
   const { refreshWorkspace, pushToast } = useLMS();
@@ -89,7 +90,7 @@ export const CourseCatalogPanel: React.FC = () => {
       </div>
 
       {loading ? (
-        <p className="text-xs text-[var(--text-ink-3)] py-4">{t('selfEnroll.loading')}</p>
+        <LoadingSkeleton variant="card-grid" count={4} label={t('selfEnroll.loading')} />
       ) : courses.length === 0 ? (
         <p className="text-xs text-[var(--text-ink-3)] py-4">{t('selfEnroll.empty')}</p>
       ) : (

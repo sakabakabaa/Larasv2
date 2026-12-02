@@ -31,7 +31,7 @@ import { FILE_KIND_LABEL_KEYS, FINDER_TAGS, getTagMeta, MacFileIcon, MacFolderIc
 import { useT } from '../i18n';
 import { CourseFilesMobile, useIsDesktopLg } from './CourseFilesMobile';
 import { FolderSnapshotsModal } from './files/FolderSnapshotsModal';
-import { ForbiddenState } from './states';
+import { FilesWorkspaceSkeleton, ForbiddenState } from './states';
 import {
   AnimatedAccordion,
   AnimatedModal,
@@ -133,6 +133,7 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
     navigate,
     pushToast,
     refreshWorkspace,
+    workspaceLoading,
   } = useLMS();
 
   const t = useT();
@@ -1173,6 +1174,15 @@ export const CourseFilesView: React.FC<CourseFilesViewProps> = ({
       </div>
     </div>
   );
+
+  if (workspaceLoading && files.length === 0 && folders.length === 0) {
+    return (
+      <FilesWorkspaceSkeleton
+        embedded={embedded}
+        label={t('files.loading')}
+      />
+    );
+  }
 
   return (
     <div className={outerWrapperClass} ref={finderRootRef} tabIndex={-1} onKeyDown={handleKeyDown}>

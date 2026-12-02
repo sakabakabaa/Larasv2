@@ -28,7 +28,7 @@ import {
   adminUsersFilterReducer,
   getInitialsFromName,
 } from '../../shared/adminCrm';
-import { EmptyState, ErrorState, ForbiddenState, LoadingSkeleton } from '../states';
+import { AdminUsersSkeleton, EmptyState, ErrorState, ForbiddenState } from '../states';
 import { StartImpersonationDialog } from './ImpersonationDialogs';
 import { RosterManagerPanel } from './RosterManagerPanel';
 import { SlidingTabIndicator } from '../motion';
@@ -345,7 +345,7 @@ export const AdminUsersView: React.FC = () => {
           {/* Content */}
           {loading && users.length === 0 ? (
             <div className="p-4">
-              <LoadingSkeleton variant="list" count={6} label={t('adminUsers.loading')} />
+              <AdminUsersSkeleton embedded label={t('adminUsers.loading')} />
             </div>
           ) : error && users.length === 0 ? (
             <div className="p-4">

@@ -122,12 +122,12 @@ import {
 } from './workspace';
 import { ApiError, Result, api, generateRequestId, getActiveMockMode, unwrapResult } from '../data/api';
 import {
+  BuilderPageSkeleton,
   ConfirmDialog,
   ConflictDialog,
   ConflictField,
   ErrorState,
   ForbiddenState,
-  LoadingSkeleton,
   NotFoundState,
   OfflineBanner,
   SaveStatus,
@@ -1640,11 +1640,7 @@ export const ActivityBuilderView: React.FC<ActivityBuilderViewProps> = ({
   }
 
   if (workspaceLoading) {
-    return (
-      <div className="max-w-5xl mx-auto px-6 py-8">
-        <LoadingSkeleton variant="detail" label={t('builder.loading')} />
-      </div>
-    );
+    return <BuilderPageSkeleton label={t('builder.loading')} />;
   }
 
   if (workspaceError && !course) {

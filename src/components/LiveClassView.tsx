@@ -45,7 +45,7 @@ import {
   ConflictDialog,
   ConflictField,
   ForbiddenState,
-  LoadingSkeleton,
+  LiveClassPageSkeleton,
   SessionExpiredBanner,
 } from './states';
 import { useI18n } from '../i18n';
@@ -447,9 +447,10 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({
   // 1a. Memuat (skeleton)
   if (workspaceLoading && (!course || !session)) {
     return (
-      <div className="max-w-4xl mx-auto px-4 sm:px-6 py-6">
-        <LoadingSkeleton variant="detail" label={t('liveClass.loading')} />
-      </div>
+      <LiveClassPageSkeleton
+        isLecturer={role === 'dosen'}
+        label={t('liveClass.loading')}
+      />
     );
   }
 

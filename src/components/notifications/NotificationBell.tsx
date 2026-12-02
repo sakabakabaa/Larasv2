@@ -4,6 +4,7 @@ import { useLMS } from '../../context/LMSContext';
 import { useT } from '../../i18n';
 import type { GradeNotification } from '../../shared/notifications';
 import { CountBadgePop } from '../motion';
+import { LoadingSkeleton } from '../states';
 import { NotificationRow } from './NotificationRow';
 
 const POPOVER_LIMIT = 8;
@@ -201,16 +202,12 @@ export const NotificationBell: React.FC = () => {
             {/* List body */}
             <div className="flex-1 min-h-0 overflow-y-auto divide-y divide-[var(--border-subtle)]">
               {notificationsLoading && notifications.length === 0 ? (
-                <div className="p-4 space-y-3" aria-busy="true">
-                  {[0, 1, 2].map((idx) => (
-                    <div key={idx} className="flex items-start gap-3 animate-pulse">
-                      <div className="w-9 h-9 rounded-xl bg-[var(--bg-surface-2)] shrink-0" />
-                      <div className="flex-1 space-y-2 pt-1">
-                        <div className="h-3.5 w-4/5 rounded bg-[var(--bg-surface-2)]" />
-                        <div className="h-2.5 w-2/5 rounded bg-[var(--bg-surface-2)]" />
-                      </div>
-                    </div>
-                  ))}
+                <div className="p-4">
+                  <LoadingSkeleton
+                    variant="notifications"
+                    count={3}
+                    label={t('states.loading.notifications')}
+                  />
                 </div>
               ) : notificationsError ? (
                 <div className="p-6 text-center space-y-2.5">

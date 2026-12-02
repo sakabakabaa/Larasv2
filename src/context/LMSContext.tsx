@@ -2348,9 +2348,17 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         students.find((s) => s.id === studentId) ??
         (studentId === currentStudent.id ? currentStudent : undefined);
       if (course && targetStudent) {
+        const assignedSection = studentSectionsByCourse[courseId]?.[targetStudent.id];
+        const enrichedStudent = assignedSection
+          ? {
+              ...targetStudent,
+              sectionId: assignedSection.sectionId,
+              sectionName: assignedSection.sectionName,
+            }
+          : targetStudent;
         const ledger = buildCourseGradebook({
           course,
-          students: [targetStudent],
+          students: [enrichedStudent],
           assignments,
           submissions,
           liveSessions,
@@ -2381,6 +2389,7 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       courses,
       students,
       currentStudent,
+      studentSectionsByCourse,
       assignments,
       submissions,
       liveSessions,

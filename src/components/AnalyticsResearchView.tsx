@@ -3,7 +3,7 @@ import { BarChart3, Download, FlaskConical, TrendingUp } from 'lucide-react';
 import { useLMS } from '../context/LMSContext';
 import { api, unwrapResult } from '../data/api';
 import { downloadTextFile, getEffectiveScore } from '../utils/formatters';
-import { ForbiddenState } from './states';
+import { AnalyticsPageSkeleton, ForbiddenState } from './states';
 import { useT } from '../i18n';
 import { Select } from './ui/controls';
 
@@ -12,7 +12,17 @@ interface AnalyticsResearchViewProps {
 }
 
 export const AnalyticsResearchView: React.FC<AnalyticsResearchViewProps> = ({ initialTab }) => {
-  const { role, courses, assignments, submissions, students, liveSessions, navigate, pushToast } = useLMS();
+  const {
+    role,
+    courses,
+    assignments,
+    submissions,
+    students,
+    liveSessions,
+    workspaceLoading,
+    navigate,
+    pushToast,
+  } = useLMS();
   const t = useT();
   const [tab, setTab] = useState<'course' | 'personalization' | 'research'>(
     initialTab === 'riset' ? 'research' : 'course'
@@ -191,6 +201,10 @@ export const AnalyticsResearchView: React.FC<AnalyticsResearchViewProps> = ({ in
         <ForbiddenState onBack={() => navigate({ view: 'beranda' })} />
       </div>
     );
+  }
+
+  if (workspaceLoading && courses.length === 0) {
+    return <AnalyticsPageSkeleton label={t('states.loading.analytics')} />;
   }
 
   return (

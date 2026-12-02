@@ -199,20 +199,7 @@ export const GradebookLecturerGrid: React.FC<GradebookLecturerGridProps> = ({
     }
   }, [editing?.rowIdx, editing?.colIdx]);
 
-  // Filtered groups & flat columns
-  const visibleGroups = useMemo(() => {
-    if (componentFilter === 'ALL') {
-      return ledger.groups.filter((g) => g.columns.length > 0);
-    }
-    return ledger.groups.filter((g) => g.code === componentFilter && g.columns.length > 0);
-  }, [ledger.groups, componentFilter]);
-
-  const flatColumns = useMemo(
-    () => visibleGroups.flatMap((g) => g.columns),
-    [visibleGroups]
-  );
-
-  // Class view: filter by class, then search, then sort. Summary numbers follow the class.
+  // Class view: filter by class, then search, then sort. Summary numbers and visible columns follow the class.
   const hasSections = sections.length > 0;
   const sectionIds = useMemo(() => sections.map((sec) => sec.id), [sections]);
   const activeClass = effectiveSectionSelection(classFilter, sectionIds);
@@ -226,6 +213,19 @@ export const GradebookLecturerGrid: React.FC<GradebookLecturerGridProps> = ({
     [ledger, activeClass]
   );
   const showClassLabels = hasSections && activeClass === 'all';
+
+  // Filtered groups & flat columns (from scopedLedger so class filtering hides non-applicable columns)
+  const visibleGroups = useMemo(() => {
+    if (componentFilter === 'ALL') {
+      return scopedLedger.groups.filter((g) => g.columns.length > 0);
+    }
+    return scopedLedger.groups.filter((g) => g.code === componentFilter && g.columns.length > 0);
+  }, [scopedLedger.groups, componentFilter]);
+
+  const flatColumns = useMemo(
+    () => visibleGroups.flatMap((g) => g.columns),
+    [visibleGroups]
+  );
 
   const filteredRows = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -1400,8 +1400,11 @@ export const GradebookLecturerGrid: React.FC<GradebookLecturerGridProps> = ({
                       {/* Editable Score Cells */}
                       {flatColumns.map((col, colIdx) => {
                         const cell = row.cellsByColumnId[col.id];
+                        const isNotApplicable = Boolean(cell?.notApplicable);
                         const isEditingThis =
-                          editing?.rowIdx === rowIdx && editing?.colIdx === colIdx;
+                          !isNotApplicable &&
+                          editing?.rowIdx === rowIdx &&
+                          editing?.colIdx === colIdx;
                         const isFocused =
                           focusedPos?.rowIdx === rowIdx && focusedPos?.colIdx === colIdx;
                         const cellKey = `${col.id}:${row.student.id}`;
@@ -1430,15 +1433,16 @@ export const GradebookLecturerGrid: React.FC<GradebookLecturerGridProps> = ({
                               cellRefs.current[`${rowIdx}:${colIdx}`] = el;
                             }}
                             tabIndex={0}
+                            title={isNotApplicable ? t('gradebook.cell.notHeldForClass') : undefined}
                             onFocus={() => setFocusedPos({ rowIdx, colIdx })}
                             onKeyDown={(e) => handleCellKeyDown(e, rowIdx, colIdx)}
                             onClick={() => {
-                              if (!isEditingThis && !col.locked) {
+                              if (!isEditingThis && !col.locked && !isNotApplicable) {
                                 startEditingCell(rowIdx, colIdx);
                               }
                             }}
                             onDoubleClick={() => {
-                              if (cell) {
+                              if (cell && !isNotApplicable) {
                                 setEditing(null);
                                 setCellModalState({
                                   open: true,
@@ -1449,7 +1453,9 @@ export const GradebookLecturerGrid: React.FC<GradebookLecturerGridProps> = ({
                               }
                             }}
                             className={`border-r border-[var(--border-subtle)] px-2.5 py-1 font-mono tabular-nums text-right whitespace-nowrap outline-none relative transition-colors ${
-                              col.locked
+                              isNotApplicable
+                                ? 'bg-[var(--bg-surface-2)]/35 cursor-default'
+                                : col.locked
                                 ? 'bg-[var(--bg-surface-2)]/40 cursor-not-allowed'
                                 : 'cursor-text'
                             } ${
@@ -1498,6 +1504,15 @@ export const GradebookLecturerGrid: React.FC<GradebookLecturerGridProps> = ({
                                 aria-label={`${row.student.name} ${col.title}`}
                                 className="w-full h-7 px-1.5 text-right font-mono text-xs bg-[var(--bg-surface)] text-[var(--text-ink)] border border-[var(--brand-action)] rounded focus:outline-none"
                               />
+                            ) : isNotApplicable ? (
+                              <div className="flex items-center justify-end min-h-[26px]">
+                                <span
+                                  aria-label={t('gradebook.cell.notHeldForClass')}
+                                  className="text-[var(--text-ink-3)]/55 select-none"
+                                >
+                                  -
+                                </span>
+                              </div>
                             ) : (
                               <div className="flex items-center justify-between gap-1.5 min-h-[26px]">
                                 {/* Left micro-indicators (note / detail trigger) */}

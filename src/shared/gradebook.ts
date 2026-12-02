@@ -82,6 +82,10 @@ export interface ResolvedGradebookColumn {
   locked: boolean;
   includeInTotal: boolean;
   dueDate: string | null;
+  /** Explicit class scope from the source assignment or live session, or null for whole-course. */
+  sectionId: string | null;
+  /** Distinct non-null class sectionIds that participated in a live session, or null if not populated. */
+  activeSectionIds: string[] | null;
   /** Number of graded/scored cells in this column that are still unpublished. */
   unreleasedCount: number;
 }
@@ -101,6 +105,8 @@ export interface ResolvedGradebookCell {
   needsGrading: boolean;
   /** True when this cell is visible to students. */
   published: boolean;
+  /** True when the column does not apply to this student's class (explicit other class or live session held only by other classes). */
+  notApplicable?: boolean;
   note: string | null;
   /** Linked submission metadata for quick jump / feedback status. */
   submissionId: string | null;
@@ -173,6 +179,8 @@ export interface CourseGradebookLedger {
   classAveragePct: number | null;
   /** Column ids where an empty, counted cell is zero-filled in the 'zero' final version. */
   zeroFillColumnIds: string[];
+  /** Per-section list of column IDs that are not applicable to that section. */
+  notApplicableColumnIdsBySection?: Record<string, string[]>;
 }
 
 export interface BuildCourseGradebookInput {
@@ -317,6 +325,66 @@ function roundOneDecimal(value: number): number {
   return Math.round(value * 10) / 10;
 }
 
+/**
+ * Pure two-layer applicability check for whether a gradebook column applies to a student's class:
+ * - Layer 1 (explicit class scope): if `col.sectionId` is set, only students in that exact class apply.
+ * - Layer 2 (auto-detection for unscoped live sessions): when a course has 2+ classes and an unscoped
+ *   `live_session` column has participation in at least one class, classes with 0 participants are skipped.
+ */
+export function isColumnApplicableToStudent(
+  col: Pick<ResolvedGradebookColumn, 'id' | 'sourceType' | 'sectionId' | 'activeSectionIds'>,
+  studentSectionId: string | null | undefined,
+  courseSectionIds: ReadonlySet<string>,
+  participatingSectionsByColId: ReadonlyMap<string, ReadonlySet<string>>
+): boolean {
+  if (col.sectionId) {
+    return Boolean(studentSectionId) && studentSectionId === col.sectionId;
+  }
+
+  if (col.sourceType === 'live_session') {
+    if (!studentSectionId) return true;
+    const participating = participatingSectionsByColId.get(col.id);
+    const effectiveParticipating =
+      participating && participating.size > 0
+        ? participating
+        : col.activeSectionIds && col.activeSectionIds.length > 0
+          ? new Set(col.activeSectionIds)
+          : null;
+
+    if (!effectiveParticipating || effectiveParticipating.size === 0) {
+      return true;
+    }
+
+    if (courseSectionIds.size >= 2 && !effectiveParticipating.has(studentSectionId)) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
+/**
+ * Returns attendance sessions that unambiguously belong to a specific live session:
+ * matches by identical ID, or by same date when either titles match or only one live session
+ * occurred on that date (avoiding false cross-class attribution when two classes hold different
+ * live sessions on the same day with a shared attendance sheet).
+ */
+function findLinkedAttendanceSessions(
+  session: LiveClassSession,
+  courseLive: readonly LiveClassSession[],
+  courseAttendance: readonly AttendanceSession[]
+): AttendanceSession[] {
+  const sameDateLiveCount = courseLive.filter((s) => s.scheduledDate === session.scheduledDate).length;
+  const sessionTitleNorm = normalizeToken(session.title);
+  return courseAttendance.filter((att) => {
+    if (att.id === session.id) return true;
+    if (att.date !== session.scheduledDate) return false;
+    if (session.sectionId && att.sectionId && att.sectionId !== session.sectionId) return false;
+    if (sameDateLiveCount === 1) return true;
+    return sessionTitleNorm.length > 0 && normalizeToken(att.title) === sessionTitleNorm;
+  });
+}
+
 // ==========================================
 // 4. MAIN PURE LEDGER BUILDER
 // ==========================================
@@ -421,6 +489,8 @@ export function buildCourseGradebook(
       locked: persisted?.locked ?? false,
       includeInTotal: persisted?.includeInTotal ?? true,
       dueDate: persisted?.dueDate ?? asg.dueDate ?? null,
+      sectionId: asg.sectionId ?? null,
+      activeSectionIds: null,
       unreleasedCount: 0,
     });
     autoOrder += 10;
@@ -458,6 +528,10 @@ export function buildCourseGradebook(
       locked: persisted?.locked ?? false,
       includeInTotal: persisted?.includeInTotal ?? true,
       dueDate: persisted?.dueDate ?? session.scheduledDate ?? null,
+      sectionId: session.sectionId ?? null,
+      activeSectionIds: session.activeSectionIds
+        ? [...new Set(session.activeSectionIds.filter((id): id is string => Boolean(id)))]
+        : null,
       unreleasedCount: 0,
     });
     autoOrder += 10;
@@ -497,6 +571,8 @@ export function buildCourseGradebook(
       locked: persistedAttendance?.locked ?? false,
       includeInTotal: persistedAttendance?.includeInTotal ?? true,
       dueDate: null,
+      sectionId: null,
+      activeSectionIds: null,
       unreleasedCount: 0,
     });
     autoOrder += 10;
@@ -526,6 +602,8 @@ export function buildCourseGradebook(
       locked: col.locked,
       includeInTotal: col.includeInTotal,
       dueDate: col.dueDate ?? null,
+      sectionId: null,
+      activeSectionIds: null,
       unreleasedCount: 0,
     });
   }
@@ -537,8 +615,51 @@ export function buildCourseGradebook(
     ? allColumns.filter((col) => col.published)
     : allColumns;
 
-  // Live session lookup by id
+  // Live session lookup by id & linked attendance sessions
   const liveById = new Map(courseLive.map((s) => [s.id, s]));
+  const linkedAttendanceByLiveId = new Map<string, AttendanceSession[]>();
+  for (const session of courseLive) {
+    linkedAttendanceByLiveId.set(
+      session.id,
+      findLinkedAttendanceSessions(session, courseLive, courseAttendance)
+    );
+  }
+
+  // Known classes in this course (union of students, explicit column scopes, server activeSectionIds, and attendance)
+  const courseSectionIds = new Set<string>();
+  for (const s of input.students) {
+    if (s.sectionId) courseSectionIds.add(s.sectionId);
+  }
+  for (const col of allColumns) {
+    if (col.sectionId) courseSectionIds.add(col.sectionId);
+    if (col.activeSectionIds) {
+      for (const secId of col.activeSectionIds) {
+        if (secId) courseSectionIds.add(secId);
+      }
+    }
+  }
+  for (const att of courseAttendance) {
+    if (att.sectionId) courseSectionIds.add(att.sectionId);
+  }
+
+  // Track which classes participated in each column (used for live_session Layer 2 auto-detection)
+  const participatingSectionsByColId = new Map<string, Set<string>>();
+  const markSectionParticipating = (colId: string, sectionId: string | null | undefined) => {
+    if (!sectionId) return;
+    let set = participatingSectionsByColId.get(colId);
+    if (!set) {
+      set = new Set<string>();
+      participatingSectionsByColId.set(colId, set);
+    }
+    set.add(sectionId);
+  };
+  for (const col of allColumns) {
+    if (col.activeSectionIds) {
+      for (const secId of col.activeSectionIds) {
+        markSectionParticipating(col.id, secId);
+      }
+    }
+  }
 
   // 2) Build student rows + cells
   let totalUnreleasedCount = 0;
@@ -669,6 +790,29 @@ export function buildCourseGradebook(
         missingCount += 1;
       }
 
+      const studentSectionId = student.sectionId ?? null;
+      if (studentSectionId) {
+        let participated = (score !== null && status !== 'excused') || needsGrading;
+        if (!participated && col.sourceType === 'live_session' && col.sourceId) {
+          const session = liveById.get(col.sourceId);
+          if (session?.attempts[student.id]) {
+            participated = true;
+          } else {
+            const linkedAtts = linkedAttendanceByLiveId.get(col.sourceId) ?? [];
+            for (const att of linkedAtts) {
+              const rec = att.records[student.id];
+              if (rec === 'present' || rec === 'late') {
+                participated = true;
+                break;
+              }
+            }
+          }
+        }
+        if (participated) {
+          markSectionParticipating(col.id, studentSectionId);
+        }
+      }
+
       cellsByColumnId[col.id] = {
         columnId: col.id,
         studentId: student.id,
@@ -689,6 +833,49 @@ export function buildCourseGradebook(
 
     return { student, cellsByColumnId, missingCount, hasHiddenGraded, hiddenColIds };
   });
+
+  // Expose detected participating sections on live_session columns so downstream views stay consistent
+  for (const col of allColumns) {
+    if (col.sourceType === 'live_session') {
+      const participating = participatingSectionsByColId.get(col.id);
+      if (participating && participating.size > 0) {
+        col.activeSectionIds = [...participating];
+      }
+    }
+  }
+
+  // Flag cells that are not applicable to a student's class (Layer 1 explicit sectionId + Layer 2 auto-detection)
+  for (const pass of pass1) {
+    const studentSectionId = pass.student.sectionId ?? null;
+    for (const col of visibleColumns) {
+      if (
+        !isColumnApplicableToStudent(
+          col,
+          studentSectionId,
+          courseSectionIds,
+          participatingSectionsByColId
+        )
+      ) {
+        const cell = pass.cellsByColumnId[col.id];
+        if (cell) {
+          cell.notApplicable = true;
+        }
+      }
+    }
+  }
+
+  const notApplicableColumnIdsBySection: Record<string, string[]> = {};
+  for (const secId of courseSectionIds) {
+    const naCols = visibleColumns
+      .filter(
+        (col) =>
+          !isColumnApplicableToStudent(col, secId, courseSectionIds, participatingSectionsByColId)
+      )
+      .map((col) => col.id);
+    if (naCols.length > 0) {
+      notApplicableColumnIdsBySection[secId] = naCols;
+    }
+  }
 
   // 3) Final grades. Two versions: 'skip' (empty cells ignored) and 'zero' (empty cells count as 0).
   const includedCols = visibleColumns.filter((c) => c.includeInTotal);
@@ -722,7 +909,7 @@ export function buildCourseGradebook(
     let totalBonusPoints = 0;
     for (const bCol of bonusCols) {
       const cell = cellsByColumnId[bCol.id];
-      if (!cell || cell.status === 'excused' || cell.score === null) continue;
+      if (!cell || cell.notApplicable || cell.status === 'excused' || cell.score === null) continue;
       if (isStudentView && !cell.published) continue;
       const cap = bCol.bonusMax > 0 ? bCol.bonusMax : bCol.maxPoints;
       totalBonusPoints += Math.max(0, Math.min(cell.score, cap));
@@ -735,16 +922,17 @@ export function buildCourseGradebook(
       for (const col of includedCols) {
         if (col.attendanceCredit > 0) {
           if (isStudentView && !col.published) continue;
+          if (cellsByColumnId[col.id]?.notApplicable) continue;
           totalAttendanceCredit += (studentAttendancePct / 100) * col.attendanceCredit;
         }
       }
     }
 
     // Score that feeds the final for one column, or null when it does not count.
-    // zeroFill: an empty cell counts as 0 (never excused, never waiting for grading, never a hidden placeholder).
+    // zeroFill: an empty cell counts as 0 (never notApplicable, never excused, never waiting for grading, never a hidden placeholder).
     const scoreForFinal = (col: ResolvedGradebookColumn, zeroFill: boolean): number | null => {
       const cell = cellsByColumnId[col.id];
-      if (!cell || cell.status === 'excused') return null;
+      if (!cell || cell.notApplicable || cell.status === 'excused') return null;
       if (isStudentView && !cell.published) return null;
       if (cell.score !== null) return cell.score;
       if (!zeroFill || !zeroFillColIds.has(col.id) || cell.needsGrading) return null;
@@ -781,6 +969,9 @@ export function buildCourseGradebook(
             scoredCount += 1;
           }
 
+          const applicableColCount = compCols.filter(
+            (col) => !cellsByColumnId[col.id]?.notApplicable
+          ).length;
           const pct = possiblePoints > 0 ? roundOneDecimal((earnedPoints / possiblePoints) * 100) : null;
           const weight = Number(comp.weight ?? 0);
           componentSubtotals[comp.code] = {
@@ -791,7 +982,7 @@ export function buildCourseGradebook(
             earnedPoints: roundOneDecimal(earnedPoints),
             possiblePoints: roundOneDecimal(possiblePoints),
             scoredCount,
-            totalColumnCount: compCols.length,
+            totalColumnCount: applicableColCount,
           };
 
           if (pct !== null && weight > 0) {
@@ -924,6 +1115,7 @@ export function buildCourseGradebook(
     totalUnreleasedCount: isStudentView ? 0 : totalUnreleasedCount,
     classAveragePct,
     zeroFillColumnIds: [...zeroFillColIds],
+    notApplicableColumnIdsBySection,
   };
 }
 
@@ -1004,7 +1196,7 @@ export function formatGradebookCsv(
 
     for (const col of detailCols) {
       const cell = row.cellsByColumnId[col.id];
-      if (!cell) {
+      if (!cell || cell.notApplicable) {
         cells.push('');
       } else if (cell.status === 'excused') {
         cells.push('Izin');

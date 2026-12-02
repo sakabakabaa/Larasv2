@@ -11,7 +11,7 @@ import {
   type AdminCourseFlag,
   type AdminCourseSort,
 } from '../../shared/adminCourses';
-import { EmptyState, ErrorState, ForbiddenState, LoadingSkeleton } from '../states';
+import { AdminCoursesSkeleton, EmptyState, ErrorState, ForbiddenState } from '../states';
 import { Select } from '../ui/controls';
 
 const FLAG_KEYS: Readonly<Record<AdminCourseFlag, TranslationKey>> = {
@@ -131,7 +131,7 @@ export const AdminCoursesView: React.FC = () => {
       {error ? (
         <ErrorState error={error} onRetry={() => void load()} />
       ) : rows === null ? (
-        <LoadingSkeleton variant="list" count={4} />
+        <AdminCoursesSkeleton embedded label={t('states.loading.adminCourses')} />
       ) : visible.length === 0 ? (
         <EmptyState
           title={t('adminCourses.empty.title')}

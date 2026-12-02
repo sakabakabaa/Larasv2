@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   buildCourseGradebook,
   formatGradebookCsv,
+  makeVirtualColumnId,
   type CourseGradebookLedger,
 } from '../../src/shared/gradebook.ts';
 import {
@@ -12,7 +13,8 @@ import {
   sortGradebookRows,
   withStudentSections,
 } from '../../src/shared/gradebookClassView.ts';
-import type { Assignment, Course, StudentProfile, Submission } from '../../src/types/lms.ts';
+import { sanitizeLiveSessionForStudent } from '../repositories/liveSessionsRepo.ts';
+import type { Assignment, Course, LiveClassSession, StudentProfile, Submission } from '../../src/types/lms.ts';
 
 const course = { id: 'c1', code: 'GB101', title: 'Gradebook', semester: 'Test', sections: [] } as unknown as Course;
 
@@ -171,4 +173,130 @@ test('a course without classes keeps the original CSV columns', () => {
   });
   const header = formatGradebookCsv(plain, { scope: 'summary', includeBom: false }).split('\r\n')[0];
   assert.ok(header.startsWith('NIM,Nama Mahasiswa,Nilai Akhir'));
+});
+
+test('scopeGradebookLedger hides other-class explicit and auto-detected live_session columns for a selected class', () => {
+  const makeSession = (
+    id: string,
+    title: string,
+    extra: Partial<LiveClassSession> = {}
+  ): LiveClassSession => ({
+    id,
+    courseId: 'c1',
+    title,
+    scheduledDate: '2026-03-10',
+    startTime: '09:00',
+    joinWindowLabel: '09:00-09:15',
+    joinWindowOpen: false,
+    status: 'completed',
+    resultsReleasedAt: '2026-03-10T11:00:00Z',
+    sectionId: null,
+    elements: [],
+    versions: [],
+    attempts: {},
+    ...extra,
+  });
+
+  const liveVerstehen = makeSession('live-v', 'Verstehen', {
+    sectionId: null,
+    scheduledDate: '2026-03-09',
+    attempts: {
+      s1: { studentId: 's1', checkedInAt: '2026-03-09T09:00:00Z', lastSavedAt: '2026-03-09T09:20:00Z', answers: {}, score: 95 },
+    },
+  });
+  const liveSchreiben = makeSession('live-s', 'Schreiben', {
+    sectionId: null,
+    scheduledDate: '2026-03-10',
+    attempts: {
+      s3: { studentId: 's3', checkedInAt: '2026-03-10T09:00:00Z', lastSavedAt: '2026-03-10T09:20:00Z', answers: {}, score: 88 },
+    },
+  });
+  const liveExplicitB = makeSession('live-b', 'Sprechen B', {
+    sectionId: 'secB',
+    resultsReleasedAt: null, // unpublished to also verify totalUnreleasedCount stays consistent
+    scheduledDate: '2026-03-11',
+    attempts: {
+      s3: { studentId: 's3', checkedInAt: '2026-03-11T09:00:00Z', lastSavedAt: '2026-03-11T09:20:00Z', answers: {}, score: 77 },
+    },
+  });
+
+  const full = buildCourseGradebook({
+    course: { ...course, emptyCellMode: 'zero' } as Course,
+    students,
+    assignments: [assignment],
+    submissions: [graded('s1', 90, true), graded('s3', 80, true)],
+    liveSessions: [liveVerstehen, liveSchreiben, liveExplicitB],
+    attendance: [],
+    persistedColumns: [],
+    persistedEntries: [],
+    viewerRole: 'dosen',
+  });
+
+  const colV = makeVirtualColumnId('live_session', 'live-v');
+  const colS = makeVirtualColumnId('live_session', 'live-s');
+  const colB = makeVirtualColumnId('live_session', 'live-b');
+
+  // 'all' keeps all columns unchanged
+  const allScoped = scopeGradebookLedger(full, 'all');
+  assert.equal(allScoped, full);
+  assert.ok(allScoped.columns.some((c) => c.id === colV));
+  assert.ok(allScoped.columns.some((c) => c.id === colS));
+  assert.ok(allScoped.columns.some((c) => c.id === colB));
+
+  // Scoping to Kelas A hides Schreiben (auto-detected Kelas B) and Sprechen B (explicit secB), keeps Verstehen & Essay
+  const scopedA = scopeGradebookLedger(full, 'secA');
+  const colIdsA = scopedA.columns.map((c) => c.id);
+  assert.ok(colIdsA.includes(colV), 'Kelas A keeps Verstehen');
+  assert.ok(!colIdsA.includes(colS), 'Kelas A hides auto-detected Kelas B Schreiben');
+  assert.ok(!colIdsA.includes(colB), 'Kelas A hides explicit secB Sprechen B');
+  assert.equal(
+    scopedA.groups.flatMap((g) => g.columns.map((c) => c.id)).includes(colS),
+    false,
+    'groups stay consistent with filtered columns'
+  );
+  assert.equal(scopedA.totalUnreleasedCount, 0);
+
+  // Scoping to Kelas B hides Verstehen (auto-detected Kelas A), keeps Schreiben & Sprechen B
+  const scopedB = scopeGradebookLedger(full, 'secB');
+  const colIdsB = scopedB.columns.map((c) => c.id);
+  assert.ok(!colIdsB.includes(colV), 'Kelas B hides auto-detected Kelas A Verstehen');
+  assert.ok(colIdsB.includes(colS), 'Kelas B keeps Schreiben');
+  assert.ok(colIdsB.includes(colB), 'Kelas B keeps explicit secB Sprechen B');
+  assert.equal(scopedB.totalUnreleasedCount, 1);
+});
+
+test('sanitizeLiveSessionForStudent preserves activeSectionIds while stripping sectionId and unreleased scores', () => {
+  const session: LiveClassSession = {
+    id: 'live-1',
+    courseId: 'c1',
+    title: 'Schreiben',
+    scheduledDate: '2026-03-10',
+    startTime: '09:00',
+    joinWindowLabel: '09:00-09:15',
+    joinWindowOpen: false,
+    status: 'completed',
+    resultsReleasedAt: null,
+    sectionId: 'secB',
+    activeSectionIds: ['secB'],
+    elements: [],
+    versions: [{ id: 'v1', savedAt: '2026-03-10T08:00:00Z', label: 'v1', elements: [] }],
+    attempts: {
+      s1: {
+        studentId: 's1',
+        checkedInAt: '2026-03-10T09:00:00Z',
+        submittedAt: '2026-03-10T09:20:00Z',
+        lastSavedAt: '2026-03-10T09:20:00Z',
+        answers: {},
+        score: 88,
+        feedback: 'Secret draft',
+      },
+    },
+  };
+
+  const sanitized = sanitizeLiveSessionForStudent(session);
+  assert.deepEqual(sanitized.activeSectionIds, ['secB']);
+  assert.equal('sectionId' in sanitized, false);
+  assert.deepEqual(sanitized.versions, []);
+  assert.equal(sanitized.attempts.s1.score, undefined);
+  assert.equal(sanitized.attempts.s1.feedback, undefined);
 });

@@ -48,7 +48,13 @@ import {
   groupTicketsByPipeline,
 } from '../../shared/adminCrm';
 import { useI18n, type TranslationKey } from '../../i18n';
-import { EmptyState, ErrorState, ForbiddenState, LoadingSkeleton } from '../states';
+import {
+  AdminSupportSkeleton,
+  EmptyState,
+  ErrorState,
+  ForbiddenState,
+  LoadingSkeleton,
+} from '../states';
 import { AnimatedDrawer, ErrorShake } from '../motion';
 import { Select } from '../ui/controls';
 
@@ -542,7 +548,7 @@ export const AdminSupportBoardView: React.FC<AdminSupportBoardViewProps> = ({
 
       {/* Board Area */}
       {loading && tickets.length === 0 ? (
-        <LoadingSkeleton variant="dashboard" label={t('adminSupport.loading')} />
+        <AdminSupportSkeleton embedded label={t('adminSupport.loading')} />
       ) : error && tickets.length === 0 ? (
         <ErrorState error={error} contextLabel={t('adminSupport.contextLabel')} onRetry={() => void loadBoard()} />
       ) : (
@@ -812,7 +818,7 @@ export const AdminSupportBoardView: React.FC<AdminSupportBoardViewProps> = ({
             {/* Drawer Body */}
             <div className="flex-1 overflow-y-auto p-5 space-y-5">
               {detailLoading && !detail ? (
-                <LoadingSkeleton variant="list" count={4} label={t('adminSupport.drawer.loading')} />
+                <LoadingSkeleton variant="drawer-detail" label={t('adminSupport.drawer.loading')} />
               ) : detailError && !detail ? (
                 <ErrorState
                   error={detailError}

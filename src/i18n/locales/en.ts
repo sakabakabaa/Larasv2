@@ -49,6 +49,21 @@ export const en = {
 
   // Shared state components (src/components/states/)
   'states.loading.default': 'Loading content...',
+  'states.loading.appShell': 'Loading workspace...',
+  'states.loading.auth': 'Checking your session...',
+  'states.loading.calendar': 'Loading schedule...',
+  'states.loading.penilaian': 'Loading gradebook...',
+  'states.loading.assignment': 'Loading assignment...',
+  'states.loading.lesson': 'Loading lesson...',
+  'states.loading.practice': 'Loading practice workspace...',
+  'states.loading.rps': 'Loading syllabus editor...',
+  'states.loading.analytics': 'Loading analytics...',
+  'states.loading.notifications': 'Loading notifications...',
+  'states.loading.settings': 'Loading settings...',
+  'states.loading.help': 'Loading support center...',
+  'states.loading.adminCalendar': 'Loading academic calendar...',
+  'states.loading.adminCourses': 'Loading courses directory...',
+  'states.loading.courseTab': 'Loading course section...',
 
   'states.forbidden.title': 'Access denied',
   'states.forbidden.description':
@@ -4267,6 +4282,7 @@ export const en = {
   'gradebook.cell.openNote': 'View or edit note',
   'gradebook.cell.inspect': 'Edit score, status & note',
   'gradebook.cell.overridden': 'Manually overridden in gradebook',
+  'gradebook.cell.notHeldForClass': 'Not held for this class',
   'gradebook.modal.titleRequired': 'Column name is required.',
   'gradebook.modal.maxPointsInvalid': 'Max points must be a positive number up to 10,000.',
   'gradebook.modal.addColumnTitle': 'Add manual gradebook column',

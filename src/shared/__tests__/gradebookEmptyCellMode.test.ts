@@ -3,17 +3,25 @@ import assert from 'node:assert/strict';
 import {
   ATTENDANCE_SOURCE_ID,
   buildCourseGradebook,
+  isColumnApplicableToStudent,
+  makeVirtualColumnId,
   percentToIndonesianGrade,
   type CourseGradebookLedger,
   type ResolvedStudentRow,
 } from '../gradebook.ts';
-import { computeEffectiveFinalGrade, type FinalGradeOverrideRecord } from '../penilaianWorkspace.ts';
+import {
+  computeEffectiveFinalGrade,
+  isEmptyCountedCell,
+  type FinalGradeOverrideRecord,
+} from '../penilaianWorkspace.ts';
 import type {
   Assignment,
   AssessmentComponent,
+  AttendanceSession,
   Course,
   GradebookColumn,
   GradebookEntry,
+  LiveClassSession,
   StudentProfile,
   Submission,
 } from '../../types/lms.ts';
@@ -382,4 +390,336 @@ test('student view zero-fill does not need classmates data (single-student input
     viewerStudentId: 's1',
   });
   assert.equal(rowOf(single, 's1').finalPercentageZero, rowOf(full, 's1').finalPercentageZero);
+});
+
+// ==========================================
+// PER-CLASS LIVE SESSION APPLICABILITY TESTS
+// ==========================================
+function makeSectionStudent(id: string, name: string, sectionId: string | null, sectionName: string | null): StudentProfile {
+  return {
+    id,
+    name,
+    nim: `NIM-${id}`,
+    email: `${id}@example.test`,
+    major: 'German',
+    year: '2',
+    initials: name.slice(0, 2).toUpperCase(),
+    language: 'en',
+    practiceSessionsCount: 0,
+    feedbackUptakeRate: 0,
+    sectionId,
+    sectionName,
+  } as StudentProfile;
+}
+
+function makeLiveSession(
+  id: string,
+  title: string,
+  extra: Partial<LiveClassSession> = {}
+): LiveClassSession {
+  return {
+    id,
+    courseId: 'c1',
+    title,
+    scheduledDate: '2026-03-10',
+    startTime: '09:00',
+    joinWindowLabel: '09:00-09:15',
+    joinWindowOpen: false,
+    status: 'completed',
+    resultsReleasedAt: '2026-03-10T11:00:00Z',
+    sectionId: null,
+    elements: [],
+    versions: [],
+    attempts: {},
+    ...extra,
+  };
+}
+
+const multiClassStudents: StudentProfile[] = [
+  makeSectionStudent('a1', 'Alya', 'sec-a', 'Kelas A'),
+  makeSectionStudent('a2', 'Bagas', 'sec-a', 'Kelas A'),
+  makeSectionStudent('b1', 'Cici', 'sec-b', 'Kelas B'),
+  makeSectionStudent('b2', 'Dito', 'sec-b', 'Kelas B'),
+];
+
+const SINGLE_COMPONENT = [
+  { code: 'LIVE', title: 'Live Class', weight: 100, kind: 'component' },
+] as unknown as AssessmentComponent[];
+
+test('explicit sectionId on a live session skips other classes under emptyCellMode = zero while zero-filling absent students in the owning class', () => {
+  const verstehen = makeLiveSession('live-v', 'Verstehen', {
+    sectionId: 'sec-a',
+    scheduledDate: '2026-03-09',
+    attempts: {
+      a1: { studentId: 'a1', checkedInAt: '2026-03-09T09:01:00Z', lastSavedAt: '2026-03-09T09:20:00Z', answers: {}, score: 100 },
+      a2: { studentId: 'a2', checkedInAt: '2026-03-09T09:01:00Z', lastSavedAt: '2026-03-09T09:20:00Z', answers: {}, score: 80 },
+    },
+  });
+  const schreiben = makeLiveSession('live-s', 'Schreiben', {
+    sectionId: 'sec-b',
+    scheduledDate: '2026-03-10',
+    attempts: {
+      b1: { studentId: 'b1', checkedInAt: '2026-03-10T09:01:00Z', lastSavedAt: '2026-03-10T09:20:00Z', answers: {}, score: 90 },
+      // b2 was absent from Schreiben
+    },
+  });
+
+  const ledger = buildCourseGradebook({
+    course: makeCourse({ emptyCellMode: 'zero', assessmentComponents: SINGLE_COMPONENT }),
+    students: multiClassStudents,
+    assignments: [],
+    submissions: [],
+    liveSessions: [verstehen, schreiben],
+    attendance: [],
+    persistedColumns: [],
+    persistedEntries: [],
+    viewerRole: 'dosen',
+  });
+
+  const colV = makeVirtualColumnId('live_session', 'live-v');
+  const colS = makeVirtualColumnId('live_session', 'live-s');
+
+  // Kelas A: Verstehen counted, Schreiben is notApplicable (never zero-filled)
+  const alya = rowOf(ledger, 'a1');
+  assert.equal(alya.cellsByColumnId[colS].notApplicable, true);
+  assert.equal(alya.cellsByColumnId[colV].notApplicable, undefined);
+  assert.equal(alya.finalPercentage, 100);
+  assert.equal(alya.finalPercentageZero, 100);
+  assert.equal(isEmptyCountedCell(alya.cellsByColumnId[colS], colS, ledger.zeroFillColumnIds), false);
+
+  // Kelas B: Verstehen is notApplicable, Schreiben counted; absent b2 gets 0 for Schreiben
+  const cici = rowOf(ledger, 'b1');
+  assert.equal(cici.cellsByColumnId[colV].notApplicable, true);
+  assert.equal(cici.finalPercentage, 90);
+
+  const dito = rowOf(ledger, 'b2');
+  assert.equal(dito.cellsByColumnId[colV].notApplicable, true);
+  assert.equal(dito.cellsByColumnId[colS].notApplicable, undefined);
+  assert.equal(dito.finalPercentage, 0);
+  assert.equal(dito.finalPercentageZero, 0);
+  assert.equal(isEmptyCountedCell(dito.cellsByColumnId[colS], colS, ledger.zeroFillColumnIds), true);
+});
+
+test('auto-detected unscoped live_session skips non-participating class under emptyCellMode = zero while zero-filling absent classmates', () => {
+  // Both sessions have sectionId: null
+  const verstehen = makeLiveSession('live-v', 'Verstehen', {
+    sectionId: null,
+    scheduledDate: '2026-03-09',
+    attempts: {
+      a1: { studentId: 'a1', checkedInAt: '2026-03-09T09:01:00Z', lastSavedAt: '2026-03-09T09:20:00Z', answers: {}, score: 100 },
+      a2: { studentId: 'a2', checkedInAt: '2026-03-09T09:01:00Z', lastSavedAt: '2026-03-09T09:20:00Z', answers: {}, score: 80 },
+    },
+  });
+  const schreiben = makeLiveSession('live-s', 'Schreiben', {
+    sectionId: null,
+    scheduledDate: '2026-03-10',
+    attempts: {
+      b1: { studentId: 'b1', checkedInAt: '2026-03-10T09:01:00Z', lastSavedAt: '2026-03-10T09:20:00Z', answers: {}, score: 84 },
+      // b2 absent in Kelas B; nobody in Kelas A participated
+    },
+  });
+
+  const ledger = buildCourseGradebook({
+    course: makeCourse({ emptyCellMode: 'zero', assessmentComponents: SINGLE_COMPONENT }),
+    students: multiClassStudents,
+    assignments: [],
+    submissions: [],
+    liveSessions: [verstehen, schreiben],
+    attendance: [],
+    persistedColumns: [],
+    persistedEntries: [],
+    viewerRole: 'dosen',
+  });
+
+  const colV = makeVirtualColumnId('live_session', 'live-v');
+  const colS = makeVirtualColumnId('live_session', 'live-s');
+
+  // Kelas A: Verstehen stays 100% (not averaged down to 50% with a 0 for Schreiben)
+  const alya = rowOf(ledger, 'a1');
+  assert.equal(alya.cellsByColumnId[colS].notApplicable, true);
+  assert.equal(alya.finalPercentage, 100);
+  assert.equal(alya.finalPercentageZero, 100);
+  assert.equal(alya.finalPercentageSkip, 100);
+
+  // Kelas B: absent b2 still gets 0 for Schreiben, and Verstehen is skipped for Kelas B
+  const dito = rowOf(ledger, 'b2');
+  assert.equal(dito.cellsByColumnId[colV].notApplicable, true);
+  assert.equal(dito.cellsByColumnId[colS].notApplicable, undefined);
+  assert.equal(dito.finalPercentage, 0);
+  assert.equal(dito.finalPercentageZero, 0);
+
+  // cici has 84 on Schreiben and is not penalized by Kelas A's Verstehen
+  const cici = rowOf(ledger, 'b1');
+  assert.equal(cici.cellsByColumnId[colV].notApplicable, true);
+  assert.equal(cici.finalPercentage, 84);
+  assert.deepEqual(ledger.notApplicableColumnIdsBySection?.['sec-a'], [colS]);
+  assert.deepEqual(ledger.notApplicableColumnIdsBySection?.['sec-b'], [colV]);
+});
+
+test('auto-detection also recognizes participation via needsGrading attempt or linked present/late attendance', () => {
+  const sessionNeedsGrading = makeLiveSession('live-ng', 'Horen', {
+    sectionId: null,
+    scheduledDate: '2026-03-11',
+    attempts: {
+      // b1 submitted (needsGrading), no score yet, but column is published
+      b1: { studentId: 'b1', checkedInAt: '2026-03-11T09:00:00Z', submittedAt: '2026-03-11T09:20:00Z', lastSavedAt: '2026-03-11T09:20:00Z', answers: {} },
+    },
+  });
+  const sessionByAttendance = makeLiveSession('live-att', 'Sprechen', {
+    sectionId: null,
+    scheduledDate: '2026-03-12',
+    attempts: {},
+  });
+  const attSession: AttendanceSession = {
+    id: 'att-1',
+    courseId: 'c1',
+    title: 'Sprechen',
+    date: '2026-03-12',
+    records: { b1: 'late' },
+  };
+
+  const ledger = buildCourseGradebook({
+    course: makeCourse({ emptyCellMode: 'zero', assessmentComponents: SINGLE_COMPONENT }),
+    students: multiClassStudents,
+    assignments: [],
+    submissions: [],
+    liveSessions: [sessionNeedsGrading, sessionByAttendance],
+    attendance: [attSession],
+    persistedColumns: [],
+    persistedEntries: [],
+    viewerRole: 'dosen',
+  });
+
+  const colNg = makeVirtualColumnId('live_session', 'live-ng');
+  const colAtt = makeVirtualColumnId('live_session', 'live-att');
+
+  assert.equal(rowOf(ledger, 'a1').cellsByColumnId[colNg].notApplicable, true);
+  assert.equal(rowOf(ledger, 'a1').cellsByColumnId[colAtt].notApplicable, true);
+  assert.equal(rowOf(ledger, 'b2').cellsByColumnId[colNg].notApplicable, undefined);
+  assert.equal(rowOf(ledger, 'b2').cellsByColumnId[colAtt].notApplicable, undefined);
+});
+
+test('single-class course and brand-new live session never suppress zero-fill via auto-detection', () => {
+  const singleClassStudents = [
+    makeSectionStudent('a1', 'Alya', 'sec-a', 'Kelas A'),
+    makeSectionStudent('a2', 'Bagas', 'sec-a', 'Kelas A'),
+  ];
+  const singleClassSession = makeLiveSession('live-1', 'Schreiben', {
+    sectionId: null,
+    attempts: {
+      a1: { studentId: 'a1', checkedInAt: '2026-03-10T09:00:00Z', lastSavedAt: '2026-03-10T09:20:00Z', answers: {}, score: 90 },
+    },
+  });
+
+  const singleLedger = buildCourseGradebook({
+    course: makeCourse({ emptyCellMode: 'zero', assessmentComponents: SINGLE_COMPONENT }),
+    students: singleClassStudents,
+    assignments: [],
+    submissions: [],
+    liveSessions: [singleClassSession],
+    attendance: [],
+    persistedColumns: [],
+    persistedEntries: [],
+    viewerRole: 'dosen',
+  });
+  const col1 = makeVirtualColumnId('live_session', 'live-1');
+  assert.equal(rowOf(singleLedger, 'a2').cellsByColumnId[col1].notApplicable, undefined);
+  assert.equal(rowOf(singleLedger, 'a2').finalPercentageZero, 0);
+
+  // Brand-new unpublished session with 0 participants across all classes: nobody is marked notApplicable or zero-filled
+  const brandNew = makeLiveSession('live-new', 'Upcoming Quiz', {
+    sectionId: null,
+    resultsReleasedAt: null,
+    attempts: {},
+  });
+  const multiLedger = buildCourseGradebook({
+    course: makeCourse({ emptyCellMode: 'zero', assessmentComponents: SINGLE_COMPONENT }),
+    students: multiClassStudents,
+    assignments: [],
+    submissions: [],
+    liveSessions: [brandNew],
+    attendance: [],
+    persistedColumns: [],
+    persistedEntries: [],
+    viewerRole: 'dosen',
+  });
+  const colNew = makeVirtualColumnId('live_session', 'live-new');
+  for (const s of multiClassStudents) {
+    assert.equal(rowOf(multiLedger, s.id).cellsByColumnId[colNew].notApplicable, undefined);
+    assert.equal(rowOf(multiLedger, s.id).finalPercentageZero, null);
+  }
+
+  // Direct pure helper check: single-class course always returns true
+  assert.equal(
+    isColumnApplicableToStudent(
+      { id: 'c', sourceType: 'live_session', sectionId: null, activeSectionIds: ['sec-b'] },
+      'sec-a',
+      new Set(['sec-a']),
+      new Map([['c', new Set(['sec-b'])]])
+    ),
+    true
+  );
+});
+
+test('student view parity: activeSectionIds skips non-held live session for Kelas A even under emptyCellMode = zero', () => {
+  const verstehen = makeLiveSession('live-v', 'Verstehen', {
+    sectionId: null,
+    activeSectionIds: ['sec-a'],
+    scheduledDate: '2026-03-09',
+    attempts: {
+      a1: { studentId: 'a1', checkedInAt: '2026-03-09T09:01:00Z', lastSavedAt: '2026-03-09T09:20:00Z', answers: {}, score: 100 },
+    },
+  });
+  const schreiben = makeLiveSession('live-s', 'Schreiben', {
+    sectionId: null,
+    activeSectionIds: ['sec-b'],
+    scheduledDate: '2026-03-10',
+    // Student view only receives this student's own attempts (empty for a1)
+    attempts: {},
+  });
+
+  // Single-student payload (mirrors real student /api/workspace payload)
+  const studentOnly = [makeSectionStudent('a1', 'Alya', 'sec-a', 'Kelas A')];
+  const studentLedger = buildCourseGradebook({
+    course: makeCourse({ emptyCellMode: 'zero', assessmentComponents: SINGLE_COMPONENT }),
+    students: studentOnly,
+    assignments: [],
+    submissions: [],
+    liveSessions: [verstehen, schreiben],
+    attendance: [],
+    persistedColumns: [],
+    persistedEntries: [],
+    viewerRole: 'mahasiswa',
+    viewerStudentId: 'a1',
+  });
+
+  // Lecturer full ledger for parity comparison
+  const lecturerLedger = buildCourseGradebook({
+    course: makeCourse({ emptyCellMode: 'zero', assessmentComponents: SINGLE_COMPONENT }),
+    students: multiClassStudents,
+    assignments: [],
+    submissions: [],
+    liveSessions: [
+      verstehen,
+      {
+        ...schreiben,
+        attempts: {
+          b1: { studentId: 'b1', checkedInAt: '2026-03-10T09:01:00Z', lastSavedAt: '2026-03-10T09:20:00Z', answers: {}, score: 85 },
+        },
+      },
+    ],
+    attendance: [],
+    persistedColumns: [],
+    persistedEntries: [],
+    viewerRole: 'dosen',
+  });
+
+  const colS = makeVirtualColumnId('live_session', 'live-s');
+  const studentRow = rowOf(studentLedger, 'a1');
+  const lecturerRow = rowOf(lecturerLedger, 'a1');
+
+  assert.equal(studentRow.cellsByColumnId[colS].notApplicable, true);
+  assert.equal(studentRow.finalPercentage, 100);
+  assert.equal(studentRow.finalPercentageZero, 100);
+  assert.equal(studentRow.finalPercentage, lecturerRow.finalPercentage);
 });

@@ -60,10 +60,43 @@ function roundOneDecimal(value: number): number {
   return Math.round(value * 10) / 10;
 }
 
+function isColumnVisibleForSection(
+  ledger: CourseGradebookLedger,
+  col: CourseGradebookLedger['columns'][number],
+  sectionId: string,
+  sectionRows: readonly ResolvedStudentRow[],
+  knownSectionIds: ReadonlySet<string>
+): boolean {
+  const precomputedNa = ledger.notApplicableColumnIdsBySection?.[sectionId];
+  if (precomputedNa && precomputedNa.includes(col.id)) {
+    return false;
+  }
+  if (col.sectionId && col.sectionId !== sectionId) {
+    return false;
+  }
+  if (col.sourceType === 'live_session' && !col.sectionId) {
+    if (
+      col.activeSectionIds &&
+      col.activeSectionIds.length > 0 &&
+      knownSectionIds.size >= 2 &&
+      !col.activeSectionIds.includes(sectionId)
+    ) {
+      return false;
+    }
+    if (
+      sectionRows.length > 0 &&
+      sectionRows.every((row) => row.cellsByColumnId[col.id]?.notApplicable === true)
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
 /**
- * Returns the ledger limited to one class. Rows, the class average and the
- * unreleased count are recomputed for that class; columns and groups are kept
- * as they are. 'all' returns the ledger unchanged.
+ * Returns the ledger limited to one class. Rows, applicable columns, groups, the
+ * class average and the unreleased count are recomputed for that class.
+ * 'all' returns the ledger unchanged.
  */
 export function scopeGradebookLedger(
   ledger: CourseGradebookLedger,
@@ -78,14 +111,56 @@ export function scopeGradebookLedger(
     finals.length > 0
       ? roundOneDecimal(finals.reduce((sum, value) => sum + value, 0) / finals.length)
       : null;
-  const unpublished = new Set(ledger.columns.filter((col) => !col.published).map((col) => col.id));
+
+  let columns = ledger.columns;
+  let groups = ledger.groups;
+  let zeroFillColumnIds = ledger.zeroFillColumnIds;
+
+  if (selection !== 'unassigned') {
+    const knownSectionIds = new Set<string>([selection]);
+    for (const row of ledger.rows) {
+      if (row.student.sectionId) knownSectionIds.add(row.student.sectionId);
+    }
+    for (const col of ledger.columns) {
+      if (col.sectionId) knownSectionIds.add(col.sectionId);
+      if (col.activeSectionIds) {
+        for (const secId of col.activeSectionIds) {
+          if (secId) knownSectionIds.add(secId);
+        }
+      }
+    }
+
+    columns = ledger.columns.filter((col) =>
+      isColumnVisibleForSection(ledger, col, selection, rows, knownSectionIds)
+    );
+    const visibleColIds = new Set(columns.map((col) => col.id));
+    const nextGroups = ledger.groups
+      .map((group) => ({
+        ...group,
+        columns: group.columns.filter((col) => visibleColIds.has(col.id)),
+      }))
+      .filter((group) => !group.isUnmapped || group.columns.length > 0 || ledger.groups.length === 1);
+    groups = nextGroups;
+    zeroFillColumnIds = ledger.zeroFillColumnIds.filter((id) => visibleColIds.has(id));
+  }
+
+  const unpublished = new Set(columns.filter((col) => !col.published).map((col) => col.id));
   let totalUnreleasedCount = 0;
   for (const row of rows) {
     for (const columnId of unpublished) {
-      if (row.cellsByColumnId[columnId]?.score != null) totalUnreleasedCount += 1;
+      const cell = row.cellsByColumnId[columnId];
+      if (cell && !cell.notApplicable && cell.score != null) totalUnreleasedCount += 1;
     }
   }
-  return { ...ledger, rows, classAveragePct, totalUnreleasedCount };
+  return {
+    ...ledger,
+    columns,
+    groups,
+    zeroFillColumnIds,
+    rows,
+    classAveragePct,
+    totalUnreleasedCount,
+  };
 }
 
 /**

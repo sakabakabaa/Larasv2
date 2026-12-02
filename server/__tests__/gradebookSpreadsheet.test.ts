@@ -35,6 +35,8 @@ function makeFixtureLedger(): CourseGradebookLedger {
     locked: false,
     includeInTotal: true,
     dueDate: null,
+    sectionId: null,
+    activeSectionIds: null,
     unreleasedCount: 0,
   };
   const colAssign: ResolvedGradebookColumn = {
@@ -55,6 +57,8 @@ function makeFixtureLedger(): CourseGradebookLedger {
     locked: false,
     includeInTotal: true,
     dueDate: null,
+    sectionId: null,
+    activeSectionIds: null,
     unreleasedCount: 0,
   };
 

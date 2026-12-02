@@ -1,5 +1,6 @@
 export * from './stateHelpers';
 export * from './LoadingSkeleton';
+export * from './skeletons';
 export * from './EmptyState';
 export * from './ErrorState';
 export * from './ForbiddenState';

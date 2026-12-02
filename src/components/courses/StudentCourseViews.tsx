@@ -1,13 +1,12 @@
 import React from 'react';
-import { Radio } from 'lucide-react';
+import { ArrowRight, Radio } from 'lucide-react';
 import type { Course, LiveClassSession } from '../../types/lms';
 import type { TranslateFn } from '../../i18n';
 import type {
   NextClassResult,
   StudentCardSummaryResult,
 } from '../../shared/courseOverview';
-import { isCustomCoverImage } from '../../shared/courseOverview';
-import { CourseCoverImage } from '../course/CourseCoverImage';
+import { DotMatrixCodeGraphic } from './DotMatrixCodeGraphic';
 import { formatNextClassLine, formatShortDate } from './courseFormatting';
 
 export interface StudentCourseItem {
@@ -143,262 +142,226 @@ export const StudentCourseCards: React.FC<StudentCourseCardsProps> = ({
     <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
       {items.map((item) => {
         const { course, isPast, summary, liveSession } = item;
-        const hasCustomCover = isCustomCoverImage(course.coverImage);
-        const bandColor = isPast ? 'var(--border-strong)' : course.accentColor;
         const nextLine = formatNextClassLine(summary.nextClass, locale, t);
         const classDisplay = summary.enrolledClassName
           ? t('coursesDir.student.classLabel', { name: summary.enrolledClassName })
           : t('coursesDir.student.classNotAssigned');
 
-        // Assignments fact value
-        let assignmentValue: string;
-        let assignmentTone = 'text-[var(--text-ink-3)]';
+        // Concise right-side inline highlight (strictly respecting release/publish gates)
+        let secondaryHighlight: string;
+        let secondaryTone = 'text-[var(--text-ink-3)]';
         if (summary.openRevisionRequestsCount > 0) {
-          assignmentValue = t('coursesDir.student.revisionRequested', {
+          secondaryHighlight = t('coursesDir.student.revisionRequested', {
             count: summary.openRevisionRequestsCount,
           });
-          assignmentTone = 'text-[var(--semantic-warning)] font-medium';
+          secondaryTone = 'text-[var(--semantic-warning)] font-medium';
         } else if (summary.nextOpenDeadline) {
-          assignmentValue = t('coursesDir.student.nextDeadline', {
+          secondaryHighlight = t('coursesDir.student.nextDeadline', {
             title: summary.nextOpenDeadline.title,
             date: formatShortDate(summary.nextOpenDeadline.dueDate, locale),
           });
-          assignmentTone = 'text-[var(--text-ink)] font-medium';
-        } else {
-          assignmentValue = t('coursesDir.student.noOpenDeadlines');
-        }
-
-        // Latest released grade value (strictly release-gated)
-        let latestGradeValue: string;
-        let latestGradeTone = 'text-[var(--text-ink-3)]';
-        if (summary.latestReleasedGrade) {
-          latestGradeValue = t('coursesDir.student.scoreValue', {
+          secondaryTone = 'text-[var(--text-ink-2)] font-medium';
+        } else if (summary.latestReleasedGrade) {
+          secondaryHighlight = `${t('coursesDir.student.rowLatestGrade')}: ${t('coursesDir.student.scoreValue', {
             score: summary.latestReleasedGrade.score,
             max: summary.latestReleasedGrade.maxPoints,
-          });
-          latestGradeTone = 'font-mono-tabular font-semibold text-[var(--text-ink)]';
-        } else if (summary.hasSubmittedAwaitingRelease) {
-          latestGradeValue = t('coursesDir.student.waitingRelease');
+          })}`;
+          secondaryTone = 'font-mono-tabular font-medium text-[var(--text-ink-2)]';
+        } else if (summary.attendancePublished && summary.attendancePct !== null) {
+          secondaryHighlight = `${t('coursesDir.student.rowAttendance')} ${summary.attendancePct}%`;
+          secondaryTone = 'font-mono-tabular text-[var(--text-ink-3)]';
         } else {
-          latestGradeValue = t('coursesDir.student.noGradesYet');
+          secondaryHighlight = t('coursesDir.student.noOpenDeadlines');
         }
 
-        // Attendance value (strictly publish-gated)
-        let attendanceValue: string;
-        let attendanceTone = 'text-[var(--text-ink-3)]';
-        if (!summary.attendancePublished) {
-          attendanceValue = t('coursesDir.student.shownOncePublished');
-        } else if (summary.attendancePct !== null) {
-          attendanceValue = `${summary.attendancePct}%`;
-          attendanceTone = 'font-mono-tabular font-semibold text-[var(--text-ink)]';
-        } else {
-          attendanceValue = t('coursesDir.student.noAttendanceYet');
-        }
+        // Top-right status badge
+        const statusBadge = isPast
+          ? {
+              label: t('coursesDir.status.past'),
+              toneClass: 'bg-[var(--bg-surface-2)] text-[var(--text-ink-2)]',
+            }
+          : summary.openRevisionRequestsCount > 0
+            ? {
+                label: t('coursesDir.student.revisionRequested', {
+                  count: summary.openRevisionRequestsCount,
+                }),
+                toneClass: 'bg-[var(--semantic-warning-tint)] text-[var(--semantic-warning)]',
+              }
+            : summary.newItemsCount > 0
+              ? {
+                  label: t('coursesDir.student.newBadge', { count: summary.newItemsCount }),
+                  toneClass: 'bg-[var(--brand-tint)] text-[var(--brand-text)]',
+                }
+              : null;
 
         return (
           <article
             key={course.id}
-            className={`rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] overflow-hidden flex flex-col transition-colors hover:border-[var(--border-strong)] ${
-              isPast ? 'opacity-90' : ''
-            }`}
+            className={`group ${
+              isPast ? 'course-dot-card-muted opacity-90' : 'course-dot-card'
+            } p-5 sm:p-6 flex flex-col gap-3.5 overflow-hidden`}
           >
-            {/* Top accent band (muted for past courses) or compact custom cover banner */}
-            {hasCustomCover ? (
-              <div className="relative h-24 w-full overflow-hidden bg-[var(--bg-surface-2)]">
-                <CourseCoverImage
-                  src={course.coverImage}
-                  alt={course.title}
-                  code={course.code}
-                  accentColor={course.accentColor}
-                  className={`w-full h-full object-cover ${isPast ? 'grayscale opacity-75' : ''}`}
-                />
-                <div className="absolute inset-0 bg-gradient-to-t from-black/35 via-transparent to-transparent" />
-              </div>
-            ) : (
-              <div
-                className="h-1.5 w-full shrink-0"
-                style={{ backgroundColor: bandColor }}
-                aria-hidden="true"
-              />
-            )}
-
-            <div className="p-4 sm:p-5 flex-1 flex flex-col gap-4">
-              {/* Header */}
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <span
-                      className={`font-mono-tabular text-xs font-semibold truncate ${
-                        isPast ? 'text-[var(--text-ink-3)]' : 'text-[var(--brand-text)]'
-                      }`}
-                    >
-                      {course.code}
+            {/* Header: code · term (+ Live), status chip */}
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <span
+                    className={`font-mono-tabular text-xs font-semibold tracking-wide truncate ${
+                      isPast ? 'text-[var(--text-ink-3)]' : 'text-[var(--brand-text)]'
+                    }`}
+                  >
+                    {course.code}
+                  </span>
+                  {item.termLabel && (
+                    <>
+                      <span className="text-[var(--text-ink-3)]" aria-hidden="true">
+                        ·
+                      </span>
+                      <span className="text-xs text-[var(--text-ink-3)] truncate">
+                        {item.termLabel}
+                      </span>
+                    </>
+                  )}
+                  {liveSession && !isPast && (
+                    <span className="inline-flex items-center gap-1 text-xs font-semibold text-[var(--semantic-success)] whitespace-nowrap shrink-0">
+                      <Radio className="w-3 h-3" aria-hidden="true" />
+                      {t('coursesDir.live')}
                     </span>
-                    {item.termLabel && (
-                      <>
-                        <span className="text-[var(--text-ink-3)]" aria-hidden="true">
-                          ·
-                        </span>
-                        <span className="text-xs text-[var(--text-ink-3)] truncate">
-                          {item.termLabel}
-                        </span>
-                      </>
-                    )}
-                    {liveSession && !isPast && (
-                      <span className="inline-flex items-center gap-1 text-xs font-semibold text-[var(--semantic-success)] whitespace-nowrap shrink-0">
-                        <Radio className="w-3 h-3" aria-hidden="true" />
-                        {t('coursesDir.live')}
-                      </span>
-                    )}
-                  </div>
-
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    {summary.newItemsCount > 0 && (
-                      <span className="inline-flex items-center px-2 py-0.5 rounded-md text-xs font-semibold bg-[var(--brand-tint)] text-[var(--brand-text)] whitespace-nowrap tabular-nums">
-                        {t('coursesDir.student.newBadge', { count: summary.newItemsCount })}
-                      </span>
-                    )}
-                    {isPast && (
-                      <span className="inline-flex items-center px-2 py-0.5 rounded-md text-xs font-semibold bg-[var(--bg-surface-2)] text-[var(--text-ink-2)] whitespace-nowrap">
-                        {t('coursesDir.status.past')}
-                      </span>
-                    )}
-                  </div>
+                  )}
                 </div>
 
-                <h2 className="text-base sm:text-[17px] font-semibold tracking-tight text-[var(--text-ink)] leading-snug">
-                  <button
-                    type="button"
-                    onClick={() => onOpenCourse(course.id)}
-                    className="text-left hover:text-[var(--brand-text)] transition-colors focus-visible:outline-none focus-visible:underline"
+                {statusBadge && (
+                  <span
+                    className={`inline-flex items-center px-2.5 py-0.5 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 tabular-nums ${statusBadge.toneClass}`}
                   >
-                    {course.title}
-                  </button>
-                </h2>
-
-                <p className="text-xs text-[var(--text-ink-3)] truncate">
-                  <span>{course.instructor}</span>
-                  <span aria-hidden="true"> · </span>
-                  <span>{classDisplay}</span>
-                </p>
+                    {statusBadge.label}
+                  </span>
+                )}
               </div>
 
-              {/* Next class block */}
-              <div className="rounded-xl bg-[var(--bg-surface-2)] px-3.5 py-2.5 flex items-baseline justify-between gap-3 text-xs">
-                <span className="font-medium text-[var(--text-ink-3)] shrink-0">
-                  {t('coursesDir.nextClass.label')}
+              <h2 className="text-[17px] sm:text-[18px] font-bold tracking-tight text-[var(--text-ink)] leading-snug">
+                <button
+                  type="button"
+                  onClick={() => onOpenCourse(course.id)}
+                  className="text-left hover:text-[var(--brand-text)] transition-colors focus-visible:outline-none focus-visible:underline"
+                >
+                  {course.title}
+                </button>
+              </h2>
+
+              {/* Single crisp split metadata line: lecturer · class on left, highlight on right */}
+              <div className="flex items-center justify-between gap-3 text-xs">
+                <span className="text-[var(--text-ink-3)] truncate">
+                  {course.instructor}
+                  <span aria-hidden="true"> · </span>
+                  {classDisplay}
                 </span>
-                <div className="text-right min-w-0 tabular-nums">
-                  <span
-                    className={
-                      summary.nextClass
-                        ? 'font-semibold text-[var(--text-ink)]'
-                        : 'text-[var(--text-ink-3)]'
-                    }
-                  >
-                    {nextLine.primary}
+                <span className={`truncate shrink-0 max-w-[48%] tabular-nums ${secondaryTone}`}>
+                  {secondaryHighlight}
+                </span>
+              </div>
+            </div>
+
+            {/* Signature Dot-Matrix Course Code Stage + Next Class Anchor */}
+            <div className="relative pt-3 pb-1.5 flex flex-col justify-between gap-2 min-h-[104px] sm:min-h-[116px]">
+              <button
+                type="button"
+                onClick={() => onOpenCourse(course.id)}
+                aria-label={`${t('coursesDir.action.openCourse')} ${course.title}`}
+                className="w-full text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-action)]/40 rounded-xl"
+              >
+                <DotMatrixCodeGraphic
+                  code={course.code}
+                  tone={isPast ? 'muted' : 'brand'}
+                  variant="card"
+                  className="w-full max-w-[380px] h-[64px] sm:h-[74px]"
+                />
+              </button>
+
+              <p className="text-right text-xs tabular-nums truncate">
+                <span
+                  className={
+                    summary.nextClass
+                      ? 'font-medium text-[var(--text-ink-2)]'
+                      : 'text-[var(--text-ink-3)]'
+                  }
+                >
+                  {nextLine.primary}
+                </span>
+                {nextLine.secondary && (
+                  <span className="text-[var(--text-ink-3)]">
+                    <span aria-hidden="true"> · </span>
+                    {nextLine.secondary}
                   </span>
-                  {nextLine.secondary && (
-                    <span className="block sm:inline text-[var(--text-ink-3)] sm:ml-1.5">
-                      <span className="hidden sm:inline" aria-hidden="true">
-                        ·{' '}
-                      </span>
-                      {nextLine.secondary}
+                )}
+              </p>
+            </div>
+
+            {/* Thin hairline progress bar (hidden when no plan dates exist) */}
+            {summary.progress.kind !== 'no_dates' && (
+              <div className="space-y-1.5">
+                <div className="h-[3px] rounded-full bg-[var(--bg-surface-2)] overflow-hidden">
+                  <div
+                    className={`h-full rounded-full transition-all ${
+                      isPast ? 'bg-[var(--border-strong)]' : 'bg-[var(--brand-action)]'
+                    }`}
+                    style={{ width: `${summary.progress.percent}%` }}
+                  />
+                </div>
+                <div className="flex items-center justify-between text-[11px] tabular-nums text-[var(--text-ink-3)]">
+                  <span>
+                    {summary.progress.kind === 'upcoming'
+                      ? t('coursesDir.progress.startsIn', {
+                          count: summary.progress.daysUntilStart ?? 1,
+                        })
+                      : t('coursesDir.progress.weekOf', {
+                          current: summary.progress.currentWeek,
+                          total: summary.progress.totalWeeks,
+                        })}
+                  </span>
+                  {summary.progress.kind === 'in_progress' && (
+                    <span className="font-mono-tabular font-medium">
+                      {summary.progress.percent}%
                     </span>
                   )}
                 </div>
               </div>
+            )}
 
-              {/* Progress bar (hidden when no plan dates exist) */}
-              {summary.progress.kind !== 'no_dates' && (
-                <div className="space-y-1.5">
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="font-medium text-[var(--text-ink-2)] tabular-nums">
-                      {summary.progress.kind === 'upcoming'
-                        ? t('coursesDir.progress.startsIn', {
-                            count: summary.progress.daysUntilStart ?? 1,
-                          })
-                        : t('coursesDir.progress.weekOf', {
-                            current: summary.progress.currentWeek,
-                            total: summary.progress.totalWeeks,
-                          })}
-                    </span>
-                    {summary.progress.kind === 'in_progress' && (
-                      <span className="font-mono-tabular text-[var(--text-ink-3)]">
-                        {summary.progress.percent}%
-                      </span>
-                    )}
-                  </div>
-                  <div className="h-1.5 rounded-full bg-[var(--bg-surface-2)] overflow-hidden">
-                    <div
-                      className="h-full rounded-full transition-all"
-                      style={{
-                        width: `${summary.progress.percent}%`,
-                        backgroundColor: bandColor,
-                      }}
-                    />
-                  </div>
-                </div>
-              )}
-
-              {/* Three student-safe fact rows */}
-              <dl className="divide-y divide-[var(--border-subtle)] border-t border-[var(--border-subtle)] text-xs">
-                <div className="py-2.5 flex items-baseline justify-between gap-3">
-                  <dt className="text-[var(--text-ink-3)] font-medium shrink-0">
-                    {t('coursesDir.student.rowAssignments')}
-                  </dt>
-                  <dd className={`text-right min-w-0 truncate tabular-nums ${assignmentTone}`}>
-                    {assignmentValue}
-                  </dd>
-                </div>
-
-                <div className="py-2.5 flex items-baseline justify-between gap-3">
-                  <dt className="text-[var(--text-ink-3)] font-medium shrink-0">
-                    {t('coursesDir.student.rowLatestGrade')}
-                  </dt>
-                  <dd className={`text-right min-w-0 truncate ${latestGradeTone}`}>
-                    {latestGradeValue}
-                  </dd>
-                </div>
-
-                <div className="py-2.5 flex items-baseline justify-between gap-3">
-                  <dt className="text-[var(--text-ink-3)] font-medium shrink-0">
-                    {t('coursesDir.student.rowAttendance')}
-                  </dt>
-                  <dd className={`text-right min-w-0 truncate ${attendanceTone}`}>
-                    {attendanceValue}
-                  </dd>
-                </div>
-              </dl>
-
-              {/* Actions */}
-              <div className="mt-auto pt-3 border-t border-[var(--border-subtle)] flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => onOpenCourse(course.id)}
-                  className={`min-h-[44px] sm:min-h-[34px] px-4 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 ${
-                    isPast
-                      ? 'border border-[var(--border-strong)] bg-[var(--bg-surface-2)] text-[var(--text-ink)] hover:bg-[var(--bg-surface-3)] transition-colors'
-                      : 'btn-brand'
-                  }`}
-                >
-                  {t('coursesDir.action.openCourse')}
-                </button>
+            {/* Open Footer Action Bar: quiet outlined shortcuts on left, crimson Open -> on right */}
+            <div className="mt-auto pt-2 flex flex-wrap items-center justify-between gap-2.5">
+              <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
                   onClick={() => onOpenAssignments(course.id)}
-                  className="min-h-[44px] sm:min-h-[34px] px-3 py-1.5 rounded-lg text-xs font-medium border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-ink-2)] hover:text-[var(--text-ink)] hover:border-[var(--border-strong)] transition-colors whitespace-nowrap shrink-0"
+                  className="min-h-[40px] sm:min-h-[34px] px-3 py-1.5 rounded-xl text-xs font-medium border border-[var(--border-subtle)] bg-[var(--bg-surface)]/90 text-[var(--text-ink-2)] hover:text-[var(--text-ink)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-surface)] transition-colors whitespace-nowrap shrink-0"
                 >
                   {t('coursesDir.assignments')}
                 </button>
                 <button
                   type="button"
                   onClick={() => onOpenGrades(course.id)}
-                  className="min-h-[44px] sm:min-h-[34px] px-3 py-1.5 rounded-lg text-xs font-medium border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-ink-2)] hover:text-[var(--text-ink)] hover:border-[var(--border-strong)] transition-colors whitespace-nowrap shrink-0"
+                  className="min-h-[40px] sm:min-h-[34px] px-3 py-1.5 rounded-xl text-xs font-medium border border-[var(--border-subtle)] bg-[var(--bg-surface)]/90 text-[var(--text-ink-2)] hover:text-[var(--text-ink)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-surface)] transition-colors whitespace-nowrap shrink-0"
                 >
                   {t('coursesDir.action.myGrades')}
                 </button>
               </div>
+
+              <button
+                type="button"
+                onClick={() => onOpenCourse(course.id)}
+                className={`min-h-[40px] sm:min-h-[34px] px-2.5 py-1.5 rounded-xl inline-flex items-center gap-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                  isPast
+                    ? 'text-[var(--text-ink-2)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)]'
+                    : 'text-[var(--brand-text)] hover:bg-[var(--brand-tint-soft)]'
+                }`}
+              >
+                <span>{t('coursesDir.action.openCourse')}</span>
+                <ArrowRight
+                  className="w-3.5 h-3.5 transition-transform group-hover:translate-x-0.5"
+                  aria-hidden="true"
+                />
+              </button>
             </div>
           </article>
         );

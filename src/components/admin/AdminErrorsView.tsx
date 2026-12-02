@@ -33,7 +33,13 @@ import {
   toApiError,
   unwrapResult,
 } from '../../data/api';
-import { EmptyState, ErrorState, ForbiddenState, LoadingSkeleton } from '../states';
+import {
+  AdminErrorsSkeleton,
+  EmptyState,
+  ErrorState,
+  ForbiddenState,
+  LoadingSkeleton,
+} from '../states';
 import { AnimatedDrawer, ErrorShake } from '../motion';
 import { DateTimeField, Select } from '../ui/controls';
 
@@ -797,7 +803,7 @@ export const AdminErrorsView: React.FC<AdminErrorsViewProps> = ({
 
       {/* Main List / Table */}
       {loading && errors.length === 0 ? (
-        <LoadingSkeleton variant="list" count={6} label={t('adminErrors.loading')} />
+        <AdminErrorsSkeleton embedded label={t('adminErrors.loading')} />
       ) : error && errors.length === 0 ? (
         <ErrorState error={error} contextLabel={t('adminErrors.contextLabel')} onRetry={() => void loadErrors()} />
       ) : errors.length === 0 ? (
@@ -1140,7 +1146,7 @@ export const AdminErrorsView: React.FC<AdminErrorsViewProps> = ({
 
             <div className="flex-1 overflow-y-auto p-5 space-y-5 text-xs">
               {detailLoading && !detail ? (
-                <LoadingSkeleton variant="list" count={4} label={t('adminErrors.drawer.loading')} />
+                <LoadingSkeleton variant="drawer-detail" label={t('adminErrors.drawer.loading')} />
               ) : detailError && !detail ? (
                 <ErrorState
                   error={detailError}

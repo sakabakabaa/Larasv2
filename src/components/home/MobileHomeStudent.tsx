@@ -3,7 +3,7 @@ import { Check, ChevronRight } from 'lucide-react';
 import { useI18n } from '../../i18n';
 import type { StudentActionKind } from '../../shared/mobileHome';
 import { MobileHeroCard } from './MobileHeroCard';
-import { CourseCoverImage } from '../course/CourseCoverImage';
+import { DotMatrixCourseTile } from '../courses/DotMatrixCodeGraphic';
 
 export interface MobileHomeClassCard {
   title: string;
@@ -251,15 +251,10 @@ export const MobileHomeStudent: React.FC<MobileHomeStudentProps> = ({
                 onClick={() => onOpenCourse(course.id)}
                 className="w-36 shrink-0 bento-card !rounded-[18px] p-2 text-left transition-transform active:scale-[0.98]"
               >
-                <div className="h-20 rounded-[12px] overflow-hidden bg-[var(--bg-surface-3)]">
-                  <CourseCoverImage
-                    src={course.coverImage}
-                    alt=""
-                    code={course.code}
-                    accentColor={course.accentColor}
-                    className="w-full h-full object-cover"
-                  />
-                </div>
+                <DotMatrixCourseTile
+                  code={course.code || course.title}
+                  className="h-20 w-full rounded-[12px]"
+                />
                 <div className="mt-2 px-1 flex items-center justify-between gap-2">
                   <p className="text-xs font-bold text-[var(--text-ink)] truncate">{course.title}</p>
                   <span className="font-mono-tabular text-[11px] font-semibold text-[var(--brand-text)] shrink-0">

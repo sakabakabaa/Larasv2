@@ -7,7 +7,7 @@ import {
   type GradeNotification,
   type NotificationDayGroupKey,
 } from '../../shared/notifications';
-import { ForbiddenState } from '../states';
+import { ForbiddenState, NotificationsPageSkeleton } from '../states';
 import { NotificationRow } from './NotificationRow';
 
 const PAGE_SIZE = 20;
@@ -157,16 +157,12 @@ export const NotificationsPage: React.FC = () => {
 
       {/* Main content */}
       {notificationsLoading && notifications.length === 0 ? (
-        <div className="bento-card p-5 space-y-4" aria-busy="true">
-          {[0, 1, 2, 3].map((idx) => (
-            <div key={idx} className="flex items-start gap-3 animate-pulse">
-              <div className="w-9 h-9 rounded-xl bg-[var(--bg-surface-2)] shrink-0" />
-              <div className="flex-1 space-y-2 pt-1">
-                <div className="h-3.5 w-3/4 rounded bg-[var(--bg-surface-2)]" />
-                <div className="h-2.5 w-1/3 rounded bg-[var(--bg-surface-2)]" />
-              </div>
-            </div>
-          ))}
+        <div className="bento-card overflow-hidden">
+          <NotificationsPageSkeleton
+            embedded
+            count={4}
+            label={t('states.loading.notifications')}
+          />
         </div>
       ) : notificationsError ? (
         <div className="bento-card p-8 text-center space-y-3">

@@ -19,7 +19,7 @@ import {
   type AIFeatureRouting,
   type AIProviderConfig,
 } from '../../data/api';
-import { ErrorState, ForbiddenState, LoadingSkeleton } from '../states';
+import { AdminAiProvidersSkeleton, ErrorState, ForbiddenState } from '../states';
 import { AdminBatchPreGradeSection } from './AdminBatchPreGradeSection';
 import { AdminAgreementReportSection } from './AdminAgreementReportSection';
 import { Select } from '../ui/controls';
@@ -269,7 +269,7 @@ export const AISettingsPanel: React.FC = () => {
   };
 
   if (loading && providers.length === 0) {
-    return <LoadingSkeleton variant="detail" label={t('aiSettings.loading')} />;
+    return <AdminAiProvidersSkeleton embedded label={t('aiSettings.loading')} />;
   }
 
   if (error && providers.length === 0) {

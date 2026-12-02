@@ -1,6 +1,14 @@
-import { and, desc, eq, inArray } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNotNull, ne } from 'drizzle-orm';
 import { getDb } from '../db/client.ts';
-import { enrollments, liveAttempts, liveSessions } from '../db/schema.ts';
+import {
+  attendanceRecords,
+  attendanceSessions,
+  enrollments,
+  gradebookColumns,
+  gradebookEntries,
+  liveAttempts,
+  liveSessions,
+} from '../db/schema.ts';
 import type {
   ActivityElement,
   ActivityMeta,
@@ -50,7 +58,8 @@ export function sanitizeLiveSessionForStudent(session: LiveClassSession): LiveCl
 function formatLiveSessionRow(
   s: typeof liveSessions.$inferSelect,
   attempts: Record<string, LiveStudentAttempt>,
-  now: Date
+  now: Date,
+  activeSectionIds?: string[]
 ): LiveClassSession {
   const startsAt = parseLiveStart(s.scheduledDate, s.startTime) ?? s.createdAt;
   const isCancelled = s.status === 'cancelled';
@@ -77,12 +86,188 @@ function formatLiveSessionRow(
     status: s.status as LiveClassSession['status'],
     resultsReleasedAt: s.resultsReleasedAt ? s.resultsReleasedAt.toISOString() : null,
     sectionId: s.sectionId ?? null,
+    ...(activeSectionIds !== undefined ? { activeSectionIds } : {}),
     elements: (s.elements as ActivityElement[]) ?? [],
     ...(rawActivities ? { activities: rawActivities } : {}),
     versions: (s.versions as ActivityVersion[]) ?? [],
     revision: s.updatedAt.getTime(),
     attempts,
   };
+}
+
+function normalizeTitleToken(value: string | null | undefined): string {
+  return (value ?? '').trim().toLowerCase();
+}
+
+/**
+ * Computes distinct non-null class sectionIds that had participation (attempt, manual/override score,
+ * or linked present/late attendance) for each live session. Returns only opaque section IDs
+ * (no student PII) so student-view gradebook calculations match the lecturer's Penilaian ledger.
+ */
+async function computeActiveSectionIdsForSessions(
+  targetRows: ReadonlyArray<typeof liveSessions.$inferSelect>,
+  allCourseSessionRows?: ReadonlyArray<typeof liveSessions.$inferSelect>
+): Promise<Map<string, string[]>> {
+  const result = new Map<string, string[]>();
+  if (targetRows.length === 0) return result;
+
+  const db = getDb();
+  const targetIds = targetRows.map((s) => s.id);
+  const courseIds = [...new Set(targetRows.map((s) => s.courseId))];
+  const scheduledDates = [...new Set(targetRows.map((s) => s.scheduledDate))];
+  const referenceRows = allCourseSessionRows ?? targetRows;
+
+  const sets = new Map<string, Set<string>>();
+  const addSection = (sessionId: string, sectionId: string | null | undefined) => {
+    if (!sectionId) return;
+    let set = sets.get(sessionId);
+    if (!set) {
+      set = new Set<string>();
+      sets.set(sessionId, set);
+    }
+    set.add(sectionId);
+  };
+
+  const [attemptSections, entrySections, attSessions] = await Promise.all([
+    // 1. Students with any live attempt (check-in, submission, or score) in the session
+    db
+      .selectDistinct({
+        sessionId: liveAttempts.sessionId,
+        sectionId: enrollments.sectionId,
+      })
+      .from(liveAttempts)
+      .innerJoin(liveSessions, eq(liveSessions.id, liveAttempts.sessionId))
+      .innerJoin(
+        enrollments,
+        and(
+          eq(enrollments.courseId, liveSessions.courseId),
+          eq(enrollments.studentId, liveAttempts.studentId),
+          eq(enrollments.status, 'active')
+        )
+      )
+      .where(and(inArray(liveAttempts.sessionId, targetIds), isNotNull(enrollments.sectionId))),
+
+    // 2. Students with an explicit non-excused gradebook score on the session's gradebook column
+    db
+      .selectDistinct({
+        sessionId: gradebookColumns.sourceId,
+        sectionId: enrollments.sectionId,
+      })
+      .from(gradebookColumns)
+      .innerJoin(gradebookEntries, eq(gradebookEntries.columnId, gradebookColumns.id))
+      .innerJoin(
+        enrollments,
+        and(
+          eq(enrollments.courseId, gradebookColumns.courseId),
+          eq(enrollments.studentId, gradebookEntries.studentId),
+          eq(enrollments.status, 'active')
+        )
+      )
+      .where(
+        and(
+          eq(gradebookColumns.sourceType, 'live_session'),
+          inArray(gradebookColumns.sourceId, targetIds),
+          isNotNull(gradebookEntries.score),
+          ne(gradebookEntries.status, 'excused'),
+          isNotNull(enrollments.sectionId)
+        )
+      ),
+
+    // 3. Attendance sessions on matching dates in the same courses
+    scheduledDates.length > 0
+      ? db
+          .select({
+            id: attendanceSessions.id,
+            courseId: attendanceSessions.courseId,
+            title: attendanceSessions.title,
+            date: attendanceSessions.date,
+            sectionId: attendanceSessions.sectionId,
+          })
+          .from(attendanceSessions)
+          .where(
+            and(
+              inArray(attendanceSessions.courseId, courseIds),
+              inArray(attendanceSessions.date, scheduledDates)
+            )
+          )
+      : Promise.resolve([]),
+  ]);
+
+  for (const row of attemptSections) {
+    addSection(row.sessionId, row.sectionId);
+  }
+  for (const row of entrySections) {
+    if (row.sessionId) addSection(row.sessionId, row.sectionId);
+  }
+
+  // Match attendance sessions unambiguously to live sessions (same logic as src/shared/gradebook.ts)
+  if (attSessions.length > 0) {
+    const sameDateCounts = new Map<string, number>();
+    for (const s of referenceRows) {
+      if (s.status === 'draft' || s.status === 'cancelled') continue;
+      const key = `${s.courseId}:${s.scheduledDate}`;
+      sameDateCounts.set(key, (sameDateCounts.get(key) ?? 0) + 1);
+    }
+
+    const attIdToLiveIds = new Map<string, string[]>();
+    for (const live of targetRows) {
+      const dateCount = sameDateCounts.get(`${live.courseId}:${live.scheduledDate}`) ?? 1;
+      const liveTitleNorm = normalizeTitleToken(live.title);
+      for (const att of attSessions) {
+        if (att.courseId !== live.courseId) continue;
+        const matches =
+          att.id === live.id ||
+          (att.date === live.scheduledDate &&
+            (!live.sectionId || !att.sectionId || att.sectionId === live.sectionId) &&
+            (dateCount === 1 ||
+              (liveTitleNorm.length > 0 && normalizeTitleToken(att.title) === liveTitleNorm)));
+        if (matches) {
+          const list = attIdToLiveIds.get(att.id) ?? [];
+          list.push(live.id);
+          attIdToLiveIds.set(att.id, list);
+        }
+      }
+    }
+
+    const matchedAttIds = [...attIdToLiveIds.keys()];
+    if (matchedAttIds.length > 0) {
+      const attRecSections = await db
+        .selectDistinct({
+          attSessionId: attendanceRecords.sessionId,
+          sectionId: enrollments.sectionId,
+        })
+        .from(attendanceRecords)
+        .innerJoin(attendanceSessions, eq(attendanceSessions.id, attendanceRecords.sessionId))
+        .innerJoin(
+          enrollments,
+          and(
+            eq(enrollments.courseId, attendanceSessions.courseId),
+            eq(enrollments.studentId, attendanceRecords.studentId),
+            eq(enrollments.status, 'active')
+          )
+        )
+        .where(
+          and(
+            inArray(attendanceRecords.sessionId, matchedAttIds),
+            inArray(attendanceRecords.status, ['present', 'late']),
+            isNotNull(enrollments.sectionId)
+          )
+        );
+
+      for (const rec of attRecSections) {
+        const liveIds = attIdToLiveIds.get(rec.attSessionId) ?? [];
+        for (const liveId of liveIds) {
+          addSection(liveId, rec.sectionId);
+        }
+      }
+    }
+  }
+
+  for (const s of targetRows) {
+    const secSet = sets.get(s.id);
+    result.set(s.id, secSet ? [...secSet].sort() : []);
+  }
+  return result;
 }
 
 export async function listLiveSessionsForCourses(
@@ -110,17 +295,20 @@ export async function listLiveSessionsForCourses(
     if (visibleRows.length === 0) return [];
   }
   const sessIds = visibleRows.map((s) => s.id);
-  const attRows = options?.studentId
-    ? await db
-        .select()
-        .from(liveAttempts)
-        .where(
-          and(
-            inArray(liveAttempts.sessionId, sessIds),
-            eq(liveAttempts.studentId, options.studentId)
+  const [attRows, activeSectionsBySession] = await Promise.all([
+    options?.studentId
+      ? db
+          .select()
+          .from(liveAttempts)
+          .where(
+            and(
+              inArray(liveAttempts.sessionId, sessIds),
+              eq(liveAttempts.studentId, options.studentId)
+            )
           )
-        )
-    : await db.select().from(liveAttempts).where(inArray(liveAttempts.sessionId, sessIds));
+      : db.select().from(liveAttempts).where(inArray(liveAttempts.sessionId, sessIds)),
+    computeActiveSectionIdsForSessions(visibleRows, sessRows),
+  ]);
 
   const attBySession: Record<string, Record<string, LiveStudentAttempt>> = {};
   const now = new Date();
@@ -130,7 +318,12 @@ export async function listLiveSessionsForCourses(
   }
 
   return visibleRows.map((s) => {
-    const formatted = formatLiveSessionRow(s, attBySession[s.id] ?? {}, now);
+    const formatted = formatLiveSessionRow(
+      s,
+      attBySession[s.id] ?? {},
+      now,
+      activeSectionsBySession.get(s.id) ?? []
+    );
     return options?.studentId ? sanitizeLiveSessionForStudent(formatted) : formatted;
   });
 }
@@ -147,21 +340,31 @@ export async function getLiveSessionByIdFormatted(
     .limit(1);
   if (!row) return null;
 
-  const attRows = options?.studentId
-    ? await db
-        .select()
-        .from(liveAttempts)
-        .where(
-          and(eq(liveAttempts.sessionId, sessionId), eq(liveAttempts.studentId, options.studentId))
-        )
-    : await db.select().from(liveAttempts).where(eq(liveAttempts.sessionId, sessionId));
+  const [attRows, courseRows] = await Promise.all([
+    options?.studentId
+      ? db
+          .select()
+          .from(liveAttempts)
+          .where(
+            and(eq(liveAttempts.sessionId, sessionId), eq(liveAttempts.studentId, options.studentId))
+          )
+      : db.select().from(liveAttempts).where(eq(liveAttempts.sessionId, sessionId)),
+    db.select().from(liveSessions).where(eq(liveSessions.courseId, row.courseId)),
+  ]);
+
+  const activeSectionsBySession = await computeActiveSectionIdsForSessions([row], courseRows);
 
   const attempts: Record<string, LiveStudentAttempt> = {};
   for (const a of attRows) {
     attempts[a.studentId] = mapAttempt(a);
   }
 
-  const formatted = formatLiveSessionRow(row, attempts, new Date());
+  const formatted = formatLiveSessionRow(
+    row,
+    attempts,
+    new Date(),
+    activeSectionsBySession.get(row.id) ?? []
+  );
   return options?.studentId ? sanitizeLiveSessionForStudent(formatted) : formatted;
 }
 

@@ -2224,12 +2224,17 @@ export const PenilaianSpreadsheet = forwardRef<
                           const col = dc.column!;
                           const cell = row.cellsByColumnId[col.id];
                           const isManual = col.sourceType === 'manual';
+                          const isNotApplicable = Boolean(cell?.notApplicable);
                           const isEditing =
+                            !isNotApplicable &&
                             editingCell?.rowIdx === globalRowIdx &&
                             editingCell?.colIdx === globalColIdx;
                           const showEmptyRed =
-                            !isEditing && isEmptyCountedCell(cell, col.id, zeroFillColumnIds);
+                            !isEditing &&
+                            !isNotApplicable &&
+                            isEmptyCountedCell(cell, col.id, zeroFillColumnIds);
                           const isUnreleasedLive =
+                            !isNotApplicable &&
                             col.sourceType === 'live_session' &&
                             cell?.score !== null &&
                             (!cell?.published || !col.published);
@@ -2253,7 +2258,9 @@ export const PenilaianSpreadsheet = forwardRef<
                               data-grid-cell={`${globalRowIdx}:${globalColIdx}`}
                               tabIndex={isFocused || (globalRowIdx === 0 && globalColIdx === 0 && !focusedCell) ? 0 : -1}
                               title={
-                                showEmptyRed
+                                isNotApplicable
+                                  ? t('gradebook.cell.notHeldForClass')
+                                  : showEmptyRed
                                   ? t(
                                       emptyCellMode === 'zero'
                                         ? 'penilaian.emptyMode.cellEmptyZeroTitle'
@@ -2265,12 +2272,12 @@ export const PenilaianSpreadsheet = forwardRef<
                               onClick={(e) => {
                                 e.stopPropagation();
                                 setFocusedCell({ rowIdx: globalRowIdx, colIdx: globalColIdx });
-                                if (isManual) {
+                                if (isManual && !isNotApplicable) {
                                   beginCellEdit(globalRowIdx, globalColIdx);
                                 }
                               }}
                               onDoubleClick={() => {
-                                if (col.sourceType === 'assignment' && col.sourceId) {
+                                if (!isNotApplicable && col.sourceType === 'assignment' && col.sourceId) {
                                   onOpenAssignment(col.sourceId);
                                 }
                               }}
@@ -2281,12 +2288,20 @@ export const PenilaianSpreadsheet = forwardRef<
                               }}
                               style={{ width: `${width}px` }}
                               className={`shrink-0 px-2.5 flex items-center justify-end gap-1.5 border-r border-[var(--border-subtle)]/80 relative transition-colors focus:outline-none focus:ring-2 focus:ring-inset focus:ring-[var(--brand-action)] ${
-                                showEmptyRed
+                                isNotApplicable
+                                  ? 'bg-[var(--bg-surface-2)]/35 cursor-default'
+                                  : showEmptyRed
                                   ? 'bg-[var(--semantic-danger-tint)]'
                                   : isHighlighted
                                   ? 'bg-[var(--brand-tint-soft)]'
                                   : ''
-                              } ${isManual ? 'cursor-text' : `cursor-default ${showEmptyRed ? '' : 'bg-[var(--bg-surface-2)]/20'}`}`}
+                              } ${
+                                isNotApplicable
+                                  ? ''
+                                  : isManual
+                                  ? 'cursor-text'
+                                  : `cursor-default ${showEmptyRed ? '' : 'bg-[var(--bg-surface-2)]/20'}`
+                              }`}
                             >
                               {isEditing ? (
                                 <div className="w-full relative">
@@ -2326,6 +2341,13 @@ export const PenilaianSpreadsheet = forwardRef<
                                     </span>
                                   )}
                                 </div>
+                              ) : isNotApplicable ? (
+                                <span
+                                  aria-label={t('gradebook.cell.notHeldForClass')}
+                                  className="text-xs font-mono text-[var(--text-ink-3)]/55 select-none"
+                                >
+                                  -
+                                </span>
                               ) : (
                                 <>
                                   {!isManual && (

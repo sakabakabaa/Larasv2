@@ -209,11 +209,12 @@ export function computeEffectiveFinalGrade(
  * column is one of the zero-fill columns of the ledger.
  */
 export function isEmptyCountedCell(
-  cell: Pick<ResolvedGradebookCell, 'score' | 'status' | 'needsGrading'> | null | undefined,
+  cell: Pick<ResolvedGradebookCell, 'score' | 'status' | 'needsGrading' | 'notApplicable'> | null | undefined,
   columnId: string,
   zeroFillColumnIds: readonly string[]
 ): boolean {
   if (!cell) return false;
+  if (cell.notApplicable) return false;
   if (cell.score !== null) return false;
   if (cell.status === 'excused') return false;
   if (cell.needsGrading) return false;
@@ -242,7 +243,8 @@ export function classifyStudentGradeStatus(
   override?: FinalGradeOverrideRecord | null
 ): StudentGradeStatus {
   const activeCols = columns.filter((col) => col.includeInTotal);
-  const checkCols = activeCols.length > 0 ? activeCols : columns;
+  const baseCols = activeCols.length > 0 ? activeCols : columns;
+  const checkCols = baseCols.filter((col) => !row.cellsByColumnId[col.id]?.notApplicable);
   if (checkCols.length === 0) {
     return override ? 'complete' : 'ungraded';
   }

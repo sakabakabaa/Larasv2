@@ -3,6 +3,7 @@ import { Users } from 'lucide-react';
 import { useT } from '../../i18n';
 import type { SectionSelection } from '../../shared/penilaianSort';
 import { Select } from '../ui/controls';
+import { SkeletonBlock } from '../states';
 
 interface ClassScopeControlProps {
   sections: ReadonlyArray<{ id: string; name: string }>;
@@ -35,11 +36,11 @@ export const ClassScopeControl: React.FC<ClassScopeControlProps> = ({
     return (
       <div
         aria-hidden="true"
-        className={`inline-flex items-center gap-1 px-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] animate-pulse ${h}`}
+        className={`inline-flex items-center gap-1 px-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] ${h}`}
       >
-        {[56, 44, 44].map((w) => (
-          <span key={w} style={{ width: w }} className="h-5 rounded-lg bg-[var(--bg-surface-2)]" />
-        ))}
+        <SkeletonBlock className="h-5 w-14" rounded="lg" />
+        <SkeletonBlock className="h-5 w-11" tone="subtle" rounded="lg" />
+        <SkeletonBlock className="h-5 w-11" tone="subtle" rounded="lg" />
       </div>
     );
   }

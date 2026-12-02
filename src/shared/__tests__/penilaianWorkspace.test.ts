@@ -48,6 +48,8 @@ function makeCol(overrides: Partial<ResolvedGradebookColumn> & { id: string }): 
     published: overrides.published ?? false,
     locked: false,
     includeInTotal: overrides.includeInTotal ?? true,
+    sectionId: overrides.sectionId ?? null,
+    activeSectionIds: overrides.activeSectionIds ?? null,
     unreleasedCount: 0,
   };
 }
