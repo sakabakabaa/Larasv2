@@ -44,6 +44,7 @@ import type {
 } from '../../shared/gradebook';
 import {
   clampColumnWidth,
+  clampPinnedColumnWidthForViewport,
   classifyStudentGradeStatus,
   COL_DEFAULT_WIDTH,
   computeColumnWindow,
@@ -53,7 +54,10 @@ import {
   isEmptyCountedCell,
   isSubmissionCellLinkable,
   GROUP_SUMMARY_COL_WIDTH,
+  KELAS_COL_DEFAULT_WIDTH,
   loadLayoutPrefs,
+  MIDDLE_MIN_VIEWPORT_WIDTH,
+  resolveEffectivePinnedWidths,
   RESULT_FINAL_WIDTH,
   RESULT_GRADE_WIDTH,
   RESULT_STATUS_WIDTH,
@@ -64,15 +68,24 @@ import {
   type FinalGradeOverrideRecord,
   type PenilaianLayoutPrefs,
   type PenilaianStatusFilter,
+  type PinnedColumnKey,
+  type PinnedColumnWidths,
   type StudentGradeStatus,
 } from '../../shared/penilaianWorkspace';
+import {
+  buildBandHeaderTitles,
+  computeColumnHeaderRowHeight,
+  computeStickyHeaderHeight,
+  formatColumnDueDate,
+  type GroupColumnTitleDisplay,
+} from '../../shared/penilaianColumnHeaders';
 import {
   buildKomponenModel,
   buildOrderedGridColumns,
   formatWeightNumber,
   type OrderedGridDisplayColumn,
 } from '../../shared/penilaianComponents';
-import { useT } from '../../i18n';
+import { useI18n } from '../../i18n';
 import { routeToPath } from '../../shared/navigationHistory';
 import {
   compareRowsByColumn,
@@ -149,8 +162,16 @@ const STATUS_BADGE_CLASSES: Record<StudentGradeStatus, string> = {
     'bg-[var(--bg-surface-2)] text-[var(--text-ink-3)] border-[var(--border-subtle)]',
 };
 
-const RESULT_TOTAL_WIDTH = RESULT_FINAL_WIDTH + RESULT_GRADE_WIDTH + RESULT_STATUS_WIDTH;
-const KELAS_COL_W = 96;
+const PINNED_PREF_KEY: Record<
+  PinnedColumnKey,
+  'studentWidth' | 'kelasWidth' | 'finalWidth' | 'gradeWidth' | 'statusWidth'
+> = {
+  student: 'studentWidth',
+  kelas: 'kelasWidth',
+  final: 'finalWidth',
+  grade: 'gradeWidth',
+  status: 'statusWidth',
+};
 
 export const PenilaianSpreadsheet = forwardRef<
   PenilaianSpreadsheetHandle,
@@ -188,7 +209,7 @@ export const PenilaianSpreadsheet = forwardRef<
   },
   ref
 ) {
-  const t = useT();
+  const { t, locale } = useI18n();
 
   // Persisted layout prefs per lecturer + course
   const [prefs, setPrefs] = useState<PenilaianLayoutPrefs>(() =>
@@ -400,6 +421,29 @@ export const PenilaianSpreadsheet = forwardRef<
     return map;
   }, [bands]);
 
+  const bandHeaderTitleMap = useMemo(() => {
+    const map = new Map<
+      string,
+      GroupColumnTitleDisplay & { showGroupNumber: boolean }
+    >();
+    for (const band of bands) {
+      const sourceCols = band.collapsed
+        ? band.displayColumns.flatMap((dc) => dc.sourceColumns)
+        : band.displayColumns
+            .filter((dc) => !dc.isGroupSummary && dc.column)
+            .map((dc) => dc.column!);
+      const headerTitles = buildBandHeaderTitles(sourceCols.map((c) => c.title));
+      const showGroupNumber = band.totalColumnsInGroup > 1;
+      sourceCols.forEach((col, idx) => {
+        const entry = headerTitles[idx];
+        if (entry) {
+          map.set(col.id, { ...entry, showGroupNumber });
+        }
+      });
+    }
+    return map;
+  }, [bands]);
+
   const displayColWidths = useMemo(() => {
     return displayColumns.map((dc) => {
       if (dc.isGroupSummary) return GROUP_SUMMARY_COL_WIDTH;
@@ -472,22 +516,97 @@ export const PenilaianSpreadsheet = forwardRef<
         (0)
       </span>
     ) : null;
-  const studentColWidth = clampColumnWidth(prefs.studentWidth, true);
+  const desiredPinnedWidths = useMemo<PinnedColumnWidths>(
+    () => ({
+      student: prefs.studentWidth,
+      kelas: prefs.kelasWidth,
+      final: prefs.finalWidth,
+      grade: prefs.gradeWidth,
+      status: prefs.statusWidth,
+    }),
+    [
+      prefs.studentWidth,
+      prefs.kelasWidth,
+      prefs.finalWidth,
+      prefs.gradeWidth,
+      prefs.statusWidth,
+    ]
+  );
+
+  const effectivePinnedWidths = useMemo(
+    () =>
+      resolveEffectivePinnedWidths(desiredPinnedWidths, {
+        viewportWidth: viewportSize.width,
+        rightPinned: prefs.rightPinned,
+        minMiddleWidth: MIDDLE_MIN_VIEWPORT_WIDTH,
+      }),
+    [desiredPinnedWidths, viewportSize.width, prefs.rightPinned]
+  );
+
+  const studentColWidth = effectivePinnedWidths.student;
+  const kelasColWidth = effectivePinnedWidths.kelas;
+  const finalColWidth = effectivePinnedWidths.final;
+  const gradeColWidth = effectivePinnedWidths.grade;
+  const statusColWidth = effectivePinnedWidths.status;
   // Whole sticky-left block: Student cell + Kelas cell
-  const frozenWidth = studentColWidth + KELAS_COL_W;
-  const pinnedRightWidth = prefs.rightPinned ? RESULT_TOTAL_WIDTH : 0;
+  const frozenWidth = studentColWidth + kelasColWidth;
+  // Whole right summary block: Nilai Akhir + Grade + Status
+  const resultTotalWidth = finalColWidth + gradeColWidth + statusColWidth;
+  const pinnedRightWidth = prefs.rightPinned ? resultTotalWidth : 0;
   const middleViewportWidth = Math.max(200, viewportSize.width - frozenWidth - pinnedRightWidth);
+
+  const columnHeaderHeight = useMemo(() => {
+    const items = displayColumns.map((dc, idx) => {
+      const widthPx = displayColWidths[idx] ?? COL_DEFAULT_WIDTH;
+      if (dc.isGroupSummary) {
+        const band = bandByKey.get(dc.bandKey);
+        const groupLabel = band?.title ?? dc.bandKey;
+        return {
+          displayTitle: t('penilaian.grid.groupSubtotal', { group: groupLabel }),
+          widthPx,
+        };
+      }
+      const meta = dc.column ? bandHeaderTitleMap.get(dc.column.id) : undefined;
+      return {
+        displayTitle: meta?.displayTitle ?? dc.column?.title ?? '',
+        widthPx,
+      };
+    });
+    return computeColumnHeaderRowHeight(items);
+  }, [displayColumns, displayColWidths, bandByKey, bandHeaderTitleMap, t]);
+
+  const computedStickyHeaderHeight = computeStickyHeaderHeight(
+    bands.length > 0,
+    columnHeaderHeight
+  );
+  const stickyHeaderRef = useRef<HTMLDivElement>(null);
+  const [measuredHeaderHeight, setMeasuredHeaderHeight] = useState<number | null>(null);
+
+  useEffect(() => {
+    const el = stickyHeaderRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const sync = () => {
+      const h = Math.round(el.getBoundingClientRect().height);
+      if (h > 0) setMeasuredHeaderHeight((prev) => (prev === h ? prev : h));
+    };
+    sync();
+    const ro = new ResizeObserver(sync);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [computedStickyHeaderHeight]);
+
+  const stickyHeaderHeight = measuredHeaderHeight ?? computedStickyHeaderHeight;
 
   const rowWindow = useMemo(
     () =>
       computeRowWindow({
         scrollTop: scrollPos.top,
-        viewportHeight: Math.max(200, viewportSize.height - 96),
+        viewportHeight: Math.max(200, viewportSize.height - stickyHeaderHeight),
         totalRows: processedRows.length,
         rowHeight,
         overscan: 6,
       }),
-    [scrollPos.top, viewportSize.height, processedRows.length, rowHeight]
+    [scrollPos.top, viewportSize.height, stickyHeaderHeight, processedRows.length, rowHeight]
   );
 
   const colWindow = useMemo(
@@ -501,7 +620,7 @@ export const PenilaianSpreadsheet = forwardRef<
     [scrollPos.left, middleViewportWidth, displayColWidths]
   );
 
-  const totalTableWidth = frozenWidth + colWindow.totalWidthPx + RESULT_TOTAL_WIDTH;
+  const totalTableWidth = frozenWidth + colWindow.totalWidthPx + resultTotalWidth;
   const maxScrollLeft = Math.max(0, totalTableWidth - viewportSize.width);
   const canScrollLeft = scrollEdges.left;
   const canScrollRight = scrollEdges.right;
@@ -578,7 +697,15 @@ export const PenilaianSpreadsheet = forwardRef<
   // Edge arrows/shadows must reflect size changes (resize, column widths, filters) without a scroll event.
   useEffect(() => {
     scheduleScrollState();
-  }, [totalTableWidth, viewportSize.width, viewportSize.height, processedRows.length, scheduleScrollState]);
+  }, [
+    totalTableWidth,
+    frozenWidth,
+    pinnedRightWidth,
+    viewportSize.width,
+    viewportSize.height,
+    processedRows.length,
+    scheduleScrollState,
+  ]);
 
   // Shift + wheel horizontal pan
   const handleGridWheel = useCallback((e: React.WheelEvent<HTMLDivElement>) => {
@@ -661,7 +788,7 @@ export const PenilaianSpreadsheet = forwardRef<
       }
       const rowTop = rowIdx * rowHeight;
       const rowBottom = rowTop + rowHeight;
-      const headerHeight = 96;
+      const headerHeight = stickyHeaderHeight;
       const visibleTop = el.scrollTop;
       const visibleBottom = el.scrollTop + Math.max(120, el.clientHeight - headerHeight);
       if (rowTop < visibleTop) {
@@ -670,7 +797,14 @@ export const PenilaianSpreadsheet = forwardRef<
         el.scrollTop = Math.max(0, rowBottom - (el.clientHeight - headerHeight));
       }
     },
-    [displayColumns.length, colWindow.offsets, displayColWidths, middleViewportWidth, rowHeight]
+    [
+      displayColumns.length,
+      colWindow.offsets,
+      displayColWidths,
+      middleViewportWidth,
+      rowHeight,
+      stickyHeaderHeight,
+    ]
   );
 
   // Jump to column
@@ -678,9 +812,16 @@ export const PenilaianSpreadsheet = forwardRef<
     const q = jumpQuery.trim().toLowerCase();
     if (!q) return visibleColumns.slice(0, 8);
     return visibleColumns
-      .filter((c) => c.title.toLowerCase().includes(q))
+      .filter((c) => {
+        if (c.title.toLowerCase().includes(q)) return true;
+        const formattedDue = formatColumnDueDate(c.dueDate, locale);
+        if (formattedDue && formattedDue.toLowerCase().includes(q)) return true;
+        const meta = bandHeaderTitleMap.get(c.id);
+        if (meta?.showGroupNumber && `#${meta.orderInGroup}`.includes(q)) return true;
+        return false;
+      })
       .slice(0, 8);
-  }, [jumpQuery, visibleColumns]);
+  }, [jumpQuery, visibleColumns, locale, bandHeaderTitleMap]);
 
   const handleJumpToColumn = useCallback(
     (col: ResolvedGradebookColumn) => {
@@ -700,24 +841,25 @@ export const PenilaianSpreadsheet = forwardRef<
     [displayColumns, ensureCellVisible]
   );
 
-  // Column resize drag & double-click auto-fit
+  // Column resize drag & double-click auto-fit (middle columns + all left/right pinned columns)
   const startColumnResize = useCallback(
-    (e: React.MouseEvent, colId: string, isStudentCol: boolean, initialWidth: number) => {
+    (e: React.MouseEvent, colId: string, initialWidth: number) => {
       e.preventDefault();
       e.stopPropagation();
       const startX = e.clientX;
       const frameRect = frameRef.current?.getBoundingClientRect();
-      setResizeGuideX(frameRect ? e.clientX - frameRect.left : null);
+      const startGuideX = frameRect ? e.clientX - frameRect.left : null;
+      setResizeGuideX(startGuideX);
 
       const onMove = (ev: MouseEvent) => {
         const delta = ev.clientX - startX;
-        const nextW = clampColumnWidth(initialWidth + delta, isStudentCol);
-        if (frameRect) {
-          setResizeGuideX(ev.clientX - frameRect.left);
+        const nextW = clampColumnWidth(initialWidth + delta, false);
+        if (startGuideX !== null) {
+          setResizeGuideX(startGuideX + (nextW - initialWidth));
         }
         updatePrefs((prev) =>
-          isStudentCol
-            ? { ...prev, studentWidth: nextW }
+          prev.widths[colId] === nextW
+            ? prev
             : { ...prev, widths: { ...prev.widths, [colId]: nextW } }
         );
       };
@@ -732,23 +874,135 @@ export const PenilaianSpreadsheet = forwardRef<
     [updatePrefs]
   );
 
-  const autoFitColumn = useCallback(
-    (colId: string, isStudentCol: boolean, col?: ResolvedGradebookColumn) => {
-      if (isStudentCol) {
+  const startPinnedColumnResize = useCallback(
+    (e: React.MouseEvent, key: PinnedColumnKey, direction: 1 | -1) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const startX = e.clientX;
+      const baseWidths = effectivePinnedWidths;
+      const initialWidth = baseWidths[key];
+      const frameRect = frameRef.current?.getBoundingClientRect();
+      const startGuideX = frameRect ? e.clientX - frameRect.left : null;
+      setResizeGuideX(startGuideX);
+      const prefField = PINNED_PREF_KEY[key];
+
+      const onMove = (ev: MouseEvent) => {
+        const delta = (ev.clientX - startX) * direction;
+        const nextW = clampPinnedColumnWidthForViewport({
+          key,
+          desiredWidth: initialWidth + delta,
+          currentWidths: baseWidths,
+          viewportWidth: viewportSize.width,
+          rightPinned: prefs.rightPinned,
+          minMiddleWidth: MIDDLE_MIN_VIEWPORT_WIDTH,
+        });
+        if (startGuideX !== null) {
+          setResizeGuideX(startGuideX + (nextW - initialWidth) * direction);
+        }
+        updatePrefs((prev) =>
+          prev[prefField] === nextW ? prev : { ...prev, [prefField]: nextW }
+        );
+      };
+      const onUp = () => {
+        setResizeGuideX(null);
+        window.removeEventListener('mousemove', onMove);
+        window.removeEventListener('mouseup', onUp);
+      };
+      window.addEventListener('mousemove', onMove);
+      window.addEventListener('mouseup', onUp);
+    },
+    [effectivePinnedWidths, viewportSize.width, prefs.rightPinned, updatePrefs]
+  );
+
+  const resizePinnedColumnByStep = useCallback(
+    (key: PinnedColumnKey, delta: number) => {
+      const prefField = PINNED_PREF_KEY[key];
+      const nextW = clampPinnedColumnWidthForViewport({
+        key,
+        desiredWidth: effectivePinnedWidths[key] + delta,
+        currentWidths: effectivePinnedWidths,
+        viewportWidth: viewportSize.width,
+        rightPinned: prefs.rightPinned,
+        minMiddleWidth: MIDDLE_MIN_VIEWPORT_WIDTH,
+      });
+      updatePrefs((prev) => (prev[prefField] === nextW ? prev : { ...prev, [prefField]: nextW }));
+    },
+    [effectivePinnedWidths, viewportSize.width, prefs.rightPinned, updatePrefs]
+  );
+
+  const autoFitPinnedColumn = useCallback(
+    (key: PinnedColumnKey) => {
+      let desired = effectivePinnedWidths[key];
+      if (key === 'student') {
+        const headerLen = t('penilaian.grid.colStudent').length;
         const maxLen = Math.max(
-          16,
+          headerLen,
+          14,
           ...processedRows.slice(0, 80).map((r) => r.row.student.name.length)
         );
-        const fitW = clampColumnWidth(maxLen * 8 + 76, true);
-        updatePrefs((prev) => ({ ...prev, studentWidth: fitW }));
-        return;
+        desired = maxLen * 7.5 + 64;
+      } else if (key === 'kelas') {
+        const headerLen = t('penilaian.grid.colClass').length;
+        const maxSecLen = Math.max(
+          headerLen,
+          ...processedRows.slice(0, 80).map((r) => {
+            const sec = r.row.student.sectionId
+              ? sectionNameMap.get(r.row.student.sectionId) ?? r.row.student.sectionName
+              : r.row.student.sectionName;
+            return (sec ?? '').length;
+          })
+        );
+        desired = Math.max(headerLen * 7.5 + 48, maxSecLen * 7.5 + 28);
+      } else if (key === 'final') {
+        const headerLen =
+          t('penilaian.grid.colFinal').length + (emptyCellMode === 'zero' ? 4 : 0);
+        desired = Math.max(96, headerLen * 7.5 + 48);
+      } else if (key === 'grade') {
+        const headerLen = t('penilaian.grid.colGrade').length;
+        desired = Math.max(72, headerLen * 7.5 + 44);
+      } else if (key === 'status') {
+        const headerLen = t('penilaian.grid.colStatus').length;
+        const statusLens = (['ungraded', 'incomplete', 'complete', 'published'] as const).map(
+          (st) => t(`penilaian.status.${st}`).length
+        );
+        const maxStatusLen = Math.max(...statusLens);
+        desired = Math.max(headerLen * 7.5 + 48, maxStatusLen * 7 + 40);
       }
+
+      const fitW = clampPinnedColumnWidthForViewport({
+        key,
+        desiredWidth: desired,
+        currentWidths: effectivePinnedWidths,
+        viewportWidth: viewportSize.width,
+        rightPinned: prefs.rightPinned,
+        minMiddleWidth: MIDDLE_MIN_VIEWPORT_WIDTH,
+      });
+      const prefField = PINNED_PREF_KEY[key];
+      updatePrefs((prev) => ({ ...prev, [prefField]: fitW }));
+    },
+    [
+      effectivePinnedWidths,
+      emptyCellMode,
+      prefs.rightPinned,
+      processedRows,
+      sectionNameMap,
+      t,
+      updatePrefs,
+      viewportSize.width,
+    ]
+  );
+
+  const autoFitColumn = useCallback(
+    (colId: string, col?: ResolvedGradebookColumn) => {
       if (!col) return;
-      const titleLen = col.title.length;
-      const fitW = clampColumnWidth(Math.max(108, titleLen * 7.5 + 48), false);
+      const meta = bandHeaderTitleMap.get(col.id);
+      const displayText = meta?.displayTitle ?? col.title;
+      const prefixWidth = meta?.sharedPrefix ? meta.sharedPrefix.length * 6.4 + 84 : 0;
+      const titleWidth = displayText.length * 7.5 + 32;
+      const fitW = clampColumnWidth(Math.max(108, titleWidth, prefixWidth), false);
       updatePrefs((prev) => ({ ...prev, widths: { ...prev.widths, [colId]: fitW } }));
     },
-    [processedRows, updatePrefs]
+    [bandHeaderTitleMap, updatePrefs]
   );
 
   const equalizeAllWidths = useCallback(() => {
@@ -766,6 +1020,10 @@ export const PenilaianSpreadsheet = forwardRef<
     updatePrefs((prev) => ({
       ...prev,
       studentWidth: STUDENT_COL_DEFAULT_WIDTH,
+      kelasWidth: KELAS_COL_DEFAULT_WIDTH,
+      finalWidth: RESULT_FINAL_WIDTH,
+      gradeWidth: RESULT_GRADE_WIDTH,
+      statusWidth: RESULT_STATUS_WIDTH,
       widths: {},
     }));
     setOpenHeaderMenuColId(null);
@@ -1286,21 +1544,48 @@ export const PenilaianSpreadsheet = forwardRef<
                             {t('penilaian.toolbar.jumpNoMatch')}
                           </p>
                         ) : (
-                          jumpMatches.map((col) => (
-                            <button
-                              key={col.id}
-                              type="button"
-                              onClick={() => handleJumpToColumn(col)}
-                              className="w-full px-2.5 py-1.5 text-left text-xs hover:bg-[var(--bg-surface-2)] flex items-center justify-between gap-2"
-                            >
-                              <span className="truncate font-medium text-[var(--text-ink)]">
-                                {col.title}
-                              </span>
-                              <span className="text-[10.5px] font-mono tabular-nums text-[var(--text-ink-3)] shrink-0">
-                                {col.weight ? `${col.weight}%` : `/${col.maxPoints}`}
-                              </span>
-                            </button>
-                          ))
+                          jumpMatches.map((col) => {
+                            const meta = bandHeaderTitleMap.get(col.id);
+                            const formattedDue = formatColumnDueDate(col.dueDate, locale);
+                            const jumpTooltip = [
+                              col.title,
+                              formattedDue
+                                ? t('penilaian.grid.dueShort', { date: formattedDue })
+                                : null,
+                            ]
+                              .filter(Boolean)
+                              .join(' · ');
+                            return (
+                              <button
+                                key={col.id}
+                                type="button"
+                                title={jumpTooltip}
+                                onClick={() => handleJumpToColumn(col)}
+                                className="w-full px-2.5 py-1.5 text-left text-xs hover:bg-[var(--bg-surface-2)] flex items-center justify-between gap-2"
+                              >
+                                <div className="min-w-0 flex-1">
+                                  <div className="flex items-center gap-1.5 min-w-0">
+                                    {meta?.showGroupNumber && (
+                                      <span className="shrink-0 whitespace-nowrap px-1 py-0.5 rounded bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] font-mono tabular-nums text-[9.5px] font-semibold leading-none text-[var(--text-ink-2)]">
+                                        #{meta.orderInGroup}
+                                      </span>
+                                    )}
+                                    <span className="truncate font-medium text-[var(--text-ink)]">
+                                      {col.title}
+                                    </span>
+                                  </div>
+                                  {formattedDue && (
+                                    <span className="block truncate text-[10.5px] text-[var(--text-ink-3)] mt-0.5">
+                                      {t('penilaian.grid.dueShort', { date: formattedDue })}
+                                    </span>
+                                  )}
+                                </div>
+                                <span className="text-[10.5px] font-mono tabular-nums text-[var(--text-ink-3)] shrink-0">
+                                  {col.weight ? `${col.weight}%` : `/${col.maxPoints}`}
+                                </span>
+                              </button>
+                            );
+                          })
                         )}
                       </div>
                     )}
@@ -1417,22 +1702,33 @@ export const PenilaianSpreadsheet = forwardRef<
                           {t('penilaian.toolbar.reorderSyncedHint')}
                         </span>
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setOnlyNeedsGradingCols(false);
-                          setCollapsedBands(new Set());
-                          updatePrefs((p) => ({
-                            ...p,
-                            hiddenIds: [],
-                            order: [],
-                            collapsedGroups: [],
-                          }));
-                        }}
-                        className="text-[11px] font-medium text-[var(--brand-text)] hover:underline shrink-0"
-                      >
-                        {t('penilaian.toolbar.showAllColumns')}
-                      </button>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          onClick={resetAllWidths}
+                          title={t('penilaian.colMenu.resetWidths')}
+                          className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--text-ink-2)] hover:text-[var(--brand-text)] hover:underline shrink-0"
+                        >
+                          <RotateCcw className="w-3 h-3 shrink-0" aria-hidden="true" />
+                          <span>{t('penilaian.colMenu.resetWidths')}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setOnlyNeedsGradingCols(false);
+                            setCollapsedBands(new Set());
+                            updatePrefs((p) => ({
+                              ...p,
+                              hiddenIds: [],
+                              order: [],
+                              collapsedGroups: [],
+                            }));
+                          }}
+                          className="text-[11px] font-medium text-[var(--brand-text)] hover:underline shrink-0"
+                        >
+                          {t('penilaian.toolbar.showAllColumns')}
+                        </button>
+                      </div>
                     </div>
 
                     <div className="max-h-56 overflow-y-auto space-y-1 pr-0.5">
@@ -1784,8 +2080,11 @@ export const PenilaianSpreadsheet = forwardRef<
             onClick={() => scrollByStep(-1)}
             aria-label={t('penilaian.grid.scrollLeft')}
             title={t('penilaian.grid.scrollLeft')}
-            style={{ left: `${frozenWidth + 8}px` }}
-            className="absolute top-14 z-30 w-7 h-7 rounded-full border border-[var(--border-strong)] bg-[var(--bg-surface)]/95 shadow-md flex items-center justify-center text-[var(--text-ink)] hover:border-[var(--brand-action)] hover:text-[var(--brand-text)] transition-colors"
+            style={{
+              left: `${frozenWidth + 8}px`,
+              top: `${Math.max(40, Math.round(stickyHeaderHeight / 2) + 6)}px`,
+            }}
+            className="absolute z-30 w-7 h-7 rounded-full border border-[var(--border-strong)] bg-[var(--bg-surface)]/95 shadow-md flex items-center justify-center text-[var(--text-ink)] hover:border-[var(--brand-action)] hover:text-[var(--brand-text)] transition-colors"
           >
             <ChevronLeft className="w-4 h-4" />
           </button>
@@ -1796,8 +2095,11 @@ export const PenilaianSpreadsheet = forwardRef<
             onClick={() => scrollByStep(1)}
             aria-label={t('penilaian.grid.scrollRight')}
             title={t('penilaian.grid.scrollRight')}
-            style={{ right: `${pinnedRightWidth + 8}px` }}
-            className="absolute top-14 z-30 w-7 h-7 rounded-full border border-[var(--border-strong)] bg-[var(--bg-surface)]/95 shadow-md flex items-center justify-center text-[var(--text-ink)] hover:border-[var(--brand-action)] hover:text-[var(--brand-text)] transition-colors"
+            style={{
+              right: `${pinnedRightWidth + 8}px`,
+              top: `${Math.max(40, Math.round(stickyHeaderHeight / 2) + 6)}px`,
+            }}
+            className="absolute z-30 w-7 h-7 rounded-full border border-[var(--border-strong)] bg-[var(--bg-surface)]/95 shadow-md flex items-center justify-center text-[var(--text-ink)] hover:border-[var(--brand-action)] hover:text-[var(--brand-text)] transition-colors"
           >
             <ChevronRight className="w-4 h-4" />
           </button>
@@ -1837,6 +2139,7 @@ export const PenilaianSpreadsheet = forwardRef<
           <div style={{ width: `${totalTableWidth}px`, minWidth: '100%' }}>
             {/* STICKY HEADER BLOCK (Kind Group Band + Column Headers) */}
             <div
+              ref={stickyHeaderRef}
               onMouseDown={startHeaderPan}
               className={`sticky top-0 z-20 bg-[var(--bg-surface)] border-b border-[var(--border-strong)] select-none ${
                 isPanning ? 'cursor-grabbing' : 'cursor-grab'
@@ -1938,9 +2241,9 @@ export const PenilaianSpreadsheet = forwardRef<
 
                   {/* Right Summary Corner */}
                   <div
-                    style={{ width: `${RESULT_TOTAL_WIDTH}px` }}
+                    style={{ width: `${resultTotalWidth}px` }}
                     className={`${
-                      prefs.rightPinned ? 'sticky right-0 z-30' : ''
+                      prefs.rightPinned ? 'sticky right-0 ml-auto z-30' : ''
                     } shrink-0 px-3 flex items-center justify-between bg-[var(--bg-surface-2)] border-l border-[var(--border-subtle)] ${
                       prefs.rightPinned && canScrollRight
                         ? 'shadow-[-4px_0_10px_-4px_rgba(0,0,0,0.18)]'
@@ -2009,7 +2312,10 @@ export const PenilaianSpreadsheet = forwardRef<
               )}
 
               {/* Row 2: Column Headers */}
-              <div className="flex items-stretch h-16 bg-[var(--bg-surface)]">
+              <div
+                style={{ height: `${columnHeaderHeight}px` }}
+                className="flex items-stretch bg-[var(--bg-surface)]"
+              >
                 {/* Frozen Left Block: Student + Kelas headers (one sticky block) */}
                 <div
                   style={{ width: `${frozenWidth}px` }}
@@ -2023,11 +2329,7 @@ export const PenilaianSpreadsheet = forwardRef<
                     onKeyDown={(e) => {
                       if (e.altKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
                         e.preventDefault();
-                        const delta = e.key === 'ArrowLeft' ? -8 : 8;
-                        updatePrefs((p) => ({
-                          ...p,
-                          studentWidth: clampColumnWidth(p.studentWidth + delta, true),
-                        }));
+                        resizePinnedColumnByStep('student', e.key === 'ArrowLeft' ? -8 : 8);
                       }
                     }}
                     style={{ width: `${studentColWidth}px` }}
@@ -2075,75 +2377,95 @@ export const PenilaianSpreadsheet = forwardRef<
                     </div>
                     <div
                       data-resize-handle
-                      onMouseDown={(e) =>
-                        startColumnResize(e, '__student__', true, studentColWidth)
-                      }
-                      onDoubleClick={() => autoFitColumn('__student__', true)}
-                      title={t('penilaian.colMenu.resetWidths')}
+                      onMouseDown={(e) => startPinnedColumnResize(e, 'student', 1)}
+                      onDoubleClick={(e) => {
+                        e.stopPropagation();
+                        autoFitPinnedColumn('student');
+                      }}
+                      title={t('penilaian.grid.resizeHandleTitle')}
                       className="absolute top-0 right-0 bottom-0 w-1.5 cursor-col-resize hover:bg-[var(--brand-action)]/45 transition-colors"
                     />
                   </div>
                   <div
                     role="columnheader"
-                    style={{ width: `${KELAS_COL_W}px` }}
-                    className="shrink-0 px-2 py-2 flex items-center gap-1 bg-[var(--bg-surface)] border-r border-[var(--border-subtle)]"
+                    tabIndex={0}
+                    onKeyDown={(e) => {
+                      if (e.altKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+                        e.preventDefault();
+                        resizePinnedColumnByStep('kelas', e.key === 'ArrowLeft' ? -8 : 8);
+                      }
+                    }}
+                    style={{ width: `${kelasColWidth}px` }}
+                    className="shrink-0 px-2 py-2 flex items-center gap-1 bg-[var(--bg-surface)] border-r border-[var(--border-subtle)] relative"
                   >
                     <span className="flex-1 min-w-0 text-xs font-semibold text-[var(--text-ink)] truncate">
                       {t('penilaian.grid.colClass')}
                     </span>
-                    <HeaderSortMenu
-                      label={t('penilaian.grid.colClass')}
-                      open={openSortMenu === 'kelas'}
-                      onOpenChange={(o) => setSortMenu('kelas', o)}
-                      sortDir={sortDirFor('kelas')}
-                      filterActive={sectionSelection !== 'all'}
-                    >
-                      <MenuSection title={t('penilaian.colSort.sortHeading')}>
-                        <MenuItem active={isSortActive('kelas', 'asc')} onClick={() => pickSort('kelas', 'asc')}>
-                          {t('penilaian.colSort.classAsc')}
-                        </MenuItem>
-                        <MenuItem active={isSortActive('kelas', 'desc')} onClick={() => pickSort('kelas', 'desc')}>
-                          {t('penilaian.colSort.classDesc')}
-                        </MenuItem>
-                      </MenuSection>
-                      <MenuSection title={t('penilaian.colSort.classHeading')}>
-                        <MenuItem
-                          active={sectionSelection === 'all'}
-                          onClick={() => {
-                            onSectionChange('all');
-                            setOpenSortMenu(null);
-                          }}
-                          trailing={sectionCounts.total}
-                        >
-                          {t('penilaian.classAll')}
-                        </MenuItem>
-                        {sections.map((sec) => (
+                    <div className="mr-1">
+                      <HeaderSortMenu
+                        label={t('penilaian.grid.colClass')}
+                        open={openSortMenu === 'kelas'}
+                        onOpenChange={(o) => setSortMenu('kelas', o)}
+                        sortDir={sortDirFor('kelas')}
+                        filterActive={sectionSelection !== 'all'}
+                      >
+                        <MenuSection title={t('penilaian.colSort.sortHeading')}>
+                          <MenuItem active={isSortActive('kelas', 'asc')} onClick={() => pickSort('kelas', 'asc')}>
+                            {t('penilaian.colSort.classAsc')}
+                          </MenuItem>
+                          <MenuItem active={isSortActive('kelas', 'desc')} onClick={() => pickSort('kelas', 'desc')}>
+                            {t('penilaian.colSort.classDesc')}
+                          </MenuItem>
+                        </MenuSection>
+                        <MenuSection title={t('penilaian.colSort.classHeading')}>
                           <MenuItem
-                            key={sec.id}
-                            active={sectionSelection === sec.id}
+                            active={sectionSelection === 'all'}
                             onClick={() => {
-                              onSectionChange(sec.id);
+                              onSectionChange('all');
                               setOpenSortMenu(null);
                             }}
-                            trailing={sectionCounts.bySectionId[sec.id] ?? 0}
+                            trailing={sectionCounts.total}
                           >
-                            {sec.name}
+                            {t('penilaian.classAll')}
                           </MenuItem>
-                        ))}
-                        {sectionCounts.unassigned > 0 && (
-                          <MenuItem
-                            active={sectionSelection === 'unassigned'}
-                            onClick={() => {
-                              onSectionChange('unassigned');
-                              setOpenSortMenu(null);
-                            }}
-                            trailing={sectionCounts.unassigned}
-                          >
-                            {t('penilaian.classUnassigned')}
-                          </MenuItem>
-                        )}
-                      </MenuSection>
-                    </HeaderSortMenu>
+                          {sections.map((sec) => (
+                            <MenuItem
+                              key={sec.id}
+                              active={sectionSelection === sec.id}
+                              onClick={() => {
+                                onSectionChange(sec.id);
+                                setOpenSortMenu(null);
+                              }}
+                              trailing={sectionCounts.bySectionId[sec.id] ?? 0}
+                            >
+                              {sec.name}
+                            </MenuItem>
+                          ))}
+                          {sectionCounts.unassigned > 0 && (
+                            <MenuItem
+                              active={sectionSelection === 'unassigned'}
+                              onClick={() => {
+                                onSectionChange('unassigned');
+                                setOpenSortMenu(null);
+                              }}
+                              trailing={sectionCounts.unassigned}
+                            >
+                              {t('penilaian.classUnassigned')}
+                            </MenuItem>
+                          )}
+                        </MenuSection>
+                      </HeaderSortMenu>
+                    </div>
+                    <div
+                      data-resize-handle
+                      onMouseDown={(e) => startPinnedColumnResize(e, 'kelas', 1)}
+                      onDoubleClick={(e) => {
+                        e.stopPropagation();
+                        autoFitPinnedColumn('kelas');
+                      }}
+                      title={t('penilaian.grid.resizeHandleTitle')}
+                      className="absolute top-0 right-0 bottom-0 w-1.5 cursor-col-resize hover:bg-[var(--brand-action)]/45 transition-colors"
+                    />
                   </div>
                 </div>
 
@@ -2211,8 +2533,11 @@ export const PenilaianSpreadsheet = forwardRef<
 
                     const col = dc.column!;
                     const menuOpen = openHeaderMenuColId === col.id;
+                    const titleMeta = bandHeaderTitleMap.get(col.id);
+                    const formattedDue = formatColumnDueDate(col.dueDate, locale);
                     const tooltipText = [
                       col.title,
+                      formattedDue ? t('penilaian.grid.dueShort', { date: formattedDue }) : null,
                       sourceShortTag(col),
                       t('penilaian.grid.maxShort', { max: col.maxPoints }),
                       col.weight ? t('penilaian.grid.weightShort', { weight: col.weight }) : null,
@@ -2240,77 +2565,100 @@ export const PenilaianSpreadsheet = forwardRef<
                           }
                         }}
                         style={{ width: `${width}px` }}
-                        className={`shrink-0 px-2.5 py-2 border-r border-[var(--border-subtle)] relative flex flex-col justify-between transition-colors ${
+                        className={`shrink-0 px-2.5 py-1.5 border-r border-[var(--border-subtle)] relative flex flex-col justify-between gap-1 transition-colors ${
                           isHighlighted ? 'bg-[var(--brand-tint)]' : 'bg-[var(--bg-surface)]'
                         }`}
                       >
-                        <div className="flex items-start justify-between gap-1 min-w-0">
+                        <div className="min-w-0 flex flex-col gap-0.5">
+                          <div className="flex items-center justify-between gap-1 min-w-0 h-[22px]">
+                            <button
+                              type="button"
+                              data-penilaian-popover
+                              onClick={() =>
+                                setOpenHeaderMenuColId(menuOpen ? null : col.id)
+                              }
+                              className="flex items-center gap-1 min-w-0 text-left group flex-1"
+                            >
+                              {titleMeta?.showGroupNumber && (
+                                <span className="shrink-0 whitespace-nowrap px-1 py-0.5 rounded bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] font-mono tabular-nums text-[10px] font-semibold leading-none text-[var(--text-ink-2)]">
+                                  #{titleMeta.orderInGroup}
+                                </span>
+                              )}
+                              {sourceIcon(col)}
+                              {titleMeta?.sharedPrefix && (
+                                <span className="text-[10px] font-medium leading-[14px] text-[var(--text-ink-3)] truncate min-w-0">
+                                  {titleMeta.sharedPrefix}
+                                </span>
+                              )}
+                            </button>
+                            <div className="flex items-center gap-0.5 shrink-0">
+                              <button
+                                type="button"
+                                data-penilaian-popover
+                                onClick={() =>
+                                  setOpenHeaderMenuColId(menuOpen ? null : col.id)
+                                }
+                                aria-label={`${col.title} menu`}
+                                className="p-0.5 rounded text-[var(--text-ink-3)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] shrink-0"
+                              >
+                                <MoreVertical className="w-3.5 h-3.5" />
+                              </button>
+                              <HeaderSortMenu
+                                label={col.title}
+                                open={openSortMenu === `col:${col.id}`}
+                                onOpenChange={(o) => setSortMenu(`col:${col.id}`, o)}
+                                sortDir={sortDirFor(`col:${col.id}`)}
+                                filterActive={columnFilters[col.id] !== undefined}
+                              >
+                                <MenuSection title={t('penilaian.colSort.sortHeading')}>
+                                  <MenuItem
+                                    active={isSortActive(`col:${col.id}`, 'asc')}
+                                    onClick={() => pickSort(`col:${col.id}`, 'asc')}
+                                  >
+                                    {t('penilaian.colSort.lowHigh')}
+                                  </MenuItem>
+                                  <MenuItem
+                                    active={isSortActive(`col:${col.id}`, 'desc')}
+                                    onClick={() => pickSort(`col:${col.id}`, 'desc')}
+                                  >
+                                    {t('penilaian.colSort.highLow')}
+                                  </MenuItem>
+                                </MenuSection>
+                                <MenuSection title={t('penilaian.colSort.filterHeading')}>
+                                  <MenuItem
+                                    active={columnFilters[col.id] === undefined}
+                                    onClick={() => setColumnFilter(col.id, null)}
+                                  >
+                                    {t('penilaian.colSort.showAll')}
+                                  </MenuItem>
+                                  <MenuItem
+                                    active={columnFilters[col.id] === 'empty'}
+                                    onClick={() => setColumnFilter(col.id, 'empty')}
+                                  >
+                                    {t('penilaian.colSort.emptyOnly')}
+                                  </MenuItem>
+                                  <MenuItem
+                                    active={columnFilters[col.id] === 'filled'}
+                                    onClick={() => setColumnFilter(col.id, 'filled')}
+                                  >
+                                    {t('penilaian.colSort.filledOnly')}
+                                  </MenuItem>
+                                </MenuSection>
+                              </HeaderSortMenu>
+                            </div>
+                          </div>
                           <button
                             type="button"
                             data-penilaian-popover
                             onClick={() =>
                               setOpenHeaderMenuColId(menuOpen ? null : col.id)
                             }
-                            className="flex items-center gap-1.5 min-w-0 text-left group flex-1"
+                            className="w-full text-left group min-w-0"
                           >
-                            {sourceIcon(col)}
-                            <span className="text-xs font-semibold text-[var(--text-ink)] group-hover:text-[var(--brand-text)] truncate">
-                              {col.title}
+                            <span className="block text-xs font-semibold leading-[16px] text-[var(--text-ink)] group-hover:text-[var(--brand-text)] line-clamp-2 break-words">
+                              {titleMeta?.displayTitle ?? col.title}
                             </span>
                           </button>
-                          <button
-                            type="button"
-                            data-penilaian-popover
-                            onClick={() =>
-                              setOpenHeaderMenuColId(menuOpen ? null : col.id)
-                            }
-                            aria-label={`${col.title} menu`}
-                            className="p-0.5 rounded text-[var(--text-ink-3)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] shrink-0"
-                          >
-                            <MoreVertical className="w-3.5 h-3.5" />
-                          </button>
-                          <HeaderSortMenu
-                            label={col.title}
-                            open={openSortMenu === `col:${col.id}`}
-                            onOpenChange={(o) => setSortMenu(`col:${col.id}`, o)}
-                            sortDir={sortDirFor(`col:${col.id}`)}
-                            filterActive={columnFilters[col.id] !== undefined}
-                          >
-                            <MenuSection title={t('penilaian.colSort.sortHeading')}>
-                              <MenuItem
-                                active={isSortActive(`col:${col.id}`, 'asc')}
-                                onClick={() => pickSort(`col:${col.id}`, 'asc')}
-                              >
-                                {t('penilaian.colSort.lowHigh')}
-                              </MenuItem>
-                              <MenuItem
-                                active={isSortActive(`col:${col.id}`, 'desc')}
-                                onClick={() => pickSort(`col:${col.id}`, 'desc')}
-                              >
-                                {t('penilaian.colSort.highLow')}
-                              </MenuItem>
-                            </MenuSection>
-                            <MenuSection title={t('penilaian.colSort.filterHeading')}>
-                              <MenuItem
-                                active={columnFilters[col.id] === undefined}
-                                onClick={() => setColumnFilter(col.id, null)}
-                              >
-                                {t('penilaian.colSort.showAll')}
-                              </MenuItem>
-                              <MenuItem
-                                active={columnFilters[col.id] === 'empty'}
-                                onClick={() => setColumnFilter(col.id, 'empty')}
-                              >
-                                {t('penilaian.colSort.emptyOnly')}
-                              </MenuItem>
-                              <MenuItem
-                                active={columnFilters[col.id] === 'filled'}
-                                onClick={() => setColumnFilter(col.id, 'filled')}
-                              >
-                                {t('penilaian.colSort.filledOnly')}
-                              </MenuItem>
-                            </MenuSection>
-                          </HeaderSortMenu>
                         </div>
 
                         {(() => {
@@ -2417,8 +2765,12 @@ export const PenilaianSpreadsheet = forwardRef<
                         {/* 6px Right-edge Resize Handle */}
                         <div
                           data-resize-handle
-                          onMouseDown={(e) => startColumnResize(e, col.id, false, width)}
-                          onDoubleClick={() => autoFitColumn(col.id, false, col)}
+                          onMouseDown={(e) => startColumnResize(e, col.id, width)}
+                          onDoubleClick={(e) => {
+                            e.stopPropagation();
+                            autoFitColumn(col.id, col);
+                          }}
+                          title={t('penilaian.grid.resizeHandleTitle')}
                           className="absolute top-0 right-0 bottom-0 w-1.5 cursor-col-resize hover:bg-[var(--brand-action)]/45 transition-colors"
                         />
                       </div>
@@ -2432,9 +2784,9 @@ export const PenilaianSpreadsheet = forwardRef<
 
                 {/* Right Summary Headers: Nilai Akhir, Grade, Status */}
                 <div
-                  style={{ width: `${RESULT_TOTAL_WIDTH}px` }}
+                  style={{ width: `${resultTotalWidth}px` }}
                   className={`${
-                    prefs.rightPinned ? 'sticky right-0 z-30' : ''
+                    prefs.rightPinned ? 'sticky right-0 ml-auto z-30' : ''
                   } shrink-0 flex items-stretch bg-[var(--bg-surface)] border-l border-[var(--border-subtle)] ${
                     prefs.rightPinned && canScrollRight
                       ? 'shadow-[-4px_0_10px_-4px_rgba(0,0,0,0.18)]'
@@ -2443,8 +2795,15 @@ export const PenilaianSpreadsheet = forwardRef<
                 >
                   <div
                     role="columnheader"
-                    style={{ width: `${RESULT_FINAL_WIDTH}px` }}
-                    className="shrink-0 px-2 py-2 flex items-center justify-between gap-1 text-xs font-semibold text-[var(--text-ink)] border-r border-[var(--border-subtle)]"
+                    tabIndex={0}
+                    onKeyDown={(e) => {
+                      if (e.altKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+                        e.preventDefault();
+                        resizePinnedColumnByStep('final', e.key === 'ArrowLeft' ? -8 : 8);
+                      }
+                    }}
+                    style={{ width: `${finalColWidth}px` }}
+                    className="shrink-0 px-2 py-2 flex items-center justify-between gap-1 text-xs font-semibold text-[var(--text-ink)] border-r border-[var(--border-subtle)] relative"
                   >
                     <span className="truncate min-w-0">
                       {t('penilaian.grid.colFinal')}
@@ -2466,11 +2825,32 @@ export const PenilaianSpreadsheet = forwardRef<
                         </MenuItem>
                       </MenuSection>
                     </HeaderSortMenu>
+                    <div
+                      data-resize-handle
+                      onMouseDown={(e) =>
+                        startPinnedColumnResize(e, 'final', prefs.rightPinned ? -1 : 1)
+                      }
+                      onDoubleClick={(e) => {
+                        e.stopPropagation();
+                        autoFitPinnedColumn('final');
+                      }}
+                      title={t('penilaian.grid.resizeHandleTitle')}
+                      className={`absolute top-0 bottom-0 z-10 w-1.5 cursor-col-resize hover:bg-[var(--brand-action)]/45 transition-colors ${
+                        prefs.rightPinned ? 'left-0' : 'right-0'
+                      }`}
+                    />
                   </div>
                   <div
                     role="columnheader"
-                    style={{ width: `${RESULT_GRADE_WIDTH}px` }}
-                    className="shrink-0 px-1.5 py-2 flex items-center justify-between gap-0.5 text-xs font-semibold text-[var(--text-ink)] border-r border-[var(--border-subtle)]"
+                    tabIndex={0}
+                    onKeyDown={(e) => {
+                      if (e.altKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+                        e.preventDefault();
+                        resizePinnedColumnByStep('grade', e.key === 'ArrowLeft' ? -8 : 8);
+                      }
+                    }}
+                    style={{ width: `${gradeColWidth}px` }}
+                    className="shrink-0 px-1.5 py-2 flex items-center justify-between gap-0.5 text-xs font-semibold text-[var(--text-ink)] border-r border-[var(--border-subtle)] relative"
                   >
                     <span className="truncate min-w-0">{t('penilaian.grid.colGrade')}</span>
                     <HeaderSortMenu
@@ -2489,11 +2869,32 @@ export const PenilaianSpreadsheet = forwardRef<
                         </MenuItem>
                       </MenuSection>
                     </HeaderSortMenu>
+                    <div
+                      data-resize-handle
+                      onMouseDown={(e) =>
+                        startPinnedColumnResize(e, 'grade', prefs.rightPinned ? -1 : 1)
+                      }
+                      onDoubleClick={(e) => {
+                        e.stopPropagation();
+                        autoFitPinnedColumn('grade');
+                      }}
+                      title={t('penilaian.grid.resizeHandleTitle')}
+                      className={`absolute top-0 bottom-0 z-10 w-1.5 cursor-col-resize hover:bg-[var(--brand-action)]/45 transition-colors ${
+                        prefs.rightPinned ? 'left-0' : 'right-0'
+                      }`}
+                    />
                   </div>
                   <div
                     role="columnheader"
-                    style={{ width: `${RESULT_STATUS_WIDTH}px` }}
-                    className="shrink-0 px-2.5 py-2 flex items-center justify-between gap-1 text-xs font-semibold text-[var(--text-ink)]"
+                    tabIndex={0}
+                    onKeyDown={(e) => {
+                      if (e.altKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+                        e.preventDefault();
+                        resizePinnedColumnByStep('status', e.key === 'ArrowLeft' ? -8 : 8);
+                      }
+                    }}
+                    style={{ width: `${statusColWidth}px` }}
+                    className="shrink-0 px-2.5 py-2 flex items-center justify-between gap-1 text-xs font-semibold text-[var(--text-ink)] relative"
                   >
                     <span className="truncate min-w-0">{t('penilaian.grid.colStatus')}</span>
                     <HeaderSortMenu
@@ -2526,6 +2927,20 @@ export const PenilaianSpreadsheet = forwardRef<
                         ))}
                       </MenuSection>
                     </HeaderSortMenu>
+                    <div
+                      data-resize-handle
+                      onMouseDown={(e) =>
+                        startPinnedColumnResize(e, 'status', prefs.rightPinned ? -1 : 1)
+                      }
+                      onDoubleClick={(e) => {
+                        e.stopPropagation();
+                        autoFitPinnedColumn('status');
+                      }}
+                      title={t('penilaian.grid.resizeHandleTitle')}
+                      className={`absolute top-0 bottom-0 z-10 w-1.5 cursor-col-resize hover:bg-[var(--brand-action)]/45 transition-colors ${
+                        prefs.rightPinned ? 'left-0' : 'right-0'
+                      }`}
+                    />
                   </div>
                 </div>
               </div>
@@ -2621,7 +3036,7 @@ export const PenilaianSpreadsheet = forwardRef<
                         <div
                           role="gridcell"
                           title={sectionName || undefined}
-                          style={{ width: `${KELAS_COL_W}px` }}
+                          style={{ width: `${kelasColWidth}px` }}
                           className="shrink-0 px-2 flex items-center border-r border-[var(--border-subtle)] text-xs text-[var(--text-ink-2)]"
                         >
                           <span className="truncate">{sectionName || '-'}</span>
@@ -2923,9 +3338,9 @@ export const PenilaianSpreadsheet = forwardRef<
                       {/* Right Summary Cells: Nilai Akhir, Grade, Status (click opens drawer) */}
                       <div
                         onClick={() => onSelectStudentRow(row)}
-                        style={{ width: `${RESULT_TOTAL_WIDTH}px` }}
+                        style={{ width: `${resultTotalWidth}px` }}
                         className={`${
-                          prefs.rightPinned ? 'sticky right-0 z-10' : ''
+                          prefs.rightPinned ? 'sticky right-0 ml-auto z-10' : ''
                         } shrink-0 flex items-stretch bg-[var(--bg-surface)] group-hover:bg-[var(--bg-surface-2)] border-l border-[var(--border-subtle)] cursor-pointer transition-colors ${
                           prefs.rightPinned && canScrollRight
                             ? 'shadow-[-4px_0_10px_-4px_rgba(0,0,0,0.16)]'
@@ -2934,7 +3349,7 @@ export const PenilaianSpreadsheet = forwardRef<
                       >
                         <div
                           title={finalCellTitle}
-                          style={{ width: `${RESULT_FINAL_WIDTH}px` }}
+                          style={{ width: `${finalColWidth}px` }}
                           className="shrink-0 px-2.5 flex items-center justify-end font-mono tabular-nums text-xs font-bold text-[var(--text-ink)] border-r border-[var(--border-subtle)]/70"
                         >
                           {effective.finalPercentage !== null
@@ -2942,7 +3357,7 @@ export const PenilaianSpreadsheet = forwardRef<
                             : '-'}
                         </div>
                         <div
-                          style={{ width: `${RESULT_GRADE_WIDTH}px` }}
+                          style={{ width: `${gradeColWidth}px` }}
                           className="shrink-0 px-2 flex items-center justify-center border-r border-[var(--border-subtle)]/70"
                         >
                           {effective.letterGrade ? (
@@ -2954,7 +3369,7 @@ export const PenilaianSpreadsheet = forwardRef<
                           )}
                         </div>
                         <div
-                          style={{ width: `${RESULT_STATUS_WIDTH}px` }}
+                          style={{ width: `${statusColWidth}px` }}
                           className="shrink-0 px-2 flex items-center justify-center"
                         >
                           <span

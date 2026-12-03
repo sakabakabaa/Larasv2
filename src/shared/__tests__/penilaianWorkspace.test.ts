@@ -2,6 +2,8 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   buildKindGroupedGridColumns,
+  clampPinnedColumnWidth,
+  clampPinnedColumnWidthForViewport,
   classifyStudentGradeStatus,
   computeActiveWeightSummary,
   computeColumnWindow,
@@ -10,15 +12,27 @@ import {
   computePenilaianAnalytics,
   computePenilaianKpis,
   computeRowWindow,
+  DEFAULT_PINNED_WIDTHS,
   expandedPrefStorageKey,
   isSubmissionCellLinkable,
+  KELAS_COL_DEFAULT_WIDTH,
+  layoutPrefsStorageKey,
   loadExpandedPref,
+  loadLayoutPrefs,
+  MIDDLE_MIN_VIEWPORT_WIDTH,
   parseExpandedQueryParam,
   PASS_LINE_PCT,
+  PINNED_COLUMN_BOUNDS,
+  resolveEffectivePinnedWidths,
   resolveInitialExpandedState,
+  RESULT_FINAL_WIDTH,
+  RESULT_GRADE_WIDTH,
+  RESULT_STATUS_WIDTH,
   saveExpandedPref,
+  saveLayoutPrefs,
   type ColumnKindGroupKey,
   type FinalGradeOverrideRecord,
+  type PinnedColumnWidths,
 } from '../penilaianWorkspace';
 import {
   getSidebarSections,
@@ -484,6 +498,155 @@ describe('isSubmissionCellLinkable', () => {
     assert.ok(parsed);
     assert.equal(isSameRoute(parsed.route, gradingRoute), true);
     assert.equal(parsed.route.view === 'tugas' ? parsed.route.returnTo : undefined, returnTo);
+  });
+});
+
+describe('pinned column widths, viewport clamping, and layout persistence', () => {
+  it('clamps each left and right pinned column to its sensible min/max bounds', () => {
+    assert.equal(clampPinnedColumnWidth('student', 10), PINNED_COLUMN_BOUNDS.student.min);
+    assert.equal(clampPinnedColumnWidth('student', 999), PINNED_COLUMN_BOUNDS.student.max);
+    assert.equal(clampPinnedColumnWidth('kelas', 10), PINNED_COLUMN_BOUNDS.kelas.min);
+    assert.equal(clampPinnedColumnWidth('kelas', 999), PINNED_COLUMN_BOUNDS.kelas.max);
+    assert.equal(clampPinnedColumnWidth('final', 10), PINNED_COLUMN_BOUNDS.final.min);
+    assert.equal(clampPinnedColumnWidth('grade', 10), PINNED_COLUMN_BOUNDS.grade.min);
+    assert.equal(clampPinnedColumnWidth('status', 999), PINNED_COLUMN_BOUNDS.status.max);
+    assert.equal(clampPinnedColumnWidth('kelas', Number.NaN), KELAS_COL_DEFAULT_WIDTH);
+  });
+
+  it('keeps middle viewport >= 280px by proportionally reducing pinned widths on narrow viewports', () => {
+    const wideDesired: PinnedColumnWidths = {
+      student: 340,
+      kelas: 160,
+      final: 160,
+      grade: 120,
+      status: 180,
+    };
+    // Total = 960; on a 1400px viewport there is 440px >= 280px left -> untouched
+    const onWide = resolveEffectivePinnedWidths(wideDesired, {
+      viewportWidth: 1400,
+      rightPinned: true,
+    });
+    assert.deepEqual(onWide, wideDesired);
+
+    // On a 900px viewport, budget is 900 - 280 = 620px
+    const onNarrow = resolveEffectivePinnedWidths(wideDesired, {
+      viewportWidth: 900,
+      rightPinned: true,
+    });
+    const totalNarrow =
+      onNarrow.student + onNarrow.kelas + onNarrow.final + onNarrow.grade + onNarrow.status;
+    assert.equal(totalNarrow, 900 - MIDDLE_MIN_VIEWPORT_WIDTH);
+    assert.ok(onNarrow.student >= PINNED_COLUMN_BOUNDS.student.min);
+    assert.ok(onNarrow.kelas >= PINNED_COLUMN_BOUNDS.kelas.min);
+    assert.ok(onNarrow.final >= PINNED_COLUMN_BOUNDS.final.min);
+    assert.ok(onNarrow.grade >= PINNED_COLUMN_BOUNDS.grade.min);
+    assert.ok(onNarrow.status >= PINNED_COLUMN_BOUNDS.status.min);
+
+    // When rightPinned is false, only left columns count against viewport budget
+    const unpinnedRight = resolveEffectivePinnedWidths(wideDesired, {
+      viewportWidth: 900,
+      rightPinned: false,
+    });
+    assert.equal(unpinnedRight.student, 340);
+    assert.equal(unpinnedRight.kelas, 160);
+    assert.equal(unpinnedRight.status, 180);
+  });
+
+  it('caps active drag resize so middle scroll viewport never drops below minimum width', () => {
+    const base: PinnedColumnWidths = { ...DEFAULT_PINNED_WIDTHS };
+    // Defaults sum to 224 + 96 + 120 + 88 + 128 = 656.
+    // On a 1000px viewport with 280px min middle, max total pinned is 720 (+64px room).
+    const maxStudent = clampPinnedColumnWidthForViewport({
+      key: 'student',
+      desiredWidth: 380,
+      currentWidths: base,
+      viewportWidth: 1000,
+      rightPinned: true,
+    });
+    assert.equal(maxStudent, 224 + 64);
+
+    const maxStatus = clampPinnedColumnWidthForViewport({
+      key: 'status',
+      desiredWidth: 220,
+      currentWidths: base,
+      viewportWidth: 1000,
+      rightPinned: true,
+    });
+    assert.equal(maxStatus, 128 + 64);
+
+    // When right pane is unpinned, right column can grow up to its own max
+    const unpinnedStatus = clampPinnedColumnWidthForViewport({
+      key: 'status',
+      desiredWidth: 220,
+      currentWidths: base,
+      viewportWidth: 1000,
+      rightPinned: false,
+    });
+    assert.equal(unpinnedStatus, PINNED_COLUMN_BOUNDS.status.max);
+  });
+
+  it('persists all pinned column widths per lecturer/course and upgrades legacy prefs safely', () => {
+    const store = new Map<string, string>();
+    const prevWindow = (globalThis as Record<string, unknown>).window;
+    (globalThis as Record<string, unknown>).window = {
+      localStorage: {
+        getItem: (k: string) => store.get(k) ?? null,
+        setItem: (k: string, v: string) => store.set(k, v),
+      },
+    };
+    try {
+      const defaults = loadLayoutPrefs('lec-1', 'crs-1');
+      assert.equal(defaults.kelasWidth, KELAS_COL_DEFAULT_WIDTH);
+      assert.equal(defaults.finalWidth, RESULT_FINAL_WIDTH);
+      assert.equal(defaults.gradeWidth, RESULT_GRADE_WIDTH);
+      assert.equal(defaults.statusWidth, RESULT_STATUS_WIDTH);
+
+      saveLayoutPrefs('lec-1', 'crs-1', {
+        ...defaults,
+        studentWidth: 260,
+        kelasWidth: 124,
+        finalWidth: 144,
+        gradeWidth: 96,
+        statusWidth: 152,
+        widths: { 'col-1': 210 },
+      });
+
+      const reloaded = loadLayoutPrefs('lec-1', 'crs-1');
+      assert.equal(reloaded.studentWidth, 260);
+      assert.equal(reloaded.kelasWidth, 124);
+      assert.equal(reloaded.finalWidth, 144);
+      assert.equal(reloaded.gradeWidth, 96);
+      assert.equal(reloaded.statusWidth, 152);
+      assert.equal(reloaded.widths['col-1'], 210);
+
+      // Isolated per course
+      const otherCourse = loadLayoutPrefs('lec-1', 'crs-2');
+      assert.equal(otherCourse.kelasWidth, KELAS_COL_DEFAULT_WIDTH);
+
+      // Legacy stored JSON without new pinned fields falls back cleanly
+      store.set(
+        layoutPrefsStorageKey('lec-1', 'crs-legacy'),
+        JSON.stringify({ studentWidth: 280, widths: { a: 150 }, rightPinned: false })
+      );
+      const legacy = loadLayoutPrefs('lec-1', 'crs-legacy');
+      assert.equal(legacy.studentWidth, 280);
+      assert.equal(legacy.kelasWidth, KELAS_COL_DEFAULT_WIDTH);
+      assert.equal(legacy.finalWidth, RESULT_FINAL_WIDTH);
+      assert.equal(legacy.gradeWidth, RESULT_GRADE_WIDTH);
+      assert.equal(legacy.statusWidth, RESULT_STATUS_WIDTH);
+      assert.equal(legacy.rightPinned, false);
+
+      // Corrupted JSON falls back cleanly
+      store.set(layoutPrefsStorageKey('lec-1', 'crs-bad'), '{not-valid-json');
+      const bad = loadLayoutPrefs('lec-1', 'crs-bad');
+      assert.equal(bad.studentWidth, DEFAULT_PINNED_WIDTHS.student);
+    } finally {
+      if (prevWindow === undefined) {
+        delete (globalThis as Record<string, unknown>).window;
+      } else {
+        (globalThis as Record<string, unknown>).window = prevWindow;
+      }
+    }
   });
 });
 

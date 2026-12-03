@@ -89,13 +89,68 @@ export const ROW_HEIGHT_COMPACT = 32;
 export const COL_MIN_WIDTH = 72;
 export const COL_MAX_WIDTH = 320;
 export const COL_DEFAULT_WIDTH = 168;
-export const STUDENT_COL_MIN_WIDTH = 180;
+export const STUDENT_COL_MIN_WIDTH = 140;
 export const STUDENT_COL_MAX_WIDTH = 380;
 export const STUDENT_COL_DEFAULT_WIDTH = 224;
+export const KELAS_COL_MIN_WIDTH = 68;
+export const KELAS_COL_MAX_WIDTH = 220;
+export const KELAS_COL_DEFAULT_WIDTH = 96;
 export const GROUP_SUMMARY_COL_WIDTH = 112;
+export const RESULT_FINAL_MIN_WIDTH = 84;
+export const RESULT_FINAL_MAX_WIDTH = 200;
 export const RESULT_FINAL_WIDTH = 120;
+export const RESULT_GRADE_MIN_WIDTH = 64;
+export const RESULT_GRADE_MAX_WIDTH = 160;
 export const RESULT_GRADE_WIDTH = 88;
+export const RESULT_STATUS_MIN_WIDTH = 88;
+export const RESULT_STATUS_MAX_WIDTH = 220;
 export const RESULT_STATUS_WIDTH = 128;
+export const MIDDLE_MIN_VIEWPORT_WIDTH = 280;
+
+export type PinnedColumnKey = 'student' | 'kelas' | 'final' | 'grade' | 'status';
+
+export type PinnedColumnWidths = Record<PinnedColumnKey, number>;
+
+export const PINNED_COLUMN_BOUNDS: Readonly<
+  Record<PinnedColumnKey, { min: number; max: number; defaultWidth: number }>
+> = {
+  student: {
+    min: STUDENT_COL_MIN_WIDTH,
+    max: STUDENT_COL_MAX_WIDTH,
+    defaultWidth: STUDENT_COL_DEFAULT_WIDTH,
+  },
+  kelas: {
+    min: KELAS_COL_MIN_WIDTH,
+    max: KELAS_COL_MAX_WIDTH,
+    defaultWidth: KELAS_COL_DEFAULT_WIDTH,
+  },
+  final: {
+    min: RESULT_FINAL_MIN_WIDTH,
+    max: RESULT_FINAL_MAX_WIDTH,
+    defaultWidth: RESULT_FINAL_WIDTH,
+  },
+  grade: {
+    min: RESULT_GRADE_MIN_WIDTH,
+    max: RESULT_GRADE_MAX_WIDTH,
+    defaultWidth: RESULT_GRADE_WIDTH,
+  },
+  status: {
+    min: RESULT_STATUS_MIN_WIDTH,
+    max: RESULT_STATUS_MAX_WIDTH,
+    defaultWidth: RESULT_STATUS_WIDTH,
+  },
+};
+
+export const DEFAULT_PINNED_WIDTHS: Readonly<PinnedColumnWidths> = {
+  student: STUDENT_COL_DEFAULT_WIDTH,
+  kelas: KELAS_COL_DEFAULT_WIDTH,
+  final: RESULT_FINAL_WIDTH,
+  grade: RESULT_GRADE_WIDTH,
+  status: RESULT_STATUS_WIDTH,
+};
+
+const LEFT_PINNED_KEYS: readonly PinnedColumnKey[] = ['student', 'kelas'];
+const ALL_PINNED_KEYS: readonly PinnedColumnKey[] = ['student', 'kelas', 'final', 'grade', 'status'];
 
 export const KIND_GROUP_ORDER: readonly ColumnKindGroupKey[] = [
   'assignment',
@@ -132,6 +187,114 @@ export function clampColumnWidth(width: number, isStudentCol = false): number {
   const max = isStudentCol ? STUDENT_COL_MAX_WIDTH : COL_MAX_WIDTH;
   if (!Number.isFinite(width)) return isStudentCol ? STUDENT_COL_DEFAULT_WIDTH : COL_DEFAULT_WIDTH;
   return Math.round(Math.min(max, Math.max(min, width)));
+}
+
+export function clampPinnedColumnWidth(key: PinnedColumnKey, width: number): number {
+  const bounds = PINNED_COLUMN_BOUNDS[key];
+  if (!Number.isFinite(width)) return bounds.defaultWidth;
+  return Math.round(Math.min(bounds.max, Math.max(bounds.min, width)));
+}
+
+/**
+ * Resolves live pinned column widths for the current viewport so sticky panes
+ * never overlap and the scrollable middle area keeps at least `minMiddleWidth`
+ * (default 280px) whenever the viewport can accommodate the minimum pinned widths.
+ * Non-destructive: saved prefs remain intact when the viewport temporarily narrows.
+ */
+export function resolveEffectivePinnedWidths(
+  desired: PinnedColumnWidths,
+  params: {
+    viewportWidth: number;
+    rightPinned: boolean;
+    minMiddleWidth?: number;
+  }
+): PinnedColumnWidths {
+  const minMiddle = params.minMiddleWidth ?? MIDDLE_MIN_VIEWPORT_WIDTH;
+  const result: PinnedColumnWidths = {
+    student: clampPinnedColumnWidth('student', desired.student),
+    kelas: clampPinnedColumnWidth('kelas', desired.kelas),
+    final: clampPinnedColumnWidth('final', desired.final),
+    grade: clampPinnedColumnWidth('grade', desired.grade),
+    status: clampPinnedColumnWidth('status', desired.status),
+  };
+
+  if (!Number.isFinite(params.viewportWidth) || params.viewportWidth <= 0) {
+    return result;
+  }
+
+  const activeKeys = params.rightPinned ? ALL_PINNED_KEYS : LEFT_PINNED_KEYS;
+  const budget = Math.max(0, Math.floor(params.viewportWidth - minMiddle));
+  const activeTotal = activeKeys.reduce((sum, key) => sum + result[key], 0);
+  if (activeTotal <= budget) {
+    return result;
+  }
+
+  const excess = activeTotal - budget;
+  const slacks = activeKeys.map((key) => ({
+    key,
+    slack: Math.max(0, result[key] - PINNED_COLUMN_BOUNDS[key].min),
+  }));
+  const totalSlack = slacks.reduce((sum, item) => sum + item.slack, 0);
+  if (totalSlack <= 0) {
+    return result;
+  }
+
+  const reducible = Math.min(excess, totalSlack);
+  let reduced = 0;
+  const fractions: Array<{ key: PinnedColumnKey; frac: number; remainingSlack: number }> = [];
+
+  for (const { key, slack } of slacks) {
+    if (slack <= 0) continue;
+    const exact = (slack / totalSlack) * reducible;
+    const whole = Math.min(slack, Math.floor(exact));
+    result[key] -= whole;
+    reduced += whole;
+    fractions.push({ key, frac: exact - whole, remainingSlack: slack - whole });
+  }
+
+  let leftover = reducible - reduced;
+  fractions.sort((a, b) => b.frac - a.frac);
+  for (const entry of fractions) {
+    if (leftover <= 0) break;
+    if (entry.remainingSlack <= 0) continue;
+    result[entry.key] -= 1;
+    leftover -= 1;
+  }
+
+  return result;
+}
+
+/**
+ * Clamps a single pinned column's desired width during drag, auto-fit, or keyboard resize
+ * so the middle scrollable viewport retains at least `minMiddleWidth` (default 280px).
+ */
+export function clampPinnedColumnWidthForViewport(params: {
+  key: PinnedColumnKey;
+  desiredWidth: number;
+  currentWidths: PinnedColumnWidths;
+  viewportWidth: number;
+  rightPinned: boolean;
+  minMiddleWidth?: number;
+}): number {
+  const { key, desiredWidth, currentWidths, viewportWidth, rightPinned } = params;
+  const minMiddle = params.minMiddleWidth ?? MIDDLE_MIN_VIEWPORT_WIDTH;
+  const bounds = PINNED_COLUMN_BOUNDS[key];
+  const baseClamped = clampPinnedColumnWidth(key, desiredWidth);
+
+  const isKeySticky =
+    key === 'student' || key === 'kelas' || rightPinned;
+  if (!isKeySticky || !Number.isFinite(viewportWidth) || viewportWidth <= 0) {
+    return baseClamped;
+  }
+
+  const activeKeys = rightPinned ? ALL_PINNED_KEYS : LEFT_PINNED_KEYS;
+  const otherPinnedTotal = activeKeys.reduce(
+    (sum, k) => (k === key ? sum : sum + clampPinnedColumnWidth(k, currentWidths[k])),
+    0
+  );
+  const maxAllowedForViewport = Math.floor(viewportWidth - minMiddle - otherPinnedTotal);
+  const effectiveMax = Math.max(bounds.min, Math.min(bounds.max, maxAllowedForViewport));
+  return Math.round(Math.min(effectiveMax, Math.max(bounds.min, baseClamped)));
 }
 
 export function resolveColumnKindGroup(col: Pick<ResolvedGradebookColumn, 'kind' | 'sourceType'>): ColumnKindGroupKey {
@@ -746,6 +909,10 @@ export function computeColumnWindow(params: {
 // ==========================================
 export interface PenilaianLayoutPrefs {
   studentWidth: number;
+  kelasWidth: number;
+  finalWidth: number;
+  gradeWidth: number;
+  statusWidth: number;
   widths: Record<string, number>;
   order: string[];
   hiddenIds: string[];
@@ -756,6 +923,10 @@ export interface PenilaianLayoutPrefs {
 
 export const DEFAULT_LAYOUT_PREFS: PenilaianLayoutPrefs = {
   studentWidth: STUDENT_COL_DEFAULT_WIDTH,
+  kelasWidth: KELAS_COL_DEFAULT_WIDTH,
+  finalWidth: RESULT_FINAL_WIDTH,
+  gradeWidth: RESULT_GRADE_WIDTH,
+  statusWidth: RESULT_STATUS_WIDTH,
   widths: {},
   order: [],
   hiddenIds: [],
@@ -764,15 +935,25 @@ export const DEFAULT_LAYOUT_PREFS: PenilaianLayoutPrefs = {
   collapsedGroups: [],
 };
 
+function createDefaultLayoutPrefs(): PenilaianLayoutPrefs {
+  return {
+    ...DEFAULT_LAYOUT_PREFS,
+    widths: {},
+    order: [],
+    hiddenIds: [],
+    collapsedGroups: [],
+  };
+}
+
 export function layoutPrefsStorageKey(lecturerId: string, courseId: string): string {
   return `laras:penilaian:layout:${lecturerId || 'default'}:${courseId}`;
 }
 
 export function loadLayoutPrefs(lecturerId: string, courseId: string): PenilaianLayoutPrefs {
   try {
-    if (typeof window === 'undefined' || !window.localStorage) return { ...DEFAULT_LAYOUT_PREFS };
+    if (typeof window === 'undefined' || !window.localStorage) return createDefaultLayoutPrefs();
     const raw = window.localStorage.getItem(layoutPrefsStorageKey(lecturerId, courseId));
-    if (!raw) return { ...DEFAULT_LAYOUT_PREFS };
+    if (!raw) return createDefaultLayoutPrefs();
     const parsed = JSON.parse(raw) as Partial<PenilaianLayoutPrefs>;
     const widths: Record<string, number> = {};
     if (parsed.widths && typeof parsed.widths === 'object') {
@@ -783,7 +964,11 @@ export function loadLayoutPrefs(lecturerId: string, courseId: string): Penilaian
       }
     }
     return {
-      studentWidth: clampColumnWidth(parsed.studentWidth ?? STUDENT_COL_DEFAULT_WIDTH, true),
+      studentWidth: clampPinnedColumnWidth('student', parsed.studentWidth ?? STUDENT_COL_DEFAULT_WIDTH),
+      kelasWidth: clampPinnedColumnWidth('kelas', parsed.kelasWidth ?? KELAS_COL_DEFAULT_WIDTH),
+      finalWidth: clampPinnedColumnWidth('final', parsed.finalWidth ?? RESULT_FINAL_WIDTH),
+      gradeWidth: clampPinnedColumnWidth('grade', parsed.gradeWidth ?? RESULT_GRADE_WIDTH),
+      statusWidth: clampPinnedColumnWidth('status', parsed.statusWidth ?? RESULT_STATUS_WIDTH),
       widths,
       order: Array.isArray(parsed.order) ? parsed.order.filter((x): x is string => typeof x === 'string') : [],
       hiddenIds: Array.isArray(parsed.hiddenIds)
@@ -798,7 +983,7 @@ export function loadLayoutPrefs(lecturerId: string, courseId: string): Penilaian
         : [],
     };
   } catch {
-    return { ...DEFAULT_LAYOUT_PREFS };
+    return createDefaultLayoutPrefs();
   }
 }
 

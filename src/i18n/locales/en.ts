@@ -5102,6 +5102,8 @@ export const en = {
   'penilaian.grid.maxShort': 'Max {max}',
   'penilaian.grid.weightShort': 'Weight {weight}%',
   'penilaian.grid.bonusShort': 'Bonus +{bonus}',
+  'penilaian.grid.dueShort': 'Due {date}',
+  'penilaian.grid.resizeHandleTitle': 'Drag to resize, double-click to auto-fit',
   'penilaian.grid.sourceAssignment': 'From assignment',
   'penilaian.grid.sourceLive': 'Live class',
   'penilaian.grid.sourceAttendance': 'Attendance',

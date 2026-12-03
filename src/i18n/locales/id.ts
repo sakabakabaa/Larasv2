@@ -5104,6 +5104,8 @@ export const id: Record<TranslationKey, string> = {
   'penilaian.grid.maxShort': 'Maks {max}',
   'penilaian.grid.weightShort': 'Bobot {weight}%',
   'penilaian.grid.bonusShort': 'Bonus +{bonus}',
+  'penilaian.grid.dueShort': 'Tenggat {date}',
+  'penilaian.grid.resizeHandleTitle': 'Seret untuk ubah lebar, klik ganda untuk sesuaikan otomatis',
   'penilaian.grid.sourceAssignment': 'Dari tugas',
   'penilaian.grid.sourceLive': 'Kelas langsung',
   'penilaian.grid.sourceAttendance': 'Kehadiran',
