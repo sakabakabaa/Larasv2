@@ -1,4 +1,11 @@
 import { LiveClassSession, LiveStudentAttempt } from '../../../types/lms';
+import {
+  LIVE_BATCH_AI_MAX_ITEMS,
+  collectEligibleLiveWorkUnits,
+  evaluateLiveAnswerAiEligibility,
+  isWrittenLiveElement,
+} from '../../../shared/liveAiGrading';
+import { estimateCostUsd, estimateTokensFromText } from '../../../shared/batchPreGrading';
 import { ApiError, LiveClassApi, paginateArray } from '../types';
 import { MockStore } from './state';
 
@@ -306,13 +313,21 @@ export function createMockLiveClassApi(store: MockStore): LiveClassApi {
         if (!sess) throw new ApiError({ code: 'NOT_FOUND', status: 404, message: 'Live session not found.' });
         const attempt = sess.attempts[studentId];
         if (!attempt) throw new ApiError({ code: 'NOT_FOUND', status: 404, message: 'Attempt not found.' });
-        const targetIds = payload.elementId
+        const writtenEls = sess.elements.filter(isWrittenLiveElement);
+        const requestedIds = payload.elementId
           ? [payload.elementId]
-          : payload.elementIds ?? sess.elements.filter((e) => e.type === 'writing' || e.type === 'reflection').map((e) => e.id);
+          : payload.elementIds ?? writtenEls.map((e) => e.id);
+        const isExplicitTarget = Boolean(payload.elementId || (payload.elementIds && payload.elementIds.length > 0));
         const nextDrafts = { ...(attempt.aiDraft ?? {}) };
-        for (const elId of targetIds) {
-          const text = String(attempt.answers[elId] ?? '').trim();
-          if (!text) continue;
+        const generatedElementIds: string[] = [];
+        for (const elId of requestedIds) {
+          const el = writtenEls.find((e) => e.id === elId);
+          if (!el) continue;
+          const check = evaluateLiveAnswerAiEligibility(el, attempt, sess.elements, {
+            allowExistingDraft: isExplicitTarget,
+          });
+          if (!check.eligible) continue;
+          const text = check.studentText;
           const quote = text.slice(0, Math.min(40, text.length));
           nextDrafts[elId] = {
             generatedAt: new Date().toISOString(),
@@ -339,10 +354,11 @@ export function createMockLiveClassApi(store: MockStore): LiveClassApi {
             flags: [],
             reviewStatus: 'pending',
           };
+          generatedElementIds.push(elId);
         }
         attempt.aiDraft = nextDrafts;
         attempt.revision = (attempt.revision ?? 0) + 1;
-        return { sessionId, attempt: { ...attempt }, generatedElementIds: targetIds };
+        return { sessionId, attempt: { ...attempt }, generatedElementIds };
       });
     },
     reviewAiFinding(sessionId, studentId, payload, requestId) {
@@ -412,6 +428,19 @@ export function createMockLiveClassApi(store: MockStore): LiveClassApi {
       return store.runQuery(() => {
         const sess = store.workspace.liveSessions.find((s) => s.id === sessionId);
         if (!sess) throw new ApiError({ code: 'NOT_FOUND', status: 404, message: 'Live session not found.' });
+        const { units, skippedCount, skipBreakdown } = collectEligibleLiveWorkUnits({
+          elements: sess.elements,
+          attempts: sess.attempts,
+          scopedStudentIds: null,
+        });
+        let estimatedInputTokens = 0;
+        let estimatedOutputTokens = 0;
+        for (const u of units) {
+          estimatedInputTokens += 280 + estimateTokensFromText(u.studentText);
+          estimatedOutputTokens += 340;
+        }
+        const model = 'gemini-4-hydrogen';
+        const estimatedCostUsd = estimateCostUsd(estimatedInputTokens, estimatedOutputTokens, model);
         return {
           courseId: sess.courseId,
           assignmentId: sess.id,
@@ -419,13 +448,13 @@ export function createMockLiveClassApi(store: MockStore): LiveClassApi {
           assignmentTitle: sess.title,
           courseCode: '',
           courseLanguage: 'id' as const,
-          model: 'gemini-4-hydrogen',
-          eligibleCount: 0,
-          skippedCount: 0,
-          skipBreakdown: {},
-          estimatedInputTokens: 0,
-          estimatedOutputTokens: 0,
-          estimatedCostUsd: 0,
+          model,
+          eligibleCount: units.length,
+          skippedCount,
+          skipBreakdown,
+          estimatedInputTokens,
+          estimatedOutputTokens,
+          estimatedCostUsd,
           quota: {
             courseDailyLimit: 200,
             courseUsedToday: 0,
@@ -440,6 +469,8 @@ export function createMockLiveClassApi(store: MockStore): LiveClassApi {
           activeBatch: null,
           geminiConfigured: true,
           matrixApproved: true,
+          maxItemsPerRun: LIVE_BATCH_AI_MAX_ITEMS,
+          capExceeded: units.length > LIVE_BATCH_AI_MAX_ITEMS,
         };
       });
     },
@@ -447,6 +478,18 @@ export function createMockLiveClassApi(store: MockStore): LiveClassApi {
       return store.runMutation('liveClass.startBatchAi', requestId, () => {
         const sess = store.workspace.liveSessions.find((s) => s.id === sessionId);
         if (!sess) throw new ApiError({ code: 'NOT_FOUND', status: 404, message: 'Live session not found.' });
+        const { units, skippedCount, skipBreakdown } = collectEligibleLiveWorkUnits({
+          elements: sess.elements,
+          attempts: sess.attempts,
+          scopedStudentIds: null,
+        });
+        if (units.length > LIVE_BATCH_AI_MAX_ITEMS) {
+          throw new ApiError({
+            code: 'BAD_REQUEST',
+            status: 400,
+            message: `Bulk AI is capped at ${LIVE_BATCH_AI_MAX_ITEMS} written answers per run.`,
+          });
+        }
         return {
           batch: {
             id: `laib-${Date.now().toString(36)}`,
@@ -459,13 +502,13 @@ export function createMockLiveClassApi(store: MockStore): LiveClassApi {
             model: 'gemini-4-hydrogen',
             status: 'completed' as const,
             courseLanguage: 'id' as const,
-            totalItems: 0,
-            eligibleCount: 0,
-            skippedCount: 0,
-            succeededCount: 0,
+            totalItems: units.length,
+            eligibleCount: units.length,
+            skippedCount,
+            succeededCount: units.length,
             failedCount: 0,
             flaggedCount: 0,
-            skipBreakdown: {},
+            skipBreakdown,
             estimatedInputTokens: 0,
             estimatedOutputTokens: 0,
             actualInputTokens: 0,

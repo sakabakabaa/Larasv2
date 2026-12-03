@@ -41,9 +41,12 @@ import { buildLiveAnswerCards } from '../../shared/liveAnswerCards';
 import {
   buildLiveAttemptAiSummaryFeedback,
   computeLiveCombinedSuggestedScore,
+  evaluateLiveAnswerAiEligibility,
   isWrittenLiveElement,
   summarizeLiveAttemptAi,
+  type LiveAnswerAiEligibility,
 } from '../../shared/liveAiGrading';
+import { classifyLiveElement } from '../../shared/liveClosedToken';
 import { mergeAiFeedback } from '../../shared/markedScript';
 import { studentsInSection } from '../../shared/liveSessionAudience';
 import {
@@ -317,6 +320,17 @@ export const LiveClassGradingView: React.FC<LiveClassGradingViewProps> = ({
     [session]
   );
 
+  const showBulkAiToolbarBtn = useMemo(
+    () =>
+      Boolean(
+        session?.elements.some((el) => {
+          const kind = classifyLiveElement(el);
+          return kind === 'manual_essay' || kind === 'keyed_closed_list' || kind === 'manual_no_key';
+        })
+      ),
+    [session]
+  );
+
   const highConfidenceSummary = useMemo(() => {
     let qualifyingCount = 0;
     let excludedCount = 0;
@@ -524,6 +538,17 @@ export const LiveClassGradingView: React.FC<LiveClassGradingViewProps> = ({
     [session, selectedAttempt]
   );
 
+  const aiEligibilityByElementId = useMemo(() => {
+    const map: Record<string, LiveAnswerAiEligibility> = {};
+    if (!session || !selectedAttempt) return map;
+    for (const el of session.elements) {
+      map[el.id] = evaluateLiveAnswerAiEligibility(el, selectedAttempt, session.elements, {
+        allowExistingDraft: true,
+      });
+    }
+    return map;
+  }, [session, selectedAttempt]);
+
   const attemptSyncKey = `${session?.id ?? ''}:${selectedRow?.student.id ?? ''}:${selectedAttempt?.score ?? 'none'}:${selectedAttempt?.feedback ?? ''}:${canonicalOverrides(selectedAttempt?.answerOverrides)}`;
 
   useEffect(() => {
@@ -540,7 +565,12 @@ export const LiveClassGradingView: React.FC<LiveClassGradingViewProps> = ({
     setUserEditedScore(false);
     if (Number.isFinite(selectedAttempt.score)) {
       setScoreText(String(selectedAttempt.score));
-    } else if (storedCardsResult?.autoSummary.scaledScore100 !== null && storedCardsResult?.autoSummary.scaledScore100 !== undefined) {
+    } else if (
+      storedCardsResult &&
+      !storedCardsResult.unmappedAnswers &&
+      storedCardsResult.autoSummary.scaledScore100 !== null &&
+      storedCardsResult.autoSummary.scaledScore100 !== undefined
+    ) {
       setScoreText(String(storedCardsResult.autoSummary.scaledScore100));
     } else {
       setScoreText('');
@@ -581,6 +611,7 @@ export const LiveClassGradingView: React.FC<LiveClassGradingViewProps> = ({
   const initialScoreForDirty = useMemo(() => {
     if (!selectedAttempt) return '';
     if (Number.isFinite(selectedAttempt.score)) return String(selectedAttempt.score);
+    if (storedCardsResult?.unmappedAnswers) return '';
     const baseAuto = storedCardsResult?.autoSummary.scaledScore100;
     return baseAuto !== null && baseAuto !== undefined ? String(baseAuto) : '';
   }, [selectedAttempt, storedCardsResult]);
@@ -1456,8 +1487,15 @@ export const LiveClassGradingView: React.FC<LiveClassGradingViewProps> = ({
                 <p className="text-[11px] text-[var(--semantic-danger)]">{scoreError}</p>
               )}
 
-              {/* Suggestion caption (when no stored score) */}
-              {!hasStoredScore && scaledAutoScore !== null && cardsResult && (
+              {/* Neutral manual-entry note when answers cannot be mapped */}
+              {!hasStoredScore && cardsResult?.unmappedAnswers && (
+                <p className="text-[11px] text-[var(--text-ink-2)] bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] rounded-lg px-2.5 py-1.5 leading-snug">
+                  {t('liveGrading.unmappedNoAutoScoreNote')}
+                </p>
+              )}
+
+              {/* Suggestion caption (when no stored score and auto score is derivable) */}
+              {!hasStoredScore && !cardsResult?.unmappedAnswers && scaledAutoScore !== null && cardsResult && (
                 <p className="text-[11px] text-[var(--brand-text)] bg-[var(--brand-tint)]/55 rounded-lg px-2.5 py-1.5 leading-snug">
                   {t('liveGrading.autoSuggestionNote', {
                     scaled: scaledAutoScore,
@@ -1468,7 +1506,8 @@ export const LiveClassGradingView: React.FC<LiveClassGradingViewProps> = ({
               )}
 
               {/* AI combined suggested score hint (never auto-overwrites lecturer's score) */}
-              {combinedScoreHint?.combinedScore100 !== null &&
+              {!cardsResult?.unmappedAnswers &&
+                combinedScoreHint?.combinedScore100 !== null &&
                 combinedScoreHint?.combinedScore100 !== undefined && (
                   <div className="text-[11px] text-[var(--brand-text)] bg-[var(--brand-tint-soft)] border border-[var(--brand-action)]/20 rounded-lg px-2.5 py-1.5 flex items-center justify-between gap-2">
                     <span className="inline-flex items-center gap-1.5 min-w-0">
@@ -1498,6 +1537,7 @@ export const LiveClassGradingView: React.FC<LiveClassGradingViewProps> = ({
 
               {/* Mismatch caption (when stored score differs from scaled auto total) */}
               {hasStoredScore &&
+                !cardsResult?.unmappedAnswers &&
                 scaledAutoScore !== null &&
                 selectedAttempt.score !== scaledAutoScore && (
                   <div className="text-[11px] text-[var(--text-ink-2)] bg-[var(--bg-surface-2)] rounded-lg px-2.5 py-1.5 flex items-center justify-between gap-2">
@@ -1522,7 +1562,7 @@ export const LiveClassGradingView: React.FC<LiveClassGradingViewProps> = ({
                   </div>
                 )}
 
-              {cardsResult && cardsResult.autoSummary.possible > 0 && (
+              {cardsResult && !cardsResult.unmappedAnswers && cardsResult.autoSummary.possible > 0 && (
                 <p className="text-[11px] text-[var(--text-ink-3)] tabular-nums">
                   {t('liveGrading.autoRawPointsHint', {
                     earned: cardsResult.autoSummary.earned,
@@ -1779,7 +1819,7 @@ export const LiveClassGradingView: React.FC<LiveClassGradingViewProps> = ({
             </ToolbarSecondaryButton>
           )}
 
-          {!isLocked && hasWrittenElements && (
+          {!isLocked && showBulkAiToolbarBtn && (
             <ToolbarSecondaryButton
               onClick={() => setBatchModalOpen(true)}
               icon={<Sparkles className="w-3.5 h-3.5 shrink-0 text-[var(--brand-text)]" aria-hidden="true" />}
@@ -1921,6 +1961,7 @@ export const LiveClassGradingView: React.FC<LiveClassGradingViewProps> = ({
                   onToggleOverride={handleToggleOverride}
                   annotations={selectedAttempt.annotations}
                   aiDraft={selectedAttempt.aiDraft}
+                  aiEligibilityByElementId={aiEligibilityByElementId}
                   activeMarkId={activeMarkId}
                   onSelectMark={setActiveMarkId}
                   onAddAnnotation={handleAddAnnotation}

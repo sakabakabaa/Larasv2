@@ -182,7 +182,7 @@ export const LiveAiReviewPanel: React.FC<LiveAiReviewPanelProps> = ({
   }
 
   if (!summary.hasAnyAiDraft) {
-    const noAnsweredWritten = summary.answeredWrittenElementIds.length === 0;
+    const noEligibleWritten = summary.eligibleWrittenElementIds.length === 0;
     return (
       <div className="rounded-xl border border-dashed border-[var(--border-strong)] bg-[var(--bg-surface-2)]/60 p-4 text-center space-y-3">
         <div className="w-9 h-9 rounded-xl bg-[var(--brand-tint)] text-[var(--brand-text)] mx-auto flex items-center justify-center">
@@ -199,7 +199,7 @@ export const LiveAiReviewPanel: React.FC<LiveAiReviewPanelProps> = ({
         {!readOnly && (
           <button
             type="button"
-            disabled={anyAiBusy || noAnsweredWritten}
+            disabled={anyAiBusy || noEligibleWritten}
             onClick={() => void onGenerateAll()}
             className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold bg-[var(--brand-action)] text-white hover:bg-[var(--brand-action-hover)] disabled:opacity-45 transition-colors"
           >
@@ -210,7 +210,7 @@ export const LiveAiReviewPanel: React.FC<LiveAiReviewPanelProps> = ({
             )}
             {allBusy
               ? t('aiReview.generating')
-              : noAnsweredWritten
+              : noEligibleWritten
               ? t('liveGrading.ai.noWrittenAnswerYet')
               : t('liveGrading.ai.runAllBtn')}
           </button>
@@ -259,7 +259,7 @@ export const LiveAiReviewPanel: React.FC<LiveAiReviewPanelProps> = ({
               </span>
             )}
           </div>
-          {!readOnly && summary.answeredWrittenElementIds.length > 0 && (
+          {!readOnly && summary.eligibleWrittenElementIds.length > 0 && (
             <button
               type="button"
               disabled={anyAiBusy}

@@ -5,6 +5,7 @@ import type {
   AIDraftFinding,
   BatchAiConfidenceLevel,
   BatchAiReviewFlag,
+  BatchAiSkipReason,
   LiveAttemptAiDraftMap,
   LiveAttemptAnnotations,
   LiveStudentAttempt,
@@ -15,34 +16,32 @@ import { confidenceScoreToLevel } from './batchPreGrading';
 import { isAttemptLecturerGraded } from './liveClassHelpers';
 import { buildFeedbackFromApprovedFindings, countDraftFindings } from './gradingRules';
 import type { ScriptMarkItem } from './markedScript';
+import {
+  classifyLiveElement,
+  isAiEligibleLiveElement,
+  isLiveAnswerTooShortForAi,
+} from './liveClosedToken';
+
+/** Hard cap on written answers processed in a single Live Class Bulk AI run. */
+export const LIVE_BATCH_AI_MAX_ITEMS = 50;
 
 function nonEmptyText(value: unknown): string | null {
   return typeof value === 'string' && value.trim().length > 0 ? value.trim() : null;
 }
 
 /**
- * Matches the manual/written item definition on the Live Class grading page:
- * - `writing` and `reflection` elements are always written answers.
- * - `short_answer` without an answer key (or v1 reference-mode short answers with points <= 0
- *   and an explanation that isn't "Also accepted:") are written answers.
- * - Auto-keyed items (`mcq`, `gap_fill`, `pair_match`, `sort_list`, keyed `short_answer`)
- *   are NEVER written answers and NEVER sent to AI.
+ * Returns true ONLY for open written essay elements (`writing` / `reflection` without a
+ * closed-token answer key).
+ * - Closed-token lists (`JA/NEIN`, `richtig/falsch`, `a/b/c`, etc.) are classified as keyed -> false.
+ * - Unkeyed `short_answer` items ("Tanpa kunci") are manual-only -> false.
+ * - Standard keyed items (`mcq`, `gap_fill`, `pair_match`, `sort_list`, keyed `short_answer`) -> false.
  */
 export function isWrittenLiveElement(element: ActivityElement): boolean {
-  if (element.type === 'writing' || element.type === 'reflection') return true;
-  if (element.type !== 'short_answer') return false;
-  const keyText = nonEmptyText(element.answerKeyText);
-  if (!keyText) return true;
-  const explanation = nonEmptyText(element.explanation);
-  return (
-    (!Number.isFinite(element.points) || element.points <= 0) &&
-    Boolean(explanation) &&
-    !explanation!.startsWith('Also accepted:')
-  );
+  return isAiEligibleLiveElement(element);
 }
 
 /**
- * Returns the student's plain written text for a written live element, including the
+ * Returns the student's plain written text for an answerable live element, including the
  * legacy v1 fallback when a single writing/reflection prompt stored text at `answers.text`.
  */
 export function extractWrittenLiveAnswerText(
@@ -74,6 +73,180 @@ export function extractWrittenLiveAnswerText(
       .trim();
   }
   return '';
+}
+
+function hasAnyRawAnswerForElement(
+  element: ActivityElement,
+  answers: Record<string, unknown>
+): boolean {
+  const raw = answers[element.id];
+  if (typeof raw === 'string') return raw.trim().length > 0;
+  if (Array.isArray(raw)) return raw.some((v) => nonEmptyText(v) !== null);
+  if (raw && typeof raw === 'object') {
+    return Object.values(raw as Record<string, unknown>).some((v) => nonEmptyText(v) !== null);
+  }
+  return false;
+}
+
+export type LiveAnswerAiEligibility =
+  | { eligible: true; studentText: string }
+  | {
+      eligible: false;
+      reason:
+        | 'closed_list'
+        | 'no_key'
+        | 'no_text_content'
+        | 'too_short'
+        | 'already_has_ai_suggestion'
+        | 'already_annotated'
+        | 'interactive_assignment';
+    };
+
+/**
+ * Single source of truth for deciding whether a specific (element, attempt) written answer
+ * may be sent to AI.
+ * Never sends:
+ * - closed-token lists (`closed_list`)
+ * - unkeyed short answers (`no_key`)
+ * - standard auto-keyed or non-answerable elements (`interactive_assignment`)
+ * - empty answers (`no_text_content`)
+ * - answers under 5 words unless the prompt explicitly asks for a short answer (`too_short`)
+ * - answers that already have a lecturer inline annotation (`already_annotated`)
+ * - answers that already have a usable AI draft (`already_has_ai_suggestion`, unless allowExistingDraft is true for explicit single-question re-run)
+ */
+export function evaluateLiveAnswerAiEligibility(
+  element: ActivityElement,
+  attempt: Pick<LiveStudentAttempt, 'answers' | 'aiDraft' | 'annotations'> | undefined | null,
+  allElements: ActivityElement[],
+  options?: { allowExistingDraft?: boolean }
+): LiveAnswerAiEligibility {
+  const classification = classifyLiveElement(element);
+  if (classification === 'keyed_closed_list') {
+    return { eligible: false, reason: 'closed_list' };
+  }
+  if (classification === 'manual_no_key') {
+    return { eligible: false, reason: 'no_key' };
+  }
+  if (classification !== 'manual_essay') {
+    return { eligible: false, reason: 'interactive_assignment' };
+  }
+
+  const studentText = extractWrittenLiveAnswerText(
+    element,
+    attempt?.answers ?? {},
+    allElements
+  );
+  if (!studentText) {
+    return { eligible: false, reason: 'no_text_content' };
+  }
+  if (isLiveAnswerTooShortForAi(element, studentText)) {
+    return { eligible: false, reason: 'too_short' };
+  }
+  if ((attempt?.annotations?.[element.id]?.length ?? 0) > 0) {
+    return { eligible: false, reason: 'already_annotated' };
+  }
+  if (!options?.allowExistingDraft && isUsableLiveElementAiDraft(attempt?.aiDraft?.[element.id])) {
+    return { eligible: false, reason: 'already_has_ai_suggestion' };
+  }
+
+  return { eligible: true, studentText };
+}
+
+export interface EligibleLiveWorkUnit {
+  studentId: string;
+  element: ActivityElement;
+  studentText: string;
+  attemptRevision: number;
+}
+
+/**
+ * Collects eligible written answers for Live Class Bulk AI along with an exact skip-reason breakdown
+ * shared by both the server service and mock API.
+ */
+export function collectEligibleLiveWorkUnits(params: {
+  elements: ActivityElement[];
+  attempts: Record<string, LiveStudentAttempt>;
+  scopedStudentIds: Set<string> | null;
+}): {
+  units: EligibleLiveWorkUnit[];
+  skippedCount: number;
+  skipBreakdown: Partial<Record<BatchAiSkipReason, number>>;
+} {
+  const writtenElements: ActivityElement[] = [];
+  const closedListElements: ActivityElement[] = [];
+  const noKeyElements: ActivityElement[] = [];
+
+  for (const el of params.elements) {
+    const kind = classifyLiveElement(el);
+    if (kind === 'manual_essay') writtenElements.push(el);
+    else if (kind === 'keyed_closed_list') closedListElements.push(el);
+    else if (kind === 'manual_no_key') noKeyElements.push(el);
+  }
+
+  const skipBreakdown: Partial<Record<BatchAiSkipReason, number>> = {};
+  let skippedCount = 0;
+  const addSkip = (reason: BatchAiSkipReason, count = 1) => {
+    if (count <= 0) return;
+    skippedCount += count;
+    skipBreakdown[reason] = (skipBreakdown[reason] ?? 0) + count;
+  };
+
+  const attemptsList = Object.values(params.attempts).filter(
+    (att) => !params.scopedStudentIds || params.scopedStudentIds.has(att.studentId)
+  );
+
+  // If the session has no essays, closed-list items, or unkeyed short answers, mark as interactive/auto-only
+  if (
+    writtenElements.length === 0 &&
+    closedListElements.length === 0 &&
+    noKeyElements.length === 0
+  ) {
+    addSkip('interactive_assignment', attemptsList.length);
+    return { units: [], skippedCount, skipBreakdown };
+  }
+
+  const units: EligibleLiveWorkUnit[] = [];
+
+  for (const att of attemptsList) {
+    if (isAttemptLecturerGraded(att)) {
+      addSkip('already_graded');
+      continue;
+    }
+    if (!att.submittedAt) {
+      addSkip('not_submitted');
+      continue;
+    }
+
+    const answers = att.answers ?? {};
+
+    // Count answered closed-token list items & unkeyed short answers explicitly as skipped reasons
+    for (const el of closedListElements) {
+      if (hasAnyRawAnswerForElement(el, answers)) {
+        addSkip('closed_list');
+      }
+    }
+    for (const el of noKeyElements) {
+      if (hasAnyRawAnswerForElement(el, answers)) {
+        addSkip('no_key');
+      }
+    }
+
+    for (const el of writtenElements) {
+      const check = evaluateLiveAnswerAiEligibility(el, att, params.elements);
+      if (!check.eligible) {
+        addSkip(check.reason);
+        continue;
+      }
+      units.push({
+        studentId: att.studentId,
+        element: el,
+        studentText: check.studentText,
+        attemptRevision: att.revision ?? 0,
+      });
+    }
+  }
+
+  return { units, skippedCount, skipBreakdown };
 }
 
 /**
@@ -156,6 +329,7 @@ export function isLiveElementHighConfidence(draft: AIDraftEvaluation | undefined
 export interface LiveAttemptAiSummary {
   writtenElementIds: string[];
   answeredWrittenElementIds: string[];
+  eligibleWrittenElementIds: string[];
   draftCount: number;
   totalFindings: number;
   pendingFindings: number;
@@ -182,6 +356,9 @@ export function summarizeLiveAttemptAi(
   const answers = attempt?.answers ?? {};
   const answeredWrittenElementIds = writtenEls
     .filter((el) => extractWrittenLiveAnswerText(el, answers, elements).length > 0)
+    .map((el) => el.id);
+  const eligibleWrittenElementIds = writtenEls
+    .filter((el) => evaluateLiveAnswerAiEligibility(el, attempt, elements).eligible)
     .map((el) => el.id);
 
   const draftMap: LiveAttemptAiDraftMap = attempt?.aiDraft ?? {};
@@ -249,6 +426,7 @@ export function summarizeLiveAttemptAi(
   return {
     writtenElementIds,
     answeredWrittenElementIds,
+    eligibleWrittenElementIds,
     draftCount: drafts.length,
     totalFindings,
     pendingFindings,
@@ -270,13 +448,13 @@ export interface LiveCombinedScoreHint {
   aiWrittenEarned: number;
   aiWrittenPossible: number;
   hasAiWrittenScore: boolean;
-  /** Combined auto + AI-written suggested score scaled to 0–100 (or null if no AI score yet). */
+  /** Combined auto + AI-written suggested score scaled to 0–100 (or null if no AI score yet or unmappable). */
   combinedScore100: number | null;
 }
 
 /**
  * Computes the combined 0–100 suggested score hint from auto-keyed answers (respecting
- * lecturer overrides) plus AI suggested scores on written answers.
+ * lecturer overrides) plus AI suggested scores on written essay answers.
  */
 export function computeLiveCombinedSuggestedScore(
   elements: ActivityElement[],
@@ -300,28 +478,38 @@ export function computeLiveCombinedSuggestedScore(
     attempt.answers ?? {},
     attempt.answerOverrides
   );
+  if (cardsResult.unmappedAnswers) {
+    return {
+      autoEarned: 0,
+      autoPossible: 0,
+      aiWrittenEarned: 0,
+      aiWrittenPossible: 0,
+      hasAiWrittenScore: false,
+      combinedScore100: null,
+    };
+  }
+
   const autoEarned = cardsResult.autoSummary.earned;
   const autoPossible = cardsResult.autoSummary.possible;
 
   const draftMap = attempt.aiDraft ?? {};
-  const manualCards = cardsResult.manualCards;
+  const essayCards = cardsResult.manualCards.filter((c) => c.manualReason === 'essay');
 
   // Determine per-card max weight: use element points if > 0; if all written cards have 0 points,
   // treat each written card as 100 pts (or equal weight when no auto points exist).
-  const writtenHasPoints = manualCards.some((c) => c.possible > 0);
+  const writtenHasPoints = essayCards.some((c) => c.possible > 0);
   const fallbackWeight = writtenHasPoints ? 10 : 100;
 
   let aiWrittenEarned = 0;
   let aiWrittenPossible = 0;
   let scoredCount = 0;
 
-  for (const card of manualCards) {
+  for (const card of essayCards) {
     const weight = card.possible > 0 ? card.possible : fallbackWeight;
     aiWrittenPossible += weight;
     const draft = draftMap[card.id];
     if (draft && typeof draft.suggestedScore === 'number' && Number.isFinite(draft.suggestedScore)) {
       scoredCount += 1;
-      // Draft suggestedScore is normalized to the element's max points (weight)
       aiWrittenEarned += Math.max(0, Math.min(weight, draft.suggestedScore));
     }
   }

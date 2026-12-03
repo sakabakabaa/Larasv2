@@ -323,7 +323,7 @@ export const BreadcrumbBar: React.FC = () => {
                     sessionId: route.sessionId,
                   }),
         });
-        list.push({ label: t('nav.item.penilaian') });
+        list.push({ label: t('breadcrumb.liveGrading') });
         break;
       }
 

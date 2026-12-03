@@ -1,0 +1,546 @@
+import type { ActivityElement, ActivityElementType } from '../types/lms';
+import { getSortListAnswerKey } from './liveScoring';
+
+export interface ClosedTokenExpectedLine {
+  index: number;
+  lineNumber: number | null;
+  label: string | null;
+  expected: string;
+  normalized: string;
+}
+
+export interface ClosedTokenLineVerdict {
+  index: number;
+  label: string | null;
+  expected: string;
+  student: string | null;
+  correct: boolean;
+}
+
+export interface ClosedTokenEvaluation {
+  lines: ClosedTokenLineVerdict[];
+  matchedCount: number;
+  totalCount: number;
+  allCorrect: boolean;
+}
+
+export type LiveElementClassification =
+  | 'non_answerable'
+  | 'keyed_standard'
+  | 'keyed_closed_list'
+  | 'manual_no_key'
+  | 'manual_essay';
+
+const ANSWERABLE_TYPES: ReadonlySet<ActivityElementType> = new Set([
+  'mcq',
+  'short_answer',
+  'sort_list',
+  'pair_match',
+  'gap_fill',
+  'writing',
+  'reflection',
+]);
+
+/**
+ * Known closed-vocabulary tokens across German, Indonesian, and English exercises.
+ */
+const KNOWN_CLOSED_TOKENS: ReadonlySet<string> = new Set([
+  // German binary / true-false
+  'ja',
+  'nein',
+  'richtig',
+  'falsch',
+  'wahr',
+  'stimmt',
+  'stimmt nicht',
+  'positiv',
+  'negativ',
+  'formell',
+  'informell',
+  // English binary / true-false
+  'yes',
+  'no',
+  'true',
+  'false',
+  'correct',
+  'incorrect',
+  'right',
+  'wrong',
+  'formal',
+  'informal',
+  'positive',
+  'negative',
+  // Indonesian binary / true-false
+  'ya',
+  'tidak',
+  'benar',
+  'salah',
+  'betul',
+  'tepat',
+  'kurang tepat',
+  // German articles & grammar labels
+  'der',
+  'die',
+  'das',
+  'den',
+  'dem',
+  'des',
+  'ein',
+  'eine',
+  'einen',
+  'einem',
+  'einer',
+  'kein',
+  'keine',
+  'keinen',
+  'keinem',
+  'keiner',
+  'nominativ',
+  'akkusativ',
+  'dativ',
+  'genitiv',
+  'singular',
+  'plural',
+  'maskulin',
+  'feminin',
+  'neutrum',
+]);
+
+const SINGLE_OPTION_LETTER_RE = /^[a-h]$/i;
+const SMALL_NUMBER_RE = /^\d{1,2}$/;
+
+const SHORT_ANSWER_PROMPT_CUE_RE =
+  /\b(short answer|briefly|in one word|one word|1 word|one sentence|1 sentence|1 kalimat|satu kata|jawaban singkat|singkat saja|kurz|kurze antwort|ein wort|ein satz|stichwort|stichpunkte|max\.?\s*[1-4]\s*(?:words?|wörter|kata))\b/i;
+
+function nonEmptyText(value: unknown): string | null {
+  return typeof value === 'string' && value.trim().length > 0 ? value.trim() : null;
+}
+
+export function normalizeClosedToken(raw: string): string {
+  return raw
+    .trim()
+    .replace(/^[\s([{"'«„–—•-]+/, '')
+    .replace(/[\s)\]}"'»“.,!?;:]+$/, '')
+    .replace(/\s+/g, ' ')
+    .toLowerCase();
+}
+
+function isKnownClosedToken(normalized: string): boolean {
+  if (!normalized) return false;
+  if (KNOWN_CLOSED_TOKENS.has(normalized)) return true;
+  if (SINGLE_OPTION_LETTER_RE.test(normalized)) return true;
+  return false;
+}
+
+function tokenWordCount(normalized: string): number {
+  if (!normalized) return 0;
+  return normalized.split(/\s+/).filter(Boolean).length;
+}
+
+interface ParsedLine {
+  lineNumber: number | null;
+  label: string | null;
+  displayToken: string;
+  normalized: string;
+}
+
+/**
+ * Parse a single line such as:
+ * - "1. der Kugelschreiber / NEIN"
+ * - "2) das Parfüm: JA"
+ * - "3. NEIN"
+ * - "JA"
+ * - "der Kugelschreiber - NEIN"
+ */
+function parseClosedLine(rawLine: string): ParsedLine | null {
+  let text = rawLine.trim();
+  if (!text) return null;
+
+  let lineNumber: number | null = null;
+  const numPrefix = /^(?:\(?(\d{1,3})\s*[.):-]\s*|#(\d{1,3})\s+)/.exec(text);
+  if (numPrefix) {
+    lineNumber = Number(numPrefix[1] ?? numPrefix[2]);
+    text = text.slice(numPrefix[0].length).trim();
+  } else {
+    // Strip bullet prefixes like "- " or "• "
+    text = text.replace(/^[-•*]\s+/, '').trim();
+  }
+  if (!text) return null;
+
+  let label: string | null = null;
+  let candidate = text;
+
+  // Check for label + separator + token (preferring the rightmost separator).
+  // Supports " / ", " | ", " : ", ": ", " — ", " – ", " - ", " → ", " -> ", " = "
+  const sepPatterns = [
+    /\s+\/\s+/,
+    /\s+\|\s+/,
+    /\s*→\s*/,
+    /\s*->\s*/,
+    /\s*=\s*/,
+    /\s*:\s+/,
+    /\s+[—–-]\s+/,
+  ];
+
+  let splitIdx = -1;
+  let splitLen = 0;
+  for (const re of sepPatterns) {
+    const globalRe = new RegExp(re.source, 'g');
+    let match: RegExpExecArray | null;
+    let lastMatch: RegExpExecArray | null = null;
+    while ((match = globalRe.exec(text)) !== null) {
+      lastMatch = match;
+    }
+    if (lastMatch && lastMatch.index > splitIdx) {
+      splitIdx = lastMatch.index;
+      splitLen = lastMatch[0].length;
+    }
+  }
+
+  // Also tolerate compact slash like "der Kugelschreiber/NEIN" when right side is a known closed token
+  if (splitIdx < 0 && text.includes('/')) {
+    const slashIdx = text.lastIndexOf('/');
+    const rightSide = text.slice(slashIdx + 1).trim();
+    const leftSide = text.slice(0, slashIdx).trim();
+    if (leftSide && isKnownClosedToken(normalizeClosedToken(rightSide))) {
+      splitIdx = slashIdx;
+      splitLen = 1;
+    }
+  }
+
+  if (splitIdx > 0) {
+    const left = text.slice(0, splitIdx).trim();
+    const right = text.slice(splitIdx + splitLen).trim();
+    if (left && right) {
+      label = left;
+      candidate = right;
+    }
+  }
+
+  const normalized = normalizeClosedToken(candidate);
+  if (!normalized) return null;
+
+  const displayToken = candidate
+    .trim()
+    .replace(/^[\s([{"']+/, '')
+    .replace(/[\s)\]}"'.,;!?]+$/, '')
+    .trim();
+
+  return {
+    lineNumber,
+    label,
+    displayToken: displayToken || normalized,
+    normalized,
+  };
+}
+
+/**
+ * Splits a raw key or answer string into logical entries, handling both newline-separated
+ * lists and single-line comma/semicolon/slash/numbered lists.
+ */
+function splitRawEntries(raw: string, expectedLineCount?: number): string[] {
+  const newlineParts = raw
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+
+  if (newlineParts.length > 1) {
+    return newlineParts;
+  }
+  const single = newlineParts[0];
+  if (!single) return [];
+
+  // Numbered inline list: "1. JA 2. NEIN 3. JA" or "1) JA, 2) NEIN"
+  if (/\b1[.)]\s*/.test(single) && /\b2[.)]\s*/.test(single)) {
+    const numbered = single
+      .split(/(?=(?:^|[\s,;]+)\d{1,2}[.)]\s*)/)
+      .map((part) => part.replace(/^[\s,;]+|[\s,;]+$/g, '').trim())
+      .filter(Boolean);
+    if (numbered.length >= 2) return numbered;
+  }
+
+  // Comma or semicolon separated list: "JA, NEIN, JA" or "richtig; falsch"
+  if (/[,;]/.test(single)) {
+    const parts = single
+      .split(/\s*[,;]\s*/)
+      .map((p) => p.trim())
+      .filter(Boolean);
+    if (parts.length >= 2) {
+      const parsed = parts.map(parseClosedLine);
+      if (parsed.every((p) => p !== null && tokenWordCount(p.normalized) <= 2)) {
+        return parts;
+      }
+    }
+  }
+
+  // Slash-separated standalone tokens: "JA / NEIN / JA" (only when ALL parts are standalone known tokens)
+  if (single.includes('/')) {
+    const parts = single
+      .split(/\s*\/\s*/)
+      .map((p) => p.trim())
+      .filter(Boolean);
+    if (
+      parts.length >= 2 &&
+      parts.every((p) => isKnownClosedToken(normalizeClosedToken(p)) || SMALL_NUMBER_RE.test(normalizeClosedToken(p)))
+    ) {
+      return parts;
+    }
+  }
+
+  // Whitespace-separated known closed tokens when matching a multi-line expected key: "JA NEIN JA"
+  if (expectedLineCount && expectedLineCount > 1) {
+    const spaceParts = single.split(/\s+/).filter(Boolean);
+    if (
+      spaceParts.length === expectedLineCount &&
+      spaceParts.every(
+        (p) => isKnownClosedToken(normalizeClosedToken(p)) || SMALL_NUMBER_RE.test(normalizeClosedToken(p))
+      )
+    ) {
+      return spaceParts;
+    }
+  }
+
+  return [single];
+}
+
+/**
+ * Detects whether an expected answer key text is a closed-token list (e.g., JA/NEIN,
+ * richtig/falsch, a/b/c, or a numbered multi-line list of short fixed tokens).
+ * Returns the parsed expected lines if it is a closed-token list, or null otherwise.
+ */
+export function parseClosedTokenExpectedKey(rawKey: string | null | undefined): ClosedTokenExpectedLine[] | null {
+  const cleaned = nonEmptyText(rawKey);
+  if (!cleaned) return null;
+
+  const rawEntries = splitRawEntries(cleaned);
+  if (rawEntries.length === 0) return null;
+
+  const parsed: ParsedLine[] = [];
+  for (const entry of rawEntries) {
+    const line = parseClosedLine(entry);
+    if (!line) return null;
+    if (tokenWordCount(line.normalized) > 2 || line.normalized.length > 20) {
+      return null;
+    }
+    // Reject tokens that still contain sentence-like internal punctuation
+    if (/[.!?]/.test(line.normalized)) {
+      return null;
+    }
+    parsed.push(line);
+  }
+
+  if (parsed.length === 1) {
+    // A single-item key is a closed-token key ONLY if its token is in our known closed set
+    // (e.g., JA, NEIN, richtig, falsch, a/b/c/d, der/die/das).
+    if (!isKnownClosedToken(parsed[0].normalized)) {
+      return null;
+    }
+  } else {
+    const allKnownOrDigit = parsed.every(
+      (p) => isKnownClosedToken(p.normalized) || SMALL_NUMBER_RE.test(p.normalized)
+    );
+    if (!allKnownOrDigit) {
+      // Allow repeating small closed vocabularies across >= 3 lines (e.g. "Kunde" / "Verkäufer")
+      const uniqueTokens = new Set(parsed.map((p) => p.normalized));
+      const allShort = parsed.every((p) => p.normalized.length <= 16 && tokenWordCount(p.normalized) <= 2);
+      if (!(parsed.length >= 3 && uniqueTokens.size <= 3 && allShort)) {
+        return null;
+      }
+    }
+  }
+
+  return parsed.map((line, idx) => ({
+    index: idx + 1,
+    lineNumber: line.lineNumber,
+    label: line.label,
+    expected: line.displayToken,
+    normalized: line.normalized,
+  }));
+}
+
+/**
+ * Evaluates a student's raw answer line-by-line against a parsed closed-token expected key.
+ */
+export function evaluateClosedTokenAnswer(
+  expectedLines: ClosedTokenExpectedLine[],
+  rawAnswer: unknown
+): ClosedTokenEvaluation {
+  let rawEntries: string[] = [];
+  if (typeof rawAnswer === 'string' && rawAnswer.trim()) {
+    rawEntries = splitRawEntries(rawAnswer, expectedLines.length);
+  } else if (Array.isArray(rawAnswer)) {
+    rawEntries = rawAnswer
+      .map((item) => (typeof item === 'string' ? item.trim() : ''))
+      .filter(Boolean);
+  }
+
+  const parsedStudent = rawEntries
+    .map(parseClosedLine)
+    .filter((line): line is ParsedLine => line !== null);
+
+  const byLineNum = new Map<number, ParsedLine>();
+  const unnumbered: ParsedLine[] = [];
+  for (const entry of parsedStudent) {
+    if (entry.lineNumber !== null && !byLineNum.has(entry.lineNumber)) {
+      byLineNum.set(entry.lineNumber, entry);
+    } else {
+      unnumbered.push(entry);
+    }
+  }
+
+  const useLineNumbers =
+    byLineNum.size > 0 &&
+    expectedLines.some((exp) => byLineNum.has(exp.lineNumber ?? exp.index));
+
+  let unnumberedCursor = 0;
+  let matchedCount = 0;
+
+  const verdicts: ClosedTokenLineVerdict[] = expectedLines.map((exp, idx) => {
+    let matchedStudent: ParsedLine | undefined;
+    if (useLineNumbers) {
+      matchedStudent = byLineNum.get(exp.lineNumber ?? exp.index);
+      if (!matchedStudent && unnumberedCursor < unnumbered.length) {
+        matchedStudent = unnumbered[unnumberedCursor];
+        unnumberedCursor += 1;
+      }
+    } else {
+      matchedStudent = parsedStudent[idx];
+    }
+
+    const correct = Boolean(matchedStudent && matchedStudent.normalized === exp.normalized);
+    if (correct) matchedCount += 1;
+
+    return {
+      index: exp.index,
+      label: exp.label,
+      expected: exp.expected,
+      student: matchedStudent ? matchedStudent.displayToken : null,
+      correct,
+    };
+  });
+
+  return {
+    lines: verdicts,
+    matchedCount,
+    totalCount: expectedLines.length,
+    allCorrect: expectedLines.length > 0 && matchedCount === expectedLines.length,
+  };
+}
+
+/**
+ * Returns the closed-token expected lines for an element if its key is a closed-token list,
+ * or null otherwise.
+ */
+export function getElementClosedTokenKey(element: ActivityElement): ClosedTokenExpectedLine[] | null {
+  if (
+    element.type !== 'short_answer' &&
+    element.type !== 'writing' &&
+    element.type !== 'reflection'
+  ) {
+    return null;
+  }
+  return parseClosedTokenExpectedKey(element.answerKeyText);
+}
+
+/**
+ * Single source of truth for classifying a live session element across grading cards,
+ * stats/status counts, and AI eligibility.
+ *
+ * Rules:
+ * - Closed-token lists (JA/NEIN, richtig/falsch, a/b/c, etc.) -> `keyed_closed_list` (auto-graded, NEVER AI)
+ * - Standard keyed items (MCQ, gap_fill, pair_match, sort_list, keyed short_answer) -> `keyed_standard`
+ * - Unkeyed `short_answer` (no key or v1 reference-mode free-text model answer) -> `manual_no_key` ("Tanpa kunci", NEVER AI)
+ * - Open essays (`writing`, `reflection` without closed-token key) -> `manual_essay` (AI-eligible)
+ */
+export function classifyLiveElement(element: ActivityElement): LiveElementClassification {
+  if (!ANSWERABLE_TYPES.has(element.type)) {
+    return 'non_answerable';
+  }
+
+  // Closed-token list check first (catches JA/NEIN even when stored with points === 0 in v1 reference mode)
+  if (getElementClosedTokenKey(element) !== null) {
+    return 'keyed_closed_list';
+  }
+
+  switch (element.type) {
+    case 'mcq': {
+      const valid =
+        typeof element.correctOptionIndex === 'number' &&
+        Number.isInteger(element.correctOptionIndex) &&
+        element.correctOptionIndex >= 0 &&
+        Boolean(element.options?.[element.correctOptionIndex]?.trim());
+      return valid ? 'keyed_standard' : 'manual_no_key';
+    }
+    case 'gap_fill':
+      return (element.gapAnswers ?? []).some((a) => Boolean(nonEmptyText(a)))
+        ? 'keyed_standard'
+        : 'manual_no_key';
+    case 'pair_match':
+      return (element.pairs ?? []).length > 0 ? 'keyed_standard' : 'manual_no_key';
+    case 'sort_list': {
+      const tokens = getSortListAnswerKey(element);
+      return tokens.length > 0 || (element.sortItems ?? []).length > 0
+        ? 'keyed_standard'
+        : 'manual_no_key';
+    }
+    case 'short_answer': {
+      const keyText = nonEmptyText(element.answerKeyText);
+      if (!keyText) return 'manual_no_key';
+      const explanation = nonEmptyText(element.explanation);
+      const isV1ReferenceMode =
+        (!Number.isFinite(element.points) || element.points <= 0) &&
+        Boolean(explanation) &&
+        !explanation!.startsWith('Also accepted:');
+      if (isV1ReferenceMode) {
+        return 'manual_no_key';
+      }
+      return 'keyed_standard';
+    }
+    case 'writing':
+    case 'reflection':
+      return 'manual_essay';
+    default:
+      return 'non_answerable';
+  }
+}
+
+export function isManualLiveElement(element: ActivityElement): boolean {
+  const kind = classifyLiveElement(element);
+  return kind === 'manual_essay' || kind === 'manual_no_key';
+}
+
+export function isAiEligibleLiveElement(element: ActivityElement): boolean {
+  return classifyLiveElement(element) === 'manual_essay';
+}
+
+export function countAnswerWords(text: string): number {
+  const trimmed = text.trim();
+  if (!trimmed) return 0;
+  return trimmed
+    .split(/\s+/)
+    .filter((token) => /[\p{L}\p{N}]/u.test(token)).length;
+}
+
+export function isPromptAskingForShortAnswer(element: ActivityElement): boolean {
+  const haystack = [
+    element.title,
+    element.instruction,
+    element.instructionDe,
+    element.instructionId,
+    element.bodyText,
+  ]
+    .filter((s): s is string => typeof s === 'string' && s.trim().length > 0)
+    .join(' ');
+  return SHORT_ANSWER_PROMPT_CUE_RE.test(haystack);
+}
+
+/**
+ * Checks if a student's answer text is too short to send to AI (< 5 words),
+ * unless the question prompt explicitly asks for a short answer.
+ */
+export function isLiveAnswerTooShortForAi(element: ActivityElement, studentText: string): boolean {
+  const words = countAnswerWords(studentText);
+  if (words >= 5) return false;
+  if (isPromptAskingForShortAnswer(element)) return false;
+  return true;
+}

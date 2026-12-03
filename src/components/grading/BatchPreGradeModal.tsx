@@ -32,8 +32,12 @@ interface BatchPreGradeModalProps {
 }
 
 const SKIP_REASON_ORDER: BatchAiSkipReason[] = [
-  'already_graded',
+  'closed_list',
+  'no_key',
+  'too_short',
   'already_has_ai_suggestion',
+  'already_annotated',
+  'already_graded',
   'not_submitted',
   'audio_submission',
   'paper_scan',
@@ -157,6 +161,13 @@ export const BatchPreGradeModal: React.FC<BatchPreGradeModalProps> = ({
     ? Math.min(preview.quota.courseRemaining, preview.quota.lecturerRemaining)
     : 0;
 
+  const maxItemsPerRun = preview?.maxItemsPerRun;
+  const capExceeded = Boolean(
+    preview &&
+      (preview.capExceeded ||
+        (typeof maxItemsPerRun === 'number' && preview.eligibleCount > maxItemsPerRun))
+  );
+
   const canStart = Boolean(
     preview &&
       !loading &&
@@ -164,6 +175,7 @@ export const BatchPreGradeModal: React.FC<BatchPreGradeModalProps> = ({
       preview.geminiConfigured &&
       preview.matrixApproved !== false &&
       preview.eligibleCount > 0 &&
+      !capExceeded &&
       !preview.quota.blocked &&
       !preview.activeBatch
   );
@@ -289,6 +301,14 @@ export const BatchPreGradeModal: React.FC<BatchPreGradeModalProps> = ({
                       : t('batchPreGrade.langEnglish'),
                 })}
               </span>
+              {typeof maxItemsPerRun === 'number' && (
+                <>
+                  <span className="text-[var(--text-ink-3)]">·</span>
+                  <span className="tabular-nums text-[var(--text-ink-3)]">
+                    {t('batchPreGrade.capPerRunHint', { max: maxItemsPerRun })}
+                  </span>
+                </>
+              )}
             </div>
 
             {/* Skipped breakdown */}
@@ -382,6 +402,18 @@ export const BatchPreGradeModal: React.FC<BatchPreGradeModalProps> = ({
               <div className="rounded-[var(--radius-md)] border border-[var(--semantic-warning)]/40 bg-[var(--semantic-warning)]/10 px-3.5 py-2.5 text-[12px] text-[var(--text-ink)] flex items-start gap-2.5">
                 <AlertTriangle className="w-4 h-4 text-[var(--semantic-warning)] shrink-0 mt-0.5" />
                 <span>{t('batchPreGrade.geminiMissingNotice')}</span>
+              </div>
+            )}
+
+            {capExceeded && typeof maxItemsPerRun === 'number' && (
+              <div className="rounded-[var(--radius-md)] border border-[var(--semantic-danger)]/35 bg-[var(--semantic-danger)]/10 px-3.5 py-2.5 text-[12px] text-[var(--semantic-danger)] flex items-start gap-2.5">
+                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                <span>
+                  {t('batchPreGrade.capExceededNotice', {
+                    count: preview.eligibleCount,
+                    max: maxItemsPerRun,
+                  })}
+                </span>
               </div>
             )}
 

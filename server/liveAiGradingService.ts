@@ -34,15 +34,14 @@ import {
   estimateTokensFromText,
 } from '../src/shared/batchPreGrading.ts';
 import {
+  LIVE_BATCH_AI_MAX_ITEMS,
+  collectEligibleLiveWorkUnits,
+  evaluateLiveAnswerAiEligibility,
   extractWrittenLiveAnswerText,
   getElementMaxPointsForAi,
-  isUsableLiveElementAiDraft,
   isWrittenLiveElement,
 } from '../src/shared/liveAiGrading.ts';
-import {
-  getElementBilingualCopy,
-  isAttemptLecturerGraded,
-} from '../src/shared/liveClassHelpers.ts';
+import { getElementBilingualCopy } from '../src/shared/liveClassHelpers.ts';
 import { generateTextWithAI, GRADING_DRAFT_SCHEMA } from './aiService.ts';
 import { resolveAiRoute } from './ai/routingResolver.ts';
 import { getAiSettingsState } from './repositories/aiSettingsRepo.ts';
@@ -426,12 +425,14 @@ export async function generateLiveAttemptAiDraft(params: {
     for (const id of params.elementIds) {
       const el = writtenById.get(id);
       if (!el) return { error: 'invalid_element' };
-      const txt = extractWrittenLiveAnswerText(el, attempt.answers ?? {}, session.elements);
-      if (txt) targetElements.push(el);
+      const check = evaluateLiveAnswerAiEligibility(el, attempt, session.elements, {
+        allowExistingDraft: true,
+      });
+      if (check.eligible) targetElements.push(el);
     }
   } else {
     targetElements = Array.from(writtenById.values()).filter(
-      (el) => extractWrittenLiveAnswerText(el, attempt.answers ?? {}, session.elements).length > 0
+      (el) => evaluateLiveAnswerAiEligibility(el, attempt, session.elements).eligible
     );
   }
 
@@ -671,87 +672,7 @@ async function findActiveLiveBatch(sessionId: string): Promise<BatchAiJob | null
   return await enrichLiveBatch(row, true);
 }
 
-interface EligibleLiveWorkUnit {
-  studentId: string;
-  element: ActivityElement;
-  studentText: string;
-  attemptRevision: number;
-}
-
-function collectEligibleLiveWorkUnits(params: {
-  elements: ActivityElement[];
-  attempts: Record<string, LiveStudentAttempt>;
-  scopedStudentIds: Set<string> | null;
-}): {
-  units: EligibleLiveWorkUnit[];
-  skippedCount: number;
-  skipBreakdown: Partial<Record<BatchAiSkipReason, number>>;
-} {
-  const writtenElements = params.elements.filter(isWrittenLiveElement);
-  const skipBreakdown: Partial<Record<BatchAiSkipReason, number>> = {};
-  const addSkip = (reason: BatchAiSkipReason) => {
-    skipBreakdown[reason] = (skipBreakdown[reason] ?? 0) + 1;
-  };
-
-  const attemptsList = Object.values(params.attempts).filter(
-    (att) => !params.scopedStudentIds || params.scopedStudentIds.has(att.studentId)
-  );
-
-  if (writtenElements.length === 0) {
-    for (let i = 0; i < attemptsList.length; i += 1) {
-      addSkip('interactive_assignment');
-    }
-    return { units: [], skippedCount: attemptsList.length, skipBreakdown };
-  }
-
-  const units: EligibleLiveWorkUnit[] = [];
-  let skippedCount = 0;
-
-  for (const att of attemptsList) {
-    if (isAttemptLecturerGraded(att)) {
-      skippedCount += 1;
-      addSkip('already_graded');
-      continue;
-    }
-    if (!att.submittedAt) {
-      skippedCount += 1;
-      addSkip('not_submitted');
-      continue;
-    }
-
-    let addedForAttempt = 0;
-    let hadExistingAi = 0;
-    let hadEmptyText = 0;
-
-    for (const el of writtenElements) {
-      const text = extractWrittenLiveAnswerText(el, att.answers ?? {}, params.elements);
-      if (!text) {
-        hadEmptyText += 1;
-        continue;
-      }
-      if (isUsableLiveElementAiDraft(att.aiDraft?.[el.id])) {
-        hadExistingAi += 1;
-        continue;
-      }
-      units.push({
-        studentId: att.studentId,
-        element: el,
-        studentText: text,
-        attemptRevision: att.revision ?? 0,
-      });
-      addedForAttempt += 1;
-    }
-
-    if (addedForAttempt === 0) {
-      skippedCount += 1;
-      if (hadExistingAi > 0) addSkip('already_has_ai_suggestion');
-      else if (hadEmptyText > 0) addSkip('no_text_content');
-      else addSkip('no_text_content');
-    }
-  }
-
-  return { units, skippedCount, skipBreakdown };
-}
+// Shared eligibility & skip-reason accounting lives in src/shared/liveAiGrading.ts (collectEligibleLiveWorkUnits)
 
 export async function previewLiveBatchAi(params: {
   courseId: string;
@@ -826,6 +747,8 @@ export async function previewLiveBatchAi(params: {
     requestedItems: units.length,
   });
 
+  const capExceeded = units.length > LIVE_BATCH_AI_MAX_ITEMS;
+
   return {
     courseId: params.courseId,
     assignmentId: params.sessionId,
@@ -847,6 +770,8 @@ export async function previewLiveBatchAi(params: {
     providerKind: providerInfo.providerKind,
     supportsBatchApi: false,
     matrixApproved: true,
+    maxItemsPerRun: LIVE_BATCH_AI_MAX_ITEMS,
+    capExceeded,
     ...(params.sectionId ? { sectionId: params.sectionId } : {}),
     ...(scope ? { sectionName: scope.sectionName } : {}),
   };
@@ -941,23 +866,20 @@ function launchLiveBatchWorker(batchId: string, courseId: string, sessionId: str
           return;
         }
 
-        const studentText = extractWrittenLiveAnswerText(
-          element,
-          attempt.answers ?? {},
-          session.elements
-        );
-        if (!studentText) {
+        const eligibility = evaluateLiveAnswerAiEligibility(element, attempt, session.elements);
+        if (!eligibility.eligible) {
           await db
             .update(liveAiGradingBatchItems)
             .set({
               status: 'failed',
-              errorMessage: 'Student written answer is empty.',
+              errorMessage: `Skipped at runtime: ${eligibility.reason}.`,
               processedAt: new Date(),
               updatedAt: new Date(),
             })
             .where(eq(liveAiGradingBatchItems.id, item.id));
           return;
         }
+        const studentText = eligibility.studentText;
 
         try {
           const evalOut = await evaluateSingleWrittenElement({
@@ -1189,6 +1111,14 @@ export async function startLiveBatchAi(params: {
 
   if (!preview.geminiConfigured) {
     throw Object.assign(new Error('AI provider is not configured on the server.'), { status: 503 });
+  }
+  if (preview.capExceeded || preview.eligibleCount > LIVE_BATCH_AI_MAX_ITEMS) {
+    throw Object.assign(
+      new Error(
+        `Bulk AI is capped at ${LIVE_BATCH_AI_MAX_ITEMS} written answers per run (found ${preview.eligibleCount}). Narrow by class filter or grade in smaller batches.`
+      ),
+      { status: 400, code: 'batch_cap_exceeded' }
+    );
   }
   if (preview.quota.blocked) {
     throw Object.assign(new Error('Daily AI batch quota exceeded for this course or lecturer.'), {

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   AlertTriangle,
@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { useT, type TKey } from '../../i18n';
 import type {
+  ClosedTokenLineVerdict,
   LiveAnswerActivity,
   LiveAnswerCard,
   LiveAnswerCardsResult,
@@ -32,6 +33,7 @@ import type {
 import {
   buildLiveElementScriptMarks,
   isUsableLiveElementAiDraft,
+  type LiveAnswerAiEligibility,
 } from '../../shared/liveAiGrading';
 import { countDraftFindings } from '../../shared/gradingRules';
 import { StatusPill } from '../workspace';
@@ -65,6 +67,121 @@ function ResponseBlock({ value }: { value: LiveAnswerValue }) {
     </ol>
   );
 }
+
+/**
+ * Full-width prompt block clamped cleanly to 3 lines with a "Selengkapnya" / "Sembunyikan" toggle.
+ * Always sits on its own full-width row beneath the item header—never squeezed beside chips.
+ */
+const ClampedPrompt: React.FC<{ text: string; className?: string }> = ({ text, className = '' }) => {
+  const t = useT();
+  const [expanded, setExpanded] = useState(false);
+  const [overflows, setOverflows] = useState(false);
+  const textRef = useRef<HTMLParagraphElement | null>(null);
+
+  useEffect(() => {
+    setExpanded(false);
+  }, [text]);
+
+  useLayoutEffect(() => {
+    const el = textRef.current;
+    if (!el) return;
+    if (expanded) return;
+    const check = () => {
+      setOverflows(el.scrollHeight > el.clientHeight + 2);
+    };
+    check();
+    if (typeof ResizeObserver !== 'undefined') {
+      const ro = new ResizeObserver(check);
+      ro.observe(el);
+      return () => ro.disconnect();
+    }
+    return undefined;
+  }, [text, expanded]);
+
+  if (!text.trim()) return null;
+
+  return (
+    <div className={`w-full text-xs text-[var(--text-ink-2)] leading-relaxed ${className}`}>
+      <p
+        ref={textRef}
+        className={`whitespace-pre-wrap break-words ${expanded ? '' : 'line-clamp-3'}`}
+      >
+        {text}
+      </p>
+      {(overflows || expanded) && (
+        <button
+          type="button"
+          onClick={() => setExpanded((v) => !v)}
+          className="mt-1 text-[11px] font-semibold text-[var(--brand-text)] hover:underline"
+        >
+          {expanded ? t('liveGrading.promptShowLess') : t('liveGrading.promptShowMore')}
+        </button>
+      )}
+    </div>
+  );
+};
+
+const ClosedListVerdictLines: React.FC<{
+  lines: ClosedTokenLineVerdict[];
+  compact?: boolean;
+}> = ({ lines, compact = false }) => {
+  const t = useT();
+  return (
+    <ul
+      className={
+        compact
+          ? 'grid grid-cols-1 sm:grid-cols-2 gap-1 text-[11.5px]'
+          : 'space-y-1 text-[12px]'
+      }
+    >
+      {lines.map((line) => (
+        <li
+          key={line.index}
+          className={`flex items-baseline gap-1.5 rounded-lg px-2 py-1 border ${
+            line.correct
+              ? 'border-[var(--border-subtle)] bg-[var(--bg-canvas)]'
+              : 'border-[var(--semantic-danger)]/25 bg-[var(--semantic-danger-tint)]/25'
+          }`}
+        >
+          <span
+            className={`font-mono text-[10.5px] font-bold shrink-0 ${
+              line.correct
+                ? 'text-[var(--semantic-success)]'
+                : line.student === null
+                ? 'text-[var(--text-ink-3)]'
+                : 'text-[var(--semantic-danger)]'
+            }`}
+          >
+            {line.correct ? '✓' : line.student === null ? '–' : '✕'}
+          </span>
+          <span className="font-mono text-[10.5px] text-[var(--text-ink-3)] shrink-0">
+            {line.index}.
+          </span>
+          {line.label && (
+            <span className="text-[var(--text-ink-2)] break-words">
+              {line.label}
+              <span className="text-[var(--text-ink-3)] mx-1">/</span>
+            </span>
+          )}
+          <span
+            className={
+              line.student !== null
+                ? 'font-semibold text-[var(--text-ink)] break-words'
+                : 'italic text-[var(--text-ink-3)]'
+            }
+          >
+            {line.student ?? t('liveGrading.emptyAnswer')}
+          </span>
+          {!line.correct && (
+            <span className="text-[11px] text-[var(--text-ink-3)] break-words">
+              ({t('liveGrading.acceptedKey', { key: line.expected })})
+            </span>
+          )}
+        </li>
+      ))}
+    </ul>
+  );
+};
 
 interface OverrideButtonsProps {
   card: LiveAnswerCard;
@@ -152,6 +269,7 @@ interface ManualAnswerCardProps {
   readOnly: boolean;
   annotations?: TextAnnotation[];
   aiDraft?: AIDraftEvaluation;
+  aiEligibility?: LiveAnswerAiEligibility;
   activeMarkId: string | null;
   onSelectMark?: (markId: string | null) => void;
   onAddAnnotation?: (
@@ -186,6 +304,7 @@ const ManualAnswerCard: React.FC<ManualAnswerCardProps> = ({
   readOnly,
   annotations,
   aiDraft,
+  aiEligibility,
   activeMarkId,
   onSelectMark,
   onAddAnnotation,
@@ -199,15 +318,14 @@ const ManualAnswerCard: React.FC<ManualAnswerCardProps> = ({
   onFocusFeedback,
 }) => {
   const t = useT();
-  const [promptExpanded, setPromptExpanded] = useState(false);
   const [rubricOpen, setRubricOpen] = useState(true);
 
   const title = card.title || t('gradingStudio.live.question');
   const prompt = card.prompt && card.prompt !== card.title ? card.prompt : '';
-  const isPromptLong = prompt.length > 180;
   const hasGuidance = Boolean(card.modelAnswer || card.rubric);
   const answerText = useMemo(() => valueToPlainText(card.answer), [card.answer]);
   const hasAnswerText = answerText.trim().length > 0;
+  const isNoKey = card.manualReason === 'no_key';
 
   const usableDraft = isUsableLiveElementAiDraft(aiDraft) ? aiDraft : undefined;
   const marks = useMemo(
@@ -228,68 +346,64 @@ const ManualAnswerCard: React.FC<ManualAnswerCardProps> = ({
       onReviewAiFinding
   );
 
+  const showAiButton = !readOnly && !isNoKey && hasAnswerText && Boolean(onGenerateElementAi);
+  const aiBlockedReason =
+    aiEligibility && !aiEligibility.eligible ? aiEligibility.reason : null;
+  const aiButtonDisabled = anyAiBusy || Boolean(aiBlockedReason);
+  const aiDisabledTitle = aiBlockedReason
+    ? t(`batchPreGrade.skipReason.${aiBlockedReason}` as TKey)
+    : undefined;
+
   return (
     <article className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] overflow-hidden">
       <div className="px-4 py-3 space-y-2.5">
-        <header className="flex flex-wrap items-start justify-between gap-2">
-          <div className="min-w-0 flex-1 space-y-1">
-            <h4 className="text-[13px] font-semibold text-[var(--text-ink)] break-words">
-              {card.number}. {title}
+        {/* Stacked header: Row 1 = item number + title & compact chips; Row 2 = full-width clamped prompt */}
+        <header className="space-y-1.5">
+          <div className="flex flex-wrap items-center justify-between gap-x-2.5 gap-y-1.5">
+            <h4 className="min-w-0 text-[13px] font-semibold text-[var(--text-ink)] break-words">
+              <span className="font-mono text-[var(--text-ink-3)] mr-1">{card.number}.</span>
+              {title}
             </h4>
-            {prompt && (
-              <div className="text-xs text-[var(--text-ink-2)] leading-relaxed">
-                <p className="whitespace-pre-wrap break-words">
-                  {isPromptLong && !promptExpanded
-                    ? `${prompt.slice(0, 180).trimEnd()}…`
-                    : prompt}
-                </p>
-                {isPromptLong && (
-                  <button
-                    type="button"
-                    onClick={() => setPromptExpanded((v) => !v)}
-                    className="mt-0.5 text-[11px] font-semibold text-[var(--brand-text)] hover:underline"
-                  >
-                    {promptExpanded
-                      ? t('gradingStudio.live.hideQuestion')
-                      : t('gradingStudio.live.showQuestion')}
-                  </button>
-                )}
-              </div>
-            )}
+            <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+              {showAiButton && (
+                <button
+                  type="button"
+                  disabled={aiButtonDisabled}
+                  title={aiDisabledTitle}
+                  onClick={() => void onGenerateElementAi!(card.id)}
+                  className="inline-flex items-center gap-1 rounded-lg border border-[var(--brand-action)]/35 bg-[var(--brand-tint)] px-2.5 py-1 text-[11px] font-semibold text-[var(--brand-text)] hover:bg-[var(--brand-tint-soft)] disabled:opacity-45 transition-colors whitespace-nowrap"
+                >
+                  {aiBusy ? (
+                    <Loader2 className="w-3 h-3 animate-spin" aria-hidden="true" />
+                  ) : usableDraft ? (
+                    <RefreshCw className="w-3 h-3" aria-hidden="true" />
+                  ) : (
+                    <Sparkles className="w-3 h-3" aria-hidden="true" />
+                  )}
+                  {aiBusy
+                    ? t('aiReview.busy')
+                    : usableDraft
+                    ? t('liveGrading.ai.redoQuestion')
+                    : t('liveGrading.ai.runQuestion')}
+                </button>
+              )}
+              {isNoKey && (
+                <StatusPill tone="neutral">{t('liveGrading.noKeyBadge')}</StatusPill>
+              )}
+              <StatusPill tone={card.answer === null ? 'neutral' : 'warning'}>
+                {card.answer === null
+                  ? t('gradingStudio.live.unanswered')
+                  : t('liveGrading.statusManual')}
+              </StatusPill>
+              {card.possible > 0 && (
+                <span className="text-[11px] font-mono tabular-nums text-[var(--text-ink-3)]">
+                  {t('gradingStudio.live.pointsPossible', { possible: card.possible })}
+                </span>
+              )}
+            </div>
           </div>
-          <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-            {!readOnly && hasAnswerText && onGenerateElementAi && (
-              <button
-                type="button"
-                disabled={anyAiBusy}
-                onClick={() => void onGenerateElementAi(card.id)}
-                className="inline-flex items-center gap-1 rounded-lg border border-[var(--brand-action)]/35 bg-[var(--brand-tint)] px-2.5 py-1 text-[11px] font-semibold text-[var(--brand-text)] hover:bg-[var(--brand-tint-soft)] disabled:opacity-45 transition-colors whitespace-nowrap"
-              >
-                {aiBusy ? (
-                  <Loader2 className="w-3 h-3 animate-spin" aria-hidden="true" />
-                ) : usableDraft ? (
-                  <RefreshCw className="w-3 h-3" aria-hidden="true" />
-                ) : (
-                  <Sparkles className="w-3 h-3" aria-hidden="true" />
-                )}
-                {aiBusy
-                  ? t('aiReview.busy')
-                  : usableDraft
-                  ? t('liveGrading.ai.redoQuestion')
-                  : t('liveGrading.ai.runQuestion')}
-              </button>
-            )}
-            <StatusPill tone={card.answer === null ? 'neutral' : 'warning'}>
-              {card.answer === null
-                ? t('gradingStudio.live.unanswered')
-                : t('liveGrading.statusManual')}
-            </StatusPill>
-            {card.possible > 0 && (
-              <span className="text-[11px] font-mono tabular-nums text-[var(--text-ink-3)]">
-                {t('gradingStudio.live.pointsPossible', { possible: card.possible })}
-              </span>
-            )}
-          </div>
+
+          {prompt && <ClampedPrompt text={prompt} />}
         </header>
 
         {/* Compact AI draft metadata bar for this written question */}
@@ -434,7 +548,10 @@ const KeyedCompactRow: React.FC<KeyedCompactRowProps> = ({
   const showExpected =
     Boolean(expectedInline) && (card.verdict !== 'correct' || !sameAsExpected);
 
-  const label = card.title || card.prompt || t('gradingStudio.live.question');
+  const title = card.title || t('gradingStudio.live.question');
+  const prompt = card.prompt && card.prompt !== card.title ? card.prompt : '';
+  const hasMultiClosedLines = Boolean(card.closedListLines && card.closedListLines.length > 1);
+
   const verdictIcon =
     card.verdict === 'correct' ? (
       <span
@@ -460,43 +577,53 @@ const KeyedCompactRow: React.FC<KeyedCompactRowProps> = ({
     );
 
   return (
-    <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-2 text-xs">
-      <div className="min-w-0 flex-1 flex items-start gap-2.5">
-        <div className="mt-0.5">{verdictIcon}</div>
-        <div className="min-w-0 flex-1 space-y-0.5">
-          <p className="text-[12px] font-medium text-[var(--text-ink-2)] truncate" title={label}>
+    <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-2.5 text-xs space-y-2">
+      {/* Row 1: verdict + number + title on left; score + override actions on right */}
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
+        <div className="min-w-0 flex-1 flex items-center gap-2">
+          {verdictIcon}
+          <p className="text-[12.5px] font-semibold text-[var(--text-ink)] break-words">
             <span className="font-mono text-[var(--text-ink-3)] mr-1">{card.number}.</span>
-            {label}
+            {title}
           </p>
-          <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5 text-[12.5px]">
-            <span
-              className={
-                studentInline
-                  ? 'font-semibold text-[var(--text-ink)] break-words'
-                  : 'italic text-[var(--text-ink-3)]'
-              }
-            >
-              {studentInline || t('liveGrading.emptyAnswer')}
-            </span>
-            {showExpected && (
-              <span className="text-[11.5px] text-[var(--text-ink-3)] break-words">
-                {t('liveGrading.acceptedKey', { key: expectedInline })}
-              </span>
-            )}
-          </div>
+        </div>
+
+        <div className="flex items-center gap-2 shrink-0 ml-auto">
+          <span className="font-mono text-[11px] tabular-nums text-[var(--text-ink-3)]">
+            {card.earned ?? 0}/{card.possible}
+          </span>
+          <OverrideButtons
+            card={card}
+            readOnly={readOnly}
+            onToggleOverride={onToggleOverride}
+          />
         </div>
       </div>
 
-      <div className="flex items-center gap-2 shrink-0 ml-auto">
-        <span className="font-mono text-[11px] tabular-nums text-[var(--text-ink-3)]">
-          {card.earned ?? 0}/{card.possible}
-        </span>
-        <OverrideButtons
-          card={card}
-          readOnly={readOnly}
-          onToggleOverride={onToggleOverride}
-        />
-      </div>
+      {/* Row 2: full-width clamped prompt (never beside action chips) */}
+      {prompt && <ClampedPrompt text={prompt} />}
+
+      {/* Row 3: student answer & key comparison */}
+      {hasMultiClosedLines ? (
+        <ClosedListVerdictLines lines={card.closedListLines!} />
+      ) : (
+        <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5 text-[12.5px] pl-7">
+          <span
+            className={
+              studentInline
+                ? 'font-semibold text-[var(--text-ink)] break-words'
+                : 'italic text-[var(--text-ink-3)]'
+            }
+          >
+            {studentInline || t('liveGrading.emptyAnswer')}
+          </span>
+          {showExpected && (
+            <span className="text-[11.5px] text-[var(--text-ink-3)] break-words">
+              {t('liveGrading.acceptedKey', { key: expectedInline })}
+            </span>
+          )}
+        </div>
+      )}
     </div>
   );
 };
@@ -521,58 +648,71 @@ const KeyedOneLineRow: React.FC<KeyedOneLineRowProps> = ({
   const showExpected =
     Boolean(expectedInline) && card.verdict !== 'correct' && !sameAsExpected;
 
+  const title = card.title || t('gradingStudio.live.question');
+  const prompt = card.prompt && card.prompt !== card.title ? card.prompt : '';
+  const hasMultiClosedLines = Boolean(card.closedListLines && card.closedListLines.length > 1);
+
   return (
-    <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 text-xs hover:bg-[var(--bg-surface-2)]/50 transition-colors">
-      <div className="min-w-0 flex-1 flex items-center gap-2">
-        <span
-          className={`w-4 h-4 rounded-full inline-flex items-center justify-center shrink-0 text-[10px] font-bold ${
-            card.verdict === 'correct'
-              ? 'bg-[var(--semantic-success-tint)] text-[var(--semantic-success)]'
-              : card.verdict === 'wrong'
-              ? 'bg-[var(--semantic-danger-tint)] text-[var(--semantic-danger)]'
-              : 'bg-[var(--bg-surface-2)] text-[var(--text-ink-3)]'
-          }`}
-        >
-          {card.verdict === 'correct' ? '✓' : card.verdict === 'wrong' ? '✕' : '–'}
-        </span>
-        <span className="font-mono text-[11px] text-[var(--text-ink-3)] shrink-0">
-          {card.number}.
-        </span>
-        <span
-          className="text-[var(--text-ink-2)] truncate max-w-[200px]"
-          title={card.title || card.prompt}
-        >
-          {card.title || card.prompt || t('gradingStudio.live.question')}
-        </span>
-        <span className="text-[var(--text-ink-3)]">·</span>
-        <span
-          className={`truncate ${
-            studentInline ? 'font-medium text-[var(--text-ink)]' : 'italic text-[var(--text-ink-3)]'
-          }`}
-          title={studentInline || t('liveGrading.emptyAnswer')}
-        >
-          {studentInline || t('liveGrading.emptyAnswer')}
-        </span>
-        {showExpected && (
+    <div className="px-3 py-2 text-xs hover:bg-[var(--bg-surface-2)]/50 transition-colors space-y-1.5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="min-w-0 flex-1 flex items-center gap-2">
           <span
-            className="text-[11px] text-[var(--text-ink-3)] truncate"
-            title={expectedInline}
+            className={`w-4 h-4 rounded-full inline-flex items-center justify-center shrink-0 text-[10px] font-bold ${
+              card.verdict === 'correct'
+                ? 'bg-[var(--semantic-success-tint)] text-[var(--semantic-success)]'
+                : card.verdict === 'wrong'
+                ? 'bg-[var(--semantic-danger-tint)] text-[var(--semantic-danger)]'
+                : 'bg-[var(--bg-surface-2)] text-[var(--text-ink-3)]'
+            }`}
           >
-            ({t('liveGrading.acceptedKey', { key: expectedInline })})
+            {card.verdict === 'correct' ? '✓' : card.verdict === 'wrong' ? '✕' : '–'}
           </span>
-        )}
+          <span className="font-mono text-[11px] text-[var(--text-ink-3)] shrink-0">
+            {card.number}.
+          </span>
+          <span className="font-medium text-[var(--text-ink)] break-words">
+            {title}
+          </span>
+          {!hasMultiClosedLines && (
+            <>
+              <span className="text-[var(--text-ink-3)]">·</span>
+              <span
+                className={`break-words ${
+                  studentInline
+                    ? 'font-medium text-[var(--text-ink)]'
+                    : 'italic text-[var(--text-ink-3)]'
+                }`}
+              >
+                {studentInline || t('liveGrading.emptyAnswer')}
+              </span>
+              {showExpected && (
+                <span className="text-[11px] text-[var(--text-ink-3)] break-words">
+                  ({t('liveGrading.acceptedKey', { key: expectedInline })})
+                </span>
+              )}
+            </>
+          )}
+        </div>
+
+        <div className="flex items-center gap-2 shrink-0 ml-auto">
+          <span className="font-mono text-[11px] tabular-nums text-[var(--text-ink-3)]">
+            {card.earned ?? 0}/{card.possible}
+          </span>
+          <OverrideButtons
+            card={card}
+            readOnly={readOnly}
+            onToggleOverride={onToggleOverride}
+          />
+        </div>
       </div>
 
-      <div className="flex items-center gap-2 shrink-0">
-        <span className="font-mono text-[11px] tabular-nums text-[var(--text-ink-3)]">
-          {card.earned ?? 0}/{card.possible}
-        </span>
-        <OverrideButtons
-          card={card}
-          readOnly={readOnly}
-          onToggleOverride={onToggleOverride}
-        />
-      </div>
+      {prompt && <ClampedPrompt text={prompt} className="pl-6" />}
+
+      {hasMultiClosedLines && (
+        <div className="pl-6">
+          <ClosedListVerdictLines lines={card.closedListLines!} compact />
+        </div>
+      )}
     </div>
   );
 };
@@ -639,6 +779,7 @@ export interface LiveGradingAnswersProps {
   onToggleOverride: (elementId: string, next: LiveAnswerOverride | null) => void;
   annotations?: LiveAttemptAnnotations;
   aiDraft?: LiveAttemptAiDraftMap;
+  aiEligibilityByElementId?: Record<string, LiveAnswerAiEligibility>;
   activeMarkId?: string | null;
   onSelectMark?: (markId: string | null) => void;
   onAddAnnotation?: (
@@ -674,6 +815,7 @@ export const LiveGradingAnswers: React.FC<LiveGradingAnswersProps> = ({
   onToggleOverride,
   annotations,
   aiDraft,
+  aiEligibilityByElementId,
   activeMarkId = null,
   onSelectMark,
   onAddAnnotation,
@@ -818,6 +960,7 @@ export const LiveGradingAnswers: React.FC<LiveGradingAnswersProps> = ({
                   readOnly={readOnly}
                   annotations={annotations?.[card.id]}
                   aiDraft={aiDraft?.[card.id]}
+                  aiEligibility={aiEligibilityByElementId?.[card.id]}
                   activeMarkId={activeMarkId}
                   onSelectMark={onSelectMark}
                   onAddAnnotation={onAddAnnotation}

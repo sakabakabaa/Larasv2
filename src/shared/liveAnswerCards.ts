@@ -8,9 +8,17 @@ import type {
 import { groupIntoActivities } from './activities';
 import { getElementBilingualCopy } from './liveClassHelpers';
 import { evaluateLiveAnswerKey, getSortListAnswerKey } from './liveScoring';
+import {
+  classifyLiveElement,
+  evaluateClosedTokenAnswer,
+  getElementClosedTokenKey,
+  type ClosedTokenLineVerdict,
+} from './liveClosedToken';
 
+export type { ClosedTokenLineVerdict };
 export type LiveAnswerValue = string | (string | null)[];
 export type LiveAnswerVerdict = 'correct' | 'wrong' | 'manual' | 'unanswered';
+export type LiveManualReason = 'essay' | 'no_key';
 
 export interface LiveAnswerCard {
   id: string;
@@ -23,6 +31,10 @@ export interface LiveAnswerCard {
   modelAnswer: string | null;
   rubric: string | null;
   isKeyed: boolean;
+  /** Non-null only for manual cards: 'essay' (AI-eligible) vs 'no_key' ("Tanpa kunci", excluded from AI). */
+  manualReason: LiveManualReason | null;
+  /** Per-line verdicts when this card is a closed-token list (e.g., JA/NEIN, richtig/falsch). */
+  closedListLines?: ClosedTokenLineVerdict[];
   autoVerdict: LiveAnswerVerdict;
   override: LiveAnswerOverride | null;
   verdict: LiveAnswerVerdict;
@@ -169,18 +181,6 @@ function expectedValue(element: ActivityElement): LiveAnswerValue | null {
   }
 }
 
-function isReferenceShortAnswer(element: ActivityElement, expected: LiveAnswerValue | null): boolean {
-  if (element.type !== 'short_answer') return false;
-  if (expected === null) return false;
-  const explanation = text(element.explanation);
-  // v1 importer stores reference-mode items with points === 0 and modelAnswer/rubric in answerKeyText/explanation
-  return (
-    (!Number.isFinite(element.points) || element.points <= 0) &&
-    Boolean(explanation) &&
-    !explanation!.startsWith('Also accepted:')
-  );
-}
-
 function evaluateKeyedElement(
   element: ActivityElement,
   value: unknown,
@@ -263,6 +263,111 @@ function hasAnyMeaningfulAnswerValue(value: unknown): boolean {
   return false;
 }
 
+/**
+ * Deterministically resolves a student's raw answer for an element, supporting
+ * exact element ID lookup plus unambiguous legacy v1 shapes:
+ * - single writing/reflection stored at `answers.text`
+ * - legacy raw quiz keys `q0`, `q1`, ... mapped to MCQ elements by index
+ * - legacy raw worksheet `answers.responses` object mapped by exact id or unambiguous index
+ * - single-activity `v1-<actId>-<slot>` suffix match when an activity id changed
+ */
+function buildDeterministicAnswerLookup(
+  elements: ActivityElement[],
+  answerableElements: ActivityElement[],
+  answers: Record<string, unknown>,
+  activityGroupCount: number
+): Map<string, unknown> {
+  const resolved = new Map<string, unknown>();
+  const usedAnswerKeys = new Set<string>();
+
+  // 1. Exact ID match
+  for (const el of answerableElements) {
+    if (Object.hasOwn(answers, el.id) && answers[el.id] !== undefined) {
+      resolved.set(el.id, answers[el.id]);
+      usedAnswerKeys.add(el.id);
+    }
+  }
+
+  // 2. Single writing/reflection stored at `answers.text`
+  const writingElements = answerableElements.filter(
+    (el) => el.type === 'writing' || el.type === 'reflection'
+  );
+  if (
+    writingElements.length === 1 &&
+    !resolved.has(writingElements[0].id) &&
+    typeof answers.text === 'string' &&
+    answers.text.trim()
+  ) {
+    resolved.set(writingElements[0].id, answers.text.trim());
+    usedAnswerKeys.add('text');
+  }
+
+  // 3. Legacy raw v1 quiz keys (`q0`, `q1`, ...) when no MCQ matched directly
+  const mcqElements = answerableElements.filter((el) => el.type === 'mcq');
+  if (mcqElements.length > 0 && mcqElements.every((el) => !resolved.has(el.id))) {
+    mcqElements.forEach((el, idx) => {
+      const legacyKey = `q${idx}`;
+      if (Object.hasOwn(answers, legacyKey) && answers[legacyKey] !== undefined) {
+        resolved.set(el.id, answers[legacyKey]);
+        usedAnswerKeys.add(legacyKey);
+      }
+    });
+  }
+
+  // 4. Legacy raw v1 worksheet `answers.responses` map
+  const rawResponses = answers.responses;
+  if (rawResponses && typeof rawResponses === 'object' && !Array.isArray(rawResponses)) {
+    const respObj = rawResponses as Record<string, unknown>;
+    for (const el of answerableElements) {
+      if (resolved.has(el.id)) continue;
+      if (Object.hasOwn(respObj, el.id) && respObj[el.id] !== undefined) {
+        resolved.set(el.id, respObj[el.id]);
+      }
+    }
+    const unmatchedEls = answerableElements.filter((el) => !resolved.has(el.id));
+    const respKeys = Object.keys(respObj);
+    if (
+      unmatchedEls.length > 0 &&
+      unmatchedEls.length === respKeys.length &&
+      respKeys.every((k) => !resolved.has(k))
+    ) {
+      unmatchedEls.forEach((el, idx) => {
+        const val = respObj[respKeys[idx]];
+        if (val !== undefined) resolved.set(el.id, val);
+      });
+    }
+  }
+
+  // 5. Single-activity v1 deterministic slot match (`v1-<oldActId>-<slot>` -> `v1-<actId>-<slot>`)
+  if (activityGroupCount === 1 && resolved.size === 0) {
+    const nonAnswerableIds = new Set(
+      elements.filter((el) => !ANSWERABLE_TYPES.has(el.type)).map((el) => el.id)
+    );
+    const unmatchedKeysBySlot = new Map<string, string[]>();
+    for (const key of Object.keys(answers)) {
+      if (usedAnswerKeys.has(key) || nonAnswerableIds.has(key)) continue;
+      const slotMatch = /^v1-.+-(\d+)$/.exec(key);
+      if (!slotMatch) continue;
+      const slot = slotMatch[1];
+      const bucket = unmatchedKeysBySlot.get(slot) ?? [];
+      bucket.push(key);
+      unmatchedKeysBySlot.set(slot, bucket);
+    }
+    for (const el of answerableElements) {
+      if (resolved.has(el.id)) continue;
+      const slotMatch = /^v1-.+-(\d+)$/.exec(el.id);
+      if (!slotMatch) continue;
+      const candidates = unmatchedKeysBySlot.get(slotMatch[1]);
+      if (candidates && candidates.length === 1) {
+        resolved.set(el.id, answers[candidates[0]]);
+        usedAnswerKeys.add(candidates[0]);
+      }
+    }
+  }
+
+  return resolved;
+}
+
 export function buildLiveAnswerCards(
   elements: ActivityElement[],
   activities: ActivityMeta[] | undefined,
@@ -274,64 +379,111 @@ export function buildLiveAnswerCards(
   const cardsById = new Map<string, LiveAnswerCard>();
 
   const answerableElements = elements.filter((el) => ANSWERABLE_TYPES.has(el.type));
-  const writingElements = answerableElements.filter(
-    (el) => el.type === 'writing' || el.type === 'reflection'
+  const nonAnswerableIds = new Set(
+    elements.filter((el) => !ANSWERABLE_TYPES.has(el.type)).map((el) => el.id)
   );
-  const rawFreeTextFallback =
-    writingElements.length === 1 && typeof answers.text === 'string' && answers.text.trim()
-      ? answers.text.trim()
-      : null;
+  const resolvedAnswers = buildDeterministicAnswerLookup(
+    elements,
+    answerableElements,
+    answers,
+    groups.length
+  );
 
   let matchedAnswerCount = 0;
+  let matchedKeyedAnswerCount = 0;
 
   answerableElements.forEach((element, idx) => {
+    const classification = classifyLiveElement(element);
+    const isClosedList = classification === 'keyed_closed_list';
+    const isKeyed = classification === 'keyed_standard' || isClosedList;
+    const manual = !isKeyed;
+    const manualReason =
+      classification === 'manual_essay'
+        ? 'essay'
+        : classification === 'manual_no_key'
+        ? 'no_key'
+        : null;
+
     const expected = expectedValue(element);
     const explanation = text(element.explanation);
     const alsoAccepted = parseAlsoAccepted(explanation);
-    const referenceMode = isReferenceShortAnswer(element, expected);
-    const manual =
-      expected === null ||
-      element.type === 'writing' ||
-      element.type === 'reflection' ||
-      referenceMode;
 
-    let rawVal = answers[element.id];
-    if (
-      rawVal === undefined &&
-      (element.type === 'writing' || element.type === 'reflection') &&
-      rawFreeTextFallback !== null
-    ) {
-      rawVal = rawFreeTextFallback;
-    }
-
+    const rawVal = resolvedAnswers.get(element.id);
     const answer = answerValue(element, rawVal);
     if (answer !== null) {
       matchedAnswerCount += 1;
+      if (isKeyed) matchedKeyedAnswerCount += 1;
     }
 
-    const evaluation = !manual && answer !== null ? evaluateKeyedElement(element, rawVal, alsoAccepted) : null;
-    const autoVerdict: LiveAnswerVerdict =
-      answer === null
-        ? 'unanswered'
-        : manual
-        ? 'manual'
-        : evaluation?.correct
-        ? 'correct'
-        : 'wrong';
+    let autoVerdict: LiveAnswerVerdict;
+    let possible: number;
+    let autoEarned = 0;
+    let closedListLines: ClosedTokenLineVerdict[] | undefined;
+    let expectedDisplay: LiveAnswerValue | null = null;
+
+    if (isClosedList) {
+      const closedExpected = getElementClosedTokenKey(element) ?? [];
+      const storedPoints = Number.isFinite(element.points) && element.points > 0 ? element.points : 0;
+      // Confirmed rule: score 1 point per line when stored points is 0.
+      possible = storedPoints > 0 ? storedPoints : closedExpected.length;
+
+      if (answer === null) {
+        autoVerdict = 'unanswered';
+        autoEarned = 0;
+        closedListLines = closedExpected.map((line) => ({
+          index: line.index,
+          label: line.label,
+          expected: line.expected,
+          student: null,
+          correct: false,
+        }));
+      } else {
+        const evalClosed = evaluateClosedTokenAnswer(closedExpected, rawVal);
+        closedListLines = evalClosed.lines;
+        autoVerdict = evalClosed.allCorrect ? 'correct' : 'wrong';
+        autoEarned =
+          storedPoints > 0 && evalClosed.totalCount > 0
+            ? Math.round((storedPoints * evalClosed.matchedCount) / evalClosed.totalCount)
+            : evalClosed.matchedCount;
+      }
+
+      expectedDisplay =
+        closedExpected.length === 1
+          ? closedExpected[0].expected
+          : closedExpected.map((line) =>
+              line.label ? `${line.label} / ${line.expected}` : line.expected
+            );
+    } else {
+      const evaluation =
+        !manual && answer !== null ? evaluateKeyedElement(element, rawVal, alsoAccepted) : null;
+      autoVerdict =
+        answer === null
+          ? 'unanswered'
+          : manual
+          ? 'manual'
+          : evaluation?.correct
+          ? 'correct'
+          : 'wrong';
+      possible = Number.isFinite(element.points) ? Math.max(0, element.points) : 0;
+      autoEarned = evaluation?.earned ?? 0;
+      expectedDisplay =
+        !manual && typeof expected === 'string' && alsoAccepted.length > 0
+          ? [expected, ...alsoAccepted].join(' / ')
+          : expected;
+    }
 
     const rawOverride = !manual ? overrides[element.id] : undefined;
     const override: LiveAnswerOverride | null =
       rawOverride === 'correct' || rawOverride === 'wrong' ? rawOverride : null;
     const verdict: LiveAnswerVerdict = override ?? autoVerdict;
 
-    const possible = Number.isFinite(element.points) ? Math.max(0, element.points) : 0;
     const earned: number | null = manual
       ? null
       : override === 'correct'
       ? possible
       : override === 'wrong'
       ? 0
-      : evaluation?.earned ?? 0;
+      : autoEarned;
 
     const bilingual = getElementBilingualCopy(element);
     const instruction = bilingual.german || bilingual.indonesian;
@@ -352,11 +504,6 @@ export function buildLiveAnswerCards(
         ? explanation
         : null;
 
-    const expectedDisplay: LiveAnswerValue | null =
-      !manual && typeof expected === 'string' && alsoAccepted.length > 0
-        ? [expected, ...alsoAccepted].join(' / ')
-        : expected;
-
     cardsById.set(element.id, {
       id: element.id,
       number: idx + 1,
@@ -367,7 +514,9 @@ export function buildLiveAnswerCards(
       expected: manual ? null : expectedDisplay,
       modelAnswer: manual ? modelAnswer : null,
       rubric,
-      isKeyed: !manual,
+      isKeyed,
+      manualReason,
+      ...(closedListLines ? { closedListLines } : {}),
       autoVerdict,
       override,
       verdict,
@@ -376,7 +525,11 @@ export function buildLiveAnswerCards(
     });
   });
 
-  const hasRawAnswers = Object.values(answers).some(hasAnyMeaningfulAnswerValue);
+  // Ignore read_confirm / non-answerable material keys when determining whether answers are unmapped.
+  const hasRawAnswers = Object.entries(answers).some(([key, value]) => {
+    if (nonAnswerableIds.has(key)) return false;
+    return hasAnyMeaningfulAnswerValue(value);
+  });
   const unmappedAnswers = hasRawAnswers && matchedAnswerCount === 0;
 
   const builtActivities: LiveAnswerActivity[] = [];
@@ -418,17 +571,24 @@ export function buildLiveAnswerCards(
   const attentionKeyedCards = builtActivities.flatMap((a) => a.attentionKeyedCards);
   const keyedActivityCount = builtActivities.filter((a) => a.keyedCards.length > 0).length;
   const rawAutoSummary = summarizeAuto(keyedCards, keyedActivityCount);
-  const scaledScore100 =
-    rawAutoSummary.possible > 0
-      ? Math.max(0, Math.min(100, Math.round((100 * rawAutoSummary.earned) / rawAutoSummary.possible)))
-      : null;
 
-  const verdictCounts = {
-    correct: keyedCards.filter((card) => card.verdict === 'correct').length,
-    wrong: keyedCards.filter((card) => card.verdict === 'wrong').length,
-    needsReview:
-      manualCards.length + keyedCards.filter((card) => card.verdict === 'unanswered').length,
-  };
+  // Never suggest or prefill 0 when answers are unmappable or when no keyed answer could be mapped/overridden.
+  const canDeriveAutoScore =
+    !unmappedAnswers &&
+    rawAutoSummary.possible > 0 &&
+    (matchedKeyedAnswerCount > 0 || rawAutoSummary.overrideCount > 0);
+  const scaledScore100 = canDeriveAutoScore
+    ? Math.max(0, Math.min(100, Math.round((100 * rawAutoSummary.earned) / rawAutoSummary.possible)))
+    : null;
+
+  const verdictCounts = unmappedAnswers
+    ? { correct: 0, wrong: 0, needsReview: 0 }
+    : {
+        correct: keyedCards.filter((card) => card.verdict === 'correct').length,
+        wrong: keyedCards.filter((card) => card.verdict === 'wrong').length,
+        needsReview:
+          manualCards.length + keyedCards.filter((card) => card.verdict === 'unanswered').length,
+      };
 
   return {
     showActivityHeadings: builtActivities.length > 1,

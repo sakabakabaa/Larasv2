@@ -18,6 +18,7 @@ import {
   type ActivityGroup,
 } from './activities';
 import { zonedDateTimeToUtc } from './gradingRules';
+import { isManualLiveElement } from './liveClosedToken';
 import { scoreLiveAnswers } from './liveScoring';
 import type { LiveClassRouteTab } from './navigation';
 
@@ -93,9 +94,7 @@ export function computeLiveSessionGradingStats(
   for (const sid of Object.keys(session.attempts)) {
     idSet.add(sid);
   }
-  const hasManualOnlyElements = session.elements.some(
-    (el) => el.type === 'writing' || el.type === 'reflection'
-  );
+  const hasManualOnlyElements = session.elements.some(isManualLiveElement);
   let submittedCount = 0;
   let needsReviewCount = 0;
   let gradedCount = 0;

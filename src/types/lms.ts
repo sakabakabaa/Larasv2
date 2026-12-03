@@ -1107,6 +1107,10 @@ export type BatchAiSkipReason =
   | 'not_submitted'
   | 'already_graded'
   | 'already_has_ai_suggestion'
+  | 'already_annotated'
+  | 'closed_list'
+  | 'too_short'
+  | 'no_key'
   | 'audio_submission'
   | 'paper_scan'
   | 'no_text_content';
@@ -1166,6 +1170,10 @@ export interface BatchAiPreview {
   sectionName?: string | null;
   /** Set when the preview targets a live class session instead of an assignment. */
   liveSessionId?: string;
+  /** Hard cap on items allowed per single batch run (e.g. 50 written answers for live sessions). */
+  maxItemsPerRun?: number;
+  /** True when eligibleCount exceeds maxItemsPerRun and the run must be narrowed before starting. */
+  capExceeded?: boolean;
 }
 
 export interface BatchAiJobItem {
