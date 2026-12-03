@@ -13,6 +13,7 @@ import type {
   ActivityElement,
   ActivityMeta,
   ActivityVersion,
+  LiveAnswerOverrides,
   LiveClassSession,
   LiveStudentAttempt,
 } from '../../src/types/lms.ts';
@@ -29,7 +30,13 @@ export function sanitizeLiveAttemptForStudent(
   released: boolean
 ): LiveStudentAttempt {
   if (released) return attempt;
-  const { score: _score, feedback: _feedback, gradedAt: _gradedAt, ...rest } = attempt;
+  const {
+    score: _score,
+    feedback: _feedback,
+    gradedAt: _gradedAt,
+    answerOverrides: _answerOverrides,
+    ...rest
+  } = attempt;
   return rest;
 }
 
@@ -744,12 +751,20 @@ export async function saveLiveAnswerRecord(
 }
 
 function mapAttempt(row: typeof liveAttempts.$inferSelect): LiveStudentAttempt {
+  const rawOverrides = row.answerOverrides;
+  const hasOverrides =
+    rawOverrides !== null &&
+    rawOverrides !== undefined &&
+    typeof rawOverrides === 'object' &&
+    !Array.isArray(rawOverrides) &&
+    Object.keys(rawOverrides).length > 0;
   return {
     studentId: row.studentId,
     checkedInAt: row.checkedInAt,
     submittedAt: row.submittedAt ?? undefined,
     lastSavedAt: row.lastSavedAt,
     answers: (row.answers as Record<string, unknown>) ?? {},
+    ...(hasOverrides ? { answerOverrides: rawOverrides as LiveAnswerOverrides } : {}),
     feedback: row.feedback ?? undefined,
     score: row.score ?? undefined,
     gradedAt: row.gradedAt ? row.gradedAt.toISOString() : undefined,
@@ -820,15 +835,62 @@ export async function gradeLiveAttemptRecord(
     sessionTitle: string;
     courseId: string;
     maxLivePoints: number;
+  },
+  options?: {
+    answerOverrides?: LiveAnswerOverrides | null;
+    baseRevision?: number;
   }
-): Promise<LiveStudentAttempt | null> {
+): Promise<
+  | LiveStudentAttempt
+  | null
+  | { error: 'already_released' }
+  | { error: 'revision_conflict'; attempt: LiveStudentAttempt }
+> {
   const db = getDb();
   const now = new Date();
   return await db.transaction(async (tx) => {
+    const [sess] = await tx
+      .select({ id: liveSessions.id, resultsReleasedAt: liveSessions.resultsReleasedAt })
+      .from(liveSessions)
+      .where(eq(liveSessions.id, sessionId))
+      .limit(1);
+    if (!sess) return null;
+    if (sess.resultsReleasedAt) {
+      return { error: 'already_released' as const };
+    }
+
+    const [existing] = await tx
+      .select()
+      .from(liveAttempts)
+      .where(and(eq(liveAttempts.sessionId, sessionId), eq(liveAttempts.studentId, studentId)))
+      .for('update');
+    if (!existing) return null;
+
+    if (
+      options?.baseRevision !== undefined &&
+      existing.revision !== options.baseRevision
+    ) {
+      return { error: 'revision_conflict' as const, attempt: mapAttempt(existing) };
+    }
+
+    const nextOverrides =
+      options && 'answerOverrides' in options
+        ? options.answerOverrides && Object.keys(options.answerOverrides).length > 0
+          ? options.answerOverrides
+          : null
+        : existing.answerOverrides ?? null;
+
     const [updated] = await tx
       .update(liveAttempts)
-      .set({ score, feedback, gradedAt: now, updatedAt: now })
-      .where(and(eq(liveAttempts.sessionId, sessionId), eq(liveAttempts.studentId, studentId)))
+      .set({
+        score,
+        feedback,
+        answerOverrides: nextOverrides,
+        gradedAt: now,
+        revision: existing.revision + 1,
+        updatedAt: now,
+      })
+      .where(eq(liveAttempts.id, existing.id))
       .returning();
 
     if (!updated) return null;

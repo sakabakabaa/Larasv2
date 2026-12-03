@@ -1,117 +1,651 @@
-import { useMemo } from 'react';
+import React, { useEffect, useState } from 'react';
+import {
+  AlertCircle,
+  BookOpen,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  Info,
+  X,
+} from 'lucide-react';
 import { useT } from '../../i18n';
-import { buildLiveAnswerCards, type LiveAnswerActivity, type LiveAnswerCard, type LiveAnswerValue, type LiveAnswerVerdict } from '../../shared/liveAnswerCards';
-import type { LiveClassSession, LiveStudentAttempt } from '../../types/lms';
+import type {
+  LiveAnswerActivity,
+  LiveAnswerCard,
+  LiveAnswerCardsResult,
+  LiveAnswerValue,
+} from '../../shared/liveAnswerCards';
+import type { LiveAnswerOverride } from '../../types/lms';
 import { StatusPill } from '../workspace';
 
-const VERDICT = {
-  correct: { label: 'gradingStudio.live.correct', tone: 'success' },
-  wrong: { label: 'gradingStudio.live.wrong', tone: 'danger' },
-  manual: { label: 'tugas.group.needsGrading', tone: 'warning' },
-  unanswered: { label: 'gradingStudio.live.unanswered', tone: 'neutral' },
-} as const satisfies Record<LiveAnswerVerdict, { label: string; tone: string }>;
+function formatValueInline(value: LiveAnswerValue | null): string {
+  if (value === null) return '';
+  if (typeof value === 'string') return value;
+  return value.map((item) => item ?? '—').join(' · ');
+}
 
-function ResponseValue({ value }: { value: LiveAnswerValue }) {
-  if (typeof value === 'string') return <p className="whitespace-pre-wrap break-words">{value}</p>;
+function normalizeForDupCheck(value: string): string {
+  return value.trim().replace(/\s+/g, ' ').toLowerCase();
+}
+
+function ResponseBlock({ value }: { value: LiveAnswerValue }) {
+  if (typeof value === 'string') {
+    return (
+      <p className="whitespace-pre-wrap break-words text-[13.5px] leading-relaxed text-[var(--text-ink)]">
+        {value}
+      </p>
+    );
+  }
   return (
-    <ol className="list-decimal space-y-0.5 pl-5">
-      {value.map((entry, index) => <li key={index} className="whitespace-pre-wrap break-words">{entry ?? '—'}</li>)}
+    <ol className="list-decimal space-y-1 pl-5 text-[13.5px] leading-relaxed text-[var(--text-ink)]">
+      {value.map((entry, idx) => (
+        <li key={idx} className="whitespace-pre-wrap break-words">
+          {entry ?? '—'}
+        </li>
+      ))}
     </ol>
   );
 }
 
-function AnswerCard({ card }: { card: LiveAnswerCard }) {
-  const t = useT();
-  const verdict = VERDICT[card.verdict];
-  const title = card.title || t('gradingStudio.live.question');
-  const prompt = card.prompt === card.title ? '' : card.prompt;
-  const points = card.earned === null
-    ? t('gradingStudio.live.pointsPossible', { possible: card.possible })
-    : `${card.earned}/${card.possible}`;
+interface OverrideButtonsProps {
+  card: LiveAnswerCard;
+  readOnly: boolean;
+  onToggleOverride: (elementId: string, next: LiveAnswerOverride | null) => void;
+}
 
-  if (card.verdict === 'unanswered') return (
-    <div className="flex items-center justify-between gap-2 rounded-lg bg-[var(--bg-surface-2)] px-3 py-2 text-xs text-[var(--text-ink-3)]">
-      <span className="truncate" title={card.title || card.prompt}>{card.number}. {card.title || card.prompt || title}</span>
-      <span className="shrink-0">{t(verdict.label)} · {points}</span>
-    </div>
-  );
+const OverrideButtons: React.FC<OverrideButtonsProps> = ({
+  card,
+  readOnly,
+  onToggleOverride,
+}) => {
+  const t = useT();
+  if (readOnly) {
+    return card.override ? (
+      <span className="inline-flex items-center rounded-md bg-[var(--brand-tint)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--brand-text)]">
+        {t('liveGrading.overrideBadge')}
+      </span>
+    ) : null;
+  }
+
+  const isCorrectOverride = card.override === 'correct';
+  const isWrongOverride = card.override === 'wrong';
 
   return (
-    <article className="min-w-0 space-y-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-2.5 text-sm">
-      <header className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1">
-        <h4 className="min-w-0 break-words font-semibold text-[var(--text-ink)]">{card.number}. {title}</h4>
-        <div className="flex shrink-0 items-center gap-2">
-          <StatusPill tone={verdict.tone}>{t(verdict.label)}</StatusPill>
-          <span className="text-xs tabular-nums text-[var(--text-ink-2)]">{points}</span>
+    <div className="inline-flex items-center gap-1 shrink-0">
+      {card.override && (
+        <span className="inline-flex items-center rounded-md bg-[var(--brand-tint)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--brand-text)] mr-0.5">
+          {t('liveGrading.overrideBadge')}
+        </span>
+      )}
+      <button
+        type="button"
+        aria-pressed={isCorrectOverride}
+        onClick={() => onToggleOverride(card.id, isCorrectOverride ? null : 'correct')}
+        title={isCorrectOverride ? t('liveGrading.clearOverride') : t('liveGrading.markCorrect')}
+        className={`inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-[11px] font-semibold transition-colors ${
+          isCorrectOverride
+            ? 'border-[var(--semantic-success)] bg-[var(--semantic-success-tint)] text-[var(--semantic-success)]'
+            : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-ink-2)] hover:border-[var(--semantic-success)]/50 hover:text-[var(--semantic-success)]'
+        }`}
+      >
+        <Check className="w-3 h-3" aria-hidden="true" />
+        {t('liveGrading.overrideCorrect')}
+      </button>
+      <button
+        type="button"
+        aria-pressed={isWrongOverride}
+        onClick={() => onToggleOverride(card.id, isWrongOverride ? null : 'wrong')}
+        title={isWrongOverride ? t('liveGrading.clearOverride') : t('liveGrading.markWrong')}
+        className={`inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-[11px] font-semibold transition-colors ${
+          isWrongOverride
+            ? 'border-[var(--semantic-danger)] bg-[var(--semantic-danger-tint)] text-[var(--semantic-danger)]'
+            : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-ink-2)] hover:border-[var(--semantic-danger)]/50 hover:text-[var(--semantic-danger)]'
+        }`}
+      >
+        <X className="w-3 h-3" aria-hidden="true" />
+        {t('liveGrading.overrideWrong')}
+      </button>
+    </div>
+  );
+};
+
+interface ManualAnswerCardProps {
+  card: LiveAnswerCard;
+}
+
+const ManualAnswerCard: React.FC<ManualAnswerCardProps> = ({ card }) => {
+  const t = useT();
+  const [promptExpanded, setPromptExpanded] = useState(false);
+  const [rubricOpen, setRubricOpen] = useState(true);
+
+  const title = card.title || t('gradingStudio.live.question');
+  const prompt = card.prompt && card.prompt !== card.title ? card.prompt : '';
+  const isPromptLong = prompt.length > 180;
+  const hasGuidance = Boolean(card.modelAnswer || card.rubric);
+
+  return (
+    <article className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] overflow-hidden">
+      <div className="px-4 py-3 space-y-2.5">
+        <header className="flex flex-wrap items-start justify-between gap-2">
+          <div className="min-w-0 flex-1 space-y-1">
+            <h4 className="text-[13px] font-semibold text-[var(--text-ink)] break-words">
+              {card.number}. {title}
+            </h4>
+            {prompt && (
+              <div className="text-xs text-[var(--text-ink-2)] leading-relaxed">
+                <p className="whitespace-pre-wrap break-words">
+                  {isPromptLong && !promptExpanded
+                    ? `${prompt.slice(0, 180).trimEnd()}…`
+                    : prompt}
+                </p>
+                {isPromptLong && (
+                  <button
+                    type="button"
+                    onClick={() => setPromptExpanded((v) => !v)}
+                    className="mt-0.5 text-[11px] font-semibold text-[var(--brand-text)] hover:underline"
+                  >
+                    {promptExpanded
+                      ? t('gradingStudio.live.hideQuestion')
+                      : t('gradingStudio.live.showQuestion')}
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <StatusPill tone={card.answer === null ? 'neutral' : 'warning'}>
+              {card.answer === null
+                ? t('gradingStudio.live.unanswered')
+                : t('liveGrading.statusManual')}
+            </StatusPill>
+            {card.possible > 0 && (
+              <span className="text-[11px] font-mono tabular-nums text-[var(--text-ink-3)]">
+                {t('gradingStudio.live.pointsPossible', { possible: card.possible })}
+              </span>
+            )}
+          </div>
+        </header>
+
+        <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3.5 py-2.5">
+          {card.answer !== null ? (
+            <ResponseBlock value={card.answer} />
+          ) : (
+            <p className="text-xs italic text-[var(--text-ink-3)]">
+              {t('liveGrading.emptyAnswer')}
+            </p>
+          )}
         </div>
-      </header>
-      {prompt.length > 160 ? (
-        <details className="group text-xs text-[var(--text-ink-2)]">
-          <summary className="cursor-pointer break-words">
-            <span className="group-open:hidden">{prompt.slice(0, 160).trimEnd()}… </span>
-            <span className="font-medium text-[var(--brand-text)] group-open:hidden">{t('gradingStudio.live.showQuestion')}</span>
-            <span className="hidden font-medium text-[var(--brand-text)] group-open:inline">{t('gradingStudio.live.hideQuestion')}</span>
-          </summary>
-          <p className="mt-1 whitespace-pre-wrap break-words">{prompt}</p>
-        </details>
-      ) : prompt && <p className="whitespace-pre-wrap break-words text-xs text-[var(--text-ink-2)]">{prompt}</p>}
-      <dl className="space-y-1.5">
-        {card.answer !== null && <div>
-          <dt className="text-xs font-medium text-[var(--text-ink-2)]">{t('gradingStudio.live.studentAnswer')}</dt>
-          <dd className="text-[var(--text-ink)]"><ResponseValue value={card.answer} /></dd>
-        </div>}
-        {card.expected !== null && <div>
-          <dt className="text-xs font-medium text-[var(--text-ink-2)]">{t(card.earned === null ? 'gradingStudio.live.modelAnswer' : 'gradingStudio.live.expectedAnswer')}</dt>
-          <dd className="text-[var(--text-ink-2)]"><ResponseValue value={card.expected} /></dd>
-        </div>}
-      </dl>
+
+        {hasGuidance && (
+          <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-2)]/65">
+            <button
+              type="button"
+              onClick={() => setRubricOpen((v) => !v)}
+              aria-expanded={rubricOpen}
+              className="w-full flex items-center justify-between gap-2 px-3 py-2 text-left text-xs font-semibold text-[var(--text-ink-2)] hover:text-[var(--text-ink)]"
+            >
+              <span className="inline-flex items-center gap-1.5">
+                <BookOpen className="w-3.5 h-3.5 text-[var(--text-ink-3)]" aria-hidden="true" />
+                {t('liveGrading.modelAndRubric')}
+              </span>
+              {rubricOpen ? (
+                <ChevronDown className="w-3.5 h-3.5 text-[var(--text-ink-3)]" />
+              ) : (
+                <ChevronRight className="w-3.5 h-3.5 text-[var(--text-ink-3)]" />
+              )}
+            </button>
+            {rubricOpen && (
+              <div className="px-3 pb-2.5 pt-0.5 space-y-1.5 border-t border-[var(--border-subtle)]/70 text-xs text-[var(--text-ink-2)]">
+                {card.modelAnswer && (
+                  <p className="whitespace-pre-wrap break-words leading-relaxed">
+                    <span className="font-semibold text-[var(--text-ink)]">
+                      {t('gradingStudio.live.modelAnswer')}:{' '}
+                    </span>
+                    {card.modelAnswer}
+                  </p>
+                )}
+                {card.rubric && (
+                  <p className="whitespace-pre-wrap break-words leading-relaxed">
+                    <span className="font-semibold text-[var(--text-ink)]">
+                      {t('liveGrading.rubricLabel')}:{' '}
+                    </span>
+                    {card.rubric}
+                  </p>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
     </article>
   );
+};
+
+interface KeyedCompactRowProps {
+  card: LiveAnswerCard;
+  readOnly: boolean;
+  onToggleOverride: (elementId: string, next: LiveAnswerOverride | null) => void;
 }
 
-function AnswerActivity({ activity, showHeading }: { activity: LiveAnswerActivity; showHeading: boolean }) {
+const KeyedCompactRow: React.FC<KeyedCompactRowProps> = ({
+  card,
+  readOnly,
+  onToggleOverride,
+}) => {
   const t = useT();
-  return (
-    <section className="space-y-2">
-      {(showHeading || activity.auto.count > 0) && (
-        <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-          {showHeading && <h3 className="min-w-0 truncate text-xs font-semibold text-[var(--text-ink)]" title={activity.title}>{activity.title}</h3>}
-          {activity.auto.count > 0 && <span className="text-xs tabular-nums text-[var(--text-ink-2)]">
-            {t('gradingStudio.live.autoPoints', { earned: activity.auto.earned, possible: activity.auto.possible })}
-          </span>}
-        </div>
-      )}
-      {activity.cards.map((card) => <AnswerCard key={card.id} card={card} />)}
-    </section>
-  );
-}
+  const studentInline = formatValueInline(card.answer);
+  const expectedInline = formatValueInline(card.expected);
+  const sameAsExpected =
+    Boolean(studentInline && expectedInline) &&
+    normalizeForDupCheck(studentInline) === normalizeForDupCheck(expectedInline);
+  const showExpected =
+    Boolean(expectedInline) && (card.verdict !== 'correct' || !sameAsExpected);
 
-export function LiveGradingAnswers({ session, attempt }: { session: LiveClassSession; attempt: LiveStudentAttempt }) {
-  const t = useT();
-  const { manualActivities, autoActivities, autoSummary, showActivityHeadings } = useMemo(
-    () => buildLiveAnswerCards(session.elements, session.activities, attempt.answers),
-    [session.elements, session.activities, attempt.answers],
-  );
-  if (!manualActivities.length && !autoActivities.length) {
-    return <p className="rounded-xl border border-[var(--border-subtle)] p-4 text-sm text-[var(--text-ink-2)]">{t('gradingStudio.live.noAnswers')}</p>;
-  }
+  const label = card.title || card.prompt || t('gradingStudio.live.question');
+  const verdictIcon =
+    card.verdict === 'correct' ? (
+      <span
+        className="w-5 h-5 rounded-full bg-[var(--semantic-success-tint)] text-[var(--semantic-success)] inline-flex items-center justify-center shrink-0"
+        title={t('gradingStudio.live.correct')}
+      >
+        <Check className="w-3 h-3" aria-hidden="true" />
+      </span>
+    ) : card.verdict === 'wrong' ? (
+      <span
+        className="w-5 h-5 rounded-full bg-[var(--semantic-danger-tint)] text-[var(--semantic-danger)] inline-flex items-center justify-center shrink-0"
+        title={t('gradingStudio.live.wrong')}
+      >
+        <X className="w-3 h-3" aria-hidden="true" />
+      </span>
+    ) : (
+      <span
+        className="w-5 h-5 rounded-full bg-[var(--bg-surface-2)] text-[var(--text-ink-3)] inline-flex items-center justify-center shrink-0 text-[10px] font-bold"
+        title={t('gradingStudio.live.unanswered')}
+      >
+        –
+      </span>
+    );
+
   return (
-    <div className="space-y-4">
-      {manualActivities.map((activity) => <AnswerActivity key={activity.id} activity={activity} showHeading={showActivityHeadings} />)}
-      {autoActivities.length > 0 && (
-        <details key={`${session.id}:${attempt.studentId}`} className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]">
-          <summary className="cursor-pointer rounded-xl px-3 py-2.5 text-xs font-semibold text-[var(--text-ink)]">
-            {t(autoSummary.percent === null ? 'gradingStudio.live.autoSummaryNoPoints' : 'gradingStudio.live.autoSummary', {
-              count: autoSummary.count,
-              percent: autoSummary.percent ?? 0,
-              attention: autoSummary.needsAttention,
-            })}
-          </summary>
-          <div className="space-y-4 border-t border-[var(--border-subtle)] px-3 py-3">
-            {autoActivities.map((activity) => <AnswerActivity key={activity.id} activity={activity} showHeading={showActivityHeadings} />)}
+    <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-2 text-xs">
+      <div className="min-w-0 flex-1 flex items-start gap-2.5">
+        <div className="mt-0.5">{verdictIcon}</div>
+        <div className="min-w-0 flex-1 space-y-0.5">
+          <p className="text-[12px] font-medium text-[var(--text-ink-2)] truncate" title={label}>
+            <span className="font-mono text-[var(--text-ink-3)] mr-1">{card.number}.</span>
+            {label}
+          </p>
+          <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5 text-[12.5px]">
+            <span
+              className={
+                studentInline
+                  ? 'font-semibold text-[var(--text-ink)] break-words'
+                  : 'italic text-[var(--text-ink-3)]'
+              }
+            >
+              {studentInline || t('liveGrading.emptyAnswer')}
+            </span>
+            {showExpected && (
+              <span className="text-[11.5px] text-[var(--text-ink-3)] break-words">
+                {t('liveGrading.acceptedKey', { key: expectedInline })}
+              </span>
+            )}
           </div>
-        </details>
+        </div>
+      </div>
+
+      <div className="flex items-center gap-2 shrink-0 ml-auto">
+        <span className="font-mono text-[11px] tabular-nums text-[var(--text-ink-3)]">
+          {card.earned ?? 0}/{card.possible}
+        </span>
+        <OverrideButtons
+          card={card}
+          readOnly={readOnly}
+          onToggleOverride={onToggleOverride}
+        />
+      </div>
+    </div>
+  );
+};
+
+interface KeyedOneLineRowProps {
+  card: LiveAnswerCard;
+  readOnly: boolean;
+  onToggleOverride: (elementId: string, next: LiveAnswerOverride | null) => void;
+}
+
+const KeyedOneLineRow: React.FC<KeyedOneLineRowProps> = ({
+  card,
+  readOnly,
+  onToggleOverride,
+}) => {
+  const t = useT();
+  const studentInline = formatValueInline(card.answer);
+  const expectedInline = formatValueInline(card.expected);
+  const sameAsExpected =
+    Boolean(studentInline && expectedInline) &&
+    normalizeForDupCheck(studentInline) === normalizeForDupCheck(expectedInline);
+  const showExpected =
+    Boolean(expectedInline) && card.verdict !== 'correct' && !sameAsExpected;
+
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 text-xs hover:bg-[var(--bg-surface-2)]/50 transition-colors">
+      <div className="min-w-0 flex-1 flex items-center gap-2">
+        <span
+          className={`w-4 h-4 rounded-full inline-flex items-center justify-center shrink-0 text-[10px] font-bold ${
+            card.verdict === 'correct'
+              ? 'bg-[var(--semantic-success-tint)] text-[var(--semantic-success)]'
+              : card.verdict === 'wrong'
+              ? 'bg-[var(--semantic-danger-tint)] text-[var(--semantic-danger)]'
+              : 'bg-[var(--bg-surface-2)] text-[var(--text-ink-3)]'
+          }`}
+        >
+          {card.verdict === 'correct' ? '✓' : card.verdict === 'wrong' ? '✕' : '–'}
+        </span>
+        <span className="font-mono text-[11px] text-[var(--text-ink-3)] shrink-0">
+          {card.number}.
+        </span>
+        <span
+          className="text-[var(--text-ink-2)] truncate max-w-[200px]"
+          title={card.title || card.prompt}
+        >
+          {card.title || card.prompt || t('gradingStudio.live.question')}
+        </span>
+        <span className="text-[var(--text-ink-3)]">·</span>
+        <span
+          className={`truncate ${
+            studentInline ? 'font-medium text-[var(--text-ink)]' : 'italic text-[var(--text-ink-3)]'
+          }`}
+          title={studentInline || t('liveGrading.emptyAnswer')}
+        >
+          {studentInline || t('liveGrading.emptyAnswer')}
+        </span>
+        {showExpected && (
+          <span
+            className="text-[11px] text-[var(--text-ink-3)] truncate"
+            title={expectedInline}
+          >
+            ({t('liveGrading.acceptedKey', { key: expectedInline })})
+          </span>
+        )}
+      </div>
+
+      <div className="flex items-center gap-2 shrink-0">
+        <span className="font-mono text-[11px] tabular-nums text-[var(--text-ink-3)]">
+          {card.earned ?? 0}/{card.possible}
+        </span>
+        <OverrideButtons
+          card={card}
+          readOnly={readOnly}
+          onToggleOverride={onToggleOverride}
+        />
+      </div>
+    </div>
+  );
+};
+
+interface CollapsedFullyKeyedActivityProps {
+  activity: LiveAnswerActivity;
+  readOnly: boolean;
+  onToggleOverride: (elementId: string, next: LiveAnswerOverride | null) => void;
+}
+
+const CollapsedFullyKeyedActivity: React.FC<CollapsedFullyKeyedActivityProps> = ({
+  activity,
+  readOnly,
+  onToggleOverride,
+}) => {
+  const t = useT();
+  const [expanded, setExpanded] = useState(false);
+
+  return (
+    <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] overflow-hidden">
+      <button
+        type="button"
+        onClick={() => setExpanded((v) => !v)}
+        aria-expanded={expanded}
+        className="w-full flex items-center justify-between gap-3 px-3.5 py-2.5 text-left hover:bg-[var(--bg-surface-2)]/50 transition-colors"
+      >
+        <div className="min-w-0 flex items-center gap-2">
+          {expanded ? (
+            <ChevronDown className="w-3.5 h-3.5 text-[var(--text-ink-3)] shrink-0" />
+          ) : (
+            <ChevronRight className="w-3.5 h-3.5 text-[var(--text-ink-3)] shrink-0" />
+          )}
+          <span className="text-xs font-semibold text-[var(--text-ink)] truncate">
+            {activity.title}
+          </span>
+        </div>
+        <div className="flex items-center gap-2 shrink-0 text-[11px] tabular-nums text-[var(--text-ink-2)]">
+          <StatusPill tone="success">{t('liveGrading.allKeyedCorrect')}</StatusPill>
+          <span className="font-mono">
+            {activity.auto.earned}/{activity.auto.possible}
+          </span>
+        </div>
+      </button>
+      {expanded && (
+        <div className="border-t border-[var(--border-subtle)] divide-y divide-[var(--border-subtle)]/60">
+          {activity.keyedCards.map((card) => (
+            <KeyedOneLineRow
+              key={card.id}
+              card={card}
+              readOnly={readOnly}
+              onToggleOverride={onToggleOverride}
+            />
+          ))}
+        </div>
       )}
     </div>
   );
+};
+
+export interface LiveGradingAnswersProps {
+  resetKey: string;
+  cardsResult: LiveAnswerCardsResult;
+  readOnly: boolean;
+  onToggleOverride: (elementId: string, next: LiveAnswerOverride | null) => void;
 }
+
+export const LiveGradingAnswers: React.FC<LiveGradingAnswersProps> = ({
+  resetKey,
+  cardsResult,
+  readOnly,
+  onToggleOverride,
+}) => {
+  const t = useT();
+  const [detailsOpen, setDetailsOpen] = useState(false);
+
+  // Reset collapsed auto details whenever the selected student changes
+  useEffect(() => {
+    setDetailsOpen(false);
+  }, [resetKey]);
+
+  if (cardsResult.unmappedAnswers) {
+    return (
+      <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 flex items-start gap-3">
+        <div className="w-8 h-8 rounded-lg bg-[var(--bg-surface-2)] text-[var(--text-ink-2)] flex items-center justify-center shrink-0">
+          <Info className="w-4 h-4" aria-hidden="true" />
+        </div>
+        <div className="space-y-1">
+          <h3 className="text-sm font-semibold text-[var(--text-ink)]">
+            {t('liveGrading.unmappedTitle')}
+          </h3>
+          <p className="text-xs text-[var(--text-ink-2)] leading-relaxed">
+            {t('liveGrading.unmappedDescription')}
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  if (cardsResult.allCards.length === 0) {
+    return (
+      <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 text-sm text-[var(--text-ink-2)]">
+        {t('gradingStudio.live.noAnswers')}
+      </div>
+    );
+  }
+
+  const { autoSummary, showActivityHeadings, activities, manualCards, keyedCards } = cardsResult;
+
+  // Keep wrong/unanswered keyed items visible, plus any keyed item originally wrong/unanswered that was overridden in this review
+  const isAttentionKeyed = (card: LiveAnswerCard) =>
+    card.verdict !== 'correct' || (card.override !== null && card.autoVerdict !== 'correct');
+
+  const attentionActivities = activities
+    .map((act) => ({
+      activity: act,
+      attentionKeyed: act.keyedCards.filter(isAttentionKeyed),
+    }))
+    .filter((entry) => entry.attentionKeyed.length > 0);
+
+  const fullyCorrectKeyedActivities = showActivityHeadings
+    ? activities.filter(
+        (act) => act.isFullyKeyed && act.keyedCards.every((card) => !isAttentionKeyed(card))
+      )
+    : [];
+
+  const manualActivitiesWithCards = activities.filter((act) => act.manualCards.length > 0);
+  const totalWrongOrEmpty = autoSummary.wrongCount + autoSummary.unansweredCount;
+
+  return (
+    <div className="space-y-4">
+      {/* Auto-graded summary line with collapsed "Lihat rincian" */}
+      {autoSummary.count > 0 && (
+        <section className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] overflow-hidden">
+          <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 bg-[var(--bg-surface-2)]/60">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[var(--text-ink-2)]">
+              <span className="font-semibold text-[var(--text-ink)]">
+                {t('liveGrading.autoSummaryHeading')}
+              </span>
+              <span className="text-[var(--text-ink-3)]">·</span>
+              <span className="tabular-nums">
+                {t('liveGrading.autoSummaryLine', {
+                  activities: autoSummary.activityCount,
+                  earned: autoSummary.earned,
+                  possible: autoSummary.possible,
+                  wrong: totalWrongOrEmpty,
+                })}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setDetailsOpen((v) => !v)}
+              aria-expanded={detailsOpen}
+              className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1 text-[11px] font-semibold text-[var(--brand-text)] hover:bg-[var(--bg-surface-2)] transition-colors"
+            >
+              {detailsOpen ? (
+                <>
+                  <ChevronDown className="w-3.5 h-3.5" aria-hidden="true" />
+                  {t('liveGrading.hideDetails')}
+                </>
+              ) : (
+                <>
+                  <ChevronRight className="w-3.5 h-3.5" aria-hidden="true" />
+                  {t('liveGrading.viewDetails', { count: keyedCards.length })}
+                </>
+              )}
+            </button>
+          </div>
+
+          {detailsOpen && (
+            <div className="border-t border-[var(--border-subtle)] divide-y divide-[var(--border-subtle)]/60">
+              {keyedCards.map((card) => (
+                <KeyedOneLineRow
+                  key={card.id}
+                  card={card}
+                  readOnly={readOnly}
+                  onToggleOverride={onToggleOverride}
+                />
+              ))}
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* 1. Manual / written answers first */}
+      {manualCards.length > 0 && (
+        <section className="space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-ink-3)]">
+              {t('liveGrading.sectionManual')} ({manualCards.length})
+            </h3>
+          </div>
+          {manualActivitiesWithCards.map((activity) => (
+            <div key={activity.id} className="space-y-2.5">
+              {showActivityHeadings && (
+                <h4 className="text-xs font-semibold text-[var(--text-ink)]">
+                  {activity.title}
+                </h4>
+              )}
+              {activity.manualCards.map((card) => (
+                <ManualAnswerCard key={card.id} card={card} />
+              ))}
+            </div>
+          ))}
+        </section>
+      )}
+
+      {/* 2. Wrong / empty keyed answers */}
+      {attentionActivities.length > 0 && (
+        <section className="space-y-2.5">
+          <div className="flex items-center gap-1.5">
+            <AlertCircle className="w-3.5 h-3.5 text-[var(--semantic-danger)]" aria-hidden="true" />
+            <h3 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-ink-3)]">
+              {t('liveGrading.sectionKeyedAttention')}
+            </h3>
+          </div>
+          {attentionActivities.map(({ activity, attentionKeyed }) => (
+            <div key={activity.id} className="space-y-2">
+              {showActivityHeadings && (
+                <div className="flex items-center justify-between gap-2">
+                  <h4 className="text-xs font-semibold text-[var(--text-ink)] truncate">
+                    {activity.title}
+                  </h4>
+                  <span className="text-[11px] font-mono tabular-nums text-[var(--text-ink-3)]">
+                    {activity.auto.earned}/{activity.auto.possible}
+                  </span>
+                </div>
+              )}
+              <div className="space-y-1.5">
+                {attentionKeyed.map((card) => (
+                  <KeyedCompactRow
+                    key={card.id}
+                    card={card}
+                    readOnly={readOnly}
+                    onToggleOverride={onToggleOverride}
+                  />
+                ))}
+              </div>
+            </div>
+          ))}
+        </section>
+      )}
+
+      {/* 3. Fully-keyed activities with all correct answers (collapsed single summary line each) */}
+      {fullyCorrectKeyedActivities.length > 0 && (
+        <section className="space-y-2">
+          {fullyCorrectKeyedActivities.map((activity) => (
+            <CollapsedFullyKeyedActivity
+              key={activity.id}
+              activity={activity}
+              readOnly={readOnly}
+              onToggleOverride={onToggleOverride}
+            />
+          ))}
+        </section>
+      )}
+
+      {/* Calm confirmation if all items are keyed & all correct and single-activity */}
+      {manualCards.length === 0 &&
+        attentionActivities.length === 0 &&
+        fullyCorrectKeyedActivities.length === 0 &&
+        autoSummary.count > 0 && (
+          <div className="rounded-xl border border-[var(--semantic-success)]/30 bg-[var(--semantic-success-tint)]/40 px-4 py-3 text-xs text-[var(--text-ink)] flex items-center gap-2">
+            <Check className="w-4 h-4 text-[var(--semantic-success)] shrink-0" aria-hidden="true" />
+            <span>{t('liveGrading.allAutoCorrectNote')}</span>
+          </div>
+        )}
+    </div>
+  );
+};

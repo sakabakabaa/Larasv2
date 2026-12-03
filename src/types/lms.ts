@@ -299,12 +299,16 @@ export interface ActivityVersion {
   activities?: ActivityMeta[];
 }
 
+export type LiveAnswerOverride = 'correct' | 'wrong';
+export type LiveAnswerOverrides = Record<string, LiveAnswerOverride>;
+
 export interface LiveStudentAttempt {
   studentId: string;
   checkedInAt: string;
   submittedAt?: string;
   lastSavedAt: string;
   answers: Record<string, unknown>; // elementId -> answer value
+  answerOverrides?: LiveAnswerOverrides; // elementId -> lecturer override
   feedback?: string;
   score?: number;
   gradedAt?: string;

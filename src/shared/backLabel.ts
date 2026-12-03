@@ -74,7 +74,9 @@ export function describeRouteForBack(
     case 'tugas': {
       const base =
         route.tab === 'perlu_dinilai'
-          ? t(route.liveAttempt ? 'tugas.gradingStudioTitle' : 'nav.item.perluDinilai')
+          ? t('nav.item.perluDinilai')
+          : route.tab === 'live_class'
+          ? t('tugas.tabLiveClass')
           : route.tab === 'nilai'
           ? t('nav.courseTab.nilai')
           : t('nav.item.tugas');
@@ -134,6 +136,9 @@ export function describeRouteForBack(
 
     case 'live_class':
       return t('builder.target.liveClass');
+
+    case 'live_grading':
+      return t('liveGrading.pageTitle');
 
     case 'builder':
       return t('assignmentDetail.visualBuilder');

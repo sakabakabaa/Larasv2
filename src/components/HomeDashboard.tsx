@@ -29,6 +29,8 @@ import {
   pickStudentAction,
   type MobileHomeClassPhase,
 } from '../shared/mobileHome';
+import { summarizeLecturerLiveSessions } from '../shared/liveClassHelpers';
+import { liveGradingRoute } from '../shared/navigation';
 import { MobileHomeLecturer } from './home/MobileHomeLecturer';
 import { MobileHomeStudent } from './home/MobileHomeStudent';
 import { MobileGradeSheet } from './home/MobileGradeSheet';
@@ -235,6 +237,10 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = () => {
   );
 
   const gradingQueue = getNeedsGradingQueue();
+  const liveGradingSummary = useMemo(
+    () => (role === 'dosen' ? summarizeLecturerLiveSessions(liveSessions) : null),
+    [role, liveSessions]
+  );
 
   const upcomingAssignments = useMemo(
     () =>
@@ -1183,7 +1189,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = () => {
         </div>
 
         {role === 'dosen' && (
-          <div className="grid grid-cols-3 gap-4">
+          <div className="grid grid-cols-2 xl:grid-cols-4 gap-4">
             <StaggerItem index={0}>
               <button
                 type="button"
@@ -1233,6 +1239,47 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = () => {
             </StaggerItem>
 
             <StaggerItem index={2}>
+              <button
+                type="button"
+                onClick={() => {
+                  const target = liveGradingSummary?.newestAttentionSession;
+                  if (target) {
+                    navigate(
+                      liveGradingRoute(target.courseId, target.id, { returnTo: '/beranda' })
+                    );
+                  } else {
+                    navigate({ view: 'tugas', tab: 'live_class' });
+                  }
+                }}
+                className="w-full bento-card px-4 py-3 flex items-center justify-between gap-3 text-left hover:border-[var(--brand-action)]/40 transition-colors"
+              >
+                <div className="min-w-0">
+                  <p className="text-[11px] font-semibold uppercase tracking-wide text-[var(--text-ink-3)]">
+                    {t('homeDash.liveClassCardTitle')}
+                  </p>
+                  <p className="text-sm font-bold text-[var(--text-ink)] truncate mt-0.5">
+                    {t('homeDash.liveClassSummary', {
+                      waitingRelease: liveGradingSummary?.awaitingReleaseTotal ?? 0,
+                      needsReview: liveGradingSummary?.needsReviewTotal ?? 0,
+                    })}
+                  </p>
+                </div>
+                <span
+                  className={`px-2.5 py-1 rounded-full text-[11px] font-mono-tabular font-bold shrink-0 ${
+                    (liveGradingSummary?.needsReviewTotal ?? 0) > 0
+                      ? 'bg-[var(--semantic-warning-tint)] text-[var(--semantic-warning)]'
+                      : (liveGradingSummary?.awaitingReleaseTotal ?? 0) > 0
+                      ? 'bg-[var(--brand-tint)] text-[var(--brand-text)]'
+                      : 'bg-[var(--bg-surface-2)] text-[var(--text-ink-3)]'
+                  }`}
+                >
+                  {(liveGradingSummary?.awaitingReleaseTotal ?? 0) +
+                    (liveGradingSummary?.needsReviewTotal ?? 0)}
+                </span>
+              </button>
+            </StaggerItem>
+
+            <StaggerItem index={3}>
               <button
                 type="button"
                 onClick={() => setAssistantOpen(true)}

@@ -66,6 +66,7 @@ import {
   LessonPlanRevision,
   LessonPlanSnapshot,
   LessonType,
+  LiveAnswerOverrides,
   LiveClassSession,
   LiveStudentAttempt,
   PersonalCalendarEvent,
@@ -1630,7 +1631,13 @@ export interface LiveClassApi {
   ): Promise<Result<{ sessionId: string; attempt: LiveStudentAttempt }>>;
   gradeAttempt(
     sessionId: string,
-    payload: { studentId: string; score: number; feedback: string },
+    payload: {
+      studentId: string;
+      score: number;
+      feedback: string;
+      answerOverrides?: LiveAnswerOverrides | null;
+      baseRevision?: number;
+    },
     requestId: string
   ): Promise<Result<{ sessionId: string; attempt: LiveStudentAttempt }>>;
   viewAs(sessionId: string, studentId: string, requestId: string): Promise<Result<{ ok: boolean }>>;

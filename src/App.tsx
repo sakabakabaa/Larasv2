@@ -46,6 +46,7 @@ import { CalendarView } from './components/CalendarView';
 import { CourseWorkspace } from './components/CourseWorkspace';
 import { AssignmentDetailView } from './components/AssignmentDetailView';
 import { LiveClassView } from './components/LiveClassView';
+import { LiveClassGradingView } from './components/grading/LiveClassGradingView';
 import { ActivityBuilderView } from './components/ActivityBuilderView';
 import { RpsEditorView } from './components/rps/RpsEditorView';
 import { DesktopOnlyGate } from './components/workspace';
@@ -302,7 +303,7 @@ const AppShell: React.FC = () => {
   const isMobileTabActive = (id: PrimaryNavId) => {
     if (id === 'beranda') return route.view === 'beranda';
     if (id === 'kelas') {
-      return route.view === 'kelas' || route.view === 'course' || route.view === 'lesson' || route.view === 'rps' || route.view === 'live_class' || route.view === 'builder';
+      return route.view === 'kelas' || route.view === 'course' || route.view === 'lesson' || route.view === 'rps' || route.view === 'live_class' || route.view === 'live_grading' || route.view === 'builder';
     }
     if (id === 'tugas') return route.view === 'tugas' || route.view === 'assignment';
     if (id === 'berkas') return route.view === 'berkas';
@@ -510,7 +511,6 @@ const AppShell: React.FC = () => {
                 initialCourseId={route.courseId}
                 initialAssignmentId={route.assignmentId}
                 initialSubmissionId={route.submissionId}
-                initialLiveAttempt={route.liveAttempt}
                 initialAction={route.action}
                 returnTo={route.returnTo}
               />
@@ -645,6 +645,21 @@ const AppShell: React.FC = () => {
                   setReauthOpen(true);
                 }}
               />
+            ))}
+          {route.view === 'live_grading' &&
+            (role === 'dosen' || role === 'admin' ? (
+              <div className="w-full max-w-[1640px] mx-auto px-3 sm:px-6 pt-3 pb-4">
+                <LiveClassGradingView
+                  courseId={route.courseId}
+                  sessionId={route.sessionId}
+                  initialStudentId={route.studentId}
+                  returnTo={route.returnTo}
+                />
+              </div>
+            ) : (
+              <div className="max-w-3xl mx-auto px-5 sm:px-8 pt-6">
+                <ForbiddenState onBack={() => navigate({ view: 'beranda' })} />
+              </div>
             ))}
           {route.view === 'builder' &&
             (role === 'dosen' ? (

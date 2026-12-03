@@ -556,6 +556,7 @@ export const liveAttempts = pgTable(
     revision: integer('revision').notNull().default(0),
     feedback: text('feedback'),
     score: integer('score'),
+    answerOverrides: jsonb('answer_overrides').$type<Record<string, 'correct' | 'wrong'> | null>(),
     gradedAt: timestamp('graded_at', { withTimezone: true }),
     ...timestamps,
   },

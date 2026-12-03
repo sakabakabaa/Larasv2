@@ -208,12 +208,31 @@ export function createMockLiveClassApi(store: MockStore): LiveClassApi {
       return store.runMutation('liveClass.gradeAttempt', requestId, () => {
         const sess = store.workspace.liveSessions.find((s) => s.id === sessionId);
         if (!sess) throw new ApiError({ code: 'NOT_FOUND', status: 404, message: 'Live session not found.' });
+        if (sess.resultsReleasedAt) {
+          throw new ApiError({
+            code: 'CONFLICT',
+            status: 409,
+            message: 'Results for this live session have already been released and grading is locked.',
+          });
+        }
         const attempt = sess.attempts[payload.studentId];
         if (!attempt) throw new ApiError({ code: 'NOT_FOUND', status: 404, message: 'Attempt not found.' });
-        attempt.score = payload.score;
+        if (payload.baseRevision !== undefined && (attempt.revision ?? 0) !== payload.baseRevision) {
+          throw new ApiError({
+            code: 'CONFLICT',
+            status: 409,
+            message: 'This attempt was updated elsewhere. Refresh and try again.',
+          });
+        }
+        attempt.score = Math.round(payload.score);
         attempt.feedback = payload.feedback;
+        if ('answerOverrides' in payload) {
+          const next = payload.answerOverrides;
+          attempt.answerOverrides = next && Object.keys(next).length > 0 ? { ...next } : undefined;
+        }
         attempt.gradedAt = new Date().toISOString();
-        return { sessionId, attempt };
+        attempt.revision = (attempt.revision ?? 0) + 1;
+        return { sessionId, attempt: { ...attempt } };
       });
     },
     viewAs(_sessionId, _studentId, requestId) {

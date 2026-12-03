@@ -4078,7 +4078,8 @@ app.get('/api/live-sessions/:sessionId', requireAuth, async (req: AuthedRequest,
     if (!rawSess) return res.status(404).json({ error: 'Live session not found.' });
 
     const isStudent = req.authUser!.role === 'mahasiswa';
-    const check = isStudent
+    const isAdmin = req.authUser!.role === 'admin';
+    const check = isStudent || isAdmin
       ? await assertUserCanAccessCourse(req.authUser!, rawSess.courseId)
       : await assertLecturerOwnsCourse(req.authUser!, rawSess.courseId);
     if (!check.ok) return res.status(check.status).json({ error: check.error });
@@ -4530,14 +4531,23 @@ app.post('/api/live-sessions/:sessionId/grade', requireAuth, requireDosen, async
     const check = await assertLecturerOwnsCourse(req.authUser!, sess.courseId);
     if (!check.ok) return res.status(check.status).json({ error: check.error });
 
+    if (sess.resultsReleasedAt) {
+      return res.status(409).json({
+        code: 'already_released',
+        error: 'Results for this live session have already been released and grading is locked.',
+      });
+    }
+
     if (!isPlainObject(req.body)) {
       return res.status(400).json({ error: 'Request body must be a JSON object.' });
     }
 
-    const { studentId, score, feedback } = req.body as {
+    const { studentId, score, feedback, answerOverrides, baseRevision } = req.body as {
       studentId?: unknown;
       score?: unknown;
       feedback?: unknown;
+      answerOverrides?: unknown;
+      baseRevision?: unknown;
     };
     const stuCheck = validateStringField(studentId, 'studentId', { required: true, maxLen: 200 });
     if (!stuCheck.ok) {
@@ -4554,17 +4564,55 @@ app.post('/api/live-sessions/:sessionId/grade', requireAuth, requireDosen, async
     if (!feedbackCheck.ok) {
       return res.status(400).json({ error: feedbackCheck.error });
     }
-    const maxLivePoints = computeLiveSessionMaxPoints(
-      (sess.elements as ActivityElement[] | undefined) ?? []
-    );
+    const maxLivePoints = 100;
     const scoreCheck = validateNumericScore(score, maxLivePoints, 'Live score');
     if (!scoreCheck.ok) {
       return res.status(400).json({ error: scoreCheck.error });
     }
-    const attempt = await liveSessionsRepo.gradeLiveAttemptRecord(
+
+    let validatedOverrides: Record<string, 'correct' | 'wrong'> | null | undefined = undefined;
+    if (answerOverrides !== undefined) {
+      if (answerOverrides === null) {
+        validatedOverrides = null;
+      } else if (!isPlainObject(answerOverrides)) {
+        return res.status(400).json({ error: 'answerOverrides must be a JSON object or null.' });
+      } else {
+        const entries = Object.entries(answerOverrides);
+        if (entries.length > 500) {
+          return res.status(400).json({ error: 'Too many answerOverrides entries.' });
+        }
+        const elementIds = new Set(
+          ((sess.elements as ActivityElement[] | undefined) ?? []).map((el) => el.id)
+        );
+        const clean: Record<string, 'correct' | 'wrong'> = {};
+        for (const [key, val] of entries) {
+          if (typeof key !== 'string' || !key.trim() || key.length > 200) {
+            return res.status(400).json({ error: 'Invalid element id in answerOverrides.' });
+          }
+          if (elementIds.size > 0 && !elementIds.has(key)) {
+            return res.status(400).json({ error: `Unknown element id "${key}" in answerOverrides.` });
+          }
+          if (val !== 'correct' && val !== 'wrong') {
+            return res.status(400).json({ error: 'answerOverrides values must be "correct" or "wrong".' });
+          }
+          clean[key] = val;
+        }
+        validatedOverrides = Object.keys(clean).length > 0 ? clean : null;
+      }
+    }
+
+    let parsedBaseRevision: number | undefined = undefined;
+    if (baseRevision !== undefined) {
+      if (typeof baseRevision !== 'number' || !Number.isInteger(baseRevision) || baseRevision < 0) {
+        return res.status(400).json({ error: 'baseRevision must be a non-negative integer.' });
+      }
+      parsedBaseRevision = baseRevision;
+    }
+
+    const result = await liveSessionsRepo.gradeLiveAttemptRecord(
       sessionId,
       stuCheck.value!,
-      score,
+      Math.round(score),
       feedbackCheck.value ?? '',
       {
         actorId: req.authUser!.id,
@@ -4573,11 +4621,28 @@ app.post('/api/live-sessions/:sessionId/grade', requireAuth, requireDosen, async
         sessionTitle: sess.title,
         courseId: sess.courseId,
         maxLivePoints,
+      },
+      {
+        ...(validatedOverrides !== undefined ? { answerOverrides: validatedOverrides } : {}),
+        ...(parsedBaseRevision !== undefined ? { baseRevision: parsedBaseRevision } : {}),
       }
     );
-    if (!attempt) return res.status(404).json({ error: 'Attempt not found.' });
+    if (!result) return res.status(404).json({ error: 'Attempt not found.' });
+    if ('error' in result) {
+      if (result.error === 'already_released') {
+        return res.status(409).json({
+          code: 'already_released',
+          error: 'Results for this live session have already been released and grading is locked.',
+        });
+      }
+      return res.status(409).json({
+        code: 'revision_conflict',
+        error: 'This attempt was updated elsewhere. Refresh and try again.',
+        attempt: result.attempt,
+      });
+    }
 
-    res.json({ sessionId, attempt });
+    res.json({ sessionId, attempt: result });
   } catch (err) {
     next(err);
   }

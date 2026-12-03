@@ -29,6 +29,7 @@ const SETTINGS_SECTION_LABELS: Record<SettingsSection, TKey> = {
 
 export const BreadcrumbBar: React.FC = () => {
   const {
+    role,
     route,
     navigate,
     getCourseById,
@@ -64,6 +65,8 @@ export const BreadcrumbBar: React.FC = () => {
         const subLabel =
           route.tab === 'perlu_dinilai'
             ? t('nav.item.perluDinilai')
+            : route.tab === 'live_class'
+            ? t('tugas.tabLiveClass')
             : route.tab === 'nilai'
             ? t('nav.courseTab.nilai')
             : null;
@@ -291,6 +294,39 @@ export const BreadcrumbBar: React.FC = () => {
         break;
       }
 
+      case 'live_grading': {
+        const course = getCourseById(route.courseId);
+        const session = liveSessions.find((s) => s.id === route.sessionId);
+        list.push({
+          label: t('nav.item.kelas'),
+          onClick: () =>
+            navigate(role === 'admin' ? { view: 'admin_courses' } : { view: 'kelas' }),
+        });
+        if (course) {
+          list.push({
+            label: `${course.code} · ${course.title}`,
+            onClick:
+              role === 'admin'
+                ? undefined
+                : () => navigate({ view: 'course', courseId: course.id, tab: 'materi' }),
+          });
+        }
+        list.push({
+          label: session?.title ?? t('breadcrumb.liveClass'),
+          onClick:
+            role === 'admin'
+              ? undefined
+              : () =>
+                  navigate({
+                    view: 'live_class',
+                    courseId: route.courseId,
+                    sessionId: route.sessionId,
+                  }),
+        });
+        list.push({ label: t('nav.item.penilaian') });
+        break;
+      }
+
       case 'rps': {
         const course = getCourseById(route.courseId);
         list.push({
@@ -375,7 +411,7 @@ export const BreadcrumbBar: React.FC = () => {
     }
 
     return list;
-  }, [route, navigate, getCourseById, lessons, assignments, liveSessions, t]);
+  }, [role, route, navigate, getCourseById, lessons, assignments, liveSessions, t]);
 
   if (crumbs.length === 0) return null;
 

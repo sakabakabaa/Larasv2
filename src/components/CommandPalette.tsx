@@ -87,6 +87,7 @@ export const CommandPalette: React.FC = () => {
             { id: 'nav-tugas', label: t('nav.item.tugas'), meta: t('palette.meta.assignmentsAll'), onSelect: () => navigate({ view: 'tugas' }) },
             { id: 'nav-penilaian', label: t('nav.item.penilaian'), meta: t('palette.meta.penilaian'), onSelect: () => navigate({ view: 'penilaian' }) },
             { id: 'nav-nilai', label: t('nav.item.perluDinilai'), meta: t('palette.meta.needsGrading'), onSelect: () => navigate({ view: 'tugas', tab: 'perlu_dinilai' }) },
+            { id: 'nav-live-grading', label: t('palette.item.liveClassGrading'), meta: t('palette.meta.liveClassGrading'), onSelect: () => navigate({ view: 'tugas', tab: 'live_class' }) },
             { id: 'nav-berkas', label: t('nav.item.berkas'), meta: t('palette.meta.files'), onSelect: () => navigate({ view: 'berkas' }) },
             { id: 'nav-asisten', label: t('palette.item.assistant'), meta: t('palette.meta.assistant'), onSelect: () => setAssistantOpen(true) },
             { id: 'nav-wawasan', label: t('palette.item.insights'), meta: t('palette.meta.insights'), onSelect: () => navigate({ view: 'wawasan' }) },
@@ -136,6 +137,23 @@ export const CommandPalette: React.FC = () => {
             kind: 'liveClass',
             onSelect: () => navigate({ view: 'live_class', courseId: ls.courseId, sessionId: ls.id }),
           });
+        }
+        if (role === 'dosen') {
+          const gradeLabel = t('palette.item.gradeLiveSession', { title: ls.title });
+          const gradeMeta = t('palette.meta.gradeLiveSession', { date: ls.scheduledDate });
+          if (
+            !q ||
+            `${ls.title} ${gradeLabel} ${gradeMeta} penilaian nilai live`.toLowerCase().includes(q)
+          ) {
+            out.push({
+              id: `ls-grade-${ls.id}`,
+              label: gradeLabel,
+              meta: gradeMeta,
+              kind: 'liveClass',
+              onSelect: () =>
+                navigate({ view: 'live_grading', courseId: ls.courseId, sessionId: ls.id }),
+            });
+          }
         }
       }
 

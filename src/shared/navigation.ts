@@ -27,10 +27,19 @@ export type LegacyCourseTab =
 
 export type SettingsSection = 'profile' | 'security' | 'sessions' | 'notifications';
 export type BuilderTargetType = 'live_class' | 'lesson' | 'assignment';
-export type LiveAttemptTarget = { sessionId: string; studentId: string };
 
-export function liveAttemptStudioRoute(courseId: string, liveAttempt: LiveAttemptTarget, returnTo?: string): Extract<ActiveRoute, { view: 'tugas' }> {
-  return { view: 'tugas', tab: 'perlu_dinilai', courseId, liveAttempt, returnTo };
+export function liveGradingRoute(
+  courseId: string,
+  sessionId: string,
+  opts?: { studentId?: string; returnTo?: string }
+): Extract<ActiveRoute, { view: 'live_grading' }> {
+  return {
+    view: 'live_grading',
+    courseId,
+    sessionId,
+    ...(opts?.studentId ? { studentId: opts.studentId } : {}),
+    ...(opts?.returnTo ? { returnTo: opts.returnTo } : {}),
+  };
 }
 
 export type PenilaianRouteTab = 'nilai' | 'komponen' | 'analitik';
@@ -51,11 +60,10 @@ export type ActiveRoute =
     }
   | {
       view: 'tugas';
-      tab?: 'semua' | 'perlu_dinilai' | 'nilai';
+      tab?: 'semua' | 'perlu_dinilai' | 'live_class' | 'nilai';
       courseId?: string;
       assignmentId?: string;
       submissionId?: string;
-      liveAttempt?: LiveAttemptTarget;
       action?: 'create';
       returnTo?: string;
     }
@@ -82,6 +90,13 @@ export type ActiveRoute =
       courseId: string;
       sessionId: string;
       tab?: LiveClassRouteTab;
+      studentId?: string;
+      returnTo?: string;
+    }
+  | {
+      view: 'live_grading';
+      courseId: string;
+      sessionId: string;
       studentId?: string;
       returnTo?: string;
     }
@@ -784,6 +799,16 @@ export function resolveRouteRedirect(
         redirectedFrom: 'pemberitahuan',
       };
 
+    case 'live_grading':
+      if (role === 'dosen' || role === 'admin') {
+        return { route: input, openAssistantPanel: false };
+      }
+      return {
+        route: { view: 'beranda' },
+        openAssistantPanel: false,
+        redirectedFrom: 'live_grading',
+      };
+
     case 'tugas':
       if (role === 'admin') {
         return {
@@ -792,11 +817,11 @@ export function resolveRouteRedirect(
           redirectedFrom: 'tugas',
         };
       }
-      if (input.tab === 'perlu_dinilai' && role === 'mahasiswa') {
+      if ((input.tab === 'perlu_dinilai' || input.tab === 'live_class') && role === 'mahasiswa') {
         return {
           route: { view: 'tugas', tab: 'semua', courseId: input.courseId },
           openAssistantPanel: false,
-          redirectedFrom: 'tugas:perlu_dinilai',
+          redirectedFrom: `tugas:${input.tab}`,
         };
       }
       return { route: input, openAssistantPanel: false };
@@ -837,6 +862,7 @@ export function resolvePathDeepLink(
   const head = segments[0].toLowerCase();
   const second = segments[1] ? decodeURIComponent(segments[1]) : undefined;
   const third = segments[2] ? decodeURIComponent(segments[2]) : undefined;
+  const fourth = segments[3] ? decodeURIComponent(segments[3]) : undefined;
 
   if (head === 'login') {
     const resetToken = params.get('reset') ?? undefined;
@@ -1007,17 +1033,33 @@ export function resolvePathDeepLink(
   }
   if (head === 'tugas' || head === 'assignments') {
     const rawTab = params.get('tab');
-    const tab: 'semua' | 'perlu_dinilai' | 'nilai' =
-      rawTab === 'perlu_dinilai' ? 'perlu_dinilai' : rawTab === 'nilai' ? 'nilai' : 'semua';
+    const tab: 'semua' | 'perlu_dinilai' | 'live_class' | 'nilai' =
+      rawTab === 'perlu_dinilai'
+        ? 'perlu_dinilai'
+        : rawTab === 'live_class'
+        ? 'live_class'
+        : rawTab === 'nilai'
+        ? 'nilai'
+        : 'semua';
     const assignmentId = params.get('assignmentId') ?? undefined;
     const submissionId = params.get('submissionId') ?? undefined;
     const liveSessionId = params.get('liveSessionId')?.trim();
     const studentId = params.get('studentId')?.trim();
-    const liveAttempt = tab === 'perlu_dinilai' && liveSessionId && studentId
-      ? { sessionId: liveSessionId, studentId }
-      : undefined;
-    const action = params.get('action') === 'create' ? 'create' : undefined;
     const returnTo = internalReturnPath(params.get('returnTo'));
+    // Legacy deep links to live attempts inside Ruang Penilaian now route to the dedicated page.
+    if (tab === 'perlu_dinilai' && second && liveSessionId) {
+      return resolveRouteRedirect(
+        {
+          view: 'live_grading',
+          courseId: second,
+          sessionId: liveSessionId,
+          ...(studentId ? { studentId } : {}),
+          ...(returnTo ? { returnTo } : {}),
+        },
+        role
+      );
+    }
+    const action = params.get('action') === 'create' ? 'create' : undefined;
     return resolveRouteRedirect(
       {
         view: 'tugas',
@@ -1025,7 +1067,6 @@ export function resolvePathDeepLink(
         ...(second ? { courseId: second } : {}),
         ...(assignmentId ? { assignmentId } : {}),
         ...(submissionId ? { submissionId } : {}),
-        ...(liveAttempt ? { liveAttempt } : {}),
         ...(action ? { action } : {}),
         ...(returnTo ? { returnTo } : {}),
       },
@@ -1053,13 +1094,29 @@ export function resolvePathDeepLink(
       role
     );
   }
-  if ((head === 'live-class' || head === 'live_class' || head === 'kelas-terjadwal') && second && third) {
+  if (
+    (head === 'kelas-live' || head === 'live-class' || head === 'live_class' || head === 'kelas-terjadwal') &&
+    second &&
+    third
+  ) {
+    const studentId = params.get('studentId')?.trim() || undefined;
+    const returnTo = internalReturnPath(params.get('returnTo'));
+    if (fourth?.toLowerCase() === 'penilaian') {
+      return resolveRouteRedirect(
+        {
+          view: 'live_grading',
+          courseId: second,
+          sessionId: third,
+          ...(studentId ? { studentId } : {}),
+          ...(returnTo ? { returnTo } : {}),
+        },
+        role
+      );
+    }
     const rawTab = params.get('tab');
     const tab = rawTab === 'overview' || rawTab === 'work' || rawTab === 'attendance' || rawTab === 'materials'
       ? rawTab
       : undefined;
-    const studentId = params.get('studentId');
-    const returnTo = internalReturnPath(params.get('returnTo'));
     return resolveRouteRedirect(
       {
         view: 'live_class', courseId: second, sessionId: third,

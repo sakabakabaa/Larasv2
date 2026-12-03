@@ -41,12 +41,144 @@ export const READING_FOLD_DEFAULT_OPEN_TYPES: ReadonlySet<ActivityElementType> =
 export type StudentPreClassState = 'dibatalkan' | 'tunggu' | 'checkin' | 'tutup';
 export type LiveSessionDisplayStatus = 'draft' | 'scheduled' | 'live' | 'completed' | 'cancelled';
 
+export type LiveAttemptGradingStatus =
+  | 'not_submitted'
+  | 'needs_review'
+  | 'graded'
+  | 'published';
+
 export function liveAttemptNeedsGrading(attempt?: LiveStudentAttempt): boolean {
   return Boolean(attempt?.submittedAt && !Number.isFinite(attempt.score));
 }
 
 export function countLiveAttemptsNeedingGrading(attempts: LiveClassSession['attempts']): number {
   return Object.values(attempts).filter(liveAttemptNeedsGrading).length;
+}
+
+/**
+ * Single source of truth for classifying a student's grading status in a live class session.
+ * A stored numeric score always means `graded` (or `published` once released) — never `needs_review`.
+ */
+export function resolveLiveAttemptStatus(
+  attempt: LiveStudentAttempt | undefined,
+  session: Pick<LiveClassSession, 'resultsReleasedAt'>
+): LiveAttemptGradingStatus {
+  if (!attempt) return 'not_submitted';
+  if (Number.isFinite(attempt.score)) {
+    return session.resultsReleasedAt ? 'published' : 'graded';
+  }
+  if (attempt.submittedAt) return 'needs_review';
+  return 'not_submitted';
+}
+
+export interface LiveSessionGradingStats {
+  totalStudents: number;
+  submittedCount: number;
+  needsReviewCount: number;
+  gradedCount: number;
+  awaitingReleaseCount: number;
+  publishedCount: number;
+  notSubmittedCount: number;
+  autoScoredCount: number;
+}
+
+/**
+ * Compute consistent session-level grading counts shared across Home, Tugas, Live Grading, and Sidebar.
+ */
+export function computeLiveSessionGradingStats(
+  session: Pick<LiveClassSession, 'attempts' | 'resultsReleasedAt' | 'elements'>,
+  rosterStudentIds?: readonly string[]
+): LiveSessionGradingStats {
+  const idSet = new Set<string>(rosterStudentIds ?? []);
+  for (const sid of Object.keys(session.attempts)) {
+    idSet.add(sid);
+  }
+  const hasManualOnlyElements = session.elements.some(
+    (el) => el.type === 'writing' || el.type === 'reflection'
+  );
+  let submittedCount = 0;
+  let needsReviewCount = 0;
+  let gradedCount = 0;
+  let awaitingReleaseCount = 0;
+  let publishedCount = 0;
+  let notSubmittedCount = 0;
+  let autoScoredCount = 0;
+
+  for (const sid of idSet) {
+    const attempt = session.attempts[sid];
+    const status = resolveLiveAttemptStatus(attempt, session);
+    if (status === 'not_submitted') {
+      notSubmittedCount += 1;
+      continue;
+    }
+    submittedCount += 1;
+    if (status === 'needs_review') {
+      needsReviewCount += 1;
+    } else if (status === 'graded') {
+      gradedCount += 1;
+      awaitingReleaseCount += 1;
+    } else if (status === 'published') {
+      gradedCount += 1;
+      publishedCount += 1;
+    }
+    if (
+      attempt &&
+      Number.isFinite(attempt.score) &&
+      (!attempt.gradedAt || (!hasManualOnlyElements && !attempt.feedback))
+    ) {
+      autoScoredCount += 1;
+    }
+  }
+
+  return {
+    totalStudents: idSet.size,
+    submittedCount,
+    needsReviewCount,
+    gradedCount,
+    awaitingReleaseCount,
+    publishedCount,
+    notSubmittedCount,
+    autoScoredCount,
+  };
+}
+
+export interface LecturerLiveGradingOverview {
+  awaitingReleaseTotal: number;
+  needsReviewTotal: number;
+  newestAttentionSession: LiveClassSession | null;
+}
+
+/**
+ * Aggregate live-class grading attention counts across a lecturer's sessions and pick the newest session needing attention.
+ */
+export function summarizeLecturerLiveSessions(
+  sessions: readonly LiveClassSession[]
+): LecturerLiveGradingOverview {
+  let awaitingReleaseTotal = 0;
+  let needsReviewTotal = 0;
+  const attentionCandidates: LiveClassSession[] = [];
+
+  for (const session of sessions) {
+    if (session.status === 'cancelled' || session.status === 'draft') continue;
+    const stats = computeLiveSessionGradingStats(session);
+    awaitingReleaseTotal += stats.awaitingReleaseCount;
+    needsReviewTotal += stats.needsReviewCount;
+    if (stats.needsReviewCount > 0 || stats.awaitingReleaseCount > 0) {
+      attentionCandidates.push(session);
+    }
+  }
+
+  attentionCandidates.sort((a, b) => {
+    const aKey = `${a.scheduledDate}T${a.startTime}`;
+    const bKey = `${b.scheduledDate}T${b.startTime}`;
+    return bKey.localeCompare(aKey);
+  });
+
+  return {
+    awaitingReleaseTotal,
+    needsReviewTotal,
+    newestAttentionSession: attentionCandidates[0] ?? null,
+  };
 }
 
 export interface LiveSessionWindowInfo {

@@ -143,6 +143,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         route.view === 'lesson' ||
         route.view === 'rps' ||
         route.view === 'live_class' ||
+        route.view === 'live_grading' ||
         route.view === 'builder'
       );
     }

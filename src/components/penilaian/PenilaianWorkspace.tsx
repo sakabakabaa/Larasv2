@@ -29,7 +29,7 @@ import { getApi } from '../../data/api';
 import { getActiveMockMode } from '../../data/api/config';
 import { useI18n, useT, type TKey } from '../../i18n';
 import { formatIsoTimestamp } from '../../utils/formatters';
-import { liveAttemptStudioRoute, type ActiveRoute } from '../../shared/navigation';
+import { liveGradingRoute, type ActiveRoute } from '../../shared/navigation';
 import { routeToPath } from '../../shared/navigationHistory';
 import { LogoLoader } from '../states';
 import {
@@ -1481,17 +1481,15 @@ export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
     [activeCourse, buildSubmissionRoute, navigate]
   );
 
-  const liveSessionById = useMemo(() => new Map(liveSessions.map((session) => [session.id, session])), [liveSessions]);
   const buildLiveAttemptRoute = useCallback(
-    (sessionId: string, studentId: string): Extract<ActiveRoute, { view: 'tugas' | 'live_class' }> | undefined => {
+    (sessionId: string, studentId: string): Extract<ActiveRoute, { view: 'live_grading' }> | undefined => {
       if (!activeCourse) return undefined;
-      const submitted = liveSessionById.get(sessionId)?.attempts[studentId]?.submittedAt;
-      const scope = { courseId: activeCourse.id, returnTo: currentPenilaianReturnTo };
-      return submitted
-        ? liveAttemptStudioRoute(scope.courseId, { sessionId, studentId }, scope.returnTo)
-        : { ...scope, view: 'live_class', tab: 'work', sessionId, studentId };
+      return liveGradingRoute(activeCourse.id, sessionId, {
+        studentId,
+        returnTo: currentPenilaianReturnTo,
+      });
     },
-    [activeCourse, currentPenilaianReturnTo, liveSessionById]
+    [activeCourse, currentPenilaianReturnTo]
   );
 
   const getLiveAttemptHref = useCallback((sessionId: string, studentId: string) => {

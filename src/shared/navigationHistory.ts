@@ -92,8 +92,6 @@ export function routeToPath(route: ActiveRoute): string {
         tab: route.tab && route.tab !== 'semua' ? route.tab : undefined,
         assignmentId: route.assignmentId,
         submissionId: route.submissionId,
-        liveSessionId: route.tab === 'perlu_dinilai' ? route.liveAttempt?.sessionId : undefined,
-        studentId: route.tab === 'perlu_dinilai' ? route.liveAttempt?.studentId : undefined,
         action: route.action,
         returnTo: internalReturnPath(route.returnTo),
       });
@@ -132,6 +130,12 @@ export function routeToPath(route: ActiveRoute): string {
       return appendQuery(
         `/live-class/${encodeURIComponent(route.courseId)}/${encodeURIComponent(route.sessionId)}`,
         { tab: route.tab, studentId: route.studentId, returnTo: internalReturnPath(route.returnTo) }
+      );
+
+    case 'live_grading':
+      return appendQuery(
+        `/kelas-live/${encodeURIComponent(route.courseId)}/${encodeURIComponent(route.sessionId)}/penilaian`,
+        { studentId: route.studentId, returnTo: internalReturnPath(route.returnTo) }
       );
 
     case 'builder': {
@@ -251,8 +255,6 @@ export function isSameRoute(a: ActiveRoute, b: ActiveRoute): boolean {
         (a.courseId ?? undefined) === (other.courseId ?? undefined) &&
         (a.assignmentId ?? undefined) === (other.assignmentId ?? undefined) &&
         (a.submissionId ?? undefined) === (other.submissionId ?? undefined) &&
-        a.liveAttempt?.sessionId === other.liveAttempt?.sessionId &&
-        a.liveAttempt?.studentId === other.liveAttempt?.studentId &&
         (a.action ?? undefined) === (other.action ?? undefined) &&
         (a.returnTo ?? undefined) === (other.returnTo ?? undefined)
       );
@@ -290,6 +292,15 @@ export function isSameRoute(a: ActiveRoute, b: ActiveRoute): boolean {
       return (
         a.courseId === other.courseId && a.sessionId === other.sessionId &&
         a.tab === other.tab && a.studentId === other.studentId && a.returnTo === other.returnTo
+      );
+    }
+    case 'live_grading': {
+      const other = b as typeof a;
+      return (
+        a.courseId === other.courseId &&
+        a.sessionId === other.sessionId &&
+        (a.studentId ?? undefined) === (other.studentId ?? undefined) &&
+        (a.returnTo ?? undefined) === (other.returnTo ?? undefined)
       );
     }
     case 'builder': {
@@ -348,6 +359,14 @@ export function shouldReplace(
     return true;
   }
   if (prev.view === 'academic_calendar' && next.view === 'academic_calendar') {
+    return true;
+  }
+  if (
+    prev.view === 'live_grading' &&
+    next.view === 'live_grading' &&
+    prev.courseId === next.courseId &&
+    prev.sessionId === next.sessionId
+  ) {
     return true;
   }
   return false;

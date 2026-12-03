@@ -63,6 +63,7 @@ interface LecturerLiveMonitorProps {
   onReleaseResults: () => Promise<boolean>;
   onSetLiveAttendance: (studentIds: string[], status: AttendanceStatus) => Promise<boolean>;
   onRefresh: () => Promise<LiveClassSession | null>;
+  onOpenGradingPage: (studentId?: string) => void;
   onOpenAttemptInStudio: (studentId: string) => void;
   onGradeAttempt: (studentId: string, score: number, feedback: string) => void;
   onToast: (message: string, tone?: 'success' | 'info' | 'error') => void;
@@ -97,6 +98,7 @@ export const LecturerLiveMonitor: React.FC<LecturerLiveMonitorProps> = ({
   onReleaseResults,
   onSetLiveAttendance,
   onRefresh,
+  onOpenGradingPage,
   onOpenAttemptInStudio,
   onGradeAttempt,
   onToast,
@@ -175,22 +177,24 @@ export const LecturerLiveMonitor: React.FC<LecturerLiveMonitorProps> = ({
     () => computeLiveSessionWindow(session, now, localeKey),
     [session, now, localeKey]
   );
-  const activeTab = tab ?? (studentId ? 'work' : defaultLecturerLiveTab(session, windowInfo, now));
+  const computedDefaultTab = defaultLecturerLiveTab(session, windowInfo, now);
+  // Keep the live monitor on overview/materials/attendance; "Jawaban & nilai" opens the dedicated grading page.
+  const activeTab: LiveClassRouteTab =
+    tab === 'attendance' || tab === 'materials' || tab === 'overview'
+      ? tab
+      : computedDefaultTab === 'materials'
+      ? 'materials'
+      : 'overview';
   const isAttendanceTab = activeTab === 'attendance';
-  const mirrorStudent = activeTab === 'work' ? students.find((student) => student.id === studentId) : undefined;
-  const mirrorStudentId = mirrorStudent?.id;
-  const mirrorAttempt = mirrorStudentId ? session.attempts[mirrorStudentId] : undefined;
-  const hasMirrorAttempt = Boolean(mirrorAttempt);
 
+  // Redirect legacy ?tab=work deep links straight to the dedicated Live class grading page.
+  const onOpenGradingPageRef = useRef(onOpenGradingPage);
+  onOpenGradingPageRef.current = onOpenGradingPage;
   useEffect(() => {
-    setScoreDraft(undefined);
-    setFeedbackDraft(undefined);
-  }, [mirrorStudentId]);
-
-  useEffect(() => {
-    if (!mirrorStudentId || !hasMirrorAttempt) return;
-    void api.liveClass.viewAs(session.id, mirrorStudentId, generateRequestId()).catch(() => undefined);
-  }, [mirrorStudentId, hasMirrorAttempt, session.id]);
+    if (tab === 'work') {
+      onOpenGradingPageRef.current(studentId);
+    }
+  }, [tab, studentId]);
 
   const totalPoints = useMemo(
     () => session.elements.reduce((acc, el) => acc + el.points, 0),
@@ -424,95 +428,6 @@ export const LecturerLiveMonitor: React.FC<LecturerLiveMonitorProps> = ({
 
   const updatedTimeFormatted = formatJakartaClockSeconds(lastUpdatedAt).replace(/\./g, ':');
 
-  const renderStudentMirror = (student: StudentProfile) => {
-    const defaults = getLiveGradeDraft(mirrorAttempt, totalPoints);
-    const score = scoreDraft ?? defaults.score;
-    const feedback = feedbackDraft ?? defaults.feedback;
-    return (
-      <section className="space-y-5">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <BackButton
-            fallback={{ view: 'course', courseId: course.id, tab: 'materi' }}
-            variant="link"
-            label={t('liveClass.lecturer.backToRoster')}
-            onClick={() => onNavigateTab('work')}
-          />
-
-          <Select
-            value={student.id}
-            onChange={(e) => openStudentMirror(e.target.value)}
-            className="px-3 py-1.5 text-xs font-medium bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-lg text-[var(--text-ink)]"
-          >
-            {students.map((s) => (
-              <option key={s.id} value={s.id}>
-                {session.attempts[s.id]
-                  ? t('liveClass.lecturer.mirrorOptionCheckedIn', { name: s.name, nim: s.nim })
-                  : t('liveClass.lecturer.mirrorOptionNotJoined', { name: s.name, nim: s.nim })}
-              </option>
-            ))}
-          </Select>
-        </div>
-
-        <div className="bg-[var(--semantic-warning-tint)] border border-[var(--semantic-warning)]/30 rounded-2xl p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-          <div className="space-y-0.5 min-w-0">
-            <p className="text-xs font-semibold text-[var(--semantic-warning)] inline-flex items-center gap-1.5">
-              <Eye className="w-4 h-4" />
-              {t('liveClass.lecturer.mirrorLabel')} {student.name} ({student.nim})
-            </p>
-            <p className="text-xs text-[var(--text-ink-2)]">
-              {t('liveClass.lecturer.mirrorHint', { name: student.name })}
-            </p>
-          </div>
-
-          {mirrorAttempt?.submittedAt ? (
-            <button
-              type="button"
-              onClick={() => onOpenAttemptInStudio(student.id)}
-              className="px-3.5 py-1.5 text-xs font-medium bg-[var(--control-dark)] text-[var(--on-control-dark)] hover:bg-[var(--control-dark-hover)] rounded-lg whitespace-nowrap"
-            >
-              {t('tugas.gradingStudioTitle')}
-            </button>
-          ) : mirrorAttempt ? (
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                const parsedScore = parseLiveGradeScore(score.trim() || '0', totalPoints);
-                if (parsedScore !== null) onGradeAttempt(student.id, parsedScore, feedback);
-              }}
-              className="flex flex-wrap items-center gap-2"
-            >
-              <input
-                type="number"
-                min={0}
-                max={totalPoints}
-                value={score}
-                onChange={(e) => setScoreDraft(e.target.value)}
-                className="w-20 px-2.5 py-1.5 text-xs font-mono-tabular bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-lg text-[var(--text-ink)]"
-              />
-              <input
-                type="text"
-                value={feedback}
-                onChange={(e) => setFeedbackDraft(e.target.value)}
-                placeholder={t('liveClass.lecturer.feedbackPlaceholder')}
-                className="w-56 max-w-full px-2.5 py-1.5 text-xs bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-lg text-[var(--text-ink)]"
-              />
-              <button
-                type="submit"
-                className="px-3.5 py-1.5 text-xs font-medium bg-[var(--control-dark)] text-[var(--on-control-dark)] hover:bg-[var(--control-dark-hover)] rounded-lg whitespace-nowrap"
-              >
-                {t('liveClass.lecturer.saveFeedback')}
-              </button>
-            </form>
-          ) : (
-            <p className="text-xs text-[var(--text-ink-2)]">{t('liveClass.lecturer.stateNotStarted')}</p>
-          )}
-        </div>
-
-        <LiveActivityAnswers session={session} attempt={mirrorAttempt} showSubtitles={showSubtitles} showPlannedTime={showPlannedTime} />
-      </section>
-    );
-  };
-
   return (
     <div className="max-w-6xl mx-auto px-4 sm:px-6 py-6 space-y-5 overflow-x-hidden">
       {/* Top nav row */}
@@ -695,7 +610,11 @@ export const LecturerLiveMonitor: React.FC<LecturerLiveMonitorProps> = ({
             type="button"
             aria-current={activeTab === item ? 'page' : undefined}
             onClick={() => {
-              if (activeTab !== item) onNavigateTab(item, studentId);
+              if (item === 'work') {
+                onOpenGradingPage(studentId);
+                return;
+              }
+              if (activeTab !== item) onNavigateTab(item);
             }}
             className={`relative px-3.5 py-2 text-xs font-medium rounded-lg transition-colors ${
               activeTab === item
@@ -724,10 +643,7 @@ export const LecturerLiveMonitor: React.FC<LecturerLiveMonitorProps> = ({
             </p>
             <button
               type="button"
-              onClick={() => {
-                setRosterFilter(pendingCount > 0 ? 'pending' : 'all');
-                onNavigateTab('work');
-              }}
+              onClick={() => onOpenGradingPage()}
               className="rounded-lg bg-[var(--brand-tint)] px-3 py-2 text-xs font-semibold text-[var(--brand-text)] hover:opacity-90"
             >
               {t('liveClass.lecturer.tabWork')}
@@ -759,8 +675,6 @@ export const LecturerLiveMonitor: React.FC<LecturerLiveMonitorProps> = ({
         </>
       )}
 
-      {mirrorStudent && renderStudentMirror(mirrorStudent)}
-
       {isAttendanceTab && students.length > 0 && (
         <div className="inline-flex flex-col gap-1">
           <button
@@ -780,25 +694,7 @@ export const LecturerLiveMonitor: React.FC<LecturerLiveMonitorProps> = ({
         </div>
       )}
 
-      {activeTab === 'work' && !mirrorStudent && (
-        <div className="flex flex-wrap items-center gap-2">
-          {(['all', 'pending', 'graded'] as const).map((filter) => (
-            <button
-              key={filter}
-              type="button"
-              aria-pressed={rosterFilter === filter}
-              onClick={() => setRosterFilter(filter)}
-              className={`rounded-full border px-3 py-1.5 text-xs font-medium ${rosterFilter === filter
-                ? 'border-transparent bg-[var(--brand-tint)] text-[var(--brand-text)]'
-                : 'border-[var(--border-subtle)] text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)]'}`}
-            >
-              {t(ROSTER_FILTERS[filter])}
-            </button>
-          ))}
-        </div>
-      )}
-
-      {(isAttendanceTab || (activeTab === 'work' && !mirrorStudent)) && (
+      {isAttendanceTab && (
         visibleRosterRows.length === 0 ? (
           <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl p-10 text-center text-sm text-[var(--text-ink-3)]">
             {t(rosterRows.length === 0 ? 'liveClass.lecturer.rosterEmpty' : 'liveClass.lecturer.rosterFilterEmpty')}

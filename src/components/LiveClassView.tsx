@@ -51,8 +51,8 @@ import {
 import { useI18n } from '../i18n';
 import { useStudentClasses } from './course/useStudentClasses';
 import { studentsInSection } from '../shared/liveSessionAudience';
-import { liveAttemptStudioRoute } from '../shared/navigation';
-import { isSameRoute, resolvePenilaianReturnRoute } from '../shared/navigationHistory';
+import { liveGradingRoute } from '../shared/navigation';
+import { isSameRoute, resolvePenilaianReturnRoute, routeToPath } from '../shared/navigationHistory';
 import type { ActivityElement } from '../types/lms';
 
 interface LiveClassViewProps {
@@ -560,9 +560,36 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({
           await publishLiveSession(session.id, 'cancelled');
         }}
         onReleaseResults={() => releaseLiveSessionResults(session.id)}
-        onOpenAttemptInStudio={(studentId) => navigate(
-          liveAttemptStudioRoute(session.courseId, { sessionId: session.id, studentId }, liveRoute?.returnTo)
-        )}
+        onOpenGradingPage={(targetStudentId) =>
+          navigate(
+            liveGradingRoute(session.courseId, session.id, {
+              studentId: targetStudentId,
+              returnTo:
+                liveRoute?.returnTo ??
+                routeToPath({
+                  view: 'live_class',
+                  courseId: session.courseId,
+                  sessionId: session.id,
+                  tab: 'overview',
+                }),
+            })
+          )
+        }
+        onOpenAttemptInStudio={(studentId) =>
+          navigate(
+            liveGradingRoute(session.courseId, session.id, {
+              studentId,
+              returnTo:
+                liveRoute?.returnTo ??
+                routeToPath({
+                  view: 'live_class',
+                  courseId: session.courseId,
+                  sessionId: session.id,
+                  tab: 'overview',
+                }),
+            })
+          )
+        }
         onGradeAttempt={(studentId, score, feedback) => {
           gradeLiveAttempt(session.id, studentId, score, feedback);
         }}

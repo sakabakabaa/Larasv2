@@ -35,6 +35,7 @@ import {
   LegacyRoute,
   Lesson,
   LessonType,
+  LiveAnswerOverrides,
   LiveClassSession,
   PersonalCalendarEvent,
   QAPost,
@@ -479,7 +480,9 @@ interface LMSContextValue {
     sessionId: string,
     studentId: string,
     score: number,
-    feedback: string
+    feedback: string,
+    answerOverrides?: LiveAnswerOverrides | null,
+    baseRevision?: number
   ) => Promise<boolean>;
 
   // Lessons, Assignments, Grading & Release actions
@@ -3543,12 +3546,25 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   );
 
   const gradeLiveAttempt = useCallback(
-    async (sessionId: string, studentId: string, score: number, feedback: string) => {
+    async (
+      sessionId: string,
+      studentId: string,
+      score: number,
+      feedback: string,
+      answerOverrides?: LiveAnswerOverrides | null,
+      baseRevision?: number
+    ) => {
       try {
         const data = unwrapResult(
           await api.liveClass.gradeAttempt(
             sessionId,
-            { studentId, score, feedback },
+            {
+              studentId,
+              score,
+              feedback,
+              ...(answerOverrides !== undefined ? { answerOverrides } : {}),
+              ...(baseRevision !== undefined ? { baseRevision } : {}),
+            },
             generateRequestId()
           )
         );
