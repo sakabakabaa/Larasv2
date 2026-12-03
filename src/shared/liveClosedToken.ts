@@ -593,16 +593,155 @@ function isShortClosedListAnswerValue(rawAnswer: string, normalized: string): bo
   return words >= 1 && words <= 2 && rawAnswer.trim().length <= 24;
 }
 
+const NUMBERED_ITEM_LINE_RE = /^\s*\(?(\d{1,3})\s*[.)]\s*(\S.*)$/;
+
+/** Tokens that may follow an item on the same line after a space only (no separator). Articles excluded. */
+const SPACE_SPLIT_CLOSED_TOKENS: ReadonlySet<string> = new Set([
+  'ja', 'nein', 'richtig', 'falsch', 'wahr', 'stimmt', 'stimmt nicht',
+  'positiv', 'negativ', 'formell', 'informell',
+  'yes', 'no', 'true', 'false', 'correct', 'incorrect', 'right', 'wrong',
+  'formal', 'informal', 'positive', 'negative',
+  'ya', 'tidak', 'benar', 'salah', 'betul', 'tepat', 'kurang tepat',
+]);
+
+/** A token line under an item: short, closed token, single letter, or small integer. */
+function isStandaloneClosedTokenLine(line: string): boolean {
+  const trimmed = line.trim();
+  if (!trimmed || trimmed.length > 24 || trimmed.split(/\s+/).length > 2) return false;
+  const normalized = normalizeClosedToken(trimmed);
+  if (!normalized) return false;
+  return (
+    isKnownClosedToken(normalized) ||
+    /^[a-z]$/i.test(normalized) ||
+    SMALL_NUMBER_RE.test(normalized)
+  );
+}
+
+function cleanClosedListItemText(text: string): string {
+  return text.replace(/\s+/g, ' ').replace(/\s*[:–—-]\s*$/, '').trim();
+}
+
+function cleanClosedListTokenText(text: string): string {
+  return text
+    .trim()
+    .replace(/^[\s([{"']+/, '')
+    .replace(/[\s)\]}"'.,;!?]+$/, '')
+    .trim();
+}
+
+/** Multi-sentence or paragraph-length item text is an essay, not a list item. */
+function isProseClosedListItem(text: string): boolean {
+  return /[.!?]\s+\S/.test(text) || text.length > 160;
+}
+
+/** Splits a trailing closed token off an item body, e.g. "der Kugelschreiber NEIN" or "der Schal:JA". */
+function splitTrailingClosedToken(body: string): { item: string; token: string } | null {
+  const colon = /^(.+?)\s*:\s*(\S+)$/.exec(body);
+  if (colon && SPACE_SPLIT_CLOSED_TOKENS.has(normalizeClosedToken(colon[2]))) {
+    return { item: colon[1], token: colon[2] };
+  }
+  const words = body.split(/\s+/);
+  for (const n of [2, 1]) {
+    if (words.length <= n) continue;
+    const tail = words.slice(-n).join(' ');
+    if (SPACE_SPLIT_CLOSED_TOKENS.has(normalizeClosedToken(tail))) {
+      return { item: words.slice(0, -n).join(' '), token: tail };
+    }
+  }
+  return null;
+}
+
+/**
+ * Item-line + token-line layout, as stored for `writing` worksheets:
+ *   1. der Kugelschreiber\nNEIN\n\n2. das Parfüm\nJA
+ * Also accepts single-line variants (`1. der Kugelschreiber NEIN`, `1. der Kugelschreiber: NEIN`,
+ * `1. der Kugelschreiber / NEIN`). Every non-empty line must be a numbered item or a token line
+ * directly under an item; anything else (prose, unnumbered lines) returns null.
+ */
+function parseItemTokenClosedList(entries: string[]): StudentClosedListRow[] | null {
+  const rows: StudentClosedListRow[] = [];
+  let answered = 0;
+
+  for (let i = 0; i < entries.length; i++) {
+    const line = entries[i].trim();
+    const match = NUMBERED_ITEM_LINE_RE.exec(line);
+    if (!match) return null;
+    const index = Number(match[1]);
+    const body = match[2].trim();
+    const next = entries[i + 1];
+
+    if (next !== undefined && !NUMBERED_ITEM_LINE_RE.test(next.trim())) {
+      // Item line followed by its token line.
+      if (!isStandaloneClosedTokenLine(next)) return null;
+      const item = cleanClosedListItemText(body);
+      if (!item || isProseClosedListItem(item)) return null;
+      rows.push({ index, item, answer: cleanClosedListTokenText(next) });
+      answered += 1;
+      i += 1;
+      continue;
+    }
+
+    // Single-line item, or an unanswered item.
+    const parsed = parseClosedLine(line);
+    if (parsed && parsed.label !== null) {
+      if (!isShortClosedListAnswerValue(parsed.displayToken, parsed.normalized)) return null;
+      const item = cleanClosedListItemText(parsed.label);
+      if (!item || isProseClosedListItem(item)) return null;
+      rows.push({ index, item, answer: parsed.displayToken });
+      answered += 1;
+      continue;
+    }
+
+    const trailing = splitTrailingClosedToken(body);
+    if (trailing) {
+      const item = cleanClosedListItemText(trailing.item);
+      if (!item || isProseClosedListItem(item)) return null;
+      rows.push({ index, item, answer: cleanClosedListTokenText(trailing.token) });
+      answered += 1;
+      continue;
+    }
+
+    const item = cleanClosedListItemText(body);
+    if (!item || isProseClosedListItem(item)) return null;
+    rows.push({ index, item, answer: '' });
+  }
+
+  if (rows.length < 2) return null;
+  if (answered < 2 || answered < Math.ceil(rows.length * 0.8)) return null;
+  return rows;
+}
+
 /**
  * Detects whether a student's free-text response to an unkeyed element (e.g., v1 slot-900
  * `writing` worksheet like 10a/10b/10c) is a closed-list answer without a key:
  * - Numbered items paired with strict closed tokens (`JA/NEIN`, `richtig/falsch`, `a-d`, `1-4`)
  *   or 1-2 word short answers (`1. der Kugelschreiber / NEIN`, `1. Berlin – die Hauptstadt / A`,
  *   `1. das Parfüm / im Erdgeschoss`).
+ * - Item-line + token-line layout (`1. der Kugelschreiber\nNEIN\n\n2. das Parfüm\nJA`).
  * - Supports both newline-separated lists and inline slash-separated numbered lists.
  * - Never classifies normal prose or multi-clause sentences as closed lists.
  */
 export function parseStudentClosedListAnswer(rawAnswer: unknown): StudentClosedListRow[] | null {
+  const legacy = parseLegacyStudentClosedListAnswer(rawAnswer);
+  if (legacy) return legacy;
+
+  let rawText = '';
+  if (typeof rawAnswer === 'string') {
+    rawText = rawAnswer.trim();
+  } else if (Array.isArray(rawAnswer)) {
+    rawText = rawAnswer
+      .map((item) => (typeof item === 'string' ? item.trim() : ''))
+      .filter(Boolean)
+      .join('\n');
+  }
+  if (!rawText) return null;
+
+  const entries = splitStudentClosedListLines(rawText);
+  if (entries.length < 2) return null;
+  return parseItemTokenClosedList(entries);
+}
+
+function parseLegacyStudentClosedListAnswer(rawAnswer: unknown): StudentClosedListRow[] | null {
   let rawText = '';
   if (typeof rawAnswer === 'string') {
     rawText = rawAnswer.trim();
