@@ -1,40 +1,64 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   BookOpen,
   Calendar,
+  CalendarCheck,
   CalendarClock,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
   Circle,
+  ClipboardCheck,
   ClipboardList,
   Clock,
   FileText,
+  HelpCircle,
   LayoutGrid,
   Megaphone,
   PlayCircle,
   Plus,
   Presentation,
   Radio,
+  Tag,
+  Wrench,
 } from 'lucide-react';
 import { useLMS } from '../context/LMSContext';
-import { Course, CourseSection, LessonType } from '../types/lms';
+import { Course, CourseSection, LessonType, Submission } from '../types/lms';
 import { useI18n } from '../i18n';
 import { AnimatedAccordion } from './motion';
+import { Select } from './ui/controls';
 import { DESKTOP_ONLY_MIN_WIDTH } from './workspace/DesktopOnlyGate';
 import { useWorkspaceMinWidth } from './workspace/tokens';
 import {
   buildCourseActionStrip,
   getDefaultExpandedWeeks,
   groupLessonsByWeek,
-  groupLiveSessionsByWeek,
 } from '../shared/courseWorkspaceHelpers';
-import { formatJakartaDateShort, formatJakartaTime24 } from '../shared/liveClassHelpers';
+import {
+  computeLiveSessionWindow,
+  formatJakartaDateShort,
+  formatJakartaTime24,
+  getJakartaTodayIso,
+  isLiveResultsReleased,
+} from '../shared/liveClassHelpers';
 import {
   formatCompactScheduleLabel,
   formatCourseScheduleLabel,
   hasConfiguredMeeting,
 } from '../shared/calendarLayout';
+import type { SectionSelection } from '../shared/penilaianSort';
+import {
+  buildWeeklyOverviewModel,
+  filterWeeklyOverviewWeeks,
+  formatWeekDateRange,
+  readSavedWeeklyClass,
+  resolveInitialWeeklyClassSelection,
+  writeSavedWeeklyClass,
+  type WeeklyClassSection,
+  type WeeklyFilterChip,
+  type WeeklyOverviewWeek,
+} from '../shared/weeklyOverview';
+import { getStatusPillClasses, getStudentAssignmentStatus } from '../utils/formatters';
 import { CourseAnnouncementsModal } from './course/CourseAnnouncementsModal';
 import { LessonPlanModal } from './course/LessonPlanModal';
 import { ScheduleLiveClassForm } from './course/ScheduleLiveClassForm';
@@ -46,11 +70,27 @@ import { useStudentClasses } from './course/useStudentClasses';
 interface CourseOverviewTabProps {
   course: Course;
   addLessonSignal?: number;
+  initialSectionId?: string;
 }
+
+const FILTER_CHIPS: ReadonlyArray<{
+  id: WeeklyFilterChip;
+  labelKey:
+    | 'weeklyOv.filter.all'
+    | 'weeklyOv.filter.current'
+    | 'weeklyOv.filter.upcoming'
+    | 'weeklyOv.filter.hasTasks';
+}> = [
+  { id: 'all', labelKey: 'weeklyOv.filter.all' },
+  { id: 'current', labelKey: 'weeklyOv.filter.current' },
+  { id: 'upcoming', labelKey: 'weeklyOv.filter.upcoming' },
+  { id: 'has_tasks', labelKey: 'weeklyOv.filter.hasTasks' },
+];
 
 export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
   course,
   addLessonSignal = 0,
+  initialSectionId,
 }) => {
   const {
     role,
@@ -58,21 +98,27 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
     assignments,
     submissions,
     liveSessions,
+    attendance,
     announcements,
+    academicTerms,
+    courseSectionsByCourse,
+    studentSectionsByCourse,
     currentStudent,
-    authUser,
     toggleLessonComplete,
     addLesson,
+    checkInLiveSession,
     navigate,
     pushToast,
   } = useLMS();
   const { t, locale } = useI18n();
   const displayLocale: 'id' | 'en' = locale === 'en' ? 'en' : 'id';
+
   const { sections: classSections, setListing: setClassSectionsListing } = useCourseSections(
     course.id,
     role === 'dosen'
   );
   const studentClasses = useStudentClasses(course.id, role === 'dosen');
+
   const [scheduleLiveOpen, setScheduleLiveOpen] = useState(false);
   const [weeklyScheduleOpen, setWeeklyScheduleOpen] = useState(false);
   const [now, setNow] = useState(() => new Date());
@@ -81,6 +127,60 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
     const id = window.setInterval(() => setNow(new Date()), 30_000);
     return () => window.clearInterval(id);
   }, []);
+
+  // Merge freshly fetched classSections with context courseSectionsByCourse to avoid initial flicker
+  const effectiveClassSections = useMemo<WeeklyClassSection[]>(() => {
+    if (classSections.length > 0) return classSections;
+    const cached = courseSectionsByCourse[course.id] ?? [];
+    return [...cached].sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0));
+  }, [classSections, courseSectionsByCourse, course.id]);
+
+  const studentOwnSectionId = useMemo(
+    () =>
+      role === 'mahasiswa'
+        ? studentSectionsByCourse[course.id]?.[currentStudent.id]?.sectionId ?? null
+        : null,
+    [role, studentSectionsByCourse, course.id, currentStudent.id]
+  );
+
+  const sectionIdsKey = useMemo(
+    () => effectiveClassSections.map((s) => s.id).join(','),
+    [effectiveClassSections]
+  );
+
+  const classSwitchSpec = useMemo(
+    () =>
+      resolveInitialWeeklyClassSelection({
+        role,
+        sections: effectiveClassSections,
+        studentSectionId: studentOwnSectionId,
+        urlSectionId: initialSectionId,
+        storedSectionId: readSavedWeeklyClass(course.id),
+      }),
+    [role, effectiveClassSections, studentOwnSectionId, initialSectionId, course.id]
+  );
+
+  const [selectedClass, setSelectedClass] = useState<SectionSelection>(classSwitchSpec.selection);
+  const [activeFilter, setActiveFilter] = useState<WeeklyFilterChip>('all');
+  const [expandedOutcomes, setExpandedOutcomes] = useState<Set<number>>(() => new Set());
+
+  // Reconcile class selection when course, role, URL param, or loaded sections change
+  useEffect(() => {
+    setSelectedClass(classSwitchSpec.selection);
+  }, [course.id, role, initialSectionId, studentOwnSectionId, sectionIdsKey, classSwitchSpec.selection]);
+
+  const handleSelectClass = (next: SectionSelection) => {
+    setSelectedClass(next);
+    if (role === 'dosen') {
+      writeSavedWeeklyClass(course.id, next);
+      navigate({
+        view: 'course',
+        courseId: course.id,
+        tab: 'materi',
+        ...(next !== 'all' ? { sectionId: next } : {}),
+      });
+    }
+  };
 
   const courseLessons = useMemo(
     () =>
@@ -100,9 +200,25 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
     [submissions, course.id]
   );
 
+  const studentSubmissionByAssignment = useMemo(() => {
+    const map = new Map<string, Submission>();
+    if (role !== 'mahasiswa') return map;
+    for (const sub of courseSubmissions) {
+      if (sub.studentId === currentStudent.id) {
+        map.set(sub.assignmentId, sub);
+      }
+    }
+    return map;
+  }, [role, courseSubmissions, currentStudent.id]);
+
   const courseLiveSessions = useMemo(
     () => liveSessions.filter((s) => s.courseId === course.id),
     [liveSessions, course.id]
+  );
+
+  const courseAttendance = useMemo(
+    () => attendance.filter((a) => a.courseId === course.id),
+    [attendance, course.id]
   );
 
   const courseAnnouncements = useMemo(
@@ -110,14 +226,59 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
     [announcements, course.id]
   );
 
+  const courseTerm = useMemo(
+    () => (course.termId ? academicTerms.find((term) => term.id === course.termId) ?? null : null),
+    [academicTerms, course.termId]
+  );
+
   const weeklyGroups = useMemo(
     () => groupLessonsByWeek(courseLessons, course.sections),
     [courseLessons, course.sections]
   );
 
-  const groupedLiveSessions = useMemo(
-    () => groupLiveSessionsByWeek(courseLiveSessions, weeklyGroups),
-    [courseLiveSessions, weeklyGroups]
+  const todayIso = useMemo(() => getJakartaTodayIso(now), [now]);
+
+  const overviewModel = useMemo(
+    () =>
+      buildWeeklyOverviewModel({
+        role,
+        sections: course.sections,
+        lessons: courseLessons,
+        liveSessions: courseLiveSessions,
+        attendanceSessions: courseAttendance,
+        assignments: courseAssignments,
+        submissions: courseSubmissions,
+        classSections: effectiveClassSections,
+        studentSectionById: studentClasses,
+        enrolledCount: course.enrolledCount,
+        courseMeeting: course.meeting,
+        courseStartDate: courseTerm?.startDate ?? null,
+        selection: selectedClass,
+        todayIso,
+        locale: displayLocale,
+      }),
+    [
+      role,
+      course.sections,
+      courseLessons,
+      courseLiveSessions,
+      courseAttendance,
+      courseAssignments,
+      courseSubmissions,
+      effectiveClassSections,
+      studentClasses,
+      course.enrolledCount,
+      course.meeting,
+      courseTerm?.startDate,
+      selectedClass,
+      todayIso,
+      displayLocale,
+    ]
+  );
+
+  const visibleWeeks = useMemo(
+    () => filterWeeklyOverviewWeeks(overviewModel.weeks, activeFilter),
+    [overviewModel.weeks, activeFilter]
   );
 
   const actionStrip = useMemo(
@@ -144,21 +305,57 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
     ]
   );
 
-  const [expandedWeeks, setExpandedWeeks] = useState<Set<number>>(
-    () => new Set(getDefaultExpandedWeeks(weeklyGroups))
-  );
+  const [expandedWeeks, setExpandedWeeks] = useState<Set<number>>(() => {
+    if (overviewModel.currentWeekNumber !== null) {
+      return new Set([overviewModel.currentWeekNumber]);
+    }
+    return new Set(getDefaultExpandedWeeks(weeklyGroups));
+  });
+
   const [lessonPlanTarget, setLessonPlanTarget] = useState<{
     section: CourseSection | null;
     week: number;
     title: string;
   } | null>(null);
 
-  // Reset default expanded week and inline schedule form when switching courses
+  const weekCardRefs = useRef<Map<number, HTMLDivElement>>(new Map());
+  const autoScrolledCourseRef = useRef<string | null>(null);
+  const classTabRefs = useRef<Array<HTMLButtonElement | null>>([]);
+
+  // Reset UI state when switching courses
   useEffect(() => {
-    setExpandedWeeks(new Set(getDefaultExpandedWeeks(weeklyGroups)));
+    autoScrolledCourseRef.current = null;
+    setActiveFilter('all');
+    setExpandedOutcomes(new Set());
     setScheduleLiveOpen(false);
     setWeeklyScheduleOpen(false);
+    if (overviewModel.currentWeekNumber !== null) {
+      setExpandedWeeks(new Set([overviewModel.currentWeekNumber]));
+    } else {
+      setExpandedWeeks(new Set(getDefaultExpandedWeeks(weeklyGroups)));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [course.id]);
+
+  // Auto-expand and scroll the current week into view once per course load
+  useEffect(() => {
+    const targetWeek = overviewModel.currentWeekNumber;
+    if (targetWeek === null || autoScrolledCourseRef.current === course.id) return;
+    autoScrolledCourseRef.current = course.id;
+    setExpandedWeeks((prev) => {
+      if (prev.has(targetWeek)) return prev;
+      const next = new Set(prev);
+      next.add(targetWeek);
+      return next;
+    });
+    const rafId = window.requestAnimationFrame(() => {
+      const el = weekCardRefs.current.get(targetWeek);
+      if (el && typeof el.scrollIntoView === 'function') {
+        el.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      }
+    });
+    return () => window.cancelAnimationFrame(rafId);
+  }, [course.id, overviewModel.currentWeekNumber]);
 
   const weeklyScheduleSummary = useMemo(() => {
     const dayNames: Record<number, string> = {
@@ -176,10 +373,10 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
         ? t('weeklySchedule.creditsUnit', { count: credits })
         : '';
 
-    const hasAnyClassSchedule = classSections.some((sec) => hasConfiguredMeeting(sec.meeting));
+    const hasAnyClassSchedule = effectiveClassSections.some((sec) => hasConfiguredMeeting(sec.meeting));
     if (hasAnyClassSchedule) {
       const classParts: string[] = [];
-      for (const sec of classSections) {
+      for (const sec of effectiveClassSections) {
         const effective = hasConfiguredMeeting(sec.meeting)
           ? sec.meeting
           : hasConfiguredMeeting(course.meeting)
@@ -204,12 +401,12 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
     if (trimmedRoom) parts.push(trimmedRoom);
     if (creditsLabel) parts.push(creditsLabel);
     return parts.join(' · ');
-  }, [classSections, course.meeting, course.courseDetails?.credits, t]);
+  }, [effectiveClassSections, course.meeting, course.courseDetails?.credits, t]);
 
   const nextDefaultWeek = useMemo(() => {
-    const maxWeek = weeklyGroups.reduce((max, g) => Math.max(max, g.week), 0);
+    const maxWeek = overviewModel.weeks.reduce((max, w) => Math.max(max, w.week), 0);
     return Math.min(16, maxWeek + 1 || 1);
-  }, [weeklyGroups]);
+  }, [overviewModel.weeks]);
 
   // Adding a lesson goes straight to the visual lesson builder (there is no separate pop-up form).
   const [creatingLesson, setCreatingLesson] = useState(false);
@@ -217,7 +414,6 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
   const openAddLessonForWeek = async (week: number, topic?: string) => {
     if (creatingLesson) return;
     if (!builderFits) {
-      // The builder only runs on a tablet or computer; do not leave an empty lesson behind.
       pushToast(t('courseOv.addLessonDesktopOnly'), 'info');
       return;
     }
@@ -256,7 +452,8 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
   }
 
   const firstIncompleteId = courseLessons.find((l) => !l.completed)?.id;
-  const allExpanded = weeklyGroups.length > 0 && expandedWeeks.size >= weeklyGroups.length;
+  const allExpanded =
+    visibleWeeks.length > 0 && visibleWeeks.every((w) => expandedWeeks.has(w.week));
 
   const toggleWeek = (week: number) => {
     setExpandedWeeks((prev) => {
@@ -274,8 +471,17 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
     if (allExpanded) {
       setExpandedWeeks(new Set());
     } else {
-      setExpandedWeeks(new Set(weeklyGroups.map((g) => g.week)));
+      setExpandedWeeks(new Set(visibleWeeks.map((w) => w.week)));
     }
+  };
+
+  const toggleOutcomes = (week: number) => {
+    setExpandedOutcomes((prev) => {
+      const next = new Set(prev);
+      if (next.has(week)) next.delete(week);
+      else next.add(week);
+      return next;
+    });
   };
 
   const lessonTypeMeta = (type: LessonType) => {
@@ -295,6 +501,36 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
       label: type === 'lab' ? t('courseOv.type.lab') : t('courseOv.type.reading'),
       icon: <FileText className="w-4 h-4 text-[var(--text-ink-3)]" />,
     };
+  };
+
+  const classSwitchOptions: Array<{ id: SectionSelection; label: string }> = [
+    { id: 'all', label: t('weeklyOv.classAll') },
+    ...effectiveClassSections.map((sec) => ({
+      id: sec.id as SectionSelection,
+      label: t('sections.label', { name: sec.name }),
+    })),
+  ];
+
+  const handleClassTabKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>, idx: number) => {
+    const count = classSwitchOptions.length;
+    if (count === 0) return;
+    let nextIdx: number | null = null;
+    if (e.key === 'ArrowRight') nextIdx = (idx + 1) % count;
+    else if (e.key === 'ArrowLeft') nextIdx = (idx - 1 + count) % count;
+    else if (e.key === 'Home') nextIdx = 0;
+    else if (e.key === 'End') nextIdx = count - 1;
+    if (nextIdx === null) return;
+    e.preventDefault();
+    handleSelectClass(classSwitchOptions[nextIdx].id);
+    classTabRefs.current[nextIdx]?.focus();
+  };
+
+  const formatCompactCounts = (week: WeeklyOverviewWeek): string[] => {
+    const parts: string[] = [];
+    if (week.materiCount > 0) parts.push(t('weeklyOv.count.materi', { count: week.materiCount }));
+    if (week.tugasCount > 0) parts.push(t('weeklyOv.count.tugas', { count: week.tugasCount }));
+    if (week.kuisCount > 0) parts.push(t('weeklyOv.count.kuis', { count: week.kuisCount }));
+    return parts;
   };
 
   const showTwoSlotStrip = Boolean(actionStrip.liveHighlight && actionStrip.dueHighlight);
@@ -482,17 +718,22 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
         </section>
       )}
 
-      {/* 2. Weekly Modules Section Header & Compact Controls */}
+      {/* 2. Weekly Schedule Overview Header & Sticky Controls */}
       <section className="space-y-2.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2.5">
+          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
             <h2 className="text-sm font-bold text-[var(--text-ink)] tracking-tight">
               {t('courseWs.weeklyTitle')}
             </h2>
-            <span className="font-mono-tabular text-xs text-[var(--text-ink-3)]">
-              {courseLessons.length}
-            </span>
-            {weeklyGroups.length > 1 && (
+            {overviewModel.totalWeeks > 0 && (
+              <span className="font-mono-tabular text-xs text-[var(--text-ink-3)]">
+                {t('weeklyOv.summaryMeta', {
+                  total: overviewModel.totalWeeks,
+                  done: overviewModel.completedWeeks,
+                })}
+              </span>
+            )}
+            {visibleWeeks.length > 1 && (
               <button
                 type="button"
                 onClick={toggleExpandAll}
@@ -509,7 +750,7 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
               onClick={() => navigate({ view: 'jadwal', courseId: course.id })}
               className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-ink-2)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] transition-colors whitespace-nowrap"
             >
-              <Calendar className="w-3.5 h-3.5" />
+              <Calendar className="w-3.5 h-3.5" aria-hidden="true" />
               <span>{t('courseOv.openCalendar')}</span>
             </button>
             {role === 'dosen' ? (
@@ -530,7 +771,7 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
                   }}
                   className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-ink-2)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] transition-colors whitespace-nowrap"
                 >
-                  <Megaphone className="w-3.5 h-3.5" />
+                  <Megaphone className="w-3.5 h-3.5" aria-hidden="true" />
                   <span className="hidden sm:inline">{t('courseWs.announcementsBtn')}</span>
                 </button>
                 <button
@@ -538,7 +779,7 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
                   onClick={() => setScheduleLiveOpen((v) => !v)}
                   className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-ink-2)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] transition-colors whitespace-nowrap"
                 >
-                  <Radio className="w-3.5 h-3.5" />
+                  <Radio className="w-3.5 h-3.5" aria-hidden="true" />
                   <span>{t('courseLive.schedule')}</span>
                 </button>
                 <button
@@ -546,7 +787,7 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
                   onClick={() => openAddLessonForWeek(nextDefaultWeek)}
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-[var(--brand-action)] hover:bg-[var(--brand-action-hover)] text-white transition-colors whitespace-nowrap"
                 >
-                  <Plus className="w-3.5 h-3.5" />
+                  <Plus className="w-3.5 h-3.5" aria-hidden="true" />
                   <span>{t('courseOv.addLesson')}</span>
                 </button>
               </>
@@ -557,7 +798,7 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
                   onClick={() => setAnnouncementsOpen(true)}
                   className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--text-ink-3)] hover:text-[var(--text-ink)]"
                 >
-                  <Megaphone className="w-3.5 h-3.5" />
+                  <Megaphone className="w-3.5 h-3.5" aria-hidden="true" />
                   <span>{t('courseWs.announcementsBtn')}</span>
                 </button>
               )
@@ -585,8 +826,92 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
           classSections={classSections}
         />
 
-        {/* 3. Scannable Weekly Module Rows */}
-        {weeklyGroups.length === 0 ? (
+        {/* Sticky Class Switch & Filter Chips Toolbar */}
+        {overviewModel.totalWeeks > 0 && (
+          <div className="sticky top-[calc(var(--impersonation-bar-h)+4rem)] z-20 -mx-1 px-1 py-2 bg-[var(--bg-canvas)]/95 backdrop-blur-md border-b border-[var(--border-subtle)]/70">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2 min-w-0 max-w-full">
+                {/* Class Switch: segmented pills (<= 5 classes) or dropdown (> 5 classes); hidden for students & <= 1 class */}
+                {classSwitchSpec.showSwitch && (
+                  classSwitchSpec.useDropdown ? (
+                    <Select
+                      aria-label={t('weeklyOv.classSwitchLabel')}
+                      value={selectedClass}
+                      onChange={(e) => handleSelectClass(e.target.value as SectionSelection)}
+                      className="h-8 px-2.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-semibold text-[var(--text-ink)] focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]"
+                    >
+                      {classSwitchOptions.map((opt) => (
+                        <option key={opt.id} value={opt.id}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </Select>
+                  ) : (
+                    <div
+                      role="tablist"
+                      aria-label={t('weeklyOv.classSwitchLabel')}
+                      className="inline-flex items-center p-0.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] overflow-x-auto no-scrollbar max-w-full"
+                    >
+                      {classSwitchOptions.map((opt, idx) => {
+                        const active = selectedClass === opt.id;
+                        return (
+                          <button
+                            key={opt.id}
+                            ref={(el) => {
+                              classTabRefs.current[idx] = el;
+                            }}
+                            type="button"
+                            role="tab"
+                            aria-selected={active}
+                            tabIndex={active ? 0 : -1}
+                            onClick={() => handleSelectClass(opt.id)}
+                            onKeyDown={(e) => handleClassTabKeyDown(e, idx)}
+                            className={`h-7 px-3 rounded-[10px] text-xs transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-action)] ${
+                              active
+                                ? 'bg-[var(--brand-action)] text-white font-semibold'
+                                : 'text-[var(--text-ink-2)] font-medium hover:bg-[var(--bg-surface-2)] hover:text-[var(--text-ink)]'
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )
+                )}
+
+                {/* Filter Chips */}
+                <div
+                  role="group"
+                  aria-label={t('weeklyOv.filterLabel')}
+                  className="inline-flex items-center gap-1.5 overflow-x-auto no-scrollbar max-w-full py-0.5"
+                >
+                  {FILTER_CHIPS.map((chip) => {
+                    const active = activeFilter === chip.id;
+                    return (
+                      <button
+                        key={chip.id}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => setActiveFilter(chip.id)}
+                        className={`h-7 px-2.5 rounded-full text-xs font-medium border transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-action)] ${
+                          active
+                            ? 'bg-[var(--brand-tint)] text-[var(--brand-text)] border-[var(--brand-action)]/45 font-semibold'
+                            : 'bg-[var(--bg-surface)] text-[var(--text-ink-2)] border-[var(--border-subtle)] hover:bg-[var(--bg-surface-2)] hover:text-[var(--text-ink)]'
+                        }`}
+                      >
+                        {t(chip.labelKey)}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* 3. Weekly Schedule Overview List */}
+        {overviewModel.totalWeeks === 0 ? (
           <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-10 text-center space-y-3">
             <BookOpen className="w-6 h-6 text-[var(--text-ink-3)] opacity-50 mx-auto" />
             <p className="text-sm font-semibold text-[var(--text-ink-2)]">{t('courseOv.noLessons')}</p>
@@ -600,150 +925,255 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
               </button>
             )}
           </div>
+        ) : visibleWeeks.length === 0 ? (
+          <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-5 py-8 text-center space-y-2.5">
+            <p className="text-sm font-medium text-[var(--text-ink-2)]">
+              {t('weeklyOv.filterEmpty.title')}
+            </p>
+            <button
+              type="button"
+              onClick={() => setActiveFilter('all')}
+              className="inline-flex items-center px-3 py-1.5 rounded-lg text-xs font-semibold border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--brand-text)] hover:bg-[var(--bg-surface-2)] transition-colors"
+            >
+              {t('weeklyOv.filterEmpty.reset')}
+            </button>
+          </div>
         ) : (
           <div className="space-y-2">
-            {weeklyGroups.map((group) => {
-              const isOpen = expandedWeeks.has(group.week);
-              const weekLiveSessions = groupedLiveSessions.byWeek.get(group.week) ?? [];
-              const progressPct =
-                group.totalCount > 0
-                  ? Math.round((group.completedCount / group.totalCount) * 100)
-                  : 0;
+            {visibleWeeks.map((week) => {
+              const isOpen = expandedWeeks.has(week.week);
+              const dateRangeText = formatWeekDateRange(week.dateRange, displayLocale);
+              const compactCounts = formatCompactCounts(week);
+              const showClassLines = week.classLines.length > 0;
+              const outcomesOpen = expandedOutcomes.has(week.week);
 
               return (
                 <div
-                  key={group.week}
-                  className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] overflow-hidden"
+                  key={week.week}
+                  ref={(el) => {
+                    if (el) weekCardRefs.current.set(week.week, el);
+                    else weekCardRefs.current.delete(week.week);
+                  }}
+                  className={`rounded-xl border bg-[var(--bg-surface)] overflow-hidden transition-colors ${
+                    week.isCurrent
+                      ? 'border-[var(--brand-action)]/45 ring-1 ring-[var(--brand-action)]/15'
+                      : 'border-[var(--border-subtle)]'
+                  }`}
                 >
-                  {/* Week Header */}
+                  {/* Collapsed / Clickable Week Header */}
                   <div
                     role="button"
                     tabIndex={0}
                     aria-expanded={isOpen}
-                    onClick={() => toggleWeek(group.week)}
+                    onClick={() => toggleWeek(week.week)}
                     onKeyDown={(e) => {
                       if (e.key === 'Enter' || e.key === ' ') {
                         e.preventDefault();
-                        toggleWeek(group.week);
+                        toggleWeek(week.week);
                       }
                     }}
-                    className="px-4 py-3 flex items-center justify-between gap-3 cursor-pointer hover:bg-[var(--bg-surface-2)]/60 transition-colors select-none"
+                    className="px-4 py-3 cursor-pointer hover:bg-[var(--bg-surface-2)]/60 transition-colors select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--brand-action)]"
                   >
-                    <div className="flex items-center gap-3 min-w-0">
-                      {role === 'mahasiswa' ? (
-                        group.allCompleted ? (
-                          <CheckCircle2 className="w-4 h-4 text-[var(--semantic-success)] shrink-0" />
-                        ) : group.hasCurrentLesson ? (
-                          <span className="w-4 h-4 flex items-center justify-center shrink-0">
-                            <span className="w-2.5 h-2.5 rounded-full bg-[var(--brand-action)] ring-4 ring-[var(--brand-tint)]" />
-                          </span>
-                        ) : (
-                          <Circle className="w-4 h-4 text-[var(--border-strong)] shrink-0" />
-                        )
-                      ) : (
-                        <span className="font-mono-tabular text-xs font-bold text-[var(--brand-text)] w-7 shrink-0">
-                          {t('courseWs.weekShort', { week: group.week })}
-                        </span>
-                      )}
-
-                      <div className="flex items-baseline gap-2 min-w-0">
-                        {role === 'mahasiswa' && (
-                          <span className="font-mono-tabular text-xs font-bold text-[var(--text-ink-3)] shrink-0">
-                            {t('courseWs.weekShort', { week: group.week })}
-                          </span>
-                        )}
-                        <h3 className="text-sm font-semibold text-[var(--text-ink)] truncate">
-                          {group.title || t('courseWs.week', { week: group.week })}
-                        </h3>
-                        {group.topic && group.topic !== group.title && (
-                          <span className="hidden md:inline text-xs text-[var(--text-ink-3)] truncate">
-                            · {group.topic}
-                          </span>
-                        )}
-                      </div>
-                    </div>
-
-                    <div className="flex items-center gap-3 shrink-0">
-                      {weekLiveSessions.length > 0 && (
-                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-mono-tabular font-semibold bg-[var(--brand-tint)] text-[var(--brand-text)]">
-                          <Radio className="w-3 h-3" aria-hidden="true" />
-                          {weekLiveSessions.length}
-                        </span>
-                      )}
-                      {role === 'mahasiswa' && group.totalCount > 0 ? (
-                        <div className="flex items-center gap-2">
-                          <span className="hidden sm:block w-14 h-1.5 rounded-full bg-[var(--bg-surface-3)] overflow-hidden">
-                            <span
-                              className={`block h-full rounded-full transition-all ${
-                                group.allCompleted
-                                  ? 'bg-[var(--semantic-success)]'
-                                  : 'bg-[var(--brand-action)]'
-                              }`}
-                              style={{ width: `${progressPct}%` }}
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="flex items-start gap-3 min-w-0 flex-1">
+                        {/* Status dot (past / current / upcoming; student checkmark when all materi done) */}
+                        <span
+                          className="mt-1 w-4 h-4 flex items-center justify-center shrink-0"
+                          title={
+                            role === 'mahasiswa' && week.materiCount > 0 && week.isStudentCompleted
+                              ? t('weeklyOv.status.completed')
+                              : week.status === 'current'
+                              ? t('weeklyOv.status.current')
+                              : week.status === 'past'
+                              ? t('weeklyOv.status.past')
+                              : t('weeklyOv.status.upcoming')
+                          }
+                        >
+                          {role === 'mahasiswa' && week.materiCount > 0 && week.isStudentCompleted ? (
+                            <CheckCircle2
+                              className="w-4 h-4 text-[var(--semantic-success)]"
+                              aria-label={t('weeklyOv.status.completed')}
                             />
-                          </span>
-                          <span className="font-mono-tabular text-xs text-[var(--text-ink-3)]">
-                            {group.completedCount}/{group.totalCount}
-                          </span>
-                        </div>
-                      ) : (
-                        <span className="font-mono-tabular text-xs text-[var(--text-ink-3)]">
-                          {t('courseWs.weekLessonsCount', { count: group.totalCount + weekLiveSessions.length })}
+                          ) : week.status === 'current' ? (
+                            <span
+                              className="w-2.5 h-2.5 rounded-full bg-[var(--brand-action)] ring-4 ring-[var(--brand-tint)]"
+                              aria-label={t('weeklyOv.status.current')}
+                            />
+                          ) : week.status === 'past' ? (
+                            <span
+                              className="w-2.5 h-2.5 rounded-full bg-[var(--semantic-success)]/75"
+                              aria-label={t('weeklyOv.status.past')}
+                            />
+                          ) : (
+                            <span
+                              className="w-2.5 h-2.5 rounded-full border-2 border-[var(--border-strong)] bg-transparent"
+                              aria-label={t('weeklyOv.status.upcoming')}
+                            />
+                          )}
                         </span>
-                      )}
 
-                      {role === 'dosen' && (
-                        <>
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setLessonPlanTarget({
-                                section: group.section ?? null,
-                                week: group.week,
-                                title: group.title,
-                              });
-                            }}
-                            title={t('lessonPlan.openButtonTooltip', { week: group.week })}
-                            aria-label={t('lessonPlan.openButtonTooltip', { week: group.week })}
-                            className="h-7 px-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] hover:border-[var(--brand-action)]/50 hover:text-[var(--brand-text)] text-[var(--text-ink-3)] inline-flex items-center gap-1 text-[11px] font-medium transition-colors"
-                          >
-                            <ClipboardList className="w-3.5 h-3.5" />
-                            <span className="hidden sm:inline">{t('lessonPlan.shortButton')}</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              openAddLessonForWeek(group.week, group.title);
-                            }}
-                            title={t('courseWs.addToWeek', { week: group.week })}
-                            aria-label={t('courseWs.addToWeek', { week: group.week })}
-                            className="w-7 h-7 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] hover:border-[var(--brand-action)]/50 hover:text-[var(--brand-text)] text-[var(--text-ink-3)] flex items-center justify-center transition-colors"
-                          >
-                            <Plus className="w-3.5 h-3.5" />
-                          </button>
-                        </>
-                      )}
+                        <div className="min-w-0 flex-1 space-y-1">
+                          {/* Primary line: M# + Title + Date range + Minggu ini + UTS/UAS badge */}
+                          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 min-w-0">
+                            <span className="font-mono-tabular text-xs font-bold text-[var(--brand-text)] shrink-0">
+                              {t('courseWs.weekShort', { week: week.week })}
+                            </span>
+                            <h3 className="text-sm font-semibold text-[var(--text-ink)] truncate min-w-0">
+                              {week.title || t('courseWs.week', { week: week.week })}
+                            </h3>
+                            {dateRangeText && (
+                              <span className="font-mono-tabular text-xs text-[var(--text-ink-3)] whitespace-nowrap shrink-0">
+                                {dateRangeText}
+                              </span>
+                            )}
+                            {week.isCurrent && (
+                              <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-[var(--brand-tint)] text-[var(--brand-text)] border border-[var(--brand-action)]/30 whitespace-nowrap shrink-0">
+                                {t('weeklyOv.badge.currentWeek')}
+                              </span>
+                            )}
+                            {week.examKind === 'uts' && (
+                              <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-bold bg-[var(--semantic-warning-tint)] text-[var(--semantic-warning)] border border-[var(--semantic-warning)]/35 whitespace-nowrap shrink-0">
+                                {t('weeklyOv.badge.uts')}
+                              </span>
+                            )}
+                            {week.examKind === 'uas' && (
+                              <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-bold bg-[var(--semantic-danger-tint)] text-[var(--semantic-danger)] border border-[var(--semantic-danger)]/35 whitespace-nowrap shrink-0">
+                                {t('weeklyOv.badge.uas')}
+                              </span>
+                            )}
+                          </div>
 
-                      <ChevronDown
-                        className={`w-4 h-4 text-[var(--text-ink-3)] transition-transform duration-200 ${
-                          isOpen ? 'rotate-180' : ''
-                        }`}
-                      />
+                          {/* Meeting-type line + compact counts */}
+                          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[var(--text-ink-3)]">
+                            {week.meetingTypeLabel && (
+                              <span className="text-[var(--text-ink-2)] font-medium">
+                                {week.meetingTypeLabel}
+                                {!showClassLines && week.meetingDayTimeLabel
+                                  ? ` · ${week.meetingDayTimeLabel}`
+                                  : ''}
+                              </span>
+                            )}
+                            {!week.meetingTypeLabel && !showClassLines && week.meetingDayTimeLabel && (
+                              <span className="font-mono-tabular text-[var(--text-ink-2)]">
+                                {week.meetingDayTimeLabel}
+                              </span>
+                            )}
+                            {compactCounts.length > 0 && (
+                              <>
+                                {(week.meetingTypeLabel || (!showClassLines && week.meetingDayTimeLabel)) && (
+                                  <span aria-hidden="true">·</span>
+                                )}
+                                <span className="font-mono-tabular">
+                                  {compactCounts.join(' · ')}
+                                </span>
+                              </>
+                            )}
+                          </div>
+
+                          {/* Semua view: one compact line per class */}
+                          {showClassLines && (
+                            <div className="pt-1 space-y-0.5">
+                              {week.classLines.map((line) => {
+                                const lineParts: string[] = [];
+                                if (line.meetingScheduleLabel) {
+                                  lineParts.push(line.meetingScheduleLabel);
+                                }
+                                if (line.taskCount > 0) {
+                                  lineParts.push(t('weeklyOv.count.tugas', { count: line.taskCount }));
+                                }
+                                if (line.quizCount > 0) {
+                                  lineParts.push(t('weeklyOv.count.kuis', { count: line.quizCount }));
+                                }
+                                if (
+                                  role === 'dosen' &&
+                                  line.taskCount + line.quizCount > 0 &&
+                                  line.totalStudents > 0
+                                ) {
+                                  lineParts.push(
+                                    t('weeklyOv.classLine.submitted', {
+                                      submitted: line.submittedCount,
+                                      total: line.totalStudents,
+                                    })
+                                  );
+                                }
+                                return (
+                                  <div
+                                    key={line.sectionId}
+                                    className="flex flex-wrap items-center gap-x-1.5 text-xs text-[var(--text-ink-3)] font-mono-tabular"
+                                  >
+                                    <span className="font-semibold text-[var(--text-ink-2)]">
+                                      {line.sectionName}
+                                    </span>
+                                    {lineParts.length > 0 && (
+                                      <>
+                                        <span aria-hidden="true">·</span>
+                                        <span>{lineParts.join(' · ')}</span>
+                                      </>
+                                    )}
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+
+                      {/* Right side controls */}
+                      <div className="flex items-center gap-2 shrink-0 mt-0.5">
+                        {role === 'dosen' && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setLessonPlanTarget({
+                                  section: week.section ?? null,
+                                  week: week.week,
+                                  title: week.title,
+                                });
+                              }}
+                              title={t('lessonPlan.openButtonTooltip', { week: week.week })}
+                              aria-label={t('lessonPlan.openButtonTooltip', { week: week.week })}
+                              className="h-7 px-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] hover:border-[var(--brand-action)]/50 hover:text-[var(--brand-text)] text-[var(--text-ink-3)] inline-flex items-center gap-1 text-[11px] font-medium transition-colors"
+                            >
+                              <ClipboardList className="w-3.5 h-3.5" aria-hidden="true" />
+                              <span className="hidden sm:inline">{t('lessonPlan.shortButton')}</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                openAddLessonForWeek(week.week, week.title);
+                              }}
+                              title={t('courseWs.addToWeek', { week: week.week })}
+                              aria-label={t('courseWs.addToWeek', { week: week.week })}
+                              className="w-7 h-7 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] hover:border-[var(--brand-action)]/50 hover:text-[var(--brand-text)] text-[var(--text-ink-3)] flex items-center justify-center transition-colors"
+                            >
+                              <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+                            </button>
+                          </>
+                        )}
+
+                        <ChevronDown
+                          className={`w-4 h-4 text-[var(--text-ink-3)] transition-transform duration-200 ${
+                            isOpen ? 'rotate-180' : ''
+                          }`}
+                          aria-hidden="true"
+                        />
+                      </div>
                     </div>
                   </div>
 
-                  {/* Week Lessons & Live Sessions List */}
+                  {/* Expanded Week = Date-Ordered Mini Agenda */}
                   <AnimatedAccordion open={isOpen}>
                     <div className="border-t border-[var(--border-subtle)] divide-y divide-[var(--border-subtle)]">
-                      {group.lessons.length === 0 && weekLiveSessions.length === 0 ? (
+                      {week.agenda.length === 0 ? (
                         <div className="px-4 py-3 flex items-center justify-between gap-3 text-xs text-[var(--text-ink-3)]">
-                          <span>{group.section?.learningActivity || t('courseWs.weekEmpty')}</span>
+                          <span>{t('weeklyOv.agenda.empty')}</span>
                           {role === 'dosen' && (
                             <button
                               type="button"
-                              onClick={() => openAddLessonForWeek(group.week, group.title)}
+                              onClick={() => openAddLessonForWeek(week.week, week.title)}
                               className="font-semibold text-[var(--brand-text)] hover:underline whitespace-nowrap"
                             >
                               + {t('courseOv.addLesson')}
@@ -751,125 +1181,445 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
                           )}
                         </div>
                       ) : (
-                        <>
-                          {group.lessons.map((lesson) => {
-                          const meta = lessonTypeMeta(lesson.type);
-                          const isCurrent =
-                            role === 'mahasiswa' &&
-                            !lesson.completed &&
-                            lesson.id === firstIncompleteId;
+                        week.agenda.map((item) => {
+                          if (item.kind === 'live_session') {
+                            const session = item.session;
+                            const win = computeLiveSessionWindow(session, now, displayLocale);
+                            const myAttempt = session.attempts[currentStudent.id];
+                            const released = isLiveResultsReleased(session, myAttempt);
 
-                          return (
-                            <div
-                              key={lesson.id}
-                              onClick={() => navigate({ view: 'lesson', courseId: course.id, lessonId: lesson.id })}
-                              className={`px-4 py-3 flex items-center justify-between gap-3 cursor-pointer hover:bg-[var(--bg-surface-2)]/70 transition-colors ${
-                                isCurrent ? 'bg-[var(--brand-tint-soft)]/50' : ''
-                              }`}
-                            >
-                              <div className="flex items-center gap-3 min-w-0">
-                                {role === 'mahasiswa' ? (
-                                  <button
-                                    type="button"
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      toggleLessonComplete(lesson.id);
-                                    }}
-                                    aria-label={
-                                      lesson.completed
-                                        ? t('courseOv.completed')
-                                        : t('courseOv.markComplete')
-                                    }
-                                    className={`shrink-0 transition-colors ${
-                                      lesson.completed
-                                        ? 'text-[var(--semantic-success)]'
-                                        : 'text-[var(--text-ink-3)] hover:text-[var(--semantic-success)]'
+                            return (
+                              <div
+                                key={item.id}
+                                className="px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 bg-[var(--bg-surface)]"
+                              >
+                                <div className="flex items-start gap-3 min-w-0">
+                                  <span
+                                    className={`mt-0.5 w-7 h-7 rounded-lg flex items-center justify-center shrink-0 ${
+                                      win.classWindowOpen
+                                        ? 'bg-[var(--semantic-success-tint)] text-[var(--semantic-success)]'
+                                        : 'bg-[var(--brand-tint)] text-[var(--brand-text)]'
                                     }`}
                                   >
-                                    {lesson.completed ? (
-                                      <CheckCircle2 className="w-4 h-4" />
-                                    ) : (
-                                      <Circle className="w-4 h-4" />
-                                    )}
-                                  </button>
-                                ) : (
-                                  <span className="shrink-0">{meta.icon}</span>
-                                )}
-
-                                <div className="min-w-0">
-                                  <div className="flex items-center gap-2 min-w-0">
+                                    <Radio className="w-3.5 h-3.5" aria-hidden="true" />
+                                  </span>
+                                  <div className="min-w-0 space-y-0.5">
+                                    <div className="flex flex-wrap items-center gap-1.5">
+                                      <span className="text-[11px] font-semibold text-[var(--brand-text)]">
+                                        {item.meetingType}
+                                      </span>
+                                      {selectedClass === 'all' && item.sectionName && (
+                                        <span className="inline-flex items-center px-1.5 py-0.5 rounded-md text-[10px] font-semibold bg-[var(--bg-surface-2)] text-[var(--text-ink-2)] border border-[var(--border-subtle)]">
+                                          {t('sections.label', { name: item.sectionName })}
+                                        </span>
+                                      )}
+                                      <span className="font-mono-tabular text-xs text-[var(--text-ink-3)]">
+                                        · {formatJakartaDateShort(session.scheduledDate, displayLocale)}{' '}
+                                        {formatJakartaTime24(session.startTime)}
+                                      </span>
+                                    </div>
                                     <p
-                                      className={`text-sm truncate ${
-                                        lesson.completed && role === 'mahasiswa'
-                                          ? 'font-medium text-[var(--text-ink-2)]'
-                                          : isCurrent
-                                          ? 'font-bold text-[var(--text-ink)]'
-                                          : 'font-semibold text-[var(--text-ink)]'
+                                      className={`text-sm font-semibold text-[var(--text-ink)] truncate ${
+                                        session.status === 'cancelled' ? 'line-through opacity-65' : ''
                                       }`}
                                     >
-                                      {lesson.title}
+                                      {session.title}
                                     </p>
-                                    {isCurrent && (
-                                      <span className="w-1.5 h-1.5 rounded-full bg-[var(--brand-action)] shrink-0" />
-                                    )}
                                   </div>
-                                  <p className="text-xs text-[var(--text-ink-3)] flex items-center gap-1.5 truncate mt-0.5">
-                                    <span>{meta.label}</span>
-                                    <span>·</span>
-                                    <span className="font-mono-tabular">{lesson.duration}</span>
-                                    {lesson.summary && (
-                                      <span className="hidden lg:inline truncate">
-                                        · {lesson.summary}
-                                      </span>
-                                    )}
-                                  </p>
+                                </div>
+
+                                <div className="flex flex-wrap items-center gap-2 shrink-0 pl-10 sm:pl-0">
+                                  {role === 'dosen' ? (
+                                    <>
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          navigate({
+                                            view: 'builder',
+                                            courseId: course.id,
+                                            sessionId: session.id,
+                                          })
+                                        }
+                                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-medium border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-ink-2)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] whitespace-nowrap"
+                                      >
+                                        <Wrench className="w-3 h-3" aria-hidden="true" />
+                                        <span>{t('courseOv.builder')}</span>
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          navigate({
+                                            view: 'live_class',
+                                            courseId: course.id,
+                                            sessionId: session.id,
+                                          })
+                                        }
+                                        className={`inline-flex items-center gap-1 px-3 py-1 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors ${
+                                          win.classWindowOpen
+                                            ? 'bg-[var(--semantic-success-solid)] text-[var(--on-success-solid)] hover:bg-[var(--semantic-success-solid-hover)]'
+                                            : 'bg-[var(--brand-action)] text-white hover:bg-[var(--brand-action-hover)]'
+                                        }`}
+                                      >
+                                        {t('courseLive.monitor')}
+                                      </button>
+                                    </>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      disabled={session.status === 'draft'}
+                                      onClick={() => {
+                                        if (session.status !== 'cancelled' && !myAttempt && win.joinWindowOpen) {
+                                          checkInLiveSession(session.id);
+                                        }
+                                        navigate({
+                                          view: 'live_class',
+                                          courseId: course.id,
+                                          sessionId: session.id,
+                                        });
+                                      }}
+                                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap disabled:opacity-45 disabled:cursor-not-allowed transition-colors ${
+                                        win.joinWindowOpen
+                                          ? 'bg-[var(--semantic-success-solid)] text-[var(--on-success-solid)] hover:bg-[var(--semantic-success-solid-hover)]'
+                                          : 'border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)]'
+                                      }`}
+                                    >
+                                      {win.joinWindowOpen
+                                        ? t('weeklyOv.agenda.joinNow')
+                                        : released
+                                        ? t('courseLive.viewResults')
+                                        : myAttempt
+                                        ? t('courseLive.continueActivity')
+                                        : t('courseLive.openPreview')}
+                                    </button>
+                                  )}
                                 </div>
                               </div>
+                            );
+                          }
 
-                              <div className="flex items-center gap-2.5 shrink-0">
+                          if (item.kind === 'attendance') {
+                            const att = item.attendance;
+                            const recordValues = Object.values(att.records);
+                            const presentCount = recordValues.filter(
+                              (st) => st === 'present' || st === 'late'
+                            ).length;
+
+                            return (
+                              <div
+                                key={item.id}
+                                onClick={
+                                  role === 'dosen'
+                                    ? () =>
+                                        navigate({
+                                          view: 'course',
+                                          courseId: course.id,
+                                          tab: 'mahasiswa',
+                                          rosterSubTab: 'attendance',
+                                        })
+                                    : undefined
+                                }
+                                className={`px-4 py-3 flex items-center justify-between gap-3 ${
+                                  role === 'dosen'
+                                    ? 'cursor-pointer hover:bg-[var(--bg-surface-2)]/70 transition-colors'
+                                    : ''
+                                }`}
+                              >
+                                <div className="flex items-start gap-3 min-w-0">
+                                  <span className="mt-0.5 w-7 h-7 rounded-lg bg-[var(--bg-surface-2)] text-[var(--text-ink-2)] flex items-center justify-center shrink-0">
+                                    <CalendarCheck className="w-3.5 h-3.5" aria-hidden="true" />
+                                  </span>
+                                  <div className="min-w-0 space-y-0.5">
+                                    <div className="flex flex-wrap items-center gap-1.5">
+                                      <span className="text-[11px] font-semibold text-[var(--text-ink-2)]">
+                                        {item.meetingType}
+                                      </span>
+                                      {selectedClass === 'all' && item.sectionName && (
+                                        <span className="inline-flex items-center px-1.5 py-0.5 rounded-md text-[10px] font-semibold bg-[var(--bg-surface-2)] text-[var(--text-ink-2)] border border-[var(--border-subtle)]">
+                                          {t('sections.label', { name: item.sectionName })}
+                                        </span>
+                                      )}
+                                      <span className="font-mono-tabular text-xs text-[var(--text-ink-3)]">
+                                        · {formatJakartaDateShort(att.date, displayLocale)}
+                                      </span>
+                                    </div>
+                                    <p className="text-sm font-medium text-[var(--text-ink)] truncate">
+                                      {att.title || t('weeklyOv.attendance.label')}
+                                    </p>
+                                  </div>
+                                </div>
+
                                 {role === 'dosen' && (
-                                  <>
-                                    <span className="hidden sm:inline text-xs font-mono-tabular text-[var(--text-ink-3)]">
-                                      {t('courseOv.readCount', {
-                                        read: lesson.studentsCompletedCount,
-                                        total: course.enrolledCount,
-                                      })}
-                                    </span>
+                                  <div className="flex items-center gap-2 shrink-0">
+                                    {recordValues.length > 0 && (
+                                      <span className="font-mono-tabular text-xs text-[var(--text-ink-3)]">
+                                        {t('weeklyOv.attendance.recorded', {
+                                          present: presentCount,
+                                          total: recordValues.length,
+                                        })}
+                                      </span>
+                                    )}
+                                    <ChevronRight className="w-4 h-4 text-[var(--text-ink-3)]" aria-hidden="true" />
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          }
+
+                          if (item.kind === 'lesson') {
+                            const lesson = item.lesson;
+                            const meta = lessonTypeMeta(lesson.type);
+                            const isCurrentLesson =
+                              role === 'mahasiswa' &&
+                              !lesson.completed &&
+                              lesson.id === firstIncompleteId;
+
+                            return (
+                              <div
+                                key={item.id}
+                                onClick={() =>
+                                  navigate({ view: 'lesson', courseId: course.id, lessonId: lesson.id })
+                                }
+                                className={`px-4 py-3 flex items-center justify-between gap-3 cursor-pointer hover:bg-[var(--bg-surface-2)]/70 transition-colors ${
+                                  isCurrentLesson ? 'bg-[var(--brand-tint-soft)]/50' : ''
+                                }`}
+                              >
+                                <div className="flex items-center gap-3 min-w-0">
+                                  {role === 'mahasiswa' ? (
                                     <button
                                       type="button"
                                       onClick={(e) => {
                                         e.stopPropagation();
-                                        navigate({
-                                          view: 'builder',
-                                          courseId: course.id,
-                                          targetType: 'lesson',
-                                          targetId: lesson.id,
-                                        });
+                                        toggleLessonComplete(lesson.id);
                                       }}
-                                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] hover:border-[var(--brand-action)]/50 text-[var(--text-ink-2)] hover:text-[var(--brand-text)] text-xs font-medium transition-colors whitespace-nowrap"
+                                      aria-label={
+                                        lesson.completed
+                                          ? t('courseOv.completed')
+                                          : t('courseOv.markComplete')
+                                      }
+                                      className={`shrink-0 transition-colors ${
+                                        lesson.completed
+                                          ? 'text-[var(--semantic-success)]'
+                                          : 'text-[var(--text-ink-3)] hover:text-[var(--semantic-success)]'
+                                      }`}
                                     >
-                                      <LayoutGrid className="w-3 h-3" />
-                                      <span>{t('courseOv.builder')}</span>
+                                      {lesson.completed ? (
+                                        <CheckCircle2 className="w-4 h-4" />
+                                      ) : (
+                                        <Circle className="w-4 h-4" />
+                                      )}
                                     </button>
-                                  </>
+                                  ) : (
+                                    <span className="w-7 h-7 rounded-lg bg-[var(--bg-surface-2)] flex items-center justify-center shrink-0">
+                                      {meta.icon}
+                                    </span>
+                                  )}
+
+                                  <div className="min-w-0">
+                                    <div className="flex items-center gap-2 min-w-0">
+                                      <p
+                                        className={`text-sm truncate ${
+                                          lesson.completed && role === 'mahasiswa'
+                                            ? 'font-medium text-[var(--text-ink-2)]'
+                                            : isCurrentLesson
+                                            ? 'font-bold text-[var(--text-ink)]'
+                                            : 'font-semibold text-[var(--text-ink)]'
+                                        }`}
+                                      >
+                                        {lesson.title}
+                                      </p>
+                                      {isCurrentLesson && (
+                                        <span className="w-1.5 h-1.5 rounded-full bg-[var(--brand-action)] shrink-0" />
+                                      )}
+                                    </div>
+                                    <p className="text-xs text-[var(--text-ink-3)] flex items-center gap-1.5 truncate mt-0.5">
+                                      <span>{meta.label}</span>
+                                      {lesson.duration && (
+                                        <>
+                                          <span aria-hidden="true">·</span>
+                                          <span className="font-mono-tabular">{lesson.duration}</span>
+                                        </>
+                                      )}
+                                    </p>
+                                  </div>
+                                </div>
+
+                                <div className="flex items-center gap-2.5 shrink-0">
+                                  {role === 'dosen' && (
+                                    <>
+                                      <span className="hidden sm:inline text-xs font-mono-tabular text-[var(--text-ink-3)]">
+                                        {t('courseOv.readCount', {
+                                          read: lesson.studentsCompletedCount,
+                                          total: course.enrolledCount,
+                                        })}
+                                      </span>
+                                      <button
+                                        type="button"
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          navigate({
+                                            view: 'builder',
+                                            courseId: course.id,
+                                            targetType: 'lesson',
+                                            targetId: lesson.id,
+                                          });
+                                        }}
+                                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] hover:border-[var(--brand-action)]/50 text-[var(--text-ink-2)] hover:text-[var(--brand-text)] text-xs font-medium transition-colors whitespace-nowrap"
+                                      >
+                                        <LayoutGrid className="w-3 h-3" aria-hidden="true" />
+                                        <span>{t('courseOv.builder')}</span>
+                                      </button>
+                                    </>
+                                  )}
+                                  <ChevronRight className="w-4 h-4 text-[var(--text-ink-3)]" aria-hidden="true" />
+                                </div>
+                              </div>
+                            );
+                          }
+
+                          // item.kind === 'assignment'
+                          const asg = item.assignment;
+                          const studentSub = studentSubmissionByAssignment.get(asg.id);
+                          const studentStatus =
+                            role === 'mahasiswa'
+                              ? getStudentAssignmentStatus(asg, studentSub)
+                              : null;
+                          const stats = item.lecturerStats;
+                          const dueDisplay = `${formatJakartaDateShort(asg.dueDate, displayLocale)}${
+                            asg.dueTime ? ` · ${formatJakartaTime24(asg.dueTime)}` : ''
+                          }`;
+
+                          return (
+                            <div
+                              key={item.id}
+                              onClick={() => {
+                                if (role === 'dosen') {
+                                  navigate({
+                                    view: 'tugas',
+                                    tab: 'perlu_dinilai',
+                                    courseId: course.id,
+                                    assignmentId: asg.id,
+                                  });
+                                } else {
+                                  navigate({
+                                    view: 'assignment',
+                                    courseId: course.id,
+                                    assignmentId: asg.id,
+                                  });
+                                }
+                              }}
+                              className="px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 cursor-pointer hover:bg-[var(--bg-surface-2)]/70 transition-colors"
+                            >
+                              <div className="flex items-start gap-3 min-w-0">
+                                <span
+                                  className={`mt-0.5 w-7 h-7 rounded-lg flex items-center justify-center shrink-0 ${
+                                    item.isQuiz
+                                      ? 'bg-[var(--semantic-info-tint)] text-[var(--semantic-info)]'
+                                      : 'bg-[var(--semantic-warning-tint)] text-[var(--semantic-warning)]'
+                                  }`}
+                                >
+                                  {item.isQuiz ? (
+                                    <HelpCircle className="w-3.5 h-3.5" aria-hidden="true" />
+                                  ) : (
+                                    <ClipboardCheck className="w-3.5 h-3.5" aria-hidden="true" />
+                                  )}
+                                </span>
+                                <div className="min-w-0 space-y-0.5">
+                                  <div className="flex flex-wrap items-center gap-1.5">
+                                    <span className="text-[11px] font-semibold text-[var(--text-ink-2)]">
+                                      {item.isQuiz
+                                        ? t('weeklyOv.assignment.quiz')
+                                        : t('weeklyOv.assignment.task')}
+                                    </span>
+                                    {selectedClass === 'all' && item.sectionName && (
+                                      <span className="inline-flex items-center px-1.5 py-0.5 rounded-md text-[10px] font-semibold bg-[var(--bg-surface-2)] text-[var(--text-ink-2)] border border-[var(--border-subtle)]">
+                                        {t('sections.label', { name: item.sectionName })}
+                                      </span>
+                                    )}
+                                    {role === 'dosen' && !asg.published && (
+                                      <span className="inline-flex items-center px-1.5 py-0.5 rounded-md text-[10px] font-semibold bg-[var(--bg-surface-2)] text-[var(--text-ink-3)] border border-[var(--border-subtle)]">
+                                        {t('weeklyOv.assignment.draft')}
+                                      </span>
+                                    )}
+                                  </div>
+                                  <p className="text-sm font-semibold text-[var(--text-ink)] truncate">
+                                    {asg.title}
+                                  </p>
+                                  <p className="text-xs font-mono-tabular text-[var(--text-ink-3)] truncate">
+                                    {t('weeklyOv.assignment.due', { date: dueDisplay })}
+                                  </p>
+                                </div>
+                              </div>
+
+                              <div className="flex items-center gap-2 shrink-0 pl-10 sm:pl-0">
+                                {role === 'mahasiswa' && studentStatus && (
+                                  <span
+                                    className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold whitespace-nowrap ${getStatusPillClasses(
+                                      studentStatus.tone
+                                    )}`}
+                                  >
+                                    {studentStatus.label}
+                                  </span>
                                 )}
-                                <ChevronRight className="w-4 h-4 text-[var(--text-ink-3)]" />
+                                {role === 'dosen' && stats && (
+                                  <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs font-mono-tabular text-[var(--text-ink-3)]">
+                                    <span className="text-[var(--text-ink-2)]">
+                                      {t('weeklyOv.assignment.submitted', {
+                                        submitted: stats.submittedCount,
+                                        total: stats.totalStudents,
+                                      })}
+                                    </span>
+                                    {stats.needsGradingCount > 0 && (
+                                      <>
+                                        <span aria-hidden="true">·</span>
+                                        <span className="font-semibold text-[var(--semantic-warning)]">
+                                          {t('weeklyOv.assignment.needsGrading', {
+                                            count: stats.needsGradingCount,
+                                          })}
+                                        </span>
+                                      </>
+                                    )}
+                                  </div>
+                                )}
+                                <ChevronRight className="w-4 h-4 text-[var(--text-ink-3)]" aria-hidden="true" />
                               </div>
                             </div>
                           );
-                          })}
-                          {weekLiveSessions.map((session) => (
-                            <LiveSessionRow
-                              key={session.id}
-                              course={course}
-                              session={session}
-                              allCourseSessions={courseLiveSessions}
-                              now={now}
-                              classSections={classSections}
-                              studentClasses={studentClasses}
+                        })
+                      )}
+
+                      {/* Outcome chips (collapsed by default) */}
+                      {week.outcomeCodes.length > 0 && (
+                        <div className="px-4 py-2.5 bg-[var(--bg-canvas)]/40">
+                          <button
+                            type="button"
+                            aria-expanded={outcomesOpen}
+                            onClick={() => toggleOutcomes(week.week)}
+                            className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--text-ink-3)] hover:text-[var(--text-ink)] transition-colors"
+                          >
+                            <Tag className="w-3 h-3" aria-hidden="true" />
+                            <span>
+                              {t('weeklyOv.outcomes.toggle', { count: week.outcomeCodes.length })}
+                            </span>
+                            <ChevronDown
+                              className={`w-3.5 h-3.5 transition-transform duration-150 ${
+                                outcomesOpen ? 'rotate-180' : ''
+                              }`}
+                              aria-hidden="true"
                             />
-                          ))}
-                        </>
+                          </button>
+                          {outcomesOpen && (
+                            <div className="mt-2 flex flex-wrap gap-1.5">
+                              {week.outcomeCodes.map((code) => (
+                                <span
+                                  key={code}
+                                  className="inline-flex items-center px-2 py-0.5 rounded-md font-mono-tabular text-[11px] font-medium bg-[var(--bg-surface)] text-[var(--text-ink-2)] border border-[var(--border-subtle)]"
+                                >
+                                  {code}
+                                </span>
+                              ))}
+                            </div>
+                          )}
+                        </div>
                       )}
                     </div>
                   </AnimatedAccordion>
@@ -879,7 +1629,7 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
           </div>
         )}
 
-        {groupedLiveSessions.unlinked.length > 0 && (
+        {overviewModel.unlinkedLiveSessions.length > 0 && (
           <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] overflow-hidden">
             <div className="px-4 py-3 flex items-center justify-between gap-3 bg-[var(--bg-canvas)]/50">
               <div className="flex items-center gap-2.5 min-w-0">
@@ -889,11 +1639,11 @@ export const CourseOverviewTab: React.FC<CourseOverviewTabProps> = ({
                 </h3>
               </div>
               <span className="font-mono-tabular text-xs text-[var(--text-ink-3)] shrink-0">
-                {groupedLiveSessions.unlinked.length}
+                {overviewModel.unlinkedLiveSessions.length}
               </span>
             </div>
             <div className="border-t border-[var(--border-subtle)] divide-y divide-[var(--border-subtle)]">
-              {groupedLiveSessions.unlinked.map((session) => (
+              {overviewModel.unlinkedLiveSessions.map((session) => (
                 <LiveSessionRow
                   key={session.id}
                   course={course}

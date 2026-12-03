@@ -32,6 +32,7 @@ import { computeLiveSessionWindow } from '../shared/liveClassHelpers';
 interface CourseWorkspaceProps {
   courseId: string;
   activeTab: CourseTab;
+  sectionId?: string;
   qaFocus?: boolean;
   rosterSubTab?: 'roster' | 'attendance' | 'enrollment';
 }
@@ -39,6 +40,7 @@ interface CourseWorkspaceProps {
 export const CourseWorkspace: React.FC<CourseWorkspaceProps> = ({
   courseId,
   activeTab,
+  sectionId,
   rosterSubTab,
 }) => {
   const {
@@ -388,6 +390,7 @@ export const CourseWorkspace: React.FC<CourseWorkspaceProps> = ({
           <CourseOverviewTab
             course={course}
             addLessonSignal={addLessonSignal}
+            initialSectionId={sectionId}
           />
         )}
         {activeTab === 'tugas' && <CourseAssignmentsTab course={course} />}

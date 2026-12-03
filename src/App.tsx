@@ -494,6 +494,7 @@ const AppShell: React.FC = () => {
               <CourseWorkspace
                 courseId={route.courseId}
                 activeTab={route.tab}
+                sectionId={route.sectionId}
                 qaFocus={route.qaFocus}
                 rosterSubTab={route.rosterSubTab}
               />

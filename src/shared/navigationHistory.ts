@@ -75,6 +75,7 @@ export function routeToPath(route: ActiveRoute): string {
     case 'course': {
       const base = `/kelas/${encodeURIComponent(route.courseId)}/${encodeURIComponent(route.tab)}`;
       return appendQuery(base, {
+        class: route.sectionId && route.sectionId !== 'all' ? route.sectionId : undefined,
         sub:
           route.tab === 'mahasiswa' && route.rosterSubTab && route.rosterSubTab !== 'roster'
             ? route.rosterSubTab
@@ -222,6 +223,7 @@ export function isSameRoute(a: ActiveRoute, b: ActiveRoute): boolean {
       return (
         a.courseId === other.courseId &&
         a.tab === other.tab &&
+        (a.sectionId ?? undefined) === (other.sectionId ?? undefined) &&
         Boolean(a.qaFocus) === Boolean(other.qaFocus) &&
         (a.tab !== 'mahasiswa' ||
           (a.rosterSubTab ?? 'roster') === (other.rosterSubTab ?? 'roster'))

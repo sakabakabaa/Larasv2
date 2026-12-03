@@ -38,6 +38,7 @@ export type ActiveRoute =
       view: 'course';
       courseId: string;
       tab: CourseTab;
+      sectionId?: string;
       qaFocus?: boolean;
       rosterSubTab?: 'roster' | 'attendance' | 'enrollment';
     }
@@ -108,6 +109,7 @@ export type LegacyRoute =
       view: 'course';
       courseId: string;
       tab: LegacyCourseTab;
+      sectionId?: string;
       qaFocus?: boolean;
       rosterSubTab?: 'roster' | 'attendance' | 'enrollment';
     };
@@ -681,12 +683,15 @@ export function resolveRouteRedirect(
       const nextTab = resolveCourseTab(requestedTab, role);
       const redirectedFrom =
         nextTab !== input.tab ? `course:${input.tab}` : undefined;
+      const sectionId =
+        input.sectionId && input.sectionId !== 'all' ? input.sectionId : undefined;
       return {
         route: {
           view: 'course',
           courseId: input.courseId,
           tab: nextTab,
           qaFocus: undefined,
+          ...(sectionId ? { sectionId } : {}),
           ...(nextTab === 'mahasiswa' && input.rosterSubTab
             ? { rosterSubTab: input.rosterSubTab }
             : {}),
@@ -890,11 +895,14 @@ export function resolvePathDeepLink(
         rawSub === 'attendance' || rawSub === 'enrollment' || rawSub === 'roster'
           ? rawSub
           : undefined;
+      const rawClass = params.get('class') ?? params.get('section') ?? undefined;
+      const sectionId = rawClass && rawClass !== 'all' ? rawClass : undefined;
       return resolveRouteRedirect(
         {
           view: 'course',
           courseId: second,
           tab: (third as LegacyCourseTab) || 'materi',
+          ...(sectionId ? { sectionId } : {}),
           ...(rosterSubTab ? { rosterSubTab } : {}),
         },
         role
@@ -917,11 +925,14 @@ export function resolvePathDeepLink(
         rawSub === 'attendance' || rawSub === 'enrollment' || rawSub === 'roster'
           ? rawSub
           : undefined;
+      const rawClass = params.get('class') ?? params.get('section') ?? undefined;
+      const sectionId = rawClass && rawClass !== 'all' ? rawClass : undefined;
       return resolveRouteRedirect(
         {
           view: 'course',
           courseId: second,
           tab: (third as LegacyCourseTab) || 'materi',
+          ...(sectionId ? { sectionId } : {}),
           ...(rosterSubTab ? { rosterSubTab } : {}),
         },
         role
