@@ -480,7 +480,7 @@ interface LMSContextValue {
     studentId: string,
     score: number,
     feedback: string
-  ) => Promise<void>;
+  ) => Promise<boolean>;
 
   // Lessons, Assignments, Grading & Release actions
   toggleLessonComplete: (lessonId: string) => Promise<void>;
@@ -3544,7 +3544,6 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const gradeLiveAttempt = useCallback(
     async (sessionId: string, studentId: string, score: number, feedback: string) => {
-      const prevSnapshot = liveSessions;
       try {
         const data = unwrapResult(
           await api.liveClass.gradeAttempt(
@@ -3564,12 +3563,13 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           )
         );
         pushToast(t('lms.toast.liveFeedbackSaved'), 'success');
+        return true;
       } catch (err) {
-        setLiveSessions(prevSnapshot);
         pushToast(formatApiErrorForToast(err, t('lms.toast.liveGradeFailed')), 'error');
+        return false;
       }
     },
-    [liveSessions, pushToast]
+    [pushToast, t]
   );
 
   // ==========================================

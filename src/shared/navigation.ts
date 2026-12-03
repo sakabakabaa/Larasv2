@@ -27,6 +27,7 @@ export type LegacyCourseTab =
 
 export type SettingsSection = 'profile' | 'security' | 'sessions' | 'notifications';
 export type BuilderTargetType = 'live_class' | 'lesson' | 'assignment';
+export type LiveAttemptTarget = { sessionId: string; studentId: string };
 export type PenilaianRouteTab = 'nilai' | 'komponen' | 'analitik';
 export type LiveClassRouteTab = 'overview' | 'work' | 'attendance' | 'materials';
 
@@ -49,6 +50,7 @@ export type ActiveRoute =
       courseId?: string;
       assignmentId?: string;
       submissionId?: string;
+      liveAttempt?: LiveAttemptTarget;
       action?: 'create';
       returnTo?: string;
     }
@@ -1004,6 +1006,11 @@ export function resolvePathDeepLink(
       rawTab === 'perlu_dinilai' ? 'perlu_dinilai' : rawTab === 'nilai' ? 'nilai' : 'semua';
     const assignmentId = params.get('assignmentId') ?? undefined;
     const submissionId = params.get('submissionId') ?? undefined;
+    const liveSessionId = params.get('liveSessionId')?.trim();
+    const studentId = params.get('studentId')?.trim();
+    const liveAttempt = tab === 'perlu_dinilai' && liveSessionId && studentId
+      ? { sessionId: liveSessionId, studentId }
+      : undefined;
     const action = params.get('action') === 'create' ? 'create' : undefined;
     const returnTo = internalReturnPath(params.get('returnTo'));
     return resolveRouteRedirect(
@@ -1013,6 +1020,7 @@ export function resolvePathDeepLink(
         ...(second ? { courseId: second } : {}),
         ...(assignmentId ? { assignmentId } : {}),
         ...(submissionId ? { submissionId } : {}),
+        ...(liveAttempt ? { liveAttempt } : {}),
         ...(action ? { action } : {}),
         ...(returnTo ? { returnTo } : {}),
       },

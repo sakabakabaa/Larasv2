@@ -25,6 +25,9 @@ export const STUDIO_SORT_OPTIONS: Array<RailOption<PenilaianSortKey>> = [
 
 export const STUDIO_STATUS_OPTIONS: Array<RailOption<GradingQueueFilter>> = [
   { value: 'all', labelKey: 'gradingQueue.filter.all', shortKey: 'gradingQueue.filter.all' },
+  { value: 'needs_grading', labelKey: 'tugas.group.needsGrading', shortKey: 'tugas.group.needsGrading' },
+  { value: 'draft', labelKey: 'gradingInspector.status.draft', shortKey: 'gradingInspector.status.draft' },
+  { value: 'published', labelKey: 'gradingInspector.status.published', shortKey: 'gradingInspector.status.published' },
   { value: 'pending_ai', labelKey: 'gradingQueue.filter.pendingAi', shortKey: 'gradingStudio.rail.filterShort.pendingAi' },
   { value: 'ready_to_approve', labelKey: 'gradingQueue.filter.readyToApprove', shortKey: 'gradingStudio.rail.filterShort.ready' },
   { value: 'graded', labelKey: 'gradingQueue.filter.graded', shortKey: 'gradingQueue.filter.graded' },

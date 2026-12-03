@@ -92,6 +92,8 @@ export function routeToPath(route: ActiveRoute): string {
         tab: route.tab && route.tab !== 'semua' ? route.tab : undefined,
         assignmentId: route.assignmentId,
         submissionId: route.submissionId,
+        liveSessionId: route.tab === 'perlu_dinilai' ? route.liveAttempt?.sessionId : undefined,
+        studentId: route.tab === 'perlu_dinilai' ? route.liveAttempt?.studentId : undefined,
         action: route.action,
         returnTo: internalReturnPath(route.returnTo),
       });
@@ -249,6 +251,8 @@ export function isSameRoute(a: ActiveRoute, b: ActiveRoute): boolean {
         (a.courseId ?? undefined) === (other.courseId ?? undefined) &&
         (a.assignmentId ?? undefined) === (other.assignmentId ?? undefined) &&
         (a.submissionId ?? undefined) === (other.submissionId ?? undefined) &&
+        a.liveAttempt?.sessionId === other.liveAttempt?.sessionId &&
+        a.liveAttempt?.studentId === other.liveAttempt?.studentId &&
         (a.action ?? undefined) === (other.action ?? undefined) &&
         (a.returnTo ?? undefined) === (other.returnTo ?? undefined)
       );

@@ -510,6 +510,7 @@ const AppShell: React.FC = () => {
                 initialCourseId={route.courseId}
                 initialAssignmentId={route.assignmentId}
                 initialSubmissionId={route.submissionId}
+                initialLiveAttempt={route.liveAttempt}
                 initialAction={route.action}
                 returnTo={route.returnTo}
               />

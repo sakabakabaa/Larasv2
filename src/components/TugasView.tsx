@@ -24,7 +24,8 @@ import { TugasList, type TugasListItem } from './TugasList';
 import { AssignmentActionsMenu } from './assignments/AssignmentActionsMenu';
 import { daysUntil } from '../shared/tugasList';
 import { resolvePenilaianReturnRoute } from '../shared/navigationHistory';
-import { LiveGradingQueue } from './live/LiveGradingQueue';
+import type { LiveAttemptTarget } from '../shared/navigation';
+import { liveAttemptNeedsGrading } from '../shared/liveClassHelpers';
 import { GlobalGradesView } from './GlobalGradesView';
 import {
   ErrorState,
@@ -42,6 +43,7 @@ interface TugasViewProps {
   initialCourseId?: string;
   initialAssignmentId?: string;
   initialSubmissionId?: string;
+  initialLiveAttempt?: LiveAttemptTarget;
   initialAction?: 'create';
   returnTo?: string;
 }
@@ -51,6 +53,7 @@ export const TugasView: React.FC<TugasViewProps> = ({
   initialCourseId,
   initialAssignmentId,
   initialSubmissionId,
+  initialLiveAttempt,
   initialAction,
   returnTo,
 }) => {
@@ -59,6 +62,7 @@ export const TugasView: React.FC<TugasViewProps> = ({
     courses,
     assignments,
     submissions,
+    liveSessions,
     getCourseById,
     getStudentSubmission,
     getNeedsGradingQueue,
@@ -206,7 +210,10 @@ export const TugasView: React.FC<TugasViewProps> = ({
 
   const queueTotal = getNeedsGradingQueue(
     courseFilter === 'all' ? undefined : courseFilter
-  ).length;
+  ).length + (role === 'dosen' ? liveSessions.reduce((total, session) =>
+    courseFilter === 'all' || session.courseId === courseFilter
+      ? total + Object.values(session.attempts).filter(liveAttemptNeedsGrading).length
+      : total, 0) : 0);
 
   const todayIso = api.schedule.getTodayIso();
 
@@ -448,25 +455,23 @@ export const TugasView: React.FC<TugasViewProps> = ({
             />
           )
         ) : (
-          <>
-            <LiveGradingQueue courseId={courseFilter === 'all' ? undefined : courseFilter} />
-            <GradingQueueView
-              initialCourseId={courseFilter === 'all' ? undefined : courseFilter}
-              initialAssignmentId={initialAssignmentId}
-              initialSubmissionId={initialSubmissionId}
-              allAssignmentsCount={listItems.length}
-              needsGradingCount={queueTotal}
-              returnToLabel={resolvedReturnRoute ? t('tugas.backToPenilaian') : undefined}
-              onReturnTo={resolvedReturnRoute ? () => navigate(resolvedReturnRoute) : undefined}
-              onSelectAllAssignments={() =>
-                navigate({
-                  view: 'tugas',
-                  tab: 'semua',
-                  ...(courseFilter !== 'all' ? { courseId: courseFilter } : {}),
-                })
-              }
-            />
-          </>
+          <GradingQueueView
+            initialCourseId={courseFilter === 'all' ? undefined : courseFilter}
+            initialAssignmentId={initialAssignmentId}
+            initialSubmissionId={initialSubmissionId}
+            initialLiveAttempt={initialLiveAttempt}
+            allAssignmentsCount={listItems.length}
+            needsGradingCount={queueTotal}
+            returnToLabel={resolvedReturnRoute ? t('tugas.backToPenilaian') : undefined}
+            onReturnTo={resolvedReturnRoute ? () => navigate(resolvedReturnRoute) : undefined}
+            onSelectAllAssignments={() =>
+              navigate({
+                view: 'tugas',
+                tab: 'semua',
+                ...(courseFilter !== 'all' ? { courseId: courseFilter } : {}),
+              })
+            }
+          />
         )
       ) : activeTab === 'nilai' && role === 'mahasiswa' ? (
         <GlobalGradesView />

@@ -20,7 +20,6 @@ import type {
   AttendanceStatus,
   Course,
   LiveClassSession,
-  LiveStudentAttempt,
   StudentProfile,
 } from '../../types/lms';
 import {
@@ -35,11 +34,10 @@ import {
   resolveStudentAttendanceStatus,
   type RosterAttendanceBadge,
 } from '../../shared/liveClassHelpers';
-import { groupElementsIntoRows } from '../../data/builderCatalog';
 import { groupIntoActivities, isActivityDone } from '../../shared/activities';
 import { api, generateRequestId } from '../../data/api';
 import { downloadTextFile } from '../../utils/formatters';
-import { ActivityElementRenderer } from '../ActivityElementRenderer';
+import { LiveActivityAnswers } from './LiveActivityAnswers';
 import { SlidingTabIndicator } from '../motion';
 import { ConfirmDialog } from '../states';
 import { BackButton } from '../ui/BackButton';
@@ -63,6 +61,7 @@ interface LecturerLiveMonitorProps {
   onReleaseResults: () => Promise<boolean>;
   onSetLiveAttendance: (studentIds: string[], status: AttendanceStatus) => Promise<boolean>;
   onRefresh: () => Promise<LiveClassSession | null>;
+  onOpenAttemptInStudio: (studentId: string) => void;
   onGradeAttempt: (studentId: string, score: number, feedback: string) => void;
   onToast: (message: string, tone?: 'success' | 'info' | 'error') => void;
 }
@@ -96,6 +95,7 @@ export const LecturerLiveMonitor: React.FC<LecturerLiveMonitorProps> = ({
   onReleaseResults,
   onSetLiveAttendance,
   onRefresh,
+  onOpenAttemptInStudio,
   onGradeAttempt,
   onToast,
 }) => {
@@ -461,7 +461,15 @@ export const LecturerLiveMonitor: React.FC<LecturerLiveMonitorProps> = ({
             </p>
           </div>
 
-          {mirrorAttempt ? (
+          {mirrorAttempt?.submittedAt ? (
+            <button
+              type="button"
+              onClick={() => onOpenAttemptInStudio(student.id)}
+              className="px-3.5 py-1.5 text-xs font-medium bg-[var(--control-dark)] text-[var(--on-control-dark)] hover:bg-[var(--control-dark-hover)] rounded-lg whitespace-nowrap"
+            >
+              {t('tugas.gradingStudioTitle')}
+            </button>
+          ) : mirrorAttempt ? (
             <form
               onSubmit={(e) => {
                 e.preventDefault();
@@ -496,60 +504,10 @@ export const LecturerLiveMonitor: React.FC<LecturerLiveMonitorProps> = ({
           )}
         </div>
 
-        {renderActivities(mirrorAttempt)}
+        <LiveActivityAnswers session={session} attempt={mirrorAttempt} showSubtitles={showSubtitles} showPlannedTime={showPlannedTime} />
       </section>
     );
   };
-
-  const renderActivities = (attempt?: LiveStudentAttempt) => groups.length === 0 ? (
-    <p className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-10 text-center text-sm text-[var(--text-ink-3)]">
-      {t('liveClass.lecturer.activitiesEmpty')}
-    </p>
-  ) : (
-    <div className="space-y-5">
-      {groups.map((group) => {
-        const multi = group.elements.length > 1;
-        const rows = groupElementsIntoRows(group.elements).map((row) => (
-          <div
-            key={row.id}
-            className={
-              row.isTwoCol
-                ? 'grid grid-cols-1 md:grid-cols-2 gap-4 items-stretch'
-                : 'grid grid-cols-1 gap-4'
-            }
-          >
-            {row.items.map(({ element }) => (
-              <ActivityElementRenderer
-                key={element.id}
-                element={element}
-                index={session.elements.findIndex((candidate) => candidate.id === element.id)}
-                value={attempt?.answers[element.id]}
-                readOnly
-                showResults={session.status === 'completed'}
-                activityShowIndonesianSubtitle={showSubtitles}
-                showPlannedTime={showPlannedTime}
-              />
-            ))}
-          </div>
-        ));
-        if (!multi) return <React.Fragment key={group.id}>{rows}</React.Fragment>;
-        return (
-          <section
-            key={group.id}
-            className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 space-y-4"
-          >
-            <h3 className="text-sm font-semibold text-[var(--text-ink)]">
-              <span className="font-mono-tabular text-[var(--text-ink-3)] mr-2">
-                {String(group.index + 1).padStart(2, '0')}
-              </span>
-              {group.title}
-            </h3>
-            <div className="space-y-4">{rows}</div>
-          </section>
-        );
-      })}
-    </div>
-  );
 
   return (
     <div className="max-w-6xl mx-auto px-4 sm:px-6 py-6 space-y-5 overflow-x-hidden">
@@ -752,7 +710,7 @@ export const LecturerLiveMonitor: React.FC<LecturerLiveMonitorProps> = ({
         ))}
       </nav>
 
-      {activeTab === 'materials' && renderActivities()}
+      {activeTab === 'materials' && <LiveActivityAnswers session={session} showSubtitles={showSubtitles} showPlannedTime={showPlannedTime} />}
 
       {activeTab === 'overview' && (
         <>

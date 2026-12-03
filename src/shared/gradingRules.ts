@@ -697,6 +697,9 @@ export function computeSubmissionIsLate(
 // ==========================================
 export type GradingQueueFilter =
   | 'all'
+  | 'needs_grading'
+  | 'draft'
+  | 'published'
   | 'pending_ai'
   | 'ready_to_approve'
   | 'graded'
@@ -813,6 +816,12 @@ export function filterAndSortParticipants(
         return row.isReadyToPublish;
       case 'graded':
         return row.isGraded;
+      case 'needs_grading':
+        return row.submission?.status === 'submitted';
+      case 'draft':
+        return row.isGraded && !row.submission?.released;
+      case 'published':
+        return row.isGraded && Boolean(row.submission?.released);
       case 'late':
         return row.isLate;
       case 'not_submitted':

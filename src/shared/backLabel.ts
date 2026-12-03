@@ -74,7 +74,7 @@ export function describeRouteForBack(
     case 'tugas': {
       const base =
         route.tab === 'perlu_dinilai'
-          ? t('nav.item.perluDinilai')
+          ? t(route.liveAttempt ? 'tugas.gradingStudioTitle' : 'nav.item.perluDinilai')
           : route.tab === 'nilai'
           ? t('nav.courseTab.nilai')
           : t('nav.item.tugas');

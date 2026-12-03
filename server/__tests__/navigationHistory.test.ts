@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { describeRouteForBack } from '../../src/shared/backLabel.ts';
 import {
   resolvePathDeepLink,
   resolveRouteRedirect,
@@ -77,6 +78,37 @@ test('live class links ignore invalid tabs and reject unsafe return destinations
   }
   assert.equal(resolvePenilaianReturnRoute('/course/course-1?tab=materi', 'dosen'), null);
   assert.equal(resolvePenilaianReturnRoute('/penilaian?course=course-1', 'mahasiswa'), null);
+});
+
+test('studio links round-trip a live attempt and return to the same Penilaian filters', () => {
+  const penilaian: ActiveRoute = { view: 'penilaian', courseId: 'course-1', sectionId: 'section-a', tab: 'nilai', expanded: true };
+  const route = {
+    view: 'tugas', tab: 'perlu_dinilai', courseId: 'course-1',
+    liveAttempt: { sessionId: 'session & 01', studentId: 'student+01' },
+    returnTo: routeToPath(penilaian),
+  } as const;
+  assertRoundTrip(route, 'dosen');
+  const parsed = parseRoutePath(routeToPath(route), 'dosen');
+  assert.deepEqual(parsed?.route, route);
+  const returnRoute = resolvePenilaianReturnRoute(route.returnTo, 'dosen');
+  assert.ok(returnRoute && isSameRoute(returnRoute, penilaian));
+  assert.equal(isSameRoute(route, { ...route, liveAttempt: { ...route.liveAttempt, sessionId: 'another' } }), false);
+  assert.equal(isSameRoute(route, { ...route, liveAttempt: { ...route.liveAttempt, studentId: 'another' } }), false);
+  assert.equal(shouldReplace(penilaian, route), false);
+  assert.equal(describeRouteForBack(route, () => ({ code: 'GER1', title: 'German' }), (key) => key), 'GER1 · tugas.gradingStudioTitle');
+  assertRoundTrip(route, 'mahasiswa');
+  assertRoundTrip(route, 'admin');
+});
+
+test('studio links ignore incomplete live targets and unsafe return paths', () => {
+  const parseStudio = (query: string) => parseRoutePath(`/tugas/course-1?${query}`, 'dosen')?.route;
+  const bareStudio = { view: 'tugas', courseId: 'course-1', tab: 'perlu_dinilai' };
+  assert.deepEqual(parseStudio('tab=perlu_dinilai&liveSessionId=one'), bareStudio);
+  assert.deepEqual(parseStudio('tab=perlu_dinilai&studentId=two'), bareStudio);
+  assert.deepEqual(parseStudio('tab=semua&liveSessionId=one&studentId=two'), { ...bareStudio, tab: 'semua' });
+  assert.deepEqual(parseStudio('tab=perlu_dinilai&liveSessionId=one&studentId=two&returnTo=%2F%2Fevil.example'), {
+    ...bareStudio, liveAttempt: { sessionId: 'one', studentId: 'two' },
+  });
 });
 
 test('routeToPath round-trips every ActiveRoute view for matching roles', () => {

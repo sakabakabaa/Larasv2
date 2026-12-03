@@ -559,6 +559,13 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({
           await publishLiveSession(session.id, 'cancelled');
         }}
         onReleaseResults={() => releaseLiveSessionResults(session.id)}
+        onOpenAttemptInStudio={(studentId) => navigate({
+          view: 'tugas',
+          tab: 'perlu_dinilai',
+          courseId: session.courseId,
+          liveAttempt: { sessionId: session.id, studentId },
+          returnTo: liveRoute?.returnTo,
+        })}
         onGradeAttempt={(studentId, score, feedback) => {
           gradeLiveAttempt(session.id, studentId, score, feedback);
         }}

@@ -1481,16 +1481,17 @@ export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
     [activeCourse, buildSubmissionRoute, navigate]
   );
 
+  const liveSessionById = useMemo(() => new Map(liveSessions.map((session) => [session.id, session])), [liveSessions]);
   const buildLiveAttemptRoute = useCallback(
-    (sessionId: string, studentId: string): Extract<ActiveRoute, { view: 'live_class' }> | undefined => activeCourse ? {
-      view: 'live_class',
-      courseId: activeCourse.id,
-      sessionId,
-      tab: 'work',
-      studentId,
-      returnTo: currentPenilaianReturnTo,
-    } : undefined,
-    [activeCourse, currentPenilaianReturnTo]
+    (sessionId: string, studentId: string): Extract<ActiveRoute, { view: 'tugas' | 'live_class' }> | undefined => {
+      if (!activeCourse) return undefined;
+      const submitted = liveSessionById.get(sessionId)?.attempts[studentId]?.submittedAt;
+      const scope = { courseId: activeCourse.id, returnTo: currentPenilaianReturnTo };
+      return submitted
+        ? { ...scope, view: 'tugas', tab: 'perlu_dinilai', liveAttempt: { sessionId, studentId } }
+        : { ...scope, view: 'live_class', tab: 'work', sessionId, studentId };
+    },
+    [activeCourse, currentPenilaianReturnTo, liveSessionById]
   );
 
   const getLiveAttemptHref = useCallback((sessionId: string, studentId: string) => {
@@ -1500,7 +1501,7 @@ export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
 
   const handleOpenLiveAttempt = useCallback((sessionId: string, studentId: string) => {
     const target = buildLiveAttemptRoute(sessionId, studentId);
-    if (!target) return;
+    if (!target?.courseId) return;
     saveLastPenilaianCourseId(target.courseId);
     navigate(target);
   }, [buildLiveAttemptRoute, navigate]);
