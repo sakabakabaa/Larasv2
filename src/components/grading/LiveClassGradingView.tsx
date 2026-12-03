@@ -1,16 +1,20 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowLeft,
   ArrowUpDown,
   Check,
+  CheckCheck,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
+  ListChecks,
   ListFilter,
   Lock,
   Save,
   Search,
   Send,
+  Sparkles,
   UserX,
   Users,
   X,
@@ -18,6 +22,8 @@ import {
 import { useLMS } from '../../context/LMSContext';
 import { useI18n, type TKey } from '../../i18n';
 import type {
+  AnnotationSeverity,
+  BatchAiJob,
   LiveAnswerOverride,
   LiveAnswerOverrides,
   LiveClassSession,
@@ -32,6 +38,13 @@ import {
   type LiveAttemptGradingStatus,
 } from '../../shared/liveClassHelpers';
 import { buildLiveAnswerCards } from '../../shared/liveAnswerCards';
+import {
+  buildLiveAttemptAiSummaryFeedback,
+  computeLiveCombinedSuggestedScore,
+  isWrittenLiveElement,
+  summarizeLiveAttemptAi,
+} from '../../shared/liveAiGrading';
+import { mergeAiFeedback } from '../../shared/markedScript';
 import { studentsInSection } from '../../shared/liveSessionAudience';
 import {
   filterBySection,
@@ -46,11 +59,12 @@ import {
   resolvePenilaianReturnRoute,
 } from '../../shared/navigationHistory';
 import { resolvePathDeepLink } from '../../shared/navigation';
-import { api } from '../../data/api';
+import { api, generateRequestId } from '../../data/api';
 import { ClassFilterSelect, useClassSelectionLabel } from '../course/ClassFilterSelect';
 import { useCourseSections } from '../course/useCourseSections';
 import { useStudentClasses } from '../course/useStudentClasses';
 import {
+  InspectorTabs,
   StatusPill,
   ToolbarPrimaryButton,
   ToolbarSecondaryButton,
@@ -59,18 +73,26 @@ import {
   useWorkspacePanelState,
 } from '../workspace';
 import { ConfirmDialog, EmptyState, ForbiddenState, LogoLoader, NotFoundState } from '../states';
+import { CountBadgePop } from '../motion';
 import { Select } from '../ui/controls';
+import { AcceptHighConfidenceModal } from './AcceptHighConfidenceModal';
+import { BatchPreGradeModal } from './BatchPreGradeModal';
+import { BatchPreGradeStatusBar } from './BatchPreGradeStatusBar';
 import { UnsavedChangesModal } from './GradingModals';
 import { GradingWorkspaceFrame } from './GradingWorkspaceFrame';
+import { LiveAiReviewPanel } from './LiveAiReviewPanel';
 import { LiveGradingAnswers } from './LiveGradingAnswers';
 
 type LiveRailSort = 'roster' | 'name-asc' | 'needs-review-first';
+type LiveRailStatusFilter = LiveAttemptGradingStatus | 'ai_suggested';
+type LiveInspectorTab = 'grade' | 'ai_draft';
 
 const STATUS_FILTER_OPTIONS: Array<{
-  value: LiveAttemptGradingStatus;
+  value: LiveRailStatusFilter;
   labelKey: TKey;
 }> = [
   { value: 'needs_review', labelKey: 'liveGrading.status.needsReview' },
+  { value: 'ai_suggested', labelKey: 'liveGrading.filter.aiSuggested' },
   { value: 'graded', labelKey: 'liveGrading.status.graded' },
   { value: 'published', labelKey: 'liveGrading.status.published' },
   { value: 'not_submitted', labelKey: 'liveGrading.status.notSubmitted' },
@@ -113,6 +135,12 @@ export const LiveClassGradingView: React.FC<LiveClassGradingViewProps> = ({
     getCourseById,
     refreshLiveSession,
     gradeLiveAttempt,
+    addLiveAttemptAnnotation,
+    updateLiveAttemptAnnotation,
+    deleteLiveAttemptAnnotation,
+    generateLiveAttemptAiDraft,
+    reviewLiveAttemptAiFinding,
+    acceptHighConfidenceLiveAttempts,
     releaseLiveSessionResults,
     navigate,
     goBack,
@@ -226,7 +254,7 @@ export const LiveClassGradingView: React.FC<LiveClassGradingViewProps> = ({
 
   // Rail filters & sort
   const [searchQuery, setSearchQuery] = useState('');
-  const [selectedStatuses, setSelectedStatuses] = useState<Set<LiveAttemptGradingStatus>>(
+  const [selectedStatuses, setSelectedStatuses] = useState<Set<LiveRailStatusFilter>>(
     () => new Set()
   );
   const [statusMenuOpen, setStatusMenuOpen] = useState(false);
@@ -273,14 +301,34 @@ export const LiveClassGradingView: React.FC<LiveClassGradingViewProps> = ({
     return base.map((entry, rosterIndex) => {
       const attempt = session.attempts[entry.student.id];
       const status = resolveLiveAttemptStatus(attempt, session);
+      const aiSummary = summarizeLiveAttemptAi(attempt, session.elements);
       return {
         ...entry,
         rosterIndex,
         attempt,
         status,
+        aiSummary,
       };
     });
   }, [session, sessionRoster, activeClass]);
+
+  const hasWrittenElements = useMemo(
+    () => Boolean(session?.elements.some(isWrittenLiveElement)),
+    [session]
+  );
+
+  const highConfidenceSummary = useMemo(() => {
+    let qualifyingCount = 0;
+    let excludedCount = 0;
+    for (const row of scopedRows) {
+      if (row.aiSummary.isHighConfidenceQualifying) {
+        qualifyingCount += 1;
+      } else if (row.aiSummary.hasPendingSuggestion && row.status !== 'not_submitted') {
+        excludedCount += 1;
+      }
+    }
+    return { qualifyingCount, excludedCount };
+  }, [scopedRows]);
 
   const stats = useMemo(
     () =>
@@ -296,8 +344,15 @@ export const LiveClassGradingView: React.FC<LiveClassGradingViewProps> = ({
   const filteredRows = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     const list = scopedRows.filter((row) => {
-      if (selectedStatuses.size > 0 && !selectedStatuses.has(row.status)) {
-        return false;
+      if (selectedStatuses.size > 0) {
+        const matchesDirectStatus = selectedStatuses.has(row.status);
+        const matchesAiSuggested =
+          selectedStatuses.has('ai_suggested') &&
+          row.status !== 'not_submitted' &&
+          row.aiSummary.hasPendingSuggestion;
+        if (!matchesDirectStatus && !matchesAiSuggested) {
+          return false;
+        }
       }
       if (q) {
         const hay = `${row.student.name} ${row.student.nim} ${row.sectionName ?? ''}`.toLowerCase();
@@ -367,6 +422,72 @@ export const LiveClassGradingView: React.FC<LiveClassGradingViewProps> = ({
   const [releasing, setReleasing] = useState(false);
   const [pendingNavAction, setPendingNavAction] = useState<(() => void) | null>(null);
 
+  // Inline marking, inspector tabs, & single/bulk AI state
+  const [inspectorTab, setInspectorTab] = useState<LiveInspectorTab>('grade');
+  const [activeMarkId, setActiveMarkId] = useState<string | null>(null);
+  const [aiBusyElementId, setAiBusyElementId] = useState<string | null>(null);
+  const [reviewBusy, setReviewBusy] = useState(false);
+  const [batchModalOpen, setBatchModalOpen] = useState(false);
+  const [acceptHighConfModalOpen, setAcceptHighConfModalOpen] = useState(false);
+  const [acceptHighConfBusy, setAcceptHighConfBusy] = useState(false);
+  const [activeBatch, setActiveBatch] = useState<BatchAiJob | null>(null);
+  const [batchActionBusy, setBatchActionBusy] = useState(false);
+  const feedbackInputRef = useRef<HTMLTextAreaElement | null>(null);
+
+  useEffect(() => {
+    setActiveMarkId(null);
+  }, [session?.id, selectedRow?.student.id]);
+
+  // Load most recent batch AI job for this live session (lecturer only)
+  const loadLatestBatch = useCallback(async () => {
+    if (!session || isAdminReadOnly) return;
+    const res = await api.liveClass.listBatches(session.id);
+    if (!res.ok) return;
+    const latest = res.data.batches[0] ?? null;
+    if (!latest) {
+      setActiveBatch(null);
+      return;
+    }
+    const isActive = latest.status === 'queued' || latest.status === 'running';
+    const isFailed = latest.status === 'partly_failed' || latest.status === 'failed';
+    const ts = latest.completedAt ?? latest.startedAt ?? null;
+    const recentMs = ts ? Date.now() - Date.parse(ts) : Infinity;
+    if (isActive || isFailed || recentMs < 15 * 60 * 1000) {
+      setActiveBatch(latest);
+    } else {
+      setActiveBatch(null);
+    }
+  }, [session, isAdminReadOnly]);
+
+  useEffect(() => {
+    setActiveBatch(null);
+    void loadLatestBatch();
+  }, [sessionId, isAdminReadOnly]);
+
+  // Poll active batch AI job every 3 seconds until terminal
+  useEffect(() => {
+    if (!session || !activeBatch) return;
+    if (activeBatch.status !== 'queued' && activeBatch.status !== 'running') return;
+    let cancelled = false;
+    const timer = window.setInterval(() => {
+      void api.liveClass.getBatch(activeBatch.id).then((res) => {
+        if (cancelled || !res.ok) return;
+        const next = res.data.batch;
+        const progressed =
+          next.succeededCount !== activeBatch.succeededCount ||
+          next.status !== activeBatch.status;
+        setActiveBatch(next);
+        if (progressed) {
+          void refreshLiveSession(session.id);
+        }
+      });
+    }, 3000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [session, activeBatch, refreshLiveSession]);
+
   // Compute cards & live auto summary using current draft overrides
   const cardsResult = useMemo(() => {
     if (!session || !selectedAttempt) return null;
@@ -389,7 +510,21 @@ export const LiveClassGradingView: React.FC<LiveClassGradingViewProps> = ({
     );
   }, [session, selectedAttempt]);
 
-  const attemptSyncKey = `${session?.id ?? ''}:${selectedRow?.student.id ?? ''}:${selectedAttempt?.revision ?? 'none'}:${selectedAttempt?.score ?? 'none'}:${selectedAttempt?.feedback ?? ''}:${canonicalOverrides(selectedAttempt?.answerOverrides)}`;
+  const combinedScoreHint = useMemo(() => {
+    if (!session || !selectedAttempt) return null;
+    return computeLiveCombinedSuggestedScore(
+      session.elements,
+      session.activities,
+      { ...selectedAttempt, answerOverrides: overridesDraft }
+    );
+  }, [session, selectedAttempt, overridesDraft]);
+
+  const aiSummaryFeedback = useMemo(
+    () => (session && selectedAttempt ? buildLiveAttemptAiSummaryFeedback(session.elements, selectedAttempt) : ''),
+    [session, selectedAttempt]
+  );
+
+  const attemptSyncKey = `${session?.id ?? ''}:${selectedRow?.student.id ?? ''}:${selectedAttempt?.score ?? 'none'}:${selectedAttempt?.feedback ?? ''}:${canonicalOverrides(selectedAttempt?.answerOverrides)}`;
 
   useEffect(() => {
     if (!selectedAttempt) {
@@ -587,6 +722,235 @@ export const LiveClassGradingView: React.FC<LiveClassGradingViewProps> = ({
     }
   };
 
+  // Inline annotation & AI action handlers
+  const handleAddAnnotation = useCallback(
+    async (
+      elementId: string,
+      quote: string,
+      comment: string,
+      severity: AnnotationSeverity
+    ) => {
+      if (!session || !selectedRow || !selectedAttempt || isLocked) return;
+      await addLiveAttemptAnnotation(session.id, selectedRow.student.id, {
+        elementId,
+        quote,
+        comment,
+        severity,
+        baseRevision: selectedAttempt.revision,
+      });
+    },
+    [session, selectedRow, selectedAttempt, isLocked, addLiveAttemptAnnotation]
+  );
+
+  const handleUpdateAnnotation = useCallback(
+    async (
+      elementId: string,
+      annotationId: string,
+      payload: { quote?: string; comment?: string; severity?: AnnotationSeverity }
+    ) => {
+      if (!session || !selectedRow || !selectedAttempt || isLocked) return;
+      setReviewBusy(true);
+      try {
+        await updateLiveAttemptAnnotation(session.id, selectedRow.student.id, annotationId, {
+          elementId,
+          ...payload,
+          baseRevision: selectedAttempt.revision,
+        });
+      } finally {
+        setReviewBusy(false);
+      }
+    },
+    [session, selectedRow, selectedAttempt, isLocked, updateLiveAttemptAnnotation]
+  );
+
+  const handleDeleteAnnotation = useCallback(
+    async (elementId: string, annotationId: string) => {
+      if (!session || !selectedRow || !selectedAttempt || isLocked) return;
+      setReviewBusy(true);
+      try {
+        await deleteLiveAttemptAnnotation(session.id, selectedRow.student.id, annotationId, {
+          elementId,
+          baseRevision: selectedAttempt.revision,
+        });
+      } finally {
+        setReviewBusy(false);
+      }
+    },
+    [session, selectedRow, selectedAttempt, isLocked, deleteLiveAttemptAnnotation]
+  );
+
+  const handleGenerateElementAi = useCallback(
+    async (elementId: string) => {
+      if (!session || !selectedRow || !selectedAttempt || isLocked || aiBusyElementId) return;
+      setAiBusyElementId(elementId);
+      try {
+        const updated = await generateLiveAttemptAiDraft(
+          session.id,
+          selectedRow.student.id,
+          elementId
+        );
+        if (updated) {
+          setInspectorTab('ai_draft');
+        }
+      } finally {
+        setAiBusyElementId(null);
+      }
+    },
+    [session, selectedRow, selectedAttempt, isLocked, aiBusyElementId, generateLiveAttemptAiDraft]
+  );
+
+  const handleGenerateAllAi = useCallback(async () => {
+    if (!session || !selectedRow || !selectedAttempt || isLocked || aiBusyElementId) return;
+    setAiBusyElementId('__all__');
+    try {
+      await generateLiveAttemptAiDraft(session.id, selectedRow.student.id);
+    } finally {
+      setAiBusyElementId(null);
+    }
+  }, [session, selectedRow, selectedAttempt, isLocked, aiBusyElementId, generateLiveAttemptAiDraft]);
+
+  const handleReviewAiFinding = useCallback(
+    async (
+      elementId: string,
+      payload: {
+        action: 'approve' | 'edit' | 'reject' | 'approve_all';
+        findingId?: string;
+        editedComment?: string;
+      }
+    ) => {
+      if (!session || !selectedRow || !selectedAttempt || isLocked || reviewBusy) return;
+      setReviewBusy(true);
+      try {
+        await reviewLiveAttemptAiFinding(session.id, selectedRow.student.id, {
+          elementId,
+          ...payload,
+          baseRevision: selectedAttempt.revision,
+        });
+      } finally {
+        setReviewBusy(false);
+      }
+    },
+    [session, selectedRow, selectedAttempt, isLocked, reviewBusy, reviewLiveAttemptAiFinding]
+  );
+
+  const handleApproveAllAcrossElements = useCallback(async () => {
+    if (!session || !selectedRow || !selectedAttempt || isLocked || reviewBusy) return;
+    const draftMap = selectedAttempt.aiDraft ?? {};
+    const pendingElementIds = session.elements
+      .filter((el) => {
+        const d = draftMap[el.id];
+        return d && Array.isArray(d.findings) && d.findings.some((f) => f.status === 'pending');
+      })
+      .map((el) => el.id);
+    if (pendingElementIds.length === 0) return;
+    setReviewBusy(true);
+    try {
+      let currentRevision = selectedAttempt.revision;
+      for (const elId of pendingElementIds) {
+        const updated = await reviewLiveAttemptAiFinding(session.id, selectedRow.student.id, {
+          elementId: elId,
+          action: 'approve_all',
+          baseRevision: currentRevision,
+        });
+        if (!updated) break;
+        currentRevision = updated.revision;
+      }
+    } finally {
+      setReviewBusy(false);
+    }
+  }, [session, selectedRow, selectedAttempt, isLocked, reviewBusy, reviewLiveAttemptAiFinding]);
+
+  const handleInsertAiFeedback = useCallback(
+    (aiText: string) => {
+      if (isLocked || !aiText.trim()) return;
+      setFeedbackText((prev) => mergeAiFeedback(prev, aiText));
+      setInspectorTab('grade');
+      window.setTimeout(() => feedbackInputRef.current?.focus(), 40);
+      pushToast(t('liveGrading.ai.toastFeedbackInserted'), 'info');
+    },
+    [isLocked, pushToast, t]
+  );
+
+  const handleFocusFeedback = useCallback(() => {
+    setInspectorTab('grade');
+    if (!rightPanel.isOpen) rightPanel.open();
+    window.setTimeout(() => feedbackInputRef.current?.focus(), 40);
+  }, [rightPanel]);
+
+  const handleRefreshBatch = useCallback(async () => {
+    if (!session || !activeBatch || batchActionBusy) return;
+    setBatchActionBusy(true);
+    try {
+      const res = await api.liveClass.getBatch(activeBatch.id);
+      if (res.ok) {
+        setActiveBatch(res.data.batch);
+        await refreshLiveSession(session.id);
+      }
+    } finally {
+      setBatchActionBusy(false);
+    }
+  }, [session, activeBatch, batchActionBusy, refreshLiveSession]);
+
+  const handleCancelBatch = useCallback(
+    async (batchId: string) => {
+      if (batchActionBusy) return;
+      setBatchActionBusy(true);
+      try {
+        const res = await api.liveClass.cancelBatch(batchId, generateRequestId());
+        if (res.ok) {
+          setActiveBatch(res.data.batch);
+          pushToast(t('batchPreGrade.toast.cancelled'), 'info');
+        } else {
+          pushToast(res.error.message, 'error');
+        }
+      } finally {
+        setBatchActionBusy(false);
+      }
+    },
+    [batchActionBusy, pushToast, t]
+  );
+
+  const handleRetryBatch = useCallback(
+    async (batchId: string, itemIds?: string[]) => {
+      if (batchActionBusy) return;
+      setBatchActionBusy(true);
+      try {
+        const res = await api.liveClass.retryBatch(batchId, itemIds, generateRequestId());
+        if (res.ok) {
+          setActiveBatch(res.data.batch);
+          pushToast(
+            t('batchPreGrade.toast.retried', { count: res.data.batch.totalItems }),
+            'info'
+          );
+        } else {
+          pushToast(res.error.message, 'error');
+        }
+      } finally {
+        setBatchActionBusy(false);
+      }
+    },
+    [batchActionBusy, pushToast, t]
+  );
+
+  const activeBatchSectionId = useMemo(() => {
+    if (session?.sectionId) return null;
+    if (hasMultiClassFilter && activeClass !== 'all') return activeClass;
+    return null;
+  }, [session?.sectionId, hasMultiClassFilter, activeClass]);
+
+  const handleAcceptHighConfidence = useCallback(async () => {
+    if (!session || isLocked || acceptHighConfBusy) return;
+    setAcceptHighConfBusy(true);
+    try {
+      const res = await acceptHighConfidenceLiveAttempts(session.id, activeBatchSectionId);
+      if (res) {
+        setAcceptHighConfModalOpen(false);
+      }
+    } finally {
+      setAcceptHighConfBusy(false);
+    }
+  }, [session, isLocked, acceptHighConfBusy, acceptHighConfidenceLiveAttempts, activeBatchSectionId]);
+
   // Keyboard shortcuts: J next, K prev, N next needing review, Cmd/Ctrl+S save
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -710,7 +1074,7 @@ export const LiveClassGradingView: React.FC<LiveClassGradingViewProps> = ({
     }
   };
 
-  const toggleStatusFilter = (status: LiveAttemptGradingStatus) => {
+  const toggleStatusFilter = (status: LiveRailStatusFilter) => {
     setSelectedStatuses((prev) => {
       const next = new Set(prev);
       if (next.has(status)) next.delete(status);
@@ -924,6 +1288,25 @@ export const LiveClassGradingView: React.FC<LiveClassGradingViewProps> = ({
                         ? ` · ${row.sectionName}`
                         : ''}
                     </span>
+                    {row.aiSummary.hasAnyAiDraft && (
+                      <span
+                        className={`inline-flex items-center gap-0.5 px-1.5 py-0.25 rounded-md text-[9.5px] font-semibold shrink-0 ${
+                          row.aiSummary.flags.length > 0
+                            ? 'bg-[var(--semantic-warning-tint)] text-[var(--semantic-warning)]'
+                            : 'bg-[var(--brand-tint)] text-[var(--brand-text)]'
+                        }`}
+                        title={t('liveGrading.ai.heading')}
+                      >
+                        {row.aiSummary.flags.length > 0 ? (
+                          <AlertTriangle className="w-2.5 h-2.5 shrink-0" aria-hidden="true" />
+                        ) : (
+                          <Sparkles className="w-2.5 h-2.5 shrink-0" aria-hidden="true" />
+                        )}
+                        {row.aiSummary.pendingFindings > 0
+                          ? `AI·${row.aiSummary.pendingFindings}`
+                          : 'AI'}
+                      </span>
+                    )}
                   </p>
                 </div>
                 <span className="shrink-0 font-mono text-xs font-semibold tabular-nums">
@@ -941,38 +1324,47 @@ export const LiveClassGradingView: React.FC<LiveClassGradingViewProps> = ({
     </WorkspacePanel>
   );
 
+  const selectedAiPendingCount = selectedRow?.aiSummary.pendingFindings ?? 0;
+
   const inspectorContent = ({ close }: { isDrawer: boolean; close: () => void }) => (
     <WorkspacePanel surface="surface">
-      <div className="px-4 py-3 border-b border-[var(--border-subtle)] flex items-center justify-between gap-2 shrink-0">
-        <div className="flex items-center gap-2 min-w-0">
-          <h2 className="text-xs font-bold uppercase tracking-wider text-[var(--text-ink-2)]">
-            {t('liveGrading.inspectorTitle')}
-          </h2>
-          {selectedRow && (
-            <StatusPill
-              tone={
-                selectedRow.status === 'published'
-                  ? 'success'
-                  : selectedRow.status === 'needs_review'
-                  ? 'warning'
-                  : selectedRow.status === 'graded'
-                  ? 'info'
-                  : 'neutral'
-              }
-            >
-              {statusBadgeText(selectedRow.status)}
-            </StatusPill>
-          )}
-        </div>
-        <button
-          type="button"
-          onClick={close}
-          aria-label={t('workspace.closePanel')}
-          className="lg:hidden p-1 rounded-lg text-[var(--text-ink-3)] hover:text-[var(--text-ink)]"
-        >
-          <X className="w-4 h-4" />
-        </button>
-      </div>
+      <InspectorTabs<LiveInspectorTab>
+        tabs={[
+          {
+            id: 'grade',
+            label: t('liveGrading.tab.grade'),
+            icon: <ListChecks className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />,
+          },
+          {
+            id: 'ai_draft',
+            label: t('liveGrading.tab.ai'),
+            icon: <Sparkles className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />,
+            badge:
+              selectedAiPendingCount > 0 ? (
+                <CountBadgePop
+                  count={selectedAiPendingCount}
+                  className="w-4 h-4 rounded-full bg-[var(--semantic-warning-tint)] text-[var(--semantic-warning)] font-mono text-[9.5px] flex items-center justify-center tabular-nums"
+                >
+                  {selectedAiPendingCount}
+                </CountBadgePop>
+              ) : undefined,
+          },
+        ]}
+        activeTab={inspectorTab}
+        onChange={setInspectorTab}
+        ariaLabel={t('liveGrading.inspectorTitle')}
+        layoutId="live-grading-inspector-tabs"
+        trailing={
+          <button
+            type="button"
+            onClick={close}
+            aria-label={t('workspace.closePanel')}
+            className="lg:hidden p-1 rounded-lg text-[var(--text-ink-3)] hover:text-[var(--text-ink)]"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        }
+      />
 
       <div className="flex-1 min-h-0 overflow-y-auto p-4 space-y-4">
         {isAdminReadOnly && (
@@ -993,8 +1385,43 @@ export const LiveClassGradingView: React.FC<LiveClassGradingViewProps> = ({
           <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-2)]/50 p-4 text-xs text-[var(--text-ink-3)] text-center">
             {t('liveGrading.noAttemptToGrade')}
           </div>
+        ) : inspectorTab === 'ai_draft' ? (
+          <LiveAiReviewPanel
+            elements={session.elements}
+            activities={session.activities}
+            attempt={selectedAttempt}
+            readOnly={isLocked}
+            aiBusyElementId={aiBusyElementId}
+            reviewBusy={reviewBusy}
+            activeMarkId={activeMarkId}
+            onSelectMark={setActiveMarkId}
+            onGenerateAll={handleGenerateAllAi}
+            onGenerateElement={handleGenerateElementAi}
+            onReviewFinding={({ elementId, ...rest }) => handleReviewAiFinding(elementId, rest)}
+            onApproveAllAcrossElements={handleApproveAllAcrossElements}
+            onInsertSummaryFeedback={handleInsertAiFeedback}
+          />
         ) : (
           <>
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-ink-3)]">
+                {t('liveGrading.inspectorTitle')}
+              </span>
+              <StatusPill
+                tone={
+                  selectedRow.status === 'published'
+                    ? 'success'
+                    : selectedRow.status === 'needs_review'
+                    ? 'warning'
+                    : selectedRow.status === 'graded'
+                    ? 'info'
+                    : 'neutral'
+                }
+              >
+                {statusBadgeText(selectedRow.status)}
+              </StatusPill>
+            </div>
+
             {/* Score input (/ 100) */}
             <div className="space-y-1.5">
               <div className="flex items-center justify-between gap-2">
@@ -1040,6 +1467,35 @@ export const LiveClassGradingView: React.FC<LiveClassGradingViewProps> = ({
                 </p>
               )}
 
+              {/* AI combined suggested score hint (never auto-overwrites lecturer's score) */}
+              {combinedScoreHint?.combinedScore100 !== null &&
+                combinedScoreHint?.combinedScore100 !== undefined && (
+                  <div className="text-[11px] text-[var(--brand-text)] bg-[var(--brand-tint-soft)] border border-[var(--brand-action)]/20 rounded-lg px-2.5 py-1.5 flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 min-w-0">
+                      <Sparkles className="w-3 h-3 shrink-0" aria-hidden="true" />
+                      <span className="leading-snug">
+                        {t('liveGrading.ai.scoreSuggestionHint', {
+                          score: combinedScoreHint.combinedScore100,
+                        })}
+                      </span>
+                    </span>
+                    {!isLocked && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setUserEditedScore(true);
+                          setScoreText(String(combinedScoreHint.combinedScore100));
+                        }}
+                        className="shrink-0 font-semibold text-[var(--brand-text)] hover:underline"
+                      >
+                        {t('liveGrading.useAutoValue', {
+                          value: combinedScoreHint.combinedScore100,
+                        })}
+                      </button>
+                    )}
+                  </div>
+                )}
+
               {/* Mismatch caption (when stored score differs from scaled auto total) */}
               {hasStoredScore &&
                 scaledAutoScore !== null &&
@@ -1078,13 +1534,26 @@ export const LiveClassGradingView: React.FC<LiveClassGradingViewProps> = ({
 
             {/* Feedback textarea */}
             <div className="space-y-1.5">
-              <label
-                htmlFor="live-grading-feedback-input"
-                className="text-xs font-semibold text-[var(--text-ink)]"
-              >
-                {t('liveGrading.feedbackLabel')}
-              </label>
+              <div className="flex items-center justify-between gap-2">
+                <label
+                  htmlFor="live-grading-feedback-input"
+                  className="text-xs font-semibold text-[var(--text-ink)]"
+                >
+                  {t('liveGrading.feedbackLabel')}
+                </label>
+                {!isLocked && aiSummaryFeedback && (
+                  <button
+                    type="button"
+                    onClick={() => handleInsertAiFeedback(aiSummaryFeedback)}
+                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-[var(--brand-text)] hover:underline"
+                  >
+                    <Sparkles className="w-3 h-3" aria-hidden="true" />
+                    {t('liveGrading.ai.insertFeedbackBtn')}
+                  </button>
+                )}
+              </div>
               <textarea
+                ref={feedbackInputRef}
                 id="live-grading-feedback-input"
                 rows={5}
                 disabled={isLocked || saving}
@@ -1124,47 +1593,63 @@ export const LiveClassGradingView: React.FC<LiveClassGradingViewProps> = ({
     </WorkspacePanel>
   );
 
-  const statsStrip = stats ? (
-    <div className="border-b border-[var(--border-subtle)] bg-[var(--bg-surface-2)]/55 px-3.5 py-2 shrink-0">
-      <div className="grid grid-cols-5 gap-2">
-        {[
-          { label: t('liveGrading.stat.students'), value: stats.totalStudents, tone: 'default' },
-          { label: t('liveGrading.stat.submitted'), value: stats.submittedCount, tone: 'default' },
-          {
-            label: t('liveGrading.stat.needsReview'),
-            value: stats.needsReviewCount,
-            tone: stats.needsReviewCount > 0 ? 'warning' : 'default',
-          },
-          { label: t('liveGrading.stat.graded'), value: stats.gradedCount, tone: 'success' },
-          { label: t('liveGrading.stat.autoScored'), value: stats.autoScoredCount, tone: 'default' },
-        ].map((stat) => (
-          <div
-            key={stat.label}
-            className={`rounded-xl border px-3 py-1.5 flex items-baseline justify-between gap-2 ${
-              stat.tone === 'warning'
-                ? 'border-[var(--semantic-warning)]/35 bg-[var(--semantic-warning-tint)]/35'
-                : 'border-[var(--border-subtle)] bg-[var(--bg-surface)]'
-            }`}
-          >
-            <span className="text-[11px] font-medium text-[var(--text-ink-2)] truncate">
-              {stat.label}
-            </span>
-            <span
-              className={`font-mono text-sm font-bold tabular-nums ${
-                stat.tone === 'warning'
-                  ? 'text-[var(--semantic-warning)]'
-                  : stat.tone === 'success'
-                  ? 'text-[var(--semantic-success)]'
-                  : 'text-[var(--text-ink)]'
-              }`}
-            >
-              {stat.value}
-            </span>
+  const bannersContent =
+    stats || activeBatch ? (
+      <div className="shrink-0">
+        {stats && (
+          <div className="border-b border-[var(--border-subtle)] bg-[var(--bg-surface-2)]/55 px-3.5 py-2">
+            <div className="grid grid-cols-5 gap-2">
+              {[
+                { label: t('liveGrading.stat.students'), value: stats.totalStudents, tone: 'default' },
+                { label: t('liveGrading.stat.submitted'), value: stats.submittedCount, tone: 'default' },
+                {
+                  label: t('liveGrading.stat.needsReview'),
+                  value: stats.needsReviewCount,
+                  tone: stats.needsReviewCount > 0 ? 'warning' : 'default',
+                },
+                { label: t('liveGrading.stat.graded'), value: stats.gradedCount, tone: 'success' },
+                { label: t('liveGrading.stat.autoScored'), value: stats.autoScoredCount, tone: 'default' },
+              ].map((stat) => (
+                <div
+                  key={stat.label}
+                  className={`rounded-xl border px-3 py-1.5 flex items-baseline justify-between gap-2 ${
+                    stat.tone === 'warning'
+                      ? 'border-[var(--semantic-warning)]/35 bg-[var(--semantic-warning-tint)]/35'
+                      : 'border-[var(--border-subtle)] bg-[var(--bg-surface)]'
+                  }`}
+                >
+                  <span className="text-[11px] font-medium text-[var(--text-ink-2)] truncate">
+                    {stat.label}
+                  </span>
+                  <span
+                    className={`font-mono text-sm font-bold tabular-nums ${
+                      stat.tone === 'warning'
+                        ? 'text-[var(--semantic-warning)]'
+                        : stat.tone === 'success'
+                        ? 'text-[var(--semantic-success)]'
+                        : 'text-[var(--text-ink)]'
+                    }`}
+                  >
+                    {stat.value}
+                  </span>
+                </div>
+              ))}
+            </div>
           </div>
-        ))}
+        )}
+        {activeBatch && (
+          <div className="border-b border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3.5 py-2">
+            <BatchPreGradeStatusBar
+              batch={activeBatch}
+              busy={batchActionBusy}
+              onRefresh={() => void handleRefreshBatch()}
+              onCancel={(id) => void handleCancelBatch(id)}
+              onRetry={(id, itemIds) => void handleRetryBatch(id, itemIds)}
+            />
+          </div>
+        )}
       </div>
-    </div>
-  ) : undefined;
+    ) : undefined;
 
   const footerBar = (
     <footer className="hidden lg:flex h-7 px-3.5 bg-[var(--bg-surface-2)] border-t border-[var(--border-subtle)] items-center justify-between gap-4 text-[11px] text-[var(--text-ink-3)] shrink-0 tabular-nums">
@@ -1279,6 +1764,32 @@ export const LiveClassGradingView: React.FC<LiveClassGradingViewProps> = ({
             </StatusPill>
           )}
 
+          {!isLocked && hasWrittenElements && highConfidenceSummary.qualifyingCount > 0 && (
+            <ToolbarSecondaryButton
+              onClick={() => setAcceptHighConfModalOpen(true)}
+              icon={<CheckCheck className="w-3.5 h-3.5 shrink-0 text-[var(--semantic-success)]" aria-hidden="true" />}
+              label={t('batchPreGrade.acceptHighConfBtn', {
+                count: highConfidenceSummary.qualifyingCount,
+              })}
+              collapseLabelBelow="xl"
+            >
+              {t('batchPreGrade.acceptHighConfBtn', {
+                count: highConfidenceSummary.qualifyingCount,
+              })}
+            </ToolbarSecondaryButton>
+          )}
+
+          {!isLocked && hasWrittenElements && (
+            <ToolbarSecondaryButton
+              onClick={() => setBatchModalOpen(true)}
+              icon={<Sparkles className="w-3.5 h-3.5 shrink-0 text-[var(--brand-text)]" aria-hidden="true" />}
+              label={t('liveGrading.bulkAi.toolbarBtn')}
+              collapseLabelBelow="lg"
+            >
+              {t('liveGrading.bulkAi.toolbarBtn')}
+            </ToolbarSecondaryButton>
+          )}
+
           {!isAdminReadOnly && !isReleased && (
             <ToolbarPrimaryButton
               disabled={releaseDisabled}
@@ -1293,7 +1804,7 @@ export const LiveClassGradingView: React.FC<LiveClassGradingViewProps> = ({
           )}
         </>
       }
-      banners={statsStrip}
+      banners={bannersContent}
       rail={railContent}
       railOpen={leftPanel.isOpen}
       onRailToggle={leftPanel.toggle}
@@ -1408,6 +1919,18 @@ export const LiveClassGradingView: React.FC<LiveClassGradingViewProps> = ({
                   cardsResult={cardsResult}
                   readOnly={isLocked}
                   onToggleOverride={handleToggleOverride}
+                  annotations={selectedAttempt.annotations}
+                  aiDraft={selectedAttempt.aiDraft}
+                  activeMarkId={activeMarkId}
+                  onSelectMark={setActiveMarkId}
+                  onAddAnnotation={handleAddAnnotation}
+                  onUpdateAnnotation={handleUpdateAnnotation}
+                  onDeleteAnnotation={handleDeleteAnnotation}
+                  onReviewAiFinding={handleReviewAiFinding}
+                  onGenerateElementAi={handleGenerateElementAi}
+                  aiBusyElementId={aiBusyElementId}
+                  reviewBusy={reviewBusy}
+                  onFocusFeedback={handleFocusFeedback}
                 />
               ) : null}
             </div>
@@ -1432,6 +1955,45 @@ export const LiveClassGradingView: React.FC<LiveClassGradingViewProps> = ({
             busy={releasing}
             onCancel={() => setReleaseModalOpen(false)}
             onConfirm={() => void handleRelease()}
+          />
+
+          <BatchPreGradeModal
+            open={batchModalOpen}
+            courseId={courseId}
+            assignmentId={session.id}
+            assignmentTitle={session.title}
+            sectionId={activeBatchSectionId}
+            scopeLabel={
+              hasMultiClassFilter && activeClass !== 'all'
+                ? classLabelOf(activeClass)
+                : sessionSectionName
+                ? t('sections.label', { name: sessionSectionName })
+                : null
+            }
+            previewFn={() => api.liveClass.previewBatchAi(session.id, activeBatchSectionId)}
+            startFn={(reqId) =>
+              api.liveClass.startBatchAi(session.id, reqId, activeBatchSectionId)
+            }
+            onClose={() => setBatchModalOpen(false)}
+            onStarted={(batch) => {
+              setActiveBatch(batch);
+            }}
+          />
+
+          <AcceptHighConfidenceModal
+            open={acceptHighConfModalOpen}
+            qualifyingCount={highConfidenceSummary.qualifyingCount}
+            excludedCount={highConfidenceSummary.excludedCount}
+            scopeLabel={
+              hasMultiClassFilter && activeClass !== 'all'
+                ? classLabelOf(activeClass)
+                : sessionSectionName
+                ? t('sections.label', { name: sessionSectionName })
+                : null
+            }
+            busy={acceptHighConfBusy}
+            onConfirm={() => void handleAcceptHighConfidence()}
+            onClose={() => setAcceptHighConfModalOpen(false)}
           />
 
           <UnsavedChangesModal

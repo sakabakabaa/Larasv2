@@ -43,6 +43,8 @@ export interface MarkedAnswerScriptProps {
   reviewBusy?: boolean;
   label?: string;
   embedded?: boolean;
+  readOnly?: boolean;
+  hideSourceLabel?: boolean;
 }
 
 const SEVERITY_LABEL_KEY: Record<AnnotationSeverity, TKey> = {
@@ -95,6 +97,8 @@ export const MarkedAnswerScript: React.FC<MarkedAnswerScriptProps> = ({
   reviewBusy = false,
   label,
   embedded = false,
+  readOnly = false,
+  hideSourceLabel = false,
 }) => {
   const t = useT();
   const scriptRef = useRef<HTMLDivElement | null>(null);
@@ -231,7 +235,10 @@ export const MarkedAnswerScript: React.FC<MarkedAnswerScriptProps> = ({
   }, [pendingDraft]);
 
   useEffect(() => {
-    if (!text) return;
+    if (!text || readOnly) {
+      setSelectionPopup(null);
+      return;
+    }
 
     const captureSelection = () => {
       if (pendingDraft) return;
@@ -294,7 +301,7 @@ export const MarkedAnswerScript: React.FC<MarkedAnswerScriptProps> = ({
       document.removeEventListener('keyup', onKeyUp);
       window.removeEventListener('resize', onDismiss);
     };
-  }, [text, pendingDraft]);
+  }, [text, pendingDraft, readOnly]);
 
   const startMarkFromSelection = (severity: AnnotationSeverity) => {
     if (!selectionPopup) return;
@@ -357,7 +364,7 @@ export const MarkedAnswerScript: React.FC<MarkedAnswerScriptProps> = ({
       }
     >
       {/* Inline Language Correction Composer (opens when lecturer highlights a phrase) */}
-      {pendingDraft && (
+      {!readOnly && pendingDraft && (
         <form
           onSubmit={(e) => void handleCommitNewMark(e)}
           className="px-5 py-3.5 bg-[var(--brand-tint-soft)] border-b border-[var(--brand-action)]/20 space-y-2.5"
@@ -511,21 +518,23 @@ export const MarkedAnswerScript: React.FC<MarkedAnswerScriptProps> = ({
           )}
         </div>
 
-        <div className="flex items-center gap-2">
-          <span className="hidden sm:inline text-[var(--text-ink-3)]/75">
-            {t('markedScript.hint')}
-          </span>
-          {onOpenManualNote && (
-            <button
-              type="button"
-              onClick={onOpenManualNote}
-              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-medium text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)] transition-colors"
-            >
-              <Plus className="w-3 h-3" />
-              {t('markedScript.correction')}
-            </button>
-          )}
-        </div>
+        {!readOnly && (
+          <div className="flex items-center gap-2">
+            <span className="hidden sm:inline text-[var(--text-ink-3)]/75">
+              {t('markedScript.hint')}
+            </span>
+            {onOpenManualNote && (
+              <button
+                type="button"
+                onClick={onOpenManualNote}
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-medium text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)] transition-colors"
+              >
+                <Plus className="w-3 h-3" />
+                {t('markedScript.correction')}
+              </button>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Anchored Floating Inline Correction Popover (Original Laras Parity) */}
@@ -553,12 +562,14 @@ export const MarkedAnswerScript: React.FC<MarkedAnswerScriptProps> = ({
                 >
                   {t(SEVERITY_LABEL_KEY[activeMark.severity])}
                 </span>
-                <span className="text-[11px] font-medium text-[var(--text-ink-3)]">
-                  {activeMark.source === 'ai' || activeMark.authoredByAi
-                    ? t('markedScript.source.ai')
-                    : t('markedScript.source.lecturer')}
-                </span>
-                {activeMark.source === 'ai' && (
+                {!hideSourceLabel && (
+                  <span className="text-[11px] font-medium text-[var(--text-ink-3)]">
+                    {activeMark.source === 'ai' || activeMark.authoredByAi
+                      ? t('markedScript.source.ai')
+                      : t('markedScript.source.lecturer')}
+                  </span>
+                )}
+                {!hideSourceLabel && activeMark.source === 'ai' && (
                   <span
                     className={`text-[10px] font-medium ${
                       activeMark.status === 'approved'
@@ -608,7 +619,7 @@ export const MarkedAnswerScript: React.FC<MarkedAnswerScriptProps> = ({
               </div>
             </div>
 
-            {editingActive ? (
+            {!readOnly && editingActive ? (
               <div className="space-y-2">
                 {activeMark.source === 'lecturer' && (
                   <div className="flex items-center gap-1">
@@ -683,67 +694,69 @@ export const MarkedAnswerScript: React.FC<MarkedAnswerScriptProps> = ({
                   </p>
                 )}
 
-                <div className="flex items-center justify-end gap-1 pt-1 border-t border-[var(--border-subtle)]/70">
-                  {activeMark.source === 'ai' &&
-                    !isLegacyAiAnnotation &&
-                    activeMark.status !== 'approved' && (
+                {!readOnly && (
+                  <div className="flex items-center justify-end gap-1 pt-1 border-t border-[var(--border-subtle)]/70">
+                    {activeMark.source === 'ai' &&
+                      !isLegacyAiAnnotation &&
+                      activeMark.status !== 'approved' && (
+                        <button
+                          type="button"
+                          disabled={reviewBusy}
+                          onClick={() =>
+                            void onReviewAiFinding({ action: 'approve', findingId: activeMark.id })
+                          }
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-[var(--semantic-success-tint)] text-[var(--semantic-success)] hover:brightness-95 disabled:opacity-45"
+                        >
+                          <Check className="w-3 h-3" />
+                          {t('gradingInspector.approveAll')}
+                        </button>
+                      )}
+
+                    {(!isLegacyAiAnnotation || activeMark.source === 'lecturer') && (
                       <button
                         type="button"
                         disabled={reviewBusy}
-                        onClick={() =>
-                          void onReviewAiFinding({ action: 'approve', findingId: activeMark.id })
-                        }
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-[var(--semantic-success-tint)] text-[var(--semantic-success)] hover:brightness-95 disabled:opacity-45"
+                        onClick={() => {
+                          setEditCorrection(parsedActive?.correction ?? '');
+                          setEditComment(parsedActive?.explanation ?? activeMark.comment);
+                          setEditSeverity(activeMark.severity);
+                          setEditingActive(true);
+                        }}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-medium text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)]"
                       >
-                        <Check className="w-3 h-3" />
-                        {t('gradingInspector.approveAll')}
+                        <Edit3 className="w-3 h-3" />
+                        {t('markedScript.edit')}
                       </button>
                     )}
 
-                  {(!isLegacyAiAnnotation || activeMark.source === 'lecturer') && (
-                    <button
-                      type="button"
-                      disabled={reviewBusy}
-                      onClick={() => {
-                        setEditCorrection(parsedActive?.correction ?? '');
-                        setEditComment(parsedActive?.explanation ?? activeMark.comment);
-                        setEditSeverity(activeMark.severity);
-                        setEditingActive(true);
-                      }}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-medium text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)]"
-                    >
-                      <Edit3 className="w-3 h-3" />
-                      {t('markedScript.edit')}
-                    </button>
-                  )}
-
-                  {activeMark.source === 'ai' && !isLegacyAiAnnotation ? (
-                    <button
-                      type="button"
-                      disabled={reviewBusy}
-                      onClick={() => {
-                        void onReviewAiFinding({ action: 'reject', findingId: activeMark.id });
-                        onSelectMark(null);
-                      }}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-medium text-[var(--semantic-danger)] hover:bg-[var(--semantic-danger-tint)] disabled:opacity-45"
-                    >
-                      <X className="w-3 h-3" />
-                      {t('markedScript.reject')}
-                    </button>
-                  ) : activeMark.source === 'lecturer' ? (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        void onDeleteAnnotation(activeMark.id);
-                        onSelectMark(null);
-                      }}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-medium text-[var(--semantic-danger)] hover:bg-[var(--semantic-danger-tint)]"
-                    >
-                      <Trash2 className="w-3 h-3" />
-                      {t('markedScript.delete')}
-                    </button>
-                  ) : null}
-                </div>
+                    {activeMark.source === 'ai' && !isLegacyAiAnnotation ? (
+                      <button
+                        type="button"
+                        disabled={reviewBusy}
+                        onClick={() => {
+                          void onReviewAiFinding({ action: 'reject', findingId: activeMark.id });
+                          onSelectMark(null);
+                        }}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-medium text-[var(--semantic-danger)] hover:bg-[var(--semantic-danger-tint)] disabled:opacity-45"
+                      >
+                        <X className="w-3 h-3" />
+                        {t('markedScript.reject')}
+                      </button>
+                    ) : activeMark.source === 'lecturer' ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void onDeleteAnnotation(activeMark.id);
+                          onSelectMark(null);
+                        }}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-medium text-[var(--semantic-danger)] hover:bg-[var(--semantic-danger-tint)]"
+                      >
+                        <Trash2 className="w-3 h-3" />
+                        {t('markedScript.delete')}
+                      </button>
+                    ) : null}
+                  </div>
+                )}
               </>
             )}
           </div>,
@@ -751,7 +764,8 @@ export const MarkedAnswerScript: React.FC<MarkedAnswerScriptProps> = ({
         )}
 
       {/* Floating Selection Toolbar Portal */}
-      {selectionPopup &&
+      {!readOnly &&
+        selectionPopup &&
         typeof document !== 'undefined' &&
         createPortal(
           <div

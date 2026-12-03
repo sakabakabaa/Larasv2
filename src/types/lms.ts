@@ -301,6 +301,8 @@ export interface ActivityVersion {
 
 export type LiveAnswerOverride = 'correct' | 'wrong';
 export type LiveAnswerOverrides = Record<string, LiveAnswerOverride>;
+export type LiveAttemptAnnotations = Record<string, TextAnnotation[]>;
+export type LiveAttemptAiDraftMap = Record<string, AIDraftEvaluation>;
 
 export interface LiveStudentAttempt {
   studentId: string;
@@ -309,6 +311,10 @@ export interface LiveStudentAttempt {
   lastSavedAt: string;
   answers: Record<string, unknown>; // elementId -> answer value
   answerOverrides?: LiveAnswerOverrides; // elementId -> lecturer override
+  /** Lecturer inline annotations per written elementId. Revealed to students only after results release. */
+  annotations?: LiveAttemptAnnotations;
+  /** Lecturer-only AI draft evaluations per written elementId. NEVER returned in student payloads. */
+  aiDraft?: LiveAttemptAiDraftMap;
   feedback?: string;
   score?: number;
   gradedAt?: string;
@@ -443,6 +449,8 @@ export interface TextAnnotation {
   author: string;
   createdAt: string;
   updatedAt?: string;
+  /** Optional internal link to the AI finding that was promoted into this lecturer annotation (stripped for students). */
+  sourceFindingId?: string;
 }
 
 export type AIFindingReviewStatus = 'pending' | 'approved' | 'edited' | 'rejected';
@@ -1156,6 +1164,8 @@ export interface BatchAiPreview {
   sectionId?: string;
   /** Class name for the scoped preview (null for 'unassigned'). */
   sectionName?: string | null;
+  /** Set when the preview targets a live class session instead of an assignment. */
+  liveSessionId?: string;
 }
 
 export interface BatchAiJobItem {
@@ -1208,6 +1218,7 @@ export interface BatchAiJob {
   startedAt: string;
   completedAt?: string | null;
   cancelledAt?: string | null;
+  liveSessionId?: string;
   items?: BatchAiJobItem[];
 }
 

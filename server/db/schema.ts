@@ -557,6 +557,8 @@ export const liveAttempts = pgTable(
     feedback: text('feedback'),
     score: integer('score'),
     answerOverrides: jsonb('answer_overrides').$type<Record<string, 'correct' | 'wrong'> | null>(),
+    annotations: jsonb('annotations'),
+    aiDraft: jsonb('ai_draft'),
     gradedAt: timestamp('graded_at', { withTimezone: true }),
     ...timestamps,
   },
@@ -1490,6 +1492,110 @@ export const aiBatchLimits = pgTable(
   (table) => [
     index('ai_batch_limits_scope_target_idx').on(table.scope, table.targetId),
     check('ai_batch_limits_scope_check', sql`${table.scope} IN ('global', 'course', 'lecturer')`),
+  ]
+);
+
+export const liveAiGradingBatches = pgTable(
+  'live_ai_grading_batches',
+  {
+    id: text('id').primaryKey(),
+    courseId: text('course_id')
+      .notNull()
+      .references(() => courses.id, { onDelete: 'cascade' }),
+    sessionId: text('session_id')
+      .notNull()
+      .references(() => liveSessions.id, { onDelete: 'cascade' }),
+    sectionId: text('section_id'),
+    initiatedById: text('initiated_by_id').references(() => users.id, { onDelete: 'set null' }),
+    initiatedByName: text('initiated_by_name').notNull(),
+    initiatorRole: text('initiator_role').notNull().default('dosen'),
+    model: text('model').notNull().default('gemini-4-hydrogen'),
+    providerName: text('provider_name'),
+    status: text('status').notNull().default('queued'),
+    courseLanguage: text('course_language').notNull().default('id'),
+    totalItems: integer('total_items').notNull().default(0),
+    eligibleCount: integer('eligible_count').notNull().default(0),
+    skippedCount: integer('skipped_count').notNull().default(0),
+    succeededCount: integer('succeeded_count').notNull().default(0),
+    failedCount: integer('failed_count').notNull().default(0),
+    flaggedCount: integer('flagged_count').notNull().default(0),
+    skipBreakdown: jsonb('skip_breakdown').notNull().default(sql`'{}'::jsonb`),
+    estimatedInputTokens: integer('estimated_input_tokens').notNull().default(0),
+    estimatedOutputTokens: integer('estimated_output_tokens').notNull().default(0),
+    actualInputTokens: integer('actual_input_tokens').notNull().default(0),
+    actualOutputTokens: integer('actual_output_tokens').notNull().default(0),
+    estimatedCostUsd: doublePrecision('estimated_cost_usd').notNull().default(0),
+    actualCostUsd: doublePrecision('actual_cost_usd').notNull().default(0),
+    errorMessage: text('error_message'),
+    parentBatchId: text('parent_batch_id'),
+    idempotencyKey: text('idempotency_key'),
+    usageDay: text('usage_day').notNull(),
+    startedAt: timestamp('started_at', { withTimezone: true }).notNull().defaultNow(),
+    completedAt: timestamp('completed_at', { withTimezone: true }),
+    cancelledAt: timestamp('cancelled_at', { withTimezone: true }),
+    ...timestamps,
+  },
+  (table) => [
+    index('live_ai_batches_course_id_idx').on(table.courseId),
+    index('live_ai_batches_session_id_idx').on(table.sessionId),
+    index('live_ai_batches_status_idx').on(table.status),
+    index('live_ai_batches_usage_day_idx').on(table.usageDay),
+    check(
+      'live_ai_grading_batches_status_check',
+      sql`${table.status} IN ('queued', 'running', 'completed', 'partly_failed', 'failed', 'cancelled')`
+    ),
+    check(
+      'live_ai_grading_batches_lang_check',
+      sql`${table.courseLanguage} IN ('en', 'id')`
+    ),
+  ]
+);
+
+export const liveAiGradingBatchItems = pgTable(
+  'live_ai_grading_batch_items',
+  {
+    id: text('id').primaryKey(),
+    batchId: text('batch_id')
+      .notNull()
+      .references(() => liveAiGradingBatches.id, { onDelete: 'cascade' }),
+    courseId: text('course_id')
+      .notNull()
+      .references(() => courses.id, { onDelete: 'cascade' }),
+    sessionId: text('session_id')
+      .notNull()
+      .references(() => liveSessions.id, { onDelete: 'cascade' }),
+    studentId: text('student_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    elementId: text('element_id').notNull(),
+    anonymousRef: text('anonymous_ref').notNull(),
+    requestIndex: integer('request_index').notNull().default(0),
+    attemptRevision: integer('attempt_revision').notNull().default(0),
+    contentHash: text('content_hash').notNull().default(''),
+    status: text('status').notNull().default('queued'),
+    confidenceScore: doublePrecision('confidence_score'),
+    confidenceLevel: text('confidence_level'),
+    flags: jsonb('flags').notNull().default(sql`'[]'::jsonb`),
+    inputTokens: integer('input_tokens').notNull().default(0),
+    outputTokens: integer('output_tokens').notNull().default(0),
+    errorMessage: text('error_message'),
+    retryCount: integer('retry_count').notNull().default(0),
+    processedAt: timestamp('processed_at', { withTimezone: true }),
+    ...timestamps,
+  },
+  (table) => [
+    uniqueIndex('live_ai_batch_items_batch_ref_uq').on(table.batchId, table.anonymousRef),
+    uniqueIndex('live_ai_batch_items_batch_target_uq').on(
+      table.batchId,
+      table.studentId,
+      table.elementId
+    ),
+    index('live_ai_batch_items_batch_id_idx').on(table.batchId),
+    index('live_ai_batch_items_session_student_idx').on(table.sessionId, table.studentId),
+    check(
+      'live_ai_grading_batch_items_status_check',
+      sql`${table.status} IN ('queued', 'running', 'succeeded', 'failed', 'cancelled')`
+    ),
   ]
 );
 

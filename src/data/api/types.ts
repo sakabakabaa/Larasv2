@@ -1640,6 +1640,87 @@ export interface LiveClassApi {
     },
     requestId: string
   ): Promise<Result<{ sessionId: string; attempt: LiveStudentAttempt }>>;
+  addAnnotation(
+    sessionId: string,
+    studentId: string,
+    payload: {
+      elementId: string;
+      quote: string;
+      comment: string;
+      severity: AnnotationSeverity;
+      baseRevision?: number;
+    },
+    requestId: string
+  ): Promise<Result<{ sessionId: string; attempt: LiveStudentAttempt }>>;
+  updateAnnotation(
+    sessionId: string,
+    studentId: string,
+    annotationId: string,
+    payload: {
+      elementId: string;
+      quote?: string;
+      comment?: string;
+      severity?: AnnotationSeverity;
+      baseRevision?: number;
+    },
+    requestId: string
+  ): Promise<Result<{ sessionId: string; attempt: LiveStudentAttempt }>>;
+  deleteAnnotation(
+    sessionId: string,
+    studentId: string,
+    annotationId: string,
+    payload: {
+      elementId: string;
+      baseRevision?: number;
+    },
+    requestId: string
+  ): Promise<Result<{ sessionId: string; attempt: LiveStudentAttempt }>>;
+  generateAiDraft(
+    sessionId: string,
+    studentId: string,
+    payload: {
+      elementId?: string;
+      elementIds?: string[];
+      baseRevision?: number;
+    },
+    requestId: string
+  ): Promise<
+    Result<{ sessionId: string; attempt: LiveStudentAttempt; generatedElementIds: string[] }>
+  >;
+  reviewAiFinding(
+    sessionId: string,
+    studentId: string,
+    payload: {
+      elementId?: string;
+      action: 'approve' | 'edit' | 'reject' | 'approve_all';
+      findingId?: string;
+      editedComment?: string;
+      baseRevision?: number;
+    },
+    requestId: string
+  ): Promise<Result<{ sessionId: string; attempt: LiveStudentAttempt }>>;
+  previewBatchAi(
+    sessionId: string,
+    sectionId?: string | null
+  ): Promise<Result<BatchAiPreview>>;
+  startBatchAi(
+    sessionId: string,
+    requestId: string,
+    sectionId?: string | null
+  ): Promise<Result<{ batch: BatchAiJob; deduplicated: boolean }>>;
+  listBatches(sessionId: string): Promise<Result<{ batches: BatchAiJob[] }>>;
+  getBatch(batchId: string): Promise<Result<{ batch: BatchAiJob }>>;
+  cancelBatch(batchId: string, requestId: string): Promise<Result<{ batch: BatchAiJob }>>;
+  retryBatch(
+    batchId: string,
+    itemIds: string[] | undefined,
+    requestId: string
+  ): Promise<Result<{ batch: BatchAiJob }>>;
+  acceptHighConfidence(
+    sessionId: string,
+    requestId: string,
+    sectionId?: string | null
+  ): Promise<Result<{ sessionId: string; acceptedCount: number; attempts: LiveStudentAttempt[] }>>;
   viewAs(sessionId: string, studentId: string, requestId: string): Promise<Result<{ ok: boolean }>>;
 }
 

@@ -85,6 +85,11 @@ import * as credentialNoticesRepo from './server/repositories/credentialNoticesR
 import * as coursesRepo from './server/repositories/coursesRepo.ts';
 import * as batchPreGradingRepo from './server/repositories/batchPreGradingRepo.ts';
 import * as batchPreGradingService from './server/batchPreGradingService.ts';
+import * as liveAiGradingService from './server/liveAiGradingService.ts';
+import {
+  extractWrittenLiveAnswerText,
+  isWrittenLiveElement,
+} from './src/shared/liveAiGrading.ts';
 import * as gradingContextMatrixRepo from './server/repositories/gradingContextMatrixRepo.ts';
 import * as gradingContextService from './server/gradingContextService.ts';
 import * as enrollmentsRepo from './server/repositories/enrollmentsRepo.ts';
@@ -4647,6 +4652,687 @@ app.post('/api/live-sessions/:sessionId/grade', requireAuth, requireDosen, async
     next(err);
   }
 });
+
+function parseOptionalBaseRevision(raw: unknown): { ok: true; value?: number } | { ok: false; error: string } {
+  if (raw === undefined || raw === null) return { ok: true, value: undefined };
+  if (typeof raw !== 'number' || !Number.isInteger(raw) || raw < 0) {
+    return { ok: false, error: 'baseRevision must be a non-negative integer.' };
+  }
+  return { ok: true, value: raw };
+}
+
+function sendLiveAttemptMutationResponse(
+  res: express.Response,
+  sessionId: string,
+  result: liveSessionsRepo.LiveAttemptMutationResult
+) {
+  if (!result) return res.status(404).json({ error: 'Attempt not found.' });
+  if ('error' in result) {
+    if (result.error === 'already_released') {
+      return res.status(409).json({
+        code: 'already_released',
+        error: 'Results for this live session have already been released and grading is locked.',
+      });
+    }
+    if (result.error === 'revision_conflict') {
+      return res.status(409).json({
+        code: 'revision_conflict',
+        error: 'This attempt was updated elsewhere. Refresh and try again.',
+        attempt: result.attempt,
+      });
+    }
+    if (result.error === 'not_found') {
+      return res.status(404).json({ error: 'Annotation not found.' });
+    }
+    if (result.error === 'no_draft') {
+      return res.status(404).json({ error: 'No AI draft exists for this live answer.' });
+    }
+    if (result.error === 'finding_not_found') {
+      return res.status(404).json({ error: 'AI finding not found.' });
+    }
+  }
+  return res.json({ sessionId, attempt: result });
+}
+
+// Inline lecturer annotations on written live answers (POST / PATCH / DELETE)
+app.post(
+  '/api/live-sessions/:sessionId/attempts/:studentId/annotations',
+  requireAuth,
+  requireDosen,
+  async (req: AuthedRequest, res, next) => {
+    try {
+      const lecturer = req.authUser!;
+      const sessionId = String(req.params.sessionId);
+      const studentId = String(req.params.studentId);
+      const sess = await liveSessionsRepo.getLiveSessionByIdFormatted(sessionId);
+      if (!sess) return res.status(404).json({ error: 'Live session not found.' });
+
+      const check = await assertLecturerOwnsCourse(lecturer, sess.courseId);
+      if (!check.ok) return res.status(check.status).json({ error: check.error });
+
+      if (sess.resultsReleasedAt) {
+        return res.status(409).json({
+          code: 'already_released',
+          error: 'Results for this live session have already been released and grading is locked.',
+        });
+      }
+
+      if (!isPlainObject(req.body)) {
+        return res.status(400).json({ error: 'Request body must be a JSON object.' });
+      }
+      const { elementId, quote, comment, severity, baseRevision } = req.body as {
+        elementId?: unknown;
+        quote?: unknown;
+        comment?: unknown;
+        severity?: unknown;
+        baseRevision?: unknown;
+      };
+
+      const elCheck = validateStringField(elementId, 'elementId', { required: true, maxLen: 200 });
+      if (!elCheck.ok) return res.status(400).json({ error: elCheck.error });
+
+      const revCheck = parseOptionalBaseRevision(baseRevision);
+      if (!revCheck.ok) return res.status(400).json({ error: revCheck.error });
+
+      const targetElement = sess.elements.find((el) => el.id === elCheck.value);
+      if (!targetElement || !isWrittenLiveElement(targetElement)) {
+        return res.status(400).json({ error: 'Inline annotations are only supported on written live questions.' });
+      }
+
+      const attempt = sess.attempts[studentId];
+      if (!attempt) return res.status(404).json({ error: 'Attempt not found.' });
+
+      const writtenText = extractWrittenLiveAnswerText(
+        targetElement,
+        attempt.answers ?? {},
+        sess.elements
+      );
+      const validated = validateAnnotationInput({
+        quote,
+        comment,
+        severity,
+        requireQuoteAndComment: true,
+        textResponse: writtenText,
+      });
+      if (!validated.ok) return res.status(400).json({ error: validated.error });
+
+      const result = await liveSessionsRepo.addAnnotationToLiveAttempt({
+        sessionId,
+        studentId,
+        elementId: targetElement.id,
+        quote: validated.quote!,
+        comment: validated.comment!,
+        severity: validated.severity ?? 'minor',
+        author: lecturer.name,
+        baseRevision: revCheck.value,
+      });
+      return sendLiveAttemptMutationResponse(res, sessionId, result);
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+app.patch(
+  '/api/live-sessions/:sessionId/attempts/:studentId/annotations/:annotationId',
+  requireAuth,
+  requireDosen,
+  async (req: AuthedRequest, res, next) => {
+    try {
+      const lecturer = req.authUser!;
+      const sessionId = String(req.params.sessionId);
+      const studentId = String(req.params.studentId);
+      const annotationId = String(req.params.annotationId);
+      const sess = await liveSessionsRepo.getLiveSessionByIdFormatted(sessionId);
+      if (!sess) return res.status(404).json({ error: 'Live session not found.' });
+
+      const check = await assertLecturerOwnsCourse(lecturer, sess.courseId);
+      if (!check.ok) return res.status(check.status).json({ error: check.error });
+
+      if (sess.resultsReleasedAt) {
+        return res.status(409).json({
+          code: 'already_released',
+          error: 'Results for this live session have already been released and grading is locked.',
+        });
+      }
+
+      if (!isPlainObject(req.body)) {
+        return res.status(400).json({ error: 'Request body must be a JSON object.' });
+      }
+      const { elementId, quote, comment, severity, baseRevision } = req.body as {
+        elementId?: unknown;
+        quote?: unknown;
+        comment?: unknown;
+        severity?: unknown;
+        baseRevision?: unknown;
+      };
+
+      const elCheck = validateStringField(elementId, 'elementId', { required: true, maxLen: 200 });
+      if (!elCheck.ok) return res.status(400).json({ error: elCheck.error });
+
+      const revCheck = parseOptionalBaseRevision(baseRevision);
+      if (!revCheck.ok) return res.status(400).json({ error: revCheck.error });
+
+      const targetElement = sess.elements.find((el) => el.id === elCheck.value);
+      if (!targetElement || !isWrittenLiveElement(targetElement)) {
+        return res.status(400).json({ error: 'Inline annotations are only supported on written live questions.' });
+      }
+
+      const attempt = sess.attempts[studentId];
+      if (!attempt) return res.status(404).json({ error: 'Attempt not found.' });
+
+      const writtenText = extractWrittenLiveAnswerText(
+        targetElement,
+        attempt.answers ?? {},
+        sess.elements
+      );
+      const validated = validateAnnotationInput({
+        quote,
+        comment,
+        severity,
+        requireQuoteAndComment: false,
+        textResponse: writtenText,
+      });
+      if (!validated.ok) return res.status(400).json({ error: validated.error });
+
+      const result = await liveSessionsRepo.updateAnnotationOnLiveAttempt({
+        sessionId,
+        studentId,
+        elementId: targetElement.id,
+        annotationId,
+        ...(validated.quote !== undefined ? { quote: validated.quote } : {}),
+        ...(validated.comment !== undefined ? { comment: validated.comment } : {}),
+        ...(validated.severity !== undefined ? { severity: validated.severity } : {}),
+        author: lecturer.name,
+        baseRevision: revCheck.value,
+      });
+      return sendLiveAttemptMutationResponse(res, sessionId, result);
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+app.delete(
+  '/api/live-sessions/:sessionId/attempts/:studentId/annotations/:annotationId',
+  requireAuth,
+  requireDosen,
+  async (req: AuthedRequest, res, next) => {
+    try {
+      const lecturer = req.authUser!;
+      const sessionId = String(req.params.sessionId);
+      const studentId = String(req.params.studentId);
+      const annotationId = String(req.params.annotationId);
+      const sess = await liveSessionsRepo.findLiveSessionById(sessionId);
+      if (!sess) return res.status(404).json({ error: 'Live session not found.' });
+
+      const check = await assertLecturerOwnsCourse(lecturer, sess.courseId);
+      if (!check.ok) return res.status(check.status).json({ error: check.error });
+
+      if (sess.resultsReleasedAt) {
+        return res.status(409).json({
+          code: 'already_released',
+          error: 'Results for this live session have already been released and grading is locked.',
+        });
+      }
+
+      const elementIdRaw =
+        typeof req.query.elementId === 'string'
+          ? req.query.elementId
+          : isPlainObject(req.body)
+          ? (req.body as { elementId?: unknown }).elementId
+          : undefined;
+      const elCheck = validateStringField(elementIdRaw, 'elementId', { required: true, maxLen: 200 });
+      if (!elCheck.ok) return res.status(400).json({ error: elCheck.error });
+
+      const baseRevisionRaw =
+        typeof req.query.baseRevision === 'string' && req.query.baseRevision !== ''
+          ? Number(req.query.baseRevision)
+          : isPlainObject(req.body)
+          ? (req.body as { baseRevision?: unknown }).baseRevision
+          : undefined;
+      const revCheck = parseOptionalBaseRevision(baseRevisionRaw);
+      if (!revCheck.ok) return res.status(400).json({ error: revCheck.error });
+
+      const result = await liveSessionsRepo.deleteAnnotationOnLiveAttempt({
+        sessionId,
+        studentId,
+        elementId: elCheck.value!,
+        annotationId,
+        baseRevision: revCheck.value,
+      });
+      return sendLiveAttemptMutationResponse(res, sessionId, result);
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+// Single-element or whole-attempt AI draft generation for written live answers
+app.post(
+  '/api/live-sessions/:sessionId/attempts/:studentId/ai-draft',
+  requireAuth,
+  requireDosen,
+  async (req: AuthedRequest, res, next) => {
+    try {
+      const lecturer = req.authUser!;
+      const sessionId = String(req.params.sessionId);
+      const studentId = String(req.params.studentId);
+      const sess = await liveSessionsRepo.findLiveSessionById(sessionId);
+      if (!sess) return res.status(404).json({ error: 'Live session not found.' });
+
+      const check = await assertLecturerOwnsCourse(lecturer, sess.courseId);
+      if (!check.ok) return res.status(check.status).json({ error: check.error });
+
+      if (sess.resultsReleasedAt) {
+        return res.status(409).json({
+          code: 'already_released',
+          error: 'Results for this live session have already been released and grading is locked.',
+        });
+      }
+
+      const body = isPlainObject(req.body) ? req.body : {};
+      const { elementId, elementIds, baseRevision } = body as {
+        elementId?: unknown;
+        elementIds?: unknown;
+        baseRevision?: unknown;
+      };
+
+      const revCheck = parseOptionalBaseRevision(baseRevision);
+      if (!revCheck.ok) return res.status(400).json({ error: revCheck.error });
+
+      let parsedElementIds: string[] | undefined;
+      if (elementId !== undefined) {
+        const elCheck = validateStringField(elementId, 'elementId', { required: true, maxLen: 200 });
+        if (!elCheck.ok) return res.status(400).json({ error: elCheck.error });
+        parsedElementIds = [elCheck.value!];
+      } else if (elementIds !== undefined) {
+        if (!Array.isArray(elementIds) || elementIds.length > 50) {
+          return res.status(400).json({ error: 'elementIds must be an array of at most 50 element IDs.' });
+        }
+        const ids: string[] = [];
+        for (const item of elementIds) {
+          const checkId = validateStringField(item, 'elementId', { required: true, maxLen: 200 });
+          if (!checkId.ok) return res.status(400).json({ error: checkId.error });
+          ids.push(checkId.value!);
+        }
+        parsedElementIds = ids;
+      }
+
+      const result = await liveAiGradingService.generateLiveAttemptAiDraft({
+        sessionId,
+        courseId: sess.courseId,
+        studentId,
+        elementIds: parsedElementIds,
+        lecturer: { id: lecturer.id, name: lecturer.name },
+        baseRevision: revCheck.value,
+      });
+
+      if ('error' in result) {
+        if (result.error === 'already_released') {
+          return res.status(409).json({
+            code: 'already_released',
+            error: 'Results for this live session have already been released and grading is locked.',
+          });
+        }
+        if (result.error === 'revision_conflict') {
+          return res.status(409).json({
+            code: 'revision_conflict',
+            error: 'This attempt was updated elsewhere. Refresh and try again.',
+            attempt: result.attempt,
+          });
+        }
+        if (result.error === 'not_found') {
+          return res.status(404).json({ error: 'Attempt not found.' });
+        }
+        if (result.error === 'invalid_element') {
+          return res.status(400).json({ error: 'AI suggestions only apply to written live questions.' });
+        }
+        return res.status(400).json({ error: 'No written answer text found to evaluate.' });
+      }
+
+      res.json({
+        sessionId,
+        attempt: result.attempt,
+        generatedElementIds: result.generatedElementIds,
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+// Approve / edit / reject an AI finding on a live attempt (approve & edit promote into lecturer annotations)
+app.patch(
+  '/api/live-sessions/:sessionId/attempts/:studentId/ai-draft/review',
+  requireAuth,
+  requireDosen,
+  async (req: AuthedRequest, res, next) => {
+    try {
+      const lecturer = req.authUser!;
+      const sessionId = String(req.params.sessionId);
+      const studentId = String(req.params.studentId);
+      const sess = await liveSessionsRepo.findLiveSessionById(sessionId);
+      if (!sess) return res.status(404).json({ error: 'Live session not found.' });
+
+      const check = await assertLecturerOwnsCourse(lecturer, sess.courseId);
+      if (!check.ok) return res.status(check.status).json({ error: check.error });
+
+      if (sess.resultsReleasedAt) {
+        return res.status(409).json({
+          code: 'already_released',
+          error: 'Results for this live session have already been released and grading is locked.',
+        });
+      }
+
+      if (!isPlainObject(req.body)) {
+        return res.status(400).json({ error: 'Request body must be a JSON object.' });
+      }
+      const { elementId, action, findingId, editedComment, baseRevision } = req.body as {
+        elementId?: unknown;
+        action?: unknown;
+        findingId?: unknown;
+        editedComment?: unknown;
+        baseRevision?: unknown;
+      };
+
+      if (
+        action !== 'approve' &&
+        action !== 'edit' &&
+        action !== 'reject' &&
+        action !== 'approve_all'
+      ) {
+        return res.status(400).json({ error: 'Valid review action is required.' });
+      }
+
+      const elCheck = validateStringField(elementId, 'elementId', {
+        required: action !== 'approve_all',
+        minLen: action !== 'approve_all' ? 1 : 0,
+        maxLen: 200,
+      });
+      if (!elCheck.ok) return res.status(400).json({ error: elCheck.error });
+
+      const findingIdCheck = validateStringField(findingId, 'findingId', {
+        required: action !== 'approve_all',
+        minLen: action !== 'approve_all' ? 1 : 0,
+        maxLen: 100,
+      });
+      if (!findingIdCheck.ok) return res.status(400).json({ error: findingIdCheck.error });
+
+      const editedCommentCheck = validateStringField(editedComment, 'editedComment', {
+        required: action === 'edit',
+        minLen: action === 'edit' ? 1 : 0,
+        maxLen: 2000,
+      });
+      if (!editedCommentCheck.ok) return res.status(400).json({ error: editedCommentCheck.error });
+
+      const revCheck = parseOptionalBaseRevision(baseRevision);
+      if (!revCheck.ok) return res.status(400).json({ error: revCheck.error });
+
+      const result = await liveSessionsRepo.reviewAiDraftFindingOnLiveAttempt({
+        sessionId,
+        studentId,
+        elementId: elCheck.value || undefined,
+        action,
+        findingId: findingIdCheck.value || undefined,
+        editedComment: editedCommentCheck.value || undefined,
+        lecturerName: lecturer.name,
+        lecturerId: lecturer.id,
+        baseRevision: revCheck.value,
+      });
+      return sendLiveAttemptMutationResponse(res, sessionId, result);
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+// Session-level bulk AI routes (mirroring assignment batch-pregrade)
+app.get(
+  '/api/live-sessions/:sessionId/batch-ai/preview',
+  requireAuth,
+  requireDosen,
+  async (req: AuthedRequest, res, next) => {
+    try {
+      const lecturer = req.authUser!;
+      const sessionId = String(req.params.sessionId);
+      const sess = await liveSessionsRepo.findLiveSessionById(sessionId);
+      if (!sess) return res.status(404).json({ error: 'Live session not found.' });
+
+      const check = await assertLecturerOwnsCourse(lecturer, sess.courseId);
+      if (!check.ok) return res.status(check.status).json({ error: check.error });
+
+      const sectionId =
+        typeof req.query.sectionId === 'string' && req.query.sectionId.trim()
+          ? req.query.sectionId.trim().slice(0, 120)
+          : null;
+
+      const preview = await liveAiGradingService.previewLiveBatchAi({
+        courseId: sess.courseId,
+        sessionId,
+        actor: { id: lecturer.id, name: lecturer.name, role: lecturer.role },
+        sectionId,
+      });
+      res.json(preview);
+    } catch (err) {
+      const status = (err as { status?: number })?.status;
+      const code = (err as { code?: string })?.code;
+      if (status && status >= 400 && status < 600) {
+        return res.status(status).json({
+          ...(code ? { code } : {}),
+          error: (err as Error).message,
+        });
+      }
+      next(err);
+    }
+  }
+);
+
+app.post(
+  '/api/live-sessions/:sessionId/batch-ai',
+  requireAuth,
+  requireDosen,
+  async (req: AuthedRequest, res, next) => {
+    try {
+      const lecturer = req.authUser!;
+      const sessionId = String(req.params.sessionId);
+      const sess = await liveSessionsRepo.findLiveSessionById(sessionId);
+      if (!sess) return res.status(404).json({ error: 'Live session not found.' });
+
+      const check = await assertLecturerOwnsCourse(lecturer, sess.courseId);
+      if (!check.ok) return res.status(check.status).json({ error: check.error });
+
+      const body = isPlainObject(req.body) ? req.body : {};
+      const idempotencyKey =
+        typeof (body as { idempotencyKey?: unknown }).idempotencyKey === 'string'
+          ? (body as { idempotencyKey: string }).idempotencyKey.trim().slice(0, 120)
+          : undefined;
+      const sectionId =
+        typeof (body as { sectionId?: unknown }).sectionId === 'string' &&
+        (body as { sectionId: string }).sectionId.trim()
+          ? (body as { sectionId: string }).sectionId.trim().slice(0, 120)
+          : null;
+
+      const started = await liveAiGradingService.startLiveBatchAi({
+        courseId: sess.courseId,
+        sessionId,
+        actor: { id: lecturer.id, name: lecturer.name, role: lecturer.role },
+        idempotencyKey,
+        sectionId,
+      });
+      res.json(started);
+    } catch (err) {
+      const status = (err as { status?: number })?.status;
+      const code = (err as { code?: string })?.code;
+      if (status && status >= 400 && status < 600) {
+        return res.status(status).json({
+          ...(code ? { code } : {}),
+          error: (err as Error).message,
+        });
+      }
+      next(err);
+    }
+  }
+);
+
+app.get(
+  '/api/live-sessions/:sessionId/batch-ai/batches',
+  requireAuth,
+  requireDosen,
+  async (req: AuthedRequest, res, next) => {
+    try {
+      const lecturer = req.authUser!;
+      const sessionId = String(req.params.sessionId);
+      const sess = await liveSessionsRepo.findLiveSessionById(sessionId);
+      if (!sess) return res.status(404).json({ error: 'Live session not found.' });
+
+      const check = await assertLecturerOwnsCourse(lecturer, sess.courseId);
+      if (!check.ok) return res.status(check.status).json({ error: check.error });
+
+      const batches = await liveAiGradingService.listLiveBatchesForSession(sess.courseId, sessionId);
+      res.json({ batches });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+app.get(
+  '/api/live-sessions/batch-ai/batches/:batchId',
+  requireAuth,
+  requireDosen,
+  async (req: AuthedRequest, res, next) => {
+    try {
+      const lecturer = req.authUser!;
+      const batchId = String(req.params.batchId);
+      const batch = await liveAiGradingService.getLiveBatchById(batchId);
+      if (!batch) return res.status(404).json({ error: 'Batch not found.' });
+
+      const check = await assertLecturerOwnsCourse(lecturer, batch.courseId);
+      if (!check.ok) return res.status(check.status).json({ error: check.error });
+
+      res.json({ batch });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+app.post(
+  '/api/live-sessions/batch-ai/batches/:batchId/cancel',
+  requireAuth,
+  requireDosen,
+  async (req: AuthedRequest, res, next) => {
+    try {
+      const lecturer = req.authUser!;
+      const batchId = String(req.params.batchId);
+      const existing = await liveAiGradingService.getLiveBatchById(batchId);
+      if (!existing) return res.status(404).json({ error: 'Batch not found.' });
+
+      const check = await assertLecturerOwnsCourse(lecturer, existing.courseId);
+      if (!check.ok) return res.status(check.status).json({ error: check.error });
+
+      const batch = await liveAiGradingService.cancelLiveBatch({
+        batchId,
+        actor: { id: lecturer.id, name: lecturer.name, role: lecturer.role },
+      });
+      res.json({ batch });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+app.post(
+  '/api/live-sessions/batch-ai/batches/:batchId/retry',
+  requireAuth,
+  requireDosen,
+  async (req: AuthedRequest, res, next) => {
+    try {
+      const lecturer = req.authUser!;
+      const batchId = String(req.params.batchId);
+      const existing = await liveAiGradingService.getLiveBatchById(batchId);
+      if (!existing) return res.status(404).json({ error: 'Batch not found.' });
+
+      const check = await assertLecturerOwnsCourse(lecturer, existing.courseId);
+      if (!check.ok) return res.status(check.status).json({ error: check.error });
+
+      const body = isPlainObject(req.body) ? req.body : {};
+      const rawIds = (body as { itemIds?: unknown }).itemIds;
+      let itemIds: string[] | undefined;
+      if (rawIds !== undefined) {
+        if (!Array.isArray(rawIds) || rawIds.length > 500) {
+          return res.status(400).json({ error: 'itemIds must be an array of at most 500 IDs.' });
+        }
+        itemIds = rawIds.filter((id): id is string => typeof id === 'string' && id.trim().length > 0);
+      }
+
+      const batch = await liveAiGradingService.retryLiveBatchFailedItems({
+        batchId,
+        itemIds,
+        actor: { id: lecturer.id, name: lecturer.name, role: lecturer.role },
+      });
+      res.json({ batch });
+    } catch (err) {
+      const status = (err as { status?: number })?.status;
+      const code = (err as { code?: string })?.code;
+      if (status && status >= 400 && status < 600) {
+        return res.status(status).json({
+          ...(code ? { code } : {}),
+          error: (err as Error).message,
+        });
+      }
+      next(err);
+    }
+  }
+);
+
+app.post(
+  '/api/live-sessions/:sessionId/ai-suggestions/accept-high-confidence',
+  requireAuth,
+  requireDosen,
+  async (req: AuthedRequest, res, next) => {
+    try {
+      const lecturer = req.authUser!;
+      const sessionId = String(req.params.sessionId);
+      const sess = await liveSessionsRepo.findLiveSessionById(sessionId);
+      if (!sess) return res.status(404).json({ error: 'Live session not found.' });
+
+      const check = await assertLecturerOwnsCourse(lecturer, sess.courseId);
+      if (!check.ok) return res.status(check.status).json({ error: check.error });
+
+      const body = isPlainObject(req.body) ? req.body : {};
+      const sectionId =
+        typeof (body as { sectionId?: unknown }).sectionId === 'string' &&
+        (body as { sectionId: string }).sectionId.trim()
+          ? (body as { sectionId: string }).sectionId.trim().slice(0, 120)
+          : null;
+
+      const result = await liveSessionsRepo.acceptHighConfidenceLiveAttempts({
+        sessionId,
+        courseId: sess.courseId,
+        sectionId,
+        actor: { id: lecturer.id, name: lecturer.name, role: lecturer.role },
+      });
+      if ('error' in result) {
+        if (result.error === 'already_released') {
+          return res.status(409).json({
+            code: 'already_released',
+            error: 'Results for this live session have already been released and grading is locked.',
+          });
+        }
+        return res.status(404).json({ error: 'Live session not found.' });
+      }
+      res.json({
+        sessionId,
+        acceptedCount: result.acceptedCount,
+        attempts: result.attempts,
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
 
 // ==========================================
 // 6. ASSIGNMENTS, SUBMISSIONS & GRADES

@@ -1,22 +1,41 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
+  AlertTriangle,
   BookOpen,
   Check,
   ChevronDown,
   ChevronRight,
   Info,
+  Loader2,
+  RefreshCw,
+  Sparkles,
   X,
 } from 'lucide-react';
-import { useT } from '../../i18n';
+import { useT, type TKey } from '../../i18n';
 import type {
   LiveAnswerActivity,
   LiveAnswerCard,
   LiveAnswerCardsResult,
   LiveAnswerValue,
 } from '../../shared/liveAnswerCards';
-import type { LiveAnswerOverride } from '../../types/lms';
+import type {
+  AIDraftEvaluation,
+  AnnotationSeverity,
+  BatchAiConfidenceLevel,
+  BatchAiReviewFlag,
+  LiveAnswerOverride,
+  LiveAttemptAiDraftMap,
+  LiveAttemptAnnotations,
+  TextAnnotation,
+} from '../../types/lms';
+import {
+  buildLiveElementScriptMarks,
+  isUsableLiveElementAiDraft,
+} from '../../shared/liveAiGrading';
+import { countDraftFindings } from '../../shared/gradingRules';
 import { StatusPill } from '../workspace';
+import { MarkedAnswerScript } from './MarkedAnswerScript';
 
 function formatValueInline(value: LiveAnswerValue | null): string {
   if (value === null) return '';
@@ -109,11 +128,76 @@ const OverrideButtons: React.FC<OverrideButtonsProps> = ({
   );
 };
 
-interface ManualAnswerCardProps {
-  card: LiveAnswerCard;
+const CONFIDENCE_LABEL_KEY: Record<BatchAiConfidenceLevel, TKey> = {
+  high: 'batchPreGrade.confidence.high',
+  medium: 'batchPreGrade.confidence.medium',
+  low: 'batchPreGrade.confidence.low',
+};
+
+const FLAG_LABEL_KEY: Record<BatchAiReviewFlag, TKey> = {
+  short_answer: 'batchPreGrade.flag.short_answer',
+  off_topic: 'batchPreGrade.flag.off_topic',
+  prompt_injection: 'batchPreGrade.flag.prompt_injection',
+  low_confidence: 'batchPreGrade.flag.low_confidence',
+};
+
+function valueToPlainText(value: LiveAnswerValue | null): string {
+  if (value === null) return '';
+  if (typeof value === 'string') return value;
+  return value.filter((v): v is string => Boolean(v && v.trim())).join('\n\n');
 }
 
-const ManualAnswerCard: React.FC<ManualAnswerCardProps> = ({ card }) => {
+interface ManualAnswerCardProps {
+  card: LiveAnswerCard;
+  readOnly: boolean;
+  annotations?: TextAnnotation[];
+  aiDraft?: AIDraftEvaluation;
+  activeMarkId: string | null;
+  onSelectMark?: (markId: string | null) => void;
+  onAddAnnotation?: (
+    elementId: string,
+    quote: string,
+    comment: string,
+    severity: AnnotationSeverity
+  ) => Promise<void>;
+  onUpdateAnnotation?: (
+    elementId: string,
+    annotationId: string,
+    payload: { quote?: string; comment?: string; severity?: AnnotationSeverity }
+  ) => Promise<void>;
+  onDeleteAnnotation?: (elementId: string, annotationId: string) => Promise<void>;
+  onReviewAiFinding?: (
+    elementId: string,
+    payload: {
+      action: 'approve' | 'edit' | 'reject';
+      findingId: string;
+      editedComment?: string;
+    }
+  ) => Promise<void>;
+  onGenerateElementAi?: (elementId: string) => Promise<void>;
+  aiBusy?: boolean;
+  anyAiBusy?: boolean;
+  reviewBusy?: boolean;
+  onFocusFeedback?: () => void;
+}
+
+const ManualAnswerCard: React.FC<ManualAnswerCardProps> = ({
+  card,
+  readOnly,
+  annotations,
+  aiDraft,
+  activeMarkId,
+  onSelectMark,
+  onAddAnnotation,
+  onUpdateAnnotation,
+  onDeleteAnnotation,
+  onReviewAiFinding,
+  onGenerateElementAi,
+  aiBusy = false,
+  anyAiBusy = false,
+  reviewBusy = false,
+  onFocusFeedback,
+}) => {
   const t = useT();
   const [promptExpanded, setPromptExpanded] = useState(false);
   const [rubricOpen, setRubricOpen] = useState(true);
@@ -122,6 +206,27 @@ const ManualAnswerCard: React.FC<ManualAnswerCardProps> = ({ card }) => {
   const prompt = card.prompt && card.prompt !== card.title ? card.prompt : '';
   const isPromptLong = prompt.length > 180;
   const hasGuidance = Boolean(card.modelAnswer || card.rubric);
+  const answerText = useMemo(() => valueToPlainText(card.answer), [card.answer]);
+  const hasAnswerText = answerText.trim().length > 0;
+
+  const usableDraft = isUsableLiveElementAiDraft(aiDraft) ? aiDraft : undefined;
+  const marks = useMemo(
+    () => buildLiveElementScriptMarks(annotations, usableDraft),
+    [annotations, usableDraft]
+  );
+  const findingCounts = useMemo(
+    () => (usableDraft ? countDraftFindings(usableDraft) : null),
+    [usableDraft]
+  );
+
+  const canUseMarkedScript = Boolean(
+    hasAnswerText &&
+      onSelectMark &&
+      onAddAnnotation &&
+      onUpdateAnnotation &&
+      onDeleteAnnotation &&
+      onReviewAiFinding
+  );
 
   return (
     <article className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] overflow-hidden">
@@ -152,7 +257,28 @@ const ManualAnswerCard: React.FC<ManualAnswerCardProps> = ({ card }) => {
               </div>
             )}
           </div>
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+            {!readOnly && hasAnswerText && onGenerateElementAi && (
+              <button
+                type="button"
+                disabled={anyAiBusy}
+                onClick={() => void onGenerateElementAi(card.id)}
+                className="inline-flex items-center gap-1 rounded-lg border border-[var(--brand-action)]/35 bg-[var(--brand-tint)] px-2.5 py-1 text-[11px] font-semibold text-[var(--brand-text)] hover:bg-[var(--brand-tint-soft)] disabled:opacity-45 transition-colors whitespace-nowrap"
+              >
+                {aiBusy ? (
+                  <Loader2 className="w-3 h-3 animate-spin" aria-hidden="true" />
+                ) : usableDraft ? (
+                  <RefreshCw className="w-3 h-3" aria-hidden="true" />
+                ) : (
+                  <Sparkles className="w-3 h-3" aria-hidden="true" />
+                )}
+                {aiBusy
+                  ? t('aiReview.busy')
+                  : usableDraft
+                  ? t('liveGrading.ai.redoQuestion')
+                  : t('liveGrading.ai.runQuestion')}
+              </button>
+            )}
             <StatusPill tone={card.answer === null ? 'neutral' : 'warning'}>
               {card.answer === null
                 ? t('gradingStudio.live.unanswered')
@@ -166,11 +292,78 @@ const ManualAnswerCard: React.FC<ManualAnswerCardProps> = ({ card }) => {
           </div>
         </header>
 
-        <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3.5 py-2.5">
-          {card.answer !== null ? (
-            <ResponseBlock value={card.answer} />
+        {/* Compact AI draft metadata bar for this written question */}
+        {usableDraft && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-2)]/65 px-3 py-1.5 text-[11px]">
+            <div className="flex flex-wrap items-center gap-2 min-w-0">
+              <span className="inline-flex items-center gap-1 font-semibold text-[var(--brand-text)]">
+                <Sparkles className="w-3 h-3 shrink-0" aria-hidden="true" />
+                {t('liveGrading.ai.heading')}
+              </span>
+              {usableDraft.confidenceLevel && (
+                <span className="text-[var(--text-ink-2)]">
+                  · {t(CONFIDENCE_LABEL_KEY[usableDraft.confidenceLevel])}
+                </span>
+              )}
+              {typeof usableDraft.suggestedScore === 'number' && (
+                <span className="font-mono font-semibold tabular-nums text-[var(--text-ink)]">
+                  · {usableDraft.suggestedScore}
+                  {card.possible > 0 ? `/${card.possible}` : ''}
+                </span>
+              )}
+              {findingCounts && findingCounts.pending > 0 && (
+                <span className="text-[var(--semantic-warning)] font-medium tabular-nums">
+                  · {t('liveGrading.ai.pendingCountShort', { count: findingCounts.pending })}
+                </span>
+              )}
+            </div>
+            {usableDraft.flags && usableDraft.flags.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1">
+                {usableDraft.flags.map((flag) => (
+                  <span
+                    key={flag}
+                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[var(--semantic-warning-tint)] text-[var(--semantic-warning)] font-medium text-[10px]"
+                  >
+                    <AlertTriangle className="w-2.5 h-2.5 shrink-0" aria-hidden="true" />
+                    {t(FLAG_LABEL_KEY[flag])}
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] overflow-hidden">
+          {hasAnswerText ? (
+            canUseMarkedScript ? (
+              <MarkedAnswerScript
+                embedded
+                readOnly={readOnly}
+                text={answerText}
+                marks={marks}
+                activeMarkId={activeMarkId}
+                onSelectMark={onSelectMark!}
+                onAddAnnotation={(quote, comment, severity) =>
+                  onAddAnnotation!(card.id, quote, comment, severity)
+                }
+                onUpdateAnnotation={(annotationId, payload) =>
+                  onUpdateAnnotation!(card.id, annotationId, payload)
+                }
+                onDeleteAnnotation={(annotationId) =>
+                  onDeleteAnnotation!(card.id, annotationId)
+                }
+                onReviewAiFinding={(payload) => onReviewAiFinding!(card.id, payload)}
+                onFocusFeedback={onFocusFeedback}
+                reviewBusy={reviewBusy}
+                label={title}
+              />
+            ) : (
+              <div className="px-3.5 py-2.5">
+                <ResponseBlock value={card.answer!} />
+              </div>
+            )
           ) : (
-            <p className="text-xs italic text-[var(--text-ink-3)]">
+            <p className="px-3.5 py-2.5 text-xs italic text-[var(--text-ink-3)]">
               {t('liveGrading.emptyAnswer')}
             </p>
           )}
@@ -444,6 +637,34 @@ export interface LiveGradingAnswersProps {
   cardsResult: LiveAnswerCardsResult;
   readOnly: boolean;
   onToggleOverride: (elementId: string, next: LiveAnswerOverride | null) => void;
+  annotations?: LiveAttemptAnnotations;
+  aiDraft?: LiveAttemptAiDraftMap;
+  activeMarkId?: string | null;
+  onSelectMark?: (markId: string | null) => void;
+  onAddAnnotation?: (
+    elementId: string,
+    quote: string,
+    comment: string,
+    severity: AnnotationSeverity
+  ) => Promise<void>;
+  onUpdateAnnotation?: (
+    elementId: string,
+    annotationId: string,
+    payload: { quote?: string; comment?: string; severity?: AnnotationSeverity }
+  ) => Promise<void>;
+  onDeleteAnnotation?: (elementId: string, annotationId: string) => Promise<void>;
+  onReviewAiFinding?: (
+    elementId: string,
+    payload: {
+      action: 'approve' | 'edit' | 'reject';
+      findingId: string;
+      editedComment?: string;
+    }
+  ) => Promise<void>;
+  onGenerateElementAi?: (elementId: string) => Promise<void>;
+  aiBusyElementId?: string | null;
+  reviewBusy?: boolean;
+  onFocusFeedback?: () => void;
 }
 
 export const LiveGradingAnswers: React.FC<LiveGradingAnswersProps> = ({
@@ -451,6 +672,18 @@ export const LiveGradingAnswers: React.FC<LiveGradingAnswersProps> = ({
   cardsResult,
   readOnly,
   onToggleOverride,
+  annotations,
+  aiDraft,
+  activeMarkId = null,
+  onSelectMark,
+  onAddAnnotation,
+  onUpdateAnnotation,
+  onDeleteAnnotation,
+  onReviewAiFinding,
+  onGenerateElementAi,
+  aiBusyElementId = null,
+  reviewBusy = false,
+  onFocusFeedback,
 }) => {
   const t = useT();
   const [detailsOpen, setDetailsOpen] = useState(false);
@@ -579,7 +812,24 @@ export const LiveGradingAnswers: React.FC<LiveGradingAnswersProps> = ({
                 </h4>
               )}
               {activity.manualCards.map((card) => (
-                <ManualAnswerCard key={card.id} card={card} />
+                <ManualAnswerCard
+                  key={card.id}
+                  card={card}
+                  readOnly={readOnly}
+                  annotations={annotations?.[card.id]}
+                  aiDraft={aiDraft?.[card.id]}
+                  activeMarkId={activeMarkId}
+                  onSelectMark={onSelectMark}
+                  onAddAnnotation={onAddAnnotation}
+                  onUpdateAnnotation={onUpdateAnnotation}
+                  onDeleteAnnotation={onDeleteAnnotation}
+                  onReviewAiFinding={onReviewAiFinding}
+                  onGenerateElementAi={onGenerateElementAi}
+                  aiBusy={aiBusyElementId === card.id || aiBusyElementId === '__all__'}
+                  anyAiBusy={Boolean(aiBusyElementId)}
+                  reviewBusy={reviewBusy}
+                  onFocusFeedback={onFocusFeedback}
+                />
               ))}
             </div>
           ))}

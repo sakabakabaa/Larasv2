@@ -8,7 +8,7 @@ import {
   Sparkles,
   X,
 } from 'lucide-react';
-import { api, generateRequestId } from '../../data/api';
+import { api, generateRequestId, type Result } from '../../data/api';
 import { useI18n } from '../../i18n';
 import { useLMS } from '../../context/LMSContext';
 import type { BatchAiJob, BatchAiPreview, BatchAiSkipReason } from '../../types/lms';
@@ -23,6 +23,10 @@ interface BatchPreGradeModalProps {
   sectionId?: string | null;
   /** Text for the class this run covers. Shown only when set. */
   scopeLabel?: string | null;
+  /** Optional override for live class batch AI preview instead of assignment batch pre-grade. */
+  previewFn?: () => Promise<Result<BatchAiPreview>>;
+  /** Optional override for live class batch AI start instead of assignment batch pre-grade. */
+  startFn?: (requestId: string) => Promise<Result<{ batch: BatchAiJob; deduplicated: boolean }>>;
   onClose: () => void;
   onStarted: (batch: BatchAiJob, deduplicated: boolean) => void;
 }
@@ -57,6 +61,8 @@ export const BatchPreGradeModal: React.FC<BatchPreGradeModalProps> = ({
   assignmentTitle,
   sectionId = null,
   scopeLabel = null,
+  previewFn,
+  startFn,
   onClose,
   onStarted,
 }) => {
@@ -73,11 +79,13 @@ export const BatchPreGradeModal: React.FC<BatchPreGradeModalProps> = ({
   const loadPreview = async () => {
     setLoading(true);
     setError(null);
-    const res = await api.batchPreGrade.preview(courseId, assignmentId, sectionId);
+    const res = previewFn
+      ? await previewFn()
+      : await api.batchPreGrade.preview(courseId, assignmentId, sectionId);
     setLoading(false);
     if (res.ok) {
       setPreview(res.data);
-      if (res.data.matrixApproved === false && res.data.matrixStatus === 'draft') {
+      if (!previewFn && res.data.matrixApproved === false && res.data.matrixStatus === 'draft') {
         setProposingMatrix(true);
         const propRes = await api.gradingContextMatrix.propose(courseId, assignmentId);
         setProposingMatrix(false);
@@ -119,12 +127,10 @@ export const BatchPreGradeModal: React.FC<BatchPreGradeModalProps> = ({
     if (!preview || starting) return;
     setStarting(true);
     setError(null);
-    const res = await api.batchPreGrade.start(
-      courseId,
-      assignmentId,
-      generateRequestId(),
-      sectionId
-    );
+    const reqId = generateRequestId();
+    const res = startFn
+      ? await startFn(reqId)
+      : await api.batchPreGrade.start(courseId, assignmentId, reqId, sectionId);
     setStarting(false);
     if (!res.ok) {
       setError(res.error.message || t('batchPreGrade.slowOrFailedHint'));

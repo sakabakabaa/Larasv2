@@ -37,6 +37,7 @@ import {
   LessonType,
   LiveAnswerOverrides,
   LiveClassSession,
+  LiveStudentAttempt,
   PersonalCalendarEvent,
   QAPost,
   QAReply,
@@ -484,6 +485,55 @@ interface LMSContextValue {
     answerOverrides?: LiveAnswerOverrides | null,
     baseRevision?: number
   ) => Promise<boolean>;
+  addLiveAttemptAnnotation: (
+    sessionId: string,
+    studentId: string,
+    payload: {
+      elementId: string;
+      quote: string;
+      comment: string;
+      severity: AnnotationSeverity;
+      baseRevision?: number;
+    }
+  ) => Promise<LiveStudentAttempt | null>;
+  updateLiveAttemptAnnotation: (
+    sessionId: string,
+    studentId: string,
+    annotationId: string,
+    payload: {
+      elementId: string;
+      quote?: string;
+      comment?: string;
+      severity?: AnnotationSeverity;
+      baseRevision?: number;
+    }
+  ) => Promise<LiveStudentAttempt | null>;
+  deleteLiveAttemptAnnotation: (
+    sessionId: string,
+    studentId: string,
+    annotationId: string,
+    payload: { elementId: string; baseRevision?: number }
+  ) => Promise<LiveStudentAttempt | null>;
+  generateLiveAttemptAiDraft: (
+    sessionId: string,
+    studentId: string,
+    elementId?: string
+  ) => Promise<LiveStudentAttempt | null>;
+  reviewLiveAttemptAiFinding: (
+    sessionId: string,
+    studentId: string,
+    payload: {
+      elementId: string;
+      action: 'approve' | 'edit' | 'reject' | 'approve_all';
+      findingId?: string;
+      editedComment?: string;
+      baseRevision?: number;
+    }
+  ) => Promise<LiveStudentAttempt | null>;
+  acceptHighConfidenceLiveAttempts: (
+    sessionId: string,
+    sectionId?: string | null
+  ) => Promise<{ acceptedCount: number } | null>;
 
   // Lessons, Assignments, Grading & Release actions
   toggleLessonComplete: (lessonId: string) => Promise<void>;
@@ -3588,6 +3638,188 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [pushToast, t]
   );
 
+  const applyLiveSessionAttempt = useCallback((sessionId: string, attempt: LiveStudentAttempt) => {
+    setLiveSessions((prev) =>
+      prev.map((sess) =>
+        sess.id === sessionId
+          ? {
+              ...sess,
+              attempts: { ...sess.attempts, [attempt.studentId]: attempt },
+            }
+          : sess
+      )
+    );
+  }, []);
+
+  const addLiveAttemptAnnotation = useCallback(
+    async (
+      sessionId: string,
+      studentId: string,
+      payload: {
+        elementId: string;
+        quote: string;
+        comment: string;
+        severity: AnnotationSeverity;
+        baseRevision?: number;
+      }
+    ) => {
+      try {
+        const data = unwrapResult(
+          await api.liveClass.addAnnotation(sessionId, studentId, payload, generateRequestId())
+        );
+        applyLiveSessionAttempt(sessionId, data.attempt);
+        return data.attempt;
+      } catch (err) {
+        pushToast(formatApiErrorForToast(err, t('lms.toast.annotationAddFailed')), 'error');
+        return null;
+      }
+    },
+    [applyLiveSessionAttempt, pushToast, t]
+  );
+
+  const updateLiveAttemptAnnotation = useCallback(
+    async (
+      sessionId: string,
+      studentId: string,
+      annotationId: string,
+      payload: {
+        elementId: string;
+        quote?: string;
+        comment?: string;
+        severity?: AnnotationSeverity;
+        baseRevision?: number;
+      }
+    ) => {
+      try {
+        const data = unwrapResult(
+          await api.liveClass.updateAnnotation(
+            sessionId,
+            studentId,
+            annotationId,
+            payload,
+            generateRequestId()
+          )
+        );
+        applyLiveSessionAttempt(sessionId, data.attempt);
+        return data.attempt;
+      } catch (err) {
+        pushToast(formatApiErrorForToast(err, t('lms.toast.annotationUpdateFailed')), 'error');
+        return null;
+      }
+    },
+    [applyLiveSessionAttempt, pushToast, t]
+  );
+
+  const deleteLiveAttemptAnnotation = useCallback(
+    async (
+      sessionId: string,
+      studentId: string,
+      annotationId: string,
+      payload: { elementId: string; baseRevision?: number }
+    ) => {
+      try {
+        const data = unwrapResult(
+          await api.liveClass.deleteAnnotation(
+            sessionId,
+            studentId,
+            annotationId,
+            payload,
+            generateRequestId()
+          )
+        );
+        applyLiveSessionAttempt(sessionId, data.attempt);
+        return data.attempt;
+      } catch (err) {
+        pushToast(formatApiErrorForToast(err, t('lms.toast.annotationDeleteFailed')), 'error');
+        return null;
+      }
+    },
+    [applyLiveSessionAttempt, pushToast, t]
+  );
+
+  const generateLiveAttemptAiDraft = useCallback(
+    async (sessionId: string, studentId: string, elementId?: string) => {
+      try {
+        const data = unwrapResult(
+          await api.liveClass.generateAiDraft(
+            sessionId,
+            studentId,
+            elementId ? { elementId } : {},
+            generateRequestId()
+          )
+        );
+        applyLiveSessionAttempt(sessionId, data.attempt);
+        pushToast(t('liveGrading.ai.toastGenerated'), 'success');
+        return data.attempt;
+      } catch (err) {
+        pushToast(formatApiErrorForToast(err, t('liveGrading.ai.toastGenerateFailed')), 'error');
+        return null;
+      }
+    },
+    [applyLiveSessionAttempt, pushToast, t]
+  );
+
+  const reviewLiveAttemptAiFinding = useCallback(
+    async (
+      sessionId: string,
+      studentId: string,
+      payload: {
+        elementId: string;
+        action: 'approve' | 'edit' | 'reject' | 'approve_all';
+        findingId?: string;
+        editedComment?: string;
+        baseRevision?: number;
+      }
+    ) => {
+      try {
+        const data = unwrapResult(
+          await api.liveClass.reviewAiFinding(sessionId, studentId, payload, generateRequestId())
+        );
+        applyLiveSessionAttempt(sessionId, data.attempt);
+        return data.attempt;
+      } catch (err) {
+        pushToast(formatApiErrorForToast(err, t('lms.toast.aiReviewSaveFailed')), 'error');
+        return null;
+      }
+    },
+    [applyLiveSessionAttempt, pushToast, t]
+  );
+
+  const acceptHighConfidenceLiveAttempts = useCallback(
+    async (sessionId: string, sectionId?: string | null) => {
+      try {
+        const data = unwrapResult(
+          await api.liveClass.acceptHighConfidence(
+            sessionId,
+            generateRequestId(),
+            sectionId ?? null
+          )
+        );
+        if (data.attempts.length > 0) {
+          setLiveSessions((prev) =>
+            prev.map((sess) => {
+              if (sess.id !== sessionId) return sess;
+              const nextAttempts = { ...sess.attempts };
+              for (const att of data.attempts) {
+                nextAttempts[att.studentId] = att;
+              }
+              return { ...sess, attempts: nextAttempts };
+            })
+          );
+        }
+        pushToast(
+          t('liveGrading.bulkAi.toastAccepted', { count: data.acceptedCount }),
+          'success'
+        );
+        return { acceptedCount: data.acceptedCount };
+      } catch (err) {
+        pushToast(formatApiErrorForToast(err, t('liveGrading.bulkAi.toastAcceptFailed')), 'error');
+        return null;
+      }
+    },
+    [pushToast, t]
+  );
+
   // ==========================================
   // LESSONS & ASSIGNMENTS MUTATIONS
   // ==========================================
@@ -5255,6 +5487,12 @@ export const LMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     saveLiveAnswer,
     submitLiveSession,
     gradeLiveAttempt,
+    addLiveAttemptAnnotation,
+    updateLiveAttemptAnnotation,
+    deleteLiveAttemptAnnotation,
+    generateLiveAttemptAiDraft,
+    reviewLiveAttemptAiFinding,
+    acceptHighConfidenceLiveAttempts,
     toggleLessonComplete,
     addLesson,
     updateLessonElements,

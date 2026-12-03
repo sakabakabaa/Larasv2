@@ -9,34 +9,78 @@ import {
   liveAttempts,
   liveSessions,
 } from '../db/schema.ts';
+import crypto from 'node:crypto';
 import type {
   ActivityElement,
   ActivityMeta,
   ActivityVersion,
+  AIDraftEvaluation,
+  AIDraftFinding,
+  AnnotationSeverity,
   LiveAnswerOverrides,
+  LiveAttemptAiDraftMap,
+  LiveAttemptAnnotations,
   LiveClassSession,
   LiveStudentAttempt,
+  TextAnnotation,
 } from '../../src/types/lms.ts';
 import { scoreLiveAnswers } from '../../src/shared/liveScoring.ts';
 import { sanitizeActivityElementForStudent } from '../../src/shared/interactiveAssignment.ts';
+import {
+  buildLiveAttemptAiSummaryFeedback,
+  computeLiveCombinedSuggestedScore,
+  isWrittenLiveElement,
+  summarizeLiveAttemptAi,
+} from '../../src/shared/liveAiGrading.ts';
+import { mergeAiFeedback } from '../../src/shared/markedScript.ts';
 import { liveAnswerIssue } from '../../src/utils/answerCompleteness.ts';
 import { parseLiveStart } from '../liveClassTime.ts';
 import { appendAudit } from './auditRepo.ts';
+import { resolveSectionStudentScope } from './courseSectionsRepo.ts';
 
 export { sanitizeActivityElementForStudent };
+
+function sanitizeAnnotationsForStudent(
+  raw: LiveAttemptAnnotations | undefined | null
+): LiveAttemptAnnotations | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const out: LiveAttemptAnnotations = {};
+  for (const [elId, list] of Object.entries(raw)) {
+    if (!Array.isArray(list) || list.length === 0) continue;
+    const clean = list
+      .filter((ann) => ann && typeof ann === 'object' && typeof ann.comment === 'string')
+      .map((ann): TextAnnotation => {
+        const { sourceFindingId: _internal, ...visible } = ann;
+        return visible;
+      });
+    if (clean.length > 0) {
+      out[elId] = clean;
+    }
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
 
 export function sanitizeLiveAttemptForStudent(
   attempt: LiveStudentAttempt,
   released: boolean
 ): LiveStudentAttempt {
-  if (released) return attempt;
+  // aiDraft is strictly lecturer/admin only and MUST NEVER be serialized to students.
+  const { aiDraft: _aiDraft, ...withoutAi } = attempt;
+  if (released) {
+    const cleanAnnotations = sanitizeAnnotationsForStudent(withoutAi.annotations);
+    return {
+      ...withoutAi,
+      annotations: cleanAnnotations,
+    };
+  }
   const {
     score: _score,
     feedback: _feedback,
     gradedAt: _gradedAt,
     answerOverrides: _answerOverrides,
+    annotations: _annotations,
     ...rest
-  } = attempt;
+  } = withoutAi;
   return rest;
 }
 
@@ -758,6 +802,20 @@ function mapAttempt(row: typeof liveAttempts.$inferSelect): LiveStudentAttempt {
     typeof rawOverrides === 'object' &&
     !Array.isArray(rawOverrides) &&
     Object.keys(rawOverrides).length > 0;
+  const rawAnnotations = row.annotations as LiveAttemptAnnotations | null | undefined;
+  const hasAnnotations =
+    rawAnnotations !== null &&
+    rawAnnotations !== undefined &&
+    typeof rawAnnotations === 'object' &&
+    !Array.isArray(rawAnnotations) &&
+    Object.keys(rawAnnotations).length > 0;
+  const rawAiDraft = row.aiDraft as LiveAttemptAiDraftMap | null | undefined;
+  const hasAiDraft =
+    rawAiDraft !== null &&
+    rawAiDraft !== undefined &&
+    typeof rawAiDraft === 'object' &&
+    !Array.isArray(rawAiDraft) &&
+    Object.keys(rawAiDraft).length > 0;
   return {
     studentId: row.studentId,
     checkedInAt: row.checkedInAt,
@@ -765,6 +823,8 @@ function mapAttempt(row: typeof liveAttempts.$inferSelect): LiveStudentAttempt {
     lastSavedAt: row.lastSavedAt,
     answers: (row.answers as Record<string, unknown>) ?? {},
     ...(hasOverrides ? { answerOverrides: rawOverrides as LiveAnswerOverrides } : {}),
+    ...(hasAnnotations ? { annotations: rawAnnotations } : {}),
+    ...(hasAiDraft ? { aiDraft: rawAiDraft } : {}),
     feedback: row.feedback ?? undefined,
     score: row.score ?? undefined,
     gradedAt: row.gradedAt ? row.gradedAt.toISOString() : undefined,
@@ -976,3 +1036,618 @@ export async function releaseLiveSessionResultsRecord(
     };
   });
 }
+
+function cloneAnnotationsMap(raw: unknown): LiveAttemptAnnotations {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const out: LiveAttemptAnnotations = {};
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (Array.isArray(v)) {
+      out[k] = v.map((item) => ({ ...(item as TextAnnotation) }));
+    }
+  }
+  return out;
+}
+
+function cloneAiDraftMap(raw: unknown): LiveAttemptAiDraftMap {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const out: LiveAttemptAiDraftMap = {};
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (v && typeof v === 'object' && !Array.isArray(v)) {
+      const draft = v as AIDraftEvaluation;
+      out[k] = {
+        ...draft,
+        findings: Array.isArray(draft.findings)
+          ? draft.findings.map((f) => ({ ...f }))
+          : [],
+      };
+    }
+  }
+  return out;
+}
+
+function pruneEmptyAnnotationsMap(map: LiveAttemptAnnotations): LiveAttemptAnnotations | null {
+  const out: LiveAttemptAnnotations = {};
+  for (const [k, v] of Object.entries(map)) {
+    if (Array.isArray(v) && v.length > 0) out[k] = v;
+  }
+  return Object.keys(out).length > 0 ? out : null;
+}
+
+function upsertPromotedAnnotation(
+  list: TextAnnotation[],
+  finding: AIDraftFinding,
+  lecturerName: string,
+  nowIso: string
+): TextAnnotation[] {
+  const commentText = (
+    finding.status === 'edited' && finding.editedComment ? finding.editedComment : finding.comment
+  ).trim();
+  const nextList = [...list];
+  const existingIdx = nextList.findIndex((ann) => ann.sourceFindingId === finding.id);
+  if (existingIdx >= 0) {
+    nextList[existingIdx] = {
+      ...nextList[existingIdx],
+      quote: finding.quote,
+      comment: commentText,
+      severity: finding.severity ?? nextList[existingIdx].severity ?? 'minor',
+      author: lecturerName,
+      updatedAt: nowIso,
+    };
+    return nextList;
+  }
+  nextList.push({
+    id: `lann-${crypto.randomBytes(6).toString('hex')}`,
+    quote: finding.quote,
+    comment: commentText,
+    severity: finding.severity ?? 'minor',
+    author: lecturerName,
+    createdAt: nowIso,
+    sourceFindingId: finding.id,
+  });
+  return nextList;
+}
+
+export type LiveAttemptMutationResult =
+  | LiveStudentAttempt
+  | null
+  | { error: 'already_released' }
+  | { error: 'revision_conflict'; attempt: LiveStudentAttempt }
+  | { error: 'not_found' }
+  | { error: 'no_draft' }
+  | { error: 'finding_not_found' };
+
+export async function addAnnotationToLiveAttempt(params: {
+  sessionId: string;
+  studentId: string;
+  elementId: string;
+  quote: string;
+  comment: string;
+  severity: AnnotationSeverity;
+  author: string;
+  baseRevision?: number;
+}): Promise<LiveAttemptMutationResult> {
+  const db = getDb();
+  const now = new Date();
+  const nowIso = now.toISOString();
+  return await db.transaction(async (tx) => {
+    const [sess] = await tx
+      .select({ id: liveSessions.id, resultsReleasedAt: liveSessions.resultsReleasedAt })
+      .from(liveSessions)
+      .where(eq(liveSessions.id, params.sessionId))
+      .limit(1);
+    if (!sess) return null;
+    if (sess.resultsReleasedAt) return { error: 'already_released' as const };
+
+    const [existing] = await tx
+      .select()
+      .from(liveAttempts)
+      .where(
+        and(
+          eq(liveAttempts.sessionId, params.sessionId),
+          eq(liveAttempts.studentId, params.studentId)
+        )
+      )
+      .for('update');
+    if (!existing) return null;
+
+    if (params.baseRevision !== undefined && existing.revision !== params.baseRevision) {
+      return { error: 'revision_conflict' as const, attempt: mapAttempt(existing) };
+    }
+
+    const annotationsMap = cloneAnnotationsMap(existing.annotations);
+    const list = annotationsMap[params.elementId] ?? [];
+    list.push({
+      id: `lann-${crypto.randomBytes(6).toString('hex')}`,
+      quote: params.quote,
+      comment: params.comment,
+      severity: params.severity,
+      author: params.author,
+      createdAt: nowIso,
+    });
+    annotationsMap[params.elementId] = list;
+
+    const [updated] = await tx
+      .update(liveAttempts)
+      .set({
+        annotations: pruneEmptyAnnotationsMap(annotationsMap),
+        revision: existing.revision + 1,
+        updatedAt: now,
+      })
+      .where(eq(liveAttempts.id, existing.id))
+      .returning();
+
+    return updated ? mapAttempt(updated) : null;
+  });
+}
+
+export async function updateAnnotationOnLiveAttempt(params: {
+  sessionId: string;
+  studentId: string;
+  elementId: string;
+  annotationId: string;
+  quote?: string;
+  comment?: string;
+  severity?: AnnotationSeverity;
+  author: string;
+  baseRevision?: number;
+}): Promise<LiveAttemptMutationResult> {
+  const db = getDb();
+  const now = new Date();
+  const nowIso = now.toISOString();
+  return await db.transaction(async (tx) => {
+    const [sess] = await tx
+      .select({ id: liveSessions.id, resultsReleasedAt: liveSessions.resultsReleasedAt })
+      .from(liveSessions)
+      .where(eq(liveSessions.id, params.sessionId))
+      .limit(1);
+    if (!sess) return null;
+    if (sess.resultsReleasedAt) return { error: 'already_released' as const };
+
+    const [existing] = await tx
+      .select()
+      .from(liveAttempts)
+      .where(
+        and(
+          eq(liveAttempts.sessionId, params.sessionId),
+          eq(liveAttempts.studentId, params.studentId)
+        )
+      )
+      .for('update');
+    if (!existing) return null;
+
+    if (params.baseRevision !== undefined && existing.revision !== params.baseRevision) {
+      return { error: 'revision_conflict' as const, attempt: mapAttempt(existing) };
+    }
+
+    const annotationsMap = cloneAnnotationsMap(existing.annotations);
+    const list = annotationsMap[params.elementId] ?? [];
+    const idx = list.findIndex((a) => a.id === params.annotationId);
+    if (idx < 0) return { error: 'not_found' as const };
+
+    const target = list[idx];
+    const updatedAnn: TextAnnotation = {
+      ...target,
+      ...(params.quote !== undefined ? { quote: params.quote } : {}),
+      ...(params.comment !== undefined ? { comment: params.comment } : {}),
+      ...(params.severity !== undefined ? { severity: params.severity } : {}),
+      author: params.author,
+      updatedAt: nowIso,
+    };
+    list[idx] = updatedAnn;
+    annotationsMap[params.elementId] = list;
+
+    // Keep linked AI finding comment in sync when editing a promoted lecturer annotation
+    const aiDraftMap = cloneAiDraftMap(existing.aiDraft);
+    let aiDraftChanged = false;
+    if (target.sourceFindingId && aiDraftMap[params.elementId]?.findings) {
+      const findings = aiDraftMap[params.elementId].findings!;
+      const fIdx = findings.findIndex((f) => f.id === target.sourceFindingId);
+      if (fIdx >= 0 && params.comment !== undefined) {
+        findings[fIdx] = {
+          ...findings[fIdx],
+          status: 'edited',
+          editedComment: params.comment,
+          ...(params.severity !== undefined ? { severity: params.severity } : {}),
+        };
+        aiDraftChanged = true;
+      }
+    }
+
+    const [updated] = await tx
+      .update(liveAttempts)
+      .set({
+        annotations: pruneEmptyAnnotationsMap(annotationsMap),
+        ...(aiDraftChanged ? { aiDraft: aiDraftMap } : {}),
+        revision: existing.revision + 1,
+        updatedAt: now,
+      })
+      .where(eq(liveAttempts.id, existing.id))
+      .returning();
+
+    return updated ? mapAttempt(updated) : null;
+  });
+}
+
+export async function deleteAnnotationOnLiveAttempt(params: {
+  sessionId: string;
+  studentId: string;
+  elementId: string;
+  annotationId: string;
+  baseRevision?: number;
+}): Promise<LiveAttemptMutationResult> {
+  const db = getDb();
+  const now = new Date();
+  return await db.transaction(async (tx) => {
+    const [sess] = await tx
+      .select({ id: liveSessions.id, resultsReleasedAt: liveSessions.resultsReleasedAt })
+      .from(liveSessions)
+      .where(eq(liveSessions.id, params.sessionId))
+      .limit(1);
+    if (!sess) return null;
+    if (sess.resultsReleasedAt) return { error: 'already_released' as const };
+
+    const [existing] = await tx
+      .select()
+      .from(liveAttempts)
+      .where(
+        and(
+          eq(liveAttempts.sessionId, params.sessionId),
+          eq(liveAttempts.studentId, params.studentId)
+        )
+      )
+      .for('update');
+    if (!existing) return null;
+
+    if (params.baseRevision !== undefined && existing.revision !== params.baseRevision) {
+      return { error: 'revision_conflict' as const, attempt: mapAttempt(existing) };
+    }
+
+    const annotationsMap = cloneAnnotationsMap(existing.annotations);
+    const list = annotationsMap[params.elementId] ?? [];
+    const target = list.find((a) => a.id === params.annotationId);
+    if (!target) return { error: 'not_found' as const };
+
+    annotationsMap[params.elementId] = list.filter((a) => a.id !== params.annotationId);
+
+    const aiDraftMap = cloneAiDraftMap(existing.aiDraft);
+    let aiDraftChanged = false;
+    if (target.sourceFindingId && aiDraftMap[params.elementId]?.findings) {
+      const findings = aiDraftMap[params.elementId].findings!;
+      const fIdx = findings.findIndex((f) => f.id === target.sourceFindingId);
+      if (fIdx >= 0) {
+        findings[fIdx] = { ...findings[fIdx], status: 'rejected' };
+        aiDraftChanged = true;
+      }
+    }
+
+    const [updated] = await tx
+      .update(liveAttempts)
+      .set({
+        annotations: pruneEmptyAnnotationsMap(annotationsMap),
+        ...(aiDraftChanged ? { aiDraft: aiDraftMap } : {}),
+        revision: existing.revision + 1,
+        updatedAt: now,
+      })
+      .where(eq(liveAttempts.id, existing.id))
+      .returning();
+
+    return updated ? mapAttempt(updated) : null;
+  });
+}
+
+export async function setAiDraftsOnLiveAttempt(params: {
+  sessionId: string;
+  studentId: string;
+  draftsByElement: LiveAttemptAiDraftMap;
+  baseRevision?: number;
+}): Promise<LiveAttemptMutationResult> {
+  const db = getDb();
+  const now = new Date();
+  return await db.transaction(async (tx) => {
+    const [sess] = await tx
+      .select({ id: liveSessions.id, resultsReleasedAt: liveSessions.resultsReleasedAt })
+      .from(liveSessions)
+      .where(eq(liveSessions.id, params.sessionId))
+      .limit(1);
+    if (!sess) return null;
+    if (sess.resultsReleasedAt) return { error: 'already_released' as const };
+
+    const [existing] = await tx
+      .select()
+      .from(liveAttempts)
+      .where(
+        and(
+          eq(liveAttempts.sessionId, params.sessionId),
+          eq(liveAttempts.studentId, params.studentId)
+        )
+      )
+      .for('update');
+    if (!existing) return null;
+
+    if (params.baseRevision !== undefined && existing.revision !== params.baseRevision) {
+      return { error: 'revision_conflict' as const, attempt: mapAttempt(existing) };
+    }
+
+    const aiDraftMap = cloneAiDraftMap(existing.aiDraft);
+    for (const [elementId, draft] of Object.entries(params.draftsByElement)) {
+      aiDraftMap[elementId] = draft;
+    }
+
+    const [updated] = await tx
+      .update(liveAttempts)
+      .set({
+        aiDraft: Object.keys(aiDraftMap).length > 0 ? aiDraftMap : null,
+        revision: existing.revision + 1,
+        updatedAt: now,
+      })
+      .where(eq(liveAttempts.id, existing.id))
+      .returning();
+
+    return updated ? mapAttempt(updated) : null;
+  });
+}
+
+export async function reviewAiDraftFindingOnLiveAttempt(params: {
+  sessionId: string;
+  studentId: string;
+  elementId?: string;
+  action: 'approve' | 'edit' | 'reject' | 'approve_all';
+  findingId?: string;
+  editedComment?: string;
+  lecturerName: string;
+  lecturerId: string;
+  baseRevision?: number;
+}): Promise<LiveAttemptMutationResult> {
+  const db = getDb();
+  const now = new Date();
+  const nowIso = now.toISOString();
+  return await db.transaction(async (tx) => {
+    const [sess] = await tx
+      .select({ id: liveSessions.id, resultsReleasedAt: liveSessions.resultsReleasedAt })
+      .from(liveSessions)
+      .where(eq(liveSessions.id, params.sessionId))
+      .limit(1);
+    if (!sess) return null;
+    if (sess.resultsReleasedAt) return { error: 'already_released' as const };
+
+    const [existing] = await tx
+      .select()
+      .from(liveAttempts)
+      .where(
+        and(
+          eq(liveAttempts.sessionId, params.sessionId),
+          eq(liveAttempts.studentId, params.studentId)
+        )
+      )
+      .for('update');
+    if (!existing) return null;
+
+    if (params.baseRevision !== undefined && existing.revision !== params.baseRevision) {
+      return { error: 'revision_conflict' as const, attempt: mapAttempt(existing) };
+    }
+
+    const aiDraftMap = cloneAiDraftMap(existing.aiDraft);
+    const annotationsMap = cloneAnnotationsMap(existing.annotations);
+
+    if (params.action === 'approve_all') {
+      const targetElementIds = params.elementId
+        ? [params.elementId]
+        : Object.keys(aiDraftMap);
+      let touched = false;
+      for (const elId of targetElementIds) {
+        const draft = aiDraftMap[elId];
+        if (!draft) continue;
+        touched = true;
+        const findings = Array.isArray(draft.findings) ? [...draft.findings] : [];
+        let list = annotationsMap[elId] ?? [];
+        const updatedFindings = findings.map((f) => {
+          if (f.status !== 'pending') return f;
+          const approvedFinding: AIDraftFinding = { ...f, status: 'approved' };
+          list = upsertPromotedAnnotation(list, approvedFinding, params.lecturerName, nowIso);
+          return approvedFinding;
+        });
+        annotationsMap[elId] = list;
+        aiDraftMap[elId] = {
+          ...draft,
+          findings: updatedFindings,
+          approved: true,
+          reviewStatus: 'accepted',
+          reviewedById: params.lecturerId,
+          reviewedAt: nowIso,
+        };
+      }
+      if (!touched) return { error: 'no_draft' as const };
+    } else {
+      if (!params.elementId || !aiDraftMap[params.elementId]) {
+        return { error: 'no_draft' as const };
+      }
+      const draft = aiDraftMap[params.elementId];
+      const findings = Array.isArray(draft.findings) ? [...draft.findings] : [];
+      const idx = findings.findIndex((f) => f.id === params.findingId);
+      if (idx < 0) return { error: 'finding_not_found' as const };
+
+      let list = annotationsMap[params.elementId] ?? [];
+      if (params.action === 'approve') {
+        const nextFinding: AIDraftFinding = { ...findings[idx], status: 'approved' };
+        findings[idx] = nextFinding;
+        list = upsertPromotedAnnotation(list, nextFinding, params.lecturerName, nowIso);
+      } else if (params.action === 'edit') {
+        const nextFinding: AIDraftFinding = {
+          ...findings[idx],
+          status: 'edited',
+          editedComment: (params.editedComment ?? findings[idx].comment).trim(),
+        };
+        findings[idx] = nextFinding;
+        list = upsertPromotedAnnotation(list, nextFinding, params.lecturerName, nowIso);
+      } else if (params.action === 'reject') {
+        findings[idx] = { ...findings[idx], status: 'rejected' };
+        list = list.filter((ann) => ann.sourceFindingId !== findings[idx].id);
+      }
+
+      annotationsMap[params.elementId] = list;
+      const hasPending = findings.some((f) => f.status === 'pending');
+      aiDraftMap[params.elementId] = {
+        ...draft,
+        findings,
+        approved: !hasPending,
+        reviewStatus: hasPending ? 'pending' : 'accepted',
+        reviewedById: params.lecturerId,
+        reviewedAt: nowIso,
+      };
+    }
+
+    const [updated] = await tx
+      .update(liveAttempts)
+      .set({
+        annotations: pruneEmptyAnnotationsMap(annotationsMap),
+        aiDraft: Object.keys(aiDraftMap).length > 0 ? aiDraftMap : null,
+        revision: existing.revision + 1,
+        updatedAt: now,
+      })
+      .where(eq(liveAttempts.id, existing.id))
+      .returning();
+
+    return updated ? mapAttempt(updated) : null;
+  });
+}
+
+export async function acceptHighConfidenceLiveAttempts(params: {
+  sessionId: string;
+  courseId: string;
+  sectionId?: string | null;
+  actor: { id: string; name: string; role?: string };
+}): Promise<
+  | { error: 'already_released' }
+  | { error: 'not_found' }
+  | { acceptedCount: number; attempts: LiveStudentAttempt[] }
+> {
+  const db = getDb();
+  const now = new Date();
+  const nowIso = now.toISOString();
+
+  const [sess] = await db
+    .select()
+    .from(liveSessions)
+    .where(and(eq(liveSessions.id, params.sessionId), eq(liveSessions.courseId, params.courseId)))
+    .limit(1);
+  if (!sess) return { error: 'not_found' as const };
+  if (sess.resultsReleasedAt) return { error: 'already_released' as const };
+
+  const sectionScope = params.sectionId
+    ? await resolveSectionStudentScope(params.courseId, params.sectionId)
+    : null;
+  const scopedStudentIds = sectionScope?.studentIds ?? null;
+
+  const elements = (sess.elements as ActivityElement[]) ?? [];
+  const activities = (sess.activities as ActivityMeta[] | null) ?? undefined;
+  const writtenIds = elements.filter(isWrittenLiveElement).map((el) => el.id);
+
+  return await db.transaction(async (tx) => {
+    const [freshSess] = await tx
+      .select({ id: liveSessions.id, title: liveSessions.title, resultsReleasedAt: liveSessions.resultsReleasedAt })
+      .from(liveSessions)
+      .where(eq(liveSessions.id, params.sessionId))
+      .limit(1);
+    if (!freshSess) return { error: 'not_found' as const };
+    if (freshSess.resultsReleasedAt) return { error: 'already_released' as const };
+
+    const rows = await tx
+      .select()
+      .from(liveAttempts)
+      .where(eq(liveAttempts.sessionId, params.sessionId))
+      .for('update');
+
+    const acceptedAttempts: LiveStudentAttempt[] = [];
+
+    for (const row of rows) {
+      if (scopedStudentIds && !scopedStudentIds.has(row.studentId)) continue;
+      const mapped = mapAttempt(row);
+      const summary = summarizeLiveAttemptAi(mapped, elements);
+      if (!summary.isHighConfidenceQualifying) continue;
+
+      const aiDraftMap = cloneAiDraftMap(row.aiDraft);
+      const annotationsMap = cloneAnnotationsMap(row.annotations);
+
+      for (const elId of writtenIds) {
+        const draft = aiDraftMap[elId];
+        if (!draft) continue;
+        const findings = Array.isArray(draft.findings) ? [...draft.findings] : [];
+        let list = annotationsMap[elId] ?? [];
+        const updatedFindings = findings.map((f) => {
+          if (f.status !== 'pending') return f;
+          const approvedFinding: AIDraftFinding = { ...f, status: 'approved' };
+          list = upsertPromotedAnnotation(list, approvedFinding, params.actor.name, nowIso);
+          return approvedFinding;
+        });
+        annotationsMap[elId] = list;
+        aiDraftMap[elId] = {
+          ...draft,
+          findings: updatedFindings,
+          approved: true,
+          reviewStatus: 'accepted',
+          reviewedById: params.actor.id,
+          reviewedAt: nowIso,
+        };
+      }
+
+      const draftUpdatedAttempt: LiveStudentAttempt = {
+        ...mapped,
+        annotations: pruneEmptyAnnotationsMap(annotationsMap) ?? undefined,
+        aiDraft: aiDraftMap,
+      };
+
+      const scoreHint = computeLiveCombinedSuggestedScore(elements, activities, draftUpdatedAttempt);
+      const autoOnlyScore = scoreLiveAnswers(elements, mapped.answers);
+      const nextScore =
+        scoreHint.combinedScore100 !== null
+          ? scoreHint.combinedScore100
+          : Math.max(0, Math.min(100, Math.round(autoOnlyScore)));
+
+      const aiFeedback = buildLiveAttemptAiSummaryFeedback(elements, draftUpdatedAttempt);
+      const nextFeedback = aiFeedback
+        ? mergeAiFeedback(mapped.feedback ?? '', aiFeedback)
+        : mapped.feedback ?? '';
+
+      const [updated] = await tx
+        .update(liveAttempts)
+        .set({
+          annotations: pruneEmptyAnnotationsMap(annotationsMap),
+          aiDraft: aiDraftMap,
+          score: nextScore,
+          feedback: nextFeedback,
+          gradedAt: now,
+          revision: row.revision + 1,
+          updatedAt: now,
+        })
+        .where(eq(liveAttempts.id, row.id))
+        .returning();
+
+      if (updated) {
+        acceptedAttempts.push(mapAttempt(updated));
+      }
+    }
+
+    if (acceptedAttempts.length > 0) {
+      await appendAudit(
+        {
+          category: 'grades',
+          actorId: params.actor.id,
+          actorName: params.actor.name,
+          actorRole: params.actor.role ?? 'dosen',
+          action: 'Accepted High-Confidence Live AI Suggestions',
+          target: freshSess.title,
+          targetId: params.sessionId,
+          courseId: params.courseId,
+          details: `Accepted ${acceptedAttempts.length} high-confidence live attempt suggestion(s) as unreleased drafts.`,
+        },
+        tx
+      );
+    }
+
+    return {
+      acceptedCount: acceptedAttempts.length,
+      attempts: acceptedAttempts,
+    };
+  });
+}
+

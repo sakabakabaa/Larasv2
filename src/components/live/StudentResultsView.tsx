@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   ArrowRight,
   BookOpen,
@@ -25,9 +25,15 @@ import {
   isAttemptLecturerGraded,
   isOpenEndedElement,
 } from '../../shared/liveClassHelpers';
+import {
+  buildLiveElementScriptMarks,
+  extractWrittenLiveAnswerText,
+  isWrittenLiveElement,
+} from '../../shared/liveAiGrading';
 import { scoreLiveAnswers } from '../../shared/liveScoring';
 import { groupIntoActivities } from '../../shared/activities';
 import { ActivityElementRenderer } from '../ActivityElementRenderer';
+import { MarkedAnswerScript } from '../grading/MarkedAnswerScript';
 import { BackButton } from '../ui/BackButton';
 import { ConfettiCongratulation } from '../notifications/ConfettiCongratulation';
 import { isPerfectScoreAchievement } from '../../shared/notifications';
@@ -68,6 +74,8 @@ export const StudentResultsView: React.FC<StudentResultsViewProps> = ({
   const { t, locale, formatNumber } = useI18n();
   const { authUser, role } = useLMS();
   const localeKey: 'id' | 'en' = locale === 'en' ? 'en' : 'id';
+  const [activeMarkId, setActiveMarkId] = useState<string | null>(null);
+  const noopAsync = async () => {};
 
   const totalPoints = session.elements.reduce((acc, el) => acc + el.points, 0);
   const autoScore = scoreLiveAnswers(session.elements, attempt.answers);
@@ -338,6 +346,20 @@ export const StudentResultsView: React.FC<StudentResultsViewProps> = ({
               const trimmedExplanation = element.explanation?.trim() ?? '';
               const showAutoExplanation =
                 resultsReleased && isAutoItem && trimmedExplanation.length > 0;
+              const lecturerAnnotations =
+                resultsReleased && isWrittenLiveElement(element)
+                  ? attempt.annotations?.[element.id] ?? []
+                  : [];
+              const writtenAnswerText =
+                lecturerAnnotations.length > 0
+                  ? extractWrittenLiveAnswerText(element, attempt.answers, session.elements)
+                  : '';
+              const studentMarks =
+                lecturerAnnotations.length > 0 && writtenAnswerText
+                  ? buildLiveElementScriptMarks(lecturerAnnotations, null, {
+                      lecturerReadOnlyStudent: true,
+                    })
+                  : [];
 
               return (
                 <div key={element.id} id={`result-el-${element.id}`} className="space-y-2">
@@ -392,6 +414,38 @@ export const StudentResultsView: React.FC<StudentResultsViewProps> = ({
                     hideExplanation={showAutoExplanation}
                     activityShowIndonesianSubtitle={showSubtitles}
                   />
+                  {studentMarks.length > 0 && writtenAnswerText && (
+                    <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] overflow-hidden">
+                      <div className="px-4 py-2.5 border-b border-[var(--border-subtle)] bg-[var(--bg-surface-2)]/60 flex flex-wrap items-center justify-between gap-2">
+                        <p className="text-xs font-semibold text-[var(--text-ink)] inline-flex items-center gap-1.5">
+                          <MessageSquare
+                            className="w-3.5 h-3.5 text-[var(--brand-text)] shrink-0"
+                            aria-hidden="true"
+                          />
+                          {t('liveClass.results.lecturerHighlightsTitle', {
+                            count: studentMarks.length,
+                          })}
+                        </p>
+                        <span className="text-[11px] text-[var(--text-ink-3)]">
+                          {t('liveClass.results.lecturerHighlightsHint')}
+                        </span>
+                      </div>
+                      <MarkedAnswerScript
+                        embedded
+                        readOnly
+                        hideSourceLabel
+                        text={writtenAnswerText}
+                        marks={studentMarks}
+                        activeMarkId={activeMarkId}
+                        onSelectMark={setActiveMarkId}
+                        onAddAnnotation={noopAsync}
+                        onUpdateAnnotation={noopAsync}
+                        onDeleteAnnotation={noopAsync}
+                        onReviewAiFinding={noopAsync}
+                        label={element.title}
+                      />
+                    </div>
+                  )}
                   {showAutoExplanation && (
                     <div className="p-3.5 rounded-xl bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] text-xs text-[var(--text-ink-2)] space-y-1 break-words">
                       <p className="font-semibold text-[var(--text-ink)] inline-flex items-center gap-1.5">
