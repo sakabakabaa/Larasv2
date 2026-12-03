@@ -1,5 +1,6 @@
 import type { LiveClassSession, LiveStudentAttempt, StudentProfile, StudentSectionAssignment, WorkspaceCourseSection } from '../types/lms';
 import { filterAndSortParticipants, type AssignmentParticipantRow, type GradingQueueFilter, type GradingQueueSort } from './gradingRules';
+import { liveAttemptNeedsGrading } from './liveClassHelpers';
 import type { LiveAttemptTarget } from './navigation';
 import { filterBySection, sortParticipants, type SectionSelection } from './penilaianSort';
 
@@ -30,7 +31,7 @@ export function liveGradingItemId({ sessionId, studentId }: LiveAttemptTarget): 
 }
 
 export function liveGradingStatus(attempt: LiveStudentAttempt, session: LiveClassSession): LiveGradingStatus {
-  if (attempt.score == null || !Number.isFinite(attempt.score)) return 'needs_grading';
+  if (liveAttemptNeedsGrading(attempt)) return 'needs_grading';
   return session.resultsReleasedAt ? 'published' : 'draft';
 }
 

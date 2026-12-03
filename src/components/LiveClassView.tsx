@@ -51,6 +51,7 @@ import {
 import { useI18n } from '../i18n';
 import { useStudentClasses } from './course/useStudentClasses';
 import { studentsInSection } from '../shared/liveSessionAudience';
+import { liveAttemptStudioRoute } from '../shared/navigation';
 import { isSameRoute, resolvePenilaianReturnRoute } from '../shared/navigationHistory';
 import type { ActivityElement } from '../types/lms';
 
@@ -559,13 +560,9 @@ export const LiveClassView: React.FC<LiveClassViewProps> = ({
           await publishLiveSession(session.id, 'cancelled');
         }}
         onReleaseResults={() => releaseLiveSessionResults(session.id)}
-        onOpenAttemptInStudio={(studentId) => navigate({
-          view: 'tugas',
-          tab: 'perlu_dinilai',
-          courseId: session.courseId,
-          liveAttempt: { sessionId: session.id, studentId },
-          returnTo: liveRoute?.returnTo,
-        })}
+        onOpenAttemptInStudio={(studentId) => navigate(
+          liveAttemptStudioRoute(session.courseId, { sessionId: session.id, studentId }, liveRoute?.returnTo)
+        )}
         onGradeAttempt={(studentId, score, feedback) => {
           gradeLiveAttempt(session.id, studentId, score, feedback);
         }}

@@ -124,7 +124,8 @@ import { ImportGradedJsonModal } from './grading/ImportGradedJsonModal';
 import { Select } from './ui/controls';
 import { buildLiveGradingItems, buildStudioQueue, liveGradingItemId, type StudioQueueItem, type StudioQueueKind } from '../shared/gradingStudioQueue';
 import type { LiveAttemptTarget } from '../shared/navigation';
-import { LiveAttemptAnswersPane, LiveAttemptInspector, LiveAttemptQueueRow, type LiveGradeDraft } from './grading/LiveAttemptGrading';
+import { getLiveGradeDraft, parseLiveGradeScore, type LiveGradeDraft } from '../shared/liveGradeEditor';
+import { LiveAttemptAnswersPane, LiveAttemptInspector, LiveAttemptQueueRow } from './grading/LiveAttemptGrading';
 
 interface GradingQueueViewProps {
   initialCourseId?: string;
@@ -506,13 +507,13 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
       ? queueItems.find((item) => item.kind === 'live_attempt')
       : undefined;
   const isLiveWorkspace = Boolean(selectedLiveId || selectedLive || queueKind === 'live_attempt');
-  const storedLiveScore = selectedLive?.attempt.score?.toString() ?? '';
-  const storedLiveFeedback = selectedLive?.attempt.feedback ?? '';
-  const liveGrade = liveDraft ?? { score: storedLiveScore, feedback: storedLiveFeedback };
+  const storedLiveGrade = getLiveGradeDraft(selectedLive?.attempt);
+  const liveGrade = liveDraft ?? storedLiveGrade;
   const liveMaxPoints = selectedLive ? computeLiveSessionMaxPoints(selectedLive.session.elements) : 0;
-  const liveScoreError = liveGrade.score.trim() && !validateNumericScore(Number(liveGrade.score), liveMaxPoints).ok
+  const liveScore = parseLiveGradeScore(liveGrade.score, liveMaxPoints);
+  const liveScoreError = liveGrade.score.trim() && liveScore === null
     ? t('gradingStudio.live.scoreRange', { max: liveMaxPoints }) : undefined;
-  const isLiveDirty = Boolean(selectedLive && (liveGrade.score !== storedLiveScore || liveGrade.feedback !== storedLiveFeedback));
+  const isLiveDirty = Boolean(selectedLive && (liveGrade.score !== storedLiveGrade.score || liveGrade.feedback !== storedLiveGrade.feedback));
   const selectedCourse = activeAssignment
     ? courses.find((c) => c.id === activeAssignment.courseId) ?? null
     : null;
@@ -1048,19 +1049,19 @@ export const GradingQueueView: React.FC<GradingQueueViewProps> = ({
   const handleSaveLive = useCallback(async (): Promise<boolean> => {
     if (!selectedLive || savingLive || releasingLive || releaseLiveOpen) return false;
     if (!isLiveDirty) return true;
-    if (!liveGrade.score.trim() || liveScoreError) {
+    if (liveScore === null) {
       pushToast(t('gradingStudio.live.scoreRange', { max: liveMaxPoints }), 'error');
       return false;
     }
     setSavingLive(true);
     try {
-      const saved = await gradeLiveAttempt(selectedLive.session.id, selectedLive.attempt.studentId, Number(liveGrade.score), liveGrade.feedback);
+      const saved = await gradeLiveAttempt(selectedLive.session.id, selectedLive.attempt.studentId, liveScore, liveGrade.feedback);
       if (saved) setLiveDraft(null);
       return saved;
     } finally {
       setSavingLive(false);
     }
-  }, [selectedLive, savingLive, releasingLive, releaseLiveOpen, isLiveDirty, liveGrade.score, liveGrade.feedback, liveScoreError, gradeLiveAttempt, liveMaxPoints, pushToast, t]);
+  }, [selectedLive, savingLive, releasingLive, releaseLiveOpen, isLiveDirty, liveScore, liveGrade.feedback, gradeLiveAttempt, liveMaxPoints, pushToast, t]);
 
   const handleSaveSelected = isLiveWorkspace ? handleSaveLive : handleSaveDraft;
 

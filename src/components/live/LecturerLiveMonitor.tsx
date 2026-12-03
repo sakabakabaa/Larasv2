@@ -30,11 +30,13 @@ import {
   formatJakartaClockSeconds,
   formatJakartaDateShort,
   formatJakartaTime24,
+  countLiveAttemptsNeedingGrading,
   liveAttemptNeedsGrading,
   resolveStudentAttendanceStatus,
   type RosterAttendanceBadge,
 } from '../../shared/liveClassHelpers';
 import { groupIntoActivities, isActivityDone } from '../../shared/activities';
+import { getLiveGradeDraft, parseLiveGradeScore } from '../../shared/liveGradeEditor';
 import { api, generateRequestId } from '../../data/api';
 import { downloadTextFile } from '../../utils/formatters';
 import { LiveActivityAnswers } from './LiveActivityAnswers';
@@ -249,13 +251,13 @@ export const LecturerLiveMonitor: React.FC<LecturerLiveMonitorProps> = ({
     (row) => row.badge === 'present' || row.badge === 'late'
   ).length;
   const pendingCount = useMemo(
-    () => Object.values(session.attempts).filter(liveAttemptNeedsGrading).length,
+    () => countLiveAttemptsNeedingGrading(session.attempts),
     [session.attempts]
   );
   const visibleRosterRows = isAttendanceTab || rosterFilter === 'all'
     ? rosterRows
     : rosterRows.filter(({ attempt }) =>
-        rosterFilter === 'pending' ? liveAttemptNeedsGrading(attempt) : attempt?.score != null
+        rosterFilter === 'pending' ? liveAttemptNeedsGrading(attempt) : Number.isFinite(attempt?.score)
       );
 
   const statusPillMeta = (() => {
@@ -423,8 +425,9 @@ export const LecturerLiveMonitor: React.FC<LecturerLiveMonitorProps> = ({
   const updatedTimeFormatted = formatJakartaClockSeconds(lastUpdatedAt).replace(/\./g, ':');
 
   const renderStudentMirror = (student: StudentProfile) => {
-    const score = scoreDraft ?? String(mirrorAttempt?.score ?? Math.round(totalPoints * 0.85));
-    const feedback = feedbackDraft ?? mirrorAttempt?.feedback ?? '';
+    const defaults = getLiveGradeDraft(mirrorAttempt, totalPoints);
+    const score = scoreDraft ?? defaults.score;
+    const feedback = feedbackDraft ?? defaults.feedback;
     return (
       <section className="space-y-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -473,7 +476,8 @@ export const LecturerLiveMonitor: React.FC<LecturerLiveMonitorProps> = ({
             <form
               onSubmit={(e) => {
                 e.preventDefault();
-                onGradeAttempt(student.id, Number(score) || 0, feedback);
+                const parsedScore = parseLiveGradeScore(score.trim() || '0', totalPoints);
+                if (parsedScore !== null) onGradeAttempt(student.id, parsedScore, feedback);
               }}
               className="flex flex-wrap items-center gap-2"
             >

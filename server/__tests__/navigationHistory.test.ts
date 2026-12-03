@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { describeRouteForBack } from '../../src/shared/backLabel.ts';
 import {
+  liveAttemptStudioRoute,
   resolvePathDeepLink,
   resolveRouteRedirect,
   type ActiveRoute,
@@ -82,11 +83,9 @@ test('live class links ignore invalid tabs and reject unsafe return destinations
 
 test('studio links round-trip a live attempt and return to the same Penilaian filters', () => {
   const penilaian: ActiveRoute = { view: 'penilaian', courseId: 'course-1', sectionId: 'section-a', tab: 'nilai', expanded: true };
-  const route = {
-    view: 'tugas', tab: 'perlu_dinilai', courseId: 'course-1',
-    liveAttempt: { sessionId: 'session & 01', studentId: 'student+01' },
-    returnTo: routeToPath(penilaian),
-  } as const;
+  const route = liveAttemptStudioRoute('course-1', { sessionId: 'session & 01', studentId: 'student+01' }, routeToPath(penilaian));
+  assert.equal(route.tab, 'perlu_dinilai');
+  assert.deepEqual(route.liveAttempt, { sessionId: 'session & 01', studentId: 'student+01' });
   assertRoundTrip(route, 'dosen');
   const parsed = parseRoutePath(routeToPath(route), 'dosen');
   assert.deepEqual(parsed?.route, route);

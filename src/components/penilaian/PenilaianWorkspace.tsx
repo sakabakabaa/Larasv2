@@ -29,7 +29,7 @@ import { getApi } from '../../data/api';
 import { getActiveMockMode } from '../../data/api/config';
 import { useI18n, useT, type TKey } from '../../i18n';
 import { formatIsoTimestamp } from '../../utils/formatters';
-import type { ActiveRoute } from '../../shared/navigation';
+import { liveAttemptStudioRoute, type ActiveRoute } from '../../shared/navigation';
 import { routeToPath } from '../../shared/navigationHistory';
 import { LogoLoader } from '../states';
 import {
@@ -1488,7 +1488,7 @@ export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
       const submitted = liveSessionById.get(sessionId)?.attempts[studentId]?.submittedAt;
       const scope = { courseId: activeCourse.id, returnTo: currentPenilaianReturnTo };
       return submitted
-        ? { ...scope, view: 'tugas', tab: 'perlu_dinilai', liveAttempt: { sessionId, studentId } }
+        ? liveAttemptStudioRoute(scope.courseId, { sessionId, studentId }, scope.returnTo)
         : { ...scope, view: 'live_class', tab: 'work', sessionId, studentId };
     },
     [activeCourse, currentPenilaianReturnTo, liveSessionById]

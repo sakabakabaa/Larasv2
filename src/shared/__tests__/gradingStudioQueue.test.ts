@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { Assignment, LiveClassSession, LiveStudentAttempt, StudentProfile, Submission } from '../../types/lms';
 import { buildAssignmentParticipants } from '../gradingRules';
+import { countLiveAttemptsNeedingGrading, liveAttemptNeedsGrading } from '../liveClassHelpers';
+import { getLiveGradeDraft, parseLiveGradeScore } from '../liveGradeEditor';
 import { buildLiveGradingItems, buildStudioQueue, liveGradingItemId, liveGradingStatus, type StudioQueueItem } from '../gradingStudioQueue';
 
 const submittedAt = '2026-12-03T09:00:00.000Z';
@@ -77,6 +79,11 @@ test('live status is driven by score and session release, not manual grading tim
   assert.equal(liveGradingStatus(attempt('ayu', { score: 0 }), pendingLive), 'draft');
   assert.equal(liveGradingStatus(attempt('ayu', { score: 0 }), publishedLive), 'published');
   assert.equal(liveGradingStatus(attempt('budi'), publishedLive), 'needs_grading');
+  const invalid = attempt('ayu', { score: Number.NaN });
+  assert.equal(liveAttemptNeedsGrading(invalid), true);
+  assert.equal(liveGradingStatus(invalid, pendingLive), 'needs_grading');
+  assert.equal(liveAttemptNeedsGrading(attempt('ayu', { submittedAt: undefined })), false);
+  assert.equal(countLiveAttemptsNeedingGrading(pendingLive.attempts), 1);
 });
 
 test('both types share one sorted queue with separate identities for the same student', () => {
@@ -99,4 +106,24 @@ test('status, type, class, search, and AI-only filters apply without dropping el
   assert.deepEqual(filter({ kind: 'live_attempt', search: ' DIALOGUE ', section: 'section-b' }), ['live-1:ayu', 'live-1:budi']);
   assert.deepEqual(filter({ kind: 'submission', search: '102' }), ['asg:budi']);
   assert.deepEqual(filter({ importedIds: new Set(['sub-1']) }), ['asg:ayu']);
+});
+
+test('draft includes work before it is ready to approve, for both assignments and live attempts', () => {
+  const graded = assignments[1];
+  const draftAssignment = { ...graded, submission: { ...graded.submission!, released: false } };
+  const completedDraft = live.find(({ status }) => status === 'draft')!;
+  const runningDraft = { ...completedDraft, id: 'running', session: { ...completedDraft.session, id: 'running', status: 'live' as const } };
+  const filter = (filter: 'draft' | 'ready_to_approve') => buildStudioQueue(
+    [draftAssignment], [runningDraft, completedDraft], { ...options, filter },
+  ).map(identify);
+  assert.deepEqual(filter('draft'), ['running:ayu', 'live-1:ayu', 'asg:budi']);
+  assert.deepEqual(filter('ready_to_approve'), ['live-1:ayu']);
+});
+
+test('live editor shares validation and preserves stored scores; only the monitor suggests 85%', () => {
+  assert.deepEqual(getLiveGradeDraft(attempt('ayu')), { score: '', feedback: '' });
+  assert.deepEqual(getLiveGradeDraft(attempt('ayu'), 50), { score: '43', feedback: '' });
+  assert.deepEqual(getLiveGradeDraft(attempt('ayu', { score: 0, feedback: 'Note' }), 50), { score: '0', feedback: 'Note' });
+  assert.deepEqual([' ', '0', '50', '51', '-1', '2.5', 'NaN'].map((input) => parseLiveGradeScore(input, 50)),
+    [null, 0, 50, null, null, null, null]);
 });

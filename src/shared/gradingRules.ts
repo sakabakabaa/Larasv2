@@ -695,6 +695,13 @@ export function computeSubmissionIsLate(
 // ==========================================
 // G3. WORKSPACE PARTICIPANT FILTERS, SORT & SUMMARY
 // ==========================================
+/** Studio filters by item type (assignments / live attempts):
+ * `needs_grading`: submitted status / submitted without a finite score.
+ * `graded`: any graded submission / any scored attempt (draft + published).
+ * `draft`, `published`: split graded work by submission release / session release.
+ * `ready_to_approve`: assignment publish-readiness / draft from a completed session.
+ * `pending_ai`, `late`, and `not_submitted` match assignments only.
+ */
 export type GradingQueueFilter =
   | 'all'
   | 'needs_grading'

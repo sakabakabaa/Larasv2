@@ -25,7 +25,7 @@ import { AssignmentActionsMenu } from './assignments/AssignmentActionsMenu';
 import { daysUntil } from '../shared/tugasList';
 import { resolvePenilaianReturnRoute } from '../shared/navigationHistory';
 import type { LiveAttemptTarget } from '../shared/navigation';
-import { liveAttemptNeedsGrading } from '../shared/liveClassHelpers';
+import { countLiveAttemptsNeedingGrading } from '../shared/liveClassHelpers';
 import { GlobalGradesView } from './GlobalGradesView';
 import {
   ErrorState,
@@ -212,7 +212,7 @@ export const TugasView: React.FC<TugasViewProps> = ({
     courseFilter === 'all' ? undefined : courseFilter
   ).length + (role === 'dosen' ? liveSessions.reduce((total, session) =>
     courseFilter === 'all' || session.courseId === courseFilter
-      ? total + Object.values(session.attempts).filter(liveAttemptNeedsGrading).length
+      ? total + countLiveAttemptsNeedingGrading(session.attempts)
       : total, 0) : 0);
 
   const todayIso = api.schedule.getTodayIso();

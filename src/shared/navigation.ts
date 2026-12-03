@@ -28,6 +28,11 @@ export type LegacyCourseTab =
 export type SettingsSection = 'profile' | 'security' | 'sessions' | 'notifications';
 export type BuilderTargetType = 'live_class' | 'lesson' | 'assignment';
 export type LiveAttemptTarget = { sessionId: string; studentId: string };
+
+export function liveAttemptStudioRoute(courseId: string, liveAttempt: LiveAttemptTarget, returnTo?: string): Extract<ActiveRoute, { view: 'tugas' }> {
+  return { view: 'tugas', tab: 'perlu_dinilai', courseId, liveAttempt, returnTo };
+}
+
 export type PenilaianRouteTab = 'nilai' | 'komponen' | 'analitik';
 export type LiveClassRouteTab = 'overview' | 'work' | 'attendance' | 'materials';
 

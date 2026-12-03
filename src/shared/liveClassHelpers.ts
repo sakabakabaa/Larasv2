@@ -42,7 +42,11 @@ export type StudentPreClassState = 'dibatalkan' | 'tunggu' | 'checkin' | 'tutup'
 export type LiveSessionDisplayStatus = 'draft' | 'scheduled' | 'live' | 'completed' | 'cancelled';
 
 export function liveAttemptNeedsGrading(attempt?: LiveStudentAttempt): boolean {
-  return Boolean(attempt?.submittedAt && attempt.score == null);
+  return Boolean(attempt?.submittedAt && !Number.isFinite(attempt.score));
+}
+
+export function countLiveAttemptsNeedingGrading(attempts: LiveClassSession['attempts']): number {
+  return Object.values(attempts).filter(liveAttemptNeedsGrading).length;
 }
 
 export interface LiveSessionWindowInfo {

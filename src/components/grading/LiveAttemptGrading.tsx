@@ -3,13 +3,9 @@ import { useI18n, useT } from '../../i18n';
 import { MAX_FEEDBACK_LENGTH } from '../../shared/gradingRules';
 import type { LiveGradingItem, LiveGradingStatus } from '../../shared/gradingStudioQueue';
 import { formatJakartaDateShort } from '../../shared/liveClassHelpers';
-import { LiveActivityAnswers } from '../live/LiveActivityAnswers';
+import type { LiveGradeDraft } from '../../shared/liveGradeEditor';
 import { StatusPill, WorkspacePanel } from '../workspace';
-
-export interface LiveGradeDraft {
-  score: string;
-  feedback: string;
-}
+import { LiveGradingAnswers } from './LiveGradingAnswers';
 
 const STATUS_LABEL = {
   needs_grading: 'tugas.group.needsGrading',
@@ -71,7 +67,7 @@ export function LiveAttemptAnswersPane({ item }: { item: LiveGradingItem }) {
         <h2 className="text-lg font-semibold text-[var(--text-ink)]">{item.session.title}</h2>
         <p className="text-sm text-[var(--text-ink-2)]">{[item.studentName, item.nim].filter(Boolean).join(' · ')}</p>
       </header>
-      <LiveActivityAnswers session={item.session} attempt={item.attempt} />
+      <LiveGradingAnswers session={item.session} attempt={item.attempt} />
     </section>
   );
 }

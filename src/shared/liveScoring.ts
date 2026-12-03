@@ -12,65 +12,56 @@ export function isAutoGradableElement(element: Pick<ActivityElement, 'type'>): b
   return AUTO_GRADABLE_ELEMENT_TYPES.has(element.type);
 }
 
+export function getSortListAnswerKey(element: Pick<ActivityElement, 'answerKeyText' | 'sortItems'>): string[] {
+  const tokens = (element.answerKeyText ?? '')
+    .split(',')
+    .map((token) => token.trim().toUpperCase())
+    .filter((token) => token === 'JA' || token === 'NEIN');
+  return tokens.length === element.sortItems?.length ? tokens : [];
+}
+
 /**
  * Deterministic scoring for a single objective auto-gradable element
  * (`mcq`, `gap_fill`, `pair_match`, `sort_list`). Shared by live classes and
  * interactive assignments.
  */
 export function scoreAutoGradableElement(element: ActivityElement, answer: unknown): number {
-  const maxPoints = Number.isFinite(element.points) && element.points > 0 ? element.points : 0;
-  if (maxPoints <= 0) return 0;
+  return isAutoGradableElement(element) ? evaluateLiveAnswerKey(element, answer).earned : 0;
+}
+
+export function evaluateLiveAnswerKey(element: ActivityElement, answer: unknown): { correct: boolean; earned: number } {
+  const points = Number.isFinite(element.points) && element.points > 0 ? element.points : 0;
+  const exact = (correct: boolean) => ({ correct, earned: correct ? points : 0 });
+  const partial = (matched: number, count: number) => ({
+    correct: matched === count,
+    earned: Math.floor((points * matched) / count),
+  });
 
   switch (element.type) {
     case 'mcq':
-      return typeof answer === 'number' && answer === element.correctOptionIndex ? maxPoints : 0;
+      return exact(typeof answer === 'number' && answer === element.correctOptionIndex);
+    case 'short_answer':
+      return exact(typeof answer === 'string' && Boolean(element.answerKeyText) &&
+        answer.trim().toLowerCase() === element.answerKeyText?.trim().toLowerCase());
     case 'gap_fill':
-      if (
-        Array.isArray(answer) &&
-        element.gapAnswers &&
-        element.gapAnswers.length > 0 &&
-        element.gapAnswers.every(
-          (expected, index) =>
-            String(answer[index] ?? '').trim().toLowerCase() === expected.trim().toLowerCase()
-        )
-      ) {
-        return maxPoints;
-      }
-      return 0;
-    case 'pair_match':
-      if (answer && typeof answer === 'object' && !Array.isArray(answer) && element.pairs?.length) {
-        const map = answer as Record<string, unknown>;
-        const correct = element.pairs.reduce(
-          (count, pair) => count + (map[pair.left] === pair.right ? 1 : 0),
-          0
-        );
-        return Math.floor((maxPoints * correct) / element.pairs.length);
-      }
-      return 0;
-    case 'sort_list':
-      if (Array.isArray(answer) && element.sortItems?.length) {
-        const keyTokens = (element.answerKeyText ?? '')
-          .split(',')
-          .map((token) => token.trim().toUpperCase())
-          .filter((token) => token === 'JA' || token === 'NEIN');
-        if (keyTokens.length === element.sortItems.length) {
-          const correct = keyTokens.reduce(
-            (count, expected, index) =>
-              count + (String(answer[index] ?? '').trim().toUpperCase() === expected ? 1 : 0),
-            0
-          );
-          return Math.floor((maxPoints * correct) / keyTokens.length);
-        }
-        const correct = element.sortItems.reduce(
-          (count, item, index) => count + (answer[index] === item ? 1 : 0),
-          0
-        );
-        return Math.floor((maxPoints * correct) / element.sortItems.length);
-      }
-      return 0;
-    default:
-      return 0;
+      return exact(Array.isArray(answer) && Boolean(element.gapAnswers?.length) &&
+        Boolean(element.gapAnswers?.every((expected, index) =>
+          String(answer[index] ?? '').trim().toLowerCase() === expected.trim().toLowerCase())));
+    case 'pair_match': {
+      if (!answer || typeof answer !== 'object' || Array.isArray(answer) || !element.pairs?.length) break;
+      const map = answer as Record<string, unknown>;
+      return partial(element.pairs.filter((pair) => map[pair.left] === pair.right).length, element.pairs.length);
+    }
+    case 'sort_list': {
+      if (!Array.isArray(answer) || !element.sortItems?.length) break;
+      const keyTokens = getSortListAnswerKey(element);
+      const matched = keyTokens.length
+        ? keyTokens.filter((expected, index) => String(answer[index] ?? '').trim().toUpperCase() === expected).length
+        : element.sortItems.filter((item, index) => answer[index] === item).length;
+      return partial(matched, element.sortItems.length);
+    }
   }
+  return exact(false);
 }
 
 /** The shared deterministic score used by live class submission in both runtimes. */
@@ -84,11 +75,7 @@ export function scoreLiveAnswers(elements: ActivityElement[], answers: Record<st
     }
     switch (element.type) {
       case 'short_answer':
-        if (
-          typeof answer === 'string' &&
-          element.answerKeyText &&
-          answer.trim().toLowerCase() === element.answerKeyText.trim().toLowerCase()
-        ) {
+        if (evaluateLiveAnswerKey(element, answer).correct) {
           score += element.points;
         }
         break;
