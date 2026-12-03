@@ -43,7 +43,13 @@ export function useWorkspaceDesktopLg(): boolean {
   return isDesktop;
 }
 
-/** Tracks whether the viewport is at least `minPx` wide (defaults to true on the server / without matchMedia). */
+/**
+ * Tracks whether the viewport is at least `minPx` wide (defaults to true on the server / without matchMedia).
+ *
+ * Width changes caused by printing (e.g. an A4 page is ~700 CSS px wide) are ignored: while the
+ * print layout is active the previous value is kept, and the real value is re-read on `afterprint`.
+ * This stops gated workspaces from unmounting (and taking an open print sheet with them).
+ */
 export function useWorkspaceMinWidth(minPx: number): boolean {
   const [matches, setMatches] = useState<boolean>(() => {
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return true;
@@ -53,10 +59,42 @@ export function useWorkspaceMinWidth(minPx: number): boolean {
   useEffect(() => {
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
     const mql = window.matchMedia(`(min-width: ${minPx}px)`);
-    const onChange = (e: MediaQueryListEvent) => setMatches(e.matches);
-    setMatches(mql.matches);
+    const printMql = window.matchMedia('print');
+    let printing = printMql.matches;
+
+    if (!printing) setMatches(mql.matches);
+
+    const onChange = () => {
+      if (printing || printMql.matches) return;
+      setMatches(mql.matches);
+    };
+    const endPrinting = () => {
+      // afterprint can fire while print media is still active (e.g. a PDF job); keep ignoring until it ends.
+      if (printMql.matches) return;
+      printing = false;
+      setMatches(mql.matches);
+    };
+    const onBeforePrint = () => {
+      printing = true;
+    };
+    const onPrintMediaChange = () => {
+      if (printMql.matches) {
+        printing = true;
+      } else {
+        endPrinting();
+      }
+    };
+
     mql.addEventListener('change', onChange);
-    return () => mql.removeEventListener('change', onChange);
+    printMql.addEventListener('change', onPrintMediaChange);
+    window.addEventListener('beforeprint', onBeforePrint);
+    window.addEventListener('afterprint', endPrinting);
+    return () => {
+      mql.removeEventListener('change', onChange);
+      printMql.removeEventListener('change', onPrintMediaChange);
+      window.removeEventListener('beforeprint', onBeforePrint);
+      window.removeEventListener('afterprint', endPrinting);
+    };
   }, [minPx]);
 
   return matches;
