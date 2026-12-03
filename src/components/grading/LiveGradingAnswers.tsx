@@ -72,7 +72,14 @@ function ResponseBlock({ value }: { value: LiveAnswerValue }) {
  * Full-width prompt block clamped cleanly to 3 lines with a "Selengkapnya" / "Sembunyikan" toggle.
  * Always sits on its own full-width row beneath the item header—never squeezed beside chips.
  */
-const ClampedPrompt: React.FC<{ text: string; className?: string }> = ({ text, className = '' }) => {
+const ClampedPrompt: React.FC<{
+  text: string;
+  className?: string;
+  /** Optional leading node (e.g. item number) rendered inline before the clamped text. */
+  prefix?: React.ReactNode;
+  /** `title` renders the item title in semibold ink instead of the muted prompt style. */
+  variant?: 'prompt' | 'title';
+}> = ({ text, className = '', prefix, variant = 'prompt' }) => {
   const t = useT();
   const [expanded, setExpanded] = useState(false);
   const [overflows, setOverflows] = useState(false);
@@ -100,12 +107,19 @@ const ClampedPrompt: React.FC<{ text: string; className?: string }> = ({ text, c
 
   if (!text.trim()) return null;
 
+  const isTitle = variant === 'title';
+
   return (
-    <div className={`w-full text-xs text-[var(--text-ink-2)] leading-relaxed ${className}`}>
+    <div
+      className={`w-full leading-relaxed ${
+        isTitle ? 'text-[12.5px] font-semibold text-[var(--text-ink)]' : 'text-xs text-[var(--text-ink-2)]'
+      } ${className}`}
+    >
       <p
         ref={textRef}
         className={`whitespace-pre-wrap break-words ${expanded ? '' : 'line-clamp-3'}`}
       >
+        {prefix}
         {text}
       </p>
       {(overflows || expanded) && (
@@ -278,7 +292,7 @@ const ClosedListNoKeyCard: React.FC<ClosedListNoKeyCardProps> = ({ card }) => {
     <article className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] overflow-hidden">
       <div className="px-4 py-3 space-y-2">
         <header className="space-y-1.5">
-          <div className="flex flex-wrap items-center justify-between gap-x-2.5 gap-y-1.5">
+          <div className="flex flex-col items-start gap-1.5">
             <h4 className="min-w-0 text-[13px] font-semibold text-[var(--text-ink)] break-words">
               <span className="font-mono text-[var(--text-ink-3)] mr-1">{card.number}.</span>
               {title}
@@ -416,9 +430,9 @@ const ManualAnswerCard: React.FC<ManualAnswerCardProps> = ({
   return (
     <article className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] overflow-hidden">
       <div className="px-4 py-3 space-y-2.5">
-        {/* Stacked header: Row 1 = item number + title & compact chips; Row 2 = full-width clamped prompt */}
+        {/* Stacked header: Row 1 = full-width item title; Row 2 = compact chips; Row 3 = full-width clamped prompt */}
         <header className="space-y-1.5">
-          <div className="flex flex-wrap items-center justify-between gap-x-2.5 gap-y-1.5">
+          <div className="flex flex-col items-start gap-1.5">
             <h4 className="min-w-0 text-[13px] font-semibold text-[var(--text-ink)] break-words">
               <span className="font-mono text-[var(--text-ink-3)] mr-1">{card.number}.</span>
               {title}
@@ -643,49 +657,61 @@ const KeyedCompactRow: React.FC<KeyedCompactRowProps> = ({
 
   return (
     <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-2.5 text-xs space-y-2">
-      {/* Row 1: verdict + number + title on left; score + override actions on right */}
-      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
-        <div className="min-w-0 flex-1 flex items-center gap-2">
-          {verdictIcon}
-          <p className="text-[12.5px] font-semibold text-[var(--text-ink)] break-words">
-            <span className="font-mono text-[var(--text-ink-3)] mr-1">{card.number}.</span>
-            {title}
-          </p>
-        </div>
-
-        <div className="flex items-center gap-2 shrink-0 ml-auto">
-          <span className="font-mono text-[11px] tabular-nums text-[var(--text-ink-3)]">
-            {card.earned ?? 0}/{card.possible}
-          </span>
-          <OverrideButtons
-            card={card}
-            readOnly={readOnly}
-            onToggleOverride={onToggleOverride}
-          />
-        </div>
+      {/* Row 1: verdict icon + number + item title, full width (clamped) */}
+      <div className="flex items-start gap-2 min-w-0">
+        {verdictIcon}
+        <ClampedPrompt
+          variant="title"
+          text={title}
+          prefix={
+            <span className="font-mono font-normal text-[var(--text-ink-3)] mr-1">
+              {card.number}.
+            </span>
+          }
+          className="min-w-0 flex-1"
+        />
       </div>
 
-      {/* Row 2: full-width clamped prompt (never beside action chips) */}
-      {prompt && <ClampedPrompt text={prompt} />}
+      {/* Row 2: points + override actions on their own line */}
+      <div className="flex flex-wrap items-center justify-end gap-x-2 gap-y-1.5 pl-7">
+        <span className="font-mono text-[11px] tabular-nums text-[var(--text-ink-3)]">
+          {card.earned ?? 0}/{card.possible}
+        </span>
+        <OverrideButtons
+          card={card}
+          readOnly={readOnly}
+          onToggleOverride={onToggleOverride}
+        />
+      </div>
 
-      {/* Row 3: student answer & key comparison */}
+      {/* Row 3: full-width clamped prompt */}
+      {prompt && <ClampedPrompt text={prompt} className="pl-7" />}
+
+      {/* Row 4: labelled student answer & accepted key */}
       {hasMultiClosedLines ? (
-        <ClosedListVerdictLines lines={card.closedListLines!} />
+        <div className="pl-7">
+          <ClosedListVerdictLines lines={card.closedListLines!} />
+        </div>
       ) : (
-        <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5 text-[12.5px] pl-7">
-          <span
-            className={
-              studentInline
-                ? 'font-semibold text-[var(--text-ink)] break-words'
-                : 'italic text-[var(--text-ink-3)]'
-            }
-          >
-            {studentInline || t('liveGrading.emptyAnswer')}
-          </span>
-          {showExpected && (
-            <span className="text-[11.5px] text-[var(--text-ink-3)] break-words">
-              {t('liveGrading.acceptedKey', { key: expectedInline })}
+        <div className="pl-7 space-y-0.5 text-[12.5px]">
+          <p className="break-words">
+            <span className="text-[11px] text-[var(--text-ink-3)] mr-1.5">
+              {t('liveGrading.studentAnswerLabel')}:
             </span>
+            <span
+              className={
+                studentInline
+                  ? 'font-semibold text-[var(--text-ink)]'
+                  : 'italic text-[var(--text-ink-3)]'
+              }
+            >
+              {studentInline || t('liveGrading.emptyAnswer')}
+            </span>
+          </p>
+          {showExpected && (
+            <p className="text-[11.5px] text-[var(--text-ink-3)] break-words">
+              {t('liveGrading.acceptedKey', { key: expectedInline })}
+            </p>
           )}
         </div>
       )}
@@ -719,63 +745,72 @@ const KeyedOneLineRow: React.FC<KeyedOneLineRowProps> = ({
 
   return (
     <div className="px-3 py-2 text-xs hover:bg-[var(--bg-surface-2)]/50 transition-colors space-y-1.5">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="min-w-0 flex-1 flex items-center gap-2">
-          <span
-            className={`w-4 h-4 rounded-full inline-flex items-center justify-center shrink-0 text-[10px] font-bold ${
-              card.verdict === 'correct'
-                ? 'bg-[var(--semantic-success-tint)] text-[var(--semantic-success)]'
-                : card.verdict === 'wrong'
-                ? 'bg-[var(--semantic-danger-tint)] text-[var(--semantic-danger)]'
-                : 'bg-[var(--bg-surface-2)] text-[var(--text-ink-3)]'
-            }`}
-          >
-            {card.verdict === 'correct' ? '✓' : card.verdict === 'wrong' ? '✕' : '–'}
-          </span>
-          <span className="font-mono text-[11px] text-[var(--text-ink-3)] shrink-0">
-            {card.number}.
-          </span>
-          <span className="font-medium text-[var(--text-ink)] break-words">
-            {title}
-          </span>
-          {!hasMultiClosedLines && (
-            <>
-              <span className="text-[var(--text-ink-3)]">·</span>
-              <span
-                className={`break-words ${
-                  studentInline
-                    ? 'font-medium text-[var(--text-ink)]'
-                    : 'italic text-[var(--text-ink-3)]'
-                }`}
-              >
-                {studentInline || t('liveGrading.emptyAnswer')}
-              </span>
-              {showExpected && (
-                <span className="text-[11px] text-[var(--text-ink-3)] break-words">
-                  ({t('liveGrading.acceptedKey', { key: expectedInline })})
-                </span>
-              )}
-            </>
-          )}
-        </div>
-
-        <div className="flex items-center gap-2 shrink-0 ml-auto">
-          <span className="font-mono text-[11px] tabular-nums text-[var(--text-ink-3)]">
-            {card.earned ?? 0}/{card.possible}
-          </span>
-          <OverrideButtons
-            card={card}
-            readOnly={readOnly}
-            onToggleOverride={onToggleOverride}
-          />
-        </div>
+      {/* Row 1: verdict icon + number + item title, full width (clamped) */}
+      <div className="flex items-start gap-2 min-w-0">
+        <span
+          className={`mt-0.5 w-4 h-4 rounded-full inline-flex items-center justify-center shrink-0 text-[10px] font-bold ${
+            card.verdict === 'correct'
+              ? 'bg-[var(--semantic-success-tint)] text-[var(--semantic-success)]'
+              : card.verdict === 'wrong'
+              ? 'bg-[var(--semantic-danger-tint)] text-[var(--semantic-danger)]'
+              : 'bg-[var(--bg-surface-2)] text-[var(--text-ink-3)]'
+          }`}
+        >
+          {card.verdict === 'correct' ? '✓' : card.verdict === 'wrong' ? '✕' : '–'}
+        </span>
+        <ClampedPrompt
+          variant="title"
+          text={title}
+          prefix={
+            <span className="font-mono font-normal text-[var(--text-ink-3)] mr-1">
+              {card.number}.
+            </span>
+          }
+          className="min-w-0 flex-1"
+        />
       </div>
 
+      {/* Row 2: points + override actions on their own line */}
+      <div className="flex flex-wrap items-center justify-end gap-x-2 gap-y-1.5 pl-6">
+        <span className="font-mono text-[11px] tabular-nums text-[var(--text-ink-3)]">
+          {card.earned ?? 0}/{card.possible}
+        </span>
+        <OverrideButtons
+          card={card}
+          readOnly={readOnly}
+          onToggleOverride={onToggleOverride}
+        />
+      </div>
+
+      {/* Row 3: full-width clamped prompt */}
       {prompt && <ClampedPrompt text={prompt} className="pl-6" />}
 
-      {hasMultiClosedLines && (
+      {/* Row 4: labelled student answer & accepted key, or closed-list lines */}
+      {hasMultiClosedLines ? (
         <div className="pl-6">
           <ClosedListVerdictLines lines={card.closedListLines!} compact />
+        </div>
+      ) : (
+        <div className="pl-6 space-y-0.5 text-[12px]">
+          <p className="break-words">
+            <span className="text-[11px] text-[var(--text-ink-3)] mr-1.5">
+              {t('liveGrading.studentAnswerLabel')}:
+            </span>
+            <span
+              className={
+                studentInline
+                  ? 'font-medium text-[var(--text-ink)]'
+                  : 'italic text-[var(--text-ink-3)]'
+              }
+            >
+              {studentInline || t('liveGrading.emptyAnswer')}
+            </span>
+          </p>
+          {showExpected && (
+            <p className="text-[11px] text-[var(--text-ink-3)] break-words">
+              {t('liveGrading.acceptedKey', { key: expectedInline })}
+            </p>
+          )}
         </div>
       )}
     </div>
@@ -1199,11 +1234,17 @@ export const LiveGradingAnswers: React.FC<LiveGradingAnswersProps> = ({
             <div key={activity.id} className="space-y-2">
               {showActivityHeadings && (
                 <div className="flex items-center justify-between gap-2">
-                  <h4 className="text-xs font-semibold text-[var(--text-ink)] truncate">
+                  <h4 className="min-w-0 text-xs font-semibold text-[var(--text-ink)] truncate">
+                    <span className="mr-1.5 text-[10.5px] font-medium uppercase tracking-wider text-[var(--text-ink-3)]">
+                      {t('liveGrading.activityLabel')}
+                    </span>
                     {activity.title}
                   </h4>
-                  <span className="text-[11px] font-mono tabular-nums text-[var(--text-ink-3)]">
-                    {activity.auto.earned}/{activity.auto.possible}
+                  <span className="shrink-0 text-[11px] font-mono tabular-nums text-[var(--text-ink-3)]">
+                    {t('liveGrading.activityPoints', {
+                      earned: activity.auto.earned,
+                      possible: activity.auto.possible,
+                    })}
                   </span>
                 </div>
               )}
