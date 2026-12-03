@@ -9,7 +9,6 @@ import {
   CircleDashed,
   Clock,
   ExternalLink,
-  Eye,
   EyeOff,
   MinusCircle,
   Printer,
@@ -104,7 +103,7 @@ export const StudentDetailDrawer: React.FC<StudentDetailDrawerProps> = ({
   const [scoreDraft, setScoreDraft] = useState('');
   const [noteDraft, setNoteDraft] = useState('');
   const [formError, setFormError] = useState<string | null>(null);
-  const [expandedGroups, setExpandedGroups] = useState<Set<string>>(() => new Set());
+  const [expandedGroups, setExpandedGroups] = useState<Set<ColumnKindGroupKey>>(() => new Set());
   const [outcomesOpen, setOutcomesOpen] = useState(false);
   const [overrideOpen, setOverrideOpen] = useState(false);
   const [confirmClearOpen, setConfirmClearOpen] = useState(false);
@@ -244,11 +243,11 @@ export const StudentDetailDrawer: React.FC<StudentDetailDrawerProps> = ({
     });
   }, [override?.updatedAt, locale]);
 
-  const toggleGroupExpanded = (sectionKey: string) => {
+  const toggleGroupExpanded = (groupKey: ColumnKindGroupKey) => {
     setExpandedGroups((prev) => {
       const next = new Set(prev);
-      if (next.has(sectionKey)) next.delete(sectionKey);
-      else next.add(sectionKey);
+      if (next.has(groupKey)) next.delete(groupKey);
+      else next.add(groupKey);
       return next;
     });
   };
@@ -271,15 +270,11 @@ export const StudentDetailDrawer: React.FC<StudentDetailDrawerProps> = ({
       return;
     }
 
-    // Open the component section that holds the target item, so its row can be scrolled to.
-    const targetSection = model?.groups.find((group) =>
-      group.items.some((item) => item.column.id === flag.targetColumnId)
-    );
-    if (targetSection) {
+    if (flag.targetGroupKey) {
       setExpandedGroups((prev) => {
-        if (prev.has(targetSection.sectionKey)) return prev;
+        if (prev.has(flag.targetGroupKey!)) return prev;
         const next = new Set(prev);
-        next.add(targetSection.sectionKey);
+        next.add(flag.targetGroupKey!);
         return next;
       });
     }
@@ -356,37 +351,18 @@ export const StudentDetailDrawer: React.FC<StudentDetailDrawerProps> = ({
         </span>
       );
     }
-    // Graded: publication is shown once as a banner. Only a row that differs from the
-    // rest of the card (minority publication state) gets a small icon marker.
-    const isMarked =
-      model !== null &&
-      model.minorityPublication !== null &&
-      (item.isUnpublished
-        ? model.minorityPublication === 'unpublished'
-        : model.minorityPublication === 'published');
-    const markerLabel = item.isUnpublished
-      ? t('penilaian.reportCard.itemStatusUnpublished')
-      : t('penilaian.reportCard.itemPublishedMarker');
-    return (
-      <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
-        <span className="inline-flex items-center gap-1 text-[11px] text-[var(--semantic-success)] whitespace-nowrap">
-          <CheckCircle2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-          <span>{t('penilaian.reportCard.itemStatusGraded')}</span>
+    if (item.isUnpublished) {
+      return (
+        <span className="inline-flex items-center gap-1 text-[11px] text-[var(--semantic-warning)] whitespace-nowrap">
+          <EyeOff className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+          <span>{t('penilaian.reportCard.itemStatusUnpublished')}</span>
         </span>
-        {isMarked && (
-          <span
-            role="img"
-            title={markerLabel}
-            aria-label={markerLabel}
-            className="inline-flex items-center text-[var(--text-ink-3)]"
-          >
-            {item.isUnpublished ? (
-              <EyeOff className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-            ) : (
-              <Eye className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-            )}
-          </span>
-        )}
+      );
+    }
+    return (
+      <span className="inline-flex items-center gap-1 text-[11px] text-[var(--semantic-success)] whitespace-nowrap">
+        <CheckCircle2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+        <span>{t('penilaian.reportCard.itemStatusGraded')}</span>
       </span>
     );
   };
@@ -466,6 +442,9 @@ export const StudentDetailDrawer: React.FC<StudentDetailDrawerProps> = ({
     }
     if (flag.kind === 'missing_items') {
       return t('penilaian.reportCard.attentionMissingItems', { count: flag.count });
+    }
+    if (flag.kind === 'unpublished_scores') {
+      return t('penilaian.reportCard.attentionUnpublished', { count: flag.count });
     }
     return t('penilaian.reportCard.attentionWeightUnbalanced');
   };
@@ -586,15 +565,6 @@ export const StudentDetailDrawer: React.FC<StudentDetailDrawerProps> = ({
                     >
                       {t(`penilaian.status.${model.status}`)}
                     </span>
-                    {model.provisional && model.effective.finalPercentage !== null && (
-                      <span
-                        title={t('penilaian.reportCard.provisionalTitle')}
-                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-[11px] font-medium text-[var(--text-ink-3)] whitespace-nowrap"
-                      >
-                        <Clock className="w-3 h-3 shrink-0" aria-hidden="true" />
-                        <span>{t('penilaian.reportCard.provisionalBadge')}</span>
-                      </span>
-                    )}
                     {model.passed !== null && (
                       <span
                         title={t('penilaian.reportCard.passThresholdTitle', {
@@ -728,7 +698,9 @@ export const StudentDetailDrawer: React.FC<StudentDetailDrawerProps> = ({
                 >
                   {model.attentionFlags.map((flag) => {
                     const icon =
-                      flag.kind === 'weight_unbalanced' ? (
+                      flag.kind === 'unpublished_scores' ? (
+                        <EyeOff className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                      ) : flag.kind === 'weight_unbalanced' ? (
                         <Scale className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                       ) : (
                         <AlertCircle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
@@ -757,16 +729,6 @@ export const StudentDetailDrawer: React.FC<StudentDetailDrawerProps> = ({
                 </div>
               )}
 
-              {model.unpublishedCount > 0 && (
-                <div
-                  role="status"
-                  className="flex items-center gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-2)]/60 px-3 py-2 text-xs text-[var(--text-ink-2)]"
-                >
-                  <EyeOff className="w-3.5 h-3.5 shrink-0 text-[var(--text-ink-3)]" aria-hidden="true" />
-                  <span>{t('penilaian.reportCard.unpublishedBanner')}</span>
-                </div>
-              )}
-
               {/* 3. SCORE BREAKDOWN TABLE */}
               <section
                 ref={breakdownSectionRef}
@@ -781,10 +743,7 @@ export const StudentDetailDrawer: React.FC<StudentDetailDrawerProps> = ({
                     {t('penilaian.reportCard.breakdownHeading')}
                   </h3>
                   <span className="text-xs font-mono tabular-nums text-[var(--text-ink-3)]">
-                    {t('penilaian.reportCard.breakdownProgress', {
-                      done: model.scoredOrExcusedCount,
-                      total: model.applicableItemCount,
-                    })}
+                    {model.scoredOrExcusedCount}/{model.applicableItemCount}
                   </span>
                 </div>
 
@@ -806,14 +765,14 @@ export const StudentDetailDrawer: React.FC<StudentDetailDrawerProps> = ({
                           <th scope="col" className="py-2.5 px-2 w-[108px]">
                             {t('penilaian.reportCard.colStatus')}
                           </th>
-                          <th scope="col" className="py-2.5 pl-2 pr-4 text-right w-[96px]">
+                          <th scope="col" className="py-2.5 pl-2 pr-4 text-right w-[64px]">
                             {t('penilaian.reportCard.colWeight')}
                           </th>
                         </tr>
                       </thead>
 
                       {model.groups.map((group) => {
-                        const isExpanded = expandedGroups.has(group.sectionKey);
+                        const isExpanded = expandedGroups.has(group.groupKey);
                         const hasOverflow = group.items.length > GROUP_COLLAPSE_LIMIT;
                         const visibleItems =
                           hasOverflow && !isExpanded
@@ -823,7 +782,7 @@ export const StudentDetailDrawer: React.FC<StudentDetailDrawerProps> = ({
 
                         return (
                           <tbody
-                            key={group.sectionKey}
+                            key={group.groupKey}
                             className="divide-y divide-[var(--border-subtle)]/70"
                           >
                             {/* Group Header Row */}
@@ -835,8 +794,8 @@ export const StudentDetailDrawer: React.FC<StudentDetailDrawerProps> = ({
                               >
                                 <div className="flex flex-wrap items-center justify-between gap-2">
                                   <div className="flex items-center gap-2 min-w-0">
-                                    <span className="text-xs font-semibold text-[var(--text-ink)] truncate">
-                                      {group.componentTitle ?? t(`penilaian.grid.group.${group.groupKey}`)}
+                                    <span className="text-xs font-semibold text-[var(--text-ink)]">
+                                      {t(`penilaian.grid.group.${group.groupKey}`)}
                                     </span>
                                     {group.weightPct !== null && (
                                       <span className="text-[11px] font-mono tabular-nums text-[var(--text-ink-3)]">
@@ -871,17 +830,6 @@ export const StudentDetailDrawer: React.FC<StudentDetailDrawerProps> = ({
                               </th>
                             </tr>
 
-                            {group.weightSharedEqually && (
-                              <tr>
-                                <td
-                                  colSpan={4}
-                                  className="px-4 py-1.5 text-[11px] text-[var(--text-ink-3)] bg-[var(--bg-surface)]"
-                                >
-                                  {t('penilaian.reportCard.groupWeightShared')}
-                                </td>
-                              </tr>
-                            )}
-
                             {/* Item Rows */}
                             {visibleItems.map((item) => {
                               const isHighlighted = highlightedTargetId === item.column.id;
@@ -906,23 +854,16 @@ export const StudentDetailDrawer: React.FC<StudentDetailDrawerProps> = ({
                                   {/* Title + link icon */}
                                   <td className="py-2.5 pl-4 pr-2 align-middle">
                                     <div className="flex items-center gap-1 min-w-0">
-                                      <div className="min-w-0">
-                                        {group.compactItem ? (
-                                          // Section header already shows this name; keep it for screen readers only.
-                                          <span className="sr-only">{item.column.title}</span>
-                                        ) : (
-                                          <span
-                                            title={item.column.title}
-                                            className={`block text-xs truncate ${
-                                              isQuietRow
-                                                ? 'text-[var(--text-ink-2)]'
-                                                : 'font-medium text-[var(--text-ink)]'
-                                            }`}
-                                          >
-                                            {item.column.title}
-                                          </span>
-                                        )}
-                                      </div>
+                                      <span
+                                        title={item.column.title}
+                                        className={`text-xs truncate ${
+                                          isQuietRow
+                                            ? 'text-[var(--text-ink-2)]'
+                                            : 'font-medium text-[var(--text-ink)]'
+                                        }`}
+                                      >
+                                        {item.column.title}
+                                      </span>
                                       {renderRowLink(item)}
                                     </div>
                                   </td>
@@ -982,7 +923,7 @@ export const StudentDetailDrawer: React.FC<StudentDetailDrawerProps> = ({
                                   <button
                                     type="button"
                                     aria-expanded={isExpanded}
-                                    onClick={() => toggleGroupExpanded(group.sectionKey)}
+                                    onClick={() => toggleGroupExpanded(group.groupKey)}
                                     className="inline-flex items-center gap-1 text-xs font-medium text-[var(--brand-text)] hover:underline py-0.5 cursor-pointer"
                                   >
                                     {isExpanded ? (

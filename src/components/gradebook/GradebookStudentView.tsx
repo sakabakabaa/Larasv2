@@ -7,8 +7,10 @@ import {
   ChevronUp,
   Clock,
   GraduationCap,
+  Loader2,
   Lock,
   MessageSquare,
+  Printer,
   Radio,
 } from 'lucide-react';
 import type {
@@ -39,6 +41,7 @@ import { useMotionPreference } from '../../context/MotionContext';
 import { useI18n, type TranslationKey } from '../../i18n';
 import { EmptyState } from '../states';
 import { AttendanceStatusBadge } from '../attendance/AttendanceStatusMark';
+import { useStudentReportCardPrint } from './useStudentReportCardPrint';
 
 interface GradebookStudentViewProps {
   course: Course;
@@ -75,9 +78,23 @@ export const GradebookStudentView: React.FC<GradebookStudentViewProps> = ({
   const localeKey: 'id' | 'en' = locale === 'en' ? 'en' : 'id';
   const [scaleOpen, setScaleOpen] = useState(false);
   const [expandedColumnIds, setExpandedColumnIds] = useState<Record<string, boolean>>({});
+  const {
+    isStudentRole,
+    busyCourseId,
+    getPrintAvailability,
+    triggerPrint,
+    printSheetPortal,
+  } = useStudentReportCardPrint();
 
   const row = ledger.rows[0];
   const resolvedStudentId = studentId ?? row?.student.id ?? '';
+  const printAvailability = getPrintAvailability(ledger);
+  const isPrintingThisCourse = busyCourseId === course.id;
+  const printDisabledTooltip = !printAvailability.canPrint
+    ? printAvailability.reason === 'no_published'
+      ? t('penilaian.reportCard.studentPrintDisabledNoPublished')
+      : t('penilaian.reportCard.studentPrintDisabledNoRow')
+    : undefined;
   const publishedGroups = ledger.groups
     .map((g) => ({
       ...g,
@@ -225,14 +242,36 @@ export const GradebookStudentView: React.FC<GradebookStudentViewProps> = ({
             )}
           </div>
 
-          <button
-            type="button"
-            onClick={() => setScaleOpen((v) => !v)}
-            className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--text-ink-2)] hover:text-[var(--text-ink)] self-start md:self-center"
-          >
-            <span>{t('gradebook.scale.toggle')}</span>
-            {scaleOpen ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
-          </button>
+          <div className="flex flex-wrap items-center gap-3 self-start md:self-center">
+            {isStudentRole && (
+              <button
+                type="button"
+                onClick={() => triggerPrint(course, ledger)}
+                disabled={!printAvailability.canPrint || isPrintingThisCourse}
+                title={printDisabledTooltip}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-xs font-medium text-[var(--text-ink)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-surface)] transition-colors disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap"
+              >
+                {isPrintingThisCourse ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" aria-hidden="true" />
+                ) : (
+                  <Printer className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                )}
+                <span>
+                  {isPrintingThisCourse
+                    ? t('penilaian.reportCard.studentPrintPreparing')
+                    : t('penilaian.reportCard.studentPrintBtn')}
+                </span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setScaleOpen((v) => !v)}
+              className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--text-ink-2)] hover:text-[var(--text-ink)] whitespace-nowrap"
+            >
+              <span>{t('gradebook.scale.toggle')}</span>
+              {scaleOpen ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+            </button>
+          </div>
         </div>
 
         {/* Component Weight Breakdown Line (unboxed typographic separators) */}
@@ -689,6 +728,7 @@ export const GradebookStudentView: React.FC<GradebookStudentViewProps> = ({
           </div>
         )}
       </section>
+      {printSheetPortal}
     </div>
   );
 };

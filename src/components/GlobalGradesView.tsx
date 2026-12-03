@@ -1,20 +1,84 @@
-import React from 'react';
-import { ArrowRight, GraduationCap } from 'lucide-react';
+import React, { useMemo } from 'react';
+import { ArrowRight, GraduationCap, Loader2, Printer } from 'lucide-react';
 import { useLMS } from '../context/LMSContext';
 import { useT } from '../i18n';
-import { percentToIndonesianGrade } from '../shared/gradebook';
+import {
+  buildCourseGradebook,
+  percentToIndonesianGrade,
+  type CourseGradebookLedger,
+} from '../shared/gradebook';
 import { EmptyState, ForbiddenState } from './states';
+import { useStudentReportCardPrint } from './gradebook/useStudentReportCardPrint';
 
 export const GlobalGradesView: React.FC = () => {
   const {
     role,
     courses,
+    students,
+    assignments,
     submissions,
+    liveSessions,
+    attendance,
+    gradebookColumns,
+    gradebookEntries,
+    studentSectionsByCourse,
     currentStudent,
     getCourseStudentAverage,
     navigate,
   } = useLMS();
   const t = useT();
+  const {
+    busyCourseId,
+    getPrintAvailability,
+    triggerPrint,
+    printSheetPortal,
+  } = useStudentReportCardPrint();
+
+  const ledgersByCourseId = useMemo(() => {
+    const map = new Map<string, CourseGradebookLedger>();
+    if (role !== 'mahasiswa' || !currentStudent?.id) return map;
+
+    const baseList = students.some((s) => s.id === currentStudent.id)
+      ? students
+      : [currentStudent];
+
+    for (const course of courses) {
+      const sectionMap = studentSectionsByCourse[course.id] ?? {};
+      const studentList = baseList.map((s) => {
+        const assigned = sectionMap[s.id];
+        return assigned
+          ? { ...s, sectionId: assigned.sectionId, sectionName: assigned.sectionName }
+          : s;
+      });
+      const ledger = buildCourseGradebook({
+        course,
+        students: studentList,
+        assignments,
+        submissions,
+        liveSessions,
+        attendance,
+        persistedColumns: gradebookColumns,
+        persistedEntries: gradebookEntries,
+        viewerRole: 'mahasiswa',
+        viewerStudentId: currentStudent.id,
+      });
+      map.set(course.id, ledger);
+    }
+
+    return map;
+  }, [
+    role,
+    courses,
+    students,
+    currentStudent,
+    studentSectionsByCourse,
+    assignments,
+    submissions,
+    liveSessions,
+    attendance,
+    gradebookColumns,
+    gradebookEntries,
+  ]);
 
   if (role !== 'mahasiswa') {
     return (
@@ -80,6 +144,14 @@ export const GlobalGradesView: React.FC = () => {
                 !s.released
             );
             const unreadFeedback = myReleased.filter((s) => s.feedback && !s.feedbackReadAt).length;
+            const courseLedger = ledgersByCourseId.get(course.id) ?? null;
+            const printAvailability = getPrintAvailability(courseLedger);
+            const isPrintingThisCourse = busyCourseId === course.id;
+            const printDisabledTooltip = !printAvailability.canPrint
+              ? printAvailability.reason === 'no_published'
+                ? t('penilaian.reportCard.studentPrintDisabledNoPublished')
+                : t('penilaian.reportCard.studentPrintDisabledNoRow')
+              : undefined;
 
             return (
               <div
@@ -110,24 +182,48 @@ export const GlobalGradesView: React.FC = () => {
                   </div>
                 </div>
 
-                <div className="flex items-center gap-4 shrink-0">
-                  <div className="text-right">
-                    <p className="text-lg font-mono font-semibold text-[var(--text-ink)] tabular-nums">
-                      {avg !== null ? `${avg}%` : '-'}
-                    </p>
-                    <p className="text-xs font-mono tabular-nums text-[var(--text-ink-3)]">
-                      {courseGrade
-                        ? `${courseGrade.letter} · ${courseGrade.mutu.toFixed(2)}`
-                        : t('courseGrades.hiddenUntilReleased')}
-                    </p>
+                <div className="flex items-center justify-between sm:justify-end gap-3 sm:gap-4 shrink-0">
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      triggerPrint(course, courseLedger);
+                    }}
+                    disabled={!printAvailability.canPrint || isPrintingThisCourse}
+                    title={printDisabledTooltip}
+                    aria-label={t('penilaian.reportCard.studentPrintCourseAria', {
+                      course: course.title,
+                    })}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-xs font-medium text-[var(--text-ink)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-surface)] transition-colors disabled:opacity-45 disabled:cursor-not-allowed whitespace-nowrap"
+                  >
+                    {isPrintingThisCourse ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" aria-hidden="true" />
+                    ) : (
+                      <Printer className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                    )}
+                    <span>{t('penilaian.reportCard.studentPrintShort')}</span>
+                  </button>
+
+                  <div className="flex items-center gap-3 shrink-0">
+                    <div className="text-right">
+                      <p className="text-lg font-mono font-semibold text-[var(--text-ink)] tabular-nums">
+                        {avg !== null ? `${avg}%` : '-'}
+                      </p>
+                      <p className="text-xs font-mono tabular-nums text-[var(--text-ink-3)]">
+                        {courseGrade
+                          ? `${courseGrade.letter} · ${courseGrade.mutu.toFixed(2)}`
+                          : t('courseGrades.hiddenUntilReleased')}
+                      </p>
+                    </div>
+                    <ArrowRight className="w-4 h-4 text-[var(--text-ink-3)]" aria-hidden="true" />
                   </div>
-                  <ArrowRight className="w-4 h-4 text-[var(--text-ink-3)]" />
                 </div>
               </div>
             );
           })}
         </div>
       )}
+      {printSheetPortal}
     </div>
   );
 };
