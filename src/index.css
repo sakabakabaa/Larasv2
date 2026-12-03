@@ -1597,5 +1597,23 @@
     break-inside: avoid;
     page-break-inside: avoid;
   }
+
+  /* Footer and signature flow after the content and stay with the content before them. */
+  html:has(body[data-report-card-open="true"]),
+  body[data-report-card-open="true"] {
+    height: auto !important;
+    min-height: 0 !important;
+  }
+
+  .report-card-print-sheet {
+    height: auto !important;
+    min-height: 0 !important;
+    flex: none !important;
+  }
+
+  .report-card-print-footer {
+    break-before: avoid;
+    page-break-before: avoid;
+  }
 }
 

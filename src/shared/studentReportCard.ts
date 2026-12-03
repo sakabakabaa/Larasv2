@@ -38,21 +38,24 @@ export interface ReportCardItem {
   itemWeightPct: number | null;
   /** Bonus point cap when column kind is 'bonus'. */
   bonusCap: number | null;
-  /**
-   * RPS component name shown as a muted prefix. Set only when the item's group is
-   * mixed (several components), so the row still says which component it belongs to.
-   */
-  componentTitle: string | null;
 }
 
 export interface ReportCardGroup {
+  /** Kind group this section belongs to (drives the kind label fallback). */
   groupKey: ColumnKindGroupKey;
+  /** Unique id per section: React key and drawer fold state. */
+  sectionKey: string;
   items: ReportCardItem[];
   /**
-   * RPS component name (or the single column title) when every item in the group
-   * shares one component. Null means show the kind label (e.g. "Manual" for mixed groups).
+   * Section header: RPS component name (or the lone column title). Null means show the
+   * kind label. A kind group with several components is split into one section each.
    */
   componentTitle: string | null;
+  /**
+   * True when the section has one item whose title equals the section name. The row then
+   * omits its title, because the section header already shows it.
+   */
+  compactItem: boolean;
   /** True when items have no own weight, share one component and equal max points. */
   weightSharedEqually: boolean;
   /** Configured weight % attributed to this group, or null when unweighted/bonus. */
@@ -295,23 +298,105 @@ function buildCpmkRows(
   return rows;
 }
 
+interface ReportCardSectionSpec {
+  sectionKey: string;
+  groupKey: ColumnKindGroupKey;
+  cols: ResolvedGradebookColumn[];
+  /** RPS component code of this section; null for bonus or columns without a component. */
+  componentCode: string | null;
+  /** Name before disambiguation; null means show the kind label. */
+  baseTitle: string | null;
+  /** Section header: baseTitle, plus the code when another component has the same name. */
+  displayTitle: string | null;
+}
+
 /**
- * Group title from the RPS component name when all items share one component (same
- * naming the Penilaian grid uses for component bands). A lone column without a component
- * uses its own title. Mixed groups return null so the kind label stays as the fallback.
+ * Splits each kind group into one section per RPS component, in RPS component order, so a
+ * mixed group (e.g. "Manual" holding several components) reads as one block per component.
+ * Naming matches the Penilaian grid bands (RPS title; a lone column without a component uses
+ * its own title). Bonus stays one section. Components sharing a name get the code appended.
  */
-function resolveGroupComponentTitle(
-  groupKey: ColumnKindGroupKey,
-  groupCols: readonly ResolvedGradebookColumn[],
+function buildReportCardSections(
+  course: Course,
+  colsByGroup: ReadonlyMap<ColumnKindGroupKey, ResolvedGradebookColumn[]>,
   rpsTitleByCode: ReadonlyMap<string, string>
-): string | null {
-  if (groupKey === 'bonus') return null;
-  const codes = new Set(groupCols.map((c) => c.componentCode ?? null));
-  if (codes.size !== 1) return null;
-  const [code] = [...codes];
-  if (code !== null) return rpsTitleByCode.get(code) ?? null;
-  if (groupCols.length === 1) return groupCols[0].title.trim() || null;
-  return null;
+): ReportCardSectionSpec[] {
+  const rpsOrder = new Map<string, number>();
+  (course.assessmentComponents ?? []).forEach((comp, idx) => {
+    if (comp.code && !rpsOrder.has(comp.code)) rpsOrder.set(comp.code, idx);
+  });
+
+  const specs: Omit<ReportCardSectionSpec, 'displayTitle'>[] = [];
+  for (const groupKey of KIND_GROUP_ORDER) {
+    const groupCols = colsByGroup.get(groupKey);
+    if (!groupCols || groupCols.length === 0) continue;
+
+    if (groupKey === 'bonus') {
+      specs.push({
+        sectionKey: groupKey,
+        groupKey,
+        cols: groupCols,
+        componentCode: null,
+        baseTitle: null,
+      });
+      continue;
+    }
+
+    const byCode = new Map<string | null, ResolvedGradebookColumn[]>();
+    for (const col of groupCols) {
+      const code = col.componentCode || null;
+      const list = byCode.get(code);
+      if (list) list.push(col);
+      else byCode.set(code, [col]);
+    }
+
+    const codes = [...byCode.keys()].sort((a, b) => {
+      if (a === b) return 0;
+      if (a === null) return 1;
+      if (b === null) return -1;
+      return (
+        (rpsOrder.get(a) ?? Number.MAX_SAFE_INTEGER) - (rpsOrder.get(b) ?? Number.MAX_SAFE_INTEGER)
+      );
+    });
+
+    for (const code of codes) {
+      const cols = byCode.get(code) ?? [];
+      let baseTitle: string | null;
+      if (code !== null) {
+        baseTitle = rpsTitleByCode.get(code) ?? null;
+      } else {
+        baseTitle = cols.length === 1 ? cols[0].title.trim() || null : null;
+      }
+      specs.push({
+        sectionKey: `${groupKey}:${code ?? 'none'}`,
+        groupKey,
+        cols,
+        componentCode: code,
+        baseTitle,
+      });
+    }
+  }
+
+  // Two different components with the same name would look identical: append the code to both.
+  const componentsByTitle = new Map<string, Set<string>>();
+  for (const spec of specs) {
+    if (!spec.baseTitle || !spec.componentCode) continue;
+    const key = spec.baseTitle.toLowerCase();
+    const set = componentsByTitle.get(key) ?? new Set<string>();
+    set.add(spec.componentCode);
+    componentsByTitle.set(key, set);
+  }
+
+  return specs.map((spec) => {
+    const clashes =
+      spec.baseTitle !== null &&
+      spec.componentCode !== null &&
+      (componentsByTitle.get(spec.baseTitle.toLowerCase())?.size ?? 0) > 1;
+    return {
+      ...spec,
+      displayTitle: clashes ? `${spec.baseTitle} (${spec.componentCode})` : spec.baseTitle,
+    };
+  });
 }
 
 export function buildStudentReportCardModel(params: {
@@ -387,12 +472,11 @@ export function buildStudentReportCardModel(params: {
   const groups: ReportCardGroup[] = [];
   let scoredOrExcusedCount = 0;
 
-  for (const groupKey of KIND_GROUP_ORDER) {
-    const groupCols = colsByGroup.get(groupKey);
-    if (!groupCols || groupCols.length === 0) continue;
-
+  const sectionSpecs = buildReportCardSections(course, colsByGroup, rpsTitleByCode);
+  for (const spec of sectionSpecs) {
+    const { groupKey, cols: groupCols } = spec;
     const isBonus = groupKey === 'bonus';
-    const groupComponentTitle = resolveGroupComponentTitle(groupKey, groupCols, rpsTitleByCode);
+    const groupComponentTitle = spec.displayTitle;
     const items: ReportCardItem[] = groupCols.map((col) => {
       const cell = row.cellsByColumnId[col.id];
       const itemStatus = classifyItemStatus(col, cell);
@@ -415,12 +499,6 @@ export function buildStudentReportCardModel(params: {
           ? col.bonusMax
           : col.maxPoints
         : null;
-      // Prefix only in mixed groups; a single-component group already shows that name.
-      const componentTitle =
-        !isBonus && groupComponentTitle === null && col.componentCode
-          ? rpsTitleByCode.get(col.componentCode) ?? null
-          : null;
-
       return {
         column: col,
         cell,
@@ -432,7 +510,6 @@ export function buildStudentReportCardModel(params: {
         isUnpublished,
         itemWeightPct,
         bonusCap,
-        componentTitle,
       };
     });
 
@@ -513,10 +590,18 @@ export function buildStudentReportCardModel(params: {
       groupCols.every((c) => !(typeof c.weight === 'number' && c.weight > 0)) &&
       new Set(groupCols.map((c) => c.maxPoints)).size === 1;
 
+    const compactItem =
+      !isBonus &&
+      items.length === 1 &&
+      spec.baseTitle !== null &&
+      groupCols[0].title.trim().toLowerCase() === spec.baseTitle.trim().toLowerCase();
+
     groups.push({
       groupKey,
+      sectionKey: spec.sectionKey,
       items,
       componentTitle: groupComponentTitle,
+      compactItem,
       weightSharedEqually,
       weightPct,
       subtotalPct,

@@ -104,7 +104,7 @@ export const StudentDetailDrawer: React.FC<StudentDetailDrawerProps> = ({
   const [scoreDraft, setScoreDraft] = useState('');
   const [noteDraft, setNoteDraft] = useState('');
   const [formError, setFormError] = useState<string | null>(null);
-  const [expandedGroups, setExpandedGroups] = useState<Set<ColumnKindGroupKey>>(() => new Set());
+  const [expandedGroups, setExpandedGroups] = useState<Set<string>>(() => new Set());
   const [outcomesOpen, setOutcomesOpen] = useState(false);
   const [overrideOpen, setOverrideOpen] = useState(false);
   const [confirmClearOpen, setConfirmClearOpen] = useState(false);
@@ -244,11 +244,11 @@ export const StudentDetailDrawer: React.FC<StudentDetailDrawerProps> = ({
     });
   }, [override?.updatedAt, locale]);
 
-  const toggleGroupExpanded = (groupKey: ColumnKindGroupKey) => {
+  const toggleGroupExpanded = (sectionKey: string) => {
     setExpandedGroups((prev) => {
       const next = new Set(prev);
-      if (next.has(groupKey)) next.delete(groupKey);
-      else next.add(groupKey);
+      if (next.has(sectionKey)) next.delete(sectionKey);
+      else next.add(sectionKey);
       return next;
     });
   };
@@ -271,11 +271,15 @@ export const StudentDetailDrawer: React.FC<StudentDetailDrawerProps> = ({
       return;
     }
 
-    if (flag.targetGroupKey) {
+    // Open the component section that holds the target item, so its row can be scrolled to.
+    const targetSection = model?.groups.find((group) =>
+      group.items.some((item) => item.column.id === flag.targetColumnId)
+    );
+    if (targetSection) {
       setExpandedGroups((prev) => {
-        if (prev.has(flag.targetGroupKey!)) return prev;
+        if (prev.has(targetSection.sectionKey)) return prev;
         const next = new Set(prev);
-        next.add(flag.targetGroupKey!);
+        next.add(targetSection.sectionKey);
         return next;
       });
     }
@@ -809,7 +813,7 @@ export const StudentDetailDrawer: React.FC<StudentDetailDrawerProps> = ({
                       </thead>
 
                       {model.groups.map((group) => {
-                        const isExpanded = expandedGroups.has(group.groupKey);
+                        const isExpanded = expandedGroups.has(group.sectionKey);
                         const hasOverflow = group.items.length > GROUP_COLLAPSE_LIMIT;
                         const visibleItems =
                           hasOverflow && !isExpanded
@@ -819,7 +823,7 @@ export const StudentDetailDrawer: React.FC<StudentDetailDrawerProps> = ({
 
                         return (
                           <tbody
-                            key={group.groupKey}
+                            key={group.sectionKey}
                             className="divide-y divide-[var(--border-subtle)]/70"
                           >
                             {/* Group Header Row */}
@@ -903,21 +907,21 @@ export const StudentDetailDrawer: React.FC<StudentDetailDrawerProps> = ({
                                   <td className="py-2.5 pl-4 pr-2 align-middle">
                                     <div className="flex items-center gap-1 min-w-0">
                                       <div className="min-w-0">
-                                        {item.componentTitle && (
-                                          <span className="block text-[10px] text-[var(--text-ink-3)] truncate">
-                                            {item.componentTitle}
+                                        {group.compactItem ? (
+                                          // Section header already shows this name; keep it for screen readers only.
+                                          <span className="sr-only">{item.column.title}</span>
+                                        ) : (
+                                          <span
+                                            title={item.column.title}
+                                            className={`block text-xs truncate ${
+                                              isQuietRow
+                                                ? 'text-[var(--text-ink-2)]'
+                                                : 'font-medium text-[var(--text-ink)]'
+                                            }`}
+                                          >
+                                            {item.column.title}
                                           </span>
                                         )}
-                                        <span
-                                          title={item.column.title}
-                                          className={`block text-xs truncate ${
-                                            isQuietRow
-                                              ? 'text-[var(--text-ink-2)]'
-                                              : 'font-medium text-[var(--text-ink)]'
-                                          }`}
-                                        >
-                                          {item.column.title}
-                                        </span>
                                       </div>
                                       {renderRowLink(item)}
                                     </div>
@@ -978,7 +982,7 @@ export const StudentDetailDrawer: React.FC<StudentDetailDrawerProps> = ({
                                   <button
                                     type="button"
                                     aria-expanded={isExpanded}
-                                    onClick={() => toggleGroupExpanded(group.groupKey)}
+                                    onClick={() => toggleGroupExpanded(group.sectionKey)}
                                     className="inline-flex items-center gap-1 text-xs font-medium text-[var(--brand-text)] hover:underline py-0.5 cursor-pointer"
                                   >
                                     {isExpanded ? (

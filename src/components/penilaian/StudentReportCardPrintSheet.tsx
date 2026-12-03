@@ -231,7 +231,7 @@ export const StudentReportCardPrintSheet: React.FC<StudentReportCardPrintSheetPr
               </tr>
             </thead>
             {model.groups.map((group) => (
-              <tbody key={group.groupKey}>
+              <tbody key={group.sectionKey}>
                 <tr className="report-card-print-group-header bg-[#f3f4f6] border-t border-b border-[#cccccc]">
                   <td colSpan={4} className="py-1.5 px-2">
                     <div className="flex items-center justify-between gap-4">
@@ -281,12 +281,8 @@ export const StudentReportCardPrintSheet: React.FC<StudentReportCardPrintSheetPr
                     className="report-card-print-row border-b border-[#e5e7eb]"
                   >
                     <td className="py-1.5 pr-3 pl-2 text-[#111111]">
-                      {item.componentTitle && (
-                        <span className="block text-[9.5px] text-[#666666]">
-                          {item.componentTitle}
-                        </span>
-                      )}
-                      {item.column.title}
+                      {/* Compact row: the section header already shows this name. */}
+                      {!group.compactItem && item.column.title}
                     </td>
                     <td className="py-1.5 px-2 text-right font-mono tabular-nums whitespace-nowrap">
                       {item.score !== null
@@ -345,7 +341,7 @@ export const StudentReportCardPrintSheet: React.FC<StudentReportCardPrintSheetPr
       )}
 
       {/* Formal print footer & signature */}
-      <footer className="report-card-print-avoid-break mt-8 pt-4 border-t border-[#cccccc] flex items-end justify-between gap-8 text-[11px] text-[#444444]">
+      <footer className="report-card-print-avoid-break report-card-print-footer mt-6 pt-4 border-t border-[#cccccc] flex items-end justify-between gap-8 text-[11px] text-[#444444]">
         <p>{t('penilaian.reportCard.printFooterGenerated', { date: formattedGeneratedDate })}</p>
         <div className="text-right min-w-[200px]">
           <div className="h-12 border-b border-[#444444] mb-1.5" />
