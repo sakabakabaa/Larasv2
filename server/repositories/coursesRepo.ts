@@ -258,10 +258,10 @@ export async function updateCoursePlan(courseId: string, plan: RpsPlanPayload) {
 
 export async function updateCourseAssessmentComponents(
   courseId: string,
-  assessmentComponents: AssessmentComponent[]
+  assessmentComponents: AssessmentComponent[],
+  executor: Pick<ReturnType<typeof getDb>, 'update'> = getDb()
 ) {
-  const db = getDb();
-  const [row] = await db
+  const [row] = await executor
     .update(courses)
     .set({
       assessmentComponents,

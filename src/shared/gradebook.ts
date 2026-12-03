@@ -417,7 +417,7 @@ export function buildCourseGradebook(
   const courseCols = persistedColumns.filter((c) => c.courseId === course.id);
   const courseEntries = persistedEntries.filter((e) => e.courseId === course.id);
 
-  // RPS assessment components with positive weight
+  // RPS assessment components (including 0%-weight groups so columns keep their group binding)
   const rpsComponents: AssessmentComponent[] = (course.assessmentComponents ?? []).filter(
     (c) => c.code && c.title
   );
@@ -431,7 +431,7 @@ export function buildCourseGradebook(
     weightedComponents.length > 0 ? 'rps_weighted' : 'points_fallback';
   const rpsWeightBalanced =
     calculationMode === 'rps_weighted' && Math.abs(configuredWeightPct - 100) < 0.01;
-  const validComponentCodes = new Set(weightedComponents.map((c) => c.code));
+  const validComponentCodes = new Set(rpsComponents.map((c) => c.code));
 
   const persistedBySourceKey = new Map<string, GradebookColumn>();
   for (const col of courseCols) {
@@ -947,7 +947,7 @@ export function buildCourseGradebook(
         let weightedSum = 0;
         let coveredWeightPct = 0;
 
-        for (const comp of weightedComponents) {
+        for (const comp of rpsComponents) {
           const compCols = regularCols.filter((c) => c.componentCode === comp.code);
           let earnedPoints = 0;
           let possiblePoints = 0;
@@ -973,7 +973,7 @@ export function buildCourseGradebook(
             (col) => !cellsByColumnId[col.id]?.notApplicable
           ).length;
           const pct = possiblePoints > 0 ? roundOneDecimal((earnedPoints / possiblePoints) * 100) : null;
-          const weight = Number(comp.weight ?? 0);
+          const weight = Math.max(0, Number(comp.weight ?? 0));
           componentSubtotals[comp.code] = {
             componentCode: comp.code,
             title: comp.title,
@@ -1069,15 +1069,18 @@ export function buildCourseGradebook(
 
   // 4) Group visible columns by RPS component
   const groups: ResolvedComponentGroup[] = [];
-  for (const comp of weightedComponents) {
+  for (const comp of rpsComponents) {
+    const weight = Math.max(0, Number(comp.weight ?? 0));
     const cols = visibleColumns.filter((c) => c.componentCode === comp.code);
-    groups.push({
-      code: comp.code,
-      title: comp.title,
-      weight: Number(comp.weight ?? 0),
-      isUnmapped: false,
-      columns: cols,
-    });
+    if (weight > 0 || cols.length > 0) {
+      groups.push({
+        code: comp.code,
+        title: comp.title,
+        weight,
+        isUnmapped: false,
+        columns: cols,
+      });
+    }
   }
   const unmappedCols = visibleColumns.filter(
     (c) => !c.componentCode || !validComponentCodes.has(c.componentCode)

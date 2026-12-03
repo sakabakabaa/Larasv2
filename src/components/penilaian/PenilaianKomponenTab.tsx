@@ -28,6 +28,8 @@ import {
   formatContributionTag,
   formatIndonesianDecimal,
   formatWeightNumber,
+  getLinkableAssignments,
+  resolveComponentModalMode,
   roundWeight,
   validateMainWeightChange,
   type KomponenBonusItem,
@@ -91,8 +93,21 @@ export const AddComponentModal: React.FC<AddComponentModalProps> = ({
   onSave,
 }) => {
   const t = useT();
-  const isEditing = Boolean(editingMainItem || editingBonusItem || editingColumn);
-  const isEditingGroup = Boolean(editingMainItem?.isGroup);
+  const {
+    isEditing,
+    isEditingGroup,
+    isEditingSubItem,
+    canSwitchCategory,
+  } = resolveComponentModalMode({
+    editingMainItem,
+    editingBonusItem,
+    editingColumn,
+  });
+
+  const parentMainItem = useMemo(() => {
+    if (!editingColumn) return null;
+    return mainItems.find((m) => m.columns.some((c) => c.id === editingColumn.id)) ?? null;
+  }, [editingColumn, mainItems]);
 
   const [category, setCategory] = useState<'main' | 'bonus'>('main');
   const [source, setSource] = useState<ComponentModalSource>('manual');
@@ -104,14 +119,23 @@ export const AddComponentModal: React.FC<AddComponentModalProps> = ({
   const [reduceOtherKey, setReduceOtherKey] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  const unlinkedAssignments = useMemo(() => {
-    const linkedIds = new Set(
-      existingColumns
-        .filter((c) => c.sourceType === 'assignment' && c.sourceId)
-        .map((c) => c.sourceId!)
-    );
-    return courseAssignments.filter((a) => !linkedIds.has(a.id));
-  }, [existingColumns, courseAssignments]);
+  const linkableAssignments = useMemo(
+    () => getLinkableAssignments(courseAssignments, existingColumns, mainItems),
+    [courseAssignments, existingColumns, mainItems]
+  );
+
+  const groupedAssignmentParentByAsgId = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const item of mainItems) {
+      if (!item.isGroup) continue;
+      for (const col of item.columns) {
+        if (col.sourceType === 'assignment' && col.sourceId) {
+          map.set(col.sourceId, item.title);
+        }
+      }
+    }
+    return map;
+  }, [mainItems]);
 
   const hasAttendanceColumn = useMemo(
     () => existingColumns.some((c) => c.sourceType === 'attendance'),
@@ -175,8 +199,8 @@ export const AddComponentModal: React.FC<AddComponentModalProps> = ({
     setMaxPoints('100');
     setWeight(remaining > 0 ? String(Math.min(10, remaining)) : '5');
     setBonusMax('5');
-    setSelectedAssignmentId(unlinkedAssignments[0]?.id ?? '');
-  }, [open, editingMainItem, editingBonusItem, editingColumn, totalMainWeightPct, unlinkedAssignments]);
+    setSelectedAssignmentId(linkableAssignments[0]?.id ?? '');
+  }, [open, editingMainItem, editingBonusItem, editingColumn, totalMainWeightPct, linkableAssignments]);
 
   // Weight budget excluding the item currently being edited
   const currentEditingWeight = useMemo(() => {
@@ -201,12 +225,12 @@ export const AddComponentModal: React.FC<AddComponentModalProps> = ({
   const parsedMaxPoints = useMemo(() => {
     if (source === 'assignment' && !isEditing) {
       const picked =
-        unlinkedAssignments.find((a) => a.id === selectedAssignmentId) ?? unlinkedAssignments[0];
+        linkableAssignments.find((a) => a.id === selectedAssignmentId) ?? linkableAssignments[0];
       return picked?.points ?? 100;
     }
     const num = Number(maxPoints.replace(',', '.'));
     return Number.isFinite(num) && num > 0 ? Math.round(num * 100) / 100 : 100;
-  }, [source, isEditing, unlinkedAssignments, selectedAssignmentId, maxPoints]);
+  }, [source, isEditing, linkableAssignments, selectedAssignmentId, maxPoints]);
 
   const parsedBonusMax = useMemo(() => {
     const num = Number(bonusMax.replace(',', '.'));
@@ -229,6 +253,7 @@ export const AddComponentModal: React.FC<AddComponentModalProps> = ({
   }, [weightCheck, mainItems, editingMainItem]);
 
   const effectiveWeightFits =
+    isEditingSubItem ||
     category === 'bonus' ||
     weightCheck.ok ||
     Boolean(
@@ -238,6 +263,14 @@ export const AddComponentModal: React.FC<AddComponentModalProps> = ({
 
   // Live single-line math preview
   const liveMathPreview = useMemo(() => {
+    if (isEditingSubItem) {
+      return parentMainItem
+        ? t('penilaian.addModal.subItemWeightNote', {
+            parent: parentMainItem.title,
+            weight: formatWeightNumber(parentMainItem.weight),
+          })
+        : t('penilaian.addModal.subItemWeightNoteGeneric');
+    }
     if (category === 'bonus') {
       const cap = parsedBonusMax > 0 ? parsedBonusMax : 5;
       return t('penilaian.addModal.livePreviewBonus', { max: formatWeightNumber(cap) });
@@ -252,7 +285,7 @@ export const AddComponentModal: React.FC<AddComponentModalProps> = ({
       half: formatWeightNumber(halfVal),
       halfPts: formatIndonesianDecimal(halfPts, 1),
     });
-  }, [category, parsedBonusMax, parsedMaxPoints, parsedWeight, t]);
+  }, [isEditingSubItem, parentMainItem, category, parsedBonusMax, parsedMaxPoints, parsedWeight, t]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -263,7 +296,7 @@ export const AddComponentModal: React.FC<AddComponentModalProps> = ({
 
     if (!isEditing && source === 'assignment') {
       pickedAssignment =
-        unlinkedAssignments.find((a) => a.id === selectedAssignmentId) ?? unlinkedAssignments[0];
+        linkableAssignments.find((a) => a.id === selectedAssignmentId) ?? linkableAssignments[0];
       if (!pickedAssignment) {
         setErrorMsg(t('penilaian.addModal.noUnlinkedAssignments'));
         return;
@@ -303,9 +336,13 @@ export const AddComponentModal: React.FC<AddComponentModalProps> = ({
       source,
       assignment: pickedAssignment,
       maxPoints: category === 'bonus' ? parsedBonusMax : parsedMaxPoints,
-      weight: category === 'bonus' ? 0 : parsedWeight,
+      weight: isEditingSubItem
+        ? editingColumn?.weight ?? 0
+        : category === 'bonus'
+        ? 0
+        : parsedWeight,
       bonusMax: category === 'bonus' ? parsedBonusMax : 0,
-      ...(reduceOtherKey && !weightCheck.ok
+      ...(reduceOtherKey && !weightCheck.ok && !isEditingSubItem
         ? { reduceOtherKey, reduceOtherBy: weightCheck.exceededBy }
         : {}),
       editingMainItem,
@@ -337,7 +374,7 @@ export const AddComponentModal: React.FC<AddComponentModalProps> = ({
       </div>
 
       {/* Category Toggle: Komponen Utama vs Bonus */}
-      {!isEditingGroup && (
+      {canSwitchCategory && (
         <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-[var(--bg-surface-2)] border border-[var(--border-subtle)]">
           <button
             type="button"
@@ -394,7 +431,7 @@ export const AddComponentModal: React.FC<AddComponentModalProps> = ({
                   {
                     id: 'assignment',
                     label: t('penilaian.addModal.sourceAssignment'),
-                    disabled: unlinkedAssignments.length === 0,
+                    disabled: linkableAssignments.length === 0,
                   },
                   {
                     id: 'attendance',
@@ -415,7 +452,7 @@ export const AddComponentModal: React.FC<AddComponentModalProps> = ({
                       if (opt.id === 'attendance' && !title.trim()) {
                         setTitle('Kehadiran');
                       } else if (opt.id === 'assignment') {
-                        const first = unlinkedAssignments[0];
+                        const first = linkableAssignments[0];
                         if (first) {
                           setSelectedAssignmentId(first.id);
                           setTitle(first.title);
@@ -438,7 +475,7 @@ export const AddComponentModal: React.FC<AddComponentModalProps> = ({
         )}
 
         {/* Assignment Picker when Source = Dari Tugas */}
-        {!isEditing && source === 'assignment' && unlinkedAssignments.length > 0 && (
+        {!isEditing && source === 'assignment' && linkableAssignments.length > 0 && (
           <div>
             <label
               htmlFor="penilaian-link-assignment"
@@ -448,11 +485,11 @@ export const AddComponentModal: React.FC<AddComponentModalProps> = ({
             </label>
             <Select
               id="penilaian-link-assignment"
-              value={selectedAssignmentId || unlinkedAssignments[0]?.id || ''}
+              value={selectedAssignmentId || linkableAssignments[0]?.id || ''}
               onChange={(e) => {
                 const nextId = e.target.value;
                 setSelectedAssignmentId(nextId);
-                const found = unlinkedAssignments.find((a) => a.id === nextId);
+                const found = linkableAssignments.find((a) => a.id === nextId);
                 if (found) {
                   setTitle(found.title);
                   setMaxPoints(String(found.points || 100));
@@ -460,11 +497,17 @@ export const AddComponentModal: React.FC<AddComponentModalProps> = ({
               }}
               className="w-full px-3 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-sm text-[var(--text-ink)] focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]"
             >
-              {unlinkedAssignments.map((a) => (
-                <option key={a.id} value={a.id}>
-                  {a.title} ({t('penilaian.komponen.maxShort', { max: a.points })})
-                </option>
-              ))}
+              {linkableAssignments.map((a) => {
+                const groupTitle = groupedAssignmentParentByAsgId.get(a.id);
+                const maxText = t('penilaian.komponen.maxShort', { max: a.points });
+                return (
+                  <option key={a.id} value={a.id}>
+                    {groupTitle
+                      ? `${a.title} (${t('penilaian.addModal.groupedAssignmentHint', { group: groupTitle })} · ${maxText})`
+                      : `${a.title} (${maxText})`}
+                  </option>
+                );
+              })}
             </Select>
           </div>
         )}
@@ -491,7 +534,7 @@ export const AddComponentModal: React.FC<AddComponentModalProps> = ({
         {category === 'main' ? (
           <div className="grid grid-cols-2 gap-3">
             {!isEditingGroup && (
-              <div>
+              <div className={isEditingSubItem ? 'col-span-2' : ''}>
                 <label
                   htmlFor="penilaian-comp-max"
                   className="block text-xs font-medium text-[var(--text-ink-2)] mb-1"
@@ -511,47 +554,49 @@ export const AddComponentModal: React.FC<AddComponentModalProps> = ({
               </div>
             )}
 
-            <div className={isEditingGroup ? 'col-span-2' : ''}>
-              <div className="flex items-center justify-between gap-2 mb-1">
-                <label
-                  htmlFor="penilaian-comp-weight"
-                  className="text-xs font-medium text-[var(--text-ink-2)]"
-                >
-                  {t('penilaian.addModal.weightLabel')}
-                </label>
-                <span
-                  className={`text-[11px] font-mono tabular-nums font-semibold ${
+            {!isEditingSubItem && (
+              <div className={isEditingGroup ? 'col-span-2' : ''}>
+                <div className="flex items-center justify-between gap-2 mb-1">
+                  <label
+                    htmlFor="penilaian-comp-weight"
+                    className="text-xs font-medium text-[var(--text-ink-2)]"
+                  >
+                    {t('penilaian.addModal.weightLabel')}
+                  </label>
+                  <span
+                    className={`text-[11px] font-mono tabular-nums font-semibold ${
+                      !weightCheck.ok && !reduceOtherKey
+                        ? 'text-[#dc2626]'
+                        : weightCheck.maxAllowed === 0
+                        ? 'text-[#d97706]'
+                        : 'text-[var(--text-ink-3)]'
+                    }`}
+                  >
+                    {t('penilaian.addModal.remainingBadge', {
+                      remaining: formatWeightNumber(weightCheck.maxAllowed),
+                    })}
+                  </span>
+                </div>
+                <input
+                  id="penilaian-comp-weight"
+                  type="number"
+                  min={0}
+                  max={100}
+                  step="0.5"
+                  value={weight}
+                  onChange={(e) => {
+                    setWeight(e.target.value);
+                    setReduceOtherKey(null);
+                    setErrorMsg(null);
+                  }}
+                  className={`w-full px-3.5 py-2.5 rounded-xl border text-sm font-mono tabular-nums text-[var(--text-ink)] focus:outline-none focus:ring-2 ${
                     !weightCheck.ok && !reduceOtherKey
-                      ? 'text-[#dc2626]'
-                      : weightCheck.maxAllowed === 0
-                      ? 'text-[#d97706]'
-                      : 'text-[var(--text-ink-3)]'
+                      ? 'border-[#dc2626] bg-[#dc2626]/5 focus:ring-[#dc2626]/20'
+                      : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] focus:border-[var(--brand-action)] focus:ring-[var(--brand-action)]/20'
                   }`}
-                >
-                  {t('penilaian.addModal.remainingBadge', {
-                    remaining: formatWeightNumber(weightCheck.maxAllowed),
-                  })}
-                </span>
+                />
               </div>
-              <input
-                id="penilaian-comp-weight"
-                type="number"
-                min={0}
-                max={100}
-                step="0.5"
-                value={weight}
-                onChange={(e) => {
-                  setWeight(e.target.value);
-                  setReduceOtherKey(null);
-                  setErrorMsg(null);
-                }}
-                className={`w-full px-3.5 py-2.5 rounded-xl border text-sm font-mono tabular-nums text-[var(--text-ink)] focus:outline-none focus:ring-2 ${
-                  !weightCheck.ok && !reduceOtherKey
-                    ? 'border-[#dc2626] bg-[#dc2626]/5 focus:ring-[#dc2626]/20'
-                    : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] focus:border-[var(--brand-action)] focus:ring-[var(--brand-action)]/20'
-                }`}
-              />
-            </div>
+            )}
           </div>
         ) : (
           <div>
@@ -575,7 +620,7 @@ export const AddComponentModal: React.FC<AddComponentModalProps> = ({
         )}
 
         {/* Hard 100% Cap Helper Actions when exceeding remaining budget */}
-        {category === 'main' && !weightCheck.ok && (
+        {category === 'main' && !isEditingSubItem && !weightCheck.ok && (
           <div className="rounded-xl border border-[#dc2626]/30 bg-[#dc2626]/6 px-3.5 py-2.5 space-y-2">
             <p className="text-xs font-medium text-[#dc2626]">
               {t('penilaian.addModal.capExceeded', {
@@ -625,8 +670,12 @@ export const AddComponentModal: React.FC<AddComponentModalProps> = ({
           </div>
         )}
 
-        {/* Single-line Live Math Preview */}
-        <div className="rounded-xl bg-[var(--bg-surface-2)] px-3.5 py-2.5 text-xs font-mono tabular-nums text-[var(--text-ink-2)] truncate">
+        {/* Single-line Live Math Preview (or parent-weight inheritance note for sub-items) */}
+        <div
+          className={`rounded-xl bg-[var(--bg-surface-2)] px-3.5 py-2.5 text-xs text-[var(--text-ink-2)] truncate ${
+            isEditingSubItem ? '' : 'font-mono tabular-nums'
+          }`}
+        >
           {liveMathPreview}
         </div>
 
@@ -679,6 +728,7 @@ export interface PenilaianKomponenTabProps {
   onEditBonusItem: (item: KomponenBonusItem) => void;
   onEditColumn: (col: ResolvedGradebookColumn) => void;
   onRequestDeleteColumn: (col: ResolvedGradebookColumn) => void;
+  onRequestDeleteMainItem?: (item: KomponenMainItem) => void;
 }
 
 export const PenilaianKomponenTab: React.FC<PenilaianKomponenTabProps> = ({
@@ -697,6 +747,7 @@ export const PenilaianKomponenTab: React.FC<PenilaianKomponenTabProps> = ({
   onEditBonusItem,
   onEditColumn,
   onRequestDeleteColumn,
+  onRequestDeleteMainItem,
 }) => {
   const t = useT();
   const model = useMemo(() => buildKomponenModel(course, ledger), [course, ledger]);
@@ -859,7 +910,8 @@ export const PenilaianKomponenTab: React.FC<PenilaianKomponenTabProps> = ({
                 ? formatContributionTag(item.maxPoints, item.weight)
                 : null;
               const canDeleteSingle =
-                !item.isGroup && item.columns[0]?.sourceType === 'manual';
+                !item.isGroup &&
+                (item.columns.length === 0 || item.columns[0]?.sourceType === 'manual');
               const weightInputVal =
                 weightDrafts[item.key] !== undefined
                   ? weightDrafts[item.key]
@@ -1106,7 +1158,13 @@ export const PenilaianKomponenTab: React.FC<PenilaianKomponenTabProps> = ({
                       {canDeleteSingle && (
                         <button
                           type="button"
-                          onClick={() => onRequestDeleteColumn(item.columns[0])}
+                          onClick={() => {
+                            if (item.columns.length > 0) {
+                              onRequestDeleteColumn(item.columns[0]);
+                            } else {
+                              onRequestDeleteMainItem?.(item);
+                            }
+                          }}
                           aria-label={t('penilaian.colMenu.delete')}
                           title={t('penilaian.colMenu.delete')}
                           className="p-1.5 rounded-lg text-[var(--text-ink-3)] hover:text-[#dc2626] hover:bg-[#dc2626]/8"

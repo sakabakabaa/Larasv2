@@ -59,10 +59,13 @@ import {
   type PenilaianTab,
 } from '../../shared/penilaianWorkspace';
 import {
+  applyKomponenModalEdit,
   buildKomponenModel,
+  buildKomponenSyncPayload,
   buildSyncedAssessmentComponents,
   computeAutoFillWeights,
   formatWeightNumber,
+  removeColumnFromKomponenModel,
   reorderMainItems,
   reorderSubItemsInGroup,
   roundWeight,
@@ -502,6 +505,7 @@ export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
   const [publishing, setPublishing] = useState(false);
   const [clearConfirmCol, setClearConfirmCol] = useState<ResolvedGradebookColumn | null>(null);
   const [deleteConfirmCol, setDeleteConfirmCol] = useState<ResolvedGradebookColumn | null>(null);
+  const [deleteConfirmMainItem, setDeleteConfirmMainItem] = useState<KomponenMainItem | null>(null);
   const [savingColumn, setSavingColumn] = useState(false);
   const [applyingPreset, setApplyingPreset] = useState(false);
   const [rpsSyncState, setRpsSyncState] = useState<'synced' | 'saving' | 'error'>('synced');
@@ -703,62 +707,12 @@ export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
       extraNewColumns: readonly GradebookComponentSyncColumnInput[] = []
     ): Promise<boolean> => {
       if (!activeCourse) return false;
-      const { assessmentComponents, codeByIndex } = buildSyncedAssessmentComponents(
+      const { columns: syncColumns, assessmentComponents } = buildKomponenSyncPayload(
         nextMainItems,
-        activeCourse.assessmentComponents ?? []
+        nextBonusItems,
+        activeCourse.assessmentComponents ?? [],
+        extraNewColumns
       );
-
-      const syncColumns: GradebookComponentSyncColumnInput[] = [];
-      let sortCursor = 10;
-
-      nextMainItems.forEach((item, idx) => {
-        const syncedCode = codeByIndex[idx] ?? null;
-        item.columns.forEach((col) => {
-          syncColumns.push({
-            persistedId: col.persistedId ?? null,
-            title: item.isGroup ? col.title : item.title,
-            kind: col.kind,
-            sourceType: col.sourceType,
-            sourceId: col.sourceId ?? null,
-            componentCode: syncedCode,
-            maxPoints: item.isGroup ? col.maxPoints : item.maxPoints,
-            weight: item.isGroup ? null : roundWeight(item.weight),
-            dueDate: col.dueDate ?? null,
-            sortOrder: sortCursor,
-            includeInTotal: true,
-            published: col.published,
-          });
-          sortCursor += 10;
-        });
-      });
-
-      nextBonusItems.forEach((bonus) => {
-        const col = bonus.column;
-        syncColumns.push({
-          persistedId: col.persistedId ?? null,
-          title: bonus.title,
-          kind: 'bonus',
-          sourceType: col.sourceType,
-          sourceId: col.sourceId ?? null,
-          componentCode: null,
-          maxPoints: bonus.maxBonus,
-          weight: 0,
-          bonusMax: bonus.maxBonus,
-          dueDate: col.dueDate ?? null,
-          sortOrder: sortCursor,
-          includeInTotal: true,
-          published: col.published,
-        });
-        sortCursor += 10;
-      });
-
-      extraNewColumns.forEach((extra) => {
-        syncColumns.push({
-          ...extra,
-          sortOrder: sortCursor,
-        });
-        sortCursor += 10;
-      });
 
       setSavingColumn(true);
       const ok = await runWithRpsPulse(async () => {
@@ -890,7 +844,33 @@ export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
     async (payload: ComponentModalSavePayload) => {
       if (!activeCourse || !komponenModel) return;
 
-      // Apply optional 100%-cap donor weight deduction
+      if (payload.mode === 'edit') {
+        const edited = applyKomponenModalEdit(
+          komponenModel.mainItems,
+          komponenModel.bonusItems,
+          {
+            category: payload.category,
+            title: payload.title,
+            maxPoints: payload.maxPoints,
+            weight: payload.weight,
+            bonusMax: payload.bonusMax,
+            reduceOtherKey: payload.reduceOtherKey,
+            reduceOtherBy: payload.reduceOtherBy,
+            editingMainItem: payload.editingMainItem,
+            editingBonusItem: payload.editingBonusItem,
+            editingColumn: payload.editingColumn,
+          }
+        );
+
+        const ok = await persistKomponenMutation(edited.mainItems, edited.bonusItems);
+        if (ok) {
+          closeComponentModal();
+          pushToast(t('penilaian.addModal.updatedToast', { title: payload.title }), 'success');
+        }
+        return;
+      }
+
+      // Apply optional 100%-cap donor weight deduction for Create mode
       let nextMain = komponenModel.mainItems.map((m) => {
         if (payload.reduceOtherKey && m.key === payload.reduceOtherKey && payload.reduceOtherBy) {
           return {
@@ -901,50 +881,6 @@ export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
         return m;
       });
       let nextBonus = [...komponenModel.bonusItems];
-
-      if (payload.mode === 'edit') {
-        if (payload.editingMainItem) {
-          const targetKey = payload.editingMainItem.key;
-          nextMain = nextMain.map((m) =>
-            m.key === targetKey
-              ? {
-                  ...m,
-                  title: payload.title,
-                  weight: roundWeight(payload.weight),
-                  maxPoints: m.isGroup ? m.maxPoints : payload.maxPoints,
-                }
-              : m
-          );
-        } else if (payload.editingBonusItem) {
-          const targetKey = payload.editingBonusItem.key;
-          nextBonus = nextBonus.map((b) =>
-            b.key === targetKey
-              ? {
-                  ...b,
-                  title: payload.title,
-                  maxBonus: payload.bonusMax,
-                }
-              : b
-          );
-        } else if (payload.editingColumn) {
-          const colId = payload.editingColumn.id;
-          nextMain = nextMain.map((m) => ({
-            ...m,
-            columns: m.columns.map((c) =>
-              c.id === colId
-                ? { ...c, title: payload.title, maxPoints: payload.maxPoints }
-                : c
-            ),
-          }));
-        }
-
-        const ok = await persistKomponenMutation(nextMain, nextBonus);
-        if (ok) {
-          closeComponentModal();
-          pushToast(t('penilaian.addModal.updatedToast', { title: payload.title }), 'success');
-        }
-        return;
-      }
 
       // Create mode: build atomic sync payload with the new component + RPS entry
       if (payload.category === 'bonus') {
@@ -978,6 +914,24 @@ export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
           ? 'assignment'
           : 'manual';
 
+      const linkedAsgId = payload.source === 'assignment' ? payload.assignment?.id ?? null : null;
+      const existingAsgCol = linkedAsgId
+        ? fullLedger?.columns.find(
+            (c) => c.sourceType === 'assignment' && c.sourceId === linkedAsgId
+          ) ?? null
+        : null;
+
+      if (linkedAsgId && existingAsgCol) {
+        const detached = removeColumnFromKomponenModel(
+          nextMain,
+          nextBonus,
+          existingAsgCol.id,
+          existingAsgCol.persistedId
+        );
+        nextMain = detached.mainItems;
+        nextBonus = detached.bonusItems;
+      }
+
       const syntheticItemForRps = [
         ...nextMain,
         {
@@ -994,65 +948,47 @@ export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
       );
       const newCode = codeByIndex[codeByIndex.length - 1] ?? null;
 
-      const syncColumns: GradebookComponentSyncColumnInput[] = [];
-      let sortCursor = 10;
-
-      nextMain.forEach((item, idx) => {
-        const syncedCode = codeByIndex[idx] ?? null;
-        item.columns.forEach((col) => {
-          syncColumns.push({
-            persistedId: col.persistedId ?? null,
-            title: item.isGroup ? col.title : item.title,
-            kind: col.kind,
-            sourceType: col.sourceType,
-            sourceId: col.sourceId ?? null,
-            componentCode: syncedCode,
-            maxPoints: item.isGroup ? col.maxPoints : item.maxPoints,
-            weight: item.isGroup ? null : roundWeight(item.weight),
-            dueDate: col.dueDate ?? null,
-            sortOrder: sortCursor,
-            includeInTotal: true,
-            published: col.published,
-          });
-          sortCursor += 10;
-        });
-      });
-
-      syncColumns.push({
-        persistedId: null,
+      const newMainColumn: GradebookComponentSyncColumnInput = {
+        persistedId: existingAsgCol?.persistedId ?? null,
         title: payload.title,
         kind,
         sourceType: payload.source,
-        sourceId: payload.source === 'assignment' ? payload.assignment?.id ?? null : null,
+        sourceId: linkedAsgId,
         componentCode: newCode,
         maxPoints: payload.maxPoints,
         weight: roundWeight(payload.weight),
-        dueDate: payload.source === 'assignment' ? payload.assignment?.dueDate ?? null : null,
-        sortOrder: sortCursor,
+        bonusMax: 0,
+        dueDate:
+          existingAsgCol?.dueDate ??
+          (payload.source === 'assignment' ? payload.assignment?.dueDate ?? null : null),
+        sortOrder: 0,
         includeInTotal: true,
-        published: false,
-      });
-      sortCursor += 10;
+        published: existingAsgCol?.published ?? false,
+      };
 
-      nextBonus.forEach((bonus) => {
-        const col = bonus.column;
-        syncColumns.push({
-          persistedId: col.persistedId ?? null,
-          title: bonus.title,
-          kind: 'bonus',
-          sourceType: col.sourceType,
-          sourceId: col.sourceId ?? null,
-          componentCode: null,
-          maxPoints: bonus.maxBonus,
-          weight: 0,
-          bonusMax: bonus.maxBonus,
-          dueDate: col.dueDate ?? null,
-          sortOrder: sortCursor,
-          includeInTotal: true,
-          published: col.published,
-        });
-        sortCursor += 10;
+      const { columns: baseColumns } = buildKomponenSyncPayload(
+        nextMain,
+        nextBonus,
+        activeCourse.assessmentComponents ?? []
+      );
+      // Insert the new main column right after existing main columns (before bonus columns)
+      const mainOnlyCount = baseColumns.filter((c) => c.kind !== 'bonus').length;
+      const orderedColumns = [
+        ...baseColumns.slice(0, mainOnlyCount),
+        newMainColumn,
+        ...baseColumns.slice(mainOnlyCount),
+      ].map((c, idx) => ({ ...c, sortOrder: (idx + 1) * 10 }));
+
+      // Re-align componentCode on existing main columns with codeByIndex from syntheticItemForRps
+      const mainCodeMap = new Map<string, string>();
+      nextMain.forEach((m, idx) => {
+        if (m.componentCode && codeByIndex[idx]) mainCodeMap.set(m.componentCode, codeByIndex[idx]);
       });
+      const syncColumns = orderedColumns.map((c) =>
+        c.kind !== 'bonus' && c.componentCode && mainCodeMap.has(c.componentCode)
+          ? { ...c, componentCode: mainCodeMap.get(c.componentCode)! }
+          : c
+      );
 
       setSavingColumn(true);
       const ok = await runWithRpsPulse(async () => {
@@ -1074,6 +1010,7 @@ export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
     },
     [
       activeCourse,
+      fullLedger,
       komponenModel,
       persistKomponenMutation,
       closeComponentModal,
@@ -1197,21 +1134,14 @@ export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
     const res = await deleteGradebookColumn(activeCourse.id, colId);
     setDeleteConfirmCol(null);
     if (res.ok && komponenModel) {
-      // Automatically sync remaining components back to RPS
-      const remainingMain = komponenModel.mainItems
-        .map((m) => {
-          const keptCols = m.columns.filter((c) => c.id !== deletedId && c.persistedId !== colId);
-          return {
-            ...m,
-            columns: keptCols,
-            isGroup: keptCols.length > 1,
-          };
-        })
-        .filter((m) => m.columns.length > 0);
-      const remainingBonus = komponenModel.bonusItems.filter(
-        (b) => b.column.id !== deletedId && b.column.persistedId !== colId
+      // Automatically sync remaining components back to RPS (keeping any un-columned RPS items intact)
+      const remaining = removeColumnFromKomponenModel(
+        komponenModel.mainItems,
+        komponenModel.bonusItems,
+        deletedId,
+        colId
       );
-      await persistKomponenMutation(remainingMain, remainingBonus);
+      await persistKomponenMutation(remaining.mainItems, remaining.bonusItems);
     } else if (!res.ok) {
       setSavingColumn(false);
       pushToast(res.error.message, 'error');
@@ -1219,6 +1149,14 @@ export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
       setSavingColumn(false);
       stampSaved();
     }
+  };
+
+  const handleConfirmDeleteMainItem = async () => {
+    if (!activeCourse || !deleteConfirmMainItem || !komponenModel) return;
+    const targetKey = deleteConfirmMainItem.key;
+    const remainingMain = komponenModel.mainItems.filter((m) => m.key !== targetKey);
+    setDeleteConfirmMainItem(null);
+    await persistKomponenMutation(remainingMain, komponenModel.bonusItems);
   };
 
   // Publish all course columns
@@ -1485,6 +1423,7 @@ export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
       unlockModalOpen ||
       clearConfirmCol ||
       deleteConfirmCol ||
+      deleteConfirmMainItem ||
       conflictPrompt
   );
 
@@ -2291,6 +2230,7 @@ export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
           onEditBonusItem={openEditBonusItem}
           onEditColumn={openEditColumnSmart}
           onRequestDeleteColumn={(col) => setDeleteConfirmCol(col)}
+          onRequestDeleteMainItem={(item) => setDeleteConfirmMainItem(item)}
         />
       ) : (
         <PenilaianAnalitikTab
@@ -2599,6 +2539,49 @@ export const PenilaianWorkspace: React.FC<PenilaianWorkspaceProps> = ({
                 type="button"
                 disabled={savingColumn}
                 onClick={() => void handleConfirmDeleteColumn()}
+                className="px-4 py-2 rounded-lg text-xs font-semibold bg-[var(--semantic-danger)] text-white hover:opacity-90 disabled:opacity-50"
+              >
+                {t('penilaian.colMenu.deleteConfirmBtn')}
+              </button>
+            </div>
+          </>
+        )}
+      </AnimatedModal>
+
+      {/* Delete Un-columned RPS Component Confirmation */}
+      <AnimatedModal
+        open={Boolean(deleteConfirmMainItem)}
+        onBackdropClick={() => setDeleteConfirmMainItem(null)}
+        ariaLabelledBy="penilaian-delete-rps-item-title"
+        scrimClassName="bg-[var(--scrim)] backdrop-blur-xs"
+        panelClassName="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl shadow-xl max-w-md w-full p-5 space-y-4"
+      >
+        {deleteConfirmMainItem && (
+          <>
+            <div className="space-y-1.5">
+              <h3 id="penilaian-delete-rps-item-title" className="text-sm font-bold text-[var(--text-ink)]">
+                {t('penilaian.colMenu.deleteConfirmTitle', { title: deleteConfirmMainItem.title })}
+              </h3>
+              <p className="text-xs text-[var(--text-ink-2)] leading-relaxed">
+                {t('penilaian.colMenu.deleteConfirmBody', {
+                  title: deleteConfirmMainItem.title,
+                  course: `${activeCourse.code} ${activeCourse.title}`,
+                })}
+              </p>
+            </div>
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-[var(--border-subtle)]">
+              <button
+                type="button"
+                disabled={savingColumn}
+                onClick={() => setDeleteConfirmMainItem(null)}
+                className="px-3.5 py-2 rounded-lg text-xs font-medium text-[var(--text-ink-2)] hover:bg-[var(--bg-surface-2)]"
+              >
+                {t('common.cancel')}
+              </button>
+              <button
+                type="button"
+                disabled={savingColumn}
+                onClick={() => void handleConfirmDeleteMainItem()}
                 className="px-4 py-2 rounded-lg text-xs font-semibold bg-[var(--semantic-danger)] text-white hover:opacity-90 disabled:opacity-50"
               >
                 {t('penilaian.colMenu.deleteConfirmBtn')}

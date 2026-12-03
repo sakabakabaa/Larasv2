@@ -4,6 +4,7 @@ import type {
   GradebookColumnKind,
   GradebookColumnSourceType,
 } from '../types/lms';
+import type { GradebookComponentSyncColumnInput } from '../data/api/types';
 import type { CourseGradebookLedger, ResolvedGradebookColumn } from './gradebook';
 
 // ==========================================
@@ -257,6 +258,73 @@ export function buildKomponenModel(
     }
   }
 
+  const sortByCode = new Map<string, number>();
+  for (const item of rawMainItems) {
+    if (item.componentCode) sortByCode.set(item.componentCode, item.sortOrder);
+  }
+
+  // Preserve un-columned RPS components so Donut, 100% cap, and saves never silently drop them
+  for (let i = 0; i < rpsComponents.length; i += 1) {
+    const rps = rpsComponents[i];
+    if (emittedCodes.has(rps.code)) continue;
+
+    // Collect contiguous un-columned run so relative RPS order is preserved cleanly
+    let runEnd = i;
+    while (runEnd + 1 < rpsComponents.length && !emittedCodes.has(rpsComponents[runEnd + 1].code)) {
+      runEnd += 1;
+    }
+
+    let prevSort: number | null = null;
+    for (let p = i - 1; p >= 0; p -= 1) {
+      const s = sortByCode.get(rpsComponents[p].code);
+      if (s !== undefined) {
+        prevSort = s;
+        break;
+      }
+    }
+    let nextSort: number | null = null;
+    for (let n = runEnd + 1; n < rpsComponents.length; n += 1) {
+      const s = sortByCode.get(rpsComponents[n].code);
+      if (s !== undefined) {
+        nextSort = s;
+        break;
+      }
+    }
+
+    const runLen = runEnd - i + 1;
+    for (let r = 0; r < runLen; r += 1) {
+      const targetRps = rpsComponents[i + r];
+      emittedCodes.add(targetRps.code);
+      let sortOrder: number;
+      if (prevSort !== null && nextSort !== null && prevSort < nextSort) {
+        sortOrder = prevSort + ((nextSort - prevSort) * (r + 1)) / (runLen + 1);
+      } else if (prevSort === null && nextSort !== null) {
+        sortOrder = nextSort - (runLen - r) * 0.1;
+      } else if (prevSort !== null) {
+        sortOrder = prevSort + (r + 1) * 0.1;
+      } else {
+        sortOrder = (i + r + 1) * 10;
+      }
+
+      rawMainItems.push({
+        key: `comp:${targetRps.code}`,
+        title: targetRps.title,
+        componentCode: targetRps.code,
+        weight: roundWeight(Math.max(0, Number(targetRps.weight ?? 0))),
+        maxPoints: 100,
+        source: 'manual',
+        kind: 'manual',
+        isGroup: false,
+        columns: [],
+        subItems: [],
+        filledCount: 0,
+        totalStudents,
+        sortOrder,
+      });
+    }
+    i = runEnd;
+  }
+
   rawMainItems.sort((a, b) => a.sortOrder - b.sortOrder || a.title.localeCompare(b.title));
 
   const usedColors = new Set<string>();
@@ -291,6 +359,32 @@ export function buildKomponenModel(
     totalBonusMax,
     totalStudents,
   };
+}
+
+/**
+ * Assignments selectable in "Dari Tugas": uncolumned assignments, excluded/bonus
+ * assignment columns, or assignments currently grouped inside a multi-column RPS component
+ * (so they can be promoted into their own standalone weighted component).
+ */
+export function getLinkableAssignments<T extends { id: string }>(
+  courseAssignments: readonly T[],
+  existingColumns: readonly ResolvedGradebookColumn[],
+  mainItems: readonly KomponenMainItem[]
+): T[] {
+  const standaloneMainAssignmentIds = new Set<string>();
+  for (const item of mainItems) {
+    if (!item.isGroup) {
+      for (const col of item.columns) {
+        if (col.sourceType === 'assignment' && col.sourceId) {
+          standaloneMainAssignmentIds.add(col.sourceId);
+        }
+      }
+    }
+  }
+
+  // Keep reference to existingColumns so callers passing ledger columns stay explicit
+  void existingColumns;
+  return courseAssignments.filter((asg) => !standaloneMainAssignmentIds.has(asg.id));
 }
 
 // ==========================================
@@ -485,6 +579,312 @@ function makeSlugCode(title: string, usedCodes: Set<string>): string {
   const code = `${base}_${n}`;
   usedCodes.add(code);
   return code;
+}
+
+export interface ComponentModalModeResolution {
+  isEditing: boolean;
+  isEditingGroup: boolean;
+  isEditingSubItem: boolean;
+  canSwitchCategory: boolean;
+}
+
+/**
+ * Resolves modal edit mode flags and whether Main <-> Bonus category toggling is permitted.
+ * Only standalone manual items (or fresh creations) can switch between Main and Bonus.
+ */
+export function resolveComponentModalMode(params: {
+  editingMainItem?: KomponenMainItem | null;
+  editingBonusItem?: KomponenBonusItem | null;
+  editingColumn?: ResolvedGradebookColumn | null;
+}): ComponentModalModeResolution {
+  const editingMainItem = params.editingMainItem ?? null;
+  const editingBonusItem = params.editingBonusItem ?? null;
+  const editingColumn = params.editingColumn ?? null;
+  const isEditing = Boolean(editingMainItem || editingBonusItem || editingColumn);
+  const isEditingGroup = Boolean(editingMainItem?.isGroup);
+  const isEditingSubItem = Boolean(editingColumn);
+  const canSwitchCategory =
+    !isEditing ||
+    (!isEditingGroup &&
+      !isEditingSubItem &&
+      ((editingBonusItem !== null && editingBonusItem.column.sourceType === 'manual') ||
+        (editingMainItem !== null &&
+          editingMainItem.columns.length === 1 &&
+          editingMainItem.columns[0]?.sourceType === 'manual')));
+
+  return {
+    isEditing,
+    isEditingGroup,
+    isEditingSubItem,
+    canSwitchCategory,
+  };
+}
+
+export interface KomponenModalEditInput {
+  category: 'main' | 'bonus';
+  title: string;
+  maxPoints: number;
+  weight: number;
+  bonusMax: number;
+  reduceOtherKey?: string;
+  reduceOtherBy?: number;
+  editingMainItem?: KomponenMainItem | null;
+  editingBonusItem?: KomponenBonusItem | null;
+  editingColumn?: ResolvedGradebookColumn | null;
+}
+
+/**
+ * Purely applies donor weight reduction and edit-mode mutations (including Main <-> Bonus
+ * conversion for standalone manual columns, group/standalone edits, and sub-item edits).
+ */
+export function applyKomponenModalEdit(
+  mainItems: readonly KomponenMainItem[],
+  bonusItems: readonly KomponenBonusItem[],
+  payload: KomponenModalEditInput
+): { mainItems: KomponenMainItem[]; bonusItems: KomponenBonusItem[] } {
+  let nextMain = mainItems.map((m) => {
+    if (payload.reduceOtherKey && m.key === payload.reduceOtherKey && payload.reduceOtherBy) {
+      return {
+        ...m,
+        weight: Math.max(0, roundWeight(m.weight - payload.reduceOtherBy)),
+      };
+    }
+    return m;
+  });
+  let nextBonus = [...bonusItems];
+
+  if (payload.editingMainItem) {
+    const targetKey = payload.editingMainItem.key;
+    if (
+      payload.category === 'bonus' &&
+      !payload.editingMainItem.isGroup &&
+      payload.editingMainItem.columns.length === 1 &&
+      payload.editingMainItem.columns[0]?.sourceType === 'manual'
+    ) {
+      const srcCol = payload.editingMainItem.columns[0];
+      nextMain = nextMain.filter((m) => m.key !== targetKey);
+      nextBonus.push({
+        key: `bonus:${srcCol.id}`,
+        column: {
+          ...srcCol,
+          title: payload.title,
+          kind: 'bonus',
+          componentCode: null,
+          weight: 0,
+          maxPoints: payload.bonusMax,
+          bonusMax: payload.bonusMax,
+        },
+        title: payload.title,
+        maxBonus: payload.bonusMax,
+        color: BONUS_COLOR,
+        source: 'manual',
+        filledCount: payload.editingMainItem.filledCount,
+        totalStudents: payload.editingMainItem.totalStudents,
+        sortOrder: payload.editingMainItem.sortOrder,
+      });
+    } else {
+      nextMain = nextMain.map((m) =>
+        m.key === targetKey
+          ? {
+              ...m,
+              title: payload.title,
+              weight: roundWeight(payload.weight),
+              maxPoints: m.isGroup ? m.maxPoints : payload.maxPoints,
+            }
+          : m
+      );
+    }
+  } else if (payload.editingBonusItem) {
+    const targetKey = payload.editingBonusItem.key;
+    if (payload.category === 'main' && payload.editingBonusItem.column.sourceType === 'manual') {
+      const srcCol = payload.editingBonusItem.column;
+      nextBonus = nextBonus.filter((b) => b.key !== targetKey);
+      nextMain.push({
+        key: `col:${srcCol.id}`,
+        title: payload.title,
+        componentCode: null,
+        color: '#0d9488',
+        weight: roundWeight(payload.weight),
+        maxPoints: payload.maxPoints,
+        source: 'manual',
+        kind: 'manual',
+        isGroup: false,
+        columns: [
+          {
+            ...srcCol,
+            title: payload.title,
+            kind: 'manual',
+            componentCode: null,
+            weight: roundWeight(payload.weight),
+            maxPoints: payload.maxPoints,
+            bonusMax: 0,
+          },
+        ],
+        subItems: [],
+        filledCount: payload.editingBonusItem.filledCount,
+        totalStudents: payload.editingBonusItem.totalStudents,
+        sortOrder: payload.editingBonusItem.sortOrder,
+      });
+    } else {
+      nextBonus = nextBonus.map((b) =>
+        b.key === targetKey
+          ? {
+              ...b,
+              title: payload.title,
+              maxBonus: payload.bonusMax,
+            }
+          : b
+      );
+    }
+  } else if (payload.editingColumn) {
+    const colId = payload.editingColumn.id;
+    nextMain = nextMain.map((m) => ({
+      ...m,
+      columns: m.columns.map((c) =>
+        c.id === colId ? { ...c, title: payload.title, maxPoints: payload.maxPoints } : c
+      ),
+    }));
+  }
+
+  return { mainItems: nextMain, bonusItems: nextBonus };
+}
+
+/**
+ * Removes a single column (by id / persistedId) from main & bonus items without dropping
+ * any pre-existing un-columned RPS items, and shrinks 2->1 column groups cleanly.
+ */
+export function removeColumnFromKomponenModel(
+  mainItems: readonly KomponenMainItem[],
+  bonusItems: readonly KomponenBonusItem[],
+  deletedId: string,
+  persistedId?: string | null
+): { mainItems: KomponenMainItem[]; bonusItems: KomponenBonusItem[] } {
+  const matchesDeleted = (c: ResolvedGradebookColumn) =>
+    c.id === deletedId || (Boolean(persistedId) && c.persistedId === persistedId);
+
+  const nextMain = mainItems
+    .map((m) => {
+      const hadCols = m.columns.length > 0;
+      const keptCols = m.columns.filter((c) => !matchesDeleted(c));
+      if (keptCols.length === m.columns.length) {
+        return { hadCols, item: m };
+      }
+      const shrunkToSingle = m.isGroup && keptCols.length === 1;
+      return {
+        hadCols,
+        item: {
+          ...m,
+          title: shrunkToSingle ? keptCols[0].title : m.title,
+          maxPoints: shrunkToSingle ? keptCols[0].maxPoints : m.maxPoints,
+          columns: keptCols,
+          subItems: m.subItems.filter((s) => !matchesDeleted(s.column)),
+          isGroup: keptCols.length > 1,
+        },
+      };
+    })
+    .filter(({ hadCols, item }) => (hadCols ? item.columns.length > 0 : true))
+    .map(({ item }) => item);
+
+  const nextBonus = bonusItems.filter((b) => !matchesDeleted(b.column));
+  return { mainItems: nextMain, bonusItems: nextBonus };
+}
+
+/**
+ * Builds the atomic `{ columns, assessmentComponents }` sync payload from the updated
+ * main & bonus models, preserving un-columned RPS items (or materializing a manual
+ * column when edited with a custom maxPoints) and ensuring columns moved from Bonus -> Main
+ * flip cleanly to `kind: 'manual'` with `bonusMax: 0`.
+ */
+export function buildKomponenSyncPayload(
+  nextMainItems: readonly KomponenMainItem[],
+  nextBonusItems: readonly KomponenBonusItem[],
+  existingAssessmentComponents: readonly AssessmentComponent[],
+  extraNewColumns: readonly GradebookComponentSyncColumnInput[] = []
+): {
+  columns: GradebookComponentSyncColumnInput[];
+  assessmentComponents: AssessmentComponent[];
+} {
+  const { assessmentComponents, codeByIndex } = buildSyncedAssessmentComponents(
+    nextMainItems,
+    existingAssessmentComponents
+  );
+
+  const columns: GradebookComponentSyncColumnInput[] = [];
+  let sortCursor = 10;
+
+  nextMainItems.forEach((item, idx) => {
+    const syncedCode = codeByIndex[idx] ?? null;
+    if (item.columns.length === 0) {
+      if (item.maxPoints !== 100) {
+        columns.push({
+          persistedId: null,
+          title: item.title,
+          kind: 'manual',
+          sourceType: 'manual',
+          sourceId: null,
+          componentCode: syncedCode,
+          maxPoints: item.maxPoints,
+          weight: roundWeight(item.weight),
+          bonusMax: 0,
+          dueDate: null,
+          sortOrder: sortCursor,
+          includeInTotal: true,
+          published: false,
+        });
+        sortCursor += 10;
+      }
+      return;
+    }
+
+    item.columns.forEach((col) => {
+      columns.push({
+        persistedId: col.persistedId ?? null,
+        title: item.isGroup ? col.title : item.title,
+        kind: col.kind === 'bonus' ? 'manual' : col.kind,
+        sourceType: col.sourceType,
+        sourceId: col.sourceId ?? null,
+        componentCode: syncedCode,
+        maxPoints: item.isGroup ? col.maxPoints : item.maxPoints,
+        weight: item.isGroup ? null : roundWeight(item.weight),
+        bonusMax: 0,
+        dueDate: col.dueDate ?? null,
+        sortOrder: sortCursor,
+        includeInTotal: true,
+        published: col.published,
+      });
+      sortCursor += 10;
+    });
+  });
+
+  nextBonusItems.forEach((bonus) => {
+    const col = bonus.column;
+    columns.push({
+      persistedId: col.persistedId ?? null,
+      title: bonus.title,
+      kind: 'bonus',
+      sourceType: col.sourceType,
+      sourceId: col.sourceId ?? null,
+      componentCode: null,
+      maxPoints: bonus.maxBonus,
+      weight: 0,
+      bonusMax: bonus.maxBonus,
+      dueDate: col.dueDate ?? null,
+      sortOrder: sortCursor,
+      includeInTotal: true,
+      published: col.published,
+    });
+    sortCursor += 10;
+  });
+
+  extraNewColumns.forEach((extra) => {
+    columns.push({
+      ...extra,
+      sortOrder: sortCursor,
+    });
+    sortCursor += 10;
+  });
+
+  return { columns, assessmentComponents };
 }
 
 /**

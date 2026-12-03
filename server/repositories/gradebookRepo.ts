@@ -10,6 +10,7 @@ import {
   submissions,
 } from '../db/schema.ts';
 import type {
+  AssessmentComponent,
   GradebookBulkAction,
   GradebookChangeSet,
   GradebookChangeSetItem,
@@ -21,6 +22,8 @@ import type {
   GradebookEntryStatus,
   GradebookEvent,
 } from '../../src/types/lms.ts';
+import { appendAudit } from './auditRepo.ts';
+import { updateCourseAssessmentComponents } from './coursesRepo.ts';
 
 function newGbId(prefix: string): string {
   return `${prefix}-${Date.now().toString(36)}-${crypto.randomBytes(4).toString('hex')}`;
@@ -280,6 +283,183 @@ export async function deleteGradebookColumn(columnId: string): Promise<boolean> 
     .where(eq(gradebookColumns.id, columnId))
     .returning({ id: gradebookColumns.id });
   return rows.length > 0;
+}
+
+export interface SyncGradebookColumnInput {
+  persistedId: string | null;
+  sourceType: GradebookColumnSourceType;
+  sourceId: string | null;
+  title: string;
+  kind: GradebookColumnKind;
+  componentCode: string | null;
+  weight: number | null;
+  maxPoints: number;
+  bonusMax?: number;
+  sortOrder: number;
+  published?: boolean;
+  locked?: boolean;
+  includeInTotal?: boolean;
+  dueDate?: string | null;
+}
+
+/**
+ * Atomically syncs all gradebook column updates/upserts/inserts, course RPS
+ * `assessmentComponents`, and the audit log entry inside a single DB transaction.
+ * All DB calls execute strictly on `tx` so PGlite's single connection never deadlocks.
+ */
+export async function syncGradebookComponentsAndRps(params: {
+  courseId: string;
+  columns: readonly SyncGradebookColumnInput[];
+  assessmentComponents: AssessmentComponent[];
+  totalWeightPct: number;
+  actor: { id: string; name: string; role: string };
+}): Promise<
+  | { ok: true; columns: GradebookColumn[]; assessmentComponents: AssessmentComponent[] }
+  | { ok: false; status: number; error: string }
+> {
+  const db = getDb();
+  const now = new Date();
+
+  return await db.transaction(async (tx) => {
+    const existingCourseCols = await tx
+      .select()
+      .from(gradebookColumns)
+      .where(eq(gradebookColumns.courseId, params.courseId))
+      .orderBy(asc(gradebookColumns.sortOrder), asc(gradebookColumns.createdAt));
+
+    const existingById = new Map(existingCourseCols.map((c) => [c.id, c]));
+
+    for (const item of params.columns) {
+      if (item.persistedId && !existingById.has(item.persistedId)) {
+        const [foreign] = await tx
+          .select({ id: gradebookColumns.id, courseId: gradebookColumns.courseId })
+          .from(gradebookColumns)
+          .where(eq(gradebookColumns.id, item.persistedId))
+          .limit(1);
+        if (foreign && foreign.courseId !== params.courseId) {
+          return { ok: false, status: 403, error: 'Column does not belong to this course.' };
+        }
+        return { ok: false, status: 404, error: 'Gradebook column not found.' };
+      }
+    }
+
+    for (const item of params.columns) {
+      if (item.persistedId) {
+        await tx
+          .update(gradebookColumns)
+          .set({
+            title: item.title,
+            kind: item.kind,
+            componentCode: item.componentCode,
+            weight: item.weight,
+            maxPoints: item.maxPoints,
+            ...(item.bonusMax !== undefined ? { bonusMax: Math.max(0, item.bonusMax) } : {}),
+            sortOrder: item.sortOrder,
+            ...(item.includeInTotal !== undefined ? { includeInTotal: item.includeInTotal } : {}),
+            updatedAt: now,
+          })
+          .where(
+            and(
+              eq(gradebookColumns.id, item.persistedId),
+              eq(gradebookColumns.courseId, params.courseId)
+            )
+          );
+        continue;
+      }
+
+      if (item.sourceType !== 'manual' && item.sourceId) {
+        const [existingBySource] = await tx
+          .select()
+          .from(gradebookColumns)
+          .where(
+            and(
+              eq(gradebookColumns.courseId, params.courseId),
+              eq(gradebookColumns.sourceType, item.sourceType),
+              eq(gradebookColumns.sourceId, item.sourceId)
+            )
+          )
+          .limit(1);
+
+        if (existingBySource) {
+          await tx
+            .update(gradebookColumns)
+            .set({
+              title: item.title,
+              componentCode: item.componentCode,
+              kind: item.kind,
+              weight: item.weight,
+              maxPoints: item.maxPoints,
+              ...(item.bonusMax !== undefined ? { bonusMax: Math.max(0, item.bonusMax) } : {}),
+              sortOrder: item.sortOrder,
+              ...(item.published !== undefined ? { published: item.published } : {}),
+              ...(item.locked !== undefined ? { locked: item.locked } : {}),
+              ...(item.includeInTotal !== undefined ? { includeInTotal: item.includeInTotal } : {}),
+              ...(item.dueDate !== undefined ? { dueDate: item.dueDate } : {}),
+              updatedAt: now,
+            })
+            .where(eq(gradebookColumns.id, existingBySource.id));
+          continue;
+        }
+      }
+
+      await tx.insert(gradebookColumns).values({
+        id: newGbId('gbcol'),
+        courseId: params.courseId,
+        sourceType: item.sourceType,
+        sourceId: item.sourceId,
+        title: item.title,
+        componentCode: item.componentCode,
+        kind: item.kind,
+        weight: item.weight ?? null,
+        maxPoints: item.maxPoints,
+        bonusMax: Math.max(0, item.bonusMax ?? 0),
+        attendanceCredit: 0,
+        sortOrder: item.sortOrder,
+        published: item.published ?? false,
+        locked: item.locked ?? false,
+        includeInTotal: item.includeInTotal ?? true,
+        dueDate: item.dueDate ?? null,
+        createdAt: now,
+        updatedAt: now,
+      });
+    }
+
+    const updatedCourse = await updateCourseAssessmentComponents(
+      params.courseId,
+      params.assessmentComponents,
+      tx
+    );
+    if (!updatedCourse) {
+      throw new Error(`Course ${params.courseId} not found during gradebook sync.`);
+    }
+
+    const freshRows = await tx
+      .select()
+      .from(gradebookColumns)
+      .where(eq(gradebookColumns.courseId, params.courseId))
+      .orderBy(asc(gradebookColumns.sortOrder), asc(gradebookColumns.createdAt));
+
+    await appendAudit(
+      {
+        category: 'grades',
+        actorId: params.actor.id,
+        actorName: params.actor.name,
+        actorRole: params.actor.role,
+        courseId: params.courseId,
+        action: 'Updated Gradebook Components & Synced RPS',
+        target: params.courseId,
+        targetId: params.courseId,
+        details: `Synced ${params.assessmentComponents.length} RPS component(s) (total ${params.totalWeightPct}%) and ${params.columns.length} column(s).`,
+      },
+      tx
+    );
+
+    return {
+      ok: true,
+      columns: freshRows.map(mapColumnRow),
+      assessmentComponents: params.assessmentComponents,
+    };
+  });
 }
 
 export async function upsertGradebookEntry(params: {

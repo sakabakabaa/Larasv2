@@ -6889,27 +6889,7 @@ app.put('/api/courses/:courseId/gradebook/components/sync', requireAuth, require
       });
     }
 
-    const existingCourseCols = await gradebookRepo.listGradebookColumnsForCourses([courseId]);
-    const existingById = new Map(existingCourseCols.map((c) => [c.id, c]));
-
-    type ParsedColSync = {
-      persistedId: string | null;
-      sourceType: GradebookColumnSourceType;
-      sourceId: string | null;
-      title: string;
-      kind: GradebookColumnKind;
-      componentCode: string | null;
-      weight: number | null;
-      maxPoints: number;
-      bonusMax?: number;
-      sortOrder: number;
-      published?: boolean;
-      locked?: boolean;
-      includeInTotal?: boolean;
-      dueDate?: string | null;
-    };
-
-    const parsedColumns: ParsedColSync[] = [];
+    const parsedColumns: gradebookRepo.SyncGradebookColumnInput[] = [];
     for (const raw of body.columns) {
       if (!isPlainObject(raw)) {
         return res.status(400).json({ error: 'Invalid column entry.' });
@@ -6918,13 +6898,6 @@ app.put('/api/courses/:courseId/gradebook/components/sync', requireAuth, require
       const persistedId = typeof rec.persistedId === 'string' && rec.persistedId.trim()
         ? rec.persistedId.trim()
         : null;
-      if (persistedId && !existingById.has(persistedId)) {
-        const foreign = await gradebookRepo.findGradebookColumnById(persistedId);
-        if (foreign && foreign.courseId !== courseId) {
-          return res.status(403).json({ error: 'Column does not belong to this course.' });
-        }
-        return res.status(404).json({ error: 'Gradebook column not found.' });
-      }
 
       const sourceType = typeof rec.sourceType === 'string' ? rec.sourceType.trim() : 'manual';
       if (!VALID_GB_SOURCE_TYPES.includes(sourceType as GradebookColumnSourceType)) {
@@ -7006,56 +6979,20 @@ app.put('/api/courses/:courseId/gradebook/components/sync', requireAuth, require
       });
     }
 
-    for (const item of parsedColumns) {
-      if (item.persistedId) {
-        await gradebookRepo.updateGradebookColumn(item.persistedId, {
-          title: item.title,
-          kind: item.kind,
-          componentCode: item.componentCode,
-          weight: item.weight,
-          maxPoints: item.maxPoints,
-          ...(item.bonusMax !== undefined ? { bonusMax: item.bonusMax } : {}),
-          sortOrder: item.sortOrder,
-          ...(item.includeInTotal !== undefined ? { includeInTotal: item.includeInTotal } : {}),
-        });
-      } else {
-        await gradebookRepo.createOrUpsertGradebookColumn({
-          courseId,
-          sourceType: item.sourceType,
-          sourceId: item.sourceId,
-          title: item.title,
-          kind: item.kind,
-          componentCode: item.componentCode,
-          weight: item.weight,
-          maxPoints: item.maxPoints,
-          bonusMax: item.bonusMax,
-          sortOrder: item.sortOrder,
-          published: item.published,
-          locked: item.locked,
-          includeInTotal: item.includeInTotal,
-          dueDate: item.dueDate,
-        });
-      }
+    const syncResult = await gradebookRepo.syncGradebookComponentsAndRps({
+      courseId,
+      columns: parsedColumns,
+      assessmentComponents: validatedComponents,
+      totalWeightPct: totalWeight,
+      actor: { id: lecturer.id, name: lecturer.name, role: 'dosen' },
+    });
+    if (!syncResult.ok) {
+      return res.status(syncResult.status).json({ error: syncResult.error });
     }
 
-    await coursesRepo.updateCourseAssessmentComponents(courseId, validatedComponents);
-    const freshColumns = await gradebookRepo.listGradebookColumnsForCourses([courseId]);
-
-    await auditRepo.appendAudit({
-      category: 'grades',
-      actorId: lecturer.id,
-      actorName: lecturer.name,
-      actorRole: 'dosen',
-      courseId,
-      action: 'Updated Gradebook Components & Synced RPS',
-      target: courseId,
-      targetId: courseId,
-      details: `Synced ${validatedComponents.length} RPS component(s) (total ${totalWeight}%) and ${parsedColumns.length} column(s).`,
-    });
-
     return res.json({
-      columns: freshColumns,
-      assessmentComponents: validatedComponents,
+      columns: syncResult.columns,
+      assessmentComponents: syncResult.assessmentComponents,
     });
   } catch (err) {
     next(err);
