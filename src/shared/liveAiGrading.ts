@@ -20,6 +20,7 @@ import {
   classifyLiveElement,
   isAiEligibleLiveElement,
   isLiveAnswerTooShortForAi,
+  parseStudentClosedListAnswer,
 } from './liveClosedToken';
 
 /** Hard cap on written answers processed in a single Live Class Bulk AI run. */
@@ -94,6 +95,7 @@ export type LiveAnswerAiEligibility =
       eligible: false;
       reason:
         | 'closed_list'
+        | 'closed_list_no_key'
         | 'no_key'
         | 'no_text_content'
         | 'too_short'
@@ -106,7 +108,8 @@ export type LiveAnswerAiEligibility =
  * Single source of truth for deciding whether a specific (element, attempt) written answer
  * may be sent to AI.
  * Never sends:
- * - closed-token lists (`closed_list`)
+ * - keyed closed-token lists (`closed_list`)
+ * - unkeyed closed-list student answers (`closed_list_no_key`)
  * - unkeyed short answers (`no_key`)
  * - standard auto-keyed or non-answerable elements (`interactive_assignment`)
  * - empty answers (`no_text_content`)
@@ -125,6 +128,10 @@ export function evaluateLiveAnswerAiEligibility(
     return { eligible: false, reason: 'closed_list' };
   }
   if (classification === 'manual_no_key') {
+    const rawVal = attempt?.answers?.[element.id];
+    if (parseStudentClosedListAnswer(rawVal) !== null) {
+      return { eligible: false, reason: 'closed_list_no_key' };
+    }
     return { eligible: false, reason: 'no_key' };
   }
   if (classification !== 'manual_essay') {
@@ -138,6 +145,9 @@ export function evaluateLiveAnswerAiEligibility(
   );
   if (!studentText) {
     return { eligible: false, reason: 'no_text_content' };
+  }
+  if (parseStudentClosedListAnswer(studentText) !== null) {
+    return { eligible: false, reason: 'closed_list_no_key' };
   }
   if (isLiveAnswerTooShortForAi(element, studentText)) {
     return { eligible: false, reason: 'too_short' };
@@ -208,7 +218,7 @@ export function collectEligibleLiveWorkUnits(params: {
   const units: EligibleLiveWorkUnit[] = [];
 
   for (const att of attemptsList) {
-    if (isAttemptLecturerGraded(att)) {
+    if (Number.isFinite(att.score) || isAttemptLecturerGraded(att)) {
       addSkip('already_graded');
       continue;
     }
@@ -227,7 +237,11 @@ export function collectEligibleLiveWorkUnits(params: {
     }
     for (const el of noKeyElements) {
       if (hasAnyRawAnswerForElement(el, answers)) {
-        addSkip('no_key');
+        if (parseStudentClosedListAnswer(answers[el.id]) !== null) {
+          addSkip('closed_list_no_key');
+        } else {
+          addSkip('no_key');
+        }
       }
     }
 
@@ -355,7 +369,10 @@ export function summarizeLiveAttemptAi(
   const writtenElementIds = writtenEls.map((el) => el.id);
   const answers = attempt?.answers ?? {};
   const answeredWrittenElementIds = writtenEls
-    .filter((el) => extractWrittenLiveAnswerText(el, answers, elements).length > 0)
+    .filter((el) => {
+      const txt = extractWrittenLiveAnswerText(el, answers, elements);
+      return txt.length > 0 && parseStudentClosedListAnswer(txt) === null;
+    })
     .map((el) => el.id);
   const eligibleWrittenElementIds = writtenEls
     .filter((el) => evaluateLiveAnswerAiEligibility(el, attempt, elements).eligible)
@@ -391,7 +408,9 @@ export function summarizeLiveAttemptAi(
   }
 
   const hasAnyAiDraft = drafts.length > 0;
-  const lecturerGraded = Boolean(attempt && isAttemptLecturerGraded(attempt));
+  const lecturerGraded = Boolean(
+    attempt && (Number.isFinite(attempt.score) || isAttemptLecturerGraded(attempt))
+  );
   const hasPendingDraft = drafts.some(
     (d) => !d.reviewStatus || d.reviewStatus === 'pending'
   );
@@ -478,7 +497,7 @@ export function computeLiveCombinedSuggestedScore(
     attempt.answers ?? {},
     attempt.answerOverrides
   );
-  if (cardsResult.unmappedAnswers) {
+  if (cardsResult.unmappedAnswers || cardsResult.noRealAnswers) {
     return {
       autoEarned: 0,
       autoPossible: 0,

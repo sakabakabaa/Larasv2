@@ -1109,6 +1109,7 @@ export type BatchAiSkipReason =
   | 'already_has_ai_suggestion'
   | 'already_annotated'
   | 'closed_list'
+  | 'closed_list_no_key'
   | 'too_short'
   | 'no_key'
   | 'audio_submission'

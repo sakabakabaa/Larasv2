@@ -264,9 +264,67 @@ function valueToPlainText(value: LiveAnswerValue | null): string {
   return value.filter((v): v is string => Boolean(v && v.trim())).join('\n\n');
 }
 
+interface ClosedListNoKeyCardProps {
+  card: LiveAnswerCard;
+}
+
+const ClosedListNoKeyCard: React.FC<ClosedListNoKeyCardProps> = ({ card }) => {
+  const t = useT();
+  const title = card.title || t('gradingStudio.live.question');
+  const prompt = card.prompt && card.prompt !== card.title ? card.prompt : '';
+  const rows = card.unkeyedClosedListRows ?? [];
+
+  return (
+    <article className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] overflow-hidden">
+      <div className="px-4 py-3 space-y-2">
+        <header className="space-y-1.5">
+          <div className="flex flex-wrap items-center justify-between gap-x-2.5 gap-y-1.5">
+            <h4 className="min-w-0 text-[13px] font-semibold text-[var(--text-ink)] break-words">
+              <span className="font-mono text-[var(--text-ink-3)] mr-1">{card.number}.</span>
+              {title}
+            </h4>
+            <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+              <StatusPill tone="neutral">{t('liveGrading.closedListNoKeyBadge')}</StatusPill>
+            </div>
+          </div>
+          {prompt && <ClampedPrompt text={prompt} />}
+        </header>
+
+        <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] overflow-hidden">
+          <table className="w-full text-left text-xs border-collapse">
+            <thead>
+              <tr className="border-b border-[var(--border-subtle)] bg-[var(--bg-surface-2)]/65 text-[10.5px] font-semibold uppercase tracking-wider text-[var(--text-ink-3)]">
+                <th className="py-1.5 px-3">{t('liveGrading.closedListItemCol')}</th>
+                <th className="py-1.5 px-3 w-[38%]">{t('liveGrading.closedListAnswerCol')}</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-[var(--border-subtle)]/60">
+              {rows.map((row, idx) => (
+                <tr key={`${row.index}-${idx}`}>
+                  <td className="py-1.5 px-3 text-[var(--text-ink-2)] align-top break-words">
+                    <span className="font-mono text-[11px] text-[var(--text-ink-3)] mr-1.5">
+                      {row.index}.
+                    </span>
+                    <span>{row.item || '—'}</span>
+                  </td>
+                  <td className="py-1.5 px-3 font-semibold text-[var(--text-ink)] align-top break-words">
+                    {row.answer}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </article>
+  );
+};
+
 interface ManualAnswerCardProps {
   card: LiveAnswerCard;
   readOnly: boolean;
+  /** True when the attempt already has a stored score (renders informational view without manual-review warning chips). */
+  historicalMode?: boolean;
   annotations?: TextAnnotation[];
   aiDraft?: AIDraftEvaluation;
   aiEligibility?: LiveAnswerAiEligibility;
@@ -302,6 +360,7 @@ interface ManualAnswerCardProps {
 const ManualAnswerCard: React.FC<ManualAnswerCardProps> = ({
   card,
   readOnly,
+  historicalMode = false,
   annotations,
   aiDraft,
   aiEligibility,
@@ -371,7 +430,11 @@ const ManualAnswerCard: React.FC<ManualAnswerCardProps> = ({
                   disabled={aiButtonDisabled}
                   title={aiDisabledTitle}
                   onClick={() => void onGenerateElementAi!(card.id)}
-                  className="inline-flex items-center gap-1 rounded-lg border border-[var(--brand-action)]/35 bg-[var(--brand-tint)] px-2.5 py-1 text-[11px] font-semibold text-[var(--brand-text)] hover:bg-[var(--brand-tint-soft)] disabled:opacity-45 transition-colors whitespace-nowrap"
+                  className={
+                    historicalMode
+                      ? 'inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium text-[var(--text-ink-2)] hover:text-[var(--brand-text)] hover:bg-[var(--bg-surface-2)] disabled:opacity-45 transition-colors whitespace-nowrap'
+                      : 'inline-flex items-center gap-1 rounded-lg border border-[var(--brand-action)]/35 bg-[var(--brand-tint)] px-2.5 py-1 text-[11px] font-semibold text-[var(--brand-text)] hover:bg-[var(--brand-tint-soft)] disabled:opacity-45 transition-colors whitespace-nowrap'
+                  }
                 >
                   {aiBusy ? (
                     <Loader2 className="w-3 h-3 animate-spin" aria-hidden="true" />
@@ -390,11 +453,13 @@ const ManualAnswerCard: React.FC<ManualAnswerCardProps> = ({
               {isNoKey && (
                 <StatusPill tone="neutral">{t('liveGrading.noKeyBadge')}</StatusPill>
               )}
-              <StatusPill tone={card.answer === null ? 'neutral' : 'warning'}>
-                {card.answer === null
-                  ? t('gradingStudio.live.unanswered')
-                  : t('liveGrading.statusManual')}
-              </StatusPill>
+              {(!historicalMode || card.answer === null) && (
+                <StatusPill tone={card.answer === null ? 'neutral' : 'warning'}>
+                  {card.answer === null
+                    ? t('gradingStudio.live.unanswered')
+                    : t('liveGrading.statusManual')}
+                </StatusPill>
+              )}
               {card.possible > 0 && (
                 <span className="text-[11px] font-mono tabular-nums text-[var(--text-ink-3)]">
                   {t('gradingStudio.live.pointsPossible', { possible: card.possible })}
@@ -776,6 +841,8 @@ export interface LiveGradingAnswersProps {
   resetKey: string;
   cardsResult: LiveAnswerCardsResult;
   readOnly: boolean;
+  /** True when the attempt already has a stored score (manual/written items collapse by default as informational). */
+  hasStoredScore?: boolean;
   onToggleOverride: (elementId: string, next: LiveAnswerOverride | null) => void;
   annotations?: LiveAttemptAnnotations;
   aiDraft?: LiveAttemptAiDraftMap;
@@ -812,6 +879,7 @@ export const LiveGradingAnswers: React.FC<LiveGradingAnswersProps> = ({
   resetKey,
   cardsResult,
   readOnly,
+  hasStoredScore = false,
   onToggleOverride,
   annotations,
   aiDraft,
@@ -829,10 +897,12 @@ export const LiveGradingAnswers: React.FC<LiveGradingAnswersProps> = ({
 }) => {
   const t = useT();
   const [detailsOpen, setDetailsOpen] = useState(false);
+  const [writtenOpen, setWrittenOpen] = useState(false);
 
-  // Reset collapsed auto details whenever the selected student changes
+  // Reset collapsed sections whenever the selected student changes
   useEffect(() => {
     setDetailsOpen(false);
+    setWrittenOpen(false);
   }, [resetKey]);
 
   if (cardsResult.unmappedAnswers) {
@@ -853,6 +923,33 @@ export const LiveGradingAnswers: React.FC<LiveGradingAnswersProps> = ({
     );
   }
 
+  if (cardsResult.noRealAnswers) {
+    return (
+      <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 flex items-start gap-3">
+        <div className="w-8 h-8 rounded-lg bg-[var(--bg-surface-2)] text-[var(--text-ink-2)] flex items-center justify-center shrink-0">
+          <Info className="w-4 h-4" aria-hidden="true" />
+        </div>
+        <div className="space-y-1.5">
+          <div className="flex flex-wrap items-center gap-2">
+            <h3 className="text-sm font-semibold text-[var(--text-ink)]">
+              {t('liveGrading.noAnswersTitle')}
+            </h3>
+            {cardsResult.onlyReadConfirmations && (
+              <StatusPill tone="neutral">
+                {t('liveGrading.onlyReadConfirmationsBadge')}
+              </StatusPill>
+            )}
+          </div>
+          <p className="text-xs text-[var(--text-ink-2)] leading-relaxed">
+            {cardsResult.onlyReadConfirmations
+              ? t('liveGrading.onlyReadConfirmationsDescription')
+              : t('liveGrading.noRealAnswersDescription')}
+          </p>
+        </div>
+      </div>
+    );
+  }
+
   if (cardsResult.allCards.length === 0) {
     return (
       <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 text-sm text-[var(--text-ink-2)]">
@@ -861,7 +958,14 @@ export const LiveGradingAnswers: React.FC<LiveGradingAnswersProps> = ({
     );
   }
 
-  const { autoSummary, showActivityHeadings, activities, manualCards, keyedCards } = cardsResult;
+  const {
+    autoSummary,
+    showActivityHeadings,
+    activities,
+    manualCards,
+    closedListNoKeyCards,
+    keyedCards,
+  } = cardsResult;
 
   // Keep wrong/unanswered keyed items visible, plus any keyed item originally wrong/unanswered that was overridden in this review
   const isAttentionKeyed = (card: LiveAnswerCard) =>
@@ -880,8 +984,49 @@ export const LiveGradingAnswers: React.FC<LiveGradingAnswersProps> = ({
       )
     : [];
 
-  const manualActivitiesWithCards = activities.filter((act) => act.manualCards.length > 0);
+  const reviewManualCards = manualCards.filter(
+    (card) => card.manualReason !== 'closed_list_no_key'
+  );
+  const reviewManualActivities = activities
+    .map((act) => ({
+      activity: act,
+      cards: act.manualCards.filter((card) => card.manualReason !== 'closed_list_no_key'),
+    }))
+    .filter((entry) => entry.cards.length > 0);
+  const closedListNoKeyActivities = activities
+    .map((act) => ({
+      activity: act,
+      cards: act.manualCards.filter((card) => card.manualReason === 'closed_list_no_key'),
+    }))
+    .filter((entry) => entry.cards.length > 0);
+
   const totalWrongOrEmpty = autoSummary.wrongCount + autoSummary.unansweredCount;
+
+  const renderManualCard = (card: LiveAnswerCard, historicalMode: boolean) =>
+    card.manualReason === 'closed_list_no_key' && card.unkeyedClosedListRows ? (
+      <ClosedListNoKeyCard key={card.id} card={card} />
+    ) : (
+      <ManualAnswerCard
+        key={card.id}
+        card={card}
+        readOnly={readOnly}
+        historicalMode={historicalMode}
+        annotations={annotations?.[card.id]}
+        aiDraft={aiDraft?.[card.id]}
+        aiEligibility={aiEligibilityByElementId?.[card.id]}
+        activeMarkId={activeMarkId}
+        onSelectMark={onSelectMark}
+        onAddAnnotation={onAddAnnotation}
+        onUpdateAnnotation={onUpdateAnnotation}
+        onDeleteAnnotation={onDeleteAnnotation}
+        onReviewAiFinding={onReviewAiFinding}
+        onGenerateElementAi={onGenerateElementAi}
+        aiBusy={aiBusyElementId === card.id || aiBusyElementId === '__all__'}
+        anyAiBusy={Boolean(aiBusyElementId)}
+        reviewBusy={reviewBusy}
+        onFocusFeedback={onFocusFeedback}
+      />
+    );
 
   return (
     <div className="space-y-4">
@@ -938,46 +1083,108 @@ export const LiveGradingAnswers: React.FC<LiveGradingAnswersProps> = ({
         </section>
       )}
 
-      {/* 1. Manual / written answers first */}
-      {manualCards.length > 0 && (
-        <section className="space-y-3">
-          <div className="flex items-center justify-between gap-2">
-            <h3 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-ink-3)]">
-              {t('liveGrading.sectionManual')} ({manualCards.length})
-            </h3>
-          </div>
-          {manualActivitiesWithCards.map((activity) => (
-            <div key={activity.id} className="space-y-2.5">
-              {showActivityHeadings && (
-                <h4 className="text-xs font-semibold text-[var(--text-ink)]">
-                  {activity.title}
-                </h4>
-              )}
-              {activity.manualCards.map((card) => (
-                <ManualAnswerCard
-                  key={card.id}
-                  card={card}
-                  readOnly={readOnly}
-                  annotations={annotations?.[card.id]}
-                  aiDraft={aiDraft?.[card.id]}
-                  aiEligibility={aiEligibilityByElementId?.[card.id]}
-                  activeMarkId={activeMarkId}
-                  onSelectMark={onSelectMark}
-                  onAddAnnotation={onAddAnnotation}
-                  onUpdateAnnotation={onUpdateAnnotation}
-                  onDeleteAnnotation={onDeleteAnnotation}
-                  onReviewAiFinding={onReviewAiFinding}
-                  onGenerateElementAi={onGenerateElementAi}
-                  aiBusy={aiBusyElementId === card.id || aiBusyElementId === '__all__'}
-                  anyAiBusy={Boolean(aiBusyElementId)}
-                  reviewBusy={reviewBusy}
-                  onFocusFeedback={onFocusFeedback}
-                />
-              ))}
+      {/* 1. Manual / written answers */}
+      {manualCards.length > 0 &&
+        (hasStoredScore ? (
+          /* Graded attempt: informational disclosure collapsed by default (no "Needs manual review" to-do) */
+          <section className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] overflow-hidden">
+            <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 bg-[var(--bg-surface-2)]/60">
+              <div className="flex items-center gap-2 text-xs font-semibold text-[var(--text-ink)]">
+                <span>
+                  {t('liveGrading.writtenAnswersCollapsed', { count: manualCards.length })}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setWrittenOpen((v) => !v)}
+                aria-expanded={writtenOpen}
+                className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1 text-[11px] font-semibold text-[var(--brand-text)] hover:bg-[var(--bg-surface-2)] transition-colors"
+              >
+                {writtenOpen ? (
+                  <>
+                    <ChevronDown className="w-3.5 h-3.5" aria-hidden="true" />
+                    {t('liveGrading.hideDetails')}
+                  </>
+                ) : (
+                  <>
+                    <ChevronRight className="w-3.5 h-3.5" aria-hidden="true" />
+                    {t('liveGrading.viewDetails', { count: manualCards.length })}
+                  </>
+                )}
+              </button>
             </div>
-          ))}
-        </section>
-      )}
+
+            {writtenOpen && (
+              <div className="border-t border-[var(--border-subtle)] bg-[var(--bg-canvas)]/55 p-3.5 space-y-3">
+                {reviewManualActivities.map(({ activity, cards }) => (
+                  <div key={activity.id} className="space-y-2.5">
+                    {showActivityHeadings && (
+                      <h4 className="text-xs font-semibold text-[var(--text-ink)]">
+                        {activity.title}
+                      </h4>
+                    )}
+                    {cards.map((card) => renderManualCard(card, true))}
+                  </div>
+                ))}
+                {closedListNoKeyActivities.map(({ activity, cards }) => (
+                  <div key={`cl-${activity.id}`} className="space-y-2.5">
+                    {showActivityHeadings && (
+                      <h4 className="text-xs font-semibold text-[var(--text-ink)]">
+                        {activity.title}
+                      </h4>
+                    )}
+                    {cards.map((card) => renderManualCard(card, true))}
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+        ) : (
+          <>
+            {reviewManualCards.length > 0 && (
+              <section className="space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-ink-3)]">
+                    {t('liveGrading.sectionManual')} ({reviewManualCards.length})
+                  </h3>
+                </div>
+                {reviewManualActivities.map(({ activity, cards }) => (
+                  <div key={activity.id} className="space-y-2.5">
+                    {showActivityHeadings && (
+                      <h4 className="text-xs font-semibold text-[var(--text-ink)]">
+                        {activity.title}
+                      </h4>
+                    )}
+                    {cards.map((card) => renderManualCard(card, false))}
+                  </div>
+                ))}
+              </section>
+            )}
+
+            {/* Separate compact section below real essays for unkeyed closed lists */}
+            {closedListNoKeyCards.length > 0 && (
+              <section className="space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-ink-3)]">
+                    {t('liveGrading.sectionClosedListNoKey')} ({closedListNoKeyCards.length})
+                  </h3>
+                </div>
+                {closedListNoKeyActivities.map(({ activity, cards }) => (
+                  <div key={`cl-${activity.id}`} className="space-y-2">
+                    {showActivityHeadings && (
+                      <h4 className="text-xs font-semibold text-[var(--text-ink)]">
+                        {activity.title}
+                      </h4>
+                    )}
+                    {cards.map((card) => (
+                      <ClosedListNoKeyCard key={card.id} card={card} />
+                    ))}
+                  </div>
+                ))}
+              </section>
+            )}
+          </>
+        ))}
 
       {/* 2. Wrong / empty keyed answers */}
       {attentionActivities.length > 0 && (

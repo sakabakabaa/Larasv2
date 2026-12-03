@@ -37,7 +37,10 @@ import {
   resolveLiveAttemptStatus,
   type LiveAttemptGradingStatus,
 } from '../../shared/liveClassHelpers';
-import { buildLiveAnswerCards } from '../../shared/liveAnswerCards';
+import {
+  buildLiveAnswerCards,
+  classifyLiveAttemptAnswersPresence,
+} from '../../shared/liveAnswerCards';
 import {
   buildLiveAttemptAiSummaryFeedback,
   computeLiveCombinedSuggestedScore,
@@ -305,12 +308,18 @@ export const LiveClassGradingView: React.FC<LiveClassGradingViewProps> = ({
       const attempt = session.attempts[entry.student.id];
       const status = resolveLiveAttemptStatus(attempt, session);
       const aiSummary = summarizeLiveAttemptAi(attempt, session.elements);
+      const answerPresence = classifyLiveAttemptAnswersPresence(
+        attempt,
+        session.elements,
+        session.activities
+      );
       return {
         ...entry,
         rosterIndex,
         attempt,
         status,
         aiSummary,
+        answerPresence,
       };
     });
   }, [session, sessionRoster, activeClass]);
@@ -568,6 +577,7 @@ export const LiveClassGradingView: React.FC<LiveClassGradingViewProps> = ({
     } else if (
       storedCardsResult &&
       !storedCardsResult.unmappedAnswers &&
+      !storedCardsResult.noRealAnswers &&
       storedCardsResult.autoSummary.scaledScore100 !== null &&
       storedCardsResult.autoSummary.scaledScore100 !== undefined
     ) {
@@ -611,7 +621,7 @@ export const LiveClassGradingView: React.FC<LiveClassGradingViewProps> = ({
   const initialScoreForDirty = useMemo(() => {
     if (!selectedAttempt) return '';
     if (Number.isFinite(selectedAttempt.score)) return String(selectedAttempt.score);
-    if (storedCardsResult?.unmappedAnswers) return '';
+    if (storedCardsResult?.unmappedAnswers || storedCardsResult?.noRealAnswers) return '';
     const baseAuto = storedCardsResult?.autoSummary.scaledScore100;
     return baseAuto !== null && baseAuto !== undefined ? String(baseAuto) : '';
   }, [selectedAttempt, storedCardsResult]);
@@ -1319,6 +1329,11 @@ export const LiveClassGradingView: React.FC<LiveClassGradingViewProps> = ({
                         ? ` · ${row.sectionName}`
                         : ''}
                     </span>
+                    {row.status !== 'not_submitted' && row.answerPresence.noRealAnswers && (
+                      <span className="inline-flex items-center px-1.5 py-0.25 rounded-md text-[9.5px] font-medium shrink-0 bg-[var(--bg-surface-2)] text-[var(--text-ink-2)] border border-[var(--border-subtle)]">
+                        {t('liveGrading.noAnswersBadge')}
+                      </span>
+                    )}
                     {row.aiSummary.hasAnyAiDraft && (
                       <span
                         className={`inline-flex items-center gap-0.5 px-1.5 py-0.25 rounded-md text-[9.5px] font-semibold shrink-0 ${
@@ -1438,19 +1453,24 @@ export const LiveClassGradingView: React.FC<LiveClassGradingViewProps> = ({
               <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-ink-3)]">
                 {t('liveGrading.inspectorTitle')}
               </span>
-              <StatusPill
-                tone={
-                  selectedRow.status === 'published'
-                    ? 'success'
-                    : selectedRow.status === 'needs_review'
-                    ? 'warning'
-                    : selectedRow.status === 'graded'
-                    ? 'info'
-                    : 'neutral'
-                }
-              >
-                {statusBadgeText(selectedRow.status)}
-              </StatusPill>
+              <div className="flex flex-wrap items-center justify-end gap-1.5">
+                {selectedRow.answerPresence.noRealAnswers && (
+                  <StatusPill tone="neutral">{t('liveGrading.noAnswersBadge')}</StatusPill>
+                )}
+                <StatusPill
+                  tone={
+                    selectedRow.status === 'published'
+                      ? 'success'
+                      : selectedRow.status === 'needs_review'
+                      ? 'warning'
+                      : selectedRow.status === 'graded'
+                      ? 'info'
+                      : 'neutral'
+                  }
+                >
+                  {statusBadgeText(selectedRow.status)}
+                </StatusPill>
+              </div>
             </div>
 
             {/* Score input (/ 100) */}
@@ -1494,19 +1514,31 @@ export const LiveClassGradingView: React.FC<LiveClassGradingViewProps> = ({
                 </p>
               )}
 
-              {/* Suggestion caption (when no stored score and auto score is derivable) */}
-              {!hasStoredScore && !cardsResult?.unmappedAnswers && scaledAutoScore !== null && cardsResult && (
-                <p className="text-[11px] text-[var(--brand-text)] bg-[var(--brand-tint)]/55 rounded-lg px-2.5 py-1.5 leading-snug">
-                  {t('liveGrading.autoSuggestionNote', {
-                    scaled: scaledAutoScore,
-                    earned: cardsResult.autoSummary.earned,
-                    possible: cardsResult.autoSummary.possible,
-                  })}
+              {/* Neutral manual-entry note when student submitted without real answers (e.g., read_confirm only) */}
+              {!hasStoredScore && cardsResult?.noRealAnswers && (
+                <p className="text-[11px] text-[var(--text-ink-2)] bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] rounded-lg px-2.5 py-1.5 leading-snug">
+                  {t('liveGrading.noRealAnswersInspectorNote')}
                 </p>
               )}
 
+              {/* Suggestion caption (when no stored score and auto score is derivable) */}
+              {!hasStoredScore &&
+                !cardsResult?.unmappedAnswers &&
+                !cardsResult?.noRealAnswers &&
+                scaledAutoScore !== null &&
+                cardsResult && (
+                  <p className="text-[11px] text-[var(--brand-text)] bg-[var(--brand-tint)]/55 rounded-lg px-2.5 py-1.5 leading-snug">
+                    {t('liveGrading.autoSuggestionNote', {
+                      scaled: scaledAutoScore,
+                      earned: cardsResult.autoSummary.earned,
+                      possible: cardsResult.autoSummary.possible,
+                    })}
+                  </p>
+                )}
+
               {/* AI combined suggested score hint (never auto-overwrites lecturer's score) */}
               {!cardsResult?.unmappedAnswers &&
+                !cardsResult?.noRealAnswers &&
                 combinedScoreHint?.combinedScore100 !== null &&
                 combinedScoreHint?.combinedScore100 !== undefined && (
                   <div className="text-[11px] text-[var(--brand-text)] bg-[var(--brand-tint-soft)] border border-[var(--brand-action)]/20 rounded-lg px-2.5 py-1.5 flex items-center justify-between gap-2">
@@ -1538,6 +1570,7 @@ export const LiveClassGradingView: React.FC<LiveClassGradingViewProps> = ({
               {/* Mismatch caption (when stored score differs from scaled auto total) */}
               {hasStoredScore &&
                 !cardsResult?.unmappedAnswers &&
+                !cardsResult?.noRealAnswers &&
                 scaledAutoScore !== null &&
                 selectedAttempt.score !== scaledAutoScore && (
                   <div className="text-[11px] text-[var(--text-ink-2)] bg-[var(--bg-surface-2)] rounded-lg px-2.5 py-1.5 flex items-center justify-between gap-2">
@@ -1562,13 +1595,21 @@ export const LiveClassGradingView: React.FC<LiveClassGradingViewProps> = ({
                   </div>
                 )}
 
-              {cardsResult && !cardsResult.unmappedAnswers && cardsResult.autoSummary.possible > 0 && (
+              {cardsResult?.noRealAnswers ? (
                 <p className="text-[11px] text-[var(--text-ink-3)] tabular-nums">
-                  {t('liveGrading.autoRawPointsHint', {
-                    earned: cardsResult.autoSummary.earned,
-                    possible: cardsResult.autoSummary.possible,
-                  })}
+                  {t('liveGrading.autoRawPointsUnavailable')}
                 </p>
+              ) : (
+                cardsResult &&
+                !cardsResult.unmappedAnswers &&
+                cardsResult.autoSummary.possible > 0 && (
+                  <p className="text-[11px] text-[var(--text-ink-3)] tabular-nums">
+                    {t('liveGrading.autoRawPointsHint', {
+                      earned: cardsResult.autoSummary.earned,
+                      possible: cardsResult.autoSummary.possible,
+                    })}
+                  </p>
+                )
               )}
             </div>
 
@@ -1882,18 +1923,30 @@ export const LiveClassGradingView: React.FC<LiveClassGradingViewProps> = ({
                         ? `${selectedAttempt?.score} / 100`
                         : '— / 100'}
                     </span>
-                    {cardsResult && !cardsResult.unmappedAnswers && (
-                      <>
-                        <span className="text-[var(--semantic-success)]">
-                          ✓ {cardsResult.verdictCounts.correct}
-                        </span>
-                        <span className="text-[var(--semantic-danger)]">
-                          ✕ {cardsResult.verdictCounts.wrong}
-                        </span>
-                        <span className="text-[var(--semantic-warning)]">
-                          ● {cardsResult.verdictCounts.needsReview} {t('liveGrading.reviewBarNeedsReview')}
-                        </span>
-                      </>
+                    {cardsResult?.noRealAnswers ? (
+                      <span className="text-[var(--text-ink-2)]">
+                        {cardsResult.onlyReadConfirmations
+                          ? t('liveGrading.onlyReadConfirmationsBadge')
+                          : t('liveGrading.noAnswersBadge')}
+                      </span>
+                    ) : (
+                      cardsResult &&
+                      !cardsResult.unmappedAnswers && (
+                        <>
+                          <span className="text-[var(--semantic-success)]">
+                            ✓ {cardsResult.verdictCounts.correct}
+                          </span>
+                          <span className="text-[var(--semantic-danger)]">
+                            ✕ {cardsResult.verdictCounts.wrong}
+                          </span>
+                          {!hasStoredScore && cardsResult.verdictCounts.needsReview > 0 && (
+                            <span className="text-[var(--semantic-warning)]">
+                              ● {cardsResult.verdictCounts.needsReview}{' '}
+                              {t('liveGrading.reviewBarNeedsReview')}
+                            </span>
+                          )}
+                        </>
+                      )
                     )}
                   </div>
                 </div>
@@ -1958,6 +2011,7 @@ export const LiveClassGradingView: React.FC<LiveClassGradingViewProps> = ({
                   resetKey={`${session.id}:${selectedRow.student.id}`}
                   cardsResult={cardsResult}
                   readOnly={isLocked}
+                  hasStoredScore={hasStoredScore}
                   onToggleOverride={handleToggleOverride}
                   annotations={selectedAttempt.annotations}
                   aiDraft={selectedAttempt.aiDraft}
@@ -2003,6 +2057,7 @@ export const LiveClassGradingView: React.FC<LiveClassGradingViewProps> = ({
             courseId={courseId}
             assignmentId={session.id}
             assignmentTitle={session.title}
+            mode="live"
             sectionId={activeBatchSectionId}
             scopeLabel={
               hasMultiClassFilter && activeClass !== 'all'

@@ -23,6 +23,8 @@ interface BatchPreGradeModalProps {
   sectionId?: string | null;
   /** Text for the class this run covers. Shown only when set. */
   scopeLabel?: string | null;
+  /** Copy mode: 'assignment' (default) or 'live' (uses written-answers & configured-provider wording). */
+  mode?: 'assignment' | 'live';
   /** Optional override for live class batch AI preview instead of assignment batch pre-grade. */
   previewFn?: () => Promise<Result<BatchAiPreview>>;
   /** Optional override for live class batch AI start instead of assignment batch pre-grade. */
@@ -33,6 +35,7 @@ interface BatchPreGradeModalProps {
 
 const SKIP_REASON_ORDER: BatchAiSkipReason[] = [
   'closed_list',
+  'closed_list_no_key',
   'no_key',
   'too_short',
   'already_has_ai_suggestion',
@@ -65,6 +68,7 @@ export const BatchPreGradeModal: React.FC<BatchPreGradeModalProps> = ({
   assignmentTitle,
   sectionId = null,
   scopeLabel = null,
+  mode = 'assignment',
   previewFn,
   startFn,
   onClose,
@@ -72,6 +76,7 @@ export const BatchPreGradeModal: React.FC<BatchPreGradeModalProps> = ({
 }) => {
   const { t } = useI18n();
   const { pushToast, navigate } = useLMS();
+  const isLive = mode === 'live';
   const [loading, setLoading] = useState(false);
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -144,7 +149,12 @@ export const BatchPreGradeModal: React.FC<BatchPreGradeModalProps> = ({
     if (deduplicated) {
       pushToast(t('batchPreGrade.toast.deduplicated'), 'info');
     } else {
-      pushToast(t('batchPreGrade.toast.started', { count: batch.totalItems }), 'success');
+      pushToast(
+        t(isLive ? 'liveGrading.bulkAi.toastStarted' : 'batchPreGrade.toast.started', {
+          count: batch.totalItems,
+        }),
+        'success'
+      );
     }
     onStarted(batch, deduplicated);
     onClose();
@@ -212,7 +222,7 @@ export const BatchPreGradeModal: React.FC<BatchPreGradeModalProps> = ({
           <div className="flex items-center gap-2">
             <Sparkles className="w-4 h-4 text-[var(--brand-action)] shrink-0" />
             <h2 className="text-[15px] font-semibold text-[var(--text-ink)] truncate">
-              {t('batchPreGrade.modalTitle')}
+              {t(isLive ? 'liveGrading.bulkAi.modalTitle' : 'batchPreGrade.modalTitle')}
             </h2>
           </div>
           <p className="mt-1 text-[12px] text-[var(--text-ink-2)] leading-relaxed">
@@ -232,7 +242,7 @@ export const BatchPreGradeModal: React.FC<BatchPreGradeModalProps> = ({
 
       <div className="px-5 py-4 max-h-[75vh] overflow-y-auto space-y-4">
         <p className="text-[12.5px] text-[var(--text-ink-2)] leading-relaxed">
-          {t('batchPreGrade.modalSubtitle')}
+          {t(isLive ? 'liveGrading.bulkAi.modalSubtitle' : 'batchPreGrade.modalSubtitle')}
         </p>
 
         {scopeLabel && (
@@ -244,7 +254,9 @@ export const BatchPreGradeModal: React.FC<BatchPreGradeModalProps> = ({
         {loading && (
           <div className="flex items-center gap-2.5 py-8 justify-center text-[13px] text-[var(--text-ink-2)]">
             <Loader2 className="w-4 h-4 animate-spin text-[var(--brand-action)]" />
-            <span>{t('batchPreGrade.loadingPreview')}</span>
+            <span>
+              {t(isLive ? 'liveGrading.bulkAi.loadingPreview' : 'batchPreGrade.loadingPreview')}
+            </span>
           </div>
         )}
 
@@ -293,13 +305,22 @@ export const BatchPreGradeModal: React.FC<BatchPreGradeModalProps> = ({
 
             <div className="text-[12px] text-[var(--text-ink-2)] flex flex-wrap items-center gap-x-2 gap-y-1">
               <span>
-                {t('batchPreGrade.modelAndLang', {
-                  model: preview.model,
-                  language:
-                    preview.courseLanguage === 'id'
-                      ? t('batchPreGrade.langIndonesian')
-                      : t('batchPreGrade.langEnglish'),
-                })}
+                {isLive && preview.providerName
+                  ? t('liveGrading.bulkAi.providerAndLang', {
+                      provider: preview.providerName,
+                      model: preview.model,
+                      language:
+                        preview.courseLanguage === 'id'
+                          ? t('batchPreGrade.langIndonesian')
+                          : t('batchPreGrade.langEnglish'),
+                    })
+                  : t('batchPreGrade.modelAndLang', {
+                      model: preview.model,
+                      language:
+                        preview.courseLanguage === 'id'
+                          ? t('batchPreGrade.langIndonesian')
+                          : t('batchPreGrade.langEnglish'),
+                    })}
               </span>
               {typeof maxItemsPerRun === 'number' && (
                 <>
@@ -315,7 +336,11 @@ export const BatchPreGradeModal: React.FC<BatchPreGradeModalProps> = ({
             {skipEntries.length > 0 && (
               <div className="rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3.5 py-3">
                 <div className="text-[11.5px] font-semibold text-[var(--text-ink-2)] mb-2">
-                  {t('batchPreGrade.skippedReasonsHeading')}
+                  {t(
+                    isLive
+                      ? 'liveGrading.bulkAi.skippedReasonsHeading'
+                      : 'batchPreGrade.skippedReasonsHeading'
+                  )}
                 </div>
                 <ul className="space-y-1.5">
                   {skipEntries.map(({ reason, count }) => (
@@ -391,9 +416,14 @@ export const BatchPreGradeModal: React.FC<BatchPreGradeModalProps> = ({
               <div className="rounded-[var(--radius-md)] border border-[var(--semantic-info)]/30 bg-[var(--semantic-info)]/10 px-3.5 py-2.5 text-[12px] text-[var(--text-ink)] flex items-start gap-2.5">
                 <CheckCircle2 className="w-4 h-4 text-[var(--semantic-info)] shrink-0 mt-0.5" />
                 <span>
-                  {t('batchPreGrade.activeBatchNotice', {
-                    status: t(`batchPreGrade.status.${preview.activeBatch.status}`),
-                  })}
+                  {t(
+                    isLive
+                      ? 'liveGrading.bulkAi.activeBatchNotice'
+                      : 'batchPreGrade.activeBatchNotice',
+                    {
+                      status: t(`batchPreGrade.status.${preview.activeBatch.status}`),
+                    }
+                  )}
                 </span>
               </div>
             )}
@@ -401,7 +431,13 @@ export const BatchPreGradeModal: React.FC<BatchPreGradeModalProps> = ({
             {!preview.geminiConfigured && (
               <div className="rounded-[var(--radius-md)] border border-[var(--semantic-warning)]/40 bg-[var(--semantic-warning)]/10 px-3.5 py-2.5 text-[12px] text-[var(--text-ink)] flex items-start gap-2.5">
                 <AlertTriangle className="w-4 h-4 text-[var(--semantic-warning)] shrink-0 mt-0.5" />
-                <span>{t('batchPreGrade.geminiMissingNotice')}</span>
+                <span>
+                  {t(
+                    isLive
+                      ? 'liveGrading.bulkAi.providerMissingNotice'
+                      : 'batchPreGrade.geminiMissingNotice'
+                  )}
+                </span>
               </div>
             )}
 
@@ -428,7 +464,11 @@ export const BatchPreGradeModal: React.FC<BatchPreGradeModalProps> = ({
 
             {!preview.activeBatch && preview.eligibleCount === 0 && (
               <div className="rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] px-3.5 py-2.5 text-[12px] text-[var(--text-ink-2)]">
-                {t('batchPreGrade.noEligibleNotice')}
+                {t(
+                  isLive
+                    ? 'liveGrading.bulkAi.noEligibleNotice'
+                    : 'batchPreGrade.noEligibleNotice'
+                )}
               </div>
             )}
 
@@ -494,7 +534,14 @@ export const BatchPreGradeModal: React.FC<BatchPreGradeModalProps> = ({
             <div className="rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[var(--bg-surface-2)]/50 px-3.5 py-2.5 text-[11.5px] text-[var(--text-ink-2)] leading-relaxed flex items-start gap-2.5">
               <ShieldCheck className="w-4 h-4 text-[var(--text-ink-3)] shrink-0 mt-0.5" />
               <span>
-                {preview.providerName
+                {isLive
+                  ? preview.providerName
+                    ? t('liveGrading.bulkAi.privacyNoticeWithProvider', {
+                        provider: preview.providerName,
+                        model: preview.model,
+                      })
+                    : t('liveGrading.bulkAi.privacyNotice')
+                  : preview.providerName
                   ? t('contextMatrix.providerNotice', {
                       provider: preview.providerName,
                       model: preview.model,

@@ -4,6 +4,7 @@ import type {
   ActivityMeta,
   LiveAnswerOverride,
   LiveAnswerOverrides,
+  LiveStudentAttempt,
 } from '../types/lms';
 import { groupIntoActivities } from './activities';
 import { getElementBilingualCopy } from './liveClassHelpers';
@@ -12,13 +13,15 @@ import {
   classifyLiveElement,
   evaluateClosedTokenAnswer,
   getElementClosedTokenKey,
+  parseStudentClosedListAnswer,
   type ClosedTokenLineVerdict,
+  type StudentClosedListRow,
 } from './liveClosedToken';
 
-export type { ClosedTokenLineVerdict };
+export type { ClosedTokenLineVerdict, StudentClosedListRow };
 export type LiveAnswerValue = string | (string | null)[];
 export type LiveAnswerVerdict = 'correct' | 'wrong' | 'manual' | 'unanswered';
-export type LiveManualReason = 'essay' | 'no_key';
+export type LiveManualReason = 'essay' | 'no_key' | 'closed_list_no_key';
 
 export interface LiveAnswerCard {
   id: string;
@@ -31,10 +34,12 @@ export interface LiveAnswerCard {
   modelAnswer: string | null;
   rubric: string | null;
   isKeyed: boolean;
-  /** Non-null only for manual cards: 'essay' (AI-eligible) vs 'no_key' ("Tanpa kunci", excluded from AI). */
+  /** Non-null only for manual cards: 'essay' (AI-eligible), 'no_key' ("Tanpa kunci"), or 'closed_list_no_key' (student-answer closed list without key). */
   manualReason: LiveManualReason | null;
-  /** Per-line verdicts when this card is a closed-token list (e.g., JA/NEIN, richtig/falsch). */
+  /** Per-line verdicts when this card is a keyed closed-token list (e.g., JA/NEIN, richtig/falsch). */
   closedListLines?: ClosedTokenLineVerdict[];
+  /** Parsed item/answer pairs when this card is an unkeyed closed-list detected from the student answer. */
+  unkeyedClosedListRows?: StudentClosedListRow[];
   autoVerdict: LiveAnswerVerdict;
   override: LiveAnswerOverride | null;
   verdict: LiveAnswerVerdict;
@@ -72,9 +77,15 @@ export interface LiveAnswerCardsResult {
   autoActivities: LiveAnswerActivity[];
   allCards: LiveAnswerCard[];
   manualCards: LiveAnswerCard[];
+  closedListNoKeyCards: LiveAnswerCard[];
   keyedCards: LiveAnswerCard[];
   attentionKeyedCards: LiveAnswerCard[];
+  /** True ONLY when answers contain unknown keys that match zero elements in the session. */
   unmappedAnswers: boolean;
+  /** True when the attempt contains zero mapped answers to any answerable element (e.g., empty or read_confirm only). */
+  noRealAnswers: boolean;
+  /** True when noRealAnswers is true and the attempt has at least one read_confirm / non-answerable material acknowledgement. */
+  onlyReadConfirmations: boolean;
   verdictCounts: {
     correct: number;
     wrong: number;
@@ -397,12 +408,6 @@ export function buildLiveAnswerCards(
     const isClosedList = classification === 'keyed_closed_list';
     const isKeyed = classification === 'keyed_standard' || isClosedList;
     const manual = !isKeyed;
-    const manualReason =
-      classification === 'manual_essay'
-        ? 'essay'
-        : classification === 'manual_no_key'
-        ? 'no_key'
-        : null;
 
     const expected = expectedValue(element);
     const explanation = text(element.explanation);
@@ -414,6 +419,17 @@ export function buildLiveAnswerCards(
       matchedAnswerCount += 1;
       if (isKeyed) matchedKeyedAnswerCount += 1;
     }
+
+    const unkeyedClosedListRows =
+      manual && answer !== null ? parseStudentClosedListAnswer(rawVal) ?? undefined : undefined;
+
+    const manualReason: LiveManualReason | null = !manual
+      ? null
+      : unkeyedClosedListRows
+      ? 'closed_list_no_key'
+      : classification === 'manual_essay'
+      ? 'essay'
+      : 'no_key';
 
     let autoVerdict: LiveAnswerVerdict;
     let possible: number;
@@ -517,6 +533,7 @@ export function buildLiveAnswerCards(
       isKeyed,
       manualReason,
       ...(closedListLines ? { closedListLines } : {}),
+      ...(unkeyedClosedListRows ? { unkeyedClosedListRows } : {}),
       autoVerdict,
       override,
       verdict,
@@ -525,12 +542,23 @@ export function buildLiveAnswerCards(
     });
   });
 
-  // Ignore read_confirm / non-answerable material keys when determining whether answers are unmapped.
-  const hasRawAnswers = Object.entries(answers).some(([key, value]) => {
-    if (nonAnswerableIds.has(key)) return false;
-    return hasAnyMeaningfulAnswerValue(value);
-  });
-  const unmappedAnswers = hasRawAnswers && matchedAnswerCount === 0;
+  // Distinguish:
+  // - `unmappedAnswers`: answers contain unknown keys that match zero session elements (neither answerable nor read_confirm/content).
+  // - `onlyReadConfirmations`: answers only match read_confirm / non-answerable material keys (e.g. `{ "v1-<id>-900": true }`).
+  // - `noRealAnswers`: attempt has zero mapped answers to any answerable element (empty or read_confirm only).
+  let matchedNonAnswerableCount = 0;
+  let hasUnknownRawAnswers = false;
+  for (const [key, value] of Object.entries(answers)) {
+    if (!hasAnyMeaningfulAnswerValue(value)) continue;
+    if (nonAnswerableIds.has(key)) {
+      matchedNonAnswerableCount += 1;
+    } else {
+      hasUnknownRawAnswers = true;
+    }
+  }
+  const unmappedAnswers = hasUnknownRawAnswers && matchedAnswerCount === 0;
+  const noRealAnswers = !unmappedAnswers && matchedAnswerCount === 0;
+  const onlyReadConfirmations = noRealAnswers && matchedNonAnswerableCount > 0;
 
   const builtActivities: LiveAnswerActivity[] = [];
   const manualActivities: LiveAnswerActivity[] = [];
@@ -567,28 +595,38 @@ export function buildLiveAnswerCards(
 
   const allCards = builtActivities.flatMap((a) => a.cards);
   const manualCards = builtActivities.flatMap((a) => a.manualCards);
+  const closedListNoKeyCards = manualCards.filter(
+    (card) => card.manualReason === 'closed_list_no_key'
+  );
   const keyedCards = builtActivities.flatMap((a) => a.keyedCards);
   const attentionKeyedCards = builtActivities.flatMap((a) => a.attentionKeyedCards);
   const keyedActivityCount = builtActivities.filter((a) => a.keyedCards.length > 0).length;
   const rawAutoSummary = summarizeAuto(keyedCards, keyedActivityCount);
 
-  // Never suggest or prefill 0 when answers are unmappable or when no keyed answer could be mapped/overridden.
+  // Never suggest or prefill 0 when answers are unmappable, empty/read-confirm-only, or when no keyed answer was mapped/overridden.
   const canDeriveAutoScore =
     !unmappedAnswers &&
+    !noRealAnswers &&
     rawAutoSummary.possible > 0 &&
     (matchedKeyedAnswerCount > 0 || rawAutoSummary.overrideCount > 0);
   const scaledScore100 = canDeriveAutoScore
     ? Math.max(0, Math.min(100, Math.round((100 * rawAutoSummary.earned) / rawAutoSummary.possible)))
     : null;
 
-  const verdictCounts = unmappedAnswers
-    ? { correct: 0, wrong: 0, needsReview: 0 }
-    : {
-        correct: keyedCards.filter((card) => card.verdict === 'correct').length,
-        wrong: keyedCards.filter((card) => card.verdict === 'wrong').length,
-        needsReview:
-          manualCards.length + keyedCards.filter((card) => card.verdict === 'unanswered').length,
-      };
+  const activeManualNeedsReview = manualCards.filter(
+    (card) => card.manualReason !== 'closed_list_no_key'
+  ).length;
+
+  const verdictCounts =
+    unmappedAnswers || noRealAnswers
+      ? { correct: 0, wrong: 0, needsReview: 0 }
+      : {
+          correct: keyedCards.filter((card) => card.verdict === 'correct').length,
+          wrong: keyedCards.filter((card) => card.verdict === 'wrong').length,
+          needsReview:
+            activeManualNeedsReview +
+            keyedCards.filter((card) => card.verdict === 'unanswered').length,
+        };
 
   return {
     showActivityHeadings: builtActivities.length > 1,
@@ -597,9 +635,12 @@ export function buildLiveAnswerCards(
     autoActivities,
     allCards,
     manualCards,
+    closedListNoKeyCards,
     keyedCards,
     attentionKeyedCards,
     unmappedAnswers,
+    noRealAnswers,
+    onlyReadConfirmations,
     verdictCounts,
     autoSummary: {
       ...rawAutoSummary,
@@ -607,4 +648,53 @@ export function buildLiveAnswerCards(
       scaledScore100,
     },
   };
+}
+
+/**
+ * Lightweight classifier for the participant rail and summary badges to detect
+ * submitted attempts that have zero real answers (e.g., read_confirm only).
+ */
+export function classifyLiveAttemptAnswersPresence(
+  attempt: Pick<LiveStudentAttempt, 'submittedAt' | 'answers'> | undefined | null,
+  elements: ActivityElement[],
+  activities?: ActivityMeta[]
+): { noRealAnswers: boolean; onlyReadConfirmations: boolean; unmappedAnswers: boolean } {
+  if (!attempt?.submittedAt) {
+    return { noRealAnswers: false, onlyReadConfirmations: false, unmappedAnswers: false };
+  }
+  const answers = attempt.answers ?? {};
+  const answerableElements = elements.filter((el) => ANSWERABLE_TYPES.has(el.type));
+  const nonAnswerableIds = new Set(
+    elements.filter((el) => !ANSWERABLE_TYPES.has(el.type)).map((el) => el.id)
+  );
+  const groups = groupIntoActivities(elements, activities, { legacy: 'per-element' });
+  const resolved = buildDeterministicAnswerLookup(
+    elements,
+    answerableElements,
+    answers,
+    groups.length
+  );
+
+  let matchedAnswerCount = 0;
+  for (const el of answerableElements) {
+    if (answerValue(el, resolved.get(el.id)) !== null) {
+      matchedAnswerCount += 1;
+    }
+  }
+
+  let matchedNonAnswerableCount = 0;
+  let hasUnknownRawAnswers = false;
+  for (const [key, value] of Object.entries(answers)) {
+    if (!hasAnyMeaningfulAnswerValue(value)) continue;
+    if (nonAnswerableIds.has(key)) {
+      matchedNonAnswerableCount += 1;
+    } else {
+      hasUnknownRawAnswers = true;
+    }
+  }
+
+  const unmappedAnswers = hasUnknownRawAnswers && matchedAnswerCount === 0;
+  const noRealAnswers = !unmappedAnswers && matchedAnswerCount === 0;
+  const onlyReadConfirmations = noRealAnswers && matchedNonAnswerableCount > 0;
+  return { noRealAnswers, onlyReadConfirmations, unmappedAnswers };
 }

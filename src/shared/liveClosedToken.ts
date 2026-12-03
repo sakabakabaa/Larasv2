@@ -24,6 +24,12 @@ export interface ClosedTokenEvaluation {
   allCorrect: boolean;
 }
 
+export interface StudentClosedListRow {
+  index: number;
+  item: string;
+  answer: string;
+}
+
 export type LiveElementClassification =
   | 'non_answerable'
   | 'keyed_standard'
@@ -544,3 +550,131 @@ export function isLiveAnswerTooShortForAi(element: ActivityElement, studentText:
   if (isPromptAskingForShortAnswer(element)) return false;
   return true;
 }
+
+const INLINE_NUMBERED_SPLIT_RE =
+  /(?:\s*\/\s*|\s*;\s*|\s*,\s*|\s+)(?=\d{1,2}\s*[.)]\s+)/;
+
+function splitStudentClosedListLines(raw: string): string[] {
+  const baseLines = raw
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+
+  const expanded: string[] = [];
+  for (const line of baseLines) {
+    // Handle inline numbered sequences such as:
+    // "1. der Kugelschreiber / NEIN / 2. das Parfüm / JA / 3. die Kamera / NEIN"
+    // or "1. Berlin – die Hauptstadt / A / 2. Der Filmpreis von Berlin / B"
+    if (/\b1\s*[.)]\s+/.test(line) && /\b2\s*[.)]\s+/.test(line)) {
+      const parts = line
+        .split(INLINE_NUMBERED_SPLIT_RE)
+        .map((p) => p.replace(/^[\s/,;]+|[\s/,;]+$/g, '').trim())
+        .filter(Boolean);
+      if (parts.length >= 2) {
+        expanded.push(...parts);
+        continue;
+      }
+    }
+    expanded.push(line);
+  }
+  return expanded;
+}
+
+function isShortClosedListAnswerValue(rawAnswer: string, normalized: string): boolean {
+  if (!normalized) return false;
+  if (isKnownClosedToken(normalized) || SMALL_NUMBER_RE.test(normalized)) {
+    return true;
+  }
+  // Confirmed rule: strict tokens PLUS 1-2 word numbered answers (no full sentences)
+  if (/[.!?]/.test(rawAnswer.replace(/\b\d+\./g, ''))) {
+    return false;
+  }
+  const words = countAnswerWords(rawAnswer);
+  return words >= 1 && words <= 2 && rawAnswer.trim().length <= 24;
+}
+
+/**
+ * Detects whether a student's free-text response to an unkeyed element (e.g., v1 slot-900
+ * `writing` worksheet like 10a/10b/10c) is a closed-list answer without a key:
+ * - Numbered items paired with strict closed tokens (`JA/NEIN`, `richtig/falsch`, `a-d`, `1-4`)
+ *   or 1-2 word short answers (`1. der Kugelschreiber / NEIN`, `1. Berlin – die Hauptstadt / A`,
+ *   `1. das Parfüm / im Erdgeschoss`).
+ * - Supports both newline-separated lists and inline slash-separated numbered lists.
+ * - Never classifies normal prose or multi-clause sentences as closed lists.
+ */
+export function parseStudentClosedListAnswer(rawAnswer: unknown): StudentClosedListRow[] | null {
+  let rawText = '';
+  if (typeof rawAnswer === 'string') {
+    rawText = rawAnswer.trim();
+  } else if (Array.isArray(rawAnswer)) {
+    rawText = rawAnswer
+      .map((item) => (typeof item === 'string' ? item.trim() : ''))
+      .filter(Boolean)
+      .join('\n');
+  }
+  if (!rawText) return null;
+
+  const entries = splitStudentClosedListLines(rawText);
+  if (entries.length < 2) return null;
+
+  const parsedEntries: ParsedLine[] = [];
+  for (const entry of entries) {
+    const parsed = parseClosedLine(entry);
+    if (!parsed) return null;
+    parsedEntries.push(parsed);
+  }
+
+  const numberedCount = parsedEntries.filter((p) => p.lineNumber !== null).length;
+  const labeledCount = parsedEntries.filter((p) => p.label !== null).length;
+  const allNumbered = numberedCount === parsedEntries.length;
+  const mostlyNumbered = numberedCount >= Math.ceil(parsedEntries.length * 0.8);
+  const allLabeled = labeledCount === parsedEntries.length;
+
+  // Case 1: Numbered items with explicit item / answer separator (e.g. "1. der Kugelschreiber / NEIN")
+  if (mostlyNumbered && labeledCount >= Math.ceil(parsedEntries.length * 0.8)) {
+    const valid = parsedEntries.every((p) =>
+      isShortClosedListAnswerValue(p.displayToken, p.normalized)
+    );
+    if (!valid) return null;
+    return parsedEntries.map((p, idx) => ({
+      index: p.lineNumber ?? idx + 1,
+      item: p.label ?? '',
+      answer: p.displayToken,
+    }));
+  }
+
+  // Case 2: Numbered standalone short tokens (e.g. "1. NEIN\n2. JA\n3. NEIN" or "1. A\n2. B")
+  if (allNumbered) {
+    const allStrict = parsedEntries.every(
+      (p) => isKnownClosedToken(p.normalized) || SMALL_NUMBER_RE.test(p.normalized)
+    );
+    const allShortWords =
+      parsedEntries.length >= 3 &&
+      parsedEntries.every((p) => isShortClosedListAnswerValue(p.displayToken, p.normalized));
+    if (allStrict || allShortWords) {
+      return parsedEntries.map((p, idx) => ({
+        index: p.lineNumber ?? idx + 1,
+        item: p.label ?? '',
+        answer: p.displayToken,
+      }));
+    }
+    return null;
+  }
+
+  // Case 3: Unnumbered multi-line "item / strict-closed-token" (e.g. "der Kugelschreiber / NEIN")
+  if (allLabeled) {
+    const allStrict = parsedEntries.every(
+      (p) => isKnownClosedToken(p.normalized) || SMALL_NUMBER_RE.test(p.normalized)
+    );
+    if (allStrict) {
+      return parsedEntries.map((p, idx) => ({
+        index: idx + 1,
+        item: p.label ?? '',
+        answer: p.displayToken,
+      }));
+    }
+  }
+
+  return null;
+}
+
