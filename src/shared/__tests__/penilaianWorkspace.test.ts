@@ -600,6 +600,7 @@ describe('pinned column widths, viewport clamping, and layout persistence', () =
       assert.equal(defaults.finalWidth, RESULT_FINAL_WIDTH);
       assert.equal(defaults.gradeWidth, RESULT_GRADE_WIDTH);
       assert.equal(defaults.statusWidth, RESULT_STATUS_WIDTH);
+      assert.equal(defaults.expandedHeaders, false);
 
       saveLayoutPrefs('lec-1', 'crs-1', {
         ...defaults,
@@ -608,6 +609,7 @@ describe('pinned column widths, viewport clamping, and layout persistence', () =
         finalWidth: 144,
         gradeWidth: 96,
         statusWidth: 152,
+        expandedHeaders: true,
         widths: { 'col-1': 210 },
       });
 
@@ -617,11 +619,13 @@ describe('pinned column widths, viewport clamping, and layout persistence', () =
       assert.equal(reloaded.finalWidth, 144);
       assert.equal(reloaded.gradeWidth, 96);
       assert.equal(reloaded.statusWidth, 152);
+      assert.equal(reloaded.expandedHeaders, true);
       assert.equal(reloaded.widths['col-1'], 210);
 
       // Isolated per course
       const otherCourse = loadLayoutPrefs('lec-1', 'crs-2');
       assert.equal(otherCourse.kelasWidth, KELAS_COL_DEFAULT_WIDTH);
+      assert.equal(otherCourse.expandedHeaders, false);
 
       // Legacy stored JSON without new pinned fields falls back cleanly
       store.set(
@@ -635,11 +639,13 @@ describe('pinned column widths, viewport clamping, and layout persistence', () =
       assert.equal(legacy.gradeWidth, RESULT_GRADE_WIDTH);
       assert.equal(legacy.statusWidth, RESULT_STATUS_WIDTH);
       assert.equal(legacy.rightPinned, false);
+      assert.equal(legacy.expandedHeaders, false);
 
       // Corrupted JSON falls back cleanly
       store.set(layoutPrefsStorageKey('lec-1', 'crs-bad'), '{not-valid-json');
       const bad = loadLayoutPrefs('lec-1', 'crs-bad');
       assert.equal(bad.studentWidth, DEFAULT_PINNED_WIDTHS.student);
+      assert.equal(bad.expandedHeaders, false);
     } finally {
       if (prevWindow === undefined) {
         delete (globalThis as Record<string, unknown>).window;

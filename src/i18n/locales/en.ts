@@ -5270,6 +5270,8 @@ export const en = {
   'penilaian.toolbar.settingsJumpLabel': 'Jump to column',
   'penilaian.toolbar.settingsDisplayTitle': 'Calculation & display',
   'penilaian.toolbar.densityLabel': 'Density',
+  'penilaian.toolbar.expandedHeaders': 'Expanded headers',
+  'penilaian.toolbar.expandedHeadersHint': 'Show shared prefix and two-line column titles',
   'penilaian.toolbar.settingsColumnsTitle': 'Column order & visibility',
 
   'penilaian.analitik.avgClass': 'Class average',

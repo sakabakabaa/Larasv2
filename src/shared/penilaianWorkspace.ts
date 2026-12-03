@@ -918,6 +918,7 @@ export interface PenilaianLayoutPrefs {
   hiddenIds: string[];
   rightPinned: boolean;
   density: PenilaianGridDensity;
+  expandedHeaders: boolean;
   collapsedGroups: ColumnKindGroupKey[];
 }
 
@@ -932,6 +933,7 @@ export const DEFAULT_LAYOUT_PREFS: PenilaianLayoutPrefs = {
   hiddenIds: [],
   rightPinned: true,
   density: 'comfortable',
+  expandedHeaders: false,
   collapsedGroups: [],
 };
 
@@ -976,6 +978,7 @@ export function loadLayoutPrefs(lecturerId: string, courseId: string): Penilaian
         : [],
       rightPinned: typeof parsed.rightPinned === 'boolean' ? parsed.rightPinned : true,
       density: parsed.density === 'compact' ? 'compact' : 'comfortable',
+      expandedHeaders: parsed.expandedHeaders === true,
       collapsedGroups: Array.isArray(parsed.collapsedGroups)
         ? parsed.collapsedGroups.filter((g): g is ColumnKindGroupKey =>
             (KIND_GROUP_ORDER as readonly string[]).includes(g)

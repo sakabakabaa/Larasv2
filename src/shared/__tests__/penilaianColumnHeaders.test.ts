@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import {
   BAND_HEADER_ROW_HEIGHT,
   buildBandHeaderTitles,
+  canShowBandSharedPrefix,
+  COL_HEADER_HEIGHT_COLLAPSED,
   COL_HEADER_HEIGHT_SINGLE,
   COL_HEADER_HEIGHT_WRAPPED,
   computeColumnHeaderRowHeight,
@@ -137,25 +139,54 @@ describe('buildBandHeaderTitles', () => {
   });
 });
 
-describe('column header height & due date helpers', () => {
-  it('computes a single uniform header height that grows when any column wraps', () => {
+describe('column header height, band prefix fit & due date helpers', () => {
+  it('returns compact single-line height in collapsed mode regardless of title length', () => {
+    const longCols = [
+      { displayTitle: 'UTS', widthPx: 168 },
+      { displayTitle: '1: Vorstellung und Familienbeschreibung', widthPx: 120 },
+    ];
+
+    // Default mode is collapsed
+    assert.equal(computeColumnHeaderRowHeight(longCols), COL_HEADER_HEIGHT_COLLAPSED);
+    assert.equal(computeColumnHeaderRowHeight(longCols, 'collapsed'), COL_HEADER_HEIGHT_COLLAPSED);
+    assert.equal(computeColumnHeaderRowHeight([], 'collapsed'), COL_HEADER_HEIGHT_COLLAPSED);
+
+    assert.equal(
+      computeStickyHeaderHeight(true, COL_HEADER_HEIGHT_COLLAPSED),
+      BAND_HEADER_ROW_HEIGHT + COL_HEADER_HEIGHT_COLLAPSED + 1
+    );
+    assert.equal(
+      computeStickyHeaderHeight(false, COL_HEADER_HEIGHT_COLLAPSED),
+      COL_HEADER_HEIGHT_COLLAPSED + 1
+    );
+  });
+
+  it('computes a single uniform header height in expanded mode that grows when any column wraps', () => {
     assert.equal(estimateWrappedTitleLines('UTS', 168), 1);
     assert.equal(
       estimateWrappedTitleLines('1: Vorstellung und Familienbeschreibung', 168),
       2
     );
 
-    const singleHeight = computeColumnHeaderRowHeight([
-      { displayTitle: 'UTS', widthPx: 168 },
-      { displayTitle: 'UAS', widthPx: 168 },
-    ]);
+    const singleHeight = computeColumnHeaderRowHeight(
+      [
+        { displayTitle: 'UTS', widthPx: 168 },
+        { displayTitle: 'UAS', widthPx: 168 },
+      ],
+      'expanded'
+    );
     assert.equal(singleHeight, COL_HEADER_HEIGHT_SINGLE);
 
-    const wrappedHeight = computeColumnHeaderRowHeight([
-      { displayTitle: 'UTS', widthPx: 168 },
-      { displayTitle: '1: Vorstellung und Familienbeschreibung', widthPx: 168 },
-    ]);
+    const wrappedHeight = computeColumnHeaderRowHeight(
+      [
+        { displayTitle: 'UTS', widthPx: 168 },
+        { displayTitle: '1: Vorstellung und Familienbeschreibung', widthPx: 168 },
+      ],
+      'expanded'
+    );
     assert.equal(wrappedHeight, COL_HEADER_HEIGHT_WRAPPED);
+    assert.ok(COL_HEADER_HEIGHT_COLLAPSED < COL_HEADER_HEIGHT_SINGLE);
+    assert.ok(COL_HEADER_HEIGHT_SINGLE < COL_HEADER_HEIGHT_WRAPPED);
 
     assert.equal(
       computeStickyHeaderHeight(true, wrappedHeight),
@@ -164,6 +195,46 @@ describe('column header height & due date helpers', () => {
     assert.equal(
       computeStickyHeaderHeight(false, singleHeight),
       COL_HEADER_HEIGHT_SINGLE + 1
+    );
+  });
+
+  it('shows band shared prefix inline only when the band header has enough horizontal room', () => {
+    assert.equal(
+      canShowBandSharedPrefix({
+        bandWidthPx: 6 * 168,
+        groupTitle: 'Tugas',
+        count: 6,
+        badgeText: '20%',
+        sharedPrefix: 'Textproduktion',
+        isCollapsible: true,
+      }),
+      true
+    );
+
+    // Collapsed summary column (112px) does not have room
+    assert.equal(
+      canShowBandSharedPrefix({
+        bandWidthPx: 112,
+        groupTitle: 'Tugas',
+        count: 6,
+        badgeText: '20%',
+        sharedPrefix: 'Textproduktion',
+        isCollapsible: true,
+      }),
+      false
+    );
+
+    // Null or blank prefix never renders
+    assert.equal(
+      canShowBandSharedPrefix({
+        bandWidthPx: 600,
+        groupTitle: 'Tugas',
+        count: 6,
+        badgeText: '20%',
+        sharedPrefix: null,
+        isCollapsible: true,
+      }),
+      false
     );
   });
 

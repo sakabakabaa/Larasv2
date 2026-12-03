@@ -5272,6 +5272,8 @@ export const id: Record<TranslationKey, string> = {
   'penilaian.toolbar.settingsJumpLabel': 'Lompat ke kolom',
   'penilaian.toolbar.settingsDisplayTitle': 'Perhitungan & tampilan',
   'penilaian.toolbar.densityLabel': 'Kerapatan',
+  'penilaian.toolbar.expandedHeaders': 'Header panjang',
+  'penilaian.toolbar.expandedHeadersHint': 'Tampilkan awalan grup dan judul kolom dua baris',
   'penilaian.toolbar.settingsColumnsTitle': 'Urutan & tampilan kolom',
 
   'penilaian.analitik.avgClass': 'Rata-rata kelas',

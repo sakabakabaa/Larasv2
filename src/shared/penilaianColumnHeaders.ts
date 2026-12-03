@@ -8,7 +8,10 @@
  */
 import { formatDisplayDate } from './controls/dateFormat';
 
+export type ColumnHeaderMode = 'collapsed' | 'expanded';
+
 export const BAND_HEADER_ROW_HEIGHT = 28;
+export const COL_HEADER_HEIGHT_COLLAPSED = 56;
 export const COL_HEADER_HEIGHT_SINGLE = 76;
 export const COL_HEADER_HEIGHT_WRAPPED = 92;
 
@@ -16,6 +19,8 @@ const TRAILING_SEP_RE = /[\s:\-–—/|·•]+$/;
 const LEADING_SEP_RE = /^[\s:\-–—/|·•]+/;
 const HEADER_HORIZONTAL_PADDING_PX = 20;
 const HEADER_AVG_CHAR_PX = 7.2;
+const BAND_PREFIX_MIN_REMAINING_PX = 56;
+const BAND_AVG_CHAR_PX = 6.5;
 
 export interface CommonWordPrefixResult {
   /** Shared leading whole-word prefix across all titles, or null if none applies. */
@@ -122,14 +127,48 @@ export function estimateWrappedTitleLines(text: string, columnWidthPx: number): 
   return estimatedWidthPx > availablePx ? 2 : 1;
 }
 
+export interface BandSharedPrefixFitParams {
+  bandWidthPx: number;
+  groupTitle: string;
+  count: number;
+  badgeText: string | null;
+  sharedPrefix: string | null;
+  isCollapsible: boolean;
+}
+
+/**
+ * Determines whether a band header has enough horizontal space to show the
+ * band's shared column prefix inline (e.g. "Tugas (6) · Textproduktion")
+ * without squeezing the group title or weight badge.
+ */
+export function canShowBandSharedPrefix(params: BandSharedPrefixFitParams): boolean {
+  if (!params.sharedPrefix || !params.sharedPrefix.trim()) return false;
+  const paddingAndGaps = 26;
+  const chevronPx = params.isCollapsible ? 18 : 0;
+  const dotPx = 14;
+  const titlePx = params.groupTitle.trim().length * BAND_AVG_CHAR_PX;
+  const countPx = params.isCollapsible ? (String(params.count).length + 2) * 6.2 + 6 : 0;
+  const badgePx = params.badgeText ? params.badgeText.length * BAND_AVG_CHAR_PX + 8 : 0;
+  const remainingPx =
+    params.bandWidthPx - (paddingAndGaps + chevronPx + dotPx + titlePx + countPx + badgePx);
+  return remainingPx >= BAND_PREFIX_MIN_REMAINING_PX;
+}
+
 /**
  * Computes one uniform header row height across all visible columns (not just the
  * currently virtualized slice) so left, middle, and right panes stay pixel-aligned
  * and scrolling horizontally never shifts row positions.
+ *
+ * - `'collapsed'` (default): single-line compact header (`COL_HEADER_HEIGHT_COLLAPSED`).
+ * - `'expanded'`: two-line layout with muted prefix + 1- or 2-line bold remainder.
  */
 export function computeColumnHeaderRowHeight(
-  columns: readonly { displayTitle: string; widthPx: number }[]
+  columns: readonly { displayTitle: string; widthPx: number }[],
+  mode: ColumnHeaderMode = 'collapsed'
 ): number {
+  if (mode === 'collapsed') {
+    return COL_HEADER_HEIGHT_COLLAPSED;
+  }
   for (const col of columns) {
     if (estimateWrappedTitleLines(col.displayTitle, col.widthPx) > 1) {
       return COL_HEADER_HEIGHT_WRAPPED;

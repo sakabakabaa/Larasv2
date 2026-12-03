@@ -34,6 +34,7 @@ import {
   Settings,
   Trash2,
   UserCheck,
+  WrapText,
   X,
 } from 'lucide-react';
 import type { Course } from '../../types/lms';
@@ -74,9 +75,11 @@ import {
 } from '../../shared/penilaianWorkspace';
 import {
   buildBandHeaderTitles,
+  canShowBandSharedPrefix,
   computeColumnHeaderRowHeight,
   computeStickyHeaderHeight,
   formatColumnDueDate,
+  type ColumnHeaderMode,
   type GroupColumnTitleDisplay,
 } from '../../shared/penilaianColumnHeaders';
 import {
@@ -421,11 +424,12 @@ export const PenilaianSpreadsheet = forwardRef<
     return map;
   }, [bands]);
 
-  const bandHeaderTitleMap = useMemo(() => {
-    const map = new Map<
+  const { bandHeaderTitleMap, bandSharedPrefixMap } = useMemo(() => {
+    const titleMap = new Map<
       string,
       GroupColumnTitleDisplay & { showGroupNumber: boolean }
     >();
+    const prefixMap = new Map<string, string | null>();
     for (const band of bands) {
       const sourceCols = band.collapsed
         ? band.displayColumns.flatMap((dc) => dc.sourceColumns)
@@ -434,14 +438,15 @@ export const PenilaianSpreadsheet = forwardRef<
             .map((dc) => dc.column!);
       const headerTitles = buildBandHeaderTitles(sourceCols.map((c) => c.title));
       const showGroupNumber = band.totalColumnsInGroup > 1;
+      prefixMap.set(band.bandKey, headerTitles[0]?.sharedPrefix ?? null);
       sourceCols.forEach((col, idx) => {
         const entry = headerTitles[idx];
         if (entry) {
-          map.set(col.id, { ...entry, showGroupNumber });
+          titleMap.set(col.id, { ...entry, showGroupNumber });
         }
       });
     }
-    return map;
+    return { bandHeaderTitleMap: titleMap, bandSharedPrefixMap: prefixMap };
   }, [bands]);
 
   const displayColWidths = useMemo(() => {
@@ -555,7 +560,12 @@ export const PenilaianSpreadsheet = forwardRef<
   const pinnedRightWidth = prefs.rightPinned ? resultTotalWidth : 0;
   const middleViewportWidth = Math.max(200, viewportSize.width - frozenWidth - pinnedRightWidth);
 
+  const headerMode: ColumnHeaderMode = prefs.expandedHeaders ? 'expanded' : 'collapsed';
+
   const columnHeaderHeight = useMemo(() => {
+    if (headerMode === 'collapsed') {
+      return computeColumnHeaderRowHeight([], 'collapsed');
+    }
     const items = displayColumns.map((dc, idx) => {
       const widthPx = displayColWidths[idx] ?? COL_DEFAULT_WIDTH;
       if (dc.isGroupSummary) {
@@ -572,22 +582,31 @@ export const PenilaianSpreadsheet = forwardRef<
         widthPx,
       };
     });
-    return computeColumnHeaderRowHeight(items);
-  }, [displayColumns, displayColWidths, bandByKey, bandHeaderTitleMap, t]);
+    return computeColumnHeaderRowHeight(items, 'expanded');
+  }, [headerMode, displayColumns, displayColWidths, bandByKey, bandHeaderTitleMap, t]);
 
   const computedStickyHeaderHeight = computeStickyHeaderHeight(
     bands.length > 0,
     columnHeaderHeight
   );
   const stickyHeaderRef = useRef<HTMLDivElement>(null);
-  const [measuredHeaderHeight, setMeasuredHeaderHeight] = useState<number | null>(null);
+  const [measuredHeader, setMeasuredHeader] = useState<{
+    expected: number;
+    actual: number;
+  } | null>(null);
 
   useEffect(() => {
     const el = stickyHeaderRef.current;
     if (!el || typeof ResizeObserver === 'undefined') return;
     const sync = () => {
       const h = Math.round(el.getBoundingClientRect().height);
-      if (h > 0) setMeasuredHeaderHeight((prev) => (prev === h ? prev : h));
+      if (h > 0) {
+        setMeasuredHeader((prev) =>
+          prev && prev.expected === computedStickyHeaderHeight && prev.actual === h
+            ? prev
+            : { expected: computedStickyHeaderHeight, actual: h }
+        );
+      }
     };
     sync();
     const ro = new ResizeObserver(sync);
@@ -595,7 +614,10 @@ export const PenilaianSpreadsheet = forwardRef<
     return () => ro.disconnect();
   }, [computedStickyHeaderHeight]);
 
-  const stickyHeaderHeight = measuredHeaderHeight ?? computedStickyHeaderHeight;
+  const stickyHeaderHeight =
+    measuredHeader && measuredHeader.expected === computedStickyHeaderHeight
+      ? measuredHeader.actual
+      : computedStickyHeaderHeight;
 
   const rowWindow = useMemo(
     () =>
@@ -694,7 +716,7 @@ export const PenilaianSpreadsheet = forwardRef<
     scheduleScrollState();
   }, [scheduleScrollState]);
 
-  // Edge arrows/shadows must reflect size changes (resize, column widths, filters) without a scroll event.
+  // Edge arrows/shadows must reflect size changes (resize, column widths, filters, header mode) without a scroll event.
   useEffect(() => {
     scheduleScrollState();
   }, [
@@ -704,6 +726,7 @@ export const PenilaianSpreadsheet = forwardRef<
     viewportSize.width,
     viewportSize.height,
     processedRows.length,
+    stickyHeaderHeight,
     scheduleScrollState,
   ]);
 
@@ -997,12 +1020,18 @@ export const PenilaianSpreadsheet = forwardRef<
       if (!col) return;
       const meta = bandHeaderTitleMap.get(col.id);
       const displayText = meta?.displayTitle ?? col.title;
-      const prefixWidth = meta?.sharedPrefix ? meta.sharedPrefix.length * 6.4 + 84 : 0;
-      const titleWidth = displayText.length * 7.5 + 32;
+      const prefixWidth =
+        prefs.expandedHeaders && meta?.sharedPrefix
+          ? meta.sharedPrefix.length * 6.4 + 84
+          : 0;
+      const titleChromeWidth = prefs.expandedHeaders
+        ? 32
+        : (meta?.showGroupNumber ? 30 : 20) + 64;
+      const titleWidth = displayText.length * 7.5 + titleChromeWidth;
       const fitW = clampColumnWidth(Math.max(108, titleWidth, prefixWidth), false);
       updatePrefs((prev) => ({ ...prev, widths: { ...prev.widths, [colId]: fitW } }));
     },
-    [bandHeaderTitleMap, updatePrefs]
+    [bandHeaderTitleMap, prefs.expandedHeaders, updatePrefs]
   );
 
   const equalizeAllWidths = useCallback(() => {
@@ -1482,8 +1511,25 @@ export const PenilaianSpreadsheet = forwardRef<
             )}
           </div>
 
-          {/* Right: Unified Settings popover + Expand */}
+          {/* Right: Header height toggle + Unified Settings popover + Expand */}
           <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() =>
+                updatePrefs((p) => ({ ...p, expandedHeaders: !p.expandedHeaders }))
+              }
+              aria-pressed={prefs.expandedHeaders}
+              title={t('penilaian.toolbar.expandedHeadersHint')}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-medium whitespace-nowrap shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-action)] ${
+                prefs.expandedHeaders
+                  ? 'border-[var(--brand-action)]/45 bg-[var(--brand-tint)] text-[var(--brand-text)]'
+                  : 'border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-[var(--text-ink)] hover:border-[var(--border-strong)]'
+              }`}
+            >
+              <WrapText className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              <span>{t('penilaian.toolbar.expandedHeaders')}</span>
+            </button>
+
             <div className="relative" data-penilaian-popover>
               <button
                 type="button"
@@ -1678,6 +1724,22 @@ export const PenilaianSpreadsheet = forwardRef<
                         </button>
                       </div>
                     </div>
+
+                    {/* Expanded column headers toggle */}
+                    <label
+                      title={t('penilaian.toolbar.expandedHeadersHint')}
+                      className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-[var(--bg-surface-2)] text-xs text-[var(--text-ink-2)] cursor-pointer hover:text-[var(--text-ink)]"
+                    >
+                      <span>{t('penilaian.toolbar.expandedHeaders')}</span>
+                      <input
+                        type="checkbox"
+                        checked={prefs.expandedHeaders}
+                        onChange={(e) =>
+                          updatePrefs((p) => ({ ...p, expandedHeaders: e.target.checked }))
+                        }
+                        className="accent-[var(--brand-action)]"
+                      />
+                    </label>
 
                     {/* Only columns needing grading toggle */}
                     <label className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-[var(--bg-surface-2)] text-xs text-[var(--text-ink-2)] cursor-pointer hover:text-[var(--text-ink)]">
@@ -2174,6 +2236,35 @@ export const PenilaianSpreadsheet = forwardRef<
                         : band.weight !== null
                         ? `${formatWeightNumber(band.weight)}%`
                         : null;
+                      const bandSharedPrefix = bandSharedPrefixMap.get(band.bandKey) ?? null;
+                      const showBandPrefix =
+                        !prefs.expandedHeaders &&
+                        !band.collapsed &&
+                        canShowBandSharedPrefix({
+                          bandWidthPx: bandWidth,
+                          groupTitle: band.title,
+                          count: band.totalColumnsInGroup,
+                          badgeText,
+                          sharedPrefix: bandSharedPrefix,
+                          isCollapsible: band.isCollapsible,
+                        });
+                      const collapsibleBandTitle = [
+                        band.collapsed
+                          ? t('penilaian.grid.groupExpand', {
+                              group: band.title,
+                              count: band.totalColumnsInGroup,
+                            })
+                          : t('penilaian.grid.groupCollapse', {
+                              group: band.title,
+                              count: band.totalColumnsInGroup,
+                            }),
+                        bandSharedPrefix,
+                      ]
+                        .filter(Boolean)
+                        .join(' · ');
+                      const staticBandTitle = [band.title, bandSharedPrefix]
+                        .filter(Boolean)
+                        .join(' · ');
 
                       return (
                         <div
@@ -2185,17 +2276,7 @@ export const PenilaianSpreadsheet = forwardRef<
                             <button
                               type="button"
                               onClick={() => toggleBandCollapsed(band.bandKey)}
-                              title={
-                                band.collapsed
-                                  ? t('penilaian.grid.groupExpand', {
-                                      group: band.title,
-                                      count: band.totalColumnsInGroup,
-                                    })
-                                  : t('penilaian.grid.groupCollapse', {
-                                      group: band.title,
-                                      count: band.totalColumnsInGroup,
-                                    })
-                              }
+                              title={collapsibleBandTitle}
                               className="inline-flex items-center gap-1.5 text-[10.5px] font-semibold normal-case tracking-normal text-[var(--text-ink)] hover:text-[var(--brand-text)] truncate min-w-0"
                             >
                               {band.collapsed ? (
@@ -2208,19 +2289,36 @@ export const PenilaianSpreadsheet = forwardRef<
                                 style={{ backgroundColor: band.color }}
                                 aria-hidden="true"
                               />
-                              <span className="truncate">{band.title}</span>
-                              <span className="font-mono text-[10px] text-[var(--text-ink-3)]">
+                              <span className={showBandPrefix ? 'shrink-0' : 'truncate'}>
+                                {band.title}
+                              </span>
+                              <span className="font-mono text-[10px] text-[var(--text-ink-3)] shrink-0">
                                 ({band.totalColumnsInGroup})
                               </span>
+                              {showBandPrefix && bandSharedPrefix && (
+                                <span className="text-[10.5px] font-medium text-[var(--text-ink-3)] truncate min-w-0">
+                                  · {bandSharedPrefix}
+                                </span>
+                              )}
                             </button>
                           ) : (
-                            <div className="inline-flex items-center gap-1.5 text-[10.5px] font-semibold normal-case tracking-normal text-[var(--text-ink-2)] truncate min-w-0">
+                            <div
+                              title={staticBandTitle}
+                              className="inline-flex items-center gap-1.5 text-[10.5px] font-semibold normal-case tracking-normal text-[var(--text-ink-2)] truncate min-w-0"
+                            >
                               <span
                                 className="w-2 h-2 rounded-full shrink-0"
                                 style={{ backgroundColor: band.color }}
                                 aria-hidden="true"
                               />
-                              <span className="truncate">{band.title}</span>
+                              <span className={showBandPrefix ? 'shrink-0' : 'truncate'}>
+                                {band.title}
+                              </span>
+                              {showBandPrefix && bandSharedPrefix && (
+                                <span className="text-[10.5px] font-medium text-[var(--text-ink-3)] truncate min-w-0">
+                                  · {bandSharedPrefix}
+                                </span>
+                              )}
                             </div>
                           )}
                           {badgeText && (
@@ -2584,11 +2682,22 @@ export const PenilaianSpreadsheet = forwardRef<
                                   #{titleMeta.orderInGroup}
                                 </span>
                               )}
-                              {sourceIcon(col)}
-                              {titleMeta?.sharedPrefix && (
-                                <span className="text-[10px] font-medium leading-[14px] text-[var(--text-ink-3)] truncate min-w-0">
-                                  {titleMeta.sharedPrefix}
-                                </span>
+                              {prefs.expandedHeaders ? (
+                                <>
+                                  {sourceIcon(col)}
+                                  {titleMeta?.sharedPrefix && (
+                                    <span className="text-[10px] font-medium leading-[14px] text-[var(--text-ink-3)] truncate min-w-0">
+                                      {titleMeta.sharedPrefix}
+                                    </span>
+                                  )}
+                                </>
+                              ) : (
+                                <>
+                                  {!titleMeta?.showGroupNumber && sourceIcon(col)}
+                                  <span className="text-xs font-semibold leading-[16px] text-[var(--text-ink)] group-hover:text-[var(--brand-text)] truncate min-w-0">
+                                    {titleMeta?.displayTitle ?? col.title}
+                                  </span>
+                                </>
                               )}
                             </button>
                             <div className="flex items-center gap-0.5 shrink-0">
@@ -2647,18 +2756,20 @@ export const PenilaianSpreadsheet = forwardRef<
                               </HeaderSortMenu>
                             </div>
                           </div>
-                          <button
-                            type="button"
-                            data-penilaian-popover
-                            onClick={() =>
-                              setOpenHeaderMenuColId(menuOpen ? null : col.id)
-                            }
-                            className="w-full text-left group min-w-0"
-                          >
-                            <span className="block text-xs font-semibold leading-[16px] text-[var(--text-ink)] group-hover:text-[var(--brand-text)] line-clamp-2 break-words">
-                              {titleMeta?.displayTitle ?? col.title}
-                            </span>
-                          </button>
+                          {prefs.expandedHeaders && (
+                            <button
+                              type="button"
+                              data-penilaian-popover
+                              onClick={() =>
+                                setOpenHeaderMenuColId(menuOpen ? null : col.id)
+                              }
+                              className="w-full text-left group min-w-0"
+                            >
+                              <span className="block text-xs font-semibold leading-[16px] text-[var(--text-ink)] group-hover:text-[var(--brand-text)] line-clamp-2 break-words">
+                                {titleMeta?.displayTitle ?? col.title}
+                              </span>
+                            </button>
+                          )}
                         </div>
 
                         {(() => {
