@@ -1,15 +1,20 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
+  AlertTriangle,
   ArrowUpRight,
-  BookOpen,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  CircleDashed,
+  Clock,
   ExternalLink,
-  PenLine,
-  Radio,
+  EyeOff,
+  MinusCircle,
+  Printer,
   RotateCcw,
-  ShieldAlert,
-  UserCheck,
+  Scale,
+  SlidersHorizontal,
   X,
 } from 'lucide-react';
 import type { Course } from '../../types/lms';
@@ -19,16 +24,21 @@ import type {
   ResolvedStudentRow,
 } from '../../shared/gradebook';
 import {
-  classifyStudentGradeStatus,
-  computeEffectiveFinalGrade,
-  isSubmissionCellLinkable,
   isLiveAttemptCellLinkable,
+  isSubmissionCellLinkable,
+  type ColumnKindGroupKey,
   type FinalGradeOverrideRecord,
   type StudentGradeStatus,
 } from '../../shared/penilaianWorkspace';
+import {
+  buildStudentReportCardModel,
+  type ReportCardAttentionFlag,
+  type ReportCardItem,
+} from '../../shared/studentReportCard';
 import { routeToPath } from '../../shared/navigationHistory';
-import { useT } from '../../i18n';
+import { formatDate, formatDateTime, useI18n, useT } from '../../i18n';
 import { AnimatedDrawer } from '../motion';
+import { StudentReportCardPrintSheet } from './StudentReportCardPrintSheet';
 
 export interface StudentDetailDrawerProps {
   open: boolean;
@@ -59,6 +69,17 @@ const STATUS_BADGE_CLASS: Record<StudentGradeStatus, string> = {
     'bg-[var(--bg-surface-2)] text-[var(--text-ink-3)] border-[var(--border-subtle)]',
 };
 
+const GROUP_COLLAPSE_LIMIT = 3;
+
+const FOCUSABLE_SELECTOR = [
+  'a[href]',
+  'button:not([disabled])',
+  'input:not([disabled])',
+  'textarea:not([disabled])',
+  'select:not([disabled])',
+  '[tabindex]:not([tabindex="-1"])',
+].join(', ');
+
 export const StudentDetailDrawer: React.FC<StudentDetailDrawerProps> = ({
   open,
   course,
@@ -77,13 +98,37 @@ export const StudentDetailDrawer: React.FC<StudentDetailDrawerProps> = ({
   onClearOverride,
 }) => {
   const t = useT();
+  const { locale } = useI18n();
+
   const [scoreDraft, setScoreDraft] = useState('');
   const [noteDraft, setNoteDraft] = useState('');
   const [formError, setFormError] = useState<string | null>(null);
+  const [expandedGroups, setExpandedGroups] = useState<Set<ColumnKindGroupKey>>(() => new Set());
+  const [outcomesOpen, setOutcomesOpen] = useState(false);
+  const [overrideOpen, setOverrideOpen] = useState(false);
+  const [confirmClearOpen, setConfirmClearOpen] = useState(false);
+  const [highlightedTargetId, setHighlightedTargetId] = useState<string | null>(null);
+  const [generatedAt, setGeneratedAt] = useState<Date>(() => new Date());
 
+  const panelRef = useRef<HTMLDivElement | null>(null);
+  const closeButtonRef = useRef<HTMLButtonElement | null>(null);
+  const breakdownSectionRef = useRef<HTMLElement | null>(null);
+  const rowElementMapRef = useRef<Map<string, HTMLTableRowElement>>(new Map());
+  const highlightTimerRef = useRef<number | null>(null);
+
+  const isVisible = open && Boolean(row);
+
+  // Reset local state when opening or switching students
   useEffect(() => {
-    if (!open || !row) return;
+    if (!isVisible || !row) return;
+    setGeneratedAt(new Date());
     setFormError(null);
+    setConfirmClearOpen(false);
+    setOutcomesOpen(false);
+    setOverrideOpen(false);
+    setExpandedGroups(new Set());
+    setHighlightedTargetId(null);
+
     if (override) {
       setScoreDraft(String(override.score));
       setNoteDraft(override.note ?? '');
@@ -94,23 +139,158 @@ export const StudentDetailDrawer: React.FC<StudentDetailDrawerProps> = ({
       setScoreDraft('');
       setNoteDraft('');
     }
-  }, [open, row, override]);
+  }, [isVisible, row?.student.id, override?.score, override?.note, override?.updatedAt]);
 
-  const sectionLabel = row?.student.sectionId
-    ? sections.find((s) => s.id === row.student.sectionId)?.name ?? row.student.sectionName ?? null
-    : row?.student.sectionName ?? null;
+  // Mark document body so @media print (including Ctrl+P) prints only the A4 report card sheet
+  useEffect(() => {
+    if (!isVisible) return;
+    document.body.setAttribute('data-report-card-open', 'true');
+    return () => {
+      document.body.removeAttribute('data-report-card-open');
+    };
+  }, [isVisible]);
 
-  const effective = row ? computeEffectiveFinalGrade(row, override) : null;
-  // Both versions of the final grade. The override wins, so both are equal (and the block hides) when overridden.
-  const activeEmptyCellMode: 'skip' | 'zero' = course.emptyCellMode ?? 'skip';
-  const skipVersionPct = row ? computeEffectiveFinalGrade(row, override, 'skip').finalPercentage : null;
-  const zeroVersionPct = row ? computeEffectiveFinalGrade(row, override, 'zero').finalPercentage : null;
-  const showEmptyModeComparison = skipVersionPct !== zeroVersionPct;
-  const status = row ? classifyStudentGradeStatus(row, columns, override) : 'ungraded';
+  // Focus trap + Escape key handling + focus restoration
+  useEffect(() => {
+    if (!isVisible) return;
+    const previouslyFocused = document.activeElement as HTMLElement | null;
 
-  const activeWeightSum = columns
-    .filter((c) => c.includeInTotal && c.kind !== 'bonus' && (c.weight ?? 0) > 0)
-    .reduce((sum, c) => sum + Number(c.weight ?? 0), 0);
+    const rafId = window.requestAnimationFrame(() => {
+      closeButtonRef.current?.focus();
+    });
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        onClose();
+        return;
+      }
+
+      if (event.key === 'Tab' && panelRef.current) {
+        const focusables = Array.from(
+          panelRef.current.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)
+        ).filter((el) => el.offsetParent !== null);
+
+        if (focusables.length === 0) {
+          event.preventDefault();
+          return;
+        }
+
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        const active = document.activeElement as HTMLElement | null;
+
+        if (event.shiftKey) {
+          if (!active || active === first || !panelRef.current.contains(active)) {
+            event.preventDefault();
+            last.focus();
+          }
+        } else if (!active || active === last || !panelRef.current.contains(active)) {
+          event.preventDefault();
+          first.focus();
+        }
+      }
+    };
+
+    document.addEventListener('keydown', handleKeyDown, true);
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      document.removeEventListener('keydown', handleKeyDown, true);
+      if (previouslyFocused && typeof previouslyFocused.focus === 'function') {
+        previouslyFocused.focus();
+      }
+    };
+  }, [isVisible, onClose]);
+
+  useEffect(() => {
+    return () => {
+      if (highlightTimerRef.current !== null) {
+        window.clearTimeout(highlightTimerRef.current);
+      }
+    };
+  }, []);
+
+  const model = useMemo(() => {
+    if (!row) return null;
+    return buildStudentReportCardModel({
+      course,
+      row,
+      columns,
+      sections,
+      override,
+    });
+  }, [course, row, columns, sections, override]);
+
+  const formattedGeneratedDate = useMemo(
+    () =>
+      formatDate(generatedAt, locale, {
+        day: 'numeric',
+        month: 'short',
+        year: 'numeric',
+      }),
+    [generatedAt, locale]
+  );
+
+  const formattedOverrideDate = useMemo(() => {
+    if (!override?.updatedAt) return null;
+    return formatDateTime(override.updatedAt, locale, {
+      day: 'numeric',
+      month: 'short',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+  }, [override?.updatedAt, locale]);
+
+  const toggleGroupExpanded = (groupKey: ColumnKindGroupKey) => {
+    setExpandedGroups((prev) => {
+      const next = new Set(prev);
+      if (next.has(groupKey)) next.delete(groupKey);
+      else next.add(groupKey);
+      return next;
+    });
+  };
+
+  const triggerHighlight = (targetId: string) => {
+    setHighlightedTargetId(targetId);
+    if (highlightTimerRef.current !== null) {
+      window.clearTimeout(highlightTimerRef.current);
+    }
+    highlightTimerRef.current = window.setTimeout(() => {
+      setHighlightedTargetId(null);
+      highlightTimerRef.current = null;
+    }, 1800);
+  };
+
+  const handleAttentionClick = (flag: ReportCardAttentionFlag) => {
+    if (flag.targetColumnId === '__breakdown__') {
+      breakdownSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      triggerHighlight('__breakdown__');
+      return;
+    }
+
+    if (flag.targetGroupKey) {
+      setExpandedGroups((prev) => {
+        if (prev.has(flag.targetGroupKey!)) return prev;
+        const next = new Set(prev);
+        next.add(flag.targetGroupKey!);
+        return next;
+      });
+    }
+
+    window.requestAnimationFrame(() => {
+      window.requestAnimationFrame(() => {
+        const targetEl = rowElementMapRef.current.get(flag.targetColumnId);
+        if (targetEl) {
+          targetEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          triggerHighlight(flag.targetColumnId);
+        } else {
+          breakdownSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }
+      });
+    });
+  };
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -119,409 +299,907 @@ export const StudentDetailDrawer: React.FC<StudentDetailDrawerProps> = ({
     const parsed = Number(normalized);
     if (!normalized || !Number.isFinite(parsed) || parsed < 0 || parsed > 100) {
       setFormError(t('penilaian.drawer.overrideInvalid'));
+      setOverrideOpen(true);
       return;
     }
     setFormError(null);
     await onSaveOverride(row.student.id, Math.round(parsed * 10) / 10, noteDraft.trim());
+    setConfirmClearOpen(false);
   };
 
-  const sourceIcon = (col: ResolvedGradebookColumn) => {
-    if (col.sourceType === 'assignment') return <BookOpen className="w-3.5 h-3.5 text-[var(--brand-text)]" />;
-    if (col.sourceType === 'live_session') return <Radio className="w-3.5 h-3.5 text-[var(--semantic-info)]" />;
-    if (col.sourceType === 'attendance') return <UserCheck className="w-3.5 h-3.5 text-[var(--semantic-success)]" />;
-    return <PenLine className="w-3.5 h-3.5 text-[var(--text-ink-3)]" />;
+  const handleConfirmedClear = async () => {
+    if (!row) return;
+    setFormError(null);
+    await onClearOverride(row.student.id);
+    setConfirmClearOpen(false);
   };
 
-  const sourceLabel = (col: ResolvedGradebookColumn) => {
-    if (col.sourceType === 'assignment') return t('penilaian.grid.sourceAssignment');
-    if (col.sourceType === 'live_session') return t('penilaian.grid.sourceLive');
-    if (col.sourceType === 'attendance') return t('penilaian.grid.sourceAttendance');
-    return t('penilaian.grid.sourceManual');
+  const handlePrint = () => {
+    window.print();
+  };
+
+  const renderItemStatus = (item: ReportCardItem) => {
+    if (item.status === 'excused') {
+      return (
+        <span className="inline-flex items-center gap-1 text-[11px] text-[var(--semantic-info)] whitespace-nowrap">
+          <MinusCircle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+          <span>{t('penilaian.reportCard.itemStatusExcused')}</span>
+        </span>
+      );
+    }
+    if (item.status === 'missing') {
+      return (
+        <span className="inline-flex items-center gap-1 text-[11px] text-[var(--semantic-danger)] whitespace-nowrap">
+          <AlertCircle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+          <span>{t('penilaian.reportCard.itemStatusMissing')}</span>
+        </span>
+      );
+    }
+    if (item.status === 'needs_grading') {
+      return (
+        <span className="inline-flex items-center gap-1 text-[11px] text-[var(--semantic-warning)] whitespace-nowrap">
+          <Clock className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+          <span>{t('penilaian.reportCard.itemStatusNeedsGrading')}</span>
+        </span>
+      );
+    }
+    if (item.status === 'not_graded') {
+      return (
+        <span className="inline-flex items-center gap-1 text-[11px] text-[var(--text-ink-3)] whitespace-nowrap">
+          <CircleDashed className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+          <span>{t('penilaian.reportCard.itemStatusNotGraded')}</span>
+        </span>
+      );
+    }
+    if (item.isUnpublished) {
+      return (
+        <span className="inline-flex items-center gap-1 text-[11px] text-[var(--semantic-warning)] whitespace-nowrap">
+          <EyeOff className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+          <span>{t('penilaian.reportCard.itemStatusUnpublished')}</span>
+        </span>
+      );
+    }
+    return (
+      <span className="inline-flex items-center gap-1 text-[11px] text-[var(--semantic-success)] whitespace-nowrap">
+        <CheckCircle2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+        <span>{t('penilaian.reportCard.itemStatusGraded')}</span>
+      </span>
+    );
+  };
+
+  const renderRowLink = (item: ReportCardItem) => {
+    if (!row) return null;
+    const { column: col, cell } = item;
+
+    const isLinkableSubmission = isSubmissionCellLinkable(col, cell);
+    const submissionHref =
+      isLinkableSubmission && col.sourceId && cell?.submissionId
+        ? getSubmissionHref
+          ? getSubmissionHref(col.sourceId, cell.submissionId)
+          : routeToPath({
+              view: 'tugas',
+              tab: 'perlu_dinilai',
+              courseId: course.id,
+              assignmentId: col.sourceId,
+              submissionId: cell.submissionId,
+            })
+        : undefined;
+
+    const liveHref =
+      col.sourceId && isLiveAttemptCellLinkable(col, cell)
+        ? getLiveAttemptHref(col.sourceId, row.student.id)
+        : undefined;
+
+    const directHref = liveHref ?? submissionHref;
+    if (directHref) {
+      const tooltip = liveHref
+        ? t('penilaian.grid.tooltipOpenLiveAttempt', { student: row.student.name })
+        : t('penilaian.grid.tooltipOpenSubmission', { student: row.student.name });
+      return (
+        <a
+          href={directHref}
+          title={tooltip}
+          aria-label={tooltip}
+          onClick={(e) => {
+            if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) {
+              return;
+            }
+            e.preventDefault();
+            if (col.sourceId && liveHref) {
+              onOpenLiveAttempt(col.sourceId, row.student.id);
+            } else if (col.sourceId && cell?.submissionId) {
+              onOpenSubmission(col.sourceId, cell.submissionId);
+            }
+          }}
+          className="inline-flex items-center justify-center w-6 h-6 rounded-md text-[var(--text-ink-3)] hover:text-[var(--brand-text)] hover:bg-[var(--brand-tint)]/70 transition-colors shrink-0"
+        >
+          <ArrowUpRight className="w-3.5 h-3.5" aria-hidden="true" />
+        </a>
+      );
+    }
+
+    if (col.sourceType === 'assignment' && col.sourceId) {
+      const label = t('penilaian.drawer.openEvaluation');
+      return (
+        <button
+          type="button"
+          title={label}
+          aria-label={label}
+          onClick={() => onOpenAssignment(col.sourceId!)}
+          className="inline-flex items-center justify-center w-6 h-6 rounded-md text-[var(--text-ink-3)] hover:text-[var(--brand-text)] hover:bg-[var(--bg-surface-2)] transition-colors shrink-0"
+        >
+          <ExternalLink className="w-3 h-3" aria-hidden="true" />
+        </button>
+      );
+    }
+
+    return null;
+  };
+
+  const renderAttentionLabel = (flag: ReportCardAttentionFlag): string => {
+    if (flag.kind === 'missing_assignments') {
+      return t('penilaian.reportCard.attentionMissingAssignments', { count: flag.count });
+    }
+    if (flag.kind === 'missing_items') {
+      return t('penilaian.reportCard.attentionMissingItems', { count: flag.count });
+    }
+    if (flag.kind === 'unpublished_scores') {
+      return t('penilaian.reportCard.attentionUnpublished', { count: flag.count });
+    }
+    return t('penilaian.reportCard.attentionWeightUnbalanced');
   };
 
   return (
-    <AnimatedDrawer
-      open={open && Boolean(row)}
-      onClose={onClose}
-      side="right"
-      containerClassName="fixed inset-0 top-[var(--impersonation-bar-h)] z-50 flex justify-end"
-      panelClassName="w-full max-w-lg h-full bg-[var(--bg-surface)] border-l border-[var(--border-subtle)] shadow-2xl flex flex-col"
-      ariaLabel={t('penilaian.drawer.title')}
-    >
-      {row && effective && (
-        <>
-          {/* Header */}
-          <div className="px-5 py-4 border-b border-[var(--border-subtle)] flex items-start justify-between gap-3 shrink-0">
-            <div className="min-w-0">
-              <p className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-ink-3)]">
-                {t('penilaian.drawer.title')}
-              </p>
-              <h2 className="text-base font-bold text-[var(--text-ink)] truncate mt-0.5">
-                {row.student.name}
-              </h2>
-              <div className="flex flex-wrap items-center gap-2 mt-1 text-xs text-[var(--text-ink-3)]">
-                <span className="font-mono tabular-nums">
-                  {row.student.nim?.trim() ? row.student.nim : t('penilaian.grid.nimMissing')}
+    <>
+      <AnimatedDrawer
+        open={isVisible}
+        onClose={onClose}
+        side="right"
+        containerClassName="fixed inset-0 top-[var(--impersonation-bar-h)] z-50 flex justify-end"
+        panelClassName="w-full sm:w-[600px] sm:max-w-[640px] h-full bg-[var(--bg-surface)] border-l border-[var(--border-subtle)] shadow-2xl flex flex-col"
+        ariaLabel={
+          row
+            ? t('penilaian.reportCard.dialogAria', { name: row.student.name })
+            : t('penilaian.drawer.title')
+        }
+      >
+        {row && model && (
+          <div ref={panelRef} className="flex flex-col h-full min-h-0">
+            {/* 1. STICKY HEADER (Identity Block + Print / Close) */}
+            <header className="px-6 py-4 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] shrink-0">
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex items-start gap-3.5 min-w-0">
+                  <div
+                    aria-hidden="true"
+                    className="w-10 h-10 rounded-full bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] flex items-center justify-center text-sm font-semibold text-[var(--text-ink-2)] shrink-0 mt-0.5 select-none"
+                  >
+                    {model.initials}
+                  </div>
+                  <div className="min-w-0">
+                    <h2 className="text-lg font-bold text-[var(--text-ink)] leading-snug truncate">
+                      {row.student.name}
+                    </h2>
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 mt-0.5 text-xs text-[var(--text-ink-3)]">
+                      <span className="font-mono tabular-nums">
+                        {row.student.nim?.trim() ? row.student.nim : t('penilaian.grid.nimMissing')}
+                      </span>
+                      {model.sectionLabel && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span className="px-2 py-0.5 rounded-md bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] text-[11px] font-medium text-[var(--text-ink-2)] whitespace-nowrap">
+                            {model.sectionLabel}
+                          </span>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={handlePrint}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:bg-[var(--bg-surface-2)] text-xs font-medium text-[var(--text-ink-2)] hover:text-[var(--text-ink)] transition-colors whitespace-nowrap shrink-0"
+                  >
+                    <Printer className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                    <span>{t('penilaian.reportCard.printSavePdf')}</span>
+                  </button>
+                  <button
+                    ref={closeButtonRef}
+                    type="button"
+                    onClick={onClose}
+                    aria-label={t('common.close')}
+                    className="p-2 rounded-lg text-[var(--text-ink-3)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] transition-colors shrink-0"
+                  >
+                    <X className="w-4 h-4" aria-hidden="true" />
+                  </button>
+                </div>
+              </div>
+
+              {/* Compact course & generation metadata */}
+              <div className="mt-3 pt-2.5 border-t border-[var(--border-subtle)]/70 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[var(--text-ink-3)]">
+                <span className="font-mono font-medium text-[var(--text-ink-2)]">
+                  {course.code}
                 </span>
-                {sectionLabel && (
-                  <span className="px-2 py-0.5 rounded-md bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] text-[11px] font-medium text-[var(--text-ink-2)]">
-                    {sectionLabel}
-                  </span>
+                <span className="text-[var(--text-ink-2)] truncate max-w-[260px]" title={course.title}>
+                  {course.title}
+                </span>
+                {course.semester && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span>{course.semester}</span>
+                  </>
                 )}
-                <span
-                  className={`px-2 py-0.5 rounded-md border text-[11px] font-semibold ${STATUS_BADGE_CLASS[status]}`}
-                >
-                  {t(`penilaian.status.${status}`)}
+                {course.instructor && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span>
+                      {t('penilaian.reportCard.lecturerLabel')}: {course.instructor}
+                    </span>
+                  </>
+                )}
+                <span aria-hidden="true">·</span>
+                <span className="tabular-nums">
+                  {t('penilaian.reportCard.generatedOn', { date: formattedGeneratedDate })}
                 </span>
               </div>
-            </div>
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label={t('common.close')}
-              className="p-2 rounded-xl text-[var(--text-ink-3)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-surface-2)] transition-colors"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          </div>
+            </header>
 
-          {/* Scrollable body */}
-          <div className="flex-1 overflow-y-auto px-5 py-4 space-y-5">
-            {/* Final grade summary */}
-            <section className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-2)]/70 p-4 flex items-center justify-between gap-4">
-              <div className="space-y-1">
-                <span className="text-xs font-medium text-[var(--text-ink-3)] block">
-                  {t('penilaian.drawer.finalScoreLabel')}
-                </span>
-                <div className="flex items-baseline gap-2.5">
-                  <span className="text-3xl font-bold font-mono tabular-nums text-[var(--text-ink)]">
-                    {effective.finalPercentage !== null ? effective.finalPercentage.toFixed(1) : '-'}
+            {/* SCROLLABLE REPORT CARD BODY */}
+            <div className="flex-1 overflow-y-auto px-6 py-5 space-y-6">
+              {/* 2. FINAL RESULT HERO BLOCK */}
+              <section
+                aria-label={t('penilaian.reportCard.finalResultLabel')}
+                className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface-2)]/55 p-5 space-y-4"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-medium text-[var(--text-ink-2)]">
+                    {model.effective.isOverridden
+                      ? t('penilaian.reportCard.finalOverriddenLabel')
+                      : t('penilaian.reportCard.finalResultLabel')}
                   </span>
-                  {effective.letterGrade && (
-                    <span className="px-2.5 py-0.5 rounded-lg bg-[var(--brand-tint)] text-[var(--brand-text)] text-sm font-bold">
-                      {effective.letterGrade}
+
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span
+                      className={`inline-flex items-center px-2 py-0.5 rounded-md border text-[11px] font-semibold whitespace-nowrap ${STATUS_BADGE_CLASS[model.status]}`}
+                    >
+                      {t(`penilaian.status.${model.status}`)}
+                    </span>
+                    {model.passed !== null && (
+                      <span
+                        title={t('penilaian.reportCard.passThresholdTitle', {
+                          threshold: model.passLinePct,
+                        })}
+                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[11px] font-medium whitespace-nowrap ${
+                          model.passed
+                            ? 'bg-[var(--bg-surface)] text-[var(--semantic-success)] border-[var(--border-subtle)]'
+                            : 'bg-[var(--semantic-danger-tint)] text-[var(--semantic-danger)] border-[var(--semantic-danger)]/30'
+                        }`}
+                      >
+                        {model.passed ? (
+                          <CheckCircle2 className="w-3 h-3 shrink-0" aria-hidden="true" />
+                        ) : (
+                          <AlertTriangle className="w-3 h-3 shrink-0" aria-hidden="true" />
+                        )}
+                        <span>
+                          {model.passed
+                            ? t('penilaian.reportCard.passBadge')
+                            : t('penilaian.reportCard.failBadge')}
+                        </span>
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                {/* Primary score display */}
+                <div className="flex items-baseline gap-3">
+                  <span className="text-4xl font-bold font-mono tabular-nums tracking-tight text-[var(--text-ink)] leading-none">
+                    {model.effective.finalPercentage !== null
+                      ? model.effective.finalPercentage.toFixed(1)
+                      : '—'}
+                  </span>
+                  {model.effective.letterGrade && (
+                    <span className="px-3 py-1 rounded-xl bg-[var(--brand-tint)] text-[var(--brand-text)] text-lg font-bold font-mono tabular-nums leading-none">
+                      {model.effective.letterGrade}
                     </span>
                   )}
-                  {effective.mutu !== null && (
+                  {model.effective.mutu !== null && (
                     <span className="text-xs font-mono tabular-nums text-[var(--text-ink-3)]">
-                      ({effective.mutu.toFixed(1)})
+                      {t('penilaian.reportCard.mutuLabel', {
+                        mutu: model.effective.mutu.toFixed(1),
+                      })}
                     </span>
                   )}
                 </div>
-                {showEmptyModeComparison && (
-                  <div className="pt-1 space-y-0.5 font-mono tabular-nums text-[11px]">
-                    {(
-                      [
-                        { mode: 'skip' as const, label: t('penilaian.emptyMode.drawerSkip'), value: skipVersionPct },
-                        { mode: 'zero' as const, label: t('penilaian.emptyMode.drawerZero'), value: zeroVersionPct },
-                      ]
-                    ).map((line) => {
-                      const isActive = line.mode === activeEmptyCellMode;
-                      return (
-                        <p
-                          key={line.mode}
-                          className={`flex items-center gap-1 ${
-                            isActive ? 'font-semibold text-[var(--text-ink)]' : 'text-[var(--text-ink-3)]'
-                          }`}
-                        >
-                          {isActive ? (
-                            <CheckCircle2 className="w-3 h-3 shrink-0" aria-hidden="true" />
-                          ) : (
-                            <span className="w-3 h-3 shrink-0" aria-hidden="true" />
-                          )}
-                          <span className="font-sans">{line.label}</span>
-                          <span>{line.value !== null ? line.value.toFixed(1) : '-'}</span>
-                        </p>
-                      );
-                    })}
-                  </div>
-                )}
-                {effective.isOverridden && (
-                  <div className="flex flex-wrap items-center gap-2 pt-1">
-                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[var(--semantic-warning-tint)] text-[var(--semantic-warning)] text-[11px] font-semibold">
-                      <ShieldAlert className="w-3 h-3" />
-                      {t('penilaian.grid.overrideTag')}
-                    </span>
-                    <span className="text-[11px] text-[var(--text-ink-3)]">
-                      {t('penilaian.drawer.computedScoreLabel', {
-                        score: row.finalPercentage !== null ? row.finalPercentage.toFixed(1) : '-',
+
+                {/* Override details when lecturer override is active */}
+                {model.effective.isOverridden && (
+                  <div className="pt-2.5 border-t border-[var(--border-subtle)]/80 space-y-1 text-xs text-[var(--text-ink-3)]">
+                    <p className="font-mono tabular-nums">
+                      {t('penilaian.reportCard.systemComputed', {
+                        score:
+                          row.finalPercentage !== null ? row.finalPercentage.toFixed(1) : '—',
                       })}
-                    </span>
+                    </p>
+                    {model.effective.overrideNote && (
+                      <p className="text-[var(--text-ink-2)] leading-relaxed">
+                        &ldquo;{model.effective.overrideNote}&rdquo;
+                      </p>
+                    )}
+                    {formattedOverrideDate && (
+                      <p className="text-[11px] text-[var(--text-ink-3)]">
+                        {override?.updatedBy
+                          ? t('penilaian.reportCard.overrideMetaByAt', {
+                              by: override.updatedBy,
+                              date: formattedOverrideDate,
+                            })
+                          : t('penilaian.reportCard.overrideMetaAt', {
+                              date: formattedOverrideDate,
+                            })}
+                      </p>
+                    )}
                   </div>
                 )}
-              </div>
-              <div className="text-right text-xs text-[var(--text-ink-3)] shrink-0">
-                <p className="font-medium text-[var(--text-ink-2)]">{course.code}</p>
-                <p className="font-mono tabular-nums mt-0.5">
-                  {columns.filter((c) => {
-                    const cell = row.cellsByColumnId[c.id];
-                    return cell && (cell.score !== null || cell.status === 'excused');
-                  }).length}
-                  /{columns.length}
-                </p>
-              </div>
-            </section>
 
-            {/* Per-component breakdown */}
-            <section className="space-y-2.5">
-              <h3 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-ink-3)]">
-                {t('penilaian.drawer.breakdownTitle')}
-              </h3>
-              <div className="divide-y divide-[var(--border-subtle)] rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] overflow-hidden">
-                {columns.map((col) => {
-                  const cell = row.cellsByColumnId[col.id];
-                  const hasScore = cell && cell.score !== null && cell.score !== undefined;
-                  const isLinkableSubmission = isSubmissionCellLinkable(col, cell);
-                  const openSubmissionTooltip = isLinkableSubmission
-                    ? t('penilaian.grid.tooltipOpenSubmission', {
-                        student: row.student.name,
-                      })
-                    : undefined;
-                  const submissionHref =
-                    isLinkableSubmission && col.sourceId && cell?.submissionId
-                      ? getSubmissionHref
-                        ? getSubmissionHref(col.sourceId, cell.submissionId)
-                        : routeToPath({
-                            view: 'tugas',
-                            tab: 'perlu_dinilai',
-                            courseId: course.id,
-                            assignmentId: col.sourceId,
-                            submissionId: cell.submissionId,
-                          })
-                      : undefined;
-                  const liveHref = col.sourceId && isLiveAttemptCellLinkable(col, cell)
-                    ? getLiveAttemptHref(col.sourceId, row.student.id)
-                    : undefined;
-                  const scoreHref = liveHref ?? submissionHref;
-                  const scoreTooltip = liveHref
-                    ? t('penilaian.grid.tooltipOpenLiveAttempt', { student: row.student.name })
-                    : openSubmissionTooltip;
-                  const handleScoreClick = (e: React.MouseEvent<HTMLAnchorElement>) => {
-                    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) {
-                      return;
-                    }
-                    e.preventDefault();
-                    if (col.sourceId && liveHref) {
-                      onOpenLiveAttempt(col.sourceId, row.student.id);
-                    } else if (col.sourceId && cell?.submissionId) {
-                      onOpenSubmission(col.sourceId, cell.submissionId);
-                    }
-                  };
-                  const normPct =
-                    hasScore && col.maxPoints > 0
-                      ? Math.round((Math.max(0, Math.min(cell.score!, col.maxPoints)) / col.maxPoints) * 1000) / 10
-                      : null;
-                  const weightedPts =
-                    normPct !== null && col.weight && activeWeightSum > 0 && col.includeInTotal
-                      ? Math.round(((normPct * col.weight) / activeWeightSum) * 10) / 10
-                      : null;
-                  return (
-                    <div key={col.id} className="p-3.5 flex items-start justify-between gap-3">
-                      <div className="min-w-0 space-y-1">
-                        <div className="flex items-center gap-2">
-                          {sourceIcon(col)}
-                          <span className="text-sm font-medium text-[var(--text-ink)] truncate">
-                            {col.title}
-                          </span>
-                        </div>
-                        <div className="flex flex-wrap items-center gap-2 text-[11px] text-[var(--text-ink-3)]">
-                          <span>{sourceLabel(col)}</span>
-                          <span>·</span>
-                          <span className="font-mono tabular-nums">
-                            {t('penilaian.grid.maxShort', { max: col.maxPoints })}
-                          </span>
-                          {col.weight !== null && col.weight > 0 && (
-                            <>
-                              <span>·</span>
-                              <span className="font-mono tabular-nums">
-                                {t('penilaian.grid.weightShort', { weight: col.weight })}
-                              </span>
-                            </>
-                          )}
-                          {col.sourceType === 'live_session' && !col.published && (
-                            <span className="inline-flex items-center gap-1 text-[var(--semantic-warning)] font-medium">
-                              <span className="w-1.5 h-1.5 rounded-full bg-[var(--semantic-warning)]" />
-                              {t('penilaian.grid.unreleasedDot')}
-                            </span>
-                          )}
-                        </div>
-                        {col.sourceType === 'assignment' && col.sourceId && (
-                          isLinkableSubmission && submissionHref ? (
-                            <a
-                              href={submissionHref}
-                              title={openSubmissionTooltip}
-                              onClick={handleScoreClick}
-                              className="inline-flex items-center gap-1 text-xs font-medium text-[var(--brand-text)] hover:underline pt-0.5 cursor-pointer"
-                            >
-                              {t('penilaian.drawer.openSubmission')}
-                              <ArrowUpRight className="w-3 h-3" aria-hidden="true" />
-                            </a>
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={() => onOpenAssignment(col.sourceId!)}
-                              className="inline-flex items-center gap-1 text-xs font-medium text-[var(--brand-text)] hover:underline pt-0.5"
-                            >
-                              {t('penilaian.drawer.openEvaluation')}
-                              <ExternalLink className="w-3 h-3" />
-                            </button>
-                          )
-                        )}
-                      </div>
+                {/* Alternate empty-cell mode comparison (single quiet line) */}
+                {model.alternateEmptyMode && (
+                  <p className="text-xs text-[var(--text-ink-3)] font-mono tabular-nums">
+                    {model.alternateEmptyMode.mode === 'zero'
+                      ? t('penilaian.reportCard.altIfZero', {
+                          score: model.alternateEmptyMode.score.toFixed(1),
+                        })
+                      : t('penilaian.reportCard.altIfSkip', {
+                          score: model.alternateEmptyMode.score.toFixed(1),
+                        })}
+                  </p>
+                )}
 
-                      <div className="text-right shrink-0">
-                        {cell?.status === 'excused' ? (
-                          <span className="px-2 py-0.5 rounded-md bg-[var(--semantic-info-tint)] text-[var(--semantic-info)] text-xs font-semibold">
-                            Excused
-                          </span>
-                        ) : hasScore ? (
-                          <div>
-                            {scoreHref ? (
-                              <a
-                                href={scoreHref}
-                                title={scoreTooltip}
-                                onClick={handleScoreClick}
-                                className="group/sub inline-flex items-center justify-end gap-0.5 text-sm font-semibold font-mono tabular-nums text-[var(--text-ink)] underline decoration-[var(--border-strong)]/70 underline-offset-2 hover:text-[var(--brand-text)] hover:decoration-[var(--brand-text)] cursor-pointer transition-colors"
-                              >
-                                <span>
-                                  {t('penilaian.drawer.scoreOf', {
-                                    score: cell.score!,
-                                    max: col.maxPoints,
-                                  })}
-                                </span>
-                                <ArrowUpRight
-                                  className="w-3.5 h-3.5 shrink-0 opacity-0 group-hover/sub:opacity-100 group-focus-visible/sub:opacity-100 transition-opacity"
-                                  aria-hidden="true"
-                                />
-                              </a>
-                            ) : (
-                              <p className="text-sm font-semibold font-mono tabular-nums text-[var(--text-ink)]">
-                                {t('penilaian.drawer.scoreOf', {
-                                  score: cell.score!,
-                                  max: col.maxPoints,
-                                })}
-                              </p>
-                            )}
-                            {normPct !== null && (
-                              <p className="text-[11px] font-mono tabular-nums text-[var(--text-ink-3)]">
-                                {t('penilaian.drawer.normalizedPct', { pct: normPct })}
-                              </p>
-                            )}
-                            {weightedPts !== null && (
-                              <p className="text-[11px] font-mono tabular-nums text-[var(--brand-text)]">
-                                {t('penilaian.drawer.weightedContribution', { pts: weightedPts })}
-                              </p>
-                            )}
-                          </div>
-                        ) : scoreHref ? (
-                          <a
-                            href={scoreHref}
-                            title={scoreTooltip}
-                            onClick={handleScoreClick}
-                            className="group/sub inline-flex items-center justify-end gap-0.5 text-xs font-medium text-[var(--semantic-warning)] underline decoration-[var(--semantic-warning)]/50 underline-offset-2 hover:text-[var(--brand-text)] hover:decoration-[var(--brand-text)] cursor-pointer transition-colors"
-                          >
-                            <span>{t(cell?.needsGrading ? 'courseGrades.needsGrade' : 'penilaian.drawer.notGradedYet')}</span>
-                            <ArrowUpRight
-                              className="w-3.5 h-3.5 shrink-0 opacity-0 group-hover/sub:opacity-100 group-focus-visible/sub:opacity-100 transition-opacity"
-                              aria-hidden="true"
-                            />
-                          </a>
-                        ) : (
-                          <span className="text-xs text-[var(--text-ink-3)]">
-                            {t('penilaian.drawer.notGradedYet')}
-                          </span>
-                        )}
-                      </div>
+                {/* Slim covered weight progress bar */}
+                {model.coverage.total > 0 && (
+                  <div className="pt-1 space-y-1.5">
+                    <div className="flex items-center justify-between gap-2 text-xs text-[var(--text-ink-3)]">
+                      <span>
+                        {model.coverage.mode === 'weighted'
+                          ? t('penilaian.reportCard.coveredWeight', {
+                              covered: model.coverage.covered,
+                              total: model.coverage.total,
+                            })
+                          : t('penilaian.reportCard.coveredItems', {
+                              covered: model.coverage.covered,
+                              total: model.coverage.total,
+                            })}
+                      </span>
+                      <span className="font-mono tabular-nums text-[11px] text-[var(--text-ink-2)]">
+                        {model.coverage.percent}%
+                      </span>
                     </div>
-                  );
-                })}
-              </div>
-            </section>
+                    <div
+                      className="h-1.5 w-full rounded-full bg-[var(--bg-surface-3)] overflow-hidden"
+                      role="progressbar"
+                      aria-valuenow={model.coverage.percent}
+                      aria-valuemin={0}
+                      aria-valuemax={100}
+                    >
+                      <div
+                        className="h-full rounded-full bg-[var(--text-ink-2)] transition-[width] duration-200"
+                        style={{ width: `${model.coverage.percent}%` }}
+                      />
+                    </div>
+                  </div>
+                )}
+              </section>
 
-            {/* Final grade override */}
-            <section className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 space-y-3">
-              <div>
-                <h3 className="text-sm font-semibold text-[var(--text-ink)]">
-                  {t('penilaian.drawer.overrideTitle')}
-                </h3>
-                <p className="text-xs text-[var(--text-ink-3)] mt-1 leading-relaxed">
-                  {t('penilaian.drawer.overrideExplanation')}
-                </p>
-              </div>
-
-              {formError && (
+              {/* 4. ATTENTION STRIP (only rendered when there is something to flag) */}
+              {model.attentionFlags.length > 0 && (
                 <div
-                  role="alert"
-                  className="flex items-start gap-2 rounded-lg bg-[var(--semantic-danger-tint)] border border-[var(--semantic-danger)]/30 px-3 py-2 text-xs text-[var(--semantic-danger)]"
+                  role="region"
+                  aria-label={t('penilaian.reportCard.attentionRegion')}
+                  className="flex flex-wrap items-center gap-2"
                 >
-                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-                  <span>{formError}</span>
+                  {model.attentionFlags.map((flag) => {
+                    const icon =
+                      flag.kind === 'unpublished_scores' ? (
+                        <EyeOff className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                      ) : flag.kind === 'weight_unbalanced' ? (
+                        <Scale className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                      ) : (
+                        <AlertCircle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                      );
+
+                    const title =
+                      flag.kind === 'weight_unbalanced' && flag.totalWeightPct !== undefined
+                        ? t('penilaian.reportCard.attentionWeightTitle', {
+                            total: flag.totalWeightPct,
+                          })
+                        : undefined;
+
+                    return (
+                      <button
+                        key={flag.kind}
+                        type="button"
+                        title={title}
+                        onClick={() => handleAttentionClick(flag)}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-[var(--semantic-warning)]/30 bg-[var(--semantic-warning-tint)] text-[var(--semantic-warning)] text-xs font-medium hover:brightness-95 transition-all whitespace-nowrap cursor-pointer"
+                      >
+                        {icon}
+                        <span>{renderAttentionLabel(flag)}</span>
+                      </button>
+                    );
+                  })}
                 </div>
               )}
 
-              <form onSubmit={(e) => void handleSave(e)} className="space-y-3">
-                <div>
-                  <label
-                    htmlFor="penilaian-override-score"
-                    className="block text-xs font-medium text-[var(--text-ink-2)] mb-1"
-                  >
-                    {t('penilaian.drawer.overrideScoreLabel')}
-                  </label>
-                  <input
-                    id="penilaian-override-score"
-                    type="number"
-                    min={0}
-                    max={100}
-                    step="0.1"
-                    value={scoreDraft}
-                    onChange={(e) => setScoreDraft(e.target.value)}
-                    className="w-full px-3 py-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-sm font-mono tabular-nums text-[var(--text-ink)] focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]"
-                  />
+              {/* 3. SCORE BREAKDOWN TABLE */}
+              <section
+                ref={breakdownSectionRef}
+                className={`space-y-3 rounded-xl transition-colors ${
+                  highlightedTargetId === '__breakdown__'
+                    ? 'ring-2 ring-[var(--semantic-warning)]/40 ring-offset-4 ring-offset-[var(--bg-surface)]'
+                    : ''
+                }`}
+              >
+                <div className="flex items-baseline justify-between gap-2">
+                  <h3 className="text-sm font-semibold text-[var(--text-ink)]">
+                    {t('penilaian.reportCard.breakdownHeading')}
+                  </h3>
+                  <span className="text-xs font-mono tabular-nums text-[var(--text-ink-3)]">
+                    {model.scoredOrExcusedCount}/{model.applicableItemCount}
+                  </span>
                 </div>
-                <div>
-                  <label
-                    htmlFor="penilaian-override-note"
-                    className="block text-xs font-medium text-[var(--text-ink-2)] mb-1"
-                  >
-                    {t('penilaian.drawer.overrideNoteLabel')}
-                  </label>
-                  <textarea
-                    id="penilaian-override-note"
-                    rows={2}
-                    value={noteDraft}
-                    onChange={(e) => setNoteDraft(e.target.value)}
-                    placeholder={t('penilaian.drawer.overrideNotePlaceholder')}
-                    className="w-full px-3 py-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-xs text-[var(--text-ink)] placeholder:text-[var(--text-ink-3)] focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]"
-                  />
-                </div>
-                <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                  {override ? (
-                    <button
-                      type="button"
-                      disabled={savingOverride}
-                      onClick={() => void onClearOverride(row.student.id)}
-                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium text-[var(--semantic-danger)] hover:bg-[var(--semantic-danger-tint)] transition-colors disabled:opacity-50"
-                    >
-                      <RotateCcw className="w-3.5 h-3.5" />
-                      {t('penilaian.drawer.clearOverride')}
-                    </button>
-                  ) : (
-                    <span />
-                  )}
+
+                {model.groups.length === 0 ? (
+                  <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-2)]/40 px-4 py-6 text-center text-xs text-[var(--text-ink-3)]">
+                    {t('penilaian.reportCard.emptyBreakdown')}
+                  </div>
+                ) : (
+                  <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] overflow-hidden">
+                    <table className="w-full border-collapse table-fixed">
+                      <thead>
+                        <tr className="border-b border-[var(--border-subtle)] bg-[var(--bg-surface-2)]/45 text-left text-[11px] font-medium text-[var(--text-ink-3)]">
+                          <th scope="col" className="py-2.5 pl-4 pr-2">
+                            {t('penilaian.reportCard.colComponent')}
+                          </th>
+                          <th scope="col" className="py-2.5 px-2 text-right w-[132px]">
+                            {t('penilaian.reportCard.colScore')}
+                          </th>
+                          <th scope="col" className="py-2.5 px-2 w-[108px]">
+                            {t('penilaian.reportCard.colStatus')}
+                          </th>
+                          <th scope="col" className="py-2.5 pl-2 pr-4 text-right w-[64px]">
+                            {t('penilaian.reportCard.colWeight')}
+                          </th>
+                        </tr>
+                      </thead>
+
+                      {model.groups.map((group) => {
+                        const isExpanded = expandedGroups.has(group.groupKey);
+                        const hasOverflow = group.items.length > GROUP_COLLAPSE_LIMIT;
+                        const visibleItems =
+                          hasOverflow && !isExpanded
+                            ? group.items.slice(0, GROUP_COLLAPSE_LIMIT)
+                            : group.items;
+                        const hiddenCount = group.items.length - GROUP_COLLAPSE_LIMIT;
+
+                        return (
+                          <tbody
+                            key={group.groupKey}
+                            className="divide-y divide-[var(--border-subtle)]/70"
+                          >
+                            {/* Group Header Row */}
+                            <tr className="bg-[var(--bg-surface-2)]/75 border-y border-[var(--border-subtle)]">
+                              <th
+                                scope="colgroup"
+                                colSpan={4}
+                                className="py-2 px-4 text-left font-normal"
+                              >
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                  <div className="flex items-center gap-2 min-w-0">
+                                    <span className="text-xs font-semibold text-[var(--text-ink)]">
+                                      {t(`penilaian.grid.group.${group.groupKey}`)}
+                                    </span>
+                                    {group.weightPct !== null && (
+                                      <span className="text-[11px] font-mono tabular-nums text-[var(--text-ink-3)]">
+                                        {t('penilaian.reportCard.groupWeightPct', {
+                                          weight: group.weightPct,
+                                        })}
+                                      </span>
+                                    )}
+                                  </div>
+
+                                  <div className="flex items-center gap-2.5 text-[11px] font-mono tabular-nums">
+                                    {group.subtotalPct !== null && (
+                                      <span className="text-[var(--text-ink-2)]">
+                                        {t('penilaian.reportCard.groupSubtotalPct', {
+                                          pct: group.subtotalPct.toFixed(1),
+                                        })}
+                                      </span>
+                                    )}
+                                    {group.contributionPts !== null && (
+                                      <span className="font-semibold text-[var(--text-ink)]">
+                                        {group.isBonus
+                                          ? t('penilaian.reportCard.groupBonusPts', {
+                                              pts: group.contributionPts.toFixed(1),
+                                            })
+                                          : t('penilaian.reportCard.groupContributionPts', {
+                                              pts: group.contributionPts.toFixed(1),
+                                            })}
+                                      </span>
+                                    )}
+                                  </div>
+                                </div>
+                              </th>
+                            </tr>
+
+                            {/* Item Rows */}
+                            {visibleItems.map((item) => {
+                              const isHighlighted = highlightedTargetId === item.column.id;
+                              const isQuietRow =
+                                item.status === 'excused' ||
+                                item.status === 'missing' ||
+                                item.status === 'not_graded';
+
+                              return (
+                                <tr
+                                  key={item.column.id}
+                                  ref={(el) => {
+                                    if (el) rowElementMapRef.current.set(item.column.id, el);
+                                    else rowElementMapRef.current.delete(item.column.id);
+                                  }}
+                                  className={`transition-colors duration-300 ${
+                                    isHighlighted
+                                      ? 'bg-[var(--semantic-warning-tint)]/75'
+                                      : 'hover:bg-[var(--bg-surface-2)]/35'
+                                  }`}
+                                >
+                                  {/* Title + link icon */}
+                                  <td className="py-2.5 pl-4 pr-2 align-middle">
+                                    <div className="flex items-center gap-1 min-w-0">
+                                      <span
+                                        title={item.column.title}
+                                        className={`text-xs truncate ${
+                                          isQuietRow
+                                            ? 'text-[var(--text-ink-2)]'
+                                            : 'font-medium text-[var(--text-ink)]'
+                                        }`}
+                                      >
+                                        {item.column.title}
+                                      </span>
+                                      {renderRowLink(item)}
+                                    </div>
+                                  </td>
+
+                                  {/* Score + mini bar */}
+                                  <td className="py-2.5 px-2 text-right align-middle">
+                                    {item.score !== null ? (
+                                      <div className="inline-flex flex-col items-end gap-1">
+                                        <span className="text-xs font-mono tabular-nums font-medium text-[var(--text-ink)] whitespace-nowrap">
+                                          {t('penilaian.drawer.scoreOf', {
+                                            score: item.score,
+                                            max: item.maxPoints,
+                                          })}
+                                        </span>
+                                        {item.normalizedPct !== null && (
+                                          <div
+                                            className="w-16 h-1 rounded-full bg-[var(--bg-surface-3)] overflow-hidden"
+                                            aria-hidden="true"
+                                          >
+                                            <div
+                                              className="h-full rounded-full bg-[var(--text-ink-2)]"
+                                              style={{
+                                                width: `${Math.min(100, Math.max(0, item.normalizedPct))}%`,
+                                              }}
+                                            />
+                                          </div>
+                                        )}
+                                      </div>
+                                    ) : (
+                                      <span className="text-xs font-mono tabular-nums text-[var(--text-ink-3)]">
+                                        —
+                                      </span>
+                                    )}
+                                  </td>
+
+                                  {/* Status icon + text */}
+                                  <td className="py-2.5 px-2 align-middle">
+                                    {renderItemStatus(item)}
+                                  </td>
+
+                                  {/* Item weight */}
+                                  <td className="py-2.5 pl-2 pr-4 text-right align-middle font-mono tabular-nums text-[11px] text-[var(--text-ink-3)] whitespace-nowrap">
+                                    {item.itemWeightPct !== null
+                                      ? `${item.itemWeightPct}%`
+                                      : item.bonusCap !== null
+                                      ? `+${item.bonusCap}`
+                                      : '—'}
+                                  </td>
+                                </tr>
+                              );
+                            })}
+
+                            {/* Collapse / Expand toggle for groups with > 3 items */}
+                            {hasOverflow && (
+                              <tr>
+                                <td colSpan={4} className="px-4 py-1.5 bg-[var(--bg-surface)]">
+                                  <button
+                                    type="button"
+                                    aria-expanded={isExpanded}
+                                    onClick={() => toggleGroupExpanded(group.groupKey)}
+                                    className="inline-flex items-center gap-1 text-xs font-medium text-[var(--brand-text)] hover:underline py-0.5 cursor-pointer"
+                                  >
+                                    {isExpanded ? (
+                                      <>
+                                        <ChevronUp className="w-3.5 h-3.5" aria-hidden="true" />
+                                        <span>{t('penilaian.reportCard.showLess')}</span>
+                                      </>
+                                    ) : (
+                                      <>
+                                        <ChevronDown className="w-3.5 h-3.5" aria-hidden="true" />
+                                        <span>
+                                          {t('penilaian.reportCard.showMore', {
+                                            count: hiddenCount,
+                                          })}
+                                        </span>
+                                      </>
+                                    )}
+                                  </button>
+                                </td>
+                              </tr>
+                            )}
+                          </tbody>
+                        );
+                      })}
+                    </table>
+                  </div>
+                )}
+              </section>
+
+              {/* 5. OPTIONAL OUTCOMES SECTION (Collapsed by default, omitted if unmapped) */}
+              {model.cpmkRows.length > 0 && (
+                <section className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] overflow-hidden">
                   <button
-                    type="submit"
-                    disabled={savingOverride}
-                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold bg-[var(--brand-action)] text-white hover:bg-[var(--brand-action-hover)] transition-colors disabled:opacity-50"
+                    type="button"
+                    aria-expanded={outcomesOpen}
+                    onClick={() => setOutcomesOpen((prev) => !prev)}
+                    className="w-full px-4 py-3 flex items-center justify-between gap-3 text-left hover:bg-[var(--bg-surface-2)]/50 transition-colors cursor-pointer"
                   >
-                    <CheckCircle2 className="w-3.5 h-3.5" />
-                    {t('penilaian.drawer.saveOverride')}
+                    <div className="flex items-baseline gap-2 min-w-0">
+                      <span className="text-sm font-semibold text-[var(--text-ink)]">
+                        {t('penilaian.reportCard.outcomesHeading')}
+                      </span>
+                      <span className="text-xs text-[var(--text-ink-3)]">
+                        {t('penilaian.reportCard.outcomesSummary', {
+                          count: model.cpmkRows.length,
+                        })}
+                      </span>
+                    </div>
+                    {outcomesOpen ? (
+                      <ChevronUp
+                        className="w-4 h-4 text-[var(--text-ink-3)] shrink-0"
+                        aria-hidden="true"
+                      />
+                    ) : (
+                      <ChevronDown
+                        className="w-4 h-4 text-[var(--text-ink-3)] shrink-0"
+                        aria-hidden="true"
+                      />
+                    )}
                   </button>
-                </div>
-              </form>
-            </section>
+
+                  {outcomesOpen && (
+                    <div className="border-t border-[var(--border-subtle)]">
+                      <table className="w-full border-collapse">
+                        <thead>
+                          <tr className="border-b border-[var(--border-subtle)] bg-[var(--bg-surface-2)]/40 text-left text-[11px] font-medium text-[var(--text-ink-3)]">
+                            <th scope="col" className="py-2 pl-4 pr-2 w-24">
+                              {t('penilaian.reportCard.colOutcomeCode')}
+                            </th>
+                            <th scope="col" className="py-2 px-2">
+                              {t('penilaian.reportCard.colOutcomeDesc')}
+                            </th>
+                            <th scope="col" className="py-2 pl-2 pr-4 text-right w-24">
+                              {t('penilaian.reportCard.colOutcomePct')}
+                            </th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-[var(--border-subtle)]/70">
+                          {model.cpmkRows.map((cpmk) => (
+                            <tr key={cpmk.code}>
+                              <td className="py-2.5 pl-4 pr-2 align-top font-mono text-xs font-semibold text-[var(--text-ink)] whitespace-nowrap">
+                                {cpmk.code}
+                              </td>
+                              <td className="py-2.5 px-2 align-top text-xs text-[var(--text-ink-2)] leading-relaxed">
+                                {cpmk.description}
+                              </td>
+                              <td className="py-2.5 pl-2 pr-4 align-top text-right whitespace-nowrap">
+                                {cpmk.achievementPct !== null ? (
+                                  <div className="inline-flex flex-col items-end gap-1">
+                                    <span className="text-xs font-mono tabular-nums font-semibold text-[var(--text-ink)]">
+                                      {cpmk.achievementPct.toFixed(1)}%
+                                    </span>
+                                    <div
+                                      className="w-12 h-1 rounded-full bg-[var(--bg-surface-3)] overflow-hidden"
+                                      aria-hidden="true"
+                                    >
+                                      <div
+                                        className="h-full rounded-full bg-[var(--text-ink-2)]"
+                                        style={{
+                                          width: `${Math.min(100, Math.max(0, cpmk.achievementPct))}%`,
+                                        }}
+                                      />
+                                    </div>
+                                  </div>
+                                ) : (
+                                  <span className="text-xs font-mono tabular-nums text-[var(--text-ink-3)]">
+                                    —
+                                  </span>
+                                )}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </section>
+              )}
+
+              {/* 6. LECTURER ACTIONS (Bottom, collapsed under "Tetapkan nilai akhir") */}
+              <section className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] overflow-hidden">
+                <button
+                  type="button"
+                  aria-expanded={overrideOpen}
+                  onClick={() => setOverrideOpen((prev) => !prev)}
+                  className="w-full px-4 py-3 flex items-center justify-between gap-3 text-left hover:bg-[var(--bg-surface-2)]/50 transition-colors cursor-pointer"
+                >
+                  <div className="flex items-center gap-2 min-w-0">
+                    <SlidersHorizontal
+                      className="w-4 h-4 text-[var(--text-ink-3)] shrink-0"
+                      aria-hidden="true"
+                    />
+                    <span className="text-sm font-semibold text-[var(--text-ink)]">
+                      {t('penilaian.reportCard.lecturerActionsHeading')}
+                    </span>
+                    {model.effective.isOverridden && (
+                      <span className="px-2 py-0.5 rounded-md bg-[var(--semantic-warning-tint)] text-[var(--semantic-warning)] text-[11px] font-semibold">
+                        {t('penilaian.reportCard.overrideActiveBadge')}
+                      </span>
+                    )}
+                  </div>
+                  {overrideOpen ? (
+                    <ChevronUp
+                      className="w-4 h-4 text-[var(--text-ink-3)] shrink-0"
+                      aria-hidden="true"
+                    />
+                  ) : (
+                    <ChevronDown
+                      className="w-4 h-4 text-[var(--text-ink-3)] shrink-0"
+                      aria-hidden="true"
+                    />
+                  )}
+                </button>
+
+                {overrideOpen && (
+                  <div className="px-4 pb-4 pt-3 border-t border-[var(--border-subtle)] space-y-3">
+                    <p className="text-xs text-[var(--text-ink-3)] leading-relaxed">
+                      {t('penilaian.drawer.overrideExplanation')}
+                    </p>
+
+                    {formError && (
+                      <div
+                        role="alert"
+                        className="flex items-start gap-2 rounded-lg bg-[var(--semantic-danger-tint)] border border-[var(--semantic-danger)]/30 px-3 py-2 text-xs text-[var(--semantic-danger)]"
+                      >
+                        <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+                        <span>{formError}</span>
+                      </div>
+                    )}
+
+                    <form onSubmit={(e) => void handleSave(e)} className="space-y-3">
+                      <div>
+                        <label
+                          htmlFor="penilaian-override-score"
+                          className="block text-xs font-medium text-[var(--text-ink-2)] mb-1"
+                        >
+                          {t('penilaian.drawer.overrideScoreLabel')}
+                        </label>
+                        <input
+                          id="penilaian-override-score"
+                          type="number"
+                          min={0}
+                          max={100}
+                          step="0.1"
+                          value={scoreDraft}
+                          onChange={(e) => setScoreDraft(e.target.value)}
+                          className="w-full px-3 py-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-sm font-mono tabular-nums text-[var(--text-ink)] focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]"
+                        />
+                      </div>
+
+                      <div>
+                        <label
+                          htmlFor="penilaian-override-note"
+                          className="block text-xs font-medium text-[var(--text-ink-2)] mb-1"
+                        >
+                          {t('penilaian.drawer.overrideNoteLabel')}
+                        </label>
+                        <textarea
+                          id="penilaian-override-note"
+                          rows={2}
+                          value={noteDraft}
+                          onChange={(e) => setNoteDraft(e.target.value)}
+                          placeholder={t('penilaian.drawer.overrideNotePlaceholder')}
+                          className="w-full px-3 py-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-xs text-[var(--text-ink)] placeholder:text-[var(--text-ink-3)] focus:outline-none focus:ring-2 focus:ring-[var(--brand-action)]"
+                        />
+                      </div>
+
+                      {override && confirmClearOpen ? (
+                        <div className="rounded-lg border border-[var(--semantic-danger)]/30 bg-[var(--semantic-danger-tint)] p-3 space-y-2.5">
+                          <p className="text-xs text-[var(--semantic-danger)] font-medium">
+                            {t('penilaian.reportCard.clearConfirmPrompt')}
+                          </p>
+                          <div className="flex items-center justify-end gap-2">
+                            <button
+                              type="button"
+                              disabled={savingOverride}
+                              onClick={() => setConfirmClearOpen(false)}
+                              className="px-3 py-1.5 rounded-lg text-xs font-medium text-[var(--text-ink-2)] hover:bg-[var(--bg-surface)] transition-colors"
+                            >
+                              {t('penilaian.reportCard.clearConfirmCancel')}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={savingOverride}
+                              onClick={() => void handleConfirmedClear()}
+                              className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-[var(--semantic-danger-solid)] text-white hover:bg-[var(--semantic-danger-solid-hover)] transition-colors disabled:opacity-50"
+                            >
+                              {t('penilaian.reportCard.clearConfirmYes')}
+                            </button>
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                          {override ? (
+                            <button
+                              type="button"
+                              disabled={savingOverride}
+                              onClick={() => setConfirmClearOpen(true)}
+                              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium text-[var(--semantic-danger)] hover:bg-[var(--semantic-danger-tint)] transition-colors disabled:opacity-50 whitespace-nowrap"
+                            >
+                              <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+                              <span>{t('penilaian.drawer.clearOverride')}</span>
+                            </button>
+                          ) : (
+                            <span />
+                          )}
+
+                          <button
+                            type="submit"
+                            disabled={savingOverride}
+                            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold bg-[var(--brand-action)] text-white hover:bg-[var(--brand-action-hover)] transition-colors disabled:opacity-50 whitespace-nowrap"
+                          >
+                            <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
+                            <span>{t('penilaian.drawer.saveOverride')}</span>
+                          </button>
+                        </div>
+                      )}
+                    </form>
+                  </div>
+                )}
+              </section>
+            </div>
           </div>
-        </>
+        )}
+      </AnimatedDrawer>
+
+      {/* 7. A4 PRINT SHEET PORTAL (hidden on screen, active on Print / Ctrl+P) */}
+      {isVisible && row && model && (
+        <StudentReportCardPrintSheet
+          course={course}
+          row={row}
+          override={override}
+          model={model}
+          generatedAt={generatedAt}
+        />
       )}
-    </AnimatedDrawer>
+    </>
   );
 };
