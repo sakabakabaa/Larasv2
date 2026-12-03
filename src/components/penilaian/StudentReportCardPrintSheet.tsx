@@ -50,7 +50,13 @@ export const StudentReportCardPrintSheet: React.FC<StudentReportCardPrintSheetPr
     if (item.status === 'missing') return t('penilaian.reportCard.itemStatusMissing');
     if (item.status === 'needs_grading') return t('penilaian.reportCard.itemStatusNeedsGrading');
     if (item.status === 'not_graded') return t('penilaian.reportCard.itemStatusNotGraded');
-    if (item.isUnpublished) return t('penilaian.reportCard.itemStatusUnpublished');
+    // Same rule as the drawer: publication is a banner, and only rows that differ get a note.
+    if (item.isUnpublished && model.minorityPublication === 'unpublished') {
+      return t('penilaian.reportCard.itemStatusUnpublished');
+    }
+    if (!item.isUnpublished && model.minorityPublication === 'published') {
+      return t('penilaian.reportCard.itemPublishedMarker');
+    }
     return t('penilaian.reportCard.itemStatusGraded');
   };
 
@@ -172,6 +178,11 @@ export const StudentReportCardPrintSheet: React.FC<StudentReportCardPrintSheetPr
               <span className="px-2 py-0.5 border border-[#888888] rounded">
                 {t(`penilaian.status.${model.status}`)}
               </span>
+              {model.provisional && model.effective.finalPercentage !== null && (
+                <span className="px-2 py-0.5 border border-[#888888] rounded font-medium text-[#444444]">
+                  {t('penilaian.reportCard.provisionalBadge')}
+                </span>
+              )}
               {model.passed !== null && (
                 <span className="px-2 py-0.5 border border-[#111111] rounded">
                   {model.passed
@@ -200,6 +211,11 @@ export const StudentReportCardPrintSheet: React.FC<StudentReportCardPrintSheetPr
         <h2 className="text-[13px] font-bold text-[#111111] mb-2">
           {t('penilaian.reportCard.breakdownHeading')}
         </h2>
+        {model.unpublishedCount > 0 && (
+          <p className="text-[11px] text-[#333333] border border-[#cccccc] rounded px-2.5 py-1.5 mb-2">
+            {t('penilaian.reportCard.unpublishedBanner')}
+          </p>
+        )}
         {model.groups.length === 0 ? (
           <p className="text-[11px] text-[#555555] py-3">
             {t('penilaian.reportCard.emptyBreakdown')}
@@ -220,7 +236,7 @@ export const StudentReportCardPrintSheet: React.FC<StudentReportCardPrintSheetPr
                   <td colSpan={4} className="py-1.5 px-2">
                     <div className="flex items-center justify-between gap-4">
                       <span className="font-bold text-[#111111]">
-                        {t(`penilaian.grid.group.${group.groupKey}`)}
+                        {group.componentTitle ?? t(`penilaian.grid.group.${group.groupKey}`)}
                       </span>
                       <span className="font-mono tabular-nums text-[10.5px] text-[#333333] flex items-center gap-3">
                         {group.weightPct !== null && (
@@ -252,12 +268,26 @@ export const StudentReportCardPrintSheet: React.FC<StudentReportCardPrintSheetPr
                     </div>
                   </td>
                 </tr>
+                {group.weightSharedEqually && (
+                  <tr>
+                    <td colSpan={4} className="py-1 px-2 text-[10px] text-[#555555]">
+                      {t('penilaian.reportCard.groupWeightShared')}
+                    </td>
+                  </tr>
+                )}
                 {group.items.map((item) => (
                   <tr
                     key={item.column.id}
                     className="report-card-print-row border-b border-[#e5e7eb]"
                   >
-                    <td className="py-1.5 pr-3 pl-2 text-[#111111]">{item.column.title}</td>
+                    <td className="py-1.5 pr-3 pl-2 text-[#111111]">
+                      {item.componentTitle && (
+                        <span className="block text-[9.5px] text-[#666666]">
+                          {item.componentTitle}
+                        </span>
+                      )}
+                      {item.column.title}
+                    </td>
                     <td className="py-1.5 px-2 text-right font-mono tabular-nums whitespace-nowrap">
                       {item.score !== null
                         ? `${item.score} / ${item.maxPoints}`

@@ -38,11 +38,23 @@ export interface ReportCardItem {
   itemWeightPct: number | null;
   /** Bonus point cap when column kind is 'bonus'. */
   bonusCap: number | null;
+  /**
+   * RPS component name shown as a muted prefix. Set only when the item's group is
+   * mixed (several components), so the row still says which component it belongs to.
+   */
+  componentTitle: string | null;
 }
 
 export interface ReportCardGroup {
   groupKey: ColumnKindGroupKey;
   items: ReportCardItem[];
+  /**
+   * RPS component name (or the single column title) when every item in the group
+   * shares one component. Null means show the kind label (e.g. "Manual" for mixed groups).
+   */
+  componentTitle: string | null;
+  /** True when items have no own weight, share one component and equal max points. */
+  weightSharedEqually: boolean;
   /** Configured weight % attributed to this group, or null when unweighted/bonus. */
   weightPct: number | null;
   /** Points-weighted subtotal percentage across scored items in this group. */
@@ -57,7 +69,6 @@ export interface ReportCardGroup {
 export type ReportCardAttentionKind =
   | 'missing_assignments'
   | 'missing_items'
-  | 'unpublished_scores'
   | 'weight_unbalanced';
 
 export interface ReportCardAttentionFlag {
@@ -90,9 +101,17 @@ export interface StudentReportCardModel {
   sectionLabel: string | null;
   effective: EffectiveFinalGrade;
   status: StudentGradeStatus;
-  /** True when effective.finalPercentage >= PASS_LINE_PCT, false when below, null when ungraded. */
+  /**
+   * True when effective.finalPercentage >= PASS_LINE_PCT, false when below. Null when ungraded
+   * or provisional (no pass verdict until the final result is complete).
+   */
   passed: boolean | null;
   passLinePct: number;
+  /**
+   * True when the final grade is not yet complete (status not complete/published, or
+   * covered weight below 100%) and no lecturer override is set. Pass/Not pass is hidden.
+   */
+  provisional: boolean;
   /** Alternate empty-cell mode comparison line (null when overridden or equal). */
   alternateEmptyMode: {
     mode: 'skip' | 'zero';
@@ -100,6 +119,13 @@ export interface StudentReportCardModel {
   } | null;
   coverage: ReportCardCoverage;
   groups: ReportCardGroup[];
+  /** Count of shown graded items whose scores are not published to the student. */
+  unpublishedCount: number;
+  /**
+   * Publication state of the minority among graded rows, so only rows that differ
+   * from the rest get a marker. Null when all graded rows share one state.
+   */
+  minorityPublication: 'published' | 'unpublished' | null;
   attentionFlags: ReportCardAttentionFlag[];
   cpmkRows: ReportCardCpmkRow[];
   applicableItemCount: number;
@@ -269,6 +295,25 @@ function buildCpmkRows(
   return rows;
 }
 
+/**
+ * Group title from the RPS component name when all items share one component (same
+ * naming the Penilaian grid uses for component bands). A lone column without a component
+ * uses its own title. Mixed groups return null so the kind label stays as the fallback.
+ */
+function resolveGroupComponentTitle(
+  groupKey: ColumnKindGroupKey,
+  groupCols: readonly ResolvedGradebookColumn[],
+  rpsTitleByCode: ReadonlyMap<string, string>
+): string | null {
+  if (groupKey === 'bonus') return null;
+  const codes = new Set(groupCols.map((c) => c.componentCode ?? null));
+  if (codes.size !== 1) return null;
+  const [code] = [...codes];
+  if (code !== null) return rpsTitleByCode.get(code) ?? null;
+  if (groupCols.length === 1) return groupCols[0].title.trim() || null;
+  return null;
+}
+
 export function buildStudentReportCardModel(params: {
   course: Course;
   row: ResolvedStudentRow;
@@ -285,10 +330,10 @@ export function buildStudentReportCardModel(params: {
 
   const effective = computeEffectiveFinalGrade(row, override);
   const status = classifyStudentGradeStatus(row, columns, override);
-  const passed =
-    effective.finalPercentage !== null
-      ? effective.finalPercentage >= PASS_LINE_PCT
-      : null;
+  const rpsTitleByCode = new Map<string, string>();
+  for (const comp of course.assessmentComponents ?? []) {
+    if (comp.code && comp.title) rpsTitleByCode.set(comp.code, comp.title);
+  }
 
   // Alternate empty-cell mode comparison (only when not overridden and the two modes differ)
   const activeEmptyMode: 'skip' | 'zero' = course.emptyCellMode ?? 'skip';
@@ -347,6 +392,7 @@ export function buildStudentReportCardModel(params: {
     if (!groupCols || groupCols.length === 0) continue;
 
     const isBonus = groupKey === 'bonus';
+    const groupComponentTitle = resolveGroupComponentTitle(groupKey, groupCols, rpsTitleByCode);
     const items: ReportCardItem[] = groupCols.map((col) => {
       const cell = row.cellsByColumnId[col.id];
       const itemStatus = classifyItemStatus(col, cell);
@@ -369,6 +415,11 @@ export function buildStudentReportCardModel(params: {
           ? col.bonusMax
           : col.maxPoints
         : null;
+      // Prefix only in mixed groups; a single-component group already shows that name.
+      const componentTitle =
+        !isBonus && groupComponentTitle === null && col.componentCode
+          ? rpsTitleByCode.get(col.componentCode) ?? null
+          : null;
 
       return {
         column: col,
@@ -381,6 +432,7 @@ export function buildStudentReportCardModel(params: {
         isUnpublished,
         itemWeightPct,
         bonusCap,
+        componentTitle,
       };
     });
 
@@ -453,9 +505,19 @@ export function buildStudentReportCardModel(params: {
       contributionPts = hasScoredContribution ? round1(grpContribution) : null;
     }
 
+    const weightSharedEqually =
+      !isBonus &&
+      weightPct !== null &&
+      groupComponentTitle !== null &&
+      groupCols.length >= 2 &&
+      groupCols.every((c) => !(typeof c.weight === 'number' && c.weight > 0)) &&
+      new Set(groupCols.map((c) => c.maxPoints)).size === 1;
+
     groups.push({
       groupKey,
       items,
+      componentTitle: groupComponentTitle,
+      weightSharedEqually,
       weightPct,
       subtotalPct,
       contributionPts,
@@ -520,16 +582,14 @@ export function buildStudentReportCardModel(params: {
     });
   }
 
-  // 2) Unpublished graded scores
-  const unpublishedItems = allItems.filter((item) => item.isUnpublished);
-  if (unpublishedItems.length > 0) {
-    attentionFlags.push({
-      kind: 'unpublished_scores',
-      count: unpublishedItems.length,
-      targetColumnId: unpublishedItems[0].column.id,
-      targetGroupKey: unpublishedItems[0].groupKey,
-    });
-  }
+  // Unpublished scores are shown as one banner in the component, not as an attention flag.
+  const unpublishedCount = allItems.filter((item) => item.isUnpublished).length;
+  const gradedItems = allItems.filter((item) => item.status === 'graded');
+  const unpublishedGraded = gradedItems.filter((item) => item.isUnpublished).length;
+  const publishedGraded = gradedItems.length - unpublishedGraded;
+  let minorityPublication: StudentReportCardModel['minorityPublication'] = null;
+  if (unpublishedGraded > publishedGraded) minorityPublication = 'published';
+  else if (publishedGraded > unpublishedGraded) minorityPublication = 'unpublished';
 
   // 3) Course weights not totaling 100%
   if (effectiveTotalWeight > 0 && Math.abs(effectiveTotalWeight - 100) >= 0.01) {
@@ -542,6 +602,19 @@ export function buildStudentReportCardModel(params: {
     });
   }
 
+  // Pass / Not pass only for a final result. Before that (incomplete status or covered
+  // weight below 100%) the grade is provisional and no pass verdict is shown.
+  const isFinalStatus = status === 'complete' || status === 'published';
+  const coverageIncomplete = coverage.total > 0 && coverage.covered < coverage.total - 0.01;
+  const provisional =
+    effective.finalPercentage !== null &&
+    !effective.isOverridden &&
+    (!isFinalStatus || coverageIncomplete);
+  const passed =
+    effective.finalPercentage !== null && !provisional
+      ? effective.finalPercentage >= PASS_LINE_PCT
+      : null;
+
   // Optional CPMK roll-up outcomes (Confirmed Decision #3)
   const cpmkRows = buildCpmkRows(course, row, applicableColumns);
 
@@ -551,10 +624,13 @@ export function buildStudentReportCardModel(params: {
     effective,
     status,
     passed,
+    provisional,
     passLinePct: PASS_LINE_PCT,
     alternateEmptyMode,
     coverage,
     groups,
+    unpublishedCount,
+    minorityPublication,
     attentionFlags: attentionFlags.slice(0, 3),
     cpmkRows,
     applicableItemCount: applicableColumns.length,
